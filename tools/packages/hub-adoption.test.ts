@@ -1,9 +1,10 @@
 // Scope: the pull requests of the authors that the configuration lists: the Hub
 // takes one over only once it needs work, and leaves every other one alone.
 import { expect, test } from "bun:test";
+import assert from "node:assert/strict";
 import { createAdoptions } from "../../packages/hub/src/program/adoptions.ts";
 import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
-import { REPO_ID } from "./hub-intake-fixture.ts";
+import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { list, person, PULL, pullAnswer } from "./hub-read-fixture.ts";
 import {
   ISSUE_WORK,
@@ -232,4 +233,31 @@ test("of forty that need work at once, three are repaired at a time", async () =
   await on.look();
   await on.look();
   expect(taken()).toEqual([1, 2, 3, 4]);
+  // Those whose last read is too old keep their places.
+  on.scratch.advance(200_000);
+  for (const number of [5, 6, 7]) await read(number);
+  await on.look();
+  await on.look();
+  expect(taken()).toEqual([1, 2, 3, 4]);
+});
+
+test("a pull request keeps its place while its attempt or its checks run", async () => {
+  await using on = await openAdoption();
+  const places = () => on.store().pullsInRepair(FORGE, String(REPO_ID));
+  await on.sees({ check: "FAILURE", more: BOT });
+  expect(places()).toBe(1);
+  expect(await on.offer("offerRound")).toMatchObject({ ok: true });
+  await on.feed.poll(null, { takenOverPulls: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  // A hold leaves the attempt running until its host has stopped it.
+  await on.read({ check: "FAILURE", labels: ["jig:hold"], more: BOT });
+  expect(places()).toBe(1);
+  expect(await on.end(lease)).toMatchObject({ ok: true });
+  expect(places()).toBe(0);
+  const head = "7".repeat(40);
+  await on.read({ head, check: null, more: BOT });
+  expect(places()).toBe(1);
+  await on.read({ head, more: BOT });
+  expect(places()).toBe(0);
 });

@@ -15,8 +15,8 @@ const ACTOR = "configured-author";
 const LOOK_MS = 1_000;
 /** Time alone can end what stood against it. */
 const AGAIN_MS = 60_000;
-/** While this many pull requests that were taken over have a round or are due
- * for one, no author's is added. A base branch that breaks many at once then
+/** While this many pull requests that were taken over are under repair, no
+ * author's is added. A base branch that breaks many at once then
  * leaves slots, budgets and GitHub requests for other work. */
 const MAX_IN_REPAIR = 3;
 /** A pull request that was refused is judged again after this long. */

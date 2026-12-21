@@ -4,10 +4,12 @@
 import type { ReviewPoint } from "../core/pull-readiness.ts";
 import {
   type DriveRound,
+  inRepair,
   nextRound,
   repairedItself,
   reviewEvidenceAt,
   type RoundDecision,
+  type RoundFacts,
   roundsLike,
 } from "../drives/round.ts";
 import { sql } from "drizzle-orm/sql";
@@ -168,7 +170,7 @@ export function roundState(
   const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
   const rounds = earlierRounds(db, workId);
   const bound = rounds.map(({ round }) => round);
-  const decision = nextRound({
+  const facts: RoundFacts = {
     pull,
     isOpen: item.state === "open",
     isDraft: item.isDraft === true,
@@ -187,7 +189,8 @@ export function roundState(
     ...(readiness ? { readiness } : {}),
     answered: answeredPoints(db, workId),
     rounds: bound,
-  });
+  };
+  const decision = nextRound(facts);
   const refused = rounds.some(
     ({ comparisonRefused, round }) =>
       comparisonRefused &&
@@ -207,6 +210,7 @@ export function roundState(
       refused && decision.kind === "round"
         ? ({ kind: "wait", reason: "comparison-refused" } as const)
         : decision,
+    inRepair: inRepair(facts, decision),
     ...(newest ? { newest } : {}),
   };
 }

@@ -349,9 +349,9 @@ export function takeOverOperations(
       });
     },
 
-    /** How many pull requests of a repository that were taken over have a round
-     * now or are due for one. A round that waits for a person counts too, since
-     * it keeps its slot. */
+    /** How many pull requests of a repository that were taken over may still get
+     * work by themselves. A round that waits for a person counts too, since it
+     * keeps its slot. */
     pullsInRepair(forgeId: string, repositoryId: string): number {
       return readQuery(() => {
         const nowMs = now();
@@ -360,11 +360,7 @@ export function takeOverOperations(
           .all<{ number: string }>(takenNumbers(partition))
           .filter(({ number }) => {
             const workId = `pull:${forgeId}:${repositoryId}:${number}`;
-            const decision = roundState(read, workId, nowMs)?.decision;
-            return (
-              decision?.kind === "round" ||
-              (decision?.kind === "wait" && decision.reason === "working")
-            );
+            return roundState(read, workId, nowMs)?.inRepair;
           }).length;
       });
     },

@@ -32,7 +32,8 @@ export interface Shown {
   readonly comments?: Comments;
   readonly labels?: readonly string[];
   /** How its required check ended. */
-  readonly check?: "SUCCESS" | "FAILURE";
+  /** How the required check ended, or null while it runs. */
+  readonly check?: "SUCCESS" | "FAILURE" | null;
   readonly head?: string;
   readonly more?: Record<string, unknown>;
 }
@@ -78,7 +79,7 @@ export function show(
                 name: "gates",
                 isRequired: true,
                 startedAt: "2026-12-16T11:00:00Z",
-                status: "COMPLETED",
+                status: check === null ? "IN_PROGRESS" : "COMPLETED",
                 conclusion: check,
                 checkSuite: { app: { slug: "github-actions" } },
               },
