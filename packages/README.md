@@ -384,7 +384,9 @@ Claude Code and OpenCode, `AGY_CA_CERT` for Antigravity). It passes a request on
 only when the TLS name and its `Host` (HTTP/1.1) or `:authority` (HTTP/2) name
 that host, on every request of a reused connection and for an upgrade, and it
 asks the host anew, checking the host's own certificate. It refuses any other
-request, and a `CONNECT` inside. Codex's way admits no tunnel at all. Dependencies
+request, a `CONNECT` inside, and an upgrade to anything but WebSocket: after a
+switch it reads no more, and after HTTP/2 or another protocol a request could
+name another host again. Codex's way admits no tunnel at all. Dependencies
 therefore have to be
 [installed before the handover](#installed-dependencies).
 

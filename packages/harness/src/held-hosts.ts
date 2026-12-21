@@ -446,7 +446,14 @@ function holdOne(
   server.on(
     "upgrade",
     (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-      const refused = misdirected(askedOf(request), model);
+      // After a switch the gateway reads no more of the connection, so only
+      // WebSocket, whose frames a front cannot send to another host, is passed
+      // on; after HTTP/2 (h2c) or another protocol a request could name one.
+      const to = request.headers.upgrade?.trim().toLowerCase();
+      const refused =
+        to === "websocket"
+          ? misdirected(askedOf(request), model)
+          : `upgrade:${(to ?? "").slice(0, 40)}`;
       if (refused === undefined) {
         upgradeOn(model, request, socket, head, agent, trust);
         return;

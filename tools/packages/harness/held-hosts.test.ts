@@ -73,7 +73,7 @@ async function front(): Promise<{
       version: asked.httpVersion,
     });
     socket.write(
-      "HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\nupgrade: echo\r\n\r\n",
+      "HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\nupgrade: websocket\r\n\r\n",
     );
     socket.on("data", (chunk: Buffer) => socket.write(`echo:${chunk}`));
   });
@@ -292,17 +292,26 @@ test("a connection admitted for one allowed host cannot ask for another allowed 
   expect(model.heard).toEqual([]);
 });
 
-test("an upgrade leaves only for the admitted host, and its bytes then flow both ways", async () => {
+test("only a WebSocket upgrade leaves, only for the admitted host, and its bytes then flow both ways", async () => {
   const model = await front();
   const at = `${NAME}:${model.port}`;
   const { dir } = await gateway([{ host: NAME, port: model.port }], model.cert);
-  const upgrade = (host: string) =>
-    `GET /socket HTTP/1.1\r\nhost: ${host}\r\nconnection: upgrade\r\nupgrade: echo\r\n\r\n`;
+  const upgrade = (host: string, to = "websocket") =>
+    `GET /socket HTTP/1.1\r\nhost: ${host}\r\nconnection: upgrade\r\nupgrade: ${to}\r\n\r\n`;
   const refused = await tunnel(dir, at, NAME, ["http/1.1"], model.cert);
   expect(
     statuses(await exchange(refused, upgrade(`storage.${OTHER}`), /\r\n\r\n/)),
   ).toEqual(["403"]);
   refused.destroy();
+  // After a switch to HTTP/2 or anything else but WebSocket the client could
+  // name another host again, unread.
+  for (const to of ["h2c", "TLS/1.3", "websocket, h2c"]) {
+    const other = await tunnel(dir, at, NAME, ["http/1.1"], model.cert);
+    expect(
+      statuses(await exchange(other, upgrade(at, to), /\r\n\r\n/)),
+    ).toEqual(["403"]);
+    other.destroy();
+  }
   expect(model.heard).toEqual([]);
   const secure = await tunnel(dir, at, NAME, ["http/1.1"], model.cert);
   const switched = await exchange(secure, upgrade(at), /\r\n\r\n/);
