@@ -37,6 +37,21 @@ host.
   on cluster runtimes: "Both options introduce another scheduler. Keep
   admission, budgets, retry decisions and settlement with Jig."
 
+A maintainer decided these questions of this design on 2026-12-21:
+
+1. Whoever may read a record sees the name of the shared host it ran on. A
+   personal machine shows as "a personal host".
+2. An address never stands in for a name, and
+   [nobody has to maintain names](#names-without-upkeep).
+3. The Hub gets no processor or memory figures. The host uses them itself,
+   and an administrator reads "limited by load".
+4. A repair round prefers its last host and doesn't wait for it.
+5. Two hosts use one account with separate sign-ins, or with its slots
+   divided by hand. Lending slots comes later, if a fixed split wastes
+   capacity.
+6. The [optional fields](#what-the-protocol-needs-now) go into the protocol
+   before its release.
+
 ## What exists
 
 | Part | Today | Where |
@@ -47,7 +62,7 @@ host.
 | Host status | Slots, running attempts, accounts at their limit, and work no runner takes, with the reason. | [status.ts](../packages/dispatcher/src/host/status.ts) |
 | Lost host | The attempt ends a minute after its five-minute lease. An issue gets its try back once. A result that waits for approval stays with its host. | [lapse.ts](../packages/hub/src/storage/lapse.ts) |
 | Where the agent runs | A process in [bubblewrap](https://github.com/containers/bubblewrap), on Linux only. | [isolation.ts](../packages/harness/src/isolation.ts) |
-| Name | Each host gives a label when it joins. The default is the machine's own name. No viewer sees it yet ([#3991](https://github.com/jig-harness/jig/issues/3991)). | [enrollment/cli.ts](../packages/dispatcher/src/enrollment/cli.ts) |
+| Name | Each host sends a label when it joins. The default is the machine's own name, and nothing checks whether another host has it. No viewer sees it yet ([#3991](https://github.com/jig-harness/jig/issues/3991)). | [enrollment/cli.ts](../packages/dispatcher/src/enrollment/cli.ts) |
 
 Several hosts show these gaps:
 
@@ -67,6 +82,10 @@ Several hosts show these gaps:
    four issues of the first repository before the first of the second.
    With the turn passed on, both got their share.
 
+[#4266](https://github.com/jig-harness/jig/pull/4266) closes gaps 1, 2 and 5
+with the messages that exist, and lets an automatic offer lapse after a
+minute when several hosts serve the repository. Gaps 3 and 4 remain.
+
 ## What people see
 
 Users see work and whether it moves. Administrators also see machines.
@@ -74,7 +93,7 @@ Users see work and whether it moves. Administrators also see machines.
 | View | User | Administrator |
 | --- | --- | --- |
 | Work, the list | State and time. No host name. | The same. The host filter stays. |
-| Work, a record's detail | One line, "Ran on *name*", for a shared host, [if so decided](#open-decision-a-shared-hosts-name-for-users) | The same for every host, with a link to its card in Health |
+| Work, a record's detail | One line, "Ran on *name*", for a shared host, or "Ran on a personal host" | The same for every host, with a link to its card in Health |
 | Queue | "Waiting", "Offered" or "Running" in place of the host column | The same |
 | Merge | "Free capacity" where the page says "a free host" | The same, and the host in the detail |
 | Inbox | Repository and question. No host name. | The same |
@@ -87,18 +106,56 @@ lists, the text "On a host", the host filter, and any sentence that makes
 the host the subject ("The host already started publishing this result"
 becomes "Publishing has already started").
 
-Three rules hold in every view:
+These rules hold in every view:
 
-- **The name is a label.** Joining requires one, so an address is never
-  needed. The Hub often sees only the address of a tunnel or proxy, which
-  would be the same for several hosts. If two hosts have the same label,
-  the first characters of the host ID tell them apart. An administrator
-  can change the label.
-- **A personal host stays private.** A user reads at most "Ran on a
-  personal host". Its name is for its owner and administrators.
+- **The name is a label, never an address.** The Hub often sees only the
+  address of a tunnel or proxy, which would be the same for several hosts.
+- **A shared host's name goes with the record.** Whoever may read the work
+  may read the name of the shared host it ran on. They get no host ID,
+  slots, status or other work of that host.
+- **A personal host stays private.** A user reads "Ran on a personal host".
+  Its name is for its owner and administrators.
 - **A user never needs a host to act.** Dispatch, approval, stop and retry
-  name the work. If the host that holds a result has gone, the text says
-  that the result can't be published until it returns, and offers the stop.
+  name the work.
+
+### Names without upkeep
+
+A large organization can't be asked to name every machine, so a host that
+joins without a name gets one. The Hub settles it when the host is
+approved, because only the Hub knows which names are taken:
+
+| The host joins with | Its name |
+| --- | --- |
+| A name of its own, given or the machine's | That name |
+| A name that another enrolled host has | A short generated one, such as `host-k7m2` |
+| No name, or a machine name that says nothing: `localhost`, a container's ID, a name made from an address | A short generated one |
+| A pool name, written `builders-#` | The pool name with the next number: `builders-1`, `builders-2` |
+
+- A generated name is random. It isn't cut from the host ID, which users
+  don't get.
+- The host keeps its name when it restarts. It also gets it back when it
+  joins again with the same key, unless another host took it meanwhile.
+- An administrator may change a name at any time and never has to. A name
+  that another enrolled host has is refused.
+- A name is free again once its host has left, so a machine that is
+  installed anew gets its old name back. Pool numbers aren't used twice.
+- The pool name travels in the label that a host already sends. It needs no
+  new field, and it only names hosts: the Hub still chooses between them one
+  by one.
+
+### When a host is gone
+
+A user follows the work, so a host that went away changes little for them:
+
+| The work | What a user sees |
+| --- | --- |
+| Ended there | "Ran on *name*" stays, with the last name the host had. It doesn't say that the host is gone. |
+| Was running there | "Running" until the attempt has lapsed, then "Waiting" as after any lost attempt. The detail names the host of the last attempt. |
+| Has a result there that waits for approval | "This result can't be published until its host is back", and the offer to stop the work |
+| Ran on a host the Hub has no record of | No line |
+
+An administrator also sees that the host is silent, and since when, or that
+it has left.
 
 ## Scheduling
 
@@ -136,9 +193,9 @@ status is a stored decision and wakes the pickup pass.
 3. Take the host of the work's last attempt if it is still in the list.
 4. Otherwise take the one with the most room, as today.
 
-A host that sends no `usableSlots` is counted as today. No setting for
-preferred hosts is needed: an operator who wants less work on a machine
-gives it fewer slots.
+A host that sends no `usableSlots` is counted by what it does report. No
+setting for preferred hosts is needed: an operator who wants less work on a
+machine gives it fewer slots.
 
 ### When load counts, and how a host refuses
 
@@ -208,14 +265,14 @@ the host that holds it can publish it.
   attempt. A pause from the Hub is **future** and belongs to
   [#3586](https://github.com/jig-harness/jig/issues/3586). Even then the
   Hub only stops offering.
-- **Lost.** The rules in [What exists](#what-exists) stay. New: Health says
-  since when the host is silent and which results it holds, and an
-  administrator is told once.
+- **Lost.** The rules in [What exists](#what-exists) stay, and [users see
+  little of it](#when-a-host-is-gone). New: Health says since when the host
+  is silent and which results it holds, and an administrator is told once.
 
 ### Fairness
 
-- **Between repositories.** Pass the evaluator's turn from one pickup pass
-  to the next, and count only offers a host received. The turn may start
+- **Between repositories.** The evaluator's turn passes from one pickup pass
+  to the next, and only offers a host received count. The turn may start
   again after a restart.
 - **Between teams.** **Future.** The Hub knows no teams yet
   ([#3586](https://github.com/jig-harness/jig/issues/3586)). A team that
@@ -273,25 +330,22 @@ So the fields with a known use go in before it:
 | --- | --- | --- |
 | `host.status` | `usableSlots`, `limitedBy` (optional) | The choice of a host, Health |
 | `work.result` | `executionMeta.place`, a short code such as `process` (optional) | The detail view |
-| `work.show` | `ranOn`: the host's label, or null for a personal host the viewer may not see, and the place (optional) | The detail view |
+| `work.show` | `ranOn` (optional): the place, and the host's name, or null for a personal host the viewer may not see | The detail view |
+| `host.capacity` | `limitedBy` again (optional), in the entry of a host the viewer may see | Health |
 | `host.hello` | No new field. The Hub ignores a word in `capabilities[]` that it doesn't know. | Any later place |
 
 `limitedBy` and `place` are codes with a fixed form, not closed lists. A
 new kind of place then needs no new message version, and a page that
 doesn't know a code shows it as it is.
 
-### Open decision: a shared host's name for users
+A new host may talk to an older Hub during an upgrade. A Hub that refuses
+the new fields gets the same status without them.
 
 For a viewer with no fleet scope,
 [`host.capacity`](hub-protocol/catalog-identity-and-sources.md#op-view-15--hostcapacity-v-1)
-says that "no host existence is disclosed". Showing "Ran on *name*" to a
-user would relax that for one line. A maintainer decides it before step 6.
-
-- **Proposed rule.** Whoever may read the work may read the label of the
-  shared host it ran on. They get no host ID, slots, status or other work
-  of that host. `host.capacity` stays as it is.
-- **Without that decision**, `ranOn` is sent only to viewers whose fleet
-  scope covers the host, and a user sees no such line.
+says that "no host existence is disclosed". That stays. `ranOn` is the one
+exception, and the catalog says so: it names the shared host of a record
+that the viewer may already read.
 
 ### What waits
 
@@ -308,20 +362,22 @@ A later field needs a new message version. `host.hello` already carries
 
 ## Build order
 
-Each step is one pull request. The first ones make two real hosts useful:
-one that people also work on, and one with many idle cores.
+Three pull requests are under way: host names and slots in Health
+([#3991](https://github.com/jig-harness/jig/issues/3991)), account budgets
+([#4223](https://github.com/jig-harness/jig/issues/4223)), and the turns,
+paused hosts and shorter offers of
+[#4266](https://github.com/jig-harness/jig/pull/4266). The steps build on
+them. Each step is one pull request. The first ones make two real hosts
+useful: one that people also work on, and one with many idle cores.
 
 | Step | What it does | Its test |
 | --- | --- | --- |
-| 1 | Host names and slots for administrators ([#3991](https://github.com/jig-harness/jig/issues/3991)) | As that issue says |
-| 2 | A host reports usable slots and the Hub counts with them | With two hosts, the paused one gets no offer. One with two of three accounts at their limit gets one. An older host is counted as before. |
-| 3 | A host declines, and the Hub offers to the next one | Work that names a runner of the second host reaches it without waiting for the offer to expire. A single host that declines by its own settings isn't offered the work again. Nor is one that declines for an account and then reports room on another. |
-| 4 | Repositories take turns across pickup passes | Two repositories with waiting issues share a slot that frees again and again. |
-| 5 | A host keeps memory free | With a faked memory reading below the limit, the host claims nothing, the work keeps its try, and the other host takes it. |
-| 6 | Users stop seeing hosts, and the detail says where work ran | Each view is rendered for a user and an administrator. A viewer without fleet access gets a shared host's label only as decided, and never a host ID or a personal host's name, on the page or in its data. |
-| 7 | Health and one notice for a silent host | A host stops. The notice comes once, and the card names the results it holds. |
+| 1 | All new protocol fields. A host reports usable slots and what limits them, and the Hub counts with them. | With two hosts, one that reports fewer usable slots than it enrolled gets no more offers than that. An older host and an older Hub work on as before. |
+| 2 | A host declines, and the Hub offers to the next one | Work that names a runner of the second host reaches it without waiting for the offer to expire. A single host that declines by its own settings isn't offered the work again. Nor is one that declines for an account and then reports room on another. |
+| 3 | A host keeps memory free. An administrator gets one notice for a silent host. | With a faked memory reading below the limit, the host claims nothing, the work keeps its try, and the other host takes it. A host stops: the notice comes once, and its card names the results it holds. |
+| 4 | Names without upkeep. Users stop seeing hosts, and the detail says where work ran. | Each view is rendered for a user and an administrator. A viewer without fleet access gets a shared host's name on its record, and never a host ID or a personal host's name, on the page or in its data. Two hosts that join with one name end up with two. |
 
-After step 3 the two hosts go through the [two-host
+After step 2 the two hosts go through the [two-host
 qualification](https://github.com/jig-harness/jig/issues/3807), which also
 closes the open criteria of
 [#4134](https://github.com/jig-harness/jig/issues/4134).
