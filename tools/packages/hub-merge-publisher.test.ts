@@ -7,6 +7,7 @@ import type {
   PublisherMergeReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import { enrollmentScratch, openHost } from "./hub-enrollment-fixture.ts";
+import { releaseKey, revocationOf } from "./rolling-upgrade/files-fixture.ts";
 import { ask, browser, frame, terms } from "./hub-viewer-requests.ts";
 import { ISSUE, openWork, PULL, storeWork } from "./hub-work-fixture.ts";
 import {
@@ -68,6 +69,34 @@ test("withdrawal and signed consumption serialize, and admission cannot replay",
       ).toMatchObject({ status: 200 });
     }
   }
+});
+
+test("a revoked package sends no merge", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  const requestId = await newWish(hub, headers, "revoked");
+  const reserve = { step: "reserve", requestId, evidence: EVIDENCE } as const;
+  const { payload } = await signed(reserve);
+  const { reservation } = payload as { reservation: string };
+  const consume = { ...reserve, step: "consume", reservation } as const;
+  const release = releaseKey();
+  const hubDigest = `sha256:${"b".repeat(64)}`;
+  expect(
+    await hub.hub.addRolloutFiles({
+      files: [
+        release.revocation(revocationOf(1, { componentDigests: [hubDigest] })),
+      ],
+      hubDigest,
+      trust: { roots: [release.root], revocationMaxAgeMs: 1 },
+      actor: "operator",
+    }),
+  ).toMatchObject({ ok: true });
+  expect(await signed(consume)).toMatchObject({
+    status: 426,
+    payload: { code: "version-incompatible" },
+  });
+  expect(await signed(publisherPoll)).toMatchObject({ status: 200 });
 });
 
 for (const lose of ["consume", "send"] as const) {

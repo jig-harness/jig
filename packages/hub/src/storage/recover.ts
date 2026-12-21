@@ -50,6 +50,7 @@ import {
   parseStoredJson,
 } from "./records.ts";
 import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
+import { handoverUnproven } from "./rollout-handover.ts";
 import { recoveryRows } from "./row-changes.ts";
 
 export interface HubRecoveryOptions {
@@ -58,6 +59,9 @@ export interface HubRecoveryOptions {
   readonly expectedFence: RecoveryFence;
   readonly reason: "reconcile" | "restore";
   readonly now?: () => number;
+  /** What starts here: its package, and whether the last run ended cleanly. A
+   * prepared handover to it goes on at once only when both prove it. */
+  readonly start?: { readonly hubDigest: string; readonly cleanStop: boolean };
   /** The cause, and the partition and entry it concerns when one is known. */
   readonly onFailure?: (error: unknown, context?: FailureContext) => void;
 }
@@ -752,8 +756,12 @@ export async function recoverDatabase(
       sql`SELECT 1 AS found FROM instance_root
         WHERE singleton=1 AND quarantine_until=0`,
     );
-    if (options.reason === "restore" || fresh) {
-      const now = safeInteger((options.now ?? Date.now)(), "quarantine start");
+    const now = safeInteger((options.now ?? Date.now)(), "quarantine start");
+    if (
+      options.reason === "restore" ||
+      fresh ||
+      handoverUnproven(db, options.start, now)
+    ) {
       const until = safeInteger(now + 360_000, "minimum quarantine deadline");
       // The quarantine rule tells restored effects by their consumption time,
       // so the deadline also covers a backup whose clock ran ahead.

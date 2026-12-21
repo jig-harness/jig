@@ -41,8 +41,10 @@ export function revokedBy(
   return undefined;
 }
 
-export const packagesOf = (set: RunningSet): readonly string[] => [
-  set.hub,
+export const packagesOf = (
+  set: HostSet & { readonly hub?: string },
+): readonly string[] => [
+  ...(set.hub ? [set.hub] : []),
   set.dispatcher,
   set.harness,
   ...Object.values(set.plugins),

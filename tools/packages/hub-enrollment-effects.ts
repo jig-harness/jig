@@ -24,6 +24,7 @@ export async function reserveLaunch(
   host: { hostId: string; boot: string; grantRevision: number },
   nowMs: number,
   id: string,
+  instanceId = "hub",
 ) {
   const runner = { ...host, nowMs };
   const accepted = (result: { ok: boolean }) =>
@@ -69,7 +70,7 @@ export async function reserveLaunch(
   };
   accepted(await hub.claimWork(claim));
   const journal = {
-    instanceId: "hub",
+    instanceId,
     hostId: host.hostId,
     incarnation: host.boot,
   };
