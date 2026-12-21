@@ -52,14 +52,16 @@ it can be relied on, in this order:
    [#4370](https://github.com/jig-harness/jig/issues/4370),
    [#3556](https://github.com/jig-harness/jig/issues/3556),
    [#4234](https://github.com/jig-harness/jig/issues/4234).
-5. **Then the program after activation**, in the order that the design for
-   expanding the hosted Hub sets. Production PostgreSQL
-   ([#3584](https://github.com/jig-harness/jig/issues/3584)) is its first
-   infrastructure step.
 
-Done when one recorded week of normal use
-([#4246](https://github.com/jig-harness/jig/issues/4246)) loses no finished
-work, starts nothing twice and needs no command on the Hub's own machine.
+Done when the issues of all four points are closed, and one recorded week of
+normal use ([#4246](https://github.com/jig-harness/jig/issues/4246))
+loses no finished work, starts nothing twice and needs no command on the
+Hub's own machine.
+
+The program after activation follows in the order that the design for
+expanding the hosted Hub sets, under item 49. Production PostgreSQL
+([#3584](https://github.com/jig-harness/jig/issues/3584)) is its first
+infrastructure step.
 
 ### 56. The epic planner: every epic planned, and its plan kept current
 
