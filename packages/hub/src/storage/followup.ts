@@ -6,7 +6,7 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
-import { openedPulls } from "./publication.ts";
+import { madeEffect, openedPulls } from "./publication.ts";
 import { settlementOf } from "./pull-settlement.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { hasRetrySlot, HOLD_LABEL } from "./retry.ts";
@@ -157,6 +157,23 @@ export const isTrackerWrite = (target: EffectTarget): boolean =>
 /** Matches the effects that do the same thing to the tracker. */
 export const sameTrackerWrite = (target: EffectTarget) =>
   sql`coalesce(json_extract(target_body,'$.titleDigest'),json_extract(target_body,'$.action'))=${writeName(target) ?? null}`;
+
+/** A pull request has one recorded merge. An applied write stays spent
+ * across its attempts, including a close that a person has since undone. */
+export function appliedFollowupWrite(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  target: EffectTarget,
+): boolean {
+  if (!workId.startsWith("pull:") || !isTrackerWrite(target)) return false;
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no<${attempt}
+      AND effect_kind='tracker.write' AND ${madeEffect}
+      AND json_extract(target_body,'$.action')=${(target as TrackerTarget).action} LIMIT 1`,
+  );
+}
 
 type TrackerTarget = Extract<EffectTarget, { sourceInstanceId: string }>;
 

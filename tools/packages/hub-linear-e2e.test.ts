@@ -446,7 +446,10 @@ describe("Linear pickup reader and org/team isolation", () => {
       pagedLinear.url,
       () => LINEAR_WRITE_KEY_A,
     );
-    expect(await client.commented(TEAM_A, "lin-paged", mark)).toBeNumber();
+    expect(await client.commented(TEAM_A, "lin-paged", mark)).toMatchObject({
+      revision: expect.any(Number),
+      url: expect.stringContaining("#comment-c-5"),
+    });
 
     // Canceled is a closed state, NOT the configured target state "Done".
     const files = makeTempFiles();

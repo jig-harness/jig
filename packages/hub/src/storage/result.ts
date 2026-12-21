@@ -17,6 +17,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { followupOfAttempt } from "./followup.ts";
 import { foldWorkResult, type WorkResult } from "./measurement/report.ts";
 import { endHeldWishes, endWishesAtNewGate } from "./merge-wish-rows.ts";
 import type { RecoveryMutation } from "./recovered.ts";
@@ -115,6 +116,28 @@ function recordProposal(
     WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}`);
 }
 
+function summaryOfFollowup(
+  tx: Queries,
+  {
+    summary,
+    outcome,
+    workId,
+    attempt,
+  }: Extract<WorkResult, { resultKind: "terminal" }>,
+) {
+  if (
+    !summary ||
+    outcome !== "completed" ||
+    !followupOfAttempt(tx, workId, attempt)
+  )
+    return undefined;
+  return stripVTControlCharacters(summary)
+    .split("\n")
+    .map((line) => line.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
 /** Close the attempt. An effect that may still act keeps the attempt's targets
  * until it is settled, so no other attempt can act on them meanwhile. */
 function closeAttempt(
@@ -138,13 +161,14 @@ function closeAttempt(
     outcome === "failed" &&
     result.roundComparisonMoved &&
     workId.startsWith("pull:");
-  if (checkoutRefusal || roundComparisonMoved) {
-    const details = {
-      ...proposalRecord(previous),
-      ...(checkoutRefusal ? { checkoutRefusal } : {}),
-      ...(roundComparisonMoved ? { roundComparisonMoved: true } : {}),
-    };
-    tx.run(sql`UPDATE attempt SET proposal=${canonicalJson(details)}
+  const followupSummary = summaryOfFollowup(tx, result);
+  const details = {
+    ...(checkoutRefusal ? { checkoutRefusal } : {}),
+    ...(roundComparisonMoved ? { roundComparisonMoved: true } : {}),
+    ...(followupSummary ? { followupSummary } : {}),
+  };
+  if (Object.keys(details).length) {
+    tx.run(sql`UPDATE attempt SET proposal=${canonicalJson({ ...proposalRecord(previous), ...details })}
       WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
   }
   tx.run(sql`UPDATE attempt SET terminal=${outcome}

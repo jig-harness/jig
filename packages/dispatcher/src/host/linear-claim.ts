@@ -1,17 +1,12 @@
 // Scope: idempotent Linear pickup claim (state move and/or assignee) through
 // the host's shared effect ledger, plus recovery observation without a prepared
 // publication record.
-import {
-  type EffectLedger,
-  LINEAR_RATE_LIMIT,
-  linearRateRefusal,
-} from "../effects/ledger.ts";
+import { type EffectLedger, linearRateRefusal } from "../effects/ledger.ts";
 import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
 import {
   claimRefusal,
   linearClient,
   linearRoute,
-  type LinearWritten,
   parseLinearWorkId,
   resolveLinearState,
 } from "../publisher/linear.ts";
@@ -20,6 +15,7 @@ import { digestOf } from "../publisher/proposal.ts";
 import { type PublisherSettings, tokenUse } from "../publisher/settings.ts";
 import type { Grant } from "./hub.ts";
 import { pause } from "./lease.ts";
+import type { Written } from "../publisher/tracker.ts";
 import { watchPause } from "./pause.ts";
 import { ProgramFailed } from "./process.ts";
 import type { Offer } from "./slot.ts";
@@ -109,10 +105,7 @@ export async function observeLinearClaim(
 }
 
 /** Make a claim write and say how it ended. */
-async function handedOver(
-  write: () => Promise<LinearWritten>,
-  now: () => number,
-) {
+async function handedOver(write: () => Promise<Written>, now: () => number) {
   // Thrown only before the write is sent: the issue may not be claimed.
   const result = await write().catch((error: unknown) => {
     if (!(error instanceof ProgramFailed)) throw error;
@@ -132,12 +125,7 @@ async function handedOver(
       kind: "tracker-http-rejected" as const,
       httpStatus: refused,
       refusedAtMs: now(),
-      reason:
-        refused === 429
-          ? LINEAR_RATE_LIMIT
-          : "reason" in result
-            ? result.reason
-            : `Linear answered ${refused}`,
+      reason: "reason" in result ? result.reason : `Linear answered ${refused}`,
     },
   };
 }
@@ -164,7 +152,7 @@ async function performClaimWrite(
   grant: Grant,
   effect: ClaimEffect,
   token: ReturnType<typeof tokenUse.of>,
-  handOver: () => Promise<LinearWritten>,
+  handOver: () => Promise<Written>,
   now: () => number,
   signal: AbortSignal,
 ): Promise<void> {
@@ -186,13 +174,11 @@ async function performClaimWrite(
       () =>
         handedOver(async () => {
           try {
-            const result = await handOver();
-            if ("refused" in result) retryAfterMs = result.retryAfterMs;
-            return result;
+            return await handOver();
           } catch (error) {
-            if (!(error instanceof LinearRateLimited)) throw error;
-            retryAfterMs = error.retryAfterMs;
-            return { refused: 429 };
+            if (error instanceof LinearRateLimited)
+              retryAfterMs = error.retryAfterMs;
+            throw error;
           }
         }, now),
       async () => {
@@ -210,16 +196,23 @@ async function performClaimWrite(
 
 export class LinearClaimDeferred extends ProgramFailed {}
 
-/** A throttled pickup spends at most its original lease window waiting. */
 export async function claimLinearIssue(options: ClaimOptions): Promise<void> {
+  return await retryLinearClaim(options, () => tryClaim(options));
+}
+
+/** A throttled pickup spends at most its original lease window waiting. */
+export async function retryLinearClaim<T>(
+  options: Pick<ClaimOptions, "grant" | "now" | "signal" | "pauseFile">,
+  ask: (retried: boolean) => Promise<T>,
+): Promise<T> {
   const { grant, now, signal, pauseFile } = options;
-  for (;;) {
+  for (let retried = false; ; retried = true) {
     try {
-      return await tryClaim(options);
+      return await ask(retried);
     } catch (error) {
       if (!(error instanceof LinearRateLimited)) throw error;
       const left = Math.max(0, grant.endsAtMs - now());
-      const wait = error.retryAfterMs ?? RETRY_MS;
+      const wait = Math.max(250, error.retryAfterMs ?? RETRY_MS);
       const drain = new AbortController();
       const waiting = AbortSignal.any([signal, drain.signal]);
       const unwatch = pauseFile && watchPause(pauseFile, () => drain.abort());

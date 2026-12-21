@@ -15,7 +15,7 @@ import {
 } from "../publisher/linear.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { createPublisher } from "../publisher/publish.ts";
-import { Unanswered } from "../publisher/problem.ts";
+import { LinearRateLimited, Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
@@ -199,7 +199,11 @@ export function hostEffects(
             });
             return read.issue;
           } catch (error) {
-            if (error instanceof ProgramFailed) throw error;
+            if (
+              error instanceof ProgramFailed ||
+              error instanceof LinearRateLimited
+            )
+              throw error;
             throw new ToolFailed(
               error instanceof Error ? error.message : String(error),
             );

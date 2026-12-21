@@ -13,6 +13,7 @@ import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
 import { pauseForSwitch } from "../../packages/dispatcher/src/host/pause.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
+import { linearClient } from "../../packages/dispatcher/src/publisher/linear.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { mergeMountExposes } from "../../packages/harness/src/merge-isolation-inside.ts";
 import { orderPrompt } from "../../packages/harness/src/prompt.ts";
@@ -23,6 +24,7 @@ import {
   makeLinearIssue,
   ORG_A,
   type StandInLinearIssue,
+  startStandInLinearServer,
   TEAM_A,
   TEAM_OTHER,
   VIEWER_A,
@@ -100,6 +102,31 @@ for await (const line of rl) {
   chmodSync(wrapperPath, 0o755);
   return wrapperPath;
 }
+
+test("a throttled Linear mutation holds subsequent requests for Retry-After", async () => {
+  await using linear = startStandInLinearServer();
+  const issue = makeLinearIssue("lin-wait");
+  linear.issues.set(issue.id, issue);
+  let requests = 0;
+  linear.answerEarly((query) => {
+    requests += 1;
+    if (query.includes("commentCreate"))
+      return new Response(null, {
+        status: 429,
+        headers: { "Retry-After": "30" },
+      });
+    return undefined;
+  });
+  const client = linearClient(ORG_A, linear.url, () => LINEAR_WRITE_KEY_A);
+  await client
+    .comment(TEAM_A, issue.id, "Merged.", "mark")
+    .catch(() => undefined);
+  await expect(
+    client.readIssue(TEAM_A, issue.id, { openOnly: false }),
+  ).rejects.toThrow("Linear rate limit");
+  expect(requests).toBe(2);
+  expect(linear.mutations.commentCreates).toBe(0);
+});
 
 describe("Linear production hostAttempts integration", () => {
   test("drives real hostAttempts -> claim -> frozen snapshot -> stub harness -> worker prompt, and invalidates on human reassignment", async () => {
@@ -196,9 +223,29 @@ describe("Linear production hostAttempts integration", () => {
       } as never,
       signal,
     );
+    let refusedAt: number | undefined;
+    let nextReadAfterMs: number | undefined;
+    world.linear.setOnAfterMutation((kind) => {
+      if (kind !== "claim-assign") return;
+      world.linear.answerEarly((query) => {
+        if (!query.includes("JigHostLinearIssue")) return;
+        if (refusedAt !== undefined) {
+          nextReadAfterMs ??= performance.now() - refusedAt;
+          return;
+        }
+        refusedAt = performance.now();
+        return new Response(null, {
+          status: 429,
+          headers: { "Retry-After": "0" },
+        });
+      });
+    });
     const taken = await attempts.take(offer);
     if (typeof taken === "string") throw new Error(taken);
     await taken.ended;
+    expect(nextReadAfterMs ?? 0).toBeGreaterThanOrEqual(200);
+    expect(world.linear.mutations.claimStateUpdates).toBe(1);
+    expect(world.linear.mutations.assignUpdates).toBe(1);
     expect(issue.state.name).toBe("In Progress");
     expect(issue.assignee?.displayName).toBe(VIEWER_A.displayName);
 

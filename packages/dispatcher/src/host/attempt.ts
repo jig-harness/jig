@@ -14,8 +14,8 @@ import type { HostConfig, Runner } from "./config.ts";
 import {
   type Answer,
   type CancelReason,
-  CLEANUP_MS,
-  type Delivery,
+  answerOrHalt,
+  type Halt,
   type HarnessSession,
   incompatibility,
   type Order,
@@ -33,7 +33,7 @@ import {
 import {
   FOLLOWUP_PROCEDURE,
   type FollowupTarget,
-  readMerge,
+  readMergeWithThreads,
 } from "./followup.ts";
 import {
   clip,
@@ -42,9 +42,10 @@ import {
   readOpenIssue,
   readOpenIssueWithLabels,
 } from "./issue.ts";
-import { LinearClaimDeferred } from "./linear-claim.ts";
+import { LinearClaimDeferred, retryLinearClaim } from "./linear-claim.ts";
 import { keepLease, type KeptLease, pause, untilAnswered } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
+import { LinearRateLimited } from "../publisher/problem.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
 import {
@@ -141,12 +142,6 @@ export interface LaunchLedger {
   ): Promise<unknown>;
   /** Called after a start, once nothing of an earlier process still runs. */
   recover(): Promise<unknown>;
-}
-
-/** What ends an attempt before its answer, and the first reason it was given. */
-interface Halt {
-  readonly signal: AbortSignal;
-  readonly stop: (reason: CancelReason) => void;
 }
 
 /** A finished attempt whose lease is still held. */
@@ -556,7 +551,9 @@ export function hostAttempts(
       base: mergeSha,
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
-        return await readMerge(
+        return await readMergeWithThreads(
+          () => hub.world(workId, true, { signal, deadlineMs: timeoutMs }),
+          grant.evidenceRevision,
           config,
           offer.repo,
           target,
@@ -756,32 +753,6 @@ export function hostAttempts(
     return undefined;
   }
 
-  /** Run the order to its answer, or cancel it when the attempt must stop. */
-  async function answerOrHalt(
-    session: HarnessSession,
-    order: Order,
-    refresh: () => Promise<Delivery>,
-    { signal, stop }: Halt,
-  ): Promise<Answer> {
-    const { promise: halted, resolve } = Promise.withResolvers<Answer>();
-    const cancel = () => {
-      session.cancel(order.payload, signal.reason as CancelReason, clock.now());
-      // A cancelled harness answers nothing more. Its end is waited for.
-      resolve({ kind: "ended" });
-    };
-    signal.addEventListener("abort", cancel, { once: true });
-    // The harness keeps the deadline itself. This is for one that does not.
-    const leftMs =
-      order.payload.execution.deadlineAtMs - clock.now() + CLEANUP_MS;
-    const late = setTimeout(() => stop("deadline"), leftMs);
-    try {
-      return await Promise.race([session.run(order, refresh), halted]);
-    } finally {
-      clearTimeout(late);
-      signal.removeEventListener("abort", cancel);
-    }
-  }
-
   /** Launch on a runner that can still work when its turn in the ledger comes,
    * and on another one when it cannot. */
   async function launchWhenReady(
@@ -796,13 +767,23 @@ export function hostAttempts(
   ) {
     let sourceClaimed = false;
     while (!signal.aborted) {
-      const ready = await readyToLaunch(claimed, signal, async () => {
-        if (!sourceClaimed) {
-          await assignment.beforeRead?.(signal);
-          sourceClaimed = true;
-        }
-        return read(READ_MS);
-      });
+      const ready = await readyToLaunch(claimed, signal, () =>
+        retryLinearClaim(
+          {
+            grant: claimed.grant,
+            now: clock.now,
+            signal,
+            pauseFile: config.pauseFile,
+          },
+          async (retried) => {
+            if (retried || !sourceClaimed) {
+              await assignment.beforeRead?.(signal);
+              sourceClaimed = true;
+            }
+            return read(READ_MS);
+          },
+        ),
+      );
       if (!ready) return undefined;
       const runner = claimed.seat.runner();
       const signIn =
@@ -888,7 +869,7 @@ export function hostAttempts(
     const answer: Answer =
       mismatch || signal.aborted
         ? { kind: "ended" }
-        : await answerOrHalt(session, order, refresh, halt);
+        : await answerOrHalt(session, order, refresh, halt, clock.now);
     const exitCode = await session.end();
     runners.learn(runner, answer);
     seat.agentEnded();
@@ -985,6 +966,8 @@ export function hostAttempts(
       try {
         routing = await wishOf(offer);
       } catch (error) {
+        if (error instanceof LinearRateLimited)
+          return refuse(error.message, "refused-for-now");
         if (!(error instanceof ProgramFailed)) throw error;
         return refuse(error.message, unroutable(offer.workId, error));
       }

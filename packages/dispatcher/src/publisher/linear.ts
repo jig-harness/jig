@@ -213,6 +213,24 @@ const HOST_COMMENTS_QUERY = `query JigHostLinearComments($team: String!, $issue:
   }
 }`;
 
+/** Linear lists the newest first. */
+const HOST_HISTORY_QUERY = `query JigHostLinearHistory($team: String!, $issue: ID!) {
+  organization { id }
+  team(id: $team) {
+    id
+    issues(filter: { id: { eq: $issue } }, includeArchived: true, first: 1) {
+      nodes {
+        id
+        state { type }
+        history(first: 50) {
+          nodes { createdAt fromState { type } toState { type } }
+          pageInfo { hasNextPage }
+        }
+      }
+    }
+  }
+}`;
+
 const HOST_USER_QUERY = `query JigHostLinearUser($id: String!) {
   organization { id }
   user(id: $id) { id displayName }
@@ -377,8 +395,6 @@ async function readBoundedText(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-export type LinearWritten = Written & { readonly retryAfterMs?: number };
-
 function retryAfter(headers: Headers): number | undefined {
   const value = headers.get("Retry-After");
   if (value === null || !/^\d+$/.test(value)) return undefined;
@@ -418,6 +434,7 @@ export function linearClient(
   endpoint: string,
   token: () => string,
 ) {
+  let rateHoldUntil = 0;
   async function graphql(
     query: string,
     variables: Record<string, unknown>,
@@ -427,6 +444,8 @@ export function linearClient(
     readonly data?: Json;
     readonly hasErrors: boolean;
   }> {
+    const remaining = rateHoldUntil - performance.now();
+    if (remaining > 0) throw new LinearRateLimited(remaining);
     const auth = linearAuthHeader(token());
     const timeout = AbortSignal.timeout(limits?.timeoutMs ?? DEADLINE_MS);
     const signal = limits?.signal
@@ -452,6 +471,14 @@ export function linearClient(
       }
       return parseGraphqlReply(response, await readBoundedText(response));
     } catch (error) {
+      if (
+        error instanceof LinearRateLimited &&
+        error.retryAfterMs !== undefined
+      )
+        rateHoldUntil = Math.max(
+          rateHoldUntil,
+          performance.now() + error.retryAfterMs,
+        );
       if (error instanceof Unanswered) throw error;
       throw new Unanswered("Linear did not answer");
     }
@@ -637,17 +664,10 @@ export function linearClient(
     field: "issueUpdate" | "commentCreate",
     nested: "issue" | "comment",
     signal?: AbortSignal,
-  ): Promise<LinearWritten> {
+  ): Promise<Written> {
     if (signal?.aborted)
       throw new ProgramFailed("Stopped before the Linear write");
-    const answer = await graphql(query, variables, signal && { signal }).catch(
-      (error: unknown) => {
-        if (!(error instanceof LinearRateLimited)) throw error;
-        return { retryAfterMs: error.retryAfterMs ?? 2_000 };
-      },
-    );
-    if ("retryAfterMs" in answer)
-      return { refused: 429, retryAfterMs: answer.retryAfterMs };
+    const answer = await graphql(query, variables, signal && { signal });
     if (answer.status >= 400 && answer.status < 500 && answer.status !== 408)
       return { refused: answer.status };
     if (answer.status !== 200 || answer.hasErrors || !answer.data)
@@ -674,8 +694,33 @@ export function linearClient(
         inTargetState: read.stateId === target.id,
         targetStateName: target.name,
         revision: read.updatedAtMs,
+        url: read.issue.url,
         issueKey: read.issueKey,
       };
+    },
+
+    /** Whether somebody reopened the issue since, and it is still open. When
+     * more has happened since than one page shows, it counts as reopened. */
+    async reopened(teamId: string, itemId: string, sinceMs: number) {
+      const answer = await graphql(HOST_HISTORY_QUERY, {
+        team: teamId,
+        issue: itemId,
+      });
+      const { node } = verifiedTeamNode(answer, teamId, itemId);
+      const isClosed = (state: unknown) =>
+        CLOSED_TYPES.has(str(obj(state).type));
+      if (isClosed(node.state)) return false;
+      const since = nodesOf(node.history).filter(
+        ({ createdAt }) => epochMs(createdAt) >= sinceMs,
+      );
+      return (
+        since.some(
+          ({ fromState, toState }) =>
+            isClosed(fromState) && OPEN_TYPES.has(str(obj(toState).type)),
+        ) ||
+        (since.length === nodesOf(node.history).length &&
+          obj(obj(node.history).pageInfo).hasNextPage === true)
+      );
     },
 
     async observeState(teamId: string, itemId: string, targetState: string) {
@@ -690,7 +735,7 @@ export function linearClient(
       targetState: string,
       refusal?: (read: ReadLinearIssue) => string | undefined,
       signal?: AbortSignal,
-    ): Promise<LinearWritten> {
+    ): Promise<Written> {
       const read = await readIssue(teamId, itemId, {
         openOnly: false,
         ...(signal && { signal }),
@@ -738,7 +783,7 @@ export function linearClient(
       configured: string,
       refusal?: (read: ReadLinearIssue) => string | undefined,
       signal?: AbortSignal,
-    ): Promise<LinearWritten> {
+    ): Promise<Written> {
       const read = await readIssue(teamId, itemId, {
         openOnly: false,
         ...(signal && { signal }),
@@ -762,7 +807,17 @@ export function linearClient(
       const isMarked = (c: { id: string; body: string }) =>
         c.id === id || c.body.includes(mark);
       const firstHit = read.comments.find(isMarked);
-      if (firstHit) return firstHit.updatedAtMs;
+      const receipt = ({
+        id,
+        updatedAtMs,
+      }: {
+        id: string;
+        updatedAtMs: number;
+      }) => ({
+        revision: updatedAtMs,
+        ...(read.issue.url ? { url: `${read.issue.url}#comment-${id}` } : {}),
+      });
+      if (firstHit) return receipt(firstHit);
       let page = read.commentsPageInfo;
       const seenCursors = new Set<string>();
       for (let count = 1; page.hasNextPage; count += 1) {
@@ -777,7 +832,7 @@ export function linearClient(
         seenCursors.add(page.endCursor);
         const next = await nextCommentPage(teamId, itemId, page.endCursor);
         const hit = next.raw.find(isMarked);
-        if (hit) return hit.updatedAtMs;
+        if (hit) return receipt(hit);
         page = next.pageInfo;
       }
       return undefined;
@@ -788,15 +843,19 @@ export function linearClient(
       itemId: string,
       body: string,
       mark: string,
-    ): Promise<LinearWritten> {
+    ): Promise<Written> {
       // Confirm org & team scope before posting.
-      await readIssue(teamId, itemId, { openOnly: false });
-      return await mutate(
+      const { issue } = await readIssue(teamId, itemId, { openOnly: false });
+      const id = commentIdOf(mark);
+      const result = await mutate(
         COMMENT_MUTATION,
-        { id: commentIdOf(mark), issueId: itemId, body },
+        { id, issueId: itemId, body },
         "commentCreate",
         "comment",
       );
+      return "revision" in result && issue.url
+        ? { ...result, url: `${issue.url}#comment-${id}` }
+        : result;
     },
   };
 }
