@@ -585,12 +585,14 @@ export function effectLedger(options: LedgerOptions) {
     asked: Effect,
     handOver: (effect: EffectTry) => Promise<HandedOver>,
     beforeHandOver?: () => Promise<void>,
+    beforeReserve?: () => void,
   ): Promise<EffectOutcome> {
     const { workId, attempt } = lease;
     const slot = slotOf(asked);
     const digest = effectDigest({ ...asked, workId, attempt });
     const before = await earlier(journal.tries(workId, attempt, slot), digest);
     if (before) return before;
+    beforeReserve?.();
     const request = {
       ...asked,
       workId,
@@ -646,7 +648,9 @@ export function effectLedger(options: LedgerOptions) {
       effect: Effect,
       handOver: (effect: EffectTry) => Promise<HandedOver>,
       beforeHandOver?: () => Promise<void>,
-    ) => inTurn(() => run(lease, effect, handOver, beforeHandOver)),
+      beforeReserve?: () => void,
+    ) =>
+      inTurn(() => run(lease, effect, handOver, beforeHandOver, beforeReserve)),
 
     /** The worker ended and nothing of it still runs. */
     exited: (

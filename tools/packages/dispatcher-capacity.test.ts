@@ -4,6 +4,7 @@
 import { Database } from "bun:sqlite";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   afterAll,
   beforeAll,
@@ -315,6 +316,89 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         world,
         "SELECT json_extract(details,'$.payload.accountWalls') FROM observation WHERE source='host-status' ORDER BY revision",
       ).map(([wall]) => JSON.parse(String(wall)));
+
+    test(
+      "an outside limit report survives a dispatcher start and names the skip",
+      async () => {
+        await using world = await openExecutionHost(suite, "outside-limit");
+        both(world, {});
+        const reset = Temporal.Instant.fromEpochMilliseconds(
+          world.clock.now() + 3_600_000,
+        ).toString();
+        const ran = Bun.spawnSync([
+          process.execPath,
+          join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
+          "report-limit",
+          "--config",
+          world.path("host.json"),
+          "--runner",
+          "codex",
+          "--reset",
+          reset,
+        ]);
+        expectSpawnExit(ran, 0, "report limit");
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        expect(await loop.event("runner-skipped")).toMatchObject({
+          runner: "codex",
+          reason: "An outside consumer reported the account limit",
+          until: reset,
+        });
+        expect(await loop.event("started")).toMatchObject({ runner: "claude" });
+        expect(orders(world)).toHaveLength(0);
+      },
+      SLOW,
+    );
+
+    test(
+      "holds a 40 percent weekly reserve before claiming and returns at reset",
+      async () => {
+        await using world = await openExecutionHost(suite, "weekly-reserve");
+        const resetsAtMs = world.clock.now() + 8_000;
+        world.planCodex({
+          limits: {
+            state: "ok",
+            resetsAtMs: null,
+            windows: [{ name: "weekly", usedPercent: 61, resetsAtMs }],
+          },
+        });
+        world.configure(
+          {},
+          {
+            runners: [
+              {
+                name: "codex",
+                kind: "codex",
+                model: "gpt-6.2-sol",
+                signIn: world.path("codex-home"),
+                slots: 1,
+                reserve: { weekly: 40 },
+              },
+            ],
+          },
+        );
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        expect(await loop.event("runner-skipped")).toMatchObject({
+          runner: "codex",
+          why: "limit",
+          reason: expect.stringContaining("weekly"),
+        });
+        expect(called(world, "perform")).toEqual([]);
+        expect(ends(world)).toEqual({});
+        await eventually(
+          "weekly window reset",
+          () => world.clock.now() >= resetsAtMs,
+        );
+        world.feed.push("repo.default-branch-moved", world.branchMoved());
+        await loop.event("runner-back");
+        expect(await loop.event("started")).toMatchObject({ runner: "codex" });
+        expect(orders(world)).toHaveLength(1);
+      },
+      SLOW,
+    );
 
     test(
       "a runner at its limit is passed over before the claim, and the Hub hears why",

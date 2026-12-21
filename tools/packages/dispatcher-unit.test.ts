@@ -487,6 +487,58 @@ describe("a runner that cannot work", () => {
     ]);
   });
 
+  test("reads a separate Claude login once per account and never gives it to a worker", async () => {
+    const quotaSource = join(scratch, "quota-profile");
+    mkdirSync(quotaSource, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(quotaSource, ".credentials.json"),
+      JSON.stringify({
+        claudeAiOauth: { accessToken: "fixture-quota-value" },
+      }),
+      { mode: 0o600 },
+    );
+    const first: Runner = {
+      ...RUNNER,
+      kind: "claude",
+      quotaSource,
+      reserve: { weekly: 40 },
+    };
+    const second = { ...first, name: "same-account", reserve: { weekly: 20 } };
+    const calls = join(scratch, "quota-calls");
+    const reset = nowMs + 90_000;
+    const say = JSON.stringify({
+      schema: "jig-runner-limits/v1",
+      state: "ok",
+      resetsAtMs: null,
+      reason: "reading",
+      windows: [{ name: "weekly", usedPercent: 61, resetsAtMs: reset }],
+    });
+    const seen = openRunners({
+      config: {
+        harness:
+          harness(`[ "$CLAUDE_CODE_OAUTH_TOKEN" = fixture-quota-value ] || exit 1
+        echo called >> '${calls}'
+        echo '${say}'`),
+        runners: [first, second],
+      },
+      unitSignIn: { [CLAUDE_SIGN_IN]: "fixture-worker-value" },
+      clock,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    const [reserved, available] = await Promise.all([
+      seen.ready(first, signal),
+      seen.ready(second, signal),
+    ]);
+    expect(reserved).toBeUndefined();
+    expect(available?.[CLAUDE_SIGN_IN]).toBe("fixture-worker-value");
+    expect(readFileSync(calls, "utf8")).toBe("called\n");
+    nowMs = reset;
+    expect(await seen.ready(first, signal)).toMatchObject({
+      [CLAUDE_SIGN_IN]: "fixture-worker-value",
+    });
+  });
+
   test("with a failed sign-in is used again once that is renewed", async () => {
     writeFileSync(auth, "{}");
     const { runners, told } = open(limits("credential-revoked", null));

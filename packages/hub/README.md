@@ -654,6 +654,8 @@ agent, with a number of slots:
 | `kind` | The agent's program: `claude` or `codex`. |
 | `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind. |
 | `signIn` | Where the runner's sign-in is, as an absolute path. For `claude`, a private file like `agent.env`; without it, `agent.env` itself. For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, the `CODEX_HOME` of the dispatcher's environment. |
+| `reserve` | Percentages kept for other consumers in the `short` and `weekly` windows. For example, `{"weekly": 40}` stops new launches at 60% used, until that window resets. |
+| `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
@@ -664,6 +666,19 @@ runner. The host looks again at the offers beyond the slots as soon as a slot is
 free. An offer ends after ten minutes. The Hub then replaces the offer of an
 issue with the [pickup label](#offers-without-the-command), so that issue keeps
 waiting. An issue that you offered with `dispatch` needs the command again.
+
+For a Claude subscription, sign into Claude Code with `CLAUDE_CONFIG_DIR`
+pointing to the private quota directory on this host. The dispatcher reads the
+full sign-in's `.credentials.json` only for `jig limits claude`. Keep using the
+setup token for the agent itself. A quota reading is reused across runners
+that name the same sign-in source, within the probe's governed read budget.
+When a window is absent or unreadable, dispatch continues.
+
+A consumer sharing a runner's account can report a reached limit from the host
+using the dispatcher command `report-limit --config <file> --runner <name>`.
+Add `--reset <ISO timestamp>` when the service names its reset. Otherwise the
+host holds the account for one hour. Work shows the account wall, and the host
+journal records that it came from an outside consumer.
 
 **To choose the runner of one issue**, give the issue the label `runner:<name>`
 before you dispatch it. Then it waits for that runner. The host does not claim an

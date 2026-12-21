@@ -1,0 +1,179 @@
+// The host reads quotas without an agent. The credential used for a Claude
+// usage read belongs to the limits command alone.
+import { createHash } from "node:crypto";
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { readPrivate, writePrivate } from "../private-file.ts";
+import type { HostConfig, QuotaWindow, Runner } from "./config.ts";
+import { holdAlone } from "./process.ts";
+
+export const DEFAULT_LIMIT_MS = 3_600_000;
+const LONGEST_MS = 31 * 86_400_000;
+const REUSE_MS = 60_000;
+
+export interface Window {
+  readonly name: string;
+  readonly usedPercent: number;
+  readonly resetsAtMs: number;
+}
+
+export interface Look {
+  readonly state: string;
+  readonly resetsAtMs: number | null;
+  readonly reason: string;
+  readonly windows?: unknown;
+}
+
+export function quotaPrivatePaths(
+  runners: readonly Runner[],
+): Record<string, string> {
+  const paths = runners.flatMap(({ quotaSource }) =>
+    quotaSource ? [quotaSource] : [],
+  );
+  return paths.length > 0
+    ? { JIG_QUOTA_PRIVATE_PATHS: JSON.stringify(paths) }
+    : {};
+}
+
+export function quotaSignIn(profile: string): string | undefined {
+  try {
+    const file = join(profile, ".credentials.json");
+    const info = lstatSync(file);
+    if (!info.isFile() || (info.mode & 0o077) !== 0 || info.size > 64_000)
+      return undefined;
+    const value: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (!value || typeof value !== "object" || !("claudeAiOauth" in value))
+      return undefined;
+    const oauth = value.claudeAiOauth;
+    if (!oauth || typeof oauth !== "object" || !("accessToken" in oauth))
+      return undefined;
+    return typeof oauth.accessToken === "string"
+      ? oauth.accessToken
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function credentialOf(runner: Runner): string {
+  const signIn =
+    runner.signIn ??
+    (runner.kind === "codex" ? process.env.CODEX_HOME : undefined);
+  const named = runner.quotaSource ?? signIn;
+  if (!named) return runner.name;
+  try {
+    return realpathSync(named);
+  } catch {
+    return resolve(named);
+  }
+}
+
+export const accountOf = (runner: Runner) =>
+  `${runner.kind}:${credentialOf(runner)}`;
+
+function isWindow(value: unknown): value is Window {
+  if (!value || typeof value !== "object") return false;
+  const { name, usedPercent, resetsAtMs } = value as Record<string, unknown>;
+  return (
+    (name === "short" || name === "weekly") &&
+    typeof usedPercent === "number" &&
+    Number.isFinite(usedPercent) &&
+    usedPercent >= 0 &&
+    typeof resetsAtMs === "number" &&
+    Number.isSafeInteger(resetsAtMs)
+  );
+}
+
+function activeWindows(value: unknown, nowMs: number): Window[] {
+  return Array.isArray(value)
+    ? value.filter(isWindow).filter((window) => window.resetsAtMs > nowMs)
+    : [];
+}
+
+export function reserveReached(
+  look: Look,
+  reserve: Runner["reserve"],
+  nowMs: number,
+): { reason: string; resetsAtMs: number } | undefined {
+  if (look.state !== "ok" || !reserve) return undefined;
+  const reached = activeWindows(look.windows, nowMs).filter((window) => {
+    const kept = reserve[window.name as QuotaWindow];
+    return kept !== undefined && window.usedPercent >= 100 - kept;
+  });
+  if (reached.length === 0) return undefined;
+  return {
+    reason: `The ${reached.map(({ name }) => name).join(" and ")} quota reached the configured reserve`,
+    resetsAtMs: Math.max(...reached.map(({ resetsAtMs }) => resetsAtMs)),
+  };
+}
+
+export function sharedQuota(clock: { now(): number }) {
+  const cached = new Map<
+    string,
+    { until: number; read: Promise<Look | undefined> }
+  >();
+  return function read(runner: Runner, ask: () => Promise<Look | undefined>) {
+    const key = accountOf(runner);
+    const now = clock.now();
+    const previous = cached.get(key);
+    if (previous && now < previous.until) return previous.read;
+    const entry = {
+      until: Number.POSITIVE_INFINITY,
+      read: ask().then(
+        (seen) => {
+          const at = clock.now();
+          const resets = activeWindows(seen?.windows, at).map(
+            ({ resetsAtMs }) => resetsAtMs,
+          );
+          const reset = seen?.resetsAtMs;
+          if (reset && reset > at) resets.push(reset);
+          entry.until = Math.min(at + REUSE_MS, ...resets);
+          return seen;
+        },
+        (error: unknown) => {
+          cached.delete(key);
+          throw error;
+        },
+      ),
+    };
+    cached.set(key, entry);
+    return entry.read;
+  };
+}
+
+type ReportsConfig = Pick<HostConfig, "state" | "instance">;
+function reportFile(config: ReportsConfig, runner: Runner) {
+  const key = createHash("sha256").update(accountOf(runner)).digest("hex");
+  return join(config.state, `${config.instance}.limit-${key}`);
+}
+
+function recorded(file: string): number | undefined {
+  const raw = readPrivate(file);
+  const reset = Number(raw);
+  return Number.isSafeInteger(reset) && reset > 0 ? reset : undefined;
+}
+
+export function outsideLimit(config: ReportsConfig, runner: Runner) {
+  try {
+    return recorded(reportFile(config, runner));
+  } catch {
+    return undefined;
+  }
+}
+
+export function reportLimit(
+  config: ReportsConfig,
+  runner: Runner,
+  atMs: number,
+  resetsAtMs = atMs + DEFAULT_LIMIT_MS,
+) {
+  mkdirSync(config.state, { recursive: true, mode: 0o700 });
+  const file = reportFile(config, runner);
+  using _writer = holdAlone(`${file}.lock`);
+  const until = Math.max(
+    recorded(file) ?? 0,
+    Math.min(resetsAtMs, atMs + LONGEST_MS),
+  );
+  writePrivate(file, String(until));
+  return until;
+}

@@ -343,14 +343,14 @@ function entered(
     ...tops,
     ...shownFor(prepared, snapshotPath, binding, record.harness.path, scratch),
   ];
-  if (
-    mergeMountExposes(
-      env.JIG_MERGE_PRIVATE_PATHS,
-      shown.flatMap(({ from }) => (from ? [from] : [])),
-    )
-  )
+  const sources = shown.flatMap(({ from }) => (from ? [from] : []));
+  if (mergeMountExposes(env.JIG_MERGE_PRIVATE_PATHS, sources))
     return unavailable(
       `${tool.id} was not started: a managed mount exposes the publisher's private files`,
+    );
+  if (mergeMountExposes(env.JIG_QUOTA_PRIVATE_PATHS, sources, true))
+    return unavailable(
+      `${tool.id} was not started: a managed mount exposes the host's quota profile`,
     );
   const expected: Expected = {
     tool: tool.id,

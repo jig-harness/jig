@@ -19,6 +19,8 @@ type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
   typeof value === "string" && Object.hasOwn(KINDS, value);
 const MOST_SLOTS = 200;
+const QUOTA_WINDOWS = ["short", "weekly"] as const;
+export type QuotaWindow = (typeof QUOTA_WINDOWS)[number];
 
 /** One agent this host may start: which, how, and how many at once. */
 export interface Runner {
@@ -33,6 +35,9 @@ export interface Runner {
   /** Where its sign-in is: a private file for Claude Code, and a directory for
    * Codex. Without one, either gets the sign-in that the unit names. */
   readonly signIn?: string;
+  /** A full Claude login for quota reads, kept outside every agent mount. */
+  readonly quotaSource?: string;
+  readonly reserve?: Readonly<Partial<Record<QuotaWindow, number>>>;
 }
 
 export interface HostConfig {
@@ -168,8 +173,45 @@ function readExecution(execution: Fields) {
   };
 }
 
+function quotaOf(
+  runner: Fields,
+  kind: Kind,
+): Pick<Runner, "quotaSource" | "reserve"> {
+  if (runner.quotaSource !== undefined && kind !== "claude")
+    throw invalid('"quotaSource" is a full Claude sign-in directory');
+  const reserve =
+    runner.reserve === undefined
+      ? undefined
+      : fields(runner.reserve, "reserve", [...QUOTA_WINDOWS]);
+  if (
+    reserve &&
+    Object.values(reserve).some(
+      (value) =>
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > 100,
+    )
+  )
+    throw invalid('"reserve" percentages are between 0 and 100');
+  return {
+    ...(runner.quotaSource === undefined
+      ? {}
+      : { quotaSource: path(runner, "quotaSource") }),
+    ...(reserve === undefined ? {} : { reserve }),
+  };
+}
+
 function readRunner(value: unknown): Runner {
-  const allowed = ["name", "kind", "slots", "signIn", ...EXECUTION];
+  const allowed = [
+    "name",
+    "kind",
+    "slots",
+    "signIn",
+    "quotaSource",
+    "reserve",
+    ...EXECUTION,
+  ];
   const runner = fields(value, "A runner", allowed);
   const { kind } = runner;
   if (!isKind(kind))
@@ -187,6 +229,7 @@ function readRunner(value: unknown): Runner {
     kind,
     slots: count(runner, "slots", MOST_SLOTS),
     ...execution,
+    ...quotaOf(runner, kind),
     ...(runner.signIn === undefined ? {} : { signIn: path(runner, "signIn") }),
   };
 }
