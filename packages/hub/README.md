@@ -1522,7 +1522,8 @@ bun main.js bind-source hub.json list
 
 The Hub reads the source within half a minute, without a restart. A second
 `bind` changes nothing. `list` shows each configured source: `served`,
-`not-bound`, `restore-unconfirmed` or why a registry gave no answer, and whether
+`not-bound`, `restore-unconfirmed`, `registry-required` or why a registry gave no
+answer, and whether
 the binding is in the `hub` or in a `registry`.
 
 `bind-source hub.json remove example-owner/sample` ends a binding. It is refused
@@ -1550,8 +1551,30 @@ backup are shut out: they read there that the source is not theirs. It costs a
 repository, a [ruleset](../../GLOSSARY.md#ruleset) and a token that reads both.
 It is optional, and can be added at any time.
 
-The [registry guide](src/core/source-bindings/README.md#the-github-registry)
-shows how to make one. Then name it in `sources` and restart the Hub:
+A source that this Hub works moves with its history and its generation. The
+Hub makes the registry decide first and then writes to it, so at every moment one
+place decides, also when a step fails:
+
+1. Make the registry as the
+   [registry guide](src/core/source-bindings/README.md#the-github-registry) shows,
+   with a token that reads it for the Hub and one that writes it for you.
+2. Let the owner's open work end. [Pause](#run-work-on-a-host) its hosts if
+   needed.
+3. Name the registry in `sources`, as below, and restart the Hub. From now on
+   the registry decides, and the Hub starts nothing that it does not bind.
+4. Bring the bindings over. The file with your writing token has mode `0600`.
+   Only this command reads it, never the running Hub:
+
+   ```sh
+   bun main.js bind-source hub.json to-registry example-owner --token-file writer-token
+   ```
+
+   The Hub works the sources again a few seconds later. Every version arrives in one
+   update of the registry's branch, or none does. If the command
+   stops or is refused on the way, correct the cause and run it again: it adds
+   only what is missing. While work is open it is refused as `work-open`. A
+   registry with another history of a source is refused as `registry-disagrees`
+   and left as it is.
 
 ```json
 "registries": [
@@ -1571,11 +1594,22 @@ shows how to make one. Then name it in `sources` and restart the Hub:
 "registryTokenFile": "/run/secrets/hub-registry-token"
 ```
 
-From then on the registry alone decides for that owner. If it is missing, cannot
-be read or does not bind a source here, the Hub does not work the source. It
-never falls back to a record in its own store, and `bind-source` refuses to
-change one. So write the bindings into the registry before you name it. No command
-moves them from the store yet.
+If the registry is missing, cannot be read or does not bind a source here, the
+Hub does not work the source. It never falls back to a record in its own store,
+and `bind-source` refuses to change one. After `to-registry` that stays so when
+somebody removes the entry from `registries`: the owner's sources then wait as
+`registry-required` until the entry is back.
+
+**Back to the Hub's store.** This lifts the protection against a second Hub, so
+the command says so and is refused until you add `--without-outside-check`:
+
+```sh
+bun main.js bind-source hub.json from-registry example-owner --without-outside-check
+```
+
+It copies the registry's later versions into the store. The registry goes on
+deciding until you remove its entry from `registries` and restart the Hub, so do
+that next. The records in the registry stay as they are.
 
 - **`registries`** takes the entries of the
   [registry configuration](src/core/source-bindings/README.md#the-github-registry).

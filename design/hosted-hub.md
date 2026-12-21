@@ -419,7 +419,12 @@ the forge gives no clear answer.
 **In a registry.** Once the operator's configuration names a registry for an
 owner, only the registry counts for that owner. When it is missing, unreadable
 or silent about a source, the hub does not work the source. It never falls back
-to its store. The rest of this section describes the registry.
+to its store. One command moves an owner's bindings there. The hub first
+records in its store that a registry now decides for this owner, with no work of the
+owner open. Then the operator's own process writes the missing versions in one
+conditional update. Running it again completes a move that ended between the two.
+That record stays: without the configured registry the owner's sources wait. Only an
+explicit command, which warns about what is lost, ends it. The rest of this section describes the registry.
 
 Keep mode history under the repository owner's control at the forge,
 outside the default branch, checkout and hub backups. Key it by stable

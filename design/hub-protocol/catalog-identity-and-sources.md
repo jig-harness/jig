@@ -162,7 +162,8 @@ Detailed specifications for Boundaries 1, 2 and 3. See
   proof that the source is unmanaged. A store binding is a
   `ModeRecord` as below, and holds only while its owner is confirmed for the
   current `recoveryEpoch`: a restore ends the confirmation, and only an operator
-  gives it again. Other callers cannot read a hub's store
+  gives it again. An owner whose bindings moved into a registry is marked so
+  in the store, which then answers for none of its sources. Other callers cannot read a hub's store
   ([ADR-0035](../../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)).
 - **Registry location, format and unambiguous proof of unmanaged status:**
   - **Discovery (never from repository checkout):** Each forge organization or
