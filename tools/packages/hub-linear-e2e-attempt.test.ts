@@ -237,8 +237,8 @@ describe("Linear production hostAttempts integration", () => {
 
     await effects.linear?.claim(offer2, grant2, signal);
     await world.pollLinear();
-    // Reassign to Alice (human override) and re-poll Linear.
-    issue.assignee = { id: "user-alice", displayName: "Alice" };
+    // Reassign to a different user with the SAME displayName -> must still invalidate!
+    issue.assignee = { id: "user-impostor", displayName: VIEWER_A.displayName };
     issue.updatedAt = "2026-12-20T12:00:00.000Z";
     await world.pollLinear();
 

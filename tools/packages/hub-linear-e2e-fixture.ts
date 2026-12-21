@@ -410,57 +410,55 @@ export function startStandInLinearServer(
     });
   }
 
-  function handleQuery(
+  function userReply(org: OrgConfig, id: string): Response {
+    const user =
+      id === org.viewer.id
+        ? org.viewer
+        : id
+          ? { id, displayName: `User ${id}` }
+          : null;
+    return Response.json({
+      data: { organization: { id: org.orgId }, user },
+    });
+  }
+
+  function allIssuesReply(
     org: OrgConfig,
-    query: string,
-    variables: Record<string, unknown>,
+    teamId: string,
+    states: readonly StandInLinearState[] | undefined,
   ): Response {
-    const teamId = typeof variables.team === "string" ? variables.team : "";
-    const states = org.teams[teamId];
-    if (query.includes("JigProbe"))
-      return Response.json({ data: { organization: { id: org.orgId } } });
-    if (query.includes("JigHostLinearUser")) {
-      const id = typeof variables.id === "string" ? variables.id : "";
-      const user =
-        id === org.viewer.id
-          ? org.viewer
-          : id
-            ? { id, displayName: `User ${id}` }
-            : null;
-      return Response.json({
-        data: { organization: { id: org.orgId }, user },
-      });
-    }
-    if (query.includes("JigLinearOpenIssues"))
-      return openIssuesReply(org, teamId, states);
-    if (query.includes("JigLinearIssues")) {
-      const all = [...issues.values()].filter(
-        (i) => i.orgId === org.orgId && i.teamId === teamId && !i.trashed,
-      );
-      return Response.json({
-        data: {
-          organization: { id: org.orgId },
-          team: states
-            ? {
-                id: teamId,
-                issues: {
-                  nodes: all.map((i) => ({ id: i.id, trashed: i.trashed })),
-                  pageInfo: { hasNextPage: false, endCursor: null },
-                },
-              }
-            : null,
-        },
-      });
-    }
-    const issueId = typeof variables.issue === "string" ? variables.issue : "";
+    const all = [...issues.values()].filter(
+      (i) => i.orgId === org.orgId && i.teamId === teamId && !i.trashed,
+    );
+    return Response.json({
+      data: {
+        organization: { id: org.orgId },
+        team: states
+          ? {
+              id: teamId,
+              issues: {
+                nodes: all.map((i) => ({ id: i.id, trashed: i.trashed })),
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            }
+          : null,
+      },
+    });
+  }
+
+  function singleIssueReply(
+    org: OrgConfig,
+    teamId: string,
+    states: readonly StandInLinearState[] | undefined,
+    issueId: string,
+    commentAfter?: string,
+  ): Response {
     const found = issues.get(issueId);
     const inTeam =
       found && found.orgId === org.orgId && found.teamId === teamId
         ? found
         : undefined;
     const elsewhere = found && found.orgId === org.orgId ? found : undefined;
-    const commentAfter =
-      typeof variables.after === "string" ? variables.after : undefined;
     return Response.json({
       data: {
         organization: { id: org.orgId },
@@ -481,6 +479,30 @@ export function startStandInLinearServer(
         },
       },
     });
+  }
+
+  function handleQuery(
+    org: OrgConfig,
+    query: string,
+    variables: Record<string, unknown>,
+  ): Response {
+    const teamId = typeof variables.team === "string" ? variables.team : "";
+    const states = org.teams[teamId];
+    if (query.includes("JigProbe"))
+      return Response.json({ data: { organization: { id: org.orgId } } });
+    if (query.includes("JigHostLinearUser"))
+      return userReply(
+        org,
+        typeof variables.id === "string" ? variables.id : "",
+      );
+    if (query.includes("JigLinearOpenIssues"))
+      return openIssuesReply(org, teamId, states);
+    if (query.includes("JigLinearIssues"))
+      return allIssuesReply(org, teamId, states);
+    const issueId = typeof variables.issue === "string" ? variables.issue : "";
+    const commentAfter =
+      typeof variables.after === "string" ? variables.after : undefined;
+    return singleIssueReply(org, teamId, states, issueId, commentAfter);
   }
 
   const server = Bun.serve({

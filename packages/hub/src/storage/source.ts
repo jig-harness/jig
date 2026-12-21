@@ -406,7 +406,10 @@ function sameAfterClaim(
     return false;
   if (claimed.stateMoved !== undefined && cObs.state !== claimed.stateMoved)
     return false;
-  if (claimed.assignedTo !== undefined && cObs.assignee !== claimed.assignedTo)
+  if (
+    claimed.assignedTo !== undefined &&
+    cObs.assigneeId !== claimed.assignedTo
+  )
     return false;
   const strip = (obs: Record<string, unknown>) => {
     const copy = { ...obs };
@@ -414,7 +417,10 @@ function sameAfterClaim(
       delete copy.state;
       delete copy.workflowState;
     }
-    if (claimed.assignedTo !== undefined) delete copy.assignee;
+    if (claimed.assignedTo !== undefined) {
+      delete copy.assignee;
+      delete copy.assigneeId;
+    }
     return copy;
   };
   return (

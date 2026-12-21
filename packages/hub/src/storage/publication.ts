@@ -171,8 +171,10 @@ export function openedPulls(
               AND json_extract(t.value,'$.kind')='branch'
               AND EXISTS (
                 SELECT 1 FROM partition_head AS ph
-                WHERE ph.p='repo:' || json_extract(json_extract(t.value,'$.id'),'$[0]')
-                  || ':' || json_extract(json_extract(t.value,'$.id'),'$[1]')
+                WHERE ph.p='repo:' || json_array(
+                  json_extract(json_extract(t.value,'$.id'),'$[0]'),
+                  json_extract(json_extract(t.value,'$.id'),'$[1]')
+                )
               ) LIMIT 1) AS branch_target
         FROM effect AS e JOIN attempt AS a
           ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no

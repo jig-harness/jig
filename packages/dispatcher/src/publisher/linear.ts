@@ -13,7 +13,7 @@ import type {
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import type { Written } from "./tracker.ts";
 
-export type SnapshotTracker = NonNullable<WorkerSnapshotFile["tracker"]>;
+type SnapshotTracker = NonNullable<WorkerSnapshotFile["tracker"]>;
 type SnapshotComment = NonNullable<SnapshotTracker["comments"]>[number];
 type SnapshotLink = NonNullable<SnapshotTracker["links"]>[number];
 type SnapshotAttachment = NonNullable<SnapshotTracker["attachments"]>[number];
@@ -628,11 +628,10 @@ export function linearClient(
     async observeAssign(
       teamId: string,
       itemId: string,
-      targetAssignee: string,
+      targetAssigneeId: string,
     ) {
       const read = await readIssue(teamId, itemId, { openOnly: false });
-      return read.assigneeId === targetAssignee ||
-        read.assigneeDisplayName === targetAssignee
+      return read.assigneeId === targetAssigneeId
         ? read.updatedAtMs
         : undefined;
     },

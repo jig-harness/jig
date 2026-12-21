@@ -33,6 +33,7 @@ import {
   tokenUse,
 } from "../../packages/dispatcher/src/publisher/settings.ts";
 import { isWorkerSnapshotFile } from "../../packages/protocol/src/worker-files.ts";
+import { sourceItemOf } from "../../packages/hub/src/storage/work-id.ts";
 import {
   DEFAULT_STATES,
   LINEAR_WRITE_KEY_A,
@@ -43,6 +44,7 @@ import {
   ORG_B,
   OTHER_REPO,
   REPO,
+  REPO_ID,
   startStandInLinearServer,
   TEAM_A,
   TEAM_B,
@@ -689,9 +691,25 @@ describe("Linear end-to-end host lifecycle", () => {
     );
     expect(commitSubject).toContain("ENG-42");
 
-    // Merge PR -> Hub offers follow-up -> host settles Linear issue.
+    // Merge PR -> Hub links the Linear issue to its opened GitHub PR and offers follow-up.
     world.tracker.merge(pull.number, "squash");
     await world.recordMergedPr(pull.number);
+    const issueRef = sourceItemOf(`issue:${ORG_A}:${TEAM_A}:lin-42`);
+    expect(issueRef).toBeDefined();
+    if (issueRef) {
+      expect(
+        world.storage.linkedItems(issueRef, [REPO_ID]).published,
+      ).toMatchObject([
+        {
+          repoId: REPO,
+          peer: {
+            partition: `repo:["github.com","${REPO_ID}"]`,
+            repositoryId: REPO_ID,
+            prNumber: pull.number,
+          },
+        },
+      ]);
+    }
     await world.offerFollowup(pull.number);
     const followupRun = await runChildHost({
       mode: "followup",
