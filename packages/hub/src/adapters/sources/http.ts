@@ -37,6 +37,8 @@ export interface HttpRequest {
   /** A GraphQL query and its variables, sent as JSON by a POST. Without it the
    * request is a GET. */
   readonly graphql?: Fields;
+  /** The body of a REST write, sent as JSON by a POST. */
+  readonly write?: Fields;
   /** An asynchronous REST action that answers with an empty 202. */
   readonly acceptedPost?: true;
   /** Keep a whole number that JavaScript would round as its text. */
@@ -222,21 +224,20 @@ async function sendAs(
   request: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
   const { url, headers, graphql, acceptedPost, deadline } = request;
+  const json = graphql ?? request.write;
   const timeout = AbortSignal.timeout(
     Math.max(1, Math.ceil(deadline.remainingMs())),
   );
   try {
     const response = await fetch(url, {
-      method: graphql === undefined && !acceptedPost ? "GET" : "POST",
+      method: json === undefined && !acceptedPost ? "GET" : "POST",
       headers: {
         "User-Agent": "jig-hub",
         Authorization: authorization,
         ...headers,
-        ...(graphql === undefined
-          ? {}
-          : { "Content-Type": "application/json" }),
+        ...(json === undefined ? {} : { "Content-Type": "application/json" }),
       },
-      ...(graphql === undefined ? {} : { body: JSON.stringify(graphql) }),
+      ...(json === undefined ? {} : { body: JSON.stringify(json) }),
       redirect: "manual",
       tls: { rejectUnauthorized: true },
       signal: AbortSignal.any(

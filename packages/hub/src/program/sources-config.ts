@@ -410,6 +410,20 @@ export const inNamedRegistry = (
       : location.trackerInstanceIds.includes(subject.trackerInstanceId),
   );
 
+/** The IDs of the repositories and teams that a named registry binds. */
+export const registrySources = (
+  config: SourcesConfig | undefined,
+): readonly string[] =>
+  (config ? configuredSubjects(config) : []).flatMap((subject) =>
+    config && inNamedRegistry(config, subject)
+      ? [
+          subject.kind === "repository"
+            ? subject.repoId
+            : subject.trackerNamespace,
+        ]
+      : [],
+  );
+
 /** The repositories the Hub reads itself, as a connector's grant names them. */
 export const readRepositories = (
   config: SourcesConfig | undefined,

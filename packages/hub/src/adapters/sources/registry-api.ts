@@ -1,13 +1,15 @@
-// Scope: how the running Hub reads a source-binding registry on GitHub. Each
-// request is a governed call of its own. The Hub only verifies bindings here:
-// a write is refused before anything is sent, whatever the token may do.
+// Scope: how the Hub's programs reach a source-binding registry on GitHub. Each
+// request is a governed call of its own. The running Hub only verifies bindings
+// here: a write is refused before anything is sent, whatever the token may do.
+// Only the operator's command that carries bindings over may write, and none of
+// its writes is sent twice.
 import { type Deadline, startDeadline } from "../../core/clock.ts";
 import {
   type GovernedDependencies,
   governedCall,
   type ProbeSend,
 } from "../../core/governed-call.ts";
-import { type Fields, fieldsOf } from "../source-bindings/answer-fields.ts";
+import { fieldsOf } from "../source-bindings/answer-fields.ts";
 import type {
   CallFailure,
   GitHubApi,
@@ -33,6 +35,8 @@ export interface RegistryApiOptions extends HttpOptions {
   readonly key: string;
   /** Undefined while the token has ended and is not renewed. */
   readonly token: () => string | undefined;
+  /** Allow what adds a commit to the registry. */
+  readonly writes?: true;
 }
 
 type Bounds =
@@ -44,6 +48,9 @@ type Called<Value> =
 
 const failed = (code: string, reason: string) =>
   ({ ok: false, failure: { code, reason } }) as const;
+
+/** The routes that create a Git object, which no branch holds yet. */
+const GIT_OBJECT = /^repos\/[^/]+\/[^/]+\/git\/(?:trees|commits)$/;
 
 const READ_ONLY = failed("invalid", "the Hub only reads the registry");
 
@@ -71,10 +78,12 @@ export function createRegistryApi(options: RegistryApiOptions): {
 } {
   const { governed, key, token, requestId } = options;
 
+  type Sent = Pick<HttpRequest, "graphql" | "write">;
+
   const request = (
     url: string,
     deadline: Deadline,
-    graphql?: Fields,
+    sent: Sent = {},
   ): HttpRequest => {
     const bearer = token();
     return {
@@ -85,7 +94,7 @@ export function createRegistryApi(options: RegistryApiOptions): {
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
       },
-      ...(graphql === undefined ? {} : { graphql }),
+      ...sent,
       deadline,
     };
   };
@@ -93,7 +102,8 @@ export function createRegistryApi(options: RegistryApiOptions): {
   async function call(
     url: string,
     { signal, deadlineAt }: Pick<Bounds, "signal" | "deadlineAt">,
-    graphql?: Fields,
+    sent: Sent = {},
+    send: typeof sendRead = sendRead,
   ): Promise<Called<HttpAnswer>> {
     let status = 0;
     const noting: Fetch = async (address, init) => {
@@ -111,10 +121,7 @@ export function createRegistryApi(options: RegistryApiOptions): {
       }),
       requestId: requestId(),
       send: ({ deadline }) =>
-        sendRead(
-          { ...options, fetch: noting },
-          request(url, deadline, graphql),
-        ),
+        send({ ...options, fetch: noting }, request(url, deadline, sent)),
     });
     if (outcome.ok) return outcome;
     const { code } = outcome.failure;
@@ -129,11 +136,14 @@ export function createRegistryApi(options: RegistryApiOptions): {
 
   const api: GitHubApi = {
     async graphql({ query, variables, ...bounds }) {
-      if (!/^\s*query\b/.test(query)) return READ_ONLY;
-      const answer = await call(`${ORIGIN}/graphql`, bounds, {
-        query,
-        variables,
-      });
+      const isRead = /^\s*query\b/.test(query);
+      if (!isRead && !options.writes) return READ_ONLY;
+      const answer = await call(
+        `${ORIGIN}/graphql`,
+        bounds,
+        { graphql: { query, variables } },
+        isRead ? sendRead : sendOnce,
+      );
       if (!answer.ok) return answer;
       const errors = errorsOf(answer.value.body);
       if (errors.length > 0)
@@ -146,8 +156,20 @@ export function createRegistryApi(options: RegistryApiOptions): {
       return { ok: true, value: fieldsOf(answer.value.body)?.data ?? null };
     },
     async rest({ method = "GET", path, body, ...bounds }) {
-      if (method !== "GET" || body !== undefined) return READ_ONLY;
-      const answer = await call(`${ORIGIN}/${path}`, bounds);
+      const isRead = method === "GET" && body === undefined;
+      if (
+        !isRead &&
+        !(options.writes && method === "POST" && body && GIT_OBJECT.test(path))
+      )
+        return READ_ONLY;
+      const answer = await (isRead
+        ? call(`${ORIGIN}/${path}`, bounds)
+        : call(
+            `${ORIGIN}/${path}`,
+            bounds,
+            body ? { write: body } : {},
+            sendOnce,
+          ));
       return answer.ok
         ? { ok: true, value: { body: JSON.stringify(answer.value.body) } }
         : answer;

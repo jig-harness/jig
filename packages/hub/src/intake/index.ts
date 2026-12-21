@@ -34,6 +34,7 @@ export {
   type ScopeAnswer,
   type SourceScope,
   type StoredScope,
+  REGISTRY_REQUIRED,
   UNCONFIRMED,
 } from "./scope.ts";
 export type {

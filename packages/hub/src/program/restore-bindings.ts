@@ -8,7 +8,7 @@ import type { HubClock } from "../core/clock.ts";
 import type { LogInput } from "../core/log-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import { Refusal } from "./failure.ts";
-import { governance, KEYS, sourceScope } from "./sources.ts";
+import { governance, KEYS, registriesOf, sourceScope } from "./sources.ts";
 import { registryApis } from "./source-owners.ts";
 import {
   configuredSubjects,
@@ -22,9 +22,9 @@ export interface RestoreBindingsOptions {
   readonly clock: HubClock;
   readonly fetch: Fetch;
   readonly log: (entry: LogInput) => void;
-  /** Whether the backup itself keeps the binding of this source. The restore
-   * pauses its owner until the operator confirms it, so nothing is asked. */
-  readonly inBackup: (subject: SourceSubject) => boolean;
+  /** Whether the restored store will hold the binding of this source itself. The
+   * restore pauses its owner until the operator confirms it, so nothing is asked. */
+  readonly keptHere: (subject: SourceSubject) => boolean;
 }
 
 /** The refusals that come from not reading the registry at all, rather than
@@ -51,7 +51,7 @@ export async function verifyBindings({
   clock,
   fetch,
   log,
-  inBackup,
+  keptHere,
 }: RestoreBindingsOptions): Promise<readonly string[]> {
   const governed = governance({ config, clock });
   const registry = registryApis(config, KEYS.registry, (owner) =>
@@ -67,7 +67,11 @@ export async function verifyBindings({
   );
   const scope = sourceScope({
     config,
-    apiOf: (owner) => registry(owner).api,
+    registries: registriesOf(
+      config,
+      (owner) => registry(owner).api,
+      clock.wallMs,
+    ),
     instanceId,
     stored: () => undefined,
     nowMs: clock.wallMs,
@@ -75,7 +79,7 @@ export async function verifyBindings({
   const refused: string[] = [];
   let unread = false;
   for (const subject of configuredSubjects(config)) {
-    if (!inNamedRegistry(config, subject) && inBackup(subject)) continue;
+    if (!inNamedRegistry(config, subject) && keptHere(subject)) continue;
     const answer = await scope.check(subject);
     if (answer.kind === "served") continue;
     const source = nameOf(config, subject);

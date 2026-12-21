@@ -306,9 +306,11 @@ async function bind(
 export async function openSources(
   instanceId: string,
   appLog?: (request: Request) => Promise<Response> | Response,
+  { bound = true } = {},
 ) {
   const registry = githubRegistry();
-  await bind(registry, instanceId);
+  if (bound) await bind(registry, instanceId);
+  else seed(registry.repository, [{ "README.md": "Source bindings.\n" }]);
   const asked: string[] = [];
   const state: SourceState = {
     down: false,

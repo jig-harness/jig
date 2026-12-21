@@ -195,7 +195,7 @@ test("a record that cannot be trusted refuses its own source only, and a check t
     const logged: LogInput[] = [];
     const verify = (clock = createSystemClock()) =>
       verifyBindings({
-        inBackup: () => false,
+        keptHere: () => false,
         config,
         instanceId: "hub",
         clock,

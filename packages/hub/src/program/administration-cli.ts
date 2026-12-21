@@ -6,8 +6,10 @@ import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
 import { administrationSocket } from "./administration-channel.ts";
+import { type Answer, carryOver } from "./carry-over.ts";
 import { readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
+import type { CarryOver } from "./registry-moves.ts";
 
 const COMMANDS = [
   "joins",
@@ -53,6 +55,8 @@ function readArguments(args: string[]) {
       checked: { type: "string" },
       sender: { type: "string" },
       destination: { type: "string" },
+      "token-file": { type: "string" },
+      "without-outside-check": { type: "boolean" },
     },
   });
 }
@@ -127,10 +131,25 @@ const messages: Record<
   },
   "bind-source": {
     takes: [1, 2],
-    message: (_values, [verb, target]) => ({
-      command: `bind-source-${verb}`,
-      target,
-    }),
+    message(values, [verb = "", target]) {
+      if ((verb === "list") !== (target === undefined))
+        throw new Refusal(
+          "invalid-configuration",
+          undefined,
+          "expected bind-source <configuration> list, or bind or remove with a repository or team, or confirm, to-registry or from-registry with an owner",
+        );
+      if ((verb === "to-registry") !== (values["token-file"] !== undefined))
+        throw new Refusal(
+          "invalid-configuration",
+          undefined,
+          "to-registry, and no other command, needs --token-file with a token that may write to the registry",
+        );
+      return {
+        command: `bind-source-${verb}`,
+        target,
+        withoutOutsideCheck: values["without-outside-check"],
+      };
+    },
   },
   "resolve-effect": {
     takes: [0, 1],
@@ -148,13 +167,16 @@ const messages: Record<
 };
 
 /** The message one command line stands for. */
-function commandMessage(command: Command, args: string[]): object {
+function commandMessage(command: Command, args: string[]) {
   const { values, positionals } = readArguments(args);
   const { takes, message } = messages[command];
   const [least, most] = typeof takes === "number" ? [takes, takes] : takes;
   if (positionals.length < least || positionals.length > most)
     throw new Refusal("invalid-configuration");
-  return message(values, positionals);
+  return {
+    message: message(values, positionals),
+    tokenFile: values["token-file"],
+  };
 }
 
 async function ask(databasePath: string, message: object) {
@@ -170,9 +192,7 @@ async function ask(databasePath: string, message: object) {
   } catch (cause) {
     throw new Refusal("hub-unreachable", cause);
   }
-  return answer as
-    | { readonly ok: true; readonly value: unknown }
-    | { readonly ok: false; readonly code: string; readonly reason: string };
+  return answer as Answer;
 }
 
 /** Text for a terminal. Another machine chose some of the names in it, so every
@@ -191,17 +211,25 @@ export async function administer(command: Command, args: string[]) {
   try {
     const [file, ...rest] = args;
     if (!file) throw new Refusal("invalid-configuration");
-    const { storage } = checked("invalid-configuration", () =>
+    const { storage, sources } = checked("invalid-configuration", () =>
       readConfig(file, "provision"),
     );
-    const message = checked("invalid-configuration", () =>
+    const { message, tokenFile } = checked("invalid-configuration", () =>
       commandMessage(command, rest),
     );
-    const answer = await ask(storage.databasePath, {
-      ...message,
-      instanceId: storage.instance.instanceId,
-      actor: userInfo().username,
-    });
+    const send = () =>
+      ask(storage.databasePath, {
+        ...message,
+        instanceId: storage.instance.instanceId,
+        actor: userInfo().username,
+      });
+    const answer =
+      tokenFile && sources
+        ? await carryOver(sources, tokenFile, async () => {
+            const said = await send();
+            return said.ok ? { ...said, value: said.value as CarryOver } : said;
+          })
+        : await send();
     if (answer.ok) return console.log(printable(JSON.stringify(answer.value)));
     console.error(printable(`${answer.code}: ${answer.reason}`));
   } catch (error) {

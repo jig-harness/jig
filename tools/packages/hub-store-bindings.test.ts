@@ -25,7 +25,9 @@ import {
 } from "./hub-merge-fixture.ts";
 import { hubFiles } from "./hub-restore-fixture.ts";
 import { type Action, PLACES, SUBJECT } from "./hub-store-bindings-fixture.ts";
-import { openWork } from "./hub-work-fixture.ts";
+import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
+import { ISSUE, openOffers } from "./hub-offers-fixture.ts";
+import { openWork, storeWork } from "./hub-work-fixture.ts";
 
 const fixture = join(import.meta.dirname, "hub-store-bindings-fixture.ts");
 
@@ -170,8 +172,88 @@ test("a merge from the dashboard waits while the store holds the repository back
 
   // The wish is kept, and goes on once the repository is bound again.
   expect((await hub.hub.bindSource(change)).ok).toBe(true);
-  expect(await reserve()).toMatchObject({
+  // A restore that nobody has confirmed holds it back just the same.
+  const inEpoch = (epoch: number) =>
+    storeWork(hub, (db) => {
+      db.run(
+        "UPDATE event_record SET body=json_set(body,'$.recoveryEpoch',?) WHERE family='source-owner'",
+        [epoch],
+      );
+    });
+  inEpoch(hub.hub.fence.recoveryEpoch - 1);
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "idle" },
+  });
+  expect((await reserve()).status).toBe(403);
+  inEpoch(hub.hub.fence.recoveryEpoch);
+
+  // From the reservation to the outcome the binding stays, because GitHub may
+  // merge at any moment between them.
+  const open = { ok: false, code: "exclusive-target-conflict" } as const;
+  const reserved = await reserve();
+  expect(reserved).toMatchObject({
     status: 200,
     payload: { step: "reserved" },
   });
+  expect(await hub.hub.removeSource(change)).toEqual(open);
+  const { reservation } = reserved.payload as { reservation: string };
+  expect(
+    await signed({
+      step: "consume",
+      requestId,
+      evidence: EVIDENCE,
+      reservation,
+    }),
+  ).toMatchObject({ status: 200, payload: { step: "admitted" } });
+  scratch.advance(3_600_000);
+  expect(await hub.hub.removeSource(change)).toEqual(open);
+  expect(
+    await signed({
+      step: "settle",
+      requestId,
+      reservation,
+      outcome: { kind: "merged", mergeCommitSha: "c".repeat(40) },
+    }),
+  ).toMatchObject({ status: 200 });
+  expect((await hub.hub.removeSource(change)).ok).toBe(true);
+});
+
+test("an offer decided after the binding ended is refused, whatever was found before", async () => {
+  await using offers = await openOffers();
+  const { hub, dispatch } = offers;
+  await offers.join();
+  const subject = {
+    kind: "repository",
+    forgeId: FORGE,
+    ownerId: "9001",
+    repoId: String(REPO_ID),
+  } as const;
+  const change = { subject, instanceId: "hub", actor: "operator" };
+  expect((await hub.hub.bindSource(change)).ok).toBe(true);
+  const removedFirst = {
+    ...hub.hub,
+    offerWork: async (...[terms]: Parameters<typeof hub.hub.offerWork>) => {
+      await hub.hub.removeSource(change);
+      return await hub.hub.offerWork(terms);
+    },
+  };
+  await expect(dispatch(ISSUE, {}, removedFirst)).rejects.toMatchObject({
+    code: "recovery-paused",
+  });
+  expect((await hub.hub.bindSource(change)).ok).toBe(true);
+  await dispatch();
+  // The offer is open now, so it is the removal that has to wait.
+  expect(await hub.hub.removeSource(change)).toMatchObject({ ok: false });
+});
+
+test("a clock that went back gives a removal that a registry accepts", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const change = { subject: SUBJECT, instanceId: "hub", actor: "operator" };
+  await hub.hub.bindSource(change);
+  scratch.advance(-60_000);
+  expect((await hub.hub.removeSource(change)).ok).toBe(true);
+  const { record } =
+    hub.hub.storedSource(SUBJECT, hub.hub.fence.recoveryEpoch) ?? {};
+  expect(record?.drainedRemoval?.drainedAtMs).toBe(record?.updatedAtMs);
 });

@@ -85,6 +85,17 @@ const commands: Readonly<
   "bind-source-list": (operations) => bindingsOf(operations).list(),
   "bind-source-confirm": (operations, input) =>
     bindingsOf(operations).confirm(text(input, "target"), text(input, "actor")),
+  "bind-source-to-registry": (operations, input) =>
+    bindingsOf(operations).toRegistry(
+      text(input, "target"),
+      text(input, "actor"),
+    ),
+  "bind-source-from-registry": (operations, input) =>
+    bindingsOf(operations).fromRegistry(
+      text(input, "target"),
+      text(input, "actor"),
+      input.withoutOutsideCheck === true,
+    ),
   joins: (operations) => operations.joins(),
   hosts: (operations) => operations.hosts(),
   approve: async (operations, input) => {

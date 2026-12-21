@@ -2,13 +2,9 @@ import { isAbsolute } from "node:path";
 import { existsSync } from "node:fs";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import type { LogInput } from "../core/log-record.ts";
-import {
-  type SourceSubject,
-  subjectKey,
-} from "../core/source-bindings/subjects.ts";
+import { subjectKey } from "../core/source-bindings/subjects.ts";
 import { writeBackup } from "../storage/backup.ts";
-import { readStored } from "../storage/connection.ts";
-import { inspectDatabase } from "../storage/origin.ts";
+import type { Queries } from "../storage/connection.ts";
 import { sourceBindingReads } from "../storage/source-bindings.ts";
 import { measurePackage } from "./artifacts.ts";
 import { type Config, readConfig } from "./config.ts";
@@ -44,25 +40,14 @@ async function backup(config: Config, target: string | undefined) {
   }
 }
 
-/** Which configured sources have their bindings in the backup itself. */
-function keptInBackup(
-  storage: Config["storage"],
-  sources: NonNullable<Config["sources"]>,
-) {
-  const files = inspectDatabase(storage.databasePath);
-  const kept = readStored(
-    storage,
-    (db) => {
-      const { storedSource } = sourceBindingReads(db);
-      return new Set(
-        configuredSubjects(sources)
-          .filter((subject) => storedSource(subject, 0))
-          .map(subjectKey),
-      );
-    },
-    files.foreignLog ? files : undefined,
+/** Which configured sources the restored store will answer for itself. */
+function keptAfter(sources: NonNullable<Config["sources"]>, db: Queries) {
+  const { storedSource } = sourceBindingReads(db);
+  return new Set(
+    configuredSubjects(sources)
+      .filter((subject) => storedSource(subject, 0))
+      .map(subjectKey),
   );
-  return (subject: SourceSubject) => kept.has(subjectKey(subject));
 }
 
 /** Open the copy at the database path as a backup. Every source binding is
@@ -79,24 +64,29 @@ async function restore(config: Config) {
     throw new Refusal("unprovisioned-database");
   const clock = createSystemClock();
   let refusedSources: readonly string[] = [];
+  let kept: ReadonlySet<string> = new Set();
   await using restored = await connectRecovery(
     config.recovery,
     storage,
     clock,
     logger,
     "restore",
-    async () => {
-      if (!sources) return;
-      refusedSources = await verifyBindings({
-        config: sources,
-        instanceId: storage.instance.instanceId,
-        clock,
-        fetch: (url, init) => fetch(url, init),
-        log: logger.log,
-        inBackup: checked("storage-unavailable", () =>
-          keptInBackup(storage, sources),
-        ),
-      });
+    {
+      // The log can hold an owner's first binding that the backup lacks.
+      onRehearsed(db) {
+        if (sources) kept = keptAfter(sources, db);
+      },
+      async beforeFence() {
+        if (!sources) return;
+        refusedSources = await verifyBindings({
+          config: sources,
+          instanceId: storage.instance.instanceId,
+          clock,
+          fetch: (url, init) => fetch(url, init),
+          log: logger.log,
+          keptHere: (subject) => kept.has(subjectKey(subject)),
+        });
+      },
     },
   );
   const { recoveryEpoch, quarantineEndsAtMs } = restored.recovery;

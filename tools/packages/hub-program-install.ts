@@ -258,8 +258,9 @@ async function install(cwd: string) {
   async function runBeside(
     action: string,
     { overrides, preload, env: added }: ServeOptions = {},
+    args?: readonly string[],
   ) {
-    const child = Bun.spawn(command(action, overrides, preload), {
+    const child = Bun.spawn(command(action, overrides, preload, args), {
       cwd,
       env: { ...env, ...added },
       stdout: "pipe",

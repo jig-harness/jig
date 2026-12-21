@@ -28,6 +28,7 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
 import { HOLD_LABEL } from "./retry.ts";
 import { sourceItemOperations } from "./source-items.ts";
@@ -61,6 +62,7 @@ export interface ViewerDispatchCaller {
 }
 
 interface OfferHelpers {
+  readonly held: HeldSources;
   readonly heldTargets: (
     tx: Queries,
     terms: OfferTerms,
@@ -275,6 +277,8 @@ export function viewerDispatchOperations(
           if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
             return refuse("grant-unavailable");
           const targets = helpers.heldTargets(tx, terms);
+          if (helpers.held(tx, sourceIds(targets)))
+            return refuse("recovery-paused");
           const free = helpers.obstacle(tx, { ...terms, targets }, nowMs);
           if (!free.ok) return free;
           const issueProblem = checkIssueReady(

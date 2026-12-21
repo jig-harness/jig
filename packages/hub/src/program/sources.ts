@@ -4,10 +4,7 @@
 // recovered storage.
 import { randomUUID } from "node:crypto";
 import { createMemoryBreakerStore } from "../adapters/memory-breaker-store.ts";
-import {
-  conventionalBindings,
-  keepsRegistry,
-} from "../adapters/source-bindings/conventional-registry.ts";
+import { conventionalBindings } from "../adapters/source-bindings/conventional-registry.ts";
 import { GitHubRefStore } from "../adapters/source-bindings/github-ref-store.ts";
 import {
   createGraphqlTransport,
@@ -205,18 +202,13 @@ type ApiOf = (
   ownerId: string,
 ) => ConstructorParameters<typeof GitHubRefStore>[0]["api"];
 
-/** The registries that can bind a configured source: those the operator named,
- * and the conventional one of every other repository owner. */
-function bindings(
-  { registries, github, checkpointKeys }: SourcesConfig,
+/** The registries the operator named, for a program that reads or writes them. */
+export const namedRegistries = (
+  { registries, checkpointKeys }: SourcesConfig,
   apiOf: ApiOf,
   nowMs: () => number,
-) {
-  const keysOf = (owner: string) =>
-    checkpointKeys
-      .filter(({ ownerId }) => ownerId === owner)
-      .map(({ keyId, publicKey }) => ({ keyId, publicKey }));
-  const named = registries.map((registry) =>
+) =>
+  registries.map((registry) =>
     createSourceBindings({
       store: new GitHubRefStore({
         api: apiOf(registry.location.ownerId),
@@ -225,41 +217,57 @@ function bindings(
       }),
       location: registry.location,
       nowMs,
-      checkpointKeys: keysOf(registry.location.ownerId),
+      checkpointKeys: keysOf(checkpointKeys, registry.location.ownerId),
     }),
   );
+
+const keysOf = (keys: SourcesConfig["checkpointKeys"], owner: string) =>
+  keys
+    .filter(({ ownerId }) => ownerId === owner)
+    .map(({ keyId, publicKey }) => ({ keyId, publicKey }));
+
+/** The registries that can bind a configured source: those the operator named,
+ * and the conventional one of every other repository owner, by the owner's ID. */
+export function registriesOf(
+  config: SourcesConfig,
+  apiOf: ApiOf,
+  nowMs: () => number,
+) {
+  const { registries, github, checkpointKeys } = config;
+  const named = namedRegistries(config, apiOf, nowMs);
   const covered = new Set(registries.map(({ location }) => location.ownerId));
   const owners = new Map(
     (github?.repositories ?? [])
       .filter(({ ownerId }) => !covered.has(ownerId))
       .map(({ ownerId, owner }) => [ownerId, owner]),
   );
-  return [
-    ...named,
-    ...[...owners].map(([ownerId, owner]) =>
+  const conventional = new Map(
+    [...owners].map(([ownerId, owner]) => [
+      ownerId,
       conventionalBindings({
         api: apiOf(ownerId),
         owner,
         ownerId,
         nowMs,
-        checkpointKeys: keysOf(ownerId),
+        checkpointKeys: keysOf(checkpointKeys, ownerId),
       }),
-    ),
-  ];
+    ]),
+  );
+  return { named, conventional };
 }
 
 /** Which Hub each configured source is bound to: what a registry says, or this
  * Hub's own store for an owner whose bindings are there. */
 export function sourceScope({
   config,
-  apiOf,
+  registries: { named, conventional },
   instanceId,
   stored,
   nowMs,
   reuseMs,
 }: {
   readonly config: SourcesConfig;
-  readonly apiOf: ApiOf;
+  readonly registries: ReturnType<typeof registriesOf>;
   readonly instanceId: string;
   readonly stored: StoredScope;
   readonly nowMs: () => number;
@@ -270,7 +278,7 @@ export function sourceScope({
       inNamedRegistry(config, subject) ? undefined : stored(subject),
     instanceId,
     registry: createBindingScope({
-      registries: bindings(config, apiOf, nowMs),
+      registries: [...named, ...conventional.values()],
       instanceId,
       ...(reuseMs === undefined ? {} : { reuse: { forMs: reuseMs, nowMs } }),
     }),
@@ -360,11 +368,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     createRegistryApi({ ...http, governed, ...owner }),
   );
   const apiOf: ApiOf = (ownerId) => registry(ownerId).api;
+  const registries = registriesOf(config, apiOf, nowMs);
   const sources = configuredSubjects(config).map(configuredSource);
   const scope = createBoundScope({
     scope: sourceScope({
       config,
-      apiOf,
+      registries,
       instanceId,
       stored: (subject) =>
         storage.storedSource(subject, storage.fence.recoveryEpoch),
@@ -611,8 +620,10 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       storage,
       instanceId,
       scope,
-      keepsRegistry: ({ owner, ownerId }) =>
-        keepsRegistry({ api: apiOf(ownerId), owner, ownerId, nowMs }),
+      keepsRegistry: async (ownerId) =>
+        (await registries.conventional.get(ownerId)?.shown()) ?? false,
+      registryOf: (subject) =>
+        registries.named.find((registry) => registry.covers(subject)),
       onChange: () => schedule?.rebind(),
     }),
     confirmMissing: (scan) => schedule?.confirmMissing(scan),
