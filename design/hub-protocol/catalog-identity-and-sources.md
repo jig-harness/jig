@@ -787,11 +787,13 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Limits, Timeouts & Retries:** Response max 1 MiB; 5s deadline; returns `404 not-found` if work is outside scope to avoid disclosure
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `not-found`, `grant-stale`, `rate-limited`, `recovery-paused`, `internal-defect`
 
-The schema reserves optional `ranOn`, with a display `name` or null and
-an optional `place` code in the form specified by `OP-HOST-03`. When this
-field is served, a work reader may see the shared host's display name for
-that attempt. A personal host's name is null when hidden from the viewer.
-The field contains no host ID.
+Viewers that send `X-Jig-Work-Ran-On: 1` receive optional `ranOn`, with a
+display `name` or null and an optional `place` code in the form specified
+by `OP-HOST-03`, under the shared-label exception in `OP-VIEW-15`. Any
+viewer authorized to read the work item receives the shared host's
+display name for its newest attempt; a personal host outside the viewer's
+`fleetScope` returns `name: null`, and an unknown host omits `ranOn`. The
+field contains no host ID.
 
 ### `OP-VIEW-06` — `feed.watch` (`v: 1`)
 
@@ -934,6 +936,7 @@ The field contains no host ID.
 - **State transition / Durable decision point:** Read-only `PagedCollection<HostCapacityEntry>` query returning `host.capacity` (with optional Layer 2 `meta`) carrying `grantRevision`, `grantExpiresAtMs`, `scopeDigest`, `serverTimeMs`, `items[]` (strict `oneOf` between `sharedHostCapacityEntry` requiring `hostKind: "shared"` and `ownerPrincipalId: null` vs `personalHostCapacityEntry` with `hostKind: "personal"`), and `page`
 - **Slot reports:** `usedSlots`, `availableSlots`, and `totalSlots` are all null before the first report. A numeric zero means the host reported zero. A last report may be stale and is kept out of current totals. `ownerLeaseRepos[]` names only repositories of the caller's grant, whatever the `fleetScope`.
 - **Limit reason:** Viewers that send `X-Jig-Host-Capacity-Reason: 1` may receive optional `limitedBy` from the present host process in a capacity entry. This applies to Health snapshots and updates as well as capacity pages and uses the code form in `OP-HOST-03`. A viewer can omit codes it does not recognize.
+- **Shared-label exception (`OP-VIEW-05` `work.show`):** `host.capacity` and `health.hosts[]` keep the `fleetScope` restrictions above unchanged. As a bounded exception on `OP-VIEW-05` (`work.show`), viewers that send `X-Jig-Work-Ran-On: 1` and hold `work.read` for the work item's repository receive optional `ranOn`: the shared host's display `name` (never a `hostId`, slot count, status, or peer workload) and optional `place` code when known, or `name: null` for a personal host outside the viewer's `fleetScope`. A record whose host is unknown omits `ranOn`.
 - **Allowed effects:** Populates Fleet Health cards and host filter pickers without leaking cross-grant workload activity
 - **Transport / Route & Proof:** `POST /feed/fleet/hosts` (`feed`/`auth`) & `POST /mcp` (`hub_host_capacity`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; 2s deadline; safe idempotent retry; grant change between page construction and reply emission fails closed with `403 grant-changed`

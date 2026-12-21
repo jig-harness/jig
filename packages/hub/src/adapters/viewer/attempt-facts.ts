@@ -156,12 +156,18 @@ function idleState(
   return order?.remaining === 0 || order?.baseRefusal ? "blocked" : "waiting";
 }
 
-export function controlText(work: WorkItem, nowMs: number): string[] {
+export function controlText(
+  work: WorkItem,
+  nowMs: number,
+  hostVisible = true,
+): string[] {
   const { controls } = work;
   const live = isLiveAttempt(work, nowMs);
   if (live && controls.length)
     return [
-      `Asked to ${controls.includes("stop") ? "stop" : "hold"}. The host has not confirmed it yet.`,
+      hostVisible
+        ? `Asked to ${controls.includes("stop") ? "stop" : "hold"}. The host has not confirmed it yet.`
+        : `Asked to ${controls.includes("stop") ? "stop" : "hold"}. Waiting for confirmation.`,
     ];
   return [
     ...(controls.includes("stop")

@@ -84,21 +84,28 @@ function reasonOf(
   nowMs: number,
   visibleHostIds: readonly string[],
   hostVisible: boolean,
+  hasFleet: boolean,
 ): string[] {
-  const { attempt, offeredUntilMs, order, item } = work;
+  const { attempt, offeredUntilMs, offeredTo, order, item } = work;
   const idle = attempt?.terminal !== null;
   const ended = sourceEnd(item);
   const isSettled = work.settled !== undefined;
   const baseRefusal =
     idle && offeredUntilMs === undefined && order?.baseRefusal;
+  const offerHostVisible =
+    offeredTo !== undefined && visibleHostIds.includes(offeredTo.hostId);
   return [
     ...sourceText(work, ended),
     ...settledText(work),
-    ...controlText(work, nowMs),
+    ...controlText(work, nowMs, hostVisible),
     ...attemptText(work, nowMs, hostVisible),
     ...(offeredUntilMs === undefined
       ? []
-      : [`Offered to a host until ${time(offeredUntilMs)}.`]),
+      : [
+          offerHostVisible
+            ? `Offered to a host until ${time(offeredUntilMs)}.`
+            : `Offered until ${time(offeredUntilMs)}.`,
+        ]),
     ...skippedText(work, visibleHostIds),
     ...repairText(work),
     ...(baseRefusal ? [baseRefusal] : []),
@@ -112,7 +119,7 @@ function reasonOf(
     ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
     ...(attempt || offeredUntilMs !== undefined || ended || item.kind === "pull"
       ? []
-      : ["No offer to a host is open."]),
+      : [hasFleet ? "No offer to a host is open." : "No offer is open."]),
   ];
 }
 
@@ -261,6 +268,10 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     const repoId = nameOf(item);
     if (!repoId) return undefined;
     const { visibleHostIds } = access;
+    const hasFleet =
+      access.fleetScope !== undefined
+        ? access.fleetScope !== "none"
+        : visibleHostIds.length > 0;
     const hostVisible =
       attempt !== undefined && visibleHostIds.includes(attempt.hostId);
     const blockerKinds = [
@@ -271,7 +282,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...blockersOf(work, nowMs),
     ];
     const reason = fitted(
-      reasonOf(work, nowMs, visibleHostIds, hostVisible),
+      reasonOf(work, nowMs, visibleHostIds, hostVisible, hasFleet),
       lastSentence,
     );
     // A request to the Hub about this work names the revision it was judged at.

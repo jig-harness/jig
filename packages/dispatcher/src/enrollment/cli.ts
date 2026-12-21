@@ -79,15 +79,23 @@ function slots(value: string): number {
   return Number(value);
 }
 
+export function settleJoinLabel(label: string | undefined): string {
+  if (label !== undefined) {
+    if (label.length > 128)
+      throw invalid("The label has at most 128 characters");
+    return label.trim() || " ";
+  }
+  const machine = hostname().trim();
+  return machine && machine.length <= 128 ? machine : " ";
+}
+
 function joinRequest(values: Values): JoinRequest {
-  const { role = "dispatcher", kind = "personal", label = hostname() } = values;
-  if (!label || label.length > 128)
-    throw invalid("The label has 1 to 128 characters");
+  const { role = "dispatcher", kind = "personal" } = values;
   return {
     role: choice("role", role, ["dispatcher", "integration"]),
     hostKind: choice("kind", kind, ["personal", "shared"]),
     totalSlots: slots(values.slots ?? "1"),
-    label,
+    label: settleJoinLabel(values.label),
     scope: readScope(values.scope),
   };
 }

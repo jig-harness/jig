@@ -546,7 +546,7 @@ export async function recoverHubStorage(
       Object.assign(
         load,
         rollouts,
-        hostCapacityStorage(read, writer.mutate, now),
+        hostCapacityStorage(read, writer.mutate, fence.recoveryEpoch, now),
       ),
     ),
     {

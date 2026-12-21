@@ -4,6 +4,7 @@
 // partition has applied it.
 import type { HostScope } from "@jig/protocol/contract";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
+import { generatedHostName } from "../storage/host-names.ts";
 import type { IdentityContext } from "./context.ts";
 import { accepted } from "./refusals.ts";
 
@@ -50,7 +51,13 @@ export function administration(context: IdentityContext) {
         expiresAtMs: join.expiresAtMs,
       })),
 
-    hosts: () => hub.enrollments().map(hostView),
+    hosts: () =>
+      hub.enrollments().map((enrollment) =>
+        hostView({
+          ...enrollment,
+          label: hub.hostRecord(enrollment.hostId)?.label ?? enrollment.label,
+        }),
+      ),
 
     async approve(request: JoinApprovalRequest) {
       const { join } = accepted(
@@ -58,13 +65,18 @@ export function administration(context: IdentityContext) {
           ...request,
           newHostId: context.random(16).toString("hex"),
           redeemChallenge: context.random(32).toString("base64url"),
+          generateLabel: () => generatedHostName(context.random),
         }),
       );
       return {
         status: join.status,
         attempts: join.attempts,
         ...(join.approval
-          ? { hostId: join.approval.hostId, scope: join.approval.scope }
+          ? {
+              hostId: join.approval.hostId,
+              ...(join.approval.label ? { label: join.approval.label } : {}),
+              scope: join.approval.scope,
+            }
           : {}),
       };
     },
