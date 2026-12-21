@@ -165,6 +165,8 @@ test("a token file belongs to one installation", async () => {
     hubFile,
     `${dirname(hubFile)}/./${basename(hubFile)}`,
     join(linked, basename(hubFile)),
+    // Through the link, this leads beside the linked directory's own parent.
+    `${linked}/../${basename(dirname(hubFile))}/${basename(hubFile)}`,
   ]) {
     const twice = tokenRenewer(cwd, issuer, server.url.href, {
       installations: [

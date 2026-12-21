@@ -101,9 +101,11 @@ function installation(value: unknown): Installation {
 }
 
 /** Where a file's renewal ends up, whichever way its directory is named. The
- * file itself is replaced, so a link there leads nowhere else. */
+ * file itself is replaced, so a link there leads nowhere else. A `..` after a
+ * linked directory leads elsewhere than it reads, so it is refused. */
 function destination(file: string): string {
-  const directory = dirname(resolve(file));
+  if (resolve(file) !== file) fail("Name a token file without . or ..");
+  const directory = dirname(file);
   // A missing directory fails that file's own renewal.
   return join(
     existsSync(directory) ? realpathSync(directory) : directory,
