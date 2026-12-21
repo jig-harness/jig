@@ -221,4 +221,22 @@ describe("do-item pr-plan base-commit templates and pull_requests.instructions",
     expect(bigPlan.body.instructions).toBeUndefined();
     expect(bigPlan.warnings.join("\n")).toContain("exceeds");
   });
+
+  it("warns when the remote-tracking base ref cannot be resolved", async () => {
+    const { readBasePrBodyGuidance } = await import(
+      "../../../../packages/harness/src/skills/do-item/lib/pr-instructions.ts"
+    );
+    const warnings: string[] = [];
+    const body = await readBasePrBodyGuidance(
+      repo,
+      "origin",
+      "no-such-base",
+      warnings,
+    );
+    expect(body.templates).toEqual([]);
+    expect(body.baseCommit).toBeUndefined();
+    expect(warnings.join("\n")).toContain(
+      "could not resolve origin/no-such-base",
+    );
+  });
 });

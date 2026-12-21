@@ -20,6 +20,19 @@ export const PR_TEMPLATES_TOTAL_MAX_BYTES = 48 * 1024;
 /** Maximum number of pull-request templates loaded from a repository. */
 export const PR_TEMPLATES_MAX_COUNT = 20;
 
+export const ISSUE_LINKS = ["closes", "refs", "none"] as const;
+export type IssueLink = (typeof ISSUE_LINKS)[number];
+
+export const TITLE_FORMATS = ["conventional", "free", "pattern"] as const;
+export type TitleFormat = (typeof TITLE_FORMATS)[number];
+
+/** The line that links the pull request to its issue, or `null` for `none`. */
+export function issueLinkLine(link: IssueLink, key: string): string | null {
+  if (link === "closes") return `Closes ${key}`;
+  if (link === "refs") return `Refs ${key}`;
+  return null;
+}
+
 /** One entry of a directory listing: symbolic links and other non-regular entries are `"other"`. */
 export interface TemplateDirEntry {
   readonly name: string;

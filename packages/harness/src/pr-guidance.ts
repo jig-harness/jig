@@ -4,19 +4,17 @@
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
 import {
+  discoverPrTemplates,
   ISSUE_LINKS,
   type IssueLink,
   issueLinkLine,
-  TITLE_FORMATS,
-  type TitleFormat,
-} from "../../../plugin/shared/drive/pr-policy.ts";
-import {
-  discoverPrTemplates,
   parsePrInstructionsPath,
   PR_GUIDANCE_MAX_BYTES,
   PR_TEMPLATES_MAX_COUNT,
   PR_TEMPLATES_TOTAL_MAX_BYTES,
+  TITLE_FORMATS,
   type TemplateDirEntry,
+  type TitleFormat,
 } from "../../../plugin/shared/drive/pr-templates.ts";
 import {
   parseTitlePattern,
@@ -31,6 +29,12 @@ const DIRECTORY_MODE = 0o040000;
 const OVERLAY_PATH = ".config/jig.yaml";
 const OVERLAY_MAX_BYTES = 256 * 1024;
 const MAX_TEMPLATE_CANDIDATES = PR_TEMPLATES_MAX_COUNT * 2;
+const TITLE_PATTERN_MAX_BYTES = 256;
+const TITLE_PATTERN_INLINE_MAX_BYTES = 1024;
+const INSTRUCTIONS_RENDERED_MAX_BYTES = PR_GUIDANCE_MAX_BYTES + 2 * 1024;
+const TEMPLATE_RENDERED_MAX_BYTES = PR_GUIDANCE_MAX_BYTES + 1024;
+const TEMPLATES_RENDERED_TOTAL_MAX_BYTES =
+  PR_TEMPLATES_TOTAL_MAX_BYTES + 4 * 1024;
 
 export interface BasePrTemplate {
   readonly path: string;
@@ -88,21 +92,22 @@ const validTreeName = (name: string): boolean =>
   !name.includes("/") &&
   !/\p{Cc}/u.test(name);
 
-/** Parses one git tree entry at `at`, or `null` when malformed. */
+/** Parses one git tree entry at `at`; returns `null` only on malformed framing, and `{ entry: null }` to skip an unsafe filename. */
 function parseTreeEntry(
   body: Buffer,
   at: number,
-): { readonly entry: ParsedTreeEntry; readonly next: number } | null {
+): { readonly entry: ParsedTreeEntry | null; readonly next: number } | null {
   const space = body.indexOf(0x20, at);
   const nul = space < 0 ? -1 : body.indexOf(0, space + 1);
   if (space < 0 || nul < 0 || nul + 21 > body.length) return null;
   const modeText = body.toString("latin1", at, space);
   if (!/^[0-7]+$/.test(modeText)) return null;
   const name = body.toString("utf8", space + 1, nul);
-  if (!validTreeName(name)) return null;
+  const next = nul + 21;
+  if (!validTreeName(name)) return { entry: null, next };
   const kind = treeEntryKind(Number.parseInt(modeText, 8));
-  const sha = body.subarray(nul + 1, nul + 21).toString("hex");
-  return { entry: { name, kind, sha }, next: nul + 21 };
+  const sha = body.subarray(nul + 1, next).toString("hex");
+  return { entry: { name, kind, sha }, next };
 }
 
 /** Parses immediate entries of a git tree object; symlinks and gitlinks become `"other"`. */
@@ -119,7 +124,7 @@ function parseTree(
   while (at < read.object.body.length) {
     const parsed = parseTreeEntry(read.object.body, at);
     if (parsed === null) return null;
-    entries.push(parsed.entry);
+    if (parsed.entry !== null) entries.push(parsed.entry);
     at = parsed.next;
   }
   return entries;
@@ -228,6 +233,19 @@ function readTreeFile(
   return readBlobUtf8(objects, leaf.sha, maxBytes, checkpoint);
 }
 
+function checkTitlePatternSize(pattern: string, refused: string[]): boolean {
+  if (
+    Buffer.byteLength(pattern, "utf8") <= TITLE_PATTERN_MAX_BYTES &&
+    Buffer.byteLength(inlineCode(pattern), "utf8") <=
+      TITLE_PATTERN_INLINE_MAX_BYTES
+  )
+    return true;
+  refused.push(
+    `pull_requests.title_pattern exceeds ${TITLE_PATTERN_MAX_BYTES} bytes`,
+  );
+  return false;
+}
+
 function readTitleSettings(
   section: Record<string, unknown>,
   refused: string[],
@@ -252,9 +270,10 @@ function readTitleSettings(
   try {
     const pattern = parseTitlePattern(section, titleFormat);
     if (titleFormat === null) return {};
-    return pattern === null
-      ? { titleFormat }
-      : { titleFormat, titlePattern: pattern };
+    if (pattern === null) return { titleFormat };
+    return checkTitlePatternSize(pattern, refused)
+      ? { titleFormat, titlePattern: pattern }
+      : {};
   } catch (err) {
     swallow(err, "ignoring invalid pull_requests.title_pattern at base");
     refused.push(
@@ -293,6 +312,21 @@ function readPrPolicySettings(
   };
 }
 
+function templateBudgetError(
+  bytes: number,
+  totalBytes: number,
+  renderedBytes: number,
+  totalRendered: number,
+): string | null {
+  if (totalBytes + bytes > PR_TEMPLATES_TOTAL_MAX_BYTES)
+    return `exceeds ${PR_TEMPLATES_TOTAL_MAX_BYTES} total template bytes`;
+  if (renderedBytes > TEMPLATE_RENDERED_MAX_BYTES)
+    return `exceeds ${TEMPLATE_RENDERED_MAX_BYTES} rendered bytes when fenced`;
+  if (totalRendered + renderedBytes > TEMPLATES_RENDERED_TOTAL_MAX_BYTES)
+    return `exceeds ${TEMPLATES_RENDERED_TOTAL_MAX_BYTES} total rendered template bytes`;
+  return null;
+}
+
 /** Loads pull-request templates from the base commit tree using the shared discovery rule. */
 function loadTemplates(
   objects: GitObjects,
@@ -308,6 +342,7 @@ function loadTemplates(
   });
   const templates: BasePrTemplate[] = [];
   let totalBytes = 0;
+  let totalRendered = 0;
   let scanned = 0;
   for (const path of paths) {
     if (templates.length >= PR_TEMPLATES_MAX_COUNT) {
@@ -335,15 +370,25 @@ function loadTemplates(
       continue;
     }
     if (read.status !== "ok") continue;
+    const template = { path, content: read.content };
     const bytes = Buffer.byteLength(read.content, "utf8");
-    if (totalBytes + bytes > PR_TEMPLATES_TOTAL_MAX_BYTES) {
-      refused.push(
-        `${path}: exceeds ${PR_TEMPLATES_TOTAL_MAX_BYTES} total template bytes`,
-      );
+    const renderedBytes = Buffer.byteLength(
+      renderTemplateEntry(template),
+      "utf8",
+    );
+    const budgetError = templateBudgetError(
+      bytes,
+      totalBytes,
+      renderedBytes,
+      totalRendered,
+    );
+    if (budgetError !== null) {
+      refused.push(`${path}: ${budgetError}`);
       continue;
     }
     totalBytes += bytes;
-    templates.push({ path, content: read.content });
+    totalRendered += renderedBytes;
+    templates.push(template);
   }
   return templates;
 }
@@ -369,8 +414,19 @@ function readBaseInstructions(
     PR_GUIDANCE_MAX_BYTES,
     checkpoint,
   );
-  if (file.status === "ok")
-    return { path: checked.value, content: file.content };
+  if (file.status === "ok") {
+    const instructions = { path: checked.value, content: file.content };
+    if (
+      Buffer.byteLength(renderInstructionsSection(instructions), "utf8") >
+      INSTRUCTIONS_RENDERED_MAX_BYTES
+    ) {
+      refused.push(
+        `${checked.value}: exceeds ${INSTRUCTIONS_RENDERED_MAX_BYTES} rendered bytes when fenced`,
+      );
+      return undefined;
+    }
+    return instructions;
+  }
   refused.push(
     file.status === "refused"
       ? `${checked.value}: ${file.reason}`
@@ -447,18 +503,33 @@ export function readBasePrGuidance(
   };
 }
 
-/** A CommonMark backtick fence longer than any backtick run inside `text`. */
-function fenceFor(text: string): string {
-  let longest = 2;
-  for (const match of text.matchAll(/`+/g))
+function longestRun(text: string, pattern: RegExp): number {
+  let longest = 0;
+  for (const match of text.matchAll(pattern))
     if (match[0].length > longest) longest = match[0].length;
-  return "`".repeat(longest + 1);
+  return longest;
+}
+
+/** A CommonMark fence (backticks or tildes, whichever needs fewer characters) longer than any matching run inside `text`. */
+function fenceFor(text: string): string {
+  const ticks = longestRun(text, /`+/g);
+  const tildes = longestRun(text, /~+/g);
+  const char = ticks <= tildes ? "`" : "~";
+  return char.repeat(Math.max(2, Math.min(ticks, tildes)) + 1);
 }
 
 function fencedBlock(text: string): string {
   const fence = fenceFor(text);
   const body = text.endsWith("\n") ? text : `${text}\n`;
   return `${fence}markdown\n${body}${fence}`;
+}
+
+function renderInstructionsSection(instructions: BasePrInstructions): string {
+  return `### Repository pull-request instructions (${inlineCode(instructions.path)})\nFollow these repository instructions when writing \`pr-draft\`, subject to the precedence rules above:\n${fencedBlock(instructions.content)}`;
+}
+
+function renderTemplateEntry(template: BasePrTemplate): string {
+  return `#### Template: ${inlineCode(template.path)}\n${fencedBlock(template.content)}`;
 }
 
 /** A CommonMark inline code span safe against embedded backticks and control characters. */
@@ -559,9 +630,7 @@ export function formatPrGuidance(
   }
 
   if (guidance.instructions !== undefined)
-    sections.push(
-      `### Repository pull-request instructions (${inlineCode(guidance.instructions.path)})\nFollow these repository instructions when writing \`pr-draft\`, subject to the precedence rules above:\n${fencedBlock(guidance.instructions.content)}`,
-    );
+    sections.push(renderInstructionsSection(guidance.instructions));
 
   if (hasTemplates) {
     const multi = guidance.templates.length > 1;
@@ -574,10 +643,7 @@ export function formatPrGuidance(
           ...TEMPLATE_RULES,
         ]
       : TEMPLATE_RULES;
-    const rendered = guidance.templates.map(
-      (template) =>
-        `#### Template: ${inlineCode(template.path)}\n${fencedBlock(template.content)}`,
-    );
+    const rendered = guidance.templates.map(renderTemplateEntry);
     sections.push(
       `${heading}\n${rules.join("\n")}\n\n${rendered.join("\n\n")}`,
     );

@@ -24,8 +24,13 @@ import { readOptionalOverlay } from "./overlay.ts";
 import { type BaseRule, parseConventions } from "./pr-conventions.ts";
 import {
   findPrTemplates,
+  ISSUE_LINKS,
+  type IssueLink,
+  issueLinkLine,
   parsePrInstructionsPath,
   PR_INSTRUCTIONS_PATH_PATTERN,
+  TITLE_FORMATS,
+  type TitleFormat,
 } from "./pr-templates.ts";
 import { ghCall } from "./proc.ts";
 import { isRecord } from "../guards.ts";
@@ -39,12 +44,9 @@ export const STACKING_MODES = ["none", "native", "branch"] as const;
 export type Stacking = (typeof STACKING_MODES)[number];
 export const OPEN_AS = ["draft", "ready"] as const;
 export type OpenAs = (typeof OPEN_AS)[number];
-export const ISSUE_LINKS = ["closes", "refs", "none"] as const;
-export type IssueLink = (typeof ISSUE_LINKS)[number];
-export const TITLE_FORMATS = ["conventional", "free", "pattern"] as const;
+export { ISSUE_LINKS, type IssueLink, TITLE_FORMATS, type TitleFormat };
 /** When the drive marks a draft Ready: after round N, at convergence, or never. */
 export type MarkReady = number | "converged" | "never";
-export type TitleFormat = (typeof TITLE_FORMATS)[number];
 
 /** The branch-name pattern used when `pull_requests.branch_name` is unset. */
 export const DEFAULT_BRANCH_PATTERN = "{key_lower}-{slug}";
@@ -384,12 +386,7 @@ export function renderBranchName(
   );
 }
 
-/** The line that links the pull request to its issue, or `null` for `none`. */
-export function issueLinkLine(link: IssueLink, key: string): string | null {
-  if (link === "closes") return `Closes ${key}`;
-  if (link === "refs") return `Refs ${key}`;
-  return null;
-}
+export { issueLinkLine };
 
 // ---------------------------------------------------------------------------
 // Derived repository facts

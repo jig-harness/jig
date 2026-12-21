@@ -282,15 +282,72 @@ describe("base-commit pull-request guidance", () => {
     expect(nulGuidance.refused.join("\n")).toContain("NUL");
 
     writeFiles(repo, {
-      ".github/pull_request_template.md": "a".repeat(PR_GUIDANCE_MAX_BYTES),
-      "docs/pr.md": "b".repeat(PR_GUIDANCE_MAX_BYTES),
+      ".github/pull_request_template.md": "`".repeat(PR_GUIDANCE_MAX_BYTES),
+      "docs/pr.md": "`".repeat(PR_GUIDANCE_MAX_BYTES),
     });
-    const maxSha = commitAll(repo, "max guidance");
-    const prompt = pickupPrompt(
-      maxSha,
-      readBasePrGuidance(new GitObjects(join(repo, ".git")), maxSha),
+    const backtickSha = commitAll(repo, "max backtick guidance");
+    const backtickGuidance = readBasePrGuidance(
+      new GitObjects(join(repo, ".git")),
+      backtickSha,
     );
-    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThan(128 * 1024);
+    expect(backtickGuidance.templates).toHaveLength(1);
+    expect(backtickGuidance.instructions).toBeDefined();
+    const backtickPrompt = pickupPrompt(backtickSha, backtickGuidance);
+    expect(backtickPrompt).toContain("~~~markdown\n");
+    expect(Buffer.byteLength(backtickPrompt, "utf8")).toBeLessThan(128 * 1024);
+
+    // Pure tildes fall back to a 3-backtick fence.
+    writeFiles(repo, {
+      ".github/pull_request_template.md": "~".repeat(PR_GUIDANCE_MAX_BYTES),
+      "docs/pr.md": "~".repeat(PR_GUIDANCE_MAX_BYTES),
+    });
+    const tildeSha = commitAll(repo, "max tilde guidance");
+    const tildePrompt = pickupPrompt(
+      tildeSha,
+      readBasePrGuidance(new GitObjects(join(repo, ".git")), tildeSha),
+    );
+    expect(tildePrompt).toContain("```markdown\n");
+    expect(Buffer.byteLength(tildePrompt, "utf8")).toBeLessThan(128 * 1024);
+
+    // Adversarial half-backticks + half-tildes would inflate past the rendered budget and is refused.
+    const half = Math.floor(PR_GUIDANCE_MAX_BYTES / 2);
+    const hostileFence = `${"`".repeat(half)}${"~".repeat(half)}`;
+    writeFiles(repo, {
+      ".github/pull_request_template.md": hostileFence,
+      "docs/pr.md": hostileFence,
+      ".config/jig.yaml": `pull_requests:\n  instructions: docs/pr.md\n  title_format: pattern\n  title_pattern: "{key}: ${"`".repeat(300)} {summary}"\n`,
+    });
+    const adversarialSha = commitAll(repo, "adversarial fence expansion");
+    const adversarialGuidance = readBasePrGuidance(
+      new GitObjects(join(repo, ".git")),
+      adversarialSha,
+    );
+    expect(adversarialGuidance.templates).toEqual([]);
+    expect(adversarialGuidance.instructions).toBeUndefined();
+    expect(adversarialGuidance.policy).toBeUndefined();
+    expect(adversarialGuidance.refused.join("\n")).toContain("rendered bytes");
+    expect(adversarialGuidance.refused.join("\n")).toContain("title_pattern");
+    const adversarialPrompt = pickupPrompt(adversarialSha, adversarialGuidance);
+    expect(Buffer.byteLength(adversarialPrompt, "utf8")).toBeLessThan(
+      128 * 1024,
+    );
+  });
+
+  test("skips a sibling filename with control characters instead of discarding the whole tree", () => {
+    const repo = initRepo();
+    writeFiles(repo, {
+      ".github/pull_request_template.md": "## Summary\n",
+      ".github/weird\nname.txt": "ignored sibling\n",
+    });
+    const baseSha = commitAll(repo, "sibling with newline in filename");
+
+    const guidance = readBasePrGuidance(
+      new GitObjects(join(repo, ".git")),
+      baseSha,
+    );
+    expect(guidance.templates).toEqual([
+      { path: ".github/pull_request_template.md", content: "## Summary\n" },
+    ]);
   });
 
   test("refuses symbolic links for templates, template folders, and pull_requests.instructions", () => {
@@ -410,8 +467,8 @@ describe("base-commit pull-request guidance", () => {
     expect(precedenceAt).toBeGreaterThan(noPushAt);
     expect(guardAt).toBeGreaterThan(precedenceAt);
     expect(hostileAt).toBeGreaterThan(guardAt);
-    // Uses a 4-backtick fence because the template itself contains ```.
-    expect(prompt).toContain("````markdown\n## Instructions");
+    // Uses a tilde fence because the template contains ``` and no tildes.
+    expect(prompt).toContain("~~~markdown\n## Instructions");
   });
 
   test("renders conventional/free title formats and closes/none issue links for GitHub pickups", () => {

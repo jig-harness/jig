@@ -66,12 +66,23 @@ async function resolvePinnedBase(
   root: string,
   remote: string,
   base: string,
-): Promise<string | null> {
+): Promise<{ readonly sha: string } | { readonly error: string }> {
   const fullRef = `refs/remotes/${remote}/${base}^{commit}`;
   const r = await gitRead(root, ["rev-parse", "--verify", "--quiet", fullRef]);
-  if (r.code !== 0) return null;
+  if (r.timedOut)
+    return {
+      error: `timed out resolving ${remote}/${base} to read base-commit pull-request templates and instructions`,
+    };
+  if (r.spawnFailed)
+    return {
+      error: `could not run git to resolve ${remote}/${base} for base-commit pull-request templates and instructions`,
+    };
   const sha = r.stdout.trim();
-  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+  if (r.code !== 0 || !/^[0-9a-f]{40}$/.test(sha))
+    return {
+      error: `could not resolve ${remote}/${base} to read base-commit pull-request templates and instructions`,
+    };
+  return { sha };
 }
 
 const entryKind = (mode: string): TemplateDirEntry["kind"] =>
@@ -351,8 +362,12 @@ export async function readBasePrBodyGuidance(
   warnings: string[],
 ): Promise<Omit<PlannedPrBody, "issueLink">> {
   const baseLabel = `${remote}/${base}`;
-  const baseCommit = await resolvePinnedBase(root, remote, base);
-  if (baseCommit === null) return { templates: [] };
+  const resolved = await resolvePinnedBase(root, remote, base);
+  if ("error" in resolved) {
+    warnings.push(resolved.error);
+    return { templates: [] };
+  }
+  const baseCommit = resolved.sha;
   const loaded = await loadBaseTemplates(root, baseCommit, warnings);
   const instructions = await loadBaseInstructions(
     root,
