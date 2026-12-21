@@ -77,13 +77,6 @@ export const nullable =
   (value, at) =>
     value === null ? pass(null) : inner(value, at);
 
-export const unionOf =
-  <A, B>(first: ShapeReader<A>, second: ShapeReader<B>): ShapeReader<A | B> =>
-  (value, at) => {
-    const left = first(value, at);
-    return left.ok ? left : second(value, at);
-  };
-
 export const listOf =
   <T>(item: ShapeReader<T>, min = 0, max = 256): ShapeReader<readonly T[]> =>
   (value, at) => {

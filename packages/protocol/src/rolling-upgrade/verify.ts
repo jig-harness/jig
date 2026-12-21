@@ -126,24 +126,30 @@ function moveProblem(
     : undefined;
 }
 
+/** What the evidence of one edge lacks. */
+const unproven = (
+  { direction, exercised, readableBothWays }: TransitionEdge,
+  { reverseAgainstTargetState }: Transition["evidence"],
+): string | undefined => {
+  if (!exercised) return "was not exercised";
+  if (direction === "reverse" && !reverseAgainstTargetState)
+    return "was not tested against what the newer release wrote";
+  return readableBothWays ? undefined : "is not readable in both directions";
+};
+
 function edgeProblem({
   steps,
   edges,
   evidence,
 }: Transition): string | undefined {
   const named = new Map(steps.map((step) => [step.step, step]));
-  for (const move of edges) {
-    const { fromStep, toStep, direction, exercised, readableBothWays } = move;
-    const edge = `${fromStep} to ${toStep}`;
-    const [from, to] = [named.get(fromStep), named.get(toStep)];
-    if (!from || !to || from === to)
-      return `${edge} is not between two of its steps`;
-    if (!exercised) return `${edge} was not exercised`;
-    if (direction === "reverse" && !evidence.reverseAgainstTargetState)
-      return `${edge} was not tested against what the newer release wrote`;
-    if (!readableBothWays) return `${edge} is not readable in both directions`;
-    const problem = moveProblem(move, from, to);
-    if (problem) return `${edge} ${problem}`;
+  for (const edge of edges) {
+    const [from, to] = [named.get(edge.fromStep), named.get(edge.toStep)];
+    const problem =
+      from && to && from !== to
+        ? (unproven(edge, evidence) ?? moveProblem(edge, from, to))
+        : "is not between two of its steps";
+    if (problem) return `${edge.fromStep} to ${edge.toStep} ${problem}`;
   }
   return undefined;
 }
