@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { administrationSocket } from "./administration-channel.ts";
 import { readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
+import { ROLLOUT_OPTIONS, rolloutMessage } from "./rollout-cli.ts";
 
 const COMMANDS = [
   "joins",
@@ -20,6 +21,7 @@ const COMMANDS = [
   "token",
   "dispatch",
   "resolve-effect",
+  "rollout",
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -52,6 +54,7 @@ function readArguments(args: string[]) {
       checked: { type: "string" },
       sender: { type: "string" },
       destination: { type: "string" },
+      ...ROLLOUT_OPTIONS,
     },
   });
 }
@@ -137,6 +140,7 @@ const messages: Record<
       destination: values.destination,
     }),
   },
+  rollout: { takes: [1, 201], message: rolloutMessage },
 };
 
 /** The message one command line stands for. */

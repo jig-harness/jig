@@ -1,0 +1,249 @@
+// The installed Hub in a rolling upgrade: its configuration, the operator's
+// commands, the signer and the way back to the release before this one.
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { chmodSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { HUB_SCHEMA_VERSION } from "../../../packages/hub/src/storage/version.ts";
+import { type Program, withProgram } from "../hub-program-install.ts";
+import {
+  manifestOf,
+  NOW,
+  packageSet,
+  releaseKey,
+  stepsBetween,
+  transitionOf,
+} from "./files-fixture.ts";
+
+function opened({ config, cwd, run }: Program) {
+  const { key, root, freshness } = releaseKey();
+  const overrides = {
+    recoveryLogPath: join(dirname(config.databasePath), "log.sqlite"),
+    recoveryUrlFile: undefined,
+    recoveryOperatorUrlFile: undefined,
+  };
+  const rollout = {
+    trustRoots: [root.key.export({ format: "pem", type: "spki" })],
+    revocationMaxAgeHours: 24,
+  };
+  /** Write a value as JSON, or a text as it is. */
+  const put = (name: string, value: unknown) => {
+    writeFileSync(
+      join(cwd, name),
+      typeof value === "string" ? value : JSON.stringify(value),
+    );
+    return name;
+  };
+  writeFileSync(
+    join(cwd, "release-key"),
+    key.export({ format: "pem", type: "pkcs8" }),
+    { mode: 0o600 },
+  );
+  /** Sign a body with the installed program, as whoever cuts a release does. */
+  function sign(kind: string, body: unknown, refusal?: string) {
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-install",
+        "--no-env-file",
+        "hub/main.js",
+        "sign-release",
+        kind,
+        put(`${kind}-body.json`, body),
+        "release-key",
+      ],
+      { cwd, timeout: 15_000 },
+    );
+    expectSpawnExit(result, refusal ? 1 : 0, "sign-release");
+    if (refusal) expect(result.stderr.toString()).toContain(refusal);
+    return refusal ? undefined : JSON.parse(result.stdout.toString());
+  }
+  const schema = () => {
+    using db = new Database(config.databasePath, { readonly: true });
+    return {
+      version: db.query("PRAGMA user_version").values()[0]?.[0],
+      tables: db
+        .query(
+          "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name GLOB 'rollout_*'",
+        )
+        .values()[0]?.[0],
+    };
+  };
+  const goBack = (error?: string) =>
+    run("provision", overrides, error, ["--schema", "7"]);
+  return { overrides, rollout, put, sign, schema, goBack, freshness };
+}
+
+test("an operator signs, brings, starts and ends a rollout from the command line", async () => {
+  await withProgram(async (program) => {
+    const { config, cwd, run, serve, enrollment, clock } = program;
+    const { overrides, rollout, put, sign, goBack, freshness } =
+      opened(program);
+    const old = {
+      ...packageSet("A"),
+      hub: `sha256:${config.expectedPackageDigest}`,
+    };
+    const next = packageSet("B");
+    const source = manifestOf(old, 1, HUB_SCHEMA_VERSION);
+    const target = manifestOf(next, 2, HUB_SCHEMA_VERSION);
+    const transition = transitionOf(
+      source,
+      target,
+      stepsBetween(old, next, [HUB_SCHEMA_VERSION]),
+    );
+    sign("release", source, "expected sign-release");
+    sign("manifest", { ...source, platforms: [] }, "not valid at");
+    sign(
+      "manifest",
+      JSON.stringify(source).replace(
+        '"sequence":1',
+        '"sequence":9,"sequence":1',
+      ),
+      "has a key twice",
+    );
+    chmodSync(join(cwd, "release-key"), 0o644);
+    sign("manifest", source, "insecure-secret-file");
+    chmodSync(join(cwd, "release-key"), 0o600);
+    const files = [
+      put("source.json", sign("manifest", source)),
+      put("target.json", sign("manifest", target)),
+      put("freshness.json", freshness([])),
+      put("transition.json", sign("transition", transition)),
+    ];
+
+    clock.freeze(NOW - 360_000);
+    run("provision", overrides);
+    for (const wrong of [
+      { ...rollout, trustRoots: [] },
+      { ...rollout, trustRoots: ["not a key"] },
+      { ...rollout, revocationMaxAgeHours: 0 },
+      { ...rollout, more: true },
+    ])
+      run("start", { ...overrides, rollout: wrong }, "invalid-configuration");
+
+    // Without a release key the Hub answers, and takes nothing.
+    await serve(
+      async ({ host }) => {
+        clock.freeze(NOW);
+        const { administer } = enrollment(host);
+        expect(await administer(["rollout", "status"])).toMatchObject({
+          state: "off",
+          hub: { digest: old.hub },
+        });
+        expect(await administer(["rollout", "add", ...files], 1)).toStartWith(
+          "not-configured:",
+        );
+      },
+      { overrides },
+    );
+
+    await serve(
+      async ({ host }) => {
+        const { administer } = enrollment(host);
+        const ask = (...args: string[]) => administer(["rollout", ...args]);
+        const refused = (...args: string[]) =>
+          administer(["rollout", ...args], 1);
+        expect(await ask("status")).toMatchObject({ state: "idle" });
+        expect(await refused("begin")).toContain("rollout takes one of");
+        expect(await refused("start")).toContain("rollout takes one of");
+        expect(await refused("add", files[3] ?? "")).toContain(
+          "add the manifests of both its releases first",
+        );
+        put("other.json", { schema: "something else" });
+        expect(await refused("add", "other.json")).toContain("no signed file");
+        // The last of two equal keys would count, whatever a reader sees first.
+        const twice = join(cwd, "twice.json");
+        writeFileSync(
+          twice,
+          JSON.stringify(sign("manifest", source)).replace(
+            '"sequence":1',
+            '"sequence":9,"sequence":1',
+          ),
+        );
+        expect(await refused("add", twice)).toContain(
+          `${twice} has a key twice`,
+        );
+        writeFileSync(twice, "MC4CAQAwBQYDK2VwBCIEIA");
+        expect(await refused("add", twice)).toBe(
+          `invalid-configuration: ${twice} is not readable JSON`,
+        );
+        expect(await ask("add", ...files)).toMatchObject({
+          added: expect.arrayContaining([
+            `transition ${transition.transitionId}`,
+          ]),
+        });
+        expect(
+          await ask("start", transition.transitionId, "--hours", "48"),
+        ).toMatchObject({ generation: 1 });
+        expect(await ask("status")).toMatchObject({
+          state: "active",
+          hub: { step: "baseline" },
+          approval: { expiresAtMs: NOW + 48 * 3_600_000, maxUnavailable: 1 },
+        });
+        expect(await refused("reserve", "dispatcher", "nobody")).toContain(
+          "nobody is no enrolled dispatcher",
+        );
+        expect(await refused("release-host", "nobody")).toContain(
+          "is not reserved",
+        );
+        expect(await ask("prepare-hub", "writer")).toMatchObject({
+          handover: { targetDigest: next.hub },
+        });
+        await ask("abort-hub");
+        await ask("pause", "lunch");
+        expect(await refused("prepare-hub", "writer")).toContain("lunch");
+        await ask("resume", "back again");
+        goBack("storage-unavailable");
+        expect(await ask("finish")).toMatchObject({ step: "baseline" });
+        expect(await ask("log")).toMatchObject(
+          [
+            "finish",
+            "resume",
+            "pause",
+            "abort-handover",
+            "prepare-handover",
+            "start",
+            "add",
+          ].map((action) => ({ action })),
+        );
+      },
+      { overrides: { ...overrides, rollout } },
+    );
+    goBack("has recorded a rollout");
+  });
+}, 90_000);
+
+test("a database without a rollout goes back to schema 7 and forward again", async () => {
+  await withProgram(async (program) => {
+    const { run, serve, enrollment, clock } = program;
+    const { overrides, schema, goBack } = opened(program);
+    run("provision", overrides);
+    expect(schema()).toEqual({ version: HUB_SCHEMA_VERSION, tables: 8 });
+    let hostId = "";
+    clock.set(-360_000);
+    await serve(
+      async ({ host }) => {
+        clock.set(0);
+        ({ hostId } = await enrollment(host).join());
+        goBack("storage-unavailable");
+      },
+      { overrides },
+    );
+    run("provision", overrides, "invalid-configuration", ["--schema", "6"]);
+    goBack();
+    expect(schema()).toEqual({ version: 7, tables: 0 });
+    // A Hub of this release does not serve it until it is provisioned again.
+    run("start", overrides, "storage-unavailable");
+    run("provision", overrides);
+    expect(schema()).toEqual({ version: HUB_SCHEMA_VERSION, tables: 8 });
+    await serve(
+      async ({ host }) => {
+        expect(await enrollment(host).administer(["hosts"])).toMatchObject([
+          { hostId, status: "active" },
+        ]);
+      },
+      { overrides },
+    );
+  });
+}, 90_000);

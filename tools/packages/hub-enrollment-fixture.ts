@@ -114,6 +114,20 @@ function endFirstStartHold(databasePath: string) {
   db.run("UPDATE instance_root SET quarantine_until=1");
 }
 
+type Rollout = NonNullable<Parameters<typeof createHubIdentity>[0]["rollout"]> &
+  Pick<NonNullable<HubRecoveryOptions["start"]>, "cleanStop">;
+
+/** What one start of a Hub does when it takes part in rolling upgrades. */
+function rolloutStart(rollout?: Rollout) {
+  return {
+    rollout,
+    recovery: rollout ? { start: rollout } : {},
+    async settle(hub: RecoveredHubStorage) {
+      if (rollout) assert((await hub.settleHubStart(rollout.hubDigest)).ok);
+    },
+  };
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -152,6 +166,8 @@ export async function openHub(
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     readonly dispatchSource?: IssueSource | (() => IssueSource | undefined);
     readonly inTurn?: InTurn;
+    /** What each start of a Hub that takes part in rolling upgrades runs. */
+    readonly rollout?: () => Rollout;
     /** Leave the Hub's initial recovery quarantine active. */
     readonly quarantine?: boolean;
   } = {},
@@ -176,6 +192,7 @@ export async function openHub(
     reason: "reconcile" | "restore" = "reconcile",
   ) {
     const coordinator = options.recovery?.coordinator ?? anchor;
+    const starting = rolloutStart(options.rollout?.());
     const fence = await coordinator.readCoordinator(instanceId);
     assert(fence.ok);
     const recovered = await recoverHubStorage(config, {
@@ -184,9 +201,11 @@ export async function openHub(
       expectedFence: fence.value,
       reason,
       now: scratch.clock.now,
+      ...starting.recovery,
     });
     assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
+    await starting.settle(hub);
     assert((await hub.resumeGrants()).ok);
     const repositories = options.repositories ?? [];
     const { repositoryOf } = createRecoveredWorkProjection({
@@ -203,6 +222,7 @@ export async function openHub(
       frontSecret: FRONT_SECRET,
       ...(options.forge ? { forge: options.forge } : {}),
       random,
+      rollout: starting.rollout,
       ...(options.dashboardApprovalHosts
         ? { dashboardApprovalHosts: options.dashboardApprovalHosts }
         : {}),

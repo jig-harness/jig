@@ -38,7 +38,7 @@ export interface LinearContext {
 type Found = Extract<TargetAnswer, { readonly kind: "found" }>;
 const MAX_MEMBERS = 64;
 
-const WORKFLOW = {
+export const LINEAR_WORKFLOW = {
   triage: "backlogged",
   backlog: "backlogged",
   unstarted: "queued",
@@ -47,6 +47,8 @@ const WORKFLOW = {
   canceled: "cancelled",
   duplicate: "cancelled",
 } as const;
+
+const WORKFLOW = LINEAR_WORKFLOW;
 
 /** The part of a connection whose nodes pass `keep`. A hidden node stays in,
  * because it may be one of them. */

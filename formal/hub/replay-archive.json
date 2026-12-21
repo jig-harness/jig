@@ -2975,8 +2975,8 @@
       "mutation": [
         {
           "file": "packages/hub/src/storage/recover.ts",
-          "find": "if (options.reason === \"restore\" || fresh) {",
-          "replace": "if (fresh) {"
+          "find": "options.reason === \"restore\" ||\n      fresh ||",
+          "replace": "fresh ||"
         }
       ],
       "failing": [

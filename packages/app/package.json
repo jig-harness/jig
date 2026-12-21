@@ -5,6 +5,8 @@
   "type": "module",
   "dependencies": {
     "@jig/protocol": "workspace:*",
+    "@tanstack/highlight": "1.2.12",
+    "@tanstack/markdown": "1.2.3",
     "happy-dom": "21.0.4"
   },
   "exports": {

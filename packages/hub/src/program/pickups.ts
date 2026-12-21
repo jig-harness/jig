@@ -7,7 +7,12 @@ import type { HubClock } from "../core/clock.ts";
 import {
   type EligibilityResult,
   evaluateEligibility,
+  type WaitingItem,
 } from "../core/eligibility/index.ts";
+import {
+  sameTargetRepository,
+  type TrackerBinding,
+} from "../core/source-bindings/mode-record.ts";
 import type { GithubRepository, ManagedBase } from "../intake/index.ts";
 import type {
   PickupIssue,
@@ -73,6 +78,67 @@ function keptOf(
   if (!candidate) return [];
   const refusal = typeof base === "string" ? base : undefined;
   return [keptPickup(candidate.issue, item, wait, refusal)];
+}
+
+/** Whether a verified tracker binding pins the configured target repository by stable ID. */
+function trackerBindingMatchesRepository(
+  binding: TrackerBinding | undefined,
+  forgeId: string,
+  repository: Pick<GithubRepository, "ownerId" | "repositoryId">,
+): boolean {
+  return sameTargetRepository(binding?.targetRepository, {
+    forgeId,
+    ownerId: repository.ownerId,
+    repoId: repository.repositoryId,
+  });
+}
+
+/** Split candidates into those eligible for evaluation and Linear items whose team is unbound. */
+function partitionByTeam(
+  candidates: readonly PickupCandidate[],
+  servedTeams: ReadonlySet<string>,
+) {
+  const evaluable: PickupCandidate[] = [];
+  const unbound: { candidate: PickupCandidate; repo: string }[] = [];
+  for (const candidate of candidates) {
+    if (candidate.teamId !== undefined && !servedTeams.has(candidate.teamId)) {
+      const { repository } = candidate.names.resolve(candidate.issue.item.item);
+      unbound.push({ candidate, repo: repoName(repository) });
+    } else {
+      evaluable.push(candidate);
+    }
+  }
+  return { evaluable, unbound };
+}
+
+export interface PickupDecision {
+  readonly result: EligibilityResult;
+  readonly waiting: readonly WaitingItem[];
+  readonly evaluable: readonly PickupCandidate[];
+  readonly unbound: readonly {
+    readonly candidate: PickupCandidate;
+    readonly repo: string;
+  }[];
+}
+
+/** The poller's pure offer decision shared with read-only workspace checks. */
+export function decidePickups(
+  candidates: readonly PickupCandidate[],
+  meta: Pick<PickupWork, "nowMs" | "quarantine" | "hostReady">,
+  answers: Answers,
+): PickupDecision {
+  const servedTeams = answers.servedTeams ?? new Set<string>();
+  const { evaluable, unbound } = partitionByTeam(candidates, servedTeams);
+  const result = evaluateEligibility(
+    eligibilityInput(evaluable, meta, answers),
+  );
+  const waiting: WaitingItem[] = [
+    ...result.waiting,
+    ...unbound.map(({ candidate, repo }) =>
+      unboundTeam(candidate.issue.workId, repo),
+    ),
+  ];
+  return { result, waiting, evaluable, unbound };
 }
 
 export function createPickups(options: PickupOptions) {
@@ -217,11 +283,24 @@ export function createPickups(options: PickupOptions) {
           teamId === undefined ? [] : [teamId],
         ),
       );
+      const targetByTeam = new Map(
+        linear.teams.map((t) => [t.teamId, t.repository]),
+      );
       for (const teamId of wantedTeams) {
         const answer = await source.scope.check(
           trackerSubject(linear.organizationId, teamId),
         );
-        if (answer.kind === "served") servedTeams.add(teamId);
+        const targetRepo = targetByTeam.get(teamId);
+        if (
+          answer.kind === "served" &&
+          targetRepo !== undefined &&
+          trackerBindingMatchesRepository(
+            answer.trackerBinding,
+            source.forgeId,
+            targetRepo,
+          )
+        )
+          servedTeams.add(teamId);
         unsure ||= answer.kind === "unavailable";
       }
     }
@@ -245,29 +324,6 @@ export function createPickups(options: PickupOptions) {
       );
     }
     return bases;
-  }
-
-  /** Split candidates into those eligible for evaluation and Linear items whose team is unbound. */
-  function partitionByTeam(
-    candidates: readonly PickupCandidate[],
-    servedTeams: ReadonlySet<string>,
-  ) {
-    const evaluable: PickupCandidate[] = [];
-    const unbound: { candidate: PickupCandidate; repo: string }[] = [];
-    for (const candidate of candidates) {
-      if (
-        candidate.teamId !== undefined &&
-        !servedTeams.has(candidate.teamId)
-      ) {
-        const { repository } = candidate.names.resolve(
-          candidate.issue.item.item,
-        );
-        unbound.push({ candidate, repo: repoName(repository) });
-      } else {
-        evaluable.push(candidate);
-      }
-    }
-    return { evaluable, unbound };
   }
 
   /** Offer one eligible issue to a host. Answers undefined when no host may
@@ -303,24 +359,13 @@ export function createPickups(options: PickupOptions) {
     answers: Answers,
   ): Promise<{ dueAtMs: number | null; failed: boolean }> {
     const looked = look(choice);
-    const servedTeams = answers.servedTeams ?? new Set<string>();
-    const { evaluable, unbound } = partitionByTeam(
-      looked.candidates,
-      servedTeams,
-    );
-    const result = evaluateEligibility(
-      eligibilityInput(evaluable, looked.meta, answers),
-    );
+    const decision = decidePickups(looked.candidates, looked.meta, answers);
+    const { result } = decision;
     const byWorkId = new Map(
       looked.candidates.map((candidate) => [candidate.issue.workId, candidate]),
     );
     const offered: string[] = [];
-    const waiting = [
-      ...result.waiting,
-      ...unbound.map(({ candidate, repo }) =>
-        unboundTeam(candidate.issue.workId, repo),
-      ),
-    ];
+    const waiting = [...decision.waiting];
     const unusable = new Map<string, ManagedBase | string | undefined>();
     let failed = false;
     for (const offer of result.offers) {
@@ -369,10 +414,9 @@ export function createPickups(options: PickupOptions) {
       repositories.filter((repository) => scope.has(repoName(repository))),
     );
     const before: Answers = { served, servedTeams, granted, bases: new Map() };
-    const { evaluable } = partitionByTeam(looked.candidates, servedTeams);
-    const { offers } = evaluateEligibility(
-      eligibilityInput(evaluable, looked.meta, before),
-    );
+    const {
+      result: { offers },
+    } = decidePickups(looked.candidates, looked.meta, before);
     const bases = await readBases(
       new Set(offers.map(({ repo }) => repo)),
       signal,
