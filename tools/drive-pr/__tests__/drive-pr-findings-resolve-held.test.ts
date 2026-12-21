@@ -282,6 +282,48 @@ describe("resolve-held-thread.ts", () => {
     ]);
   });
 
+  it("restores (never resolves) when the held reply is an app's that is named like a writer", async () => {
+    const stateDir = scopedStateDir(
+      mkdtempSync(join(tmpdir(), "resolve-held-thread-app-name-")),
+      scratchClean.dir,
+    );
+    await seed(stateDir, ["bump-round", "999", "--head", PREV]);
+    await seed(stateDir, [
+      "hold",
+      "999",
+      "--key",
+      "PRRT_a",
+      "--kind",
+      "thread",
+      "--outcome",
+      "accepted",
+      "--comment-url",
+      ACCEPTED_COMMENT_URL,
+    ]);
+    await seed(stateDir, ["stamp-held", "999", "--sha", scratchClean.head]);
+    const thread = acceptedReplyThread("PRRT_a");
+    const r = await resolveHeld(
+      stateDir,
+      ["--key", "PRRT_a", "--pushed-sha", scratchClean.head],
+      {
+        head: scratchClean.head,
+        cwd: scratchClean.dir,
+        // The fixture keeps `example-user-2`, a person, as a writer.
+        threads: [
+          {
+            ...thread,
+            comments: (thread.comments ?? []).map((c, i) =>
+              i === 1 ? { ...c, bot: true } : c,
+            ),
+          },
+        ],
+      },
+    );
+    expect(r.exitCode).not.toBe(0);
+    expect(r.resolved).toBe("");
+    expect(r.stderr).toContain("no longer from a trusted author");
+  });
+
   // Reviewer bots post a confirming follow-up within seconds of an
   // outcome reply, so the strict "the held reply is the latest comment" rule
   // lost that race on every drain (measured: 4–5 cycles). The narrow

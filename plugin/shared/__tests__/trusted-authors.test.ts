@@ -112,8 +112,48 @@ describe("GitHub repository author trust", () => {
     expect(asked).toEqual(["person", "unknown"]);
     // The account the credential signs in as stays trusted, named either way.
     expect(await trusted("jig", "NONE", "jig[bot]", "Bot")).toBe(true);
-    expect(await trusted("jig", "NONE", "jig", "Bot")).toBe(true);
     expect(asked).toEqual(["person", "unknown"]);
+  });
+
+  test("an app named like a person is never read as that person", async () => {
+    const asked: string[] = [];
+    const trusted = repositoryAuthorTrust("example/repo", {
+      readPermission: async (_repo, login) => {
+        asked.push(login);
+        return "admin";
+      },
+      permissionStore: null,
+    });
+    // GitHub lists the app `alice` and the person `alice` under one login.
+    expect(await trusted("alice", "NONE", "alice", "User")).toBe(true);
+    expect(await trusted("alice", "NONE", "alice", "Bot")).toBeNull();
+    // The person's kept permission is not the app's, and the other way round.
+    expect(await trusted("alice", "NONE", "me", "User")).toBe(true);
+    expect(await trusted("alice", "NONE", "me", "Bot")).toBeNull();
+    expect(await trusted("bob", "NONE", "me", "Bot")).toBeNull();
+    expect(await trusted("bob", "NONE", "me", "User")).toBe(true);
+    // A person named like the signed-in app is measured, not taken for it.
+    expect(await trusted("jig", "NONE", "jig[bot]", "User")).toBe(true);
+    expect(asked).toEqual(["alice", "bob", "jig"]);
+  });
+
+  test("an app's own comment stays trusted, and only its own", async () => {
+    const trusted = repositoryAuthorTrust("example/repo", {
+      readPermission: async () => "none",
+      permissionStore: null,
+    });
+    const by = (viewerDidAuthor: boolean) => ({
+      author: { login: "jig", __typename: "Bot" },
+      authorAssociation: "NONE",
+      viewerDidAuthor,
+    });
+    const observed = await verifyGitHubComments(
+      [by(true), by(false)],
+      trusted,
+      () => true,
+      "jig",
+    );
+    expect(observed.map((c) => c.authorRepositoryWriter)).toEqual([true, null]);
   });
 
   test("an association without permission evidence fails closed", () => {

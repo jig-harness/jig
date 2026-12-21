@@ -11,6 +11,7 @@ import {
   permissionReuse,
   type PermissionStore,
 } from "./permission-cache.ts";
+import { authorLogin } from "./drive/trusted-automation.ts";
 import { ghCall } from "../../../../plugin/shared/proc.ts";
 import { currentMs } from "../../../../plugin/shared/time.ts";
 
@@ -246,16 +247,16 @@ export function repositoryAuthorTrust(
     });
     return held;
   }
-  return async (login, association, self = null, accountType) => {
+  return async (listed, association, self = null, accountType) => {
+    // GraphQL names an app's bot without its suffix, as it would a person of
+    // that name: the suffix goes on before the login is compared with anyone.
+    const login = authorLogin(accountType ?? "", listed);
     if (isTrustedAuthor(login, association, self)) return true;
     if (login === "") return false;
     // An app bot's permission cannot be read, whichever credential reads it:
     // answering `false` would call the same comment a verified non-writer here
     // and unreadable through the adapter's own read-back.
     if (isAppBotLogin(login)) return null;
-    // GraphQL names an app's bot without the suffix the signed-in login carries.
-    if (accountType === "Bot")
-      return isTrustedAuthor(`${login}[bot]`, association, self) ? true : null;
     const normalized = login.toLowerCase();
     const known = writerByLogin.get(normalized);
     const held =
@@ -308,11 +309,12 @@ export async function verifyGitHubComment<T>(
   if (!isRecord(comment) || typeof author !== "string" || author === "")
     return comment as T & VerifiedAuthor;
   const accountType = valueAt(comment, "author", "__typename");
+  const own = comment.viewerDidAuthor === true;
   const authorRepositoryWriter = await trusted(
     author,
     typeof association === "string" ? association : "",
-    comment.viewerDidAuthor === true ? author : self,
-    ...(typeof accountType === "string" ? [accountType] : []),
+    own ? author : self,
+    ...(typeof accountType === "string" && !own ? [accountType] : []),
   );
   return { ...comment, authorRepositoryWriter };
 }
