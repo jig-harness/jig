@@ -2977,6 +2977,12 @@ make, use the entry's term instead.
   the browser replaces a page's colours with a few system colours the
   person chose. A page that tells things apart only by colour loses the
   difference there, so it keeps shapes and borders that still show.
+- <a id="indexeddb"></a>**IndexedDB** — the database a browser gives each
+  site for its own pages, written in transactions that either finish or leave
+  nothing. Relay keeps its last confirmed list of work there so that a page
+  started again shows it at once; the browser may remove it under storage
+  pressure, and Safari removes it after 7 days of browsing without a visit
+  unless the page is installed.
 - <a id="service-worker"></a>**Service worker** — a script a browser starts on demand, apart from the
   page itself, to handle events such as network requests when offline or
   incoming push messages; the browser stops it whenever it has nothing to

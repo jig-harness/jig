@@ -29,7 +29,13 @@ import {
   issueFacts,
   pullFacts,
 } from "./github-facts.ts";
-import { baseAt, baseProblem } from "./github-base.ts";
+import {
+  baseAt,
+  createHoldLabelCache,
+  issuePolicyRef,
+  locateHoldLabels,
+  readBase,
+} from "./github-base.ts";
 import {
   type PrioritiesFile,
   prioritiesFile,
@@ -52,7 +58,6 @@ import {
   followupThreadsOf,
 } from "./github-followup-threads.ts";
 import {
-  BASE_QUERY,
   COMMIT_QUERY,
   ISSUE_QUERY,
   ISSUES_QUERY,
@@ -126,6 +131,7 @@ type Found = {
   readonly partial: boolean;
   readonly policy: unknown;
   readonly priority: number | null | undefined;
+  readonly holdLabels: readonly string[] | null | undefined;
 };
 type Located = Found | Extract<TargetAnswer, { readonly kind: "absent" }>;
 
@@ -190,6 +196,7 @@ function locate(
             field === "issue"
               ? readIssuePriority(enclosing, item, optional)
               : undefined,
+          holdLabels: locateHoldLabels(enclosing, optional, field === "issue"),
           policy: policyFile === null ? null : object(policyFile)?.object,
         })
       : unread("invalid-reply");
@@ -222,14 +229,16 @@ interface Session {
   readonly permissions: ReturnType<typeof createReviewPermissionCache>;
   readonly comparisonFiles: boolean;
   readonly markOf: (pull: Json) => Promise<void>;
+  readonly rememberHoldLabels: (
+    labels: readonly string[] | null,
+    observedAtMs: number,
+  ) => void;
   /** Whether another line may have opened this pull request. */
   readonly isTakenOver: (number: number) => boolean;
   readonly comparisons: Map<string, ChangedFiles>;
 }
 
 const address = ({ owner, name }: GithubRepository) => ({ owner, name });
-const issuePolicyRef = ({ baseBranch }: GithubRepository) =>
-  `${baseBranch === undefined ? "HEAD" : `refs/heads/${baseBranch}`}:.config/jig.yaml`;
 
 /** Ask for one item and find it in the answer. */
 async function seek(
@@ -489,6 +498,8 @@ async function finishPull(
   if (session.comparisonFiles)
     answer = await withChangedFiles(session, number, found, answer);
   if (!answer.ok || answer.value.kind !== "found") return answer;
+  // A pull's policy is its own base branch's merge policy: the repository's
+  // hold labels come only from reads of the managed base branch.
   let readiness = answer.value.pullReadiness;
   if (readiness && session.isTakenOver(number)) {
     const line = await readEarlierLine(
@@ -613,9 +624,25 @@ async function readIssue(
   );
   if (!located.ok) return located;
   if (located.value.kind === "absent") return ok(located.value);
-  const { item, priority } = located.value;
+  const { item, priority, holdLabels } = located.value;
+  const observedAtMs = session.pages.startedAtMs;
+  if (holdLabels !== undefined)
+    session.rememberHoldLabels(holdLabels, observedAtMs);
   const facts = issueFacts(item, factContext(session, located.value), priority);
-  return facts ? ok(facts) : unread("invalid-reply");
+  return facts
+    ? ok({
+        ...facts,
+        ...(holdLabels !== undefined
+          ? {
+              repoHoldLabels: {
+                repositoryId: session.repository.repositoryId,
+                holdLabels,
+                observedAtMs,
+              },
+            }
+          : {}),
+      })
+    : unread("invalid-reply");
 }
 
 async function readCommit(
@@ -714,7 +741,7 @@ async function listItems(
 }
 
 async function listOpenIssues(
-  { pages, repository }: Session,
+  { pages, repository, rememberHoldLabels }: Session,
   cursor: string | null,
   onBase?: (base: ManagedBase) => void,
   onPriorities?: (file: PrioritiesFile | undefined) => void,
@@ -733,11 +760,18 @@ async function listOpenIssues(
   if (!answer.ok) return answer;
   const enclosing = visible(answer.value, repository);
   if (!enclosing) return unread("not-visible");
+  const errors = answerErrors(answer.value);
+  const holdLabels = locateHoldLabels(enclosing, errors);
+  const observedAtMs = pages.startedAtMs;
   const base = baseAt(enclosing, repository.baseBranch);
-  if (base.ok) onBase?.(base.value);
+  const withHolds =
+    holdLabels !== undefined
+      ? { holdLabels, holdLabelsObservedAtMs: observedAtMs }
+      : {};
+  if (holdLabels !== undefined) rememberHoldLabels(holdLabels, observedAtMs);
+  if (base.ok) onBase?.({ ...base.value, ...withHolds });
   const nodes = nodesOf(enclosing.issues);
   const next = nextCursor(enclosing.issues);
-  const errors = answerErrors(answer.value);
   onPriorities?.(prioritiesFile(enclosing, errors));
   const failed = new Set(errors.map(failedListedPriority));
   const rank = issuePriority(
@@ -756,35 +790,8 @@ async function listOpenIssues(
         prioritiesRecordError(error) ||
         failedListedPriority(error) !== undefined,
     )
-    ? ok({ issues, next })
+    ? ok({ issues, next, ...withHolds })
     : unread("incomplete-read");
-}
-
-async function readBase(
-  { pages, repository }: Session,
-  onPriorities: (file: PrioritiesFile | undefined) => void,
-): Promise<ReadOutcome<ManagedBase>> {
-  const configured = repository.baseBranch;
-  const invalid =
-    configured === undefined ? undefined : baseProblem(configured);
-  if (invalid) return unread("invalid-reply", null, invalid);
-  const variables = {
-    ...address(repository),
-    ref: `refs/heads/${configured ?? "HEAD"}`,
-    priorities: prioritiesRef(configured),
-  };
-  const answer = await pages.page({
-    operation: "JigBase",
-    query: BASE_QUERY,
-    variables,
-  });
-  if (!answer.ok) return answer;
-  const found = visible(answer.value, repository);
-  const errors = answerErrors(answer.value);
-  if (!found || !errors.every(prioritiesRecordError))
-    return unread("not-visible");
-  onPriorities(prioritiesFile(found, errors));
-  return baseAt(found, configured);
 }
 
 export function createGithubReader(options: GithubReaderOptions): GithubReader {
@@ -821,6 +828,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     options.tracksReadiness?.(`${owner}/${name}`, number) === true;
 
   const comparisons: Session["comparisons"] = new Map();
+  const holdCache = createHoldLabelCache();
   const permissions = createReviewPermissionCache(governed.clock.wallMs);
   const open = (
     repository: GithubRepository,
@@ -854,6 +862,9 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     async markOf(pull: Json) {
       const mark = hubMarkOf(subject(repository), pull);
       if (mark) await options.onHubMark?.(mark);
+    },
+    rememberHoldLabels(labels: readonly string[] | null, observedAtMs: number) {
+      holdCache.remember(repository.repositoryId, labels, observedAtMs);
     },
     isTakenOver: (number: number) =>
       isTakenOver(repository.repositoryId, number),
@@ -969,6 +980,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     async base(repository, signal) {
       const answer = await readBase(
         open(repository, signal, undefined, true),
+        visible,
         rememberPriorities(repository),
       );
       if (answer.ok) rememberBase(repository, answer.value);
@@ -976,6 +988,8 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     },
     knownBase: (repository) => lastBase.get(baseKey(repository)),
     knownPriorities: (repository) => lastPriorities.get(baseKey(repository)),
+    holdLabels: holdCache.get,
+    holdLabelsObservedAtMs: holdCache.observedAtMs,
     async repoIcon(repositoryId, signal) {
       const repository = byId.get(repositoryId);
       return repository

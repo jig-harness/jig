@@ -183,6 +183,11 @@ export function controlText(
       ? ["Stopped until a person releases it."]
       : []),
     ...(controls.includes("hold") ? ["On hold."] : []),
+    ...(work.holdPolicyInvalid
+      ? ["The repository's .config/jig.yaml hold labels are invalid."]
+      : work.holdLabel
+        ? [`Held by the label ${work.holdLabel}.`]
+        : []),
   ];
 }
 

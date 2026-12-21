@@ -24,6 +24,12 @@ import {
   takeoverOfWork,
 } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
+import {
+  lastSourceIneligibleAt,
+  pullRepositoryId,
+  repoHoldLabels,
+  SOURCE_INELIGIBLE_COOLDOWN_MS,
+} from "./repo-hold-labels.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemView } from "./source-model.ts";
 import { sourceItemOf } from "./work-id.ts";
@@ -37,22 +43,35 @@ interface EarlierRound {
   readonly attempt: number;
   readonly round: DriveRound;
   readonly comparisonRefused: boolean;
+  /** Pre-launch refusal because GitHub showed the pull held or closed. */
+  readonly ineligible: boolean;
 }
 
 function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
   return db
-    .all<{ attempt_no: bigint; round: string; moved: bigint | null }>(
+    .all<{
+      attempt_no: bigint;
+      round: string;
+      moved: bigint | null;
+      ineligible: bigint;
+    }>(
       sql`SELECT r.attempt_no,json_extract(o.payload,'$.round') AS round,
-        json_extract(a.proposal,'$.roundComparisonMoved') AS moved FROM attempt_recovery AS r
+        json_extract(a.proposal,'$.roundComparisonMoved') AS moved,
+        (a.terminal='released:source-ineligible' AND NOT EXISTS (
+          SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
+            AND e.attempt_no=a.attempt_no AND e.effect_kind='launch'
+        )) AS ineligible
+        FROM attempt_recovery AS r
         JOIN attempt AS a ON a.p=r.p AND a.work_id=r.work_id AND a.attempt_no=r.attempt_no
         JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
         WHERE r.p='work' AND r.work_id=${workId} AND json_extract(o.payload,'$.round') IS NOT NULL
         ORDER BY r.attempt_no`,
     )
-    .map(({ attempt_no, round, moved }) => ({
+    .map(({ attempt_no, round, moved, ineligible }) => ({
       attempt: Number(attempt_no),
       round: parseStoredJson(round) as DriveRound,
       comparisonRefused: Number(moved) === 1,
+      ineligible: ineligible === 1n,
     }));
 }
 
@@ -93,6 +112,7 @@ function openings(db: Queries, workId: string, assumed?: Takeover) {
 }
 
 function isHeld(db: Queries, workId: string, nowMs: number) {
+  if (repoHoldLabels(db, pullRepositoryId(workId)) === null) return true;
   const order = first<{ target: string }>(
     db,
     sql`SELECT target FROM work_order WHERE p='work' AND work_id=${workId}`,
@@ -110,13 +130,26 @@ function changedSince(
   workId: string,
   readAtMs: number,
   headSha: string,
+  nowMs: number,
 ): boolean {
+  const ineligibleAtMs = lastSourceIneligibleAt(db, workId);
+  if (
+    ineligibleAtMs !== undefined &&
+    ineligibleAtMs >= readAtMs &&
+    ineligibleAtMs + SOURCE_INELIGIBLE_COOLDOWN_MS > nowMs
+  )
+    return true;
   return !!first(
     db,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND (consumed_ms>=${readAtMs}
       OR (effect_kind='git.push' AND json_extract(target_body,'$.expectedHeadSha')=${headSha}
         AND ${madeEffect}))
-      UNION ALL SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND granted_ms>=${readAtMs} LIMIT 1`,
+      UNION ALL SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND granted_ms>=${readAtMs}
+        AND NOT EXISTS (
+          SELECT 1 FROM event_record e
+          WHERE e.p='work' AND e.family='source-ineligible'
+            AND e.entity=attempt.work_id AND e.revision=attempt.attempt_no
+        ) LIMIT 1`,
   );
 }
 
@@ -165,11 +198,12 @@ export function roundState(
     !!pullLabels &&
     !!comparison &&
     pullLabels.revision >= comparison.revision &&
-    !changedSince(db, workId, readAtMs, headSha);
+    !changedSince(db, workId, readAtMs, headSha, nowMs);
   const read = isWhole && readinessFacts(db, item, nowMs);
   const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
   const rounds = earlierRounds(db, workId);
-  const bound = rounds.map(({ round }) => round);
+  const counted = rounds.filter(({ ineligible }) => !ineligible);
+  const bound = counted.map(({ round }) => round);
   const facts: RoundFacts = {
     pull,
     isOpen: item.state === "open",
@@ -191,14 +225,14 @@ export function roundState(
     rounds: bound,
   };
   const decision = nextRound(facts);
-  const refused = rounds.some(
+  const refused = counted.some(
     ({ comparisonRefused, round }) =>
       comparisonRefused &&
       round.headSha === pull.headSha &&
       round.baseSha === pull.baseSha &&
       (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
   );
-  const task = rounds.at(-1)?.round.task;
+  const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
   return {
     ref,
@@ -307,6 +341,7 @@ export function roundHeld(
   workId: string,
   nowMs?: number,
 ): boolean {
+  if (repoHoldLabels(db, pullRepositoryId(workId)) === null) return true;
   const ref = sourceItemOf(workId);
   const item =
     ref && sourceItemOperations(db).sourceItem(ref.partition, ref.item);
