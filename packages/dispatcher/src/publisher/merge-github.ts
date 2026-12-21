@@ -28,6 +28,8 @@ interface Github {
   readonly token: (repo: string) => string;
   readonly identity: "app" | "publisher";
   readonly fetch?: typeof fetch;
+  /** Methods already sent in this publisher process, preserved across ticks. */
+  readonly sentMethods?: Map<string, MergeMethod>;
 }
 export type MergeMethod = "merge" | "squash";
 export interface MergeChoice {
@@ -162,27 +164,35 @@ const asObject = (value: unknown): Json | undefined =>
     ? (value as Json)
     : undefined;
 
+/** Which merge methods one branch rule allows, or undefined when unreadable. */
+function ruleAllowance(raw: unknown): AllowedMethods | undefined {
+  const entry = asObject(raw);
+  if (!entry || typeof entry.type !== "string") return undefined;
+  if (entry.type === "required_linear_history")
+    return { merge: false, squash: true };
+  if (entry.type !== "pull_request") return { merge: true, squash: true };
+  const params =
+    entry.parameters === undefined ? {} : asObject(entry.parameters);
+  if (!params) return undefined;
+  const methods = params.allowed_merge_methods;
+  if (methods === undefined) return { merge: true, squash: true };
+  if (!Array.isArray(methods)) return undefined;
+  return {
+    merge: methods.includes("merge"),
+    squash: methods.includes("squash"),
+  };
+}
+
 /** Which merge methods every `pull_request` and `required_linear_history`
  * branch rule allows, or undefined when any rule entry cannot be read. */
 function rulesetMethods(rules: readonly unknown[]): AllowedMethods | undefined {
   let merge = true;
   let squash = true;
   for (const raw of rules) {
-    const entry = asObject(raw);
-    if (!entry || typeof entry.type !== "string") return undefined;
-    if (entry.type === "required_linear_history") {
-      merge = false;
-      continue;
-    }
-    if (entry.type !== "pull_request") continue;
-    const params =
-      entry.parameters === undefined ? {} : asObject(entry.parameters);
-    if (!params) return undefined;
-    const methods = params.allowed_merge_methods;
-    if (methods === undefined) continue;
-    if (!Array.isArray(methods)) return undefined;
-    merge = merge && methods.includes("merge");
-    squash = squash && methods.includes("squash");
+    const allowed = ruleAllowance(raw);
+    if (!allowed) return undefined;
+    merge = merge && allowed.merge;
+    squash = squash && allowed.squash;
   }
   return { merge, squash };
 }
@@ -396,6 +406,27 @@ async function rulesetGuard(
   );
 }
 
+/** Active branch rules returned by GitHub, or undefined when unreadable or cut
+ * short at the page limit. */
+async function branchRules(
+  request: ReturnType<typeof githubRequest>,
+  repo: string,
+  branch: string,
+  signal?: AbortSignal,
+): Promise<readonly unknown[] | undefined> {
+  const rules = await request(
+    `${repo}/rules/branches/${branchPath(branch)}?per_page=${RULES_PAGE}`,
+    "GET",
+    undefined,
+    signal,
+  );
+  return rules.status === 200 &&
+    Array.isArray(rules.body) &&
+    rules.body.length < RULES_PAGE
+    ? rules.body
+    : undefined;
+}
+
 /** Whether GitHub's own rules hold this App back on the branch, and which merge
  * methods its active `pull_request` rules allow. A missing or unreadable rule
  * does not establish a guard. */
@@ -405,16 +436,11 @@ async function branchGuard(
   branch: string,
   signal?: AbortSignal,
 ): Promise<AllowedMethods | undefined> {
-  const rules = await request(
-    `${repo}/rules/branches/${branchPath(branch)}?per_page=${RULES_PAGE}`,
-    "GET",
-    undefined,
-    signal,
-  );
-  if (rules.status !== 200 || !Array.isArray(rules.body)) return undefined;
-  if (rules.body.length) {
-    return (await rulesetGuard(request, repo, branch, rules.body, signal))
-      ? rulesetMethods(rules.body)
+  const rules = await branchRules(request, repo, branch, signal);
+  if (!rules) return undefined;
+  if (rules.length) {
+    return (await rulesetGuard(request, repo, branch, rules, signal))
+      ? rulesetMethods(rules)
       : undefined;
   }
   // Classic protection is readable only with access to Administration.
@@ -441,19 +467,8 @@ async function publisherRules(
   branch: string,
   signal?: AbortSignal,
 ): Promise<AllowedMethods | undefined> {
-  const rules = await request(
-    `${repo}/rules/branches/${branchPath(branch)}?per_page=${RULES_PAGE}`,
-    "GET",
-    undefined,
-    signal,
-  );
-  if (
-    rules.status !== 200 ||
-    !Array.isArray(rules.body) ||
-    rules.body.length === RULES_PAGE
-  )
-    return undefined;
-  return rulesetMethods(rules.body);
+  const rules = await branchRules(request, repo, branch, signal);
+  return rules ? rulesetMethods(rules) : undefined;
 }
 
 async function appGuards(
@@ -523,7 +538,7 @@ export function mergeGithub(options: Github) {
     `${repoOf(target)}/pulls/${target.prNumber}`;
   // Remembers which method this process sent for a wish so a later `verify`
   // poll in the same process still enforces the exact expected parent shape.
-  const sentMethods = new Map<string, MergeMethod>();
+  const sentMethods = options.sentMethods ?? new Map<string, MergeMethod>();
   const rememberMethod = (requestId: string, method: MergeMethod) => {
     sentMethods.delete(requestId);
     sentMethods.set(requestId, method);

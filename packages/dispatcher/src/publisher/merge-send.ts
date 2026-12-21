@@ -161,6 +161,7 @@ export function publisherMergeCycle(
   const say = ownerLog(log);
   let nextRepository = 0;
   const cursors = new Map<string, string>();
+  const sentMethods = new Map<string, MergeMethod>();
   const repositories = [...new Set(settings.repositories)];
   return async (signal: AbortSignal) => {
     const ask: Ask = async (payload, requestSignal = signal) => {
@@ -224,6 +225,7 @@ export function publisherMergeCycle(
     const forge = mergeGithub({
       api: settings.forge.api,
       identity: merge.identity,
+      sentMethods,
       token(repo) {
         const token = owners.get(ownerOf(repo))?.token;
         if (token === undefined)

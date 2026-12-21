@@ -386,11 +386,27 @@ test("linear history, malformed rules, unresolved policy objects, and in-process
   expect(await pubForge.inspect(target)).toEqual({ kind: "waiting" });
   fileField = null;
 
-  // In-process verify after a squash send still rejects a two-parent commit.
-  await pubForge.send(target, { method: "squash", title: "Ship" });
-  expect(await pubForge.observe(target)).toEqual({ kind: "contradicted" });
+  // Cross-tick verify (a fresh mergeGithub sharing sentMethods, as in
+  // publisherMergeCycle) still rejects a two-parent commit after a squash send.
+  const sentMethods = new Map<string, "merge" | "squash">();
+  const tick1 = mergeGithub({
+    api: origin,
+    token: () => "fake",
+    identity: "publisher",
+    sentMethods,
+    fetch: request as typeof fetch,
+  });
+  const tick2 = mergeGithub({
+    api: origin,
+    token: () => "fake",
+    identity: "publisher",
+    sentMethods,
+    fetch: request as typeof fetch,
+  });
+  await tick1.send(target, { method: "squash", title: "Ship" });
+  expect(await tick2.observe(target)).toEqual({ kind: "contradicted" });
   parents = [{ sha: target.baseSha }];
-  expect(await pubForge.observe(target)).toEqual({
+  expect(await tick2.observe(target)).toEqual({
     kind: "merged",
     mergeCommitSha: appCommit,
   });
