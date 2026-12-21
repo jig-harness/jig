@@ -14,6 +14,7 @@ import { connectSources } from "../../packages/hub/src/program/sources.ts";
 import { readSources } from "../../packages/hub/src/program/sources-config.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { openIntakeStorage } from "./hub-intake-fixture.ts";
+import { REPO_ID } from "./hub-intake-fixture.ts";
 import {
   ISSUE_PARTITION,
   openSources,
@@ -519,6 +520,51 @@ test("a source without a registry is read soon after the operator binds it", asy
   // An unbound source is otherwise checked again after five minutes.
   await hub.pass(() => hub.asked.includes("JigOpenIssues"), 60_000);
   expect(hub.added).toEqual([REPO_PARTITION, ISSUE_PARTITION]);
+});
+
+test("a pull request with another Hub's mark is read again until the mark is kept", async () => {
+  await using hub = await open(
+    ({ registries: _, registryTokenFile: __, linear: ___, ...sources }) =>
+      sources,
+  );
+  hub.storage.storedSource = () => ({
+    confirmed: true,
+    record: {
+      schemaVersion: 1,
+      mode: "managed",
+      pinnedInstanceId: INSTANCE,
+      authorityGeneration: 1,
+      updatedAtMs: 1,
+      priorDigest: null,
+    },
+  });
+  hub.state.pull = {
+    createdAt: "2026-12-16T10:00:00Z",
+    headRefName: "jig/issue-12-1",
+    headRepository: { databaseId: REPO_ID },
+    body: `Says two.\n\n<!-- jig:publication ${"0".repeat(32)} -->\n<!-- jig:hub hub-b -->`,
+  };
+  const asked: string[] = [];
+  let keeps = false;
+  hub.storage.noteOtherHub = async ({ instanceId }) => {
+    asked.push(instanceId);
+    return keeps
+      ? { ok: true, changed: true }
+      : { ok: false, code: "recovery-paused" };
+  };
+  await using _running = hub.intake.start();
+  await hub.pass(() => asked.length > 0, 60_000);
+  expect(hasRow(hub.db)).toBe(false);
+
+  keeps = true;
+  const refused = asked.length;
+  // The next hourly reading asks for it again.
+  await hub.pass(() => hasRow(hub.db), 3_700_000);
+  expect(asked.length).toBeGreaterThan(refused);
+  expect(asked).toContain("hub-b");
+  expect(hub.defects).toContainEqual(
+    expect.objectContaining({ stage: "scope", cause: "another-hub" }),
+  );
 });
 
 test("a delivery finds the partitions of its source, or is sent again", async () => {

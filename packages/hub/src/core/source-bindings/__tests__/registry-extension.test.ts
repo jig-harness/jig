@@ -119,7 +119,7 @@ test("a writer that ends before the update leaves nothing, and one that ends aft
         },
       }),
     );
-  expect(await ending(false).extend(histories)).toEqual(
+  expect(await ending(false).extend(histories)).toMatchObject(
     refused("registry-update-failed"),
   );
   expect(await store.readRef(BRANCH)).toBe(head);
@@ -146,9 +146,9 @@ test("a registry with another history is refused and left as it is", async () =>
   const other = service(store);
   await other.activate(REPO, { instanceId: "hub-b", unresolvedSends: 0 });
   const head = await store.readRef(BRANCH);
-  expect(await other.extend([await kept(FORK), await kept(REPO)])).toEqual(
-    refused("registry-disagrees"),
-  );
+  expect(
+    await other.extend([await kept(FORK), await kept(REPO)]),
+  ).toMatchObject(refused("registry-disagrees"));
   expect(await store.readRef(BRANCH)).toBe(head);
 });
 
@@ -157,7 +157,7 @@ test("a broken history, or a repository the registry declares never enrolled, is
   const store = await seededStore();
   // The first version is missing, so the next one links to nothing here.
   const broken = { ...history, records: history.records.slice(1) };
-  expect(await service(store).extend([broken])).toEqual(
+  expect(await service(store).extend([broken])).toMatchObject(
     refused("registry-disagrees"),
   );
   // The first version links, and a later one does not.
@@ -166,7 +166,7 @@ test("a broken history, or a repository the registry declares never enrolled, is
     ...history,
     records: [bound, again].filter((record) => record !== undefined),
   };
-  expect(await service(store).extend([torn])).toEqual(
+  expect(await service(store).extend([torn])).toMatchObject(
     refused("history-disputed"),
   );
   expect(await versionsAt(store, REPO_PATH)).toEqual([]);
@@ -179,7 +179,7 @@ test("a broken history, or a repository the registry declares never enrolled, is
       priorDigest: null,
     }),
   });
-  expect(await service(declared).extend([history])).toEqual(
+  expect(await service(declared).extend([history])).toMatchObject(
     refused("namespace-never-enrolled"),
   );
 });

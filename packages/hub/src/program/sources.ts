@@ -428,7 +428,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     if (mark.instanceId === instanceId || inNamedRegistry(config, mark.subject))
       return;
     const noted = await storage.noteOtherHub(mark);
-    // The read fails with it, so the pull request is read again.
+    // The read fails with it. Nothing of the pull request is stored, and the
+    // next delivery or hourly reading asks for it again.
     if (!noted.ok) throw new Error(`a Hub's mark is not kept: ${noted.code}`);
     if (!noted.changed) return;
     onDefect({
