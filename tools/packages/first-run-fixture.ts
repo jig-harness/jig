@@ -104,7 +104,10 @@ export async function openFirstRun(
     ...publisher,
   };
   secret("publisher.json", JSON.stringify(settings));
-  secret("agent.env", `CLAUDE_CODE_OAUTH_TOKEN=${SIGN_IN}\n`);
+  secret(
+    "agent.env",
+    `CLAUDE_CODE_OAUTH_TOKEN=${SIGN_IN}\nANTHROPIC_BASE_URL=${suite.model.url}\n`,
+  );
 
   // The owner's own `gh`, which the agent never sees, reads the issue.
   const gh = at("gh");

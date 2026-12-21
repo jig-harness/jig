@@ -2,6 +2,7 @@
 // shows the exact write and its actor first, and any change to what it was
 // built from withdraws the confirmation.
 import { button, h, link, replaceWithFocus, sourceLink } from "./dom.ts";
+import { highlighted } from "./highlight.ts";
 import { icon } from "./icons.ts";
 import { OneTask } from "./one-task.ts";
 import {
@@ -10,6 +11,7 @@ import {
   type PreparedWrite,
   WriteRefusal,
 } from "./personal-write.ts";
+import { proseLine } from "./prose.ts";
 import { relayHref } from "./routes.ts";
 
 export interface SendOffer {
@@ -223,8 +225,8 @@ export class SendPanel {
   }
 
   #confirm(prepared: PreparedWrite): HTMLElement[] {
-    const { sender, target, warning, write, requests } = prepared;
-    const hosted = prepared.kind === "dispatch" && prepared.hosted === true;
+    const { kind, sender, target, warning, write, requests } = prepared;
+    const hosted = kind === "dispatch" && prepared.hosted === true;
     const option = picked(prepared);
     return [
       h(
@@ -242,7 +244,7 @@ export class SendPanel {
               "div",
               "answer-picked",
               h("strong", "", option.name),
-              h("p", "", option.summary),
+              h("p", "", ...proseLine(option.summary)),
             ),
           ]
         : []),
@@ -256,7 +258,13 @@ export class SendPanel {
           : `To ${target} as ${sender.login}.`,
       ),
       ...(warning ? [h("p", "notice", warning)] : []),
-      h("pre", "command-text", write),
+      // Exactly what is sent. The record at its end, which GitHub hides, stands
+      // back as the HTML comment it is.
+      h(
+        "pre",
+        "command-text",
+        ...(kind === "answer" ? highlighted(write, "html") : [write]),
+      ),
       ...(requests > 0
         ? [h("p", "muted", `Checked with ${requestCount(requests)}.`)]
         : []),

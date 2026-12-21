@@ -45,6 +45,7 @@ import {
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkedGenerationAndGrant } from "./replay.ts";
+import { combinationProblem } from "./rollout-gate.ts";
 import { readViewer } from "./viewers.ts";
 
 type Request = PublisherMergeRequest["payload"];
@@ -603,6 +604,9 @@ export function mergePublisherOperations(
         if (request.step === "settle")
           return settle(db, stored, request, caller, epoch);
         if (quarantined(db, caller.nowMs)) return refuse("quarantine-active");
+        const act = request.step === "reserve" ? "start" : "continue";
+        if (combinationProblem(db, caller, act))
+          return refuse("combination-refused");
         if (request.step === "access-ended") {
           const wish = currentMergeWish(stored, epoch, caller.nowMs);
           const proof = proofOf(db, caller, caller.nowMs, epoch);

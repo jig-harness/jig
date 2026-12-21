@@ -1,18 +1,28 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { sha256Hex } from "../digest.ts";
+import { modeTransitionProblem } from "../history.ts";
 import {
   parseModeRecord,
   parseOrgDefault,
   serializeModeRecord,
+  type TrackerBinding,
 } from "../mode-record.ts";
+import { isRefusal } from "../refusals.ts";
 import {
   branchProblem,
   registryPath,
   subjectKey,
   subjectProblem,
 } from "../subjects.ts";
-import { REPO, recordText, START_MS, TRACKER } from "./fixtures.ts";
+import {
+  REPO,
+  recordText,
+  seededStore,
+  service,
+  START_MS,
+  TRACKER,
+} from "./fixtures.ts";
 
 describe("mode records", () => {
   test("serialize canonically, one line with a fixed key order, and parse back", () => {
@@ -49,6 +59,65 @@ describe("mode records", () => {
     expect(parseOrgDefault(line({})).ok).toBe(true);
     for (const fields of [{ neverEnrolled: false }, { mode: "managed" }])
       expect(parseOrgDefault(line(fields)).ok).toBe(false);
+  });
+
+  test("trackerBinding serializes canonically on managed tracker records, is rejected on unmanaged/repository records, and requires a higher generation to change", async () => {
+    const tb: TrackerBinding = {
+      targetRepository: {
+        forgeId: "github.com",
+        ownerId: "owner-1",
+        repoId: "repo-1",
+      },
+      namespaceKey: "ENG",
+      namespaceName: "Engineering / Core",
+    };
+    const text = recordText({ trackerBinding: tb });
+    const parsed = parseModeRecord(text);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.value.trackerBinding).toEqual(tb);
+      expect(serializeModeRecord(parsed.value)).toBe(text);
+    }
+
+    // Rejected on unmanaged records.
+    const unmanagedWithTracker = `${JSON.stringify({
+      schemaVersion: 1,
+      mode: "unmanaged",
+      pinnedInstanceId: null,
+      authorityGeneration: 1,
+      updatedAtMs: START_MS,
+      priorDigest: null,
+      trackerBinding: tb,
+    })}\n`;
+    expect(parseModeRecord(unmanagedWithTracker).ok).toBe(false);
+
+    // Changing trackerBinding without raising authorityGeneration breaks transition rules.
+    const prev = parsed.ok ? parsed.value : undefined;
+    if (!prev) throw new Error("expected parsed record");
+    expect(
+      modeTransitionProblem(prev, {
+        ...prev,
+        trackerBinding: { ...tb, namespaceKey: "CORE" },
+      }),
+    ).toContain("without a higher generation");
+
+    // Activating a repository subject with trackerBinding is refused; tracker subject succeeds and reads back.
+    const store = await seededStore();
+    const svc = service(store);
+    const repoRejected = await svc.activate(REPO, {
+      instanceId: "hub-a",
+      unresolvedSends: 0,
+      trackerBinding: tb,
+    });
+    expect(isRefusal(repoRejected)).toBe(true);
+    const trackerOk = await svc.activate(TRACKER, {
+      instanceId: "hub-a",
+      unresolvedSends: 0,
+      trackerBinding: tb,
+    });
+    expect(isRefusal(trackerOk)).toBe(false);
+    if (!isRefusal(trackerOk) && trackerOk.mode === "managed")
+      expect(trackerOk.trackerBinding).toEqual(tb);
   });
 });
 

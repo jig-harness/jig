@@ -20,7 +20,7 @@ import { hostHub } from "./hub.ts";
 import { runHost } from "./loop.ts";
 import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
-import { CLAUDE_SIGN_IN } from "./runners.ts";
+import { SIGN_IN_VARS } from "./runners.ts";
 import { openSlots } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
 
@@ -56,12 +56,16 @@ type Effects = (
   | "publicationApproved"
 > & { readonly resume?: ResumePublication };
 
-/** Take the agent's sign-in out of this process's environment, which git and
- * gh inherit. */
+/** Take every agent sign-in out of this process's environment, which git, gh
+ * and other runners' harnesses inherit. */
 function takeSignIn(): Record<string, string> {
-  const token = process.env[CLAUDE_SIGN_IN];
-  delete process.env[CLAUDE_SIGN_IN];
-  return token ? { [CLAUDE_SIGN_IN]: token } : {};
+  const found: Record<string, string> = {};
+  for (const name of SIGN_IN_VARS) {
+    const value = process.env[name];
+    delete process.env[name];
+    if (value) found[name] = value;
+  }
+  return found;
 }
 
 /** Run the loop until the unit stops it. */

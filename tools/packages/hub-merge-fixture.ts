@@ -249,7 +249,7 @@ export async function configuredPublisher(
     payload: { step: "idle" },
   });
   expect(await firstControl(hub, headers)).toMatchObject({ button: "merge" });
-  return { headers, signed };
+  return { headers, signed, enrollment };
 }
 
 export async function newWish(

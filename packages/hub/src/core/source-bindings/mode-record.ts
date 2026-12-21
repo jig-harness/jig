@@ -10,6 +10,20 @@ export interface DrainedRemoval {
   drainedAtMs: number;
 }
 
+/** The target repository pinned by a managed tracker binding, by stable IDs. */
+export interface TargetRepository {
+  forgeId: string;
+  ownerId: string;
+  repoId: string;
+}
+
+/** The target repository and namespace identity bound to a managed tracker record. */
+export interface TrackerBinding {
+  targetRepository: TargetRepository;
+  namespaceKey: string;
+  namespaceName: string;
+}
+
 /** One version of a subject's record (`repos/<repoId>.json`, `trackers/<hash>.json`). */
 export interface ModeRecord {
   schemaVersion: 1;
@@ -22,6 +36,8 @@ export interface ModeRecord {
   priorDigest: string | null;
   /** Required on a change from managed to unmanaged. */
   drainedRemoval?: DrainedRemoval;
+  /** Optional on a managed tracker record: pins target repository and namespace identity. */
+  trackerBinding?: TrackerBinding;
 }
 
 /** The never-enrolled declaration for a namespace's repositories (`org-default.json`). */
@@ -53,6 +69,70 @@ const DRAINED_FIELDS: Record<string, Check> = {
   authorizedBy: (value) => idProblem(value) === null,
   drainedAtMs: isCount,
 };
+
+const TARGET_REPO_FIELDS: Record<string, Check> = {
+  forgeId: (value) => idProblem(value) === null,
+  ownerId: (value) => idProblem(value) === null,
+  repoId: (value) => idProblem(value) === null,
+};
+
+const MAX_LABEL_LENGTH = 256;
+
+function isNamespaceLabel(value: unknown): boolean {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > MAX_LABEL_LENGTH
+  )
+    return false;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return false;
+  }
+  return true;
+}
+
+const TRACKER_BINDING_FIELDS: Record<string, Check> = {
+  targetRepository: (value) => {
+    const fields = objectFields(value);
+    return (
+      fields !== null && fieldsProblem(fields, TARGET_REPO_FIELDS) === null
+    );
+  },
+  namespaceKey: isNamespaceLabel,
+  namespaceName: isNamespaceLabel,
+};
+
+/** Why `value` is not a valid `TrackerBinding`, or null when it is. */
+export function trackerBindingProblem(value: unknown): string | null {
+  const fields = objectFields(value);
+  if (fields === null) return "is not a JSON object";
+  return fieldsProblem(fields, TRACKER_BINDING_FIELDS);
+}
+
+/** Whether two optional target repositories name the same stable IDs. */
+export function sameTargetRepository(
+  a: TargetRepository | undefined,
+  b: TargetRepository | undefined,
+): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return (
+    a.forgeId === b.forgeId && a.ownerId === b.ownerId && a.repoId === b.repoId
+  );
+}
+
+/** Whether two optional `trackerBinding` blocks are identical. */
+export function sameTrackerBinding(
+  a: TrackerBinding | undefined,
+  b: TrackerBinding | undefined,
+): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return (
+    sameTargetRepository(a.targetRepository, b.targetRepository) &&
+    a.namespaceKey === b.namespaceKey &&
+    a.namespaceName === b.namespaceName
+  );
+}
 
 const RECORD_FIELDS: Record<string, Check> = {
   schemaVersion: (value) => value === 1,
@@ -111,6 +191,9 @@ const isDrainedRemoval: Check = (value) => {
   return fields !== null && fieldsProblem(fields, DRAINED_FIELDS) === null;
 };
 
+const isTrackerBinding: Check = (value) =>
+  trackerBindingProblem(value) === null;
+
 /** The mode rules a record's fields must also hold. */
 function modeProblem(fields: Fields): string | null {
   const managed = fields.mode === "managed";
@@ -118,8 +201,10 @@ function modeProblem(fields: Fields): string | null {
     return managed
       ? "is managed but pins no instance"
       : "is unmanaged but pins an instance";
-  return managed && Object.hasOwn(fields, "drainedRemoval")
-    ? "is managed but carries a drained removal"
+  if (managed && Object.hasOwn(fields, "drainedRemoval"))
+    return "is managed but carries a drained removal";
+  return !managed && Object.hasOwn(fields, "trackerBinding")
+    ? "is unmanaged but carries a tracker binding"
     : null;
 }
 
@@ -154,6 +239,7 @@ export function modeRecordObjectProblem(value: unknown): string | null {
   return (
     fieldsProblem(fields, RECORD_FIELDS, {
       drainedRemoval: isDrainedRemoval,
+      trackerBinding: isTrackerBinding,
     }) ?? modeProblem(fields)
   );
 }
@@ -168,6 +254,7 @@ export function orgDefaultObjectProblem(value: unknown): string | null {
 /** `record` as an object with canonical key order (for serialization and embedding in checkpoints). */
 export function canonicalModeRecord(record: ModeRecord): ModeRecord {
   const removal = record.drainedRemoval;
+  const tracker = record.trackerBinding;
   return {
     schemaVersion: record.schemaVersion,
     mode: record.mode,
@@ -181,6 +268,19 @@ export function canonicalModeRecord(record: ModeRecord): ModeRecord {
           drainedRemoval: {
             authorizedBy: removal.authorizedBy,
             drainedAtMs: removal.drainedAtMs,
+          },
+        }),
+    ...(tracker === undefined
+      ? {}
+      : {
+          trackerBinding: {
+            targetRepository: {
+              forgeId: tracker.targetRepository.forgeId,
+              ownerId: tracker.targetRepository.ownerId,
+              repoId: tracker.targetRepository.repoId,
+            },
+            namespaceKey: tracker.namespaceKey,
+            namespaceName: tracker.namespaceName,
           },
         }),
   };

@@ -272,6 +272,13 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     planAgent(suite, ended("401 UNAUTHENTICATED: token expired"));
     const refused = await order("unauthorized", review);
     expect(payloadOf(refused.answer).code).toBe("unauthorized");
+    // What agy 1.6.0 says of a sign-in that Google does not renew.
+    planAgent(
+      suite,
+      ended('Eligibility check failed: oauth2: "invalid_grant" "Bad Request"'),
+    );
+    const revoked = await order("revoked", review);
+    expect(payloadOf(revoked.answer).code).toBe("unauthorized");
     planAgent(suite, ended("429 RESOURCE_EXHAUSTED: quota exceeded"));
     const limited = await order("limited", review);
     expect(payloadOf(limited.answer).code).toBe("budget-exhausted");
