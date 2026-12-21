@@ -52,6 +52,7 @@ import {
 import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
 import { handoverUnproven } from "./rollout-handover.ts";
 import { recoveryRows } from "./row-changes.ts";
+import { keepStatements } from "./statements.ts";
 
 export interface HubRecoveryOptions {
   readonly log: HostedRecoveryLog;
@@ -789,6 +790,7 @@ export async function recoverDatabase(
       safeIntegers: true,
       strict: true,
     });
+    keepStatements(reader);
     return success({
       sqlite,
       db,

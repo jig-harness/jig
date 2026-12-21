@@ -56,7 +56,7 @@ interface ListCursor {
 const PAGE = 50;
 /** Items one filter or order may read. The Hub refuses more, and never judges
  * a part of them as if it were all. */
-const MAX_ITEMS = 2_000;
+const MAX_ITEMS = 10_000;
 /** How long the contract keeps ended work in the list. */
 const RECENTLY_DONE_MS = 14 * 24 * 60 * 60 * 1_000;
 
