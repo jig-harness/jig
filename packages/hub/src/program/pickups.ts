@@ -9,10 +9,6 @@ import {
   evaluateEligibility,
   type WaitingItem,
 } from "../core/eligibility/index.ts";
-import {
-  sameTargetRepository,
-  type TrackerBinding,
-} from "../core/source-bindings/mode-record.ts";
 import type { GithubRepository, ManagedBase } from "../intake/index.ts";
 import type {
   PickupIssue,
@@ -26,6 +22,7 @@ import {
   pickupTerms,
   repoName,
   repositorySubject,
+  trackerBindingMatchesRepository,
   trackerSubject,
 } from "./issue-offers.ts";
 import {
@@ -78,19 +75,6 @@ function keptOf(
   if (!candidate) return [];
   const refusal = typeof base === "string" ? base : undefined;
   return [keptPickup(candidate.issue, item, wait, refusal)];
-}
-
-/** Whether a verified tracker binding pins the configured target repository by stable ID. */
-function trackerBindingMatchesRepository(
-  binding: TrackerBinding | undefined,
-  forgeId: string,
-  repository: Pick<GithubRepository, "ownerId" | "repositoryId">,
-): boolean {
-  return sameTargetRepository(binding?.targetRepository, {
-    forgeId,
-    ownerId: repository.ownerId,
-    repoId: repository.repositoryId,
-  });
 }
 
 /** Split candidates into those eligible for evaluation and Linear items whose team is unbound. */

@@ -105,6 +105,8 @@ const hostedRow: ViewerRowUpdate = (() => {
 
 async function openHosted(options?: {
   locks?: LockManager;
+  row?: ViewerRowUpdate;
+  labelStatus?: string;
   onChange?: (kind: string, payload: unknown) => Promise<unknown>;
 }) {
   const fixture = await writesFixture({
@@ -114,15 +116,25 @@ async function openHosted(options?: {
   fixture.set({
     authority: { ...hello, githubPickupLabel: "jig:hub-pickup" },
   });
-  fixture.hub.row = hostedRow;
-  fixture.rows(hostedRow);
-  fixture.viewer.change = (async (kind: string, payload: unknown) => {
+  const row = options?.row ?? hostedRow;
+  fixture.hub.row = row;
+  fixture.rows(row);
+  fixture.viewer.change = (async (
+    kind: string,
+    payload: unknown,
+    _signal: AbortSignal,
+    onHeaders?: (headers: Headers) => void,
+  ) => {
     calls.push({ kind, payload: payload as Record<string, unknown> });
+    if (options?.labelStatus)
+      onHeaders?.(
+        new Headers({ "X-Jig-Linear-Pickup-Label": options.labelStatus }),
+      );
     if (options?.onChange) return await options.onChange(kind, payload);
     return appliedReply();
   }) as typeof fixture.viewer.change;
   const actions = new WorkActions(fixture.viewer, fixture.writes);
-  actions.update(fixture.state, hostedRow);
+  actions.update(fixture.state, row);
   const confirm = async () => {
     press(actions.root, "Dispatch");
     await until(() => !!find(actions.root, "Confirm dispatch"));
@@ -461,3 +473,44 @@ test("hosted Dispatch works without an unlocked browser GitHub token and survive
   expect(next.panel.root.textContent).toContain("Dispatched by the Hub");
   expect(find(next.panel.root, "Unlock to send")).toBeDefined();
 });
+
+test.each(["confirmed", "unconfirmed"])(
+  "Linear Dispatch uses the Hub without a personal token (%s)",
+  async (labelStatus) => {
+    const issueId = "b00757f0-2480-4491-93dc-902ada43d811";
+    const issueKey = "ENG-42";
+    const row = {
+      ...hostedRow,
+      issueKey,
+      workId: `issue:workspace:team:${issueId}`,
+      issueRef: {
+        trackerInstanceId: "workspace",
+        namespace: "team",
+        issueId,
+        issueKey,
+      },
+    };
+    const { fixture, actions, calls, confirm } = await openHosted({
+      row,
+      labelStatus,
+    });
+    try {
+      await confirm();
+      await until(
+        () =>
+          !!fixture.writes.outcome(fixture.writes.dispatchSubject(row)) &&
+          actions.root.textContent.includes(
+            labelStatus === "confirmed"
+              ? "Linear pickup label confirmed"
+              : "could not confirm the Linear pickup label",
+          ),
+      );
+      expect(calls).toMatchObject([
+        { kind: "work.dispatch", payload: { workId: row.workId } },
+      ]);
+      expect(find(actions.root, "Check GitHub")).toBeUndefined();
+    } finally {
+      actions.dispose();
+    }
+  },
+);

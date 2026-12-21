@@ -24,7 +24,7 @@ import {
   hostedConfirmationChanged,
   type HostedDispatchRecovery,
   hostedDispatchRecovery,
-  hostedIssue,
+  hubDispatchIssue,
   isPlace,
   isSender,
   issuePlace,
@@ -66,7 +66,8 @@ import {
 } from "./structured-answer.ts";
 import { utcText } from "./wall-time.ts";
 
-export { dispatchFault, hostedIssue };
+export { dispatchFault, hubDispatchIssue };
+export { hostedIssue } from "./direct-dispatch.ts";
 
 /** Comments this much older than the question are still read, to warn about one. */
 const ANSWER_MARGIN_MS = 24 * 60 * 60_000;
@@ -751,7 +752,7 @@ export class PersonalWrites {
       place,
       this.dispatchSubject(row),
       idempotencyKey,
-      this.vault.accountFor(place.repo),
+      place.linear ? undefined : this.vault.accountFor(place.repo),
     );
   }
 
@@ -760,7 +761,7 @@ export class PersonalWrites {
     signal: AbortSignal,
     confirm = false,
   ): Promise<PreparedDispatch> {
-    if (hostedIssue(row)) return this.#checkHostedDispatch(row, signal);
+    if (hubDispatchIssue(row)) return this.#checkHostedDispatch(row, signal);
     const subject = this.dispatchSubject(row);
     const place = this.#eligible(row, row);
     const account = this.#account(place.repo);
@@ -817,7 +818,7 @@ export class PersonalWrites {
     if (fault) refuse(fault);
     return (
       dispatchPlace(now, this.#viewer.state.authority?.githubPickupLabel) ??
-      refuse("Dispatch from the browser supports GitHub issues only.")
+      refuse("This issue’s tracker is unavailable for dispatch.")
     );
   }
 
@@ -940,6 +941,15 @@ export class PersonalWrites {
             },
       );
       refuse(step.reason);
+    }
+    if (pending.place.linear && !step.linearLabelConfirmed) {
+      this.#record(subject, {
+        state: "unlabelled",
+        attempt: pending,
+        reason:
+          "The Hub could not confirm the Linear pickup label. Check the configured label and the Hub’s Linear key permissions.",
+      });
+      return;
     }
     await this.#labelAfterHubDispatch(pending);
   }
@@ -1115,9 +1125,7 @@ export class PersonalWrites {
     if (state === "hub-unknown")
       refuse("Repeat or check the earlier Hub dispatch first.");
     if (state === "unlabelled")
-      refuse(
-        "Already dispatched by the Hub. Finish the GitHub label step instead.",
-      );
+      refuse("Already dispatched by the Hub. Check the pickup label status.");
     if (state === "sending" || state === "writing") refuse("Already sending.");
     if (state === "refused") this.#record(subject, undefined);
   }

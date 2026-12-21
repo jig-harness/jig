@@ -141,7 +141,8 @@ function checkIssueReady(
     input.partition,
     input.target,
   );
-  if (!item) return refuse("not-found");
+  if (!item || item.repositoryId !== terms.publishTo?.repositoryId)
+    return refuse("not-found");
   if (
     currentEvidenceRevision(tx, terms.workId, item.evidenceRevision) !==
     expectedEvidenceRevision

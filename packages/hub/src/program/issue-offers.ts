@@ -1,6 +1,10 @@
 // Scope: what the `dispatch` command and the evaluator share when they offer a
 // GitHub issue: its identity as work, the hosts it can go to, the terms of the
 // offer, and the one turn that keeps the two from undoing each other.
+import {
+  sameTargetRepository,
+  type TrackerBinding,
+} from "../core/source-bindings/mode-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import {
   type GithubReader,
@@ -27,6 +31,12 @@ export interface LinearIssueSource {
   readonly teams: readonly LinearTeamTarget[];
   /** An open Linear issue with this label is offered without a command. */
   readonly pickupLabel?: string | undefined;
+  readonly labelIssue?: (
+    teamId: string,
+    issueId: string,
+    write: boolean,
+    signal: AbortSignal,
+  ) => Promise<boolean>;
 }
 
 /** The governed access to the configured GitHub repositories and Linear teams. */
@@ -69,6 +79,19 @@ export const trackerSubject = (
   trackerInstanceId: organizationId,
   trackerNamespace: teamId,
 });
+
+/** Whether a verified tracker binding pins the configured target repository by stable ID. */
+export function trackerBindingMatchesRepository(
+  binding: TrackerBinding | undefined,
+  forgeId: string,
+  repository: Pick<GithubRepository, "ownerId" | "repositoryId">,
+): boolean {
+  return sameTargetRepository(binding?.targetRepository, {
+    forgeId,
+    ownerId: repository.ownerId,
+    repoId: repository.repositoryId,
+  });
+}
 
 /** One issue as the Hub's work. */
 export function issueWork(

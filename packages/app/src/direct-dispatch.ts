@@ -27,6 +27,7 @@ export type Place = {
   id: string;
   pull: boolean;
   pickup?: Pickup;
+  linear?: true;
 };
 
 export function isPlace(value: unknown): value is Place {
@@ -37,6 +38,7 @@ export function isPlace(value: unknown): value is Place {
     typeof read.number === "number" &&
     typeof read.id === "string" &&
     typeof read.pull === "boolean" &&
+    (read.linear === undefined || read.linear === true) &&
     (read.pickup === undefined || isPickup(read.pickup))
   );
 }
@@ -67,6 +69,22 @@ export function hostedIssue(row: {
   );
 }
 
+function linearIssue({
+  workId,
+  issueRef,
+}: Pick<ViewerRowUpdate, "workId" | "issueRef">): boolean {
+  if (!issueRef || issueRef.trackerInstanceId === "github.com") return false;
+  const { trackerInstanceId, namespace, issueId } = issueRef;
+  return (
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(issueId) &&
+    workId === `issue:${trackerInstanceId}:${namespace}:${issueId}`
+  );
+}
+
+export const hubDispatchIssue = (
+  row: Pick<ViewerRowUpdate, "workId" | "issueRef">,
+) => hostedIssue(row) || linearIssue(row);
+
 export function issuePlace(ref: IssueDependencyRef): Place | undefined {
   const number = issueNumber(ref);
   return number === undefined ||
@@ -81,6 +99,12 @@ export function dispatchPlace(
 ): Place | undefined {
   const ref = row.issueRef;
   if (!ref) return undefined;
+  if (linearIssue(row)) {
+    const number = Number(/-(\d{1,15})$/.exec(ref.issueKey)?.[1]);
+    return Number.isSafeInteger(number) && number > 0
+      ? { repo: row.repoId, number, id: ref.issueId, pull: false, linear: true }
+      : undefined;
+  }
   if (!hostedIssue(row)) return issuePlace(ref);
   const number = issueNumber(ref);
   if (number === undefined) return undefined;
@@ -142,7 +166,7 @@ export function activeWork(row: ViewerRowUpdate): string | undefined {
     row.linkedPulls?.some(({ state }) => state === "open")
   )
     return "Work on this issue has already started.";
-  const waiting = hostedIssue(row)
+  const waiting = hubDispatchIssue(row)
     ? hostedWaiting(row)
     : row.workflowState === "queued" || row.workflowState === "backlogged";
   return waiting ? undefined : "This issue is not waiting to start.";
@@ -160,7 +184,8 @@ function hostedDispatchFault(
   if (!row.issueLabels) return "Issue labels are unknown.";
   if (row.issueLabels.includes("jig:hold"))
     return "A stop or hold is active on this issue.";
-  return authority.githubPickupLabel &&
+  return hostedIssue(row) &&
+    authority.githubPickupLabel &&
     row.issueLabels.includes(authority.githubPickupLabel)
     ? "This issue already has the pickup label."
     : undefined;
@@ -174,11 +199,11 @@ export function dispatchFault(
   const { issueRef } = row;
   if (!issueRef || issueRef.issueKey !== row.issueKey)
     return "This issue's identity is not verified.";
-  const hosted = hostedIssue(row);
+  const hosted = hubDispatchIssue(row);
   const hostedFault = hosted ? hostedDispatchFault(row, state) : undefined;
   if (hostedFault) return hostedFault;
   if (!dispatchPlace(row, state.authority?.githubPickupLabel))
-    return "Dispatch from the browser supports GitHub issues only.";
+    return "This issue’s tracker is unavailable for dispatch.";
   if (row.blockedBy === undefined) return "Dependencies are unknown.";
   const open = openDependencies(row, state);
   if (open.length) return `Blocked by ${open.join(", ")}.`;
@@ -245,7 +270,7 @@ export function refusalProvesUncommitted(code: string): boolean {
 }
 
 type HubDispatchStep =
-  | { readonly ok: true }
+  | { readonly ok: true; readonly linearLabelConfirmed?: true }
   | {
       readonly ok: false;
       readonly refused: true;
@@ -262,6 +287,7 @@ export async function runHubDispatch(
   signal: AbortSignal,
 ): Promise<HubDispatchStep> {
   try {
+    let linearLabelConfirmed = false;
     await viewer.change(
       "work.dispatch",
       {
@@ -270,8 +296,14 @@ export async function runHubDispatch(
         idempotencyKey,
       },
       signal,
+      (headers) => {
+        linearLabelConfirmed =
+          headers.get("x-jig-linear-pickup-label") === "confirmed";
+      },
     );
-    return { ok: true };
+    return linearLabelConfirmed
+      ? { ok: true, linearLabelConfirmed: true }
+      : { ok: true };
   } catch (error) {
     return error instanceof ViewerRefusal
       ? {
@@ -684,8 +716,12 @@ export function buildHostedPrepared(
       : { login: "", dispatchTo: "", revision: "" },
     row,
     place,
-    target: `${place.repo} #${place.number}`,
-    write: hostedDispatchSummary(label, account?.login),
+    target: place.linear
+      ? `${row.issueKey} · ${place.repo}`
+      : `${place.repo} #${place.number}`,
+    write: place.linear
+      ? "Dispatch through the Hub and add the configured Linear pickup label if permitted"
+      : hostedDispatchSummary(label, account?.login),
     warning:
       label && !account
         ? `No unlocked token answers for ${place.repo.split("/")[0]}. The Hub will dispatch without adding ${label} on GitHub.`

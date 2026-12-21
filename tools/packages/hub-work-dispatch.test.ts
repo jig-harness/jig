@@ -4,8 +4,17 @@
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+import {
+  createHarness,
+  TRACKER,
+  uniqueRequestId,
+} from "../../packages/hub/src/core/__tests__/harness.ts";
+import { createLinearPickupLabel } from "../../packages/hub/src/intake/linear-pickup-label.ts";
 import { createFront } from "../../packages/front/src/front.ts";
-import { createIssueLister } from "../../packages/hub/src/intake/index.ts";
+import {
+  createIssueLister,
+  drainSourceInvalidations,
+} from "../../packages/hub/src/intake/index.ts";
 import {
   type IssueSource,
   takeTurns,
@@ -21,7 +30,7 @@ import {
   ORIGIN,
   request,
 } from "./hub-enrollment-fixture.ts";
-import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
+import { BASE, FORGE, REPO_ID, TEAM, WORKSPACE } from "./hub-intake-fixture.ts";
 import {
   claim,
   feedOf,
@@ -720,3 +729,168 @@ test("with two hosts serving the repository, a dispatch goes to one that is conn
   const again = await env.dispatchRequest({ expectedEvidenceRevision: rev });
   expect(again.status).toBe(409);
 });
+
+test.each([true, false])(
+  "a mapped Linear issue has one claimable offer (write permission: %s)",
+  async (canWrite) => {
+    await using env = await openDirectDispatch();
+    const partition = trackerPartition(WORKSPACE);
+    const itemId = "b00757f0-2480-4491-93dc-902ada43d811";
+    const target = JSON.stringify([TEAM, itemId]);
+    const workId = `issue:${WORKSPACE}:${TEAM}:${itemId}`;
+    const { scope } = env.source;
+    let labelWrites = 0;
+    let boundRepo = String(REPO_ID + 1);
+    const labelIssue = createLinearPickupLabel(
+      {
+        governed: createHarness(),
+        key: TRACKER,
+        requestId: uniqueRequestId,
+        scope: {
+          async check() {
+            return { kind: "served", authorityGeneration: 1 };
+          },
+        },
+        async transport({ variables }) {
+          expect(variables).toEqual({ issue: itemId, label: PICKUP_LABEL });
+          return {
+            kind: "success",
+            value: {
+              data: {
+                organization: { id: WORKSPACE },
+                issue: {
+                  id: itemId,
+                  team: { id: TEAM },
+                  trashed: null,
+                  completedAt: null,
+                  canceledAt: null,
+                  labels: {
+                    nodes:
+                      canWrite && labelWrites ? [{ id: "team-label" }] : [],
+                  },
+                },
+                issueLabels: {
+                  nodes: [
+                    { id: "workspace-label", team: null, isGroup: false },
+                    { id: "team-label", team: { id: TEAM }, isGroup: false },
+                  ],
+                  pageInfo: { hasNextPage: false },
+                },
+              },
+            },
+          };
+        },
+        async write({ variables }) {
+          expect(variables).toEqual({ issue: itemId, label: "team-label" });
+          labelWrites += 1;
+          return canWrite
+            ? {
+                kind: "success",
+                value: { data: { issueAddLabel: { success: true } } },
+              }
+            : { kind: "refused", code: "access-missing" };
+        },
+      },
+      WORKSPACE,
+      PICKUP_LABEL,
+    );
+    Object.assign(env.source, {
+      linear: {
+        organizationId: WORKSPACE,
+        teams: [{ teamId: TEAM, repository: REPOSITORY }],
+        pickupLabel: PICKUP_LABEL,
+        labelIssue,
+      },
+      scope: {
+        async check(
+          subject: Parameters<typeof scope.check>[0],
+          priority: boolean,
+        ) {
+          return subject.kind === "tracker"
+            ? {
+                kind: "served",
+                authorityGeneration: 1,
+                trackerBinding: {
+                  targetRepository: {
+                    forgeId: FORGE,
+                    ownerId: REPOSITORY.ownerId,
+                    repoId: boundRepo,
+                  },
+                  namespaceKey: "ENG",
+                  namespaceName: "Engineering",
+                },
+              }
+            : scope.check(subject, priority);
+        },
+      },
+    });
+    const nowMs = env.scratch.clock.now();
+    expect((await env.hub.hub.addPartition(partition)).ok).toBe(true);
+    expect(
+      (
+        await env.hub.hub.recordTrustedRead({
+          captured: env.hub.hub.captureSourceTarget({ partition, target }),
+          coverage: "complete",
+          sourceUpdatedAtMs: nowMs,
+          reads: [
+            {
+              kind: "tracker",
+              verifiedRepositoryId: String(REPO_ID),
+              observation: {
+                sourceInstanceId: WORKSPACE,
+                namespace: TEAM,
+                itemId,
+                issueKey: "ENG-42",
+                title: "Repair issue",
+                observedAtMs: nowMs,
+                state: "open",
+                workflowState: "backlogged",
+                assignee: null,
+                issueLabels: [],
+                blockedBy: [],
+              },
+            },
+          ],
+        })
+      ).ok,
+    ).toBe(true);
+    expect(
+      await drainSourceInvalidations(env.hub.hub, partition, {
+        nowMs: env.scratch.clock.now,
+      }),
+    ).toMatchObject({ end: "drained" });
+    const revision = env.hub.hub.workItem(workId, [String(REPO_ID)])?.item
+      .evidenceRevision;
+    if (!revision) throw new Error("Missing Linear evidence");
+    const payload = {
+      workId,
+      expectedEvidenceRevision: revision,
+      idempotencyKey: "linear-work",
+    };
+    expect((await env.dispatchRequest(payload)).status).toBe(404);
+    expect(labelWrites).toBe(0);
+    boundRepo = String(REPO_ID);
+    const response = await env.dispatchRequest(payload);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-jig-linear-pickup-label")).toBe(
+      canWrite ? "confirmed" : "unconfirmed",
+    );
+    const replay = await env.dispatchRequest(payload);
+    expect(replay.status).toBe(200);
+    expect(labelWrites).toBe(1);
+    expect(
+      (await env.dispatchRequest({ ...payload, idempotencyKey: "second" }))
+        .status,
+    ).toBe(409);
+    const served = await env.feed.poll(null);
+    expect(served.events).toMatchObject([
+      { kind: "work.offered", payload: { workId } },
+    ]);
+    expect(
+      await claim(
+        { hub: env.hub, host: env.host, scratch: env.scratch } as never,
+        served,
+      ),
+    ).toMatchObject({ ok: true });
+  },
+);
