@@ -131,7 +131,7 @@ export function decidePickups(
   const servedTeams = answers.servedTeams ?? new Set<string>();
   const { evaluable, unbound } = partitionByTeam(candidates, servedTeams);
   const input = eligibilityInput(evaluable, meta, answers);
-  const repos = input.repos.map(({ repo }) => repo).toSorted();
+  const repos = [...new Set(input.repos.map(({ repo }) => repo))].toSorted();
   const next =
     afterRepo === undefined ? 0 : repos.findIndex((repo) => repo > afterRepo);
   // The evaluator uses two ticks per repository, one per launch group.

@@ -496,11 +496,13 @@ test("repositories alternate as one slot frees, with priority and age within eac
   const [first] = options.source.repositories;
   if (!first) throw new HubFixtureError("the repository is missing");
   const second = { ...first, name: "Second", repositoryId: "1002" };
+  const sameName = { ...first, repositoryId: "1003" };
   const secondName = "example-owner/second";
   const firstName = "example-owner/sample";
   await testHub.change(12);
   const seed = testHub.stored(12);
   const candidates = [
+    [sameName, 99, 4],
     [first, 12, 4],
     [first, 13, 1],
     [first, 14, 4],
@@ -526,6 +528,7 @@ test("repositories alternate as one slot frees, with priority and age within eac
           {
             ...seed,
             workId: query.workIdOf(item),
+            current: number !== 99,
             item: { ...seed.item, item, priority },
           },
         ];
@@ -546,7 +549,7 @@ test("repositories alternate as one slot frees, with priority and age within eac
     storage,
     source: {
       ...options.source,
-      repositories: [first, second],
+      repositories: [first, second, sameName],
       scope: {
         ...options.source.scope,
         check: async () => ({ kind: "served", authorityGeneration: 1 }),
