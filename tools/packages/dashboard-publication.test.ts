@@ -507,7 +507,7 @@ test("the host's next process hears the approval of a result that the last one l
   ]);
 });
 
-test("the active publisher wakes from a signed feed approval and still waits on a hold", async () => {
+test("the active publisher wakes only for its own live approval, waits on a hold, and publishes once", async () => {
   await using world = await openWorld();
   await using scratch = publisherScratch();
   const forge = openForge(join(scratch.root, "http-forge"), REPO, TOKEN);
@@ -540,14 +540,16 @@ test("the active publisher wakes from a signed feed approval and still waits on 
 
   const { clock } = world.scratch;
   const hub = hostHub(openEnrollmentState(state, "hub"), clock);
-  const sleeping = Promise.withResolvers<AbortSignal>();
+  const approvalPauses: AbortSignal[] = [];
+  let waitsFor = "";
+  let approvalId = "";
   const delivered = Promise.withResolvers<void>();
-  let receivedApproval = false;
+  let received: WorkPublicationApprovedEvent | undefined;
   const feed: typeof hub.feed = async (cursor, signal) => {
-    if (receivedApproval) delivered.resolve();
+    if (received) delivered.resolve();
     const batch = await hub.feed(cursor, signal);
-    receivedApproval ||= batch.events.some(
-      ({ kind }) => kind === "work.publication.approved",
+    received ??= batch.events.find(
+      (event) => event.kind === "work.publication.approved",
     );
     return batch;
   };
@@ -560,15 +562,17 @@ test("the active publisher wakes from a signed feed approval and still waits on 
     world.enrollment.hostId,
     hub,
     clock,
-    (event, details) => {
-      if (
-        event === "waiting" &&
-        Reflect.get(details ?? {}, "for") === "release"
-      )
-        onHold.resolve();
+    (event, details = {}) => {
+      if (event !== "waiting") return;
+      waitsFor = String(Reflect.get(details, "for"));
+      if (waitsFor === "release") onHold.resolve();
+      if (waitsFor === "approval")
+        approvalId = String(Reflect.get(details, "reason")).slice(
+          "approve ".length,
+        );
     },
     (_ms, signal = stop.signal) => {
-      sleeping.resolve(signal);
+      if (waitsFor === "approval") approvalPauses.push(signal);
       return pause(60_000, signal);
     },
   );
@@ -628,26 +632,60 @@ test("the active publisher wakes from a signed feed approval and still waits on 
   });
 
   try {
-    const signal = await sleeping.promise;
-    expect(signal.aborted).toBe(false);
+    await eventually("approval awaited", () => approvalPauses.length === 1);
     const { preview } = await world.show();
     assert(preview);
-    held = true;
-    await world.decide({
+    const approval = {
       workId: WORK,
       attempt: 1,
+      approvalId,
       digest: preview.digest,
-      action: "approve",
-      idempotencyKey: "approve-over-active-feed",
-      protectedFilesRead: true,
-    });
+      expiresAtMs: atMs + 60_000,
+    };
+    for (const other of [
+      { attempt: 2 },
+      { workId: "issue:github.com:999:7" },
+      { approvalId: "f".repeat(32) },
+      { digest: digestOf("another result") },
+      { expiresAtMs: atMs },
+    ])
+      effects.publicationApproved?.({
+        kind: "work.publication.approved",
+        v: 1,
+        id: crypto.randomUUID(),
+        payload: { ...approval, ...other },
+      });
+    expect(approvalPauses[0]?.aborted).toBe(false);
+
+    const decide = (action: "approve" | "withdraw", idempotencyKey: string) =>
+      world.decide({
+        workId: WORK,
+        attempt: 1,
+        digest: preview.digest,
+        action,
+        idempotencyKey,
+        protectedFilesRead: true,
+      });
+    held = true;
+    await decide("approve", "approve-over-active-feed");
     await delivered.promise;
-    expect(signal.aborted).toBe(true);
+    expect(approvalPauses[0]?.aborted).toBe(true);
     await onHold.promise;
     expect(forge.pushes).toBe(0);
     expect(forge.pulls).toHaveLength(0);
+
+    // Taken back between the wake and the write: the publisher asks again, and
+    // the old approval wakes it no more.
+    await decide("withdraw", "withdraw-while-held");
     held = false;
     leaseWake.abort();
+    await eventually("asked again", () => approvalPauses.length === 2);
+    assert(received);
+    effects.publicationApproved?.(received);
+    expect(approvalPauses[1]?.aborted).toBe(false);
+    expect(forge.pushes).toBe(0);
+
+    await decide("approve", "approve-again");
     await publication;
     expect(forge.pushes).toBe(1);
     expect(forge.pulls).toMatchObject([{ draft: true, head: BRANCH }]);
