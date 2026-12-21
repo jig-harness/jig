@@ -14,6 +14,8 @@ export type BatchPart = ViewerBatchReply["payload"];
 export interface CommittedView {
   readonly cursor: string;
   readonly streamSeq: number;
+  /** Hub clock timestamp (ms) from page 1 of a snapshot or part 1 of a batch. */
+  readonly serverTimeMs?: number;
   readonly rows: ReadonlyMap<string, ViewerRowUpdate>;
   readonly inbox: ReadonlyMap<string, ViewerInboxItem>;
   readonly health: ViewerHealthSummary;
@@ -40,6 +42,7 @@ export class SnapshotAssembly {
   readonly #inbox = new Map<string, ViewerInboxItem>();
   readonly #seen = new Set<string>();
   #first: SnapshotPage | undefined;
+  #serverTimeMs: number | undefined;
 
   /** Rows read so far. */
   get received(): number {
@@ -55,6 +58,9 @@ export class SnapshotAssembly {
     return {
       cursor: first.cursor,
       streamSeq: first.streamSeq,
+      ...(this.#serverTimeMs !== undefined
+        ? { serverTimeMs: this.#serverTimeMs }
+        : {}),
       rows: new Map(this.#rows),
       inbox: new Map(this.#inbox),
       health: first.health,
@@ -62,7 +68,8 @@ export class SnapshotAssembly {
     };
   }
 
-  add(part: SnapshotPage): string | CommittedView {
+  add(part: SnapshotPage, serverTimeMs?: number): string | CommittedView {
+    if (this.#first === undefined) this.#serverTimeMs = serverTimeMs;
     const first = this.#first ?? part;
     this.#first = first;
     const { hasMore, nextCursor, watermarkRevision } = part.page;
@@ -90,6 +97,9 @@ export class SnapshotAssembly {
     return {
       cursor: first.cursor,
       streamSeq: first.streamSeq,
+      ...(this.#serverTimeMs !== undefined
+        ? { serverTimeMs: this.#serverTimeMs }
+        : {}),
       rows: this.#rows,
       inbox: this.#inbox,
       health: first.health,
@@ -101,13 +111,18 @@ export class SnapshotAssembly {
 export class BatchAssembly {
   readonly #base: CommittedView;
   readonly #parts: BatchPart[] = [];
+  #serverTimeMs: number | undefined;
 
   constructor(base: CommittedView) {
     this.#base = base;
   }
 
-  add(part: BatchPart): { batchId: string; partIndex: number } | CommittedView {
+  add(
+    part: BatchPart,
+    serverTimeMs?: number,
+  ): { batchId: string; partIndex: number } | CommittedView {
     if (!this.#valid(part)) throw new ViewerError("feed-sequence");
+    if (this.#parts.length === 0) this.#serverTimeMs = serverTimeMs;
     this.#parts.push(part);
     if (part.cursor === null && part.batchId !== undefined) {
       return { batchId: part.batchId, partIndex: this.#parts.length + 1 };
@@ -184,9 +199,11 @@ export class BatchAssembly {
       if (part.repoIcons !== undefined)
         repoIcons = parseRepoIcons(part.repoIcons);
     }
+    const serverTimeMs = this.#serverTimeMs ?? this.#base.serverTimeMs;
     return {
       cursor,
       streamSeq,
+      ...(serverTimeMs !== undefined ? { serverTimeMs } : {}),
       rows: rows ?? this.#base.rows,
       inbox: inbox ?? this.#base.inbox,
       health,

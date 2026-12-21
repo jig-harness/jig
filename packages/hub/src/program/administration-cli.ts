@@ -1,7 +1,7 @@
 // Scope: the administrator's commands on the server: approve a join, look at
 // hosts and viewers, change their grants, issue a viewer token, revoke any of
 // them (OP-ID-03, OP-ID-09 and OP-ID-13), bind a source (OP-ID-11), offer an
-// issue, and decide an unsettled effect (OP-EFF-04). The running Hub makes each decision.
+// issue, take over a pull request, and decide an unsettled effect (OP-EFF-04). The running Hub makes each decision.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
@@ -23,6 +23,7 @@ const COMMANDS = [
   "allow",
   "token",
   "dispatch",
+  "take-over",
   "resolve-effect",
   "bind-source",
   "rollout",
@@ -51,6 +52,7 @@ function readArguments(args: string[]) {
       "owner-eligible": { type: "boolean" },
       days: { type: "string", default: "90" },
       class: { type: "string" },
+      issue: { type: "string" },
       label: { type: "string", default: "administrator" },
       hours: { type: "string", default: "24" },
       applied: { type: "string" },
@@ -147,6 +149,10 @@ const messages: Record<
   dispatch: {
     takes: 1,
     message: (_values, [issue]) => ({ command: "dispatch", issue }),
+  },
+  "take-over": {
+    takes: 1,
+    message: ({ issue }, [pull]) => ({ command: "take-over", pull, issue }),
   },
   "bind-source": {
     takes: [1, 2],

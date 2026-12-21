@@ -10,6 +10,15 @@ import type { CommittedView } from "./viewer-state.ts";
 
 type Authority = ViewerHelloReply["payload"];
 
+/** The Hub's time a reply was made, from its stamp or its envelope. */
+export function replyServerTime(
+  stamp: Partial<Pick<Authority, "serverTimeMs">>,
+  metaTime: number | undefined,
+): number | undefined {
+  const serverTime = Math.max(metaTime ?? 0, stamp.serverTimeMs ?? 0);
+  return serverTime > 0 ? serverTime : undefined;
+}
+
 export const lostAuthority = new Set([
   "unauthorized",
   "token-revoked",

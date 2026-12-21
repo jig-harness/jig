@@ -15,7 +15,7 @@ import { InboxView, unasked } from "./inbox-view.ts";
 import { Keyboard, LetterKeys } from "./keyboard.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
 import { deviceUnlock } from "./local-unlock.ts";
-import { mergeStatus } from "./merge-evidence.ts";
+import { mergeDeadline, mergeStatus } from "./merge-evidence.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
@@ -327,6 +327,18 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     };
   }
 
+  function badgeAsOfMs(): number | undefined {
+    const { view, now } = state;
+    if (!view || view.serverTimeMs === undefined) return undefined;
+    let asOf = view.serverTimeMs;
+    for (const row of view.rows.values()) {
+      const deadline = mergeDeadline(row);
+      if (deadline !== undefined && deadline <= now && deadline > asOf)
+        asOf = deadline;
+    }
+    return asOf;
+  }
+
   function syncReadyBadge(listed: boolean, ready: number) {
     const auth = state.authority;
     if (!auth || listed) {
@@ -336,7 +348,7 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     badge.setScope(
       `${auth.instanceId}\0${auth.principalId}\0${auth.scopeDigest}`,
     );
-    if (state.view) badge.update(ready);
+    if (state.view) badge.update(ready, badgeAsOfMs());
     else if (state.phase === "unavailable") badge.clear(false);
   }
 

@@ -31,6 +31,7 @@ import { blockingControls } from "./controls-in-force.ts";
 import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
+import { coveredByTakeover } from "./pull-takeover.ts";
 import { retrySlotObstacle } from "./retry.ts";
 import { type HeldSources, offeredSources } from "./source-bindings.ts";
 import {
@@ -450,8 +451,11 @@ export function offerStands(
 ): boolean {
   if (round) return roundStands(tx, workId, round, nowMs);
   if (followup) return followupStands(tx, workId, followup, nowMs);
-  return inputs.every((position) =>
-    offerEvidenceMatches(tx, position, feedOffer, addedLabel),
+  return (
+    !coveredByTakeover(tx, workId) &&
+    inputs.every((position) =>
+      offerEvidenceMatches(tx, position, feedOffer, addedLabel),
+    )
   );
 }
 
@@ -595,7 +599,8 @@ export function currentAttemptEvidence(
   if (!inputs.every(({ partition }) => readHead(tx, partition) !== undefined))
     return "stale";
   if (round)
-    return !roundHeld(tx, workId) && roundRuns(tx, { workId, attempt, round })
+    return !roundHeld(tx, workId, nowMs) &&
+      roundRuns(tx, { workId, attempt, round })
       ? "current"
       : "stale";
   if (followup)

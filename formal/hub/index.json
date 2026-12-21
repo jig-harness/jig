@@ -1402,12 +1402,12 @@
       "kind": "merge.send",
       "version": 1,
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "da4d81d943cf7286947ad9f0c5243c5c59a3168cbe7436bc34d6706fb62ba290",
+      "specSha256": "d8bd4c9e87731a4aa2ad90a49a39ed557acbe434bf7bd23203b20c2c28048bae",
       "risk": "D",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "The dashboard publisher has signed delivery and single-writer interleaving tests.",
-      "unchangedReason": "The publisher pages offers under the same signed and single-writer consume contract."
+      "unchangedReason": "A host that sends no merges reports its isolation with a separate step that names no repository, so it never enters the signed single-writer consume path."
     },
     {
       "id": "OP-EXT-01",
@@ -1625,7 +1625,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "4c97ad1852ebc73211400cc8375be1cd677dd81912d6af06d615d0a0f1cb5d01",
+      "specSha256": "8e139a7b87446f0aeae014edcdcefd65c8c689a150f073946a434cf9ed416a83",
       "disposition": "modeled",
       "rules": [
         "instance-boundary",
@@ -1633,7 +1633,7 @@
         "decisions",
         "source-intake"
       ],
-      "unchangedReason": "The approval event uses an independent cursor and leaves offer ordering and grant fencing unchanged."
+      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same."
     },
     {
       "id": "OP-HOST-02",

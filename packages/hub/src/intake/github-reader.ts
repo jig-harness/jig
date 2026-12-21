@@ -1,15 +1,16 @@
 // Scope: the trusted GitHub reader (OP-SRC-03): pull requests, issues and the
 // checks of a commit, each bound to the repository's stable ID.
 import {
+  type ChangedFiles,
   changedFiles,
   COMPARE_OPERATION,
   comparisonTree,
   exceptionCandidates,
   regularPaths,
+  rememberComparison,
   TREE_OPERATION,
 } from "./github-changed-files.ts";
 import { ok } from "../core/outcome.ts";
-import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import {
   PULL_BATCH_SIZE,
   pullBatchQuery,
@@ -28,6 +29,7 @@ import {
   pullFacts,
 } from "./github-facts.ts";
 import { baseAt, baseProblem } from "./github-base.ts";
+import { readEarlierLine } from "./github-earlier-line.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
 import { readRepositoryIcon } from "./github-repo-icon.ts";
 import {
@@ -205,8 +207,6 @@ function comparison(pull: Json): string {
   ]);
 }
 
-type ChangedFiles = NonNullable<PullReadinessFacts["changedFiles"]>;
-
 /** One read in progress: its pages, and the repository it asks about. */
 interface Session {
   readonly forgeId: string;
@@ -215,6 +215,8 @@ interface Session {
   readonly permissions: ReturnType<typeof createReviewPermissionCache>;
   readonly comparisonFiles: boolean;
   readonly markOf: (pull: Json) => Promise<void>;
+  /** Whether another line may have opened this pull request. */
+  readonly isTakenOver: (number: number) => boolean;
   readonly comparisons: Map<string, ChangedFiles>;
 }
 
@@ -344,20 +346,6 @@ function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
     : answer;
 }
 
-/** Keep a bounded set of verified comparisons between immutable commits. */
-function rememberComparison(
-  comparisons: Session["comparisons"],
-  key: string,
-  inventory: ChangedFiles,
-) {
-  comparisons.delete(key);
-  if (comparisons.size >= 500) {
-    const oldest = comparisons.keys().next();
-    if (!oldest.done) comparisons.delete(oldest.value);
-  }
-  comparisons.set(key, inventory);
-}
-
 async function withFileModes(
   session: Session,
   { inventory, files, baseTree }: NonNullable<ReturnType<typeof changedFiles>>,
@@ -482,7 +470,18 @@ async function finishPull(
   if (session.comparisonFiles)
     answer = await withChangedFiles(session, number, found, answer);
   if (!answer.ok || answer.value.kind !== "found") return answer;
-  const readiness = answer.value.pullReadiness;
+  let readiness = answer.value.pullReadiness;
+  if (readiness && session.isTakenOver(number)) {
+    const line = await readEarlierLine(
+      session.pages,
+      address(session.repository),
+      session.repository.repositoryId,
+      found.item,
+    );
+    if (!line.ok) return line;
+    readiness = { ...readiness, earlierLine: line.value };
+    answer = ok({ ...answer.value, pullReadiness: readiness });
+  }
   if (!readiness?.points || found.item.state !== "OPEN") return answer;
   const permission = session.permissions(
     session.repository.repositoryId,
@@ -629,17 +628,15 @@ function checksOf(commit: Json): readonly unknown[] | undefined {
 async function readTarget(
   session: Session,
   parsed: ParsedTarget,
-  tracksReadiness: GithubReaderOptions["tracksReadiness"],
+  isManaged: (repository: GithubRepository, number: number) => boolean,
 ): Promise<ReadOutcome<TargetAnswer>> {
   switch (parsed.kind) {
     case "pull":
       return await readPull(
         session,
         parsed.prNumber,
-        tracksReadiness?.(
-          `${session.repository.owner}/${session.repository.name}`,
-          parsed.prNumber,
-        ) ?? false,
+        session.isTakenOver(parsed.prNumber) ||
+          isManaged(session.repository, parsed.prNumber),
       );
     case "commit":
       return await readCommit(session, parsed.headSha);
@@ -781,6 +778,15 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const subject = ({ ownerId, repositoryId }: GithubRepository) =>
     ({ kind: "repository", forgeId, ownerId, repoId: repositoryId }) as const;
 
+  const isTakenOver = (repositoryId: string, number: number) =>
+    options.isTakenOver?.(`pull:${forgeId}:${repositoryId}:${number}`) === true;
+  const isManaged = (
+    { repositoryId, owner, name }: GithubRepository,
+    number: number,
+  ) =>
+    isTakenOver(repositoryId, number) ||
+    options.tracksReadiness?.(`${owner}/${name}`, number) === true;
+
   const comparisons: Session["comparisons"] = new Map();
   const permissions = createReviewPermissionCache(governed.clock.wallMs);
   const open = (
@@ -816,6 +822,8 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       const mark = hubMarkOf(subject(repository), pull);
       if (mark) await options.onHubMark?.(mark);
     },
+    isTakenOver: (number: number) =>
+      isTakenOver(repository.repositoryId, number),
     comparisons,
     permissions,
   });
@@ -861,10 +869,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       return (
         parsed?.kind === "pull" &&
         repository !== undefined &&
-        options.tracksReadiness?.(
-          `${repository.owner}/${repository.name}`,
-          parsed.prNumber,
-        ) === true
+        isManaged(repository, parsed.prNumber)
       );
     },
     async read(target, signal, priority) {
@@ -874,16 +879,20 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         targetNamespace(target),
       );
       if (!parsed || !repository) return unread("outside-scope");
+      const session = open(
+        repository,
+        signal,
+        undefined,
+        priority !== undefined,
+        priority === "repair" && parsed.kind === "issue",
+      );
       return await readTarget(
-        open(
-          repository,
-          signal,
-          undefined,
-          priority !== undefined,
-          priority === "repair" && parsed.kind === "issue",
-        ),
+        // A pull request is picked up only when an owner hands it over.
+        priority === "pickup"
+          ? { ...session, isTakenOver: () => true }
+          : session,
         parsed,
-        options.tracksReadiness,
+        isManaged,
       );
     },
     async readPulls(repositoryId, targets, signal) {

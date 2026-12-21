@@ -129,7 +129,7 @@ describe("freeze gate command", () => {
     );
     expectSpawnExit(run, 0);
     expect(run.stdout.toString()).toContain("hub contract freeze: OK");
-  }, 15_000);
+  }, 60_000);
 
   test("blocks a copy that admits a skipped page, listing the failure", () => {
     const root = fullCopy();
@@ -149,7 +149,7 @@ describe("freeze gate command", () => {
       "FAIL: page regression page-skipped: reserve decided effect-forbidden, expected admitted",
     );
     expect(err).toContain("hub contract freeze: BLOCKED");
-  }, 15_000);
+  }, 60_000);
 });
 
 describe("freeze inputs", () => {

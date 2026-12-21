@@ -240,7 +240,7 @@ function timesOf(
       ? published.findLast((link) => link.repoId === repoId)
       : undefined;
   const source = attempt ?? opening;
-  if (!source || !visibleHostIds.includes(source.hostId)) return {};
+  if (!source?.hostId || !visibleHostIds.includes(source.hostId)) return {};
   const { agentRun } = source;
   const publication = attempt?.publication;
   return {

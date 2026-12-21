@@ -62,7 +62,9 @@ choose one log configuration in the installed Hub's settings.
 When moving a repository from the old dispatcher, drain and stop the old
 writers and revoke their source write access before enabling the Hub.
 Reconcile uncertain actions, verify source bindings and keep admissions
-closed until authority and recovery checks pass. Preserve the signed package
+closed until authority and recovery checks pass. Then
+[hand over](../../packages/hub/README.md#take-over-a-pull-request) each open pull
+request that the Hub should look after. Preserve the signed package
 set, binding readback, grant scope and the first action's receipt, source
 outcome and Relay result. See
 [cutover checks](../../design/hub-storage/cutover.md) for the full sequence.

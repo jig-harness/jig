@@ -14,6 +14,7 @@ import {
   parseLinearWorkId,
 } from "../publisher/linear.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
+import { privateFiles } from "../publisher/merge-proof.ts";
 import {
   createPublisher,
   type PublisherOptions,
@@ -77,12 +78,16 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
   if (target.targetKind === "pickup")
     return { ...claim, baseSha: target.baseSha, baseBranch: target.baseBranch };
   if (target.targetKind === "followup") {
-    const { prNumber, mergeSha, baseBranch, issueWorkId } = target;
+    const { prNumber, mergeSha, baseBranch, issueWorkId, takenOver } = target;
     return {
       ...claim,
       baseSha: mergeSha,
       baseBranch,
-      followup: { prNumber, ...(issueWorkId ? { issueWorkId } : {}) },
+      followup: {
+        prNumber,
+        ...(issueWorkId ? { issueWorkId } : {}),
+        ...(takenOver ? { takenOver } : {}),
+      },
     };
   }
   const { kind, target: pull } = roundOf(offer) ?? {};
@@ -96,6 +101,7 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
         branch: pull.branch,
         comparisonBaseSha: pull.baseSha,
         ...(kind === "conflict.resolve" ? { merges: pull.baseSha } : {}),
+        ...(pull.takenOver ? { takenOver: pull.takenOver } : {}),
       },
     }
   );
@@ -279,9 +285,10 @@ export function hostEffects(
   const privatePaths = [
     ...(mergeTick && settings.merge
       ? [
-          settings.merge.browserState,
-          settings.merge.frontSecretFile,
-          ...Object.values(settings.merge.tokenFiles),
+          ...privateFiles(settings.merge),
+          ...(settings.merge.send
+            ? Object.values(settings.merge.tokenFiles)
+            : []),
         ]
       : []),
     ...Object.values(settings.linear ?? {}).map(({ tokenFile }) => tokenFile),

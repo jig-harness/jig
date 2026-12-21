@@ -6,21 +6,37 @@ import {
   SettingsProblem,
 } from "./owner-files.ts";
 
-export interface MergeSettings {
+interface DashboardSettings {
+  readonly dashboardOrigin: string;
+  /** The private state of the browser that holds the dashboard session here.
+   * Missing when the operator states that no browser on this host holds one
+   * (`"browserState": "none"`). */
+  readonly browserState?: string;
+}
+
+/** A host that sends merges: it holds the merge tokens and the front's secret. */
+export interface SendingMerge extends DashboardSettings {
+  readonly send: true;
   readonly identity: "app" | "publisher";
   /** For each owner of the publisher's repositories, the file with the token
    * that merges there and nowhere else: the merge App's for that owner's
    * installation, or with identity `publisher` the only owner's publisher
    * token. */
   readonly tokenFiles: OwnerFiles;
-  readonly dashboardOrigin: string;
-  readonly browserState: string;
   readonly frontSecretFile: string;
 }
 
+/** A host that only runs agents. It holds no merge credential and reports
+ * only that its agents can reach neither the dashboard nor its session. */
+export interface ReportingMerge extends DashboardSettings {
+  readonly send: false;
+}
+
+export type MergeSettings = SendingMerge | ReportingMerge;
+
 /** The merge token file of each owner, given their `publisher` files. */
 function mergeFiles(
-  identity: MergeSettings["identity"],
+  identity: SendingMerge["identity"],
   named: { readonly tokenFile: unknown; readonly tokenFiles: unknown },
   publisher: OwnerFiles,
 ): OwnerFiles {
@@ -48,6 +64,45 @@ function mergeFiles(
   return files;
 }
 
+function dashboardOf(
+  dashboardOrigin: unknown,
+  browserState: unknown,
+): DashboardSettings {
+  if (
+    typeof browserState !== "string" ||
+    (browserState !== "none" && !isAbsolute(browserState))
+  )
+    throw new SettingsProblem(
+      'merge.browserState: the browser\'s private state path, or "none" when no browser on this host holds a dashboard session',
+    );
+  const origin =
+    typeof dashboardOrigin === "string" ? URL.parse(dashboardOrigin) : null;
+  if (origin?.protocol !== "https:" || origin.href !== `${origin.origin}/`)
+    throw new SettingsProblem(
+      "The merge settings need an HTTPS dashboard origin",
+    );
+  return {
+    dashboardOrigin: origin.origin,
+    ...(browserState === "none" ? {} : { browserState }),
+  };
+}
+
+/** `"send": false` takes only the dashboard's origin and browser state. */
+function reporting(
+  fields: Record<string, unknown>,
+  dashboardOrigin: unknown,
+  browserState: unknown,
+): ReportingMerge {
+  const named = Object.keys(fields).filter(
+    (name) => fields[name] !== undefined,
+  );
+  if (named.length)
+    throw new SettingsProblem(
+      `merge: a host with "send": false holds no merge credential; remove ${named.join(" and ")}`,
+    );
+  return { send: false, ...dashboardOf(dashboardOrigin, browserState) };
+}
+
 export function mergeSettings(
   value: unknown,
   publisher: OwnerFiles,
@@ -56,7 +111,8 @@ export function mergeSettings(
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new SettingsProblem("The merge settings must be an object");
   const {
-    identity = "app",
+    send = true,
+    identity,
     tokenFile,
     tokenFiles,
     dashboardOrigin,
@@ -64,28 +120,31 @@ export function mergeSettings(
     frontSecretFile,
     ...unknown
   } = value as Record<string, unknown>;
+  if (Object.keys(unknown).length || typeof send !== "boolean")
+    throw new SettingsProblem(
+      "The merge settings take send, identity, tokenFiles, dashboardOrigin, browserState and frontSecretFile",
+    );
+  if (!send)
+    return reporting(
+      { identity, tokenFile, tokenFiles, frontSecretFile },
+      dashboardOrigin,
+      browserState,
+    );
+  const kind = identity ?? "app";
   if (
-    Object.keys(unknown).length ||
-    (identity !== "app" && identity !== "publisher") ||
-    typeof dashboardOrigin !== "string" ||
-    typeof browserState !== "string" ||
-    !isAbsolute(browserState) ||
+    (kind !== "app" && kind !== "publisher") ||
     typeof frontSecretFile !== "string" ||
     !isAbsolute(frontSecretFile)
   )
     throw new SettingsProblem(
       "The merge settings need an identity, an origin and private state paths",
     );
-  const files = mergeFiles(identity, { tokenFile, tokenFiles }, publisher);
-  const origin = URL.parse(dashboardOrigin);
-  if (origin?.protocol !== "https:" || origin.href !== `${origin.origin}/`)
-    throw new SettingsProblem(
-      "The merge settings need an HTTPS dashboard origin",
-    );
+  const dashboard = dashboardOf(dashboardOrigin, browserState);
+  const files = mergeFiles(kind, { tokenFile, tokenFiles }, publisher);
   return {
-    identity,
-    dashboardOrigin: origin.origin,
-    browserState,
+    send: true,
+    identity: kind,
+    ...dashboard,
     frontSecretFile,
     tokenFiles: files,
   };

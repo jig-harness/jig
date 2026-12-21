@@ -46,6 +46,7 @@ import {
   scopeMatches,
   checkPage,
   pause,
+  replyServerTime,
 } from "./viewer-rules.ts";
 import { deviceNow } from "./wall-time.ts";
 
@@ -326,7 +327,10 @@ export class LiveViewer {
       signal.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
       this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
-      const result = pages.add(reply.payload);
+      const result = pages.add(
+        reply.payload,
+        replyServerTime(reply.payload, reply.meta?.serverTimeMs),
+      );
       if (typeof result !== "string") {
         if (resumable) this.#staged = undefined;
         return result;
@@ -863,7 +867,10 @@ export class LiveViewer {
       }
       if (part.reset || part.scopeInvalidation)
         throw new ViewerError("cursor-expired");
-      const next = parts.add(part);
+      const next = parts.add(
+        part,
+        replyServerTime(part, reply.meta?.serverTimeMs),
+      );
       if ("rows" in next) return next;
       this.#phase = "catching-up";
       this.#emit();

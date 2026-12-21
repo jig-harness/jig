@@ -190,7 +190,7 @@ export function epicOfRow(
 
 export interface EpicMatch {
   readonly epic: Epic;
-  /** The child whose ID was asked for, where the epic itself does not match. */
+  /** The child whose ID was asked for, unless the epic itself has that ID. */
   readonly child?: EpicIssue;
 }
 
@@ -204,15 +204,16 @@ export function findEpics(epics: readonly Epic[], text: string): EpicMatch[] {
   const holding: EpicMatch[] = [];
   for (const epic of epics) {
     const about = `${epic.key} ${epic.name} ${epic.repoId ?? ""}`.toLowerCase();
-    if (epic.key.toLowerCase() === id) exact.push({ epic });
-    else if (parts.every((part) => about.includes(part)))
-      matches.push({ epic });
-    else {
-      const child = epic.children.find(
-        ({ issue }) => issueLabel(issue.issueKey).toLowerCase() === id,
-      )?.issue;
-      if (child) holding.push({ epic, child });
+    if (epic.key.toLowerCase() === id) {
+      exact.push({ epic });
+      continue;
     }
+    const child = epic.children.find(
+      ({ issue }) => issueLabel(issue.issueKey).toLowerCase() === id,
+    )?.issue;
+    const match = child ? { epic, child } : { epic };
+    if (parts.every((part) => about.includes(part))) matches.push(match);
+    else if (child) holding.push(match);
   }
   return [...exact, ...matches, ...holding];
 }

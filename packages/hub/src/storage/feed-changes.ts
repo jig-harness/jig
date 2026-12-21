@@ -71,6 +71,11 @@ export function feedChangeOf(
     unlinked.set(workId, [...(unlinked.get(workId) ?? []), peer]);
   }
 
+  /** A pull request that was handed over links two items as well. */
+  function event(row: StoredCells) {
+    if (row.family === "pull-takeover") touch(row.p, row.entity);
+  }
+
   /** An admitted launch says which model runs, and its later steps when the
    * agent started and ended. The first write that is asked for ends the wait
    * for approval, and a pull request that was opened links two items. No other
@@ -103,6 +108,9 @@ export function feedChangeOf(
         break;
       case "merge_wish":
         items.add(String(row.pull_id));
+        break;
+      case "event_record":
+        event(row);
         break;
       case "item_facet":
         touch(row.p, row.item);

@@ -95,6 +95,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-03"],
     readers: ["OP-HOST-01", "OP-HOST-04", "OP-VIEW-02", "OP-VIEW-03"],
   },
+  "pull-takeover": {
+    name: "pull-takeover",
+    entity: "Pull that an owner handed over, in its repository partition",
+    binding: "The issue behind it",
+    body: "The repository, branch and base branch of the pull, the issue behind it and who handed it over",
+    bodyFields: ["repo", "branch", "baseBranch", "issue", "actor"],
+    writers: [],
+    readers: ["OP-HOST-01", "OP-HOST-04", "OP-VIEW-02", "OP-VIEW-03"],
+  },
   "offered-scope": {
     name: "offered-scope",
     entity: "Acceptance work, in the work partition",
