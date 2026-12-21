@@ -3,7 +3,7 @@
 // of the order and nothing the agent claimed; and what does not answer the
 // order is refused before anything is proposed.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
@@ -188,8 +188,8 @@ describe.skipIf(skipsIsolation("order kinds"))(
     afterAll(() => suite?.stop());
 
     /** Sends the order of `work`, confirms its evidence, and returns the answer and how the session ended. */
-    const roundTrip = async (name: string, work: Work) => {
-      planAgent(suite, planOf(work));
+    const roundTrip = async (name: string, work: Work, plan = planOf(work)) => {
+      planAgent(suite, plan);
       const attempt = newAttempt(suite, name);
       const snapshot = attempt.deliver("evidence.json", work.evidence);
       const session = new Dispatcher(suite, home, attempt.root);
@@ -227,6 +227,60 @@ describe.skipIf(skipsIsolation("order kinds"))(
         expect(artifacts).toHaveLength(Object.keys(work.files).length);
         expect(usage).toMatchObject({ inputTokens: 120, outputTokens: 30 });
         expect(summary).toBe("Done.");
+      },
+    );
+
+    test.each(["corrected", "still malformed"] as const)(
+      "a %s follow-up hand-in receives one correction pass",
+      async (outcome) => {
+        const { followup } = WORK;
+        const invalid = planOf({
+          ...followup,
+          files: {
+            "verdict.json": [
+              "followup-verdict",
+              {
+                mergeSha: MERGE,
+                settledArms: [{ armId: "tracker", status: "done" }],
+                summary: "Pending.",
+              },
+            ],
+          },
+        });
+        const plan =
+          outcome === "corrected"
+            ? { ...invalid, correctedFiles: planOf(followup).files }
+            : invalid;
+        const { answer, ran } = await roundTrip(outcome, followup, plan);
+        const starts = agentLog(suite).filter(
+          ({ event }) => event === "started",
+        );
+        expect(starts).toHaveLength(2);
+        expect(starts[1]?.input).toContain("/settledArms/0/status");
+        const saved = /refused hand-in saved at ([^;]+);/.exec(ran.stderr)?.[1];
+        expect(saved).toBeDefined();
+        expect(
+          readFileSync(join(saved ?? "", "1-followup-verdict"), "utf8"),
+        ).toContain('"status":"done"');
+        if (outcome === "corrected") {
+          expectSpawnExit(ran, 0, "corrected hand-in");
+          expect(answer).toMatchObject({
+            kind: "followup.proposed",
+            payload: {
+              settledArms: ["tracker"],
+              usage: { inputTokens: 240, outputTokens: 60 },
+            },
+          });
+        } else {
+          expectSpawnExit(ran, 1, "invalid after correction");
+          expect(answer).toMatchObject({
+            kind: "worker.refused",
+            payload: {
+              code: "proposal-mismatch",
+              reason: expect.stringContaining("/settledArms/0/status"),
+            },
+          });
+        }
       },
     );
 

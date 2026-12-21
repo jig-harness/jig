@@ -34,6 +34,7 @@ export interface Try {
 /** What the suite plans: files by relative path, output, an exit code, and how long to stay. */
 export interface Plan {
   readonly files?: Readonly<Record<string, string>>;
+  readonly correctedFiles?: Readonly<Record<string, string>>;
   /** Files below the working directory to read and write down, by relative path. */
   readonly reads?: readonly string[];
   readonly tries?: readonly Try[];
@@ -305,7 +306,10 @@ for (const name of plan.reads ?? []) {
     await log({ event: "unreadable", file: name, error: String(error) });
   }
 }
-for (const [name, body] of Object.entries(plan.files ?? {})) {
+const files = input.includes("You have one correction pass.")
+  ? (plan.correctedFiles ?? plan.files)
+  : plan.files;
+for (const [name, body] of Object.entries(files ?? {})) {
   mkdirSync(dirname(join(outputDir, name)), { recursive: true });
   writeFileSync(join(outputDir, name), body);
 }

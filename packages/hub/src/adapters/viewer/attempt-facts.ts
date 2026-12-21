@@ -205,6 +205,8 @@ function endText(
   terminal: string,
   hostVisible: boolean,
 ): string[] {
+  if (terminal === "failed" && isFollowup(work))
+    return [`${capital(nameOf(work))} failed.`];
   if (hostVisible && work.attempt?.refusal) return [work.attempt.refusal];
   if (hostVisible && isPublished(work)) return resultText(work);
   return [

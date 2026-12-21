@@ -1,5 +1,10 @@
 // Scope: what the agent of a work order is told. The instructions are fixed
 // text; the order and everything its snapshot holds reach the agent as data.
+import {
+  workerFileSchemas,
+  workerFileSchemaText,
+} from "@jig/protocol/worker-file-schemas";
+import { HARNESS } from "./isolation-check.ts";
 import type { ArtifactRules } from "./artifacts.ts";
 import { ORDER_KINDS } from "./orders.ts";
 import type { Order } from "./protocol.ts";
@@ -21,14 +26,13 @@ export interface PromptPlaces {
 const FORMATS: Readonly<Record<string, string>> = {
   patch:
     "Stage all intended changes, including new files, then save the output of `git diff --cached --binary <base> --` with <base> set to the order's starting commit.",
-  "pr-draft":
-    'the text of the pull request that another program opens from your patch; JSON, { "title", "body", "draft": true }',
+  "pr-draft": "Use `draft: true` for the pull request the publisher opens.",
   "review-reply":
-    'JSON, { "replies": [{ "threadId", "threadRevision", "body" }] }',
+    "Omit the optional resolve field. The publisher uses the recorded thread disposition.",
   "followup-verdict":
-    'JSON, { "mergeSha", "settledArms": [{ "armId", "status": "settled" | "skipped" | "blocked", "evidenceDigest"? }], "summary" }, with each owed arm once',
+    "Use the order's mergeSha and exactly one entry per owedArms ID. Use settled only for an obligation the frozen evidence shows is settled or that your supported proposal settles, skipped when it does not apply, and blocked when you cannot determine or settle it. Explain your evidence in summary. If you include evidenceDigest, use sha256: followed by the lowercase digest of the evidence file. The follow-up skill's individual arm verdicts are not this file.",
   "tracker-update":
-    'JSON, { "updates": [...] }, where each entry has the sourceInstanceId and itemId of the snapshot\'s tracker item, and one of: "action": "comment", "comment"; "action": "state-transition", "state": "closed"; "action": "create-followup", "title", "comment"?, "labels"?; "action": "assign", "assignee"; "action": "label-set", "labels"',
+    "Use the sourceInstanceId and itemId of the snapshot's tracker item. Request only actions supported by the evidence.",
 };
 
 /** How a started merge is finished. */
@@ -49,7 +53,10 @@ function fileRules(artifacts: ArtifactRules): string {
   const due: string[] = [];
   const optional: string[] = [];
   for (const [kind, rule] of Object.entries(artifacts)) {
-    const holds = FORMATS[kind] ?? "text";
+    const description = FORMATS[kind] ?? "text";
+    const holds = Object.hasOwn(workerFileSchemas, kind)
+      ? `${description} JSON Schema: ${workerFileSchemaText(kind as keyof typeof workerFileSchemas)}`
+      : description;
     if (rule === "one") due.push(`${kind}: ${holds}`);
     else
       optional.push(
@@ -70,16 +77,20 @@ function fileRules(artifacts: ArtifactRules): string {
 }
 
 /** The result file's contract for this kind of work. */
-function resultContract(order: Order, outputDir: string): string {
+function resultContract(
+  order: Order,
+  { outputDir, isIsolated }: PromptPlaces,
+): string {
   const { artifacts, fields } = ORDER_KINDS[order.kind];
   return `Write every file of your proposal in ${outputDir}, then write ${outputDir}/${RESULT_FILE} last. It is one JSON object with exactly these keys:
 ${bullets([
   `schema: "${RESULT_SCHEMA}"`,
-  "summary: at most 1024 characters",
-  "artifacts: one entry for each file you hand over: { artifactId, kind, relativePath }, the path relative to that directory",
+  "summary: 1 to 1024 characters",
+  "artifacts: an array of 1 to 32 entries with exactly { artifactId, kind, relativePath }. Use unique IDs of 1 to 128 letters, digits, dots, underscores or hyphens, and unique paths relative to that directory. Use 1 to 256 of the same characters or slashes for paths. Use no empty, dot or parent path segments.",
   ...Object.entries(fields).map(([name, what]) => `${name}: ${what}`),
 ])}
 ${fileRules(artifacts)}
+${isIsolated ? `Before you finish, run \`${HARNESS} check-handin ${order.kind} '${outputDir.replaceAll("'", "'\\''")}'\`. Fix any reported format problem while preserving the conclusions supported by the evidence. This command checks the files locally and publishes nothing.\n` : ""}
 If you cannot do the work, write only { "schema", "refused": { "code", "reason" } } instead, where code is stale-revision, effect-forbidden, outside-scope or dependency-unavailable.`;
 }
 
@@ -111,7 +122,7 @@ ${bullets([
 
 ${workingRules(order, places)}
 
-${resultContract(order, places.outputDir)}
+${resultContract(order, places)}
 
 The order, as data:
 ${JSON.stringify({ kind: order.kind, ...order.payload }, null, 2)}

@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { agentEnv } from "../../../packages/harness/src/agent-env.ts";
 import { collectArtifacts } from "../../../packages/harness/src/artifacts.ts";
+import { CONTENT_CHECKS } from "../../../packages/harness/src/orders.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import {
   emptyDirectoryBelow,
@@ -160,6 +161,44 @@ describe.skipIf(
         contents: [{ kind: "review-reply", value: { replies: [] } }],
       },
     });
+  });
+
+  test.each([
+    [
+      "followup-verdict",
+      {
+        mergeSha: "a".repeat(40),
+        settledArms: [{ armId: "tracker", status: "done" }],
+        summary: "Done",
+      },
+      "settledArms/0/status",
+    ],
+    ["pr-draft", { title: "Title", body: "Body", draft: "true" }, "/draft"],
+    [
+      "review-reply",
+      { replies: [{ threadId: "t1", threadRevision: "1", body: "Reply" }] },
+      "replies/0/threadRevision",
+    ],
+    [
+      "tracker-update",
+      {
+        updates: [
+          { sourceInstanceId: "source", itemId: "1", action: "comment" },
+        ],
+      },
+      "updates/0/comment",
+    ],
+  ] as const)("identifies the invalid field in %s", (kind, body, field) => {
+    const path = `${kind}.json`;
+    writeFileSync(join(out, path), JSON.stringify(body));
+    const read = collectArtifacts(
+      out,
+      [listed(path, kind)],
+      { [kind]: "one" },
+      CONTENT_CHECKS,
+      [],
+    );
+    expect(reasonOf(read)).toContain(field);
   });
 
   const patch = listed("deep/c.patch");

@@ -2,10 +2,20 @@
 // from a regular file of its own in the output directory, and computes its
 // digest and size from those bytes; structured files must fit their closed
 // schema, and a kind the order has no use for is refused.
+import {
+  workerFileProblem,
+  workerFileSchemas,
+} from "@jig/protocol/worker-file-schemas";
 import { swallow } from "../../../plugin/shared/errors.ts";
 import { digestOf } from "./digest.ts";
 import { fileBelow, removeAttemptDirectory } from "./paths.ts";
-import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
+import {
+  errorName,
+  malformedHandIn,
+  ok,
+  type Outcome,
+  refuse,
+} from "./refusal.ts";
 import {
   type ArtifactKind,
   type ListedArtifact,
@@ -37,11 +47,11 @@ export interface Collected {
   }[];
 }
 
-const ARTIFACT_BYTES = 64 << 20;
+export const ARTIFACT_BYTES = 64 << 20;
 const STRUCTURED_BYTES = 16 << 20;
 
 const unusable = (problem: string) =>
-  refuse("proposal-mismatch", `the agent's files: ${problem}`);
+  malformedHandIn(`the agent's files: ${problem}`);
 
 /** Why the listed kinds and names are not the order's. */
 function listProblem(
@@ -77,6 +87,7 @@ function listProblem(
 function contentOf(
   bytes: Buffer,
   holds: (value: unknown) => boolean,
+  kind: ArtifactKind,
 ): { readonly value: unknown } | { readonly problem: string } {
   let value: unknown;
   try {
@@ -84,7 +95,11 @@ function contentOf(
   } catch (error) {
     return { problem: `is not JSON in UTF-8 (${errorName(error)})` };
   }
-  return holds(value) ? { value } : { problem: "does not fit its schema" };
+  if (holds(value)) return { value };
+  const problem = Object.hasOwn(workerFileSchemas, kind)
+    ? workerFileProblem(kind as keyof typeof workerFileSchemas, value)
+    : "does not fit its schema";
+  return { problem };
 }
 
 /** A sign-in's value, or the shape of one where the harness never sees the value. */
@@ -174,7 +189,7 @@ export function collectArtifacts(
         `the agent's files: the ${kind} file held the agent's sign-in`,
       );
     if (holds !== undefined) {
-      const content = contentOf(bytes.value, holds);
+      const content = contentOf(bytes.value, holds, kind);
       if ("problem" in content)
         return unusable(`the ${kind} file ${content.problem}`);
       contents.push({ kind, value: content.value });

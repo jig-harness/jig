@@ -45,6 +45,9 @@ import {
   MERGE_ISOLATION_INSIDE,
   mergeReachable,
 } from "./merge-isolation-inside.ts";
+import { ORDER_KINDS } from "./orders.ts";
+import { readHandIn } from "./proposal.ts";
+import type { OrderName } from "./protocol.ts";
 import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
 
@@ -241,6 +244,24 @@ const COMMANDS: Readonly<
   Record<string, (args: readonly string[]) => number | Promise<number>>
 > = {
   stdio: () => stdio(place()),
+  "check-handin": ([kind, directory, ...extra]) => {
+    if (
+      !kind ||
+      !directory ||
+      extra.length ||
+      !Object.hasOwn(ORDER_KINDS, kind)
+    )
+      return refused(
+        refuse(
+          "invalid-request",
+          "usage: jig check-handin <order-kind> <output-directory>",
+        ),
+      );
+    const checked = readHandIn(kind as OrderName, directory);
+    if (!checked.ok) return refused(checked);
+    print("Hand-in format is valid.");
+    return EXIT.done;
+  },
   // Internal: the first program inside a managed agent's isolation.
   [ISOLATED_COMMAND]: runIsolated,
   // For the dispatcher: whether a tool's account can take work now.
