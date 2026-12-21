@@ -61,13 +61,14 @@ function mountTable() {
 
 /** Reads a secret file after checking its mode on the opened file. A refusal
  * names the file, never its content. */
-export function readSecretFile(file: string): string {
+export function readSecretFile(file: string, requiredMode?: number): string {
   const fd = openSync(file, "r");
   try {
     const stat = fstatSync(fd);
     const account = process.getuid?.() ?? stat.uid;
     if (
       !stat.isFile() ||
+      (requiredMode !== undefined && (stat.mode & 0o777) !== requiredMode) ||
       insecureSecretMode(
         stat.mode & 0o777,
         stat.uid,

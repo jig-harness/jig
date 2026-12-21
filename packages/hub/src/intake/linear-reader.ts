@@ -122,7 +122,8 @@ function visibleTeam(
 function onlyNode(connection: unknown): Json | null | undefined {
   const nodes = object(connection)?.nodes;
   if (!Array.isArray(nodes)) return undefined;
-  return nodes.length === 0 ? null : object(nodes[0]);
+  if (nodes.length === 0) return null;
+  return nodes.length === 1 ? object(nodes[0]) : undefined;
 }
 
 /** A visible team without the issue: deleted, or now in another team? Only
@@ -154,7 +155,13 @@ async function readIssue(
   if ("reason" in visible) return unread(visible.reason);
   const issue = onlyNode(visible.team.issues);
   if (issue === null) return outsideTeam(answer.value);
-  if (issue?.id !== issueId) return unread("invalid-reply");
+  const member = onlyNode(object(answer.value.data)?.issues);
+  if (
+    issue?.id !== issueId ||
+    member?.id !== issueId ||
+    stableId(object(member.team)?.id) !== teamId
+  )
+    return unread("invalid-reply");
   // Linear keeps a deleted issue in the trash, and says so.
   if (issue.trashed === true) return gone(answer.value);
   const facts = linearFacts(issue, {

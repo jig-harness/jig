@@ -63,6 +63,8 @@ export interface GovernedSource {
   readonly scope: SourceScope;
   /** A new durable identity for one attempt. */
   readonly requestId: () => string;
+  /** Shared reset time from a provider's quota refusal. */
+  readonly quotaResetAtMs?: () => number | undefined;
   /** The budget units one page costs. */
   readonly pageCost?: number;
   readonly timeoutMs?: number;
@@ -195,6 +197,8 @@ export function startRead(
     async page(request) {
       const served = await verified();
       if (!served.ok) return served;
+      const reset = source.quotaResetAtMs?.();
+      if (reset !== undefined) return unread("quota-wait", reset);
       let thrown: string | undefined;
       const call: CallRequest<SourceAnswer> = {
         key: source.key,

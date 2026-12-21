@@ -332,12 +332,12 @@ export interface SourceSecrets {
 }
 
 /** A credential as its file holds it now, also when it has ended. */
-const storedToken = (file: string): StoredToken =>
-  parseToken(readSecretFile(file)) ?? fail("Invalid source token");
+const storedToken = (file: string, mode?: number): StoredToken =>
+  parseToken(readSecretFile(file, mode)) ?? fail("Invalid source token");
 
 /** The token of a file, or undefined while it waits to be renewed. */
-export function readToken(file: string): string | undefined {
-  const stored = storedToken(file);
+export function readToken(file: string, mode?: number): string | undefined {
+  const stored = storedToken(file, mode);
   return endsWithin(stored, LAST_USE_MS) ? undefined : stored.token;
 }
 
@@ -369,11 +369,9 @@ function appToken({
 /** Read the webhook secrets, and prove that every token can be read. */
 export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
   const { github, linear, registryTokenFile } = config;
-  for (const file of [
-    registryTokenFile,
-    ...[github, linear].flatMap((source) => source?.tokenFile ?? []),
-  ])
-    storedToken(file);
+  storedToken(registryTokenFile);
+  if (github) storedToken(github.tokenFile);
+  if (linear) storedToken(linear.tokenFile, 0o600);
   return {
     ...(github?.app === undefined
       ? {}

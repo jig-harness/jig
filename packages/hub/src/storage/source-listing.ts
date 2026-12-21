@@ -89,7 +89,8 @@ export function sourceListingOperations(db: Queries) {
           return true;
         if (
           listing.expectedRepositoryId !== undefined &&
-          item.repositoryId !== listing.expectedRepositoryId
+          (item.repositoryId !== listing.expectedRepositoryId ||
+            latestGap(db, { partition: p, target })?.open)
         )
           return true;
         const { issueLabels } = item.families;

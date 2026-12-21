@@ -418,6 +418,20 @@ describe("issues", () => {
     expect(item?.presence.closedAtMs ?? "absent").toBe("absent");
   });
 
+  test("reject a Linear detail that contradicts its team membership", async () => {
+    using reads = await openReads();
+    reads.answer("JigLinearIssue", () =>
+      linearAnswer(linearIssue(), { id: "issue-42", team: { id: "team-2" } }),
+    );
+    expect(await reads.refresher.refresh(LINEAR)).toMatchObject({
+      kind: "unread",
+      reason: "invalid-reply",
+    });
+    expect(
+      reads.storage.sourceItem(LINEAR.partition, LINEAR.target),
+    ).toBeUndefined();
+  });
+
   test("confirm nothing about a field that failed", async () => {
     using reads = await openReads();
     reads.answer("JigIssue", () =>

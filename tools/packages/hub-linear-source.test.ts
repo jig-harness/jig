@@ -3,7 +3,7 @@
 // scheduled cursor-paged listing, complexity rate-limit holds, and pickup offers.
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
@@ -73,6 +73,8 @@ describe("Linear source configuration", () => {
     });
     const secrets = readSourceSecrets(parsed);
     expect(secrets.linear).toEqual([]);
+    chmodSync(base.linear.tokenFile, 0o400);
+    expect(() => readSourceSecrets(parsed)).toThrow("insecure-secret-file");
   });
 
   test("refuses invalid Linear pickupLabel, teamRepositories, or empty webhookSecretFiles", () => {
@@ -255,12 +257,14 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
 
   test("stops listing pass on Linear complexity rate-limit headers and holds until complexity reset", async () => {
     let resetAtMs = 0;
+    let quotaSpent = true;
     await using env = await openLinearHub({
       pageSize: 1,
       overrideLinear(req) {
         if (
           req.operation === "JigLinearOpenIssues" &&
-          req.variables.cursor === "page-1"
+          req.variables.cursor === "page-1" &&
+          quotaSpent
         ) {
           return Response.json(
             {
@@ -311,6 +315,7 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
         check: async () => ({ kind: "served", authorityGeneration: 1 }),
       },
       transport: transport.send,
+      quotaResetAtMs: transport.quotaResetAtMs,
       requestId: () => randomBytes(8).toString("hex"),
       organizationId: WORKSPACE,
       teamRepositories: new Map([[TEAM, REPO_ID]]),
@@ -337,6 +342,16 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
         (r) => r.operation === "JigLinearOpenIssues",
       ),
     ).toHaveLength(2);
+    quotaSpent = false;
+    const sent = linearServer.requests.length;
+    const held = await reader.openIssues(TEAM, null);
+    expect(held).toMatchObject({
+      ok: false,
+      failure: { code: "quota-wait", holdUntilAtMs: resetAtMs },
+    });
+    expect(linearServer.requests).toHaveLength(sent);
+    await clock.advance(90_000);
+    expect((await reader.openIssues(TEAM, null)).ok).toBe(true);
   });
 });
 
@@ -673,6 +688,20 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
       hub.hub.sourceItem(LINEAR_PARTITION, issueTarget(TEAM, "iss-remap"))
         ?.repositoryId,
     ).toBe(REPO_ID);
+
+    // A prior failed detail read can leave a gap on an unchanged issue.
+    const target = issueTarget(TEAM, "iss-remap");
+    const gap = await hub.hub.recordCoverageGap({
+      partition: LINEAR_PARTITION,
+      target,
+      reason: "invalid-reply",
+      holdUntilAtMs: null,
+      observedAtMs: clock.wallMs(),
+    });
+    expect(gap.ok).toBe(true);
+    expect(hub.hub.openCoverageGaps(LINEAR_PARTITION, 10)).toHaveLength(1);
+    await makeLister(REPO_ID).list(TEAM, new AbortController().signal);
+    expect(hub.hub.openCoverageGaps(LINEAR_PARTITION, 10)).toEqual([]);
   });
 
   test("explicit source_state='closed' overrides an open workflow in pickupWork", async () => {

@@ -237,6 +237,7 @@ function buildLinearReader(
     key: string;
     scope: ReturnType<typeof createBoundScope>;
     transport: ReturnType<typeof createGraphqlTransport>["send"];
+    quotaResetAtMs: ReturnType<typeof createGraphqlTransport>["quotaResetAtMs"];
     requestId: typeof randomUUID;
   },
   github: SourcesConfig["github"],
@@ -312,7 +313,14 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       ...http,
       source: name,
       key,
-      token: () => readToken(tokenFile),
+      token: () => {
+        if (name !== "linear") return readToken(tokenFile);
+        try {
+          return readToken(tokenFile, 0o600);
+        } catch {
+          return undefined;
+        }
+      },
     });
     checks.push([key, transport.probe]);
     return {
@@ -320,6 +328,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       key,
       scope,
       transport: transport.send,
+      quotaResetAtMs: transport.quotaResetAtMs,
       requestId: randomUUID,
     };
   };
