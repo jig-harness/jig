@@ -11,6 +11,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -42,6 +43,7 @@ import {
   openRunners,
   type Skip,
 } from "../../packages/dispatcher/src/host/runners.ts";
+import { reportLimit } from "../../packages/dispatcher/src/host/quotas.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import {
@@ -485,6 +487,184 @@ describe("a runner that cannot work", () => {
     expect(told).toEqual([
       [{ runner: "codex", why: "limit", untilMs: nowMs + ms }],
     ]);
+  });
+
+  test("reads a separate Claude login once per account and never gives it to a worker", async () => {
+    const quotaSource = join(scratch, "quota-profile");
+    mkdirSync(quotaSource, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(quotaSource, ".credentials.json"),
+      JSON.stringify({
+        claudeAiOauth: { accessToken: "fixture-quota-value" },
+      }),
+      { mode: 0o600 },
+    );
+    const first: Runner = {
+      ...RUNNER,
+      kind: "claude",
+      quotaSource,
+      reserve: { weekly: 40 },
+    };
+    const second = { ...first, name: "same-account", reserve: { weekly: 20 } };
+    const calls = join(scratch, "quota-calls");
+    const reset = nowMs + 90_000;
+    const say = JSON.stringify({
+      schema: "jig-runner-limits/v1",
+      state: "ok",
+      resetsAtMs: null,
+      reason: "reading",
+      windows: [{ name: "weekly", usedPercent: 61, resetsAtMs: reset }],
+    });
+    const seen = openRunners({
+      config: {
+        harness:
+          harness(`[ "$CLAUDE_CODE_OAUTH_TOKEN" = fixture-quota-value ] || exit 1
+        echo called >> '${calls}'
+        echo '${say}'`),
+        runners: [first, second],
+      },
+      unitSignIn: { [CLAUDE_SIGN_IN]: "fixture-worker-value" },
+      clock,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    const [reserved, available] = await Promise.all([
+      seen.ready(first, signal),
+      seen.ready(second, signal),
+    ]);
+    expect(reserved).toBeUndefined();
+    expect(available?.[CLAUDE_SIGN_IN]).toBe("fixture-worker-value");
+    expect(readFileSync(calls, "utf8")).toBe("called\n");
+    nowMs = reset;
+    expect(await seen.ready(first, signal)).toMatchObject({
+      [CLAUDE_SIGN_IN]: "fixture-worker-value",
+    });
+  });
+
+  test("never renews the quota sign-in, and says when it has ended", async () => {
+    const quotaSource = join(scratch, "quota-ends");
+    const file = join(quotaSource, ".credentials.json");
+    mkdirSync(quotaSource, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      file,
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: "fixture-quota-value",
+          refreshToken: "fixture-renewal-value",
+          expiresAt: nowMs + 60_000,
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const before = [readFileSync(file, "utf8"), statSync(file).mtimeMs];
+    const runner: Runner = {
+      ...RUNNER,
+      kind: "claude",
+      quotaSource,
+      reserve: { weekly: 40 },
+    };
+    const asked = join(scratch, "quota-asked");
+    const said: string[] = [];
+    const seen = openRunners({
+      config: {
+        harness: harness(`env >> '${asked}'; exit 1`),
+        runners: [runner],
+      },
+      unitSignIn: { [CLAUDE_SIGN_IN]: "fixture-worker-value" },
+      clock,
+      log: (event) => said.push(event),
+      changed: () => undefined,
+    });
+    expect(seen.isUnread(runner)).toBe(false);
+    expect(await seen.ready(runner, signal)).toBeDefined();
+    const env = readFileSync(asked, "utf8");
+    expect(env).toContain("fixture-quota-value");
+    expect(env).not.toContain("fixture-renewal-value");
+    nowMs += 120_000;
+    expect(seen.isUnread(runner)).toBe(true);
+    // It still works, and asks nothing with a sign-in that has ended.
+    expect(await seen.ready(runner, signal)).toMatchObject({
+      [CLAUDE_SIGN_IN]: "fixture-worker-value",
+    });
+    expect(await seen.ready(runner, signal)).toBeDefined();
+    expect(readFileSync(asked, "utf8")).toBe(env);
+    expect(said).toEqual(["quota-unread"]);
+    expect([readFileSync(file, "utf8"), statSync(file).mtimeMs]).toEqual(
+      before,
+    );
+  });
+
+  test("an outside wall remains when a longer sign-in skip is mended", async () => {
+    const state = { state: scratch, instance: "outside-shorter" };
+    const seen = openRunners({
+      config: { ...state, harness: harness("exit 2"), runners: [codex] },
+      unitSignIn: {},
+      clock,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    writeFileSync(auth, "{}");
+    seen.learn(codex, {
+      kind: "refused",
+      code: "credential-revoked",
+      reason: "Sign in again",
+    });
+    reportLimit(state, codex, nowMs, nowMs + 120_000);
+    expect(seen.canLaunch(codex)).toBe(false);
+    utimesSync(auth, 1, 1);
+    expect(seen.canLaunch(codex)).toBe(false);
+  });
+
+  test("an outside report stops every runner of the account, however it is named", () => {
+    const base: Runner = {
+      ...RUNNER,
+      kind: "claude",
+      signIn: "/srv/agent.env",
+    };
+    const quota = { quotaSource: "/srv/quota" };
+    const runners: Runner[] = [
+      { ...base, name: "both", ...quota },
+      { ...base, name: "agent" },
+      { ...base, name: "reader", signIn: "/srv/other.env", ...quota },
+      { ...base, name: "stranger", signIn: "/srv/stranger.env" },
+    ];
+    for (const [reported, walled] of [
+      ["both", ["both", "agent", "reader"]],
+      ["agent", ["both", "agent"]],
+    ] as const) {
+      const state = { state: scratch, instance: `outside-by-${reported}` };
+      const seen = openRunners({
+        config: { ...state, harness: harness("exit 2"), runners },
+        unitSignIn: {},
+        clock,
+        log: () => undefined,
+        changed: () => undefined,
+      });
+      const from = runners.find(({ name }) => name === reported);
+      if (!from) throw new Error("no such runner");
+      reportLimit(state, from, nowMs);
+      const stopped = runners.filter((runner) => !seen.canLaunch(runner));
+      expect(stopped.map(({ name }) => name)).toEqual([...walled]);
+    }
+  });
+
+  test("an outside report applies to both runners using the same unit sign-in", () => {
+    const state = { state: scratch, instance: "outside-unit" };
+    const first: Runner = { ...RUNNER, kind: "claude" };
+    const second = { ...first, name: "same-unit" };
+    const seen = openRunners({
+      config: {
+        ...state,
+        harness: harness("exit 2"),
+        runners: [first, second],
+      },
+      unitSignIn: {},
+      clock,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    reportLimit(state, first, nowMs);
+    expect(seen.canLaunch(second)).toBe(false);
   });
 
   test("with a failed sign-in is used again once that is renewed", async () => {

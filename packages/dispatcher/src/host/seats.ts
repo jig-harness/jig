@@ -31,6 +31,8 @@ export function openSeats(
   isUsable: (runner: Runner) => boolean,
   freed: () => void,
   turnsFile?: string,
+  /** Whether the runner's reserve cannot be read. It is taken last. */
+  isUnread: (runner: Runner) => boolean = () => false,
 ) {
   const running = new Map<Runner, number>();
   let held = 0;
@@ -70,8 +72,17 @@ export function openSeats(
     runners.filter((runner) => runner.weight !== 0 && !unavailable(runner));
   const open = () => (held < limit ? free() : []);
 
+  /** Those whose reserve can be read, or all when it can be for none. */
+  function readFirst(able: readonly Runner[], passed: string[]) {
+    const read = able.filter((runner) => !isUnread(runner));
+    if (read.length === 0) return able;
+    for (const { name } of able.filter((runner) => !read.includes(runner)))
+      passed.push(`${name}'s reserve cannot be read`);
+    return read;
+  }
+
   function choose(name: string | undefined, route: Route) {
-    const eligible: Runner[] = [];
+    const able: Runner[] = [];
     const passed: string[] = [];
     // What may pass is said before what only the configuration can change.
     const isOutside = (runner: Runner) => Number(!!outsideRoute(runner, route));
@@ -81,8 +92,9 @@ export function openSeats(
       if (name !== undefined && runner.name !== name) continue;
       const reason = blocked(runner, route);
       if (reason) passed.push(reason);
-      else eligible.push(runner);
+      else able.push(runner);
     }
+    const eligible = readFirst(able, passed);
     const runner =
       name === undefined && turn ? turn.choose(eligible) : eligible[0];
     const decision =
