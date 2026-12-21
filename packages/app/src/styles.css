@@ -2,6 +2,7 @@
 @import "./queue.css";
 @import "./account.css";
 @import "./picker.css";
+@import "./prose.css";
 
 @font-face {
   font-family: Manrope;
@@ -507,7 +508,10 @@ pre.command-text { margin: 0; max-height: 320px; overflow: auto; overflow-wrap: 
   background: var(--panel);
 }
 .account-panel .facet-grid { padding: 0; align-items: end; }
-.account-panel .facet-grid > :is(p, .check-field) { grid-column: 1 / -1; }
+.account-panel .facet-grid > :is(p, .check-field, .sign-in-code) { grid-column: 1 / -1; }
+.account-panel .facet-grid > button { justify-self: start; }
+.sign-in-code:not(:empty) { display: grid; justify-items: start; gap: 8px; padding: 14px 16px; border: 1px solid var(--accent); border-radius: 12px; background: var(--raised); }
+.sign-in-code strong { font-family: var(--mono); font-size: 26px; letter-spacing: 0.08em; user-select: all; }
 .account-panel .facet-field { align-self: start; }
 .account-panel .query-bar label { flex: 0 1 220px; }
 .extra-detail:has(> .command-text) { display: grid; gap: 8px; }
@@ -522,8 +526,8 @@ pre.command-text { margin: 0; max-height: 320px; overflow: auto; overflow-wrap: 
 }
 [data-section="inbox"] .work-detail h2 { margin-block: 12px; font-size: clamp(23px, 2vw, 31px); line-height: 1.22; }
 .inbox-question { margin: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--line); }
-.inbox-question :is(h2, p) { unicode-bidi: plaintext; }
-.inbox-question p { font-size: 15px; line-height: 1.6; }
+.inbox-question :is(h2, p, li, td) { unicode-bidi: plaintext; }
+.inbox-question :is(p, li) { font-size: 15px; line-height: 1.6; }
 [data-section="inbox"] .work-detail > .inbox-note { display: flex; align-items: center; gap: 10px; margin-block-start: 16px; font-size: 13px; }
 .inbox-list { gap: 24px; }
 .inbox-group { display: flex; align-items: center; gap: 10px; padding: 10px 0 14px; }
@@ -853,7 +857,7 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   [data-section="inbox"] .detail-top { display: flex; justify-content: start; }
   [data-section="inbox"] .detail-back { display: flex; }
   [data-section="inbox"] .work-detail { padding: 0; border: 0; background: none; }
-  .inbox-question p { font-size: 14px; }
+  .inbox-question :is(p, li) { font-size: 14px; }
   .inbox-row { padding: 14px 8px; }
   .inbox-row.selected { background: none; box-shadow: none; }
   .open-work { min-height: 44px; }

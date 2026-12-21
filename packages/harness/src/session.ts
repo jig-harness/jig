@@ -2,11 +2,14 @@
 // set, then at most one work order. Standard output carries frames and
 // nothing else; a person reads standard error.
 import { realpathSync } from "node:fs";
+import { dirname } from "node:path";
 import { attemptsDir } from "./attempts.ts";
+import { isManagedClient, pinSessionClients } from "./clients/state.ts";
 import { HANDSHAKE_BYTES } from "./frames.ts";
 import { type Arrival, Inbox, STOPS } from "./inbox.ts";
 import {
   type Installed,
+  installationRevision,
   managedProblem,
   type Place,
   readInstalled,
@@ -105,7 +108,11 @@ async function shakeHands(
   write: WriteFrame,
   place: Place,
 ): Promise<
-  Outcome<{ installed: Installed; isManaged: boolean }> & { replyTo?: string }
+  Outcome<{
+    installed: Installed;
+    asked: Handshake["payload"];
+    isManaged: boolean;
+  }> & { replyTo?: string }
 > {
   const first = messageOf(await inbox.next(HANDSHAKE_MS));
   if (!first.ok) return first;
@@ -133,9 +140,63 @@ async function shakeHands(
   return sent.ok
     ? ok({
         installed: installed.value,
+        asked: first.value.payload,
         isManaged: first.value.payload.managedMode,
       })
     : sent;
+}
+
+/** Re-reads `installation.json` at the attempt boundary without turning plugin drift into a session-level error. */
+function refreshInstalledAtOrder(
+  asked: Handshake["payload"],
+  place: Place,
+): Outcome<Installed> {
+  const installed = readInstalled(place);
+  if (!installed.ok) return installed;
+  const { record } = installed.value;
+  if (asked.expectedManifestDigest !== record.manifest.digest)
+    return incompatible("the caller expects another release manifest");
+  if (asked.expectedPackageDigest !== record.harness.digest)
+    return incompatible("the caller expects another harness build");
+  return installed;
+}
+
+/**
+ * Reads `installation.json`, publishes a durable session pin for its tools,
+ * and re-reads `installation.json` to confirm the revision did not switch
+ * before the pin became visible to concurrent pruning (Dekker ordering).
+ */
+function acquirePinnedInstalled(
+  shaken: Installed,
+  asked: Handshake["payload"],
+  place: Place,
+): Outcome<{ readonly installed: Installed; readonly release: () => void }> {
+  // Nothing removes a client that no update installed: such a host needs no
+  // pin, and its order runs what the handshake checked.
+  if (!shaken.record.tools.some(isManagedClient))
+    return ok({ installed: shaken, release: () => undefined });
+  const home = dirname(dirname(place.recordPath));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const first = refreshInstalledAtOrder(asked, place);
+    if (!first.ok) return first;
+    const pinned = pinSessionClients(home, first.value.record.tools);
+    if (!pinned.ok) return pinned;
+    const second = refreshInstalledAtOrder(asked, place);
+    if (!second.ok) {
+      pinned.value();
+      return second;
+    }
+    if (
+      installationRevision(second.value.record) ===
+      installationRevision(first.value.record)
+    )
+      return ok({ installed: second.value, release: pinned.value });
+    pinned.value();
+  }
+  return refuse(
+    "dependency-unavailable",
+    "installation record kept changing while pinning the attempt's client version; retry",
+  );
 }
 
 async function converse(
@@ -161,17 +222,23 @@ async function converse(
           refuse("invalid-request", "a session has one handshake"),
           order.id,
         );
-  const { installed, isManaged } = shaken.value;
-  const end = await runOrder(order, isManaged, {
-    installed,
-    inbox,
-    write,
-    root: realpathSync.native(place.caller.cwd),
-    attemptsDir: attemptsDir(place.recordPath),
-    say,
-  });
-  if (typeof end !== "number") return fail(write, end.broken, order.id);
-  return trailingExit(inbox, order) ?? end;
+  const { asked, installed, isManaged } = shaken.value;
+  const pinned = acquirePinnedInstalled(installed, asked, place);
+  if (!pinned.ok) return fail(write, pinned, order.id);
+  try {
+    const end = await runOrder(order, isManaged, {
+      installed: pinned.value.installed,
+      inbox,
+      write,
+      root: realpathSync.native(place.caller.cwd),
+      attemptsDir: attemptsDir(place.recordPath),
+      say,
+    });
+    if (typeof end !== "number") return fail(write, end.broken, order.id);
+    return trailingExit(inbox, order) ?? end;
+  } finally {
+    pinned.value.release();
+  }
 }
 
 /**

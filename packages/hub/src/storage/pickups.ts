@@ -31,6 +31,13 @@ import { latestWatermark, readUpToDate } from "./source-reads.ts";
 import { checkSourcePartition } from "./source.ts";
 import { controlInForce } from "./work.ts";
 
+/** The Hub workflow states that `pickupWork` treats as open pickup candidates. */
+export const OPEN_PICKUP_WORKFLOWS = new Set([
+  "backlogged",
+  "queued",
+  "in-progress",
+]);
+
 export interface PickupQuery {
   readonly partition: string;
   /** The stable IDs of the repositories to look in. */
