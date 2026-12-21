@@ -333,6 +333,12 @@ test.skipIf(isSkipped)(
             comments: ["Merged for #12."],
           });
           expect(tracker.filed()).toEqual([FILED]);
+          await world.says(
+            pullId(41),
+            "Commented https://github.com/" +
+              REPO +
+              "/issues/12#issuecomment-2",
+          );
           await world.says(12, "Its follow-up is done");
 
           // Reopening undoes the close, including after the Hub hears of the merge again.
@@ -505,8 +511,9 @@ test.skipIf(isSkipped)(
               merged: world.tracker.merge(pull, "squash"),
             });
           }
-          // Intake can find all outstanding merges by reading the forge,
-          // including a delivery arriving while its recovery writer is busy.
+        });
+        // The Hub starts with five merged pull requests and no deliveries.
+        await serve(async () => {
           for (const { pull } of queued)
             await world.says(pullId(pull), "was merged as");
           for (const { pull } of queued)

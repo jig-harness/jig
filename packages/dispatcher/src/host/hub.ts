@@ -141,6 +141,7 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
     async world(
       workId: string,
       threadsOnly = false,
+      limits?: RequestLimits,
     ): Promise<WorldReadReply["payload"]> {
       const { payload } = await ask(
         "/v1/read",
@@ -150,6 +151,7 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
           include: threadsOnly ? ["threads"] : ["pr", "threads", "ci"],
         },
         isWorldReadReply,
+        limits,
       );
       return payload;
     },

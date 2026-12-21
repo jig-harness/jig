@@ -49,22 +49,29 @@ const REVERTED =
 /** The issue for something that the change left for later. Labels are only
  * suggested, because one of them could start work on it by itself. */
 function filingOf(
-  { title, comment, labels }: Filing,
+  first: Filing,
+  extra: readonly Filing[],
   origin: string,
   mark: string,
 ): TrackerWrite {
+  const labels = new Set(
+    [first, ...extra].flatMap((update) => update.labels ?? []),
+  );
   const body = [
-    comment,
+    first.comment,
+    ...extra.map(({ title, comment }) => `### ${title}\n\n${comment}`),
     `Left over from ${origin}.`,
-    labels?.length ? `Suggested labels: ${labels.join(", ")}` : undefined,
+    labels.size ? `Suggested labels: ${[...labels].join(", ")}` : undefined,
     mark,
-  ];
-  return {
-    action: "create-followup",
-    title,
-    body: body.filter(Boolean).join("\n\n"),
-    mark,
-  };
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  if (body.length > TEXT_LIMIT)
+    throw new PublicationProblem(
+      "person",
+      "The combined deferrals are too long to file",
+    );
+  return { action: "create-followup", title: first.title, body, mark };
 }
 
 /** Why this host does not write an update that the agent asks for. */
@@ -108,15 +115,13 @@ async function filing(
   { prNumber, issue, mergedAtMs, marks }: Merge,
   tracker: FollowupTracker,
 ) {
-  const [first, ...extra] = asked.filter(isFiling);
+  const filings = asked.filter(isFiling);
+  const [first, ...extra] = filings;
   const prior = await tracker.filed(filingPrefix(marks), mergedAtMs);
-  const leftOut = extra.map(
-    ({ title }) =>
-      `create-followup: "${title}" exceeds the limit of one issue per merge`,
-  );
+  const leftOut = filings
+    .filter(({ assignee }) => assignee)
+    .map(({ title }) => `create-followup: "${title}" has no assignee`);
   if (!first) return { prior, leftOut };
-  if (first.assignee)
-    leftOut.push(`create-followup: "${first.title}" has no assignee`);
   if (prior)
     leftOut.push(
       "create-followup: an earlier follow-up of this merge already filed one",
@@ -128,6 +133,7 @@ async function filing(
       ? undefined
       : filingOf(
           first,
+          extra,
           `#${issue}, merged in #${prNumber}`,
           marks.filed(first.title),
         ),
@@ -427,12 +433,17 @@ export async function carryFollowup(
   for (const receipt of followup.priorWrites ?? [])
     work.publication.recordFollowup(receipt);
   let stays: StateStays | undefined;
-  // Older prepared publications could list more than one filing.
-  const firstFiling = followup.writes.find(
-    ({ action }) => action === "create-followup",
-  );
+  // Legacy preparations can contain several filings. A fresh preparation
+  // combines them before making any more writes.
+  if (
+    followup.writes.filter(({ action }) => action === "create-followup")
+      .length > 1
+  )
+    throw new PublicationProblem(
+      "failed",
+      "Prepare the follow-up again to combine its deferrals",
+    );
   for (const write of followup.writes) {
-    if (write.action === "create-followup" && write !== firstFiling) continue;
     try {
       const record = (observed: ObservedWrite) => {
         work.publication.recordFollowup(

@@ -841,7 +841,7 @@ export function createPublisher(options: PublisherOptions) {
       end.written?.map(({ action, url }) =>
         url ? `${descriptions[action]} ${url}` : descriptions[action],
       ) ?? [];
-    const summary = [...written, outcome].join(". ");
+    const summary = [...written, outcome].join("\n");
     try {
       await pause.answered(() =>
         options.report({

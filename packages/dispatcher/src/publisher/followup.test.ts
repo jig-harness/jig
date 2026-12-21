@@ -175,13 +175,31 @@ test("whatever is not written is named", async () => {
     "state-transition on",
     "other/repo",
     "assign",
-    '"One" exceeds the limit',
-    '"Two" exceeds the limit',
     '"One" has no assignee',
     "already filed one",
     "already wrote one",
   ];
   expect(leftOut).toEqual(named.map((text) => expect.stringContaining(text)));
+});
+
+test("combine all deferrals for the same issue into one filing", async () => {
+  const file = { ...ITEM, action: "create-followup" };
+  const { writes } = await prepare([
+    { ...file, title: "First", comment: "The first deferral." },
+    { ...file, title: "Second", comment: "The second deferral." },
+    CLOSE,
+  ]);
+  expect(writes.map(({ action }) => action)).toEqual([
+    "create-followup",
+    "comment",
+    "state-transition",
+  ]);
+  expect(writes[0]).toMatchObject({
+    title: "First",
+    body: expect.stringContaining(
+      "The first deferral.\n\n### Second\n\nThe second deferral.",
+    ),
+  });
 });
 
 test("a comment that GitHub would refuse is refused before anything is written", async () => {

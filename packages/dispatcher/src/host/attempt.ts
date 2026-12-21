@@ -562,7 +562,7 @@ export function hostAttempts(
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
         return await readMergeWithThreads(
-          () => hub.world(workId, true),
+          () => hub.world(workId, true, { signal, deadlineMs: timeoutMs }),
           grant.evidenceRevision,
           config,
           offer.repo,
