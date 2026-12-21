@@ -140,6 +140,11 @@ export function hostFilterable(
   return host.ownership !== "peer" && hostInScope(host, fleetScope);
 }
 
+export function hasFleetAccess(state: LiveState): boolean {
+  const scope = state.authority?.fleetScope;
+  return scope !== undefined && scope !== "none";
+}
+
 export function visibleHosts(state: LiveState): HostCapacityEntry[] {
   return (state.view?.health.hosts ?? []).filter((host) =>
     hostFilterable(host, state.authority?.fleetScope),
@@ -155,7 +160,7 @@ export function displayHost(
       ? ""
       : "Nobody has taken this yet";
   if (row.hostId === undefined) return "";
-  return hosts.get(row.hostId) ?? "On a host";
+  return hosts.get(row.hostId) ?? "";
 }
 
 export class KeysetPages {

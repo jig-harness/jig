@@ -76,7 +76,7 @@ function problem(error: unknown) {
     if (error.code === "stale-revision")
       return "This result changed or ended. Read its current paths before publishing.";
     if (error.code === "already-consumed")
-      return "The host already started publishing this result.";
+      return "Publishing has already started.";
     if (error.code === "effect-forbidden")
       return "Publishing is unavailable for this result.";
   }
@@ -179,7 +179,7 @@ export class PublicationReview {
       await this.#viewer.change("work.publication.decide", intent, signal);
       if (signal.aborted) return;
       this.#retry = undefined;
-      this.#message = "Publish recorded. Waiting for the host.";
+      this.#message = "Publish recorded. Waiting to publish.";
     } catch (error) {
       if (signal.aborted) return;
       this.#retry = error instanceof ViewerRefusal ? undefined : intent;

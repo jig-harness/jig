@@ -212,7 +212,7 @@ function reason({
     h(
       "p",
       "",
-      "The order never grants approval. Hosts still decide what runs.",
+      "The order never grants approval. Scheduling rules still decide what runs.",
     ),
   );
   how.querySelector("summary")?.setAttribute("data-focus", "merge-order");

@@ -12,6 +12,7 @@ import type { HubListener } from "../server/types.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
 import { readConnectors } from "./connectors-config.ts";
 import { readSecretFile } from "./secret-file.ts";
+import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
 import type { RolloutTrust } from "../storage/rollout-files.ts";
 import {
   readRepositories,
@@ -188,7 +189,9 @@ function readBase(value: unknown) {
       : ["webhooks", "feed", "host", "auth"],
   );
   const expectedManifestDigest = digest(input.expectedManifestDigest);
+  const signingKeyFile = path(input.signingKeyFile);
   const config = {
+    signingKeyFile,
     storage: {
       databasePath: path(input.databasePath),
       instance: {
@@ -258,11 +261,10 @@ function readSecrets(
   input: Record<string, unknown>,
   config: ProvisionConfig,
 ): Config {
-  const signingKey = createPrivateKey(
-    readSecretFile(path(input.signingKeyFile)),
-  );
+  const signingKey = createPrivateKey(readSecretFile(config.signingKeyFile));
   if (signingKey.asymmetricKeyType !== "ed25519")
     throw new ConfigurationError("Invalid signing key");
+  const vapidKey = loadOptionalVapidKey(config.signingKeyFile);
   const { recoveryLogPath } = config;
   const recovery = recoveryLogPath
     ? { logPath: recoveryLogPath }
@@ -271,6 +273,7 @@ function readSecrets(
   return {
     ...config,
     signingKey,
+    ...(vapidKey ? { vapidKey } : {}),
     recovery,
     ...(authMode === "hub"
       ? {}
@@ -290,6 +293,7 @@ export type RecoverySource =
 export type ProvisionConfig = ReturnType<typeof readBase>;
 export interface Config extends ProvisionConfig {
   readonly signingKey: KeyObject;
+  readonly vapidKey?: VapidKeyPair;
   readonly frontSecret?: string;
   readonly recovery: RecoverySource;
   readonly sourceSecrets: SourceSecrets | undefined;

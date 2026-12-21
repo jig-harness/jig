@@ -119,6 +119,21 @@ export function withoutHostCapacityReason(reply: HubReply): HubReply {
   };
 }
 
+/** Older viewers use a closed schema for `work.show`. */
+export function withoutWorkRanOn(reply: HubReply): HubReply {
+  const message = object(reply.message);
+  const payload = object(message?.payload);
+  if (
+    !message ||
+    !payload ||
+    message.kind !== "work.show" ||
+    !("ranOn" in payload)
+  )
+    return reply;
+  const { ranOn: _ranOn, ...rest } = payload;
+  return { ...reply, message: { ...message, payload: rest } };
+}
+
 export function checkReply(
   reply: HubReply,
   route: ListenerRoute,

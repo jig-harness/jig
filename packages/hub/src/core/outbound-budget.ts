@@ -26,6 +26,8 @@ export interface AttemptRequest {
 export interface Reservation {
   readonly id: string;
   readonly cost: number;
+  /** A windowed reservation must be checked again at the send. */
+  canSend?(): boolean;
 }
 
 export type BudgetRefusalCode = "budget-exhausted" | "budget-unavailable";
