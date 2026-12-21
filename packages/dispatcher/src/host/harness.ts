@@ -182,6 +182,7 @@ export async function startHarness(
   signIn: Readonly<Record<string, string>> = {},
   apart?: { readonly group: Group; readonly clock: HostClock },
   checkoutGit = "/usr/bin/git",
+  extraEnv: Readonly<Record<string, string>> = {},
 ) {
   const { program } = release;
   const [command = program, ...args] = apart?.group.within(program, [
@@ -191,6 +192,7 @@ export async function startHarness(
     cwd,
     env: {
       ...process.env,
+      ...extraEnv,
       ...signIn,
       JIG_CHECKOUT_GIT: checkoutGit,
       ...(apart?.group.agentPath && {

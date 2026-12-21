@@ -57,7 +57,22 @@ const ON_A_HEAD: readonly OrderName[] = [
   "ci.repair",
 ];
 
-const startsOnAHead = (order: Order): boolean => ON_A_HEAD.includes(order.kind);
+export const startsOnAHead = (order: Order): boolean =>
+  ON_A_HEAD.includes(order.kind);
+
+/** The commit an order's checkout starts on and its patch is diffed against. */
+export function startingCommit(order: Order): string | undefined {
+  switch (order.kind) {
+    case "pickup.execute":
+      return order.payload.baseSha;
+    case "conflict.resolve":
+    case "review.respond":
+    case "ci.repair":
+      return order.payload.headSha;
+    default:
+      return undefined;
+  }
+}
 
 /** The commit a check compares with: a repair that compared with its own start would leave the pull request's changes out. */
 export const comparedCommit = (order: Order): string =>

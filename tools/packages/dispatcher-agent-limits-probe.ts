@@ -15,6 +15,7 @@ import {
   startHarness,
 } from "../../packages/dispatcher/src/host/harness.ts";
 import {
+  type AgentLimits,
   limitAgents,
   openGroup,
 } from "../../packages/dispatcher/src/host/process.ts";
@@ -26,6 +27,12 @@ const AGENTS: Readonly<Record<string, string>> = {
   memory: "python3 -c 'block = bytearray(160 * 1024 * 1024)'; echo child $?",
   tasks:
     'python3 -c \'import subprocess as s\nfor i in range(40): s.Popen(["sleep", "30"])\' 2>/dev/null; echo child $?',
+};
+/** One limit at a time, so that neither needs the other's controller. */
+const SET: Readonly<Record<string, AgentLimits>> = {
+  memory: { memoryMiB: 64 },
+  tasks: { tasks: 24 },
+  blocked: { memoryMiB: 64, tasks: 24 },
 };
 const DETACHED = "setsid sleep 60 >/dev/null 2>&1 &\n";
 
@@ -56,10 +63,7 @@ async function probe(resource: string) {
   const blocker =
     resource === "blocked" ? Bun.spawn(["sleep", "60"]) : undefined;
   try {
-    limitAgents(
-      resource === "unset" ? undefined : { memoryMiB: 64, tasks: 24 },
-      (event) => logged.push(event),
-    );
+    limitAgents(SET[resource], (event) => logged.push(event));
     const isLimited = resource === "memory" || resource === "tasks";
     const said = resource === "blocked" ? ["agent-limits-unavailable"] : [];
     assert.deepEqual(logged, isLimited ? ["agent-limits"] : said);

@@ -1947,6 +1947,22 @@
       "expectedInstancePath": "/payload/executionMeta/place"
     },
     {
+      "path": "accepted/work-result-counts.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A failed attempt reports what it used until then, with its calls and turns"
+    },
+    {
+      "path": "rejected/work-result-counts-negative.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects a negative number of calls",
+      "expectedKeywords": [
+        "minimum"
+      ],
+      "expectedInstancePath": "/payload/usage/modelCalls"
+    },
+    {
       "path": "accepted/work-show-ran-on.json",
       "schemaRef": "viewer.schema.json#/$defs/workShowReply",
       "expect": "accept",

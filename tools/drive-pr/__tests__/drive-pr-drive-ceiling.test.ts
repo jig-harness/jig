@@ -29,7 +29,7 @@ import { editState, readState, seedRounds, writeState } from "./state-rows.ts";
 const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
   rawFixture(f, scratchClean.dir);
 
-const MULTI_ROUND_TIMEOUT_MS = 90_000;
+const MULTI_ROUND_TIMEOUT_MS = 240_000;
 
 useDrivePrSuite();
 

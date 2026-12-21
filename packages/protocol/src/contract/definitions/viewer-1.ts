@@ -319,6 +319,10 @@ export const viewerPart1 = {
       approvalAskedAtMs: Type.Optional(
         Type.Ref("common.schema.json#/$defs/epochMs"),
       ),
+      agentModel: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+      repairRounds: Type.Optional(
+        Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+      ),
       priority: Type.Optional(
         OneOf([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]),
       ),

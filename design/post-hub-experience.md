@@ -135,8 +135,9 @@ contents. Provide authorized inert downloads. Never pass session tokens into rep
 
 ### Notifications and integrations
 
-Preserve existing Slack notices and the Socket Mode bridge during cutover.
-Target expanded Slack coverage by full adoption, otherwise during polish.
+Slack notices and the Socket Mode bridge follow the features for teams
+([teams](https://github.com/jig-harness/jig/issues/3586) and
+[messaging](https://github.com/jig-harness/jig/issues/3588)), not cutover.
 A notification sends only audience-safe status and an access-checked link.
 An actionable reply uses [the chat bridge](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md)
 with verified actor, current subject and one recorded request.

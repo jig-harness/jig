@@ -32,6 +32,7 @@ import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
+import { pullRepositoryId, repoHoldLabels } from "./repo-hold-labels.ts";
 import { retrySlotObstacle } from "./retry.ts";
 import { type HeldSources, offeredSources } from "./source-bindings.ts";
 import {
@@ -531,7 +532,7 @@ export function decideWorkClaim(
 }
 
 /** Claim writes this attempt itself applied to an external tracker issue. */
-function appliedClaimFields(
+export function appliedClaimFields(
   tx: Queries,
   workId: string,
   attempt: number,
@@ -604,7 +605,14 @@ export function currentAttemptEvidence(
       ? "current"
       : "stale";
   if (followup)
-    return issueControls(tx, followup, nowMs).length ? "stale" : "current";
+    return issueControls(
+      tx,
+      followup,
+      nowMs,
+      repoHoldLabels(tx, pullRepositoryId(workId)),
+    ).length
+      ? "stale"
+      : "current";
   const claimed = appliedClaimFields(tx, workId, attempt);
   const changed = inputs.filter(
     (position) =>

@@ -3,10 +3,15 @@
 // its own gh. A worker sees them only in the attempt's snapshot, as data that
 // other people wrote.
 import type { WorldReadReply } from "@jig/protocol/contract";
+import {
+  DEFAULT_HOLD_LABELS,
+  matchedHoldLabel,
+} from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
 import type { HostConfig } from "./config.ts";
-import { clip, CUT } from "./issue.ts";
-import { ProgramFailed, runTool } from "./process.ts";
+import { clip, CUT, IssueIneligible } from "./issue.ts";
+import { pause } from "./lease.ts";
+import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
 import { logExcerpt, type JobLog } from "./round-log.ts";
 import type { Offer } from "./slot.ts";
 
@@ -44,7 +49,8 @@ const MAX_COMMENTS = 50;
 const MAX_OTHER_JOBS = 3;
 const PATH = /^(?!.*\.\.)[A-Za-z0-9._/-]{1,256}$/;
 
-const OF_PULL = "pullRequest { number repository { nameWithOwner } }";
+const OF_PULL =
+  "pullRequest { number state labels(first: 64) { nodes { name } pageInfo { hasNextPage } } repository { nameWithOwner } }";
 const COMMENT = "author { login } body createdAt";
 const QUERY = `query JigRound($ids: [ID!]!) { nodes(ids: $ids) { id
   ... on PullRequestReviewThread { ${OF_PULL} path line comments(first: 100) { nodes { ${COMMENT} } } }
@@ -64,6 +70,42 @@ function comment({ author, body, createdAt }: Json): Comment {
   };
 }
 
+function pullLabelNames(raw: unknown): readonly string[] {
+  if (!Array.isArray(raw))
+    throw new ToolFailed("The pull request's labels could not be read");
+  const names: string[] = [];
+  for (const item of raw) {
+    if (typeof item === "string") names.push(item);
+    else if (
+      typeof item === "object" &&
+      item !== null &&
+      typeof Reflect.get(item, "name") === "string"
+    )
+      names.push(String(Reflect.get(item, "name")));
+    else throw new ToolFailed("The pull request's labels could not be read");
+  }
+  return names;
+}
+
+/** Fail closed when the pull request is no longer open, carries a hold label,
+ * or returned incomplete label metadata. */
+function checkGraphqlPull(pull: Json, holdLabels: readonly string[]) {
+  if (typeof pull.state !== "string")
+    throw new ToolFailed("The pull request's state could not be read");
+  if (pull.state.toUpperCase() !== "OPEN")
+    throw new IssueIneligible("The pull request is not open");
+  if (!holdLabels.length) return;
+  const labels = object(pull.labels);
+  const pageInfo = object(labels.pageInfo);
+  if (typeof pageInfo.hasNextPage !== "boolean")
+    throw new ToolFailed("The pull request's labels could not be read");
+  const names = pullLabelNames(labels.nodes);
+  const hold = matchedHoldLabel(names, holdLabels);
+  if (hold) throw new IssueIneligible(`The pull request has the label ${hold}`);
+  if (pageInfo.hasNextPage)
+    throw new ToolFailed("The pull request has too many labels to check holds");
+}
+
 /** A thread as the hub counted it: a comment that came later is for the next
  * round. */
 function threadOf(
@@ -71,6 +113,7 @@ function threadOf(
   node: Json | undefined,
   repo: string,
   { prNumber }: PullTarget,
+  holdLabels: readonly string[],
 ): Thread {
   const pull = object(node?.pullRequest);
   if (
@@ -79,6 +122,7 @@ function threadOf(
     String(object(pull.repository).nameWithOwner).toLowerCase() !== repo
   )
     throw new ProgramFailed("A thread of the round is not on the pull request");
+  checkGraphqlPull(pull, holdLabels);
   const { path, line, comments } = node;
   const written = comments ? list(object(comments).nodes) : [node];
   const kept = written
@@ -114,9 +158,35 @@ export function roundReader(
   { gh }: Pick<HostConfig, "gh">,
   repo: string,
   limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+  holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
 ) {
   const api = (...args: string[]) =>
     runTool(gh, ["api", ...args], { ...limits, maxBytes: MAX_BYTES });
+
+  /** One GitHub read for rounds that fetch no review threads (`ci.repair` and
+   * `conflict.resolve`), refusing closed or held pull requests before launch. */
+  async function checkPullState(target: PullTarget) {
+    const printed = await api(
+      "--method",
+      "GET",
+      `repos/${repo}/pulls/${target.prNumber}`,
+    );
+    let raw: unknown;
+    try {
+      raw = JSON.parse(printed);
+    } catch {
+      throw new ToolFailed("The pull request's state could not be read");
+    }
+    const pull = object(raw);
+    if (typeof pull.state !== "string")
+      throw new ToolFailed("The pull request's state could not be read");
+    if (pull.state.toLowerCase() !== "open")
+      throw new IssueIneligible("The pull request is not open");
+    if (!holdLabels.length) return;
+    const hold = matchedHoldLabel(pullLabelNames(pull.labels), holdLabels);
+    if (hold)
+      throw new IssueIneligible(`The pull request has the label ${hold}`);
+  }
 
   async function threadsOf(asked: readonly Thread[], target: PullTarget) {
     if (!asked.length) return [];
@@ -130,6 +200,7 @@ export function roundReader(
         nodes.find(({ id }) => id === thread.threadId),
         repo,
         target,
+        holdLabels,
       ),
     );
   }
@@ -239,13 +310,61 @@ export function roundReader(
       throw new ProgramFailed(
         "The hub describes another round than it offered",
       );
+    let readThreads: Thread[] = [];
+    if (threads.length) readThreads = await threadsOf(threads, target);
+    else await checkPullState(target);
     const asked = new Set(failedChecks.map(({ runId }) => runId));
     const checks: FailedCheck[] = [];
     for (const check of failedChecks) checks.push(await checkOf(check, asked));
     return {
       pr,
-      threads: await threadsOf(threads, target),
+      threads: readThreads,
       failedChecks: checks,
     };
   };
+}
+
+/** Read a round once against the hold labels at `target.baseSha`, retrying
+ * transient errors and failing fast when GitHub shows the pull held/closed. */
+export function readRoundEvidence(
+  config: Pick<HostConfig, "gh">,
+  repo: string,
+  world: () => Promise<World>,
+  target: PullTarget,
+  withHolds: <T>(
+    repo: string,
+    baseSha: string,
+    limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+    read: (
+      holdLabels: readonly string[],
+      remaining: { readonly signal: AbortSignal; readonly timeoutMs: number },
+    ) => Promise<T>,
+  ) => Promise<T>,
+  tries = 3,
+  retryMs = 5_000,
+) {
+  let found: RoundEvidence | undefined;
+  return (signal: AbortSignal, timeoutMs: number): Promise<RoundEvidence> =>
+    found
+      ? Promise.resolve(found)
+      : withHolds(
+          repo,
+          target.baseSha,
+          { signal, timeoutMs },
+          async (holdLabels, remaining) => {
+            const read = roundReader(config, repo, remaining, holdLabels);
+            for (let attempt = 1; !found; attempt += 1)
+              try {
+                found = await read(await world(), target);
+              } catch (error) {
+                if (error instanceof IssueIneligible) throw error;
+                if (remaining.signal.aborted || attempt === tries)
+                  throw new ProgramFailed(
+                    `The round could not be read: ${String(error)}`,
+                  );
+                await pause(retryMs, remaining.signal);
+              }
+            return found;
+          },
+        );
 }

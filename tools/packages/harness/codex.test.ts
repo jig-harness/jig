@@ -332,6 +332,43 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
     },
   );
 
+  test("counts each answer of its model as it passes, with the model that gave it", async () => {
+    const response = {
+      model: "gpt-real-model",
+      usage: {
+        input_tokens: 100,
+        input_tokens_details: { cached_tokens: 60 },
+        output_tokens: 9,
+        output_tokens_details: { reasoning_tokens: 4 },
+      },
+    };
+    plan({ asksLast: true });
+    suite.model.answer = {
+      status: 200,
+      body: `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response })}\n\n`,
+      headers: { "content-type": "text/event-stream" },
+    };
+    const attempt = newAttempt(suite, "codex-usage-file");
+    const file = join(attempt.root, "usage.json");
+    await order("codex-usage", { JIG_ATTEMPT_USAGE: file });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
+      usage: {
+        inputTokens: 40,
+        cachedInputTokens: 60,
+        outputTokens: 9,
+        turns: 1,
+        tokenBreakdown: [
+          {
+            provider: "openai",
+            model: "gpt-real-model",
+            cacheReadTokens: 60,
+            reasoningTokens: 4,
+          },
+        ],
+      },
+    });
+  });
+
   test("leaves nothing running at its deadline or after a cancel", async () => {
     for (const how of ["deadline", "cancel"]) {
       plan({ stays: "until killed" });

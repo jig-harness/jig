@@ -77,6 +77,13 @@ export interface AgentLimits {
   readonly tasks?: number;
 }
 
+/** Only what is limited: the host may not pass the other one on. */
+const controllers = ({ memoryMiB, tasks }: AgentLimits) =>
+  [
+    ...(memoryMiB === undefined ? [] : ["+memory"]),
+    ...(tasks === undefined ? [] : ["+pids"]),
+  ].join(" ");
+
 /** Set once the unit's group can pass the limits on. */
 let limited:
   | { readonly root: string; readonly limits: AgentLimits }
@@ -103,7 +110,7 @@ export function limitAgents(
     mkdirSync(leaf, { recursive: true });
     writeFileSync(join(leaf, "cgroup.procs"), String(process.pid));
     try {
-      writeFileSync(control, "+memory +pids");
+      writeFileSync(control, controllers(limits));
     } catch (error) {
       writeFileSync(join(root, "cgroup.procs"), String(process.pid));
       rmdirSync(leaf);
@@ -116,7 +123,7 @@ export function limitAgents(
   }
 }
 
-/** At the memory limit the kernel ends the largest process and no other. */
+/** At the memory limit the kernel ends one process, most often the largest. */
 function setLimits(at: string, { memoryMiB, tasks }: AgentLimits): void {
   if (memoryMiB !== undefined) {
     writeFileSync(join(at, "memory.max"), String(memoryMiB * 1024 * 1024));
@@ -155,7 +162,10 @@ export function openGroup(name: string): Group | undefined {
         ...(memoryMiB === undefined ? {} : { memoryMiB: memoryMiB + 512 }),
         ...(tasks === undefined ? {} : { tasks: tasks + 64 }),
       });
-      writeFileSync(join(at, "cgroup.subtree_control"), "+memory +pids");
+      writeFileSync(
+        join(at, "cgroup.subtree_control"),
+        controllers(limited.limits),
+      );
       mkdirSync(harness, { recursive: true });
       mkdirSync(agent, { recursive: true });
       setLimits(agent, limited.limits);
@@ -173,6 +183,7 @@ export function openGroup(name: string): Group | undefined {
     return isEmpty();
   }
   const counted = (group: string, file: string, line: RegExp) =>
+    existsSync(join(group, file)) &&
     line.test(readFileSync(join(group, file), "utf8"));
   return {
     ...(agent ? { agentPath: agent } : {}),

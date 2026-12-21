@@ -202,8 +202,11 @@ const TABLE = {
     // either could bring a hook or a connector that writes.
     order: (launch) => [
       "-p",
+      // Each answer with its usage as it ends, for a run that is stopped.
       "--output-format",
-      "json",
+      "stream-json",
+      "--include-partial-messages",
+      "--verbose",
       "--model",
       launch.model,
       ...(launch.effort === undefined ? [] : ["--effort", launch.effort]),

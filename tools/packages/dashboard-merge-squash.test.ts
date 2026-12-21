@@ -369,6 +369,7 @@ test("neither method allowed sends nothing and leaves the wish waiting", async (
   expect(state.sentBodies).toHaveLength(0);
   expect((await firstControl(env.hub, env.headers)).wish).toMatchObject({
     stage: "waiting",
+    waitReason: { reason: "no-method" },
   });
 });
 
@@ -459,8 +460,7 @@ test("a ruleset that allows less than the repository wins in app and publisher m
 });
 
 test("settings changed between read and send never send a second method", async () => {
-  // 1. Settings change between read #1 and read #2 (either selected or
-  // non-selected method): settles not-sent with zero PUT requests.
+  // 1. Settings change between reads #1 and #2: not-sent, zero PUT requests.
   for (const field of ["mergeCommitAllowed", "squashMergeAllowed"] as const) {
     await using drift = await openHubWithPolicy();
     await newWish(drift.hub, drift.headers, `drift-${field}`);
