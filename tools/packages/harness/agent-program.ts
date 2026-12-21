@@ -18,6 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { connect } from "node:net";
+import { connect as encrypted } from "node:tls";
 import { dirname, join } from "node:path";
 import { ANTIGRAVITY_SIGN_IN } from "../../../packages/harness/src/antigravity.ts";
 import { SLOW_ONCE } from "./antigravity-fixture.ts";
@@ -73,22 +74,36 @@ const modelHost = (): string =>
     ? ((process.env.JIG_ANTIGRAVITY_HOSTS ?? "").split(",")[0] ?? "")
     : new URL(process.env.ANTHROPIC_BASE_URL).host;
 
-/** One request to the model's address through the proxy the isolation gives; resolves to the answer's body. */
+/** The certificate the isolation gives for the gateway's answer, as Claude Code or agy is told of it. */
+const gatewayCa = (): string =>
+  readFileSync(
+    process.env.NODE_EXTRA_CA_CERTS ?? process.env.AGY_CA_CERT ?? "",
+    "utf8",
+  );
+
+/** One request to the model's address through the proxy the isolation gives, encrypted; resolves to the answer's body. */
 function ask(path: string, body: string): Promise<string> {
   const proxy = new URL(process.env.HTTPS_PROXY ?? "");
   const host = modelHost();
+  const name = host.slice(0, host.lastIndexOf(":"));
   return new Promise((resolve, reject) => {
     const socket = connect(Number(proxy.port), proxy.hostname);
-    let heard = "";
     socket.on("error", reject);
-    socket.on("close", () =>
-      resolve(heard.slice(heard.lastIndexOf("\r\n\r\n") + 4)),
-    );
     socket.once("data", () => {
-      socket.on("data", (chunk) => {
+      const secure = encrypted({
+        socket,
+        ca: gatewayCa(),
+        ...(/^[\d.]+$/.test(name) ? {} : { servername: name }),
+      });
+      let heard = "";
+      secure.on("error", reject);
+      secure.on("data", (chunk) => {
         heard += chunk.toString();
       });
-      socket.write(
+      secure.on("close", () =>
+        resolve(heard.slice(heard.indexOf("\r\n\r\n") + 4)),
+      );
+      secure.write(
         `POST ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
       );
     });

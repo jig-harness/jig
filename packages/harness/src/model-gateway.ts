@@ -1,12 +1,15 @@
 // Scope: the one way out of an isolated agent's network. The agent runs in a
 // network namespace of its own with nothing but a loopback interface; a
 // program inside passes each connection on over a socket file, and the
-// harness outside connects it to the model's own host and port or refuses it.
-// The harness sees which host is asked for and never what is said to it.
+// harness outside admits it for one of the model's own hosts or refuses it.
+// An admitted connection reaches the harness's own server for that host,
+// which passes on only the requests addressed to it (held-hosts.ts).
 import { once } from "node:events";
 import { connect, createServer, type Server, type Socket } from "node:net";
+import { dirname } from "node:path";
 import type { Duplex } from "node:stream";
 import type { Environment } from "./agent-env.ts";
+import { gatewayCertificate, type HeldTls, holdHosts } from "./held-hosts.ts";
 import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 
 export interface ModelHost {
@@ -33,9 +36,9 @@ const answer = (status: string): string => `HTTP/1.1 ${status}${HEAD_END}`;
 
 /**
  * Where Claude Code sends its requests: the operator's own base address, or
- * the provider's. Only `https`, so that Claude Code checks who answers. The
- * gateway itself passes any bytes on: what an agent may say there is for the
- * service at that address to decide.
+ * the provider's. Only `https`, so that the harness checks who answers. What
+ * an agent may say there, once a request names that host, is for the service
+ * at that address to decide.
  */
 export function modelHostOf(env: Environment): Outcome<ModelHost> {
   const written = env.ANTHROPIC_BASE_URL || ANTHROPIC;
@@ -110,6 +113,7 @@ export function tunnelConnect(
 function admit(
   client: Socket,
   models: readonly ModelHost[],
+  heldAt: readonly ModelHost[],
   onDenied?: (target: string) => void,
 ): void {
   let held = Buffer.alloc(0);
@@ -125,10 +129,11 @@ function admit(
       .split("\r\n");
     const matched = /^CONNECT\s+([^\s]+)\s+HTTP\/1\.[01]$/.exec(line);
     const target = matched?.[1];
-    const model =
+    const at =
       target === undefined
-        ? undefined
-        : models.find((entry) => target === authorityOf(entry));
+        ? -1
+        : models.findIndex((entry) => target === authorityOf(entry));
+    const model = heldAt[at];
     if (model !== undefined && end >= 0 && end <= HEAD_BYTES)
       tunnelConnect(model, client, held.subarray(end + HEAD_END.length));
     else {
@@ -154,25 +159,58 @@ function closing(server: Server): () => void {
   };
 }
 
+export interface GatewayOptions {
+  /** What the gateway answers with for the hosts it holds. */
+  readonly tls: HeldTls;
+  /** Told of each address or request it refuses. */
+  readonly onDenied?: ((target: string) => void) | undefined;
+  /** The certificates trusted on the way on instead of the system's, for the suites. */
+  readonly trust?: string | undefined;
+}
+
 /** Listens on the socket file at `path`; the function it gives ends every connection. */
 export async function openGateway(
   path: string,
   models: readonly ModelHost[],
-  onDenied?: (target: string) => void,
+  { tls, onDenied, trust }: GatewayOptions,
 ): Promise<Outcome<() => void>> {
-  const server = createServer((client) => admit(client, models, onDenied));
+  const held = await holdHosts(path, models, tls, { trust, onDenied });
+  if (!held.ok) return held;
+  const server = createServer((client) =>
+    admit(client, models, held.value.hosts, onDenied),
+  );
   server.maxConnections = MOST_CLIENTS;
   const close = closing(server);
   server.listen(path);
   try {
     await once(server, "listening");
   } catch (error) {
+    held.value.close();
     return refuse(
       "dependency-unavailable",
       `the way to the model could not be opened (${errorName(error)})`,
     );
   }
-  return ok(close);
+  return ok(() => {
+    close();
+    held.value.close();
+  });
+}
+
+/** `openGateway` with a certificate for `models`, written beside `path` where the client finds it. */
+export async function openHeldGateway(
+  path: string,
+  models: readonly ModelHost[],
+  onDenied?: (target: string) => void,
+  trust?: string,
+): Promise<Outcome<() => void>> {
+  const tls = gatewayCertificate(
+    dirname(path),
+    models.map(({ host }) => host),
+  );
+  return tls.ok
+    ? openGateway(path, models, { tls: tls.value, onDenied, trust })
+    : tls;
 }
 
 /** Opens a UNIX trap socket at `path` that records and immediately closes any connection. */
