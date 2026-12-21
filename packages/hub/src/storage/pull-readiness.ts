@@ -25,6 +25,8 @@ import type {
   TrustedReadCommit,
 } from "./source-model.ts";
 
+import { standingObservation } from "./standing-merge.ts";
+
 const FAMILY = "pull-readiness";
 const FRESH_MS = 120_000;
 
@@ -68,6 +70,12 @@ export function recordPullReadiness(
     history.revision === comparison?.revision &&
     comparison.trust === "trusted";
   const verdict = judgePull(pull, pullReadiness, complete);
+  const standing = standingObservation(db, input.captured, {
+    pull,
+    verdict,
+    complete,
+    readiness: pullReadiness,
+  });
   const expiresAtMs = observedAtMs + FRESH_MS;
   const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
   // The feed wakes at this deadline for both a ready and a waiting verdict.
@@ -88,6 +96,7 @@ export function recordPullReadiness(
       baseSha,
       baseRef: pull.approvalEvidence?.baseRef,
       verdict,
+      ...(standing ? { standing } : {}),
     },
   });
   // Keep the changed comparison so a merge wish can end even if the pull
@@ -167,7 +176,7 @@ function fileFacts(
   item: SourceItemView,
 ): Pick<
   PullJudgment,
-  "changedFiles" | "files" | "fingerprint" | "checkDetails"
+  "changedFiles" | "files" | "fingerprint" | "checkDetails" | "headBranch"
 > {
   const facts = value as PullReadinessFacts | undefined;
   const policy = facts?.policy;
@@ -182,6 +191,7 @@ function fileFacts(
   const dashboard = policy?.dashboardMerge;
   return {
     changedFiles: changed,
+    ...(facts?.headBranch ? { headBranch: facts.headBranch } : {}),
     ...(facts?.checks && facts.checks.length <= 100
       ? {
           checkDetails: facts.checks.map(({ name, required, status }) => ({

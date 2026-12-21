@@ -22,7 +22,7 @@ test("an uncertain merge blocks only its base and the next press needs the new c
   const { headers, signed } = await configuredPublisher(scratch, hub);
   scratch.advance(1);
   await keep(hub, scratch.clock.now(), { paths: ["widget.ts"], behind: true });
-  await newWish(hub, headers, "oldest-switch", "when-ready");
+  const standing = await newWish(hub, headers, "oldest-switch", "when-ready");
   scratch.advance(1);
   await keep(hub, scratch.clock.now(), { paths: ["widget.ts"] });
   const add = async (prNumber: number, ref: string, base = BASE) => {
@@ -147,6 +147,17 @@ test("an uncertain merge blocks only its base and the next press needs the new c
     endReason: "base-changed",
   });
   expect(changed?.button).toBe("merge");
+  expect((await reserve(standing)).status).not.toBe(200);
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), { base: newBase, paths: ["widget.ts"] });
+  expect(
+    await signed({ ...publisherPoll, afterRequestId: release }),
+  ).toMatchObject({
+    payload: {
+      step: "prepare",
+      target: { requestId: standing, baseSha: newBase },
+    },
+  });
   const reconfirmed = await add(9, "main", newBase);
   expect(await reserve(reconfirmed)).toMatchObject({ status: 200 });
 

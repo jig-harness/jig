@@ -675,6 +675,10 @@ target repository. For installations without a Jig merge-check runner, set
 pull requests merge into. GitHub's required checks and Jig's existing readiness checks still
 apply.
 
+To enable Merge when ready, set `pull_requests.merge.when_ready: true` in
+`.config/jig.yaml` on the pull request's base branch. The switch expires after
+seven days and follows repair pushes the Hub can prove for that pull request.
+
 Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
 to the dashboard's HTTPS origin, `browserState` to the absolute path holding
 its browser authentication state, and `frontSecretFile` to the absolute path

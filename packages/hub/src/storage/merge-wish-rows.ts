@@ -16,6 +16,11 @@ export interface StoredMergeWish {
   readonly baseSha: string;
   readonly evidenceRevision: number;
   readonly protectedPathsDigest?: string;
+  readonly initialDraft?: boolean;
+  readonly headBranch?: {
+    readonly name: string;
+    readonly repositoryId: string;
+  };
   readonly send?: {
     readonly reservation: string;
     readonly hostId: string;
@@ -33,6 +38,9 @@ export interface StoredMergeWish {
     readonly until: number;
     readonly identity: "app" | "publisher";
   };
+  /** What ended a switch while its send was out. It counts once that send is
+   * known not to have gone out. */
+  readonly interrupted?: "hold" | "stop" | "human-gate";
   readonly wish: MergeWish;
 }
 
@@ -74,6 +82,32 @@ export function writeMergeWish(db: Queries, record: StoredMergeWish) {
     ON CONFLICT(p,pull_id) DO UPDATE SET request_id=excluded.request_id,body=excluded.body`);
 }
 
+/** A switch whose send may be out keeps its stage until GitHub answers. */
+function endOrInterrupt(
+  db: Queries,
+  stored: StoredMergeWish,
+  endReason: NonNullable<StoredMergeWish["interrupted"]>,
+  settledAtMs?: number,
+) {
+  writeMergeWish(
+    db,
+    stored.wish.stage === "verifying"
+      ? { ...stored, interrupted: endReason }
+      : {
+          ...stored,
+          wish: {
+            ...stored.wish,
+            stage: "ended",
+            endReason,
+            ...(settledAtMs === undefined ? {} : { settledAtMs }),
+          },
+        },
+  );
+}
+
+const interruptible = sql`(json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
+  OR (json_extract(body,'$.wish.stage')='verifying' AND json_extract(body,'$.wish.mode')='when-ready'))`;
+
 /** End the live wishes of held work in the hold's own decision. */
 export function endHeldWishes(
   db: Queries,
@@ -81,16 +115,25 @@ export function endHeldWishes(
   endReason: "hold" | "stop",
 ) {
   const rows = db.all<{ body: string }>(sql`SELECT body FROM merge_wish
-    WHERE p='work' AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
+    WHERE p='work' AND ${interruptible}
       AND EXISTS (SELECT 1 FROM json_each(body,'$.heldBy') WHERE value=${target}
         OR value IN (SELECT work_id FROM work_order WHERE p='work' AND target=${target}))`);
   for (const row of rows) {
     const stored = readMergeWishRow(row);
-    if (stored)
-      writeMergeWish(db, {
-        ...stored,
-        wish: { ...stored.wish, stage: "ended", endReason },
-      });
+    if (stored) endOrInterrupt(db, stored, endReason);
+  }
+}
+
+/** A newly recorded publication decision ends switches already in force. */
+export function endWishesAtNewGate(db: Queries, workId: string, nowMs: number) {
+  const rows = db.all<{ body: string }>(sql`SELECT body FROM merge_wish
+    WHERE p='work' AND json_extract(body,'$.wish.mode')='when-ready'
+    AND ${interruptible}
+    AND json_extract(body,'$.wish.endsAtMs')>${nowMs}
+    AND EXISTS (SELECT 1 FROM json_each(body,'$.heldBy') WHERE value=${workId})`);
+  for (const row of rows) {
+    const stored = readMergeWishRow(row);
+    if (stored) endOrInterrupt(db, stored, "human-gate", nowMs);
   }
 }
 

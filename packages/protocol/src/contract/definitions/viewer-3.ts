@@ -46,6 +46,8 @@ export const viewerPart3 = {
       "made-draft",
       "protected-paths",
       "check-blocked",
+      "check-failed",
+      "conflict",
       "check-unfinished",
       "policy-changed",
       "access-ended",
