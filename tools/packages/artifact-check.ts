@@ -130,10 +130,10 @@ export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
     {
       modules: [
         ...["child_process", "async_hooks", "bun:sqlite", "net"],
-        ...["http", "https"],
+        ...["http", "https", "http2"],
       ],
       reason:
-        "the local harness starts the agent tools, git and gh that its installation record names by absolute path; its governed GitHub transport and its host-local commands keep a caller's name across awaited work (async_hooks) and read the cost ledger and the machine's state databases (bun:sqlite); an isolated agent has no network, so the harness passes its connections to the model's one address on, over a socket file only its user can open (net); for Codex it passes one kind of request on and adds the sign-in that the agent must not see (http, https)",
+        "the local harness starts the agent tools, git and gh that its installation record names by absolute path; its governed GitHub transport and its host-local commands keep a caller's name across awaited work (async_hooks) and read the cost ledger and the machine's state databases (bun:sqlite); an isolated agent has no network, so the harness passes its connections to the model's one address on, over a socket file only its user can open (net); for Codex it passes one kind of request on and adds the sign-in that the agent must not see (http, https); for the other tools it answers each allowed host itself over HTTP/1.1 or HTTP/2 and passes on only the requests addressed to that host (http2)",
     },
   ],
 ]);
