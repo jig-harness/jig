@@ -12,14 +12,21 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
 import { jiraAuthorization } from "../../../../packages/harness/src/shared/tracker/jira/credential.ts";
-import { httpTransport as jiraHttp } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
+import {
+  httpTransport as jiraHttp,
+  JiraApiError,
+} from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 import { httpTransport as gitHubHttp } from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
 import {
   httpTransport as linearHttp,
+  LinearApiError,
   type LinearTransport,
   linearTracker,
 } from "../../../../packages/harness/src/shared/tracker/linear.ts";
-import type { Tracker } from "../../../../plugin/shared/tracker/port.ts";
+import {
+  type Tracker,
+  TrackerRequestError,
+} from "../../../../plugin/shared/tracker/port.ts";
 import {
   type CallRecord,
   withLedgerWriter,
@@ -130,6 +137,7 @@ function jiraLinks(
     "GET issueLinkType": LINK_TYPES,
     "GET issue/ENG-1": issue({ key: "ENG-1", links }),
     "GET issue/ENG-2": issue({ key: "ENG-2" }),
+    "GET issue/ENG-99": new JiraApiError("not found", { status: 404 }),
     "DELETE issueLink/l0": null,
     "DELETE issueLink/l1": null,
     "DELETE issueLink/l2": null,
@@ -139,6 +147,58 @@ function jiraLinks(
 const blocksTwice = {
   issue_tracker: { jira: { link_types: { blocks: ["Blocks", "Precedes"] } } },
 };
+
+describe("missing issue keys in relation writes", () => {
+  const missing = "ENG-99";
+  const pairs = [
+    [missing, "ENG-1"],
+    ["ENG-1", missing],
+  ] as const;
+  const refusesMissing = async (result: Promise<unknown>) => {
+    const error = await result.catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(TrackerRequestError);
+    expect(error).toMatchObject({
+      code: "unresolved",
+      message: expect.stringContaining(missing),
+    });
+  };
+
+  for (const operation of ["relate", "unrelate"] as const) {
+    it(`Linear ${operation} names the missing issue before writing`, async () => {
+      const answer = linearAnswers([]);
+      const absent = new LinearApiError(
+        "Entity not found: Issue",
+        200,
+        "not-found",
+      );
+      for (const response of [absent, { issue: null }]) {
+        const mutations: string[] = [];
+        const t = linearTracker({
+          team: "ENG",
+          states: STATES,
+          transport: async (query, variables) => {
+            if (query.trimStart().startsWith("mutation")) mutations.push(query);
+            if (variables.id === missing) {
+              if (response instanceof LinearApiError) throw response;
+              return response;
+            }
+            return answer(query, variables);
+          },
+        });
+        for (const [key, target] of pairs)
+          await refusesMissing(t[operation](key, "blocks", target));
+        expect(mutations).toEqual([]);
+      }
+    });
+
+    it(`Jira ${operation} names the missing issue before writing`, async () => {
+      const { t, calls } = jira(jiraLinks([]));
+      for (const [key, target] of pairs)
+        await refusesMissing(t[operation](key, "blocks", target));
+      expect(jiraWrites(calls)).toEqual([]);
+    });
+  }
+});
 
 describe("unrelate on GitHub Issues", () => {
   it("removes the dependency the target holds on the issue", async () => {
