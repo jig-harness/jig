@@ -671,10 +671,11 @@ everything the work was offered on until then, because an attempt does not say
 which offer it took. A later offer, or an issue that moves, changes neither a
 stored fact nor its totals. A row without a boundary counts for all inputs of
 its work. A single row also needs a grant for the repositories its inputs
-belong to now. The history of an issue counts for the repository its
-current report names, also for the days before that report, and follows the
-issue when that changes. It gets a boundary of its own when the issue is
-deleted, and keeps the last repository by it.
+belong to now. Retained issue history counts for the repository its current
+report names, including days before that report. When the issue moves, only
+history that survives the purge rules below counts for the new repository.
+When the issue is deleted, its retained history keeps the last repository as
+its boundary.
 
 A fact can be counted in another one: a run in a parent run that includes its
 children, a claim in another claim of the same charge, or a proposal in the
@@ -719,9 +720,11 @@ log, under `measurement:` and the repository, so a restored copy applies it
 before it serves. From then on nothing of that time is shown or stored again,
 and upkeep removes the rows in steps. `measurement_erasure` says how far each
 purge has come. Erasing tracker history keeps only an event identity digest in
-`erased_tracker_event`. If the issue changes repositories, a later source read
-cannot restore the erased event. Every total with a part in the repository is withdrawn, months
-included. A day that is not stored yet gets its withdrawn totals before the
+`erased_tracker_event`. A move removes covered events that upkeep has yet to
+erase and records their identity digests too. The Hub uses those digests to
+reject the same events on later source reads, including in the new repository.
+Every total with a part in the repository is withdrawn, months included.
+A day that is not stored yet gets its withdrawn totals before the
 first row goes, or it would look whole afterwards. The recovery log keeps the
 images of the removed rows until its own retention ends.
 
