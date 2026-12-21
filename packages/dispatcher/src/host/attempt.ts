@@ -299,7 +299,11 @@ export function hostAttempts(
         ["skill", "--cwd", checkout, "do-item", "determine_route", input],
         { signal, timeoutMs: READ_MS, env: { JIG_CONSUMER_ROOT: checkout } },
       );
-      const { tier } = JSON.parse(output) as { tier?: unknown };
+      const result: unknown = JSON.parse(output);
+      const tier =
+        result && typeof result === "object" && "tier" in result
+          ? result.tier
+          : undefined;
       return tier === "simple" || tier === "standard" ? tier : "complex";
     } catch (error) {
       if (!(error instanceof ProgramFailed || error instanceof SyntaxError))
@@ -355,6 +359,16 @@ export function hostAttempts(
     const result = { wish, route };
     wishes.set(offerId, result);
     return result;
+  }
+
+  function unavailableRunner(
+    workId: string,
+    wish: string | undefined,
+    route: Route,
+  ) {
+    const reason = seats.explain(wish, route);
+    if (reason) log("runner-unavailable", { workId, reason });
+    return "no-runner" as const;
   }
 
   /** The sign-in of the seat's runner, after a move to another one if it
@@ -886,11 +900,7 @@ export function hostAttempts(
       }
       const { wish, route } = routing;
       const seat = seats.take(wish, route);
-      if (!seat) {
-        const reason = seats.explain(wish, route);
-        if (reason) log("runner-unavailable", { workId: offer.workId, reason });
-        return "no-runner";
-      }
+      if (!seat) return unavailableRunner(offer.workId, wish, route);
       let taken: Taken | undefined;
       try {
         const signIn = await signInAt(seat, shutdown);

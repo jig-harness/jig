@@ -82,21 +82,18 @@ export function openSeats(
       name === undefined && turn ? turn.choose(eligible) : eligible[0];
     const decision =
       name !== undefined
-        ? "the issue names it"
+        ? "by issue label"
         : weighted
-          ? `its weighted turn came up (weight ${runner?.weight ?? 1})`
-          : "it is first among eligible runners";
+          ? `by weighted turn (weight ${runner?.weight ?? 1})`
+          : "by list order";
     const work = route.tier ? `${route.tier} pickup` : route.stage;
-    const ended = passed.length
-      ? `, after passing over runners because ${passed.join(", ")}`
-      : "";
     const reason = runner
-      ? `Chose ${runner.name} for ${work} because ${decision}${ended}.`
+      ? `Chose ${runner.name} for ${work} ${decision}${passed.length ? ` (${passed.join(", ")})` : ""}.`
       : `No runner is available for ${work}${passed.length ? ` because ${passed.join(", ")}` : ""}.`;
     return {
       runner,
       eligible,
-      reason: reason.length <= 512 ? reason : `${reason.slice(0, 510)}….`,
+      reason: reason.length <= 128 ? reason : `${reason.slice(0, 126)}….`,
     };
   }
 

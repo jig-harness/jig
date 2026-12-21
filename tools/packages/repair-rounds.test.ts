@@ -531,7 +531,7 @@ test.skipIf(isSkipped)(
         const roundStart = await world.event("started", PULL);
         expect(roundStart).toMatchObject({ runner: "unsigned" });
         const choice =
-          "Chose unsigned for repair because it is first among eligible runners, after passing over runners because claude does not serve repair, followup does not serve repair.";
+          "Chose unsigned for repair by list order (claude does not serve repair, followup does not serve repair).";
         expect(roundStart).toMatchObject({ reason: choice });
         await world.says(choice);
         const [snapshot = "{}"] = world.snapshots();

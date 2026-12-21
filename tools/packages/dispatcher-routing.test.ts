@@ -26,7 +26,7 @@ test("routing skips runners outside the stage or pickup tier and explains why", 
       limit: 8,
     },
     () => true,
-    () => {},
+    () => undefined,
   );
   const repair = seats.take(undefined, { stage: "repair" });
   expect(repair?.runner().name).toBe("repair");
@@ -43,7 +43,7 @@ test("a stage cap frees a slot for a different stage and clears when the agent e
   const seats = openSeats(
     { runners: [runner("frontier", { stageCaps: { repair: 2 } })], limit: 6 },
     () => true,
-    () => {},
+    () => undefined,
   );
   const repair = () => seats.take(undefined, { stage: "repair" });
   const first = repair();
@@ -72,7 +72,7 @@ test("a 100/25/0 weighted replay survives a restart and spreads 100 launches", (
       openSeats(
         config,
         () => true,
-        () => {},
+        () => undefined,
         file,
       );
     const replay = (seats: ReturnType<typeof open>, count: number) =>
