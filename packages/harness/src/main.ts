@@ -245,6 +245,11 @@ const COMMANDS: Readonly<
   [ISOLATED_COMMAND]: runIsolated,
   // For the dispatcher: whether a tool's account can take work now.
   limits: limitsCommand,
+  // What Jig and this installation know about each language model.
+  models: async (args) => {
+    const { runModels } = await import("./models/command.ts");
+    return runModels(args, jigHome(process.env.JIG_HOME));
+  },
   // Host-managed agent client updates, verification, rollback, pruning and timer units.
   clients: async (args) => {
     const { runClientsCommand } = await import("./clients/command.ts");
