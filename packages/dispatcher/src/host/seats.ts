@@ -13,6 +13,7 @@ import {
 
 /** The place of one attempt. */
 export interface Seat {
+  readonly route: Route;
   readonly runner: () => Runner;
   readonly reason: () => string | undefined;
   readonly started: () => void;
@@ -197,6 +198,7 @@ export function openSeats(
         freed();
       };
       return {
+        route,
         runner: () => at,
         reason: () => (routing ? selected.reason : undefined),
         started() {

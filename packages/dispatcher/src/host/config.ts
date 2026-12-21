@@ -54,6 +54,8 @@ export interface Runner extends RunnerQuota {
   readonly kind: Kind;
   readonly model: string;
   readonly effort?: Effort;
+  /** The provider's public name for reporting when the endpoint is custom. */
+  readonly supplier?: string;
   readonly procedure: string;
   /** How long one attempt may take. */
   readonly minutes: number;
@@ -559,7 +561,7 @@ function publicAccount(value: unknown): NonNullable<Runner["account"]> {
 }
 
 function readRunnerWithQuota(value: unknown): Runner {
-  const { account, quotaSource, reserve, ...execution } = fields(
+  const { account, quotaSource, reserve, supplier, ...execution } = fields(
     value,
     "A runner",
   );
@@ -567,6 +569,16 @@ function readRunnerWithQuota(value: unknown): Runner {
   return {
     ...runner,
     ...quotaOf({ ...execution, quotaSource, reserve }, runner.kind),
+    ...(supplier === undefined
+      ? {}
+      : {
+          supplier: text(
+            { supplier },
+            "supplier",
+            /^[a-z][a-z0-9-]{0,63}$/,
+            "a supplier name",
+          ),
+        }),
     ...(account === undefined ? {} : { account: publicAccount(account) }),
   };
 }

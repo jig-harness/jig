@@ -1304,9 +1304,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "829054d127b1617d82d8735ed02a8e494ebcbc972d931e18ddaff9dd16635847",
+      "specSha256": "136917510c6d89742160ebe31a0789360f4b647390c69f2a753245d82f8e6081",
       "disposition": "modeled",
-      "rules": ["access", "publication", "recovery", "review-pages"]
+      "rules": ["access", "publication", "recovery", "review-pages"],
+      "unchangedReason": "The route fields carry optional measurements. The model binds the abstract effect to the same attempt, lease and target and uses the same admission and recovery transitions."
     },
     {
       "id": "OP-EFF-02",
