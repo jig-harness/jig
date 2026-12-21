@@ -6,6 +6,8 @@ export const DO_ITEM: Scripts = {
     given((await import("../changed-lines.ts")).main),
   determine_agent: async () =>
     given((await import("../determine_agent.ts")).main),
+  determine_pickup_tier: async () =>
+    given((await import("../determine_route.ts")).snapshotTier),
   determine_route: async () =>
     given((await import("../determine_route.ts")).main),
   determine_type: async () =>
