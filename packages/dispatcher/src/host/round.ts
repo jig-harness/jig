@@ -154,8 +154,13 @@ export function roundReader(
   }
 
   /** The log of a job, and of the jobs that failed in the same run: a required
-   * check is often a last job that only says that another one failed. */
-  async function runLogs(id: string, checkName: string): Promise<JobLog[]> {
+   * check is often a last job that only says that another one failed. A job
+   * that the round asks for by itself is not read again. */
+  async function runLogs(
+    id: string,
+    checkName: string,
+    asked: ReadonlySet<string>,
+  ): Promise<JobLog[]> {
     const own = await jobLog(id);
     const printed = await given(`repos/${repo}/actions/jobs/${id}`);
     const job = object(printed && JSON.parse(printed));
@@ -168,7 +173,9 @@ export function roundReader(
         `repos/${repo}/actions/runs/${run}/attempts/${tried}/jobs?per_page=100`,
       ));
     const others = list(jobs && object(JSON.parse(jobs)).jobs)
-      .filter((one) => one.conclusion === "failure" && String(one.id) !== id)
+      .filter(
+        (one) => one.conclusion === "failure" && !asked.has(String(one.id)),
+      )
       .slice(0, MAX_OTHER_JOBS);
     const logs: JobLog[] = [
       {
@@ -188,14 +195,13 @@ export function roundReader(
 
   /** What the check says of its failure. A log can be gone, and the check is
    * red all the same. */
-  async function logOf({
-    provider,
-    runId,
-    checkName,
-  }: FailedCheck): Promise<string> {
+  async function logOf(
+    { provider, runId, checkName }: FailedCheck,
+    asked: ReadonlySet<string>,
+  ): Promise<string> {
     if (!/^\d+$/.test(runId)) return "";
     if (provider === "github-actions")
-      return logExcerpt(await runLogs(runId, checkName));
+      return logExcerpt(await runLogs(runId, checkName, asked));
     const { output } = object(
       JSON.parse(await api(`repos/${repo}/check-runs/${runId}`)),
     );
@@ -205,9 +211,12 @@ export function roundReader(
     ]);
   }
 
-  async function checkOf(check: FailedCheck): Promise<FailedCheck> {
+  async function checkOf(
+    check: FailedCheck,
+    asked: ReadonlySet<string>,
+  ): Promise<FailedCheck> {
     try {
-      const log = await logOf(check);
+      const log = await logOf(check, asked);
       return log ? { ...check, logExcerpt: log } : check;
     } catch (error) {
       if (!(error instanceof ProgramFailed) || limits.signal.aborted)
@@ -230,8 +239,9 @@ export function roundReader(
       throw new ProgramFailed(
         "The hub describes another round than it offered",
       );
+    const asked = new Set(failedChecks.map(({ runId }) => runId));
     const checks: FailedCheck[] = [];
-    for (const check of failedChecks) checks.push(await checkOf(check));
+    for (const check of failedChecks) checks.push(await checkOf(check, asked));
     return {
       pr,
       threads: await threadsOf(threads, target),

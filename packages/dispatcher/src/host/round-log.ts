@@ -1,10 +1,24 @@
-// GitHub job logs have already been masked by Actions. Select their text as
-// evidence for the snapshot, which the worker is told to treat as untrusted.
+// Scope: what a worker sees of a failed job's log. The log is evidence for the
+// snapshot, which the worker is told to treat as untrusted.
+import { redactOAuthSecrets } from "../antigravity-adapter.ts";
 import { clip, CUT } from "./issue.ts";
 
 const LOG_LIMIT = 16_384;
 const LINE_LIMIT = 512;
+/** What is kept of a log after the error that ended its last failed step. */
+const AFTER_ERROR = 2_048;
 const TAIL = "[Log tail]";
+/** A line that would read as one of the excerpt's own headings. */
+const HEADING = /^[ \t]*(?=\[(?:Failed job|Log tail)\b|Failed step:)/gm;
+
+/** The rest of a credential that goes on alone on the next lines. */
+const WRAPPED = String.raw`(?:\n[ \t]*[\w+/=.-]{4,}(?=\n|$))*`;
+const CREDENTIALS = [
+  String.raw`\b(?:gh[pousr]_|github_pat_|glpat-|npm_|xox[abprs]-|AKIA)[\w-]{8,}`,
+  String.raw`\bsk-[\w-]{20,}`,
+  String.raw`-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:\\n|[\w+/=])*`,
+].map((shape) => new RegExp(shape + WRAPPED, "g"));
+const ADDRESS_LOGIN = /(:\/\/)[^/\s:@]{0,256}:[^/\s@]{1,1024}@/g;
 
 const BUN_FAIL = /^\(fail\) /;
 const ESLINT = /^\d+:\d+\s+error\s/;
@@ -13,7 +27,8 @@ const LINT_FILE = /^[\w./\\:-].*\.[\w-]+$/;
 const DIAGNOSTICS = [
   BUN_FAIL,
   ESLINT,
-  /^(?:FAIL\s|[×✕]\s|●\s)/, // Vitest and Jest
+  // Vitest and Jest. Other tools start the headings of a report with a bullet.
+  /^(?:FAIL\s|[×✕]\s|● (?:.* › |Test suite failed))/,
   /^\d+\) .* › /, // Playwright
   /^(?:(?:.+\(\d+,\d+\):|.+:\d+:\d+\s+-)\s+)?error TS\d+:/,
   /^(?:.+: line \d+.*\bError - |.+:\d+:\d+: .*\[Error(?:\/[^\]]+)?\])/,
@@ -22,7 +37,10 @@ const DIAGNOSTICS = [
 const PASS = /^(?:[✓✔√]|PASS\b|\(pass\)|.*\bPASSED(?:\s*\[|$))/;
 const ERROR =
   /^(?:##\[error\]|::error\b|(?:[\w.]*Error|fatal|panic|npm (?:ERR!|error))[:\s]|Traceback \()/i;
-const FILE_ERROR = /^.+:\d+(?::\d+)?:\s*(?:fatal )?error:/i;
+/** The same words after the name of a file, a tool or a test. */
+const NAMED_ERROR =
+  /\b(?:[Ee]rror|ERROR)(?::|\[)|\bError \d|\b(?:[Ff]ailed|FAILED|FAIL|panicked)\b/;
+const NO_ERROR = /\b(?:0|no) (?:\w+ )?(?:failed|errors?)\b/i;
 const STEP_EXIT = /^##\[error\](?:Process completed with exit code|Exit \d)/;
 
 export type JobLog = {
@@ -31,16 +49,24 @@ export type JobLog = {
   failedSteps?: readonly string[];
 };
 
+/** Actions masks the values it knows. It misses one with a color inside, and one
+ * nobody told it, so known shapes go before anything is selected or cut. */
+const masked = (text: string) =>
+  CREDENTIALS.reduce(
+    (left, shape) => left.replace(shape, "***"),
+    redactOAuthSecrets(text),
+  ).replace(ADDRESS_LOGIN, "$1***@");
+
 function logText(log: string): string {
-  return Bun.stripANSI(log)
+  const text = Bun.stripANSI(log)
     .replace(/\r\n?/g, "\n")
-    .replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /gm, "")
-    .trimEnd();
+    .replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /gm, "");
+  return masked(text).replace(HEADING, "> ").trimEnd();
 }
 
 function label(value: string): string {
   return clip(
-    Bun.stripANSI(value)
+    masked(Bun.stripANSI(value))
       .replace(/[\r\n]+/g, " ")
       .trim(),
     128,
@@ -48,10 +74,13 @@ function label(value: string): string {
   );
 }
 
+/** The part of a line that patterns see: some of them take quadratic time. */
+const matched = (line = "") => line.slice(0, LINE_LIMIT).trim();
+
 function contextAfter(lines: readonly string[], index: number): string[] {
   const context: string[] = [];
   for (const raw of lines.slice(index + 1, index + 7)) {
-    const line = raw.trim();
+    const line = matched(raw);
     if (
       PASS.test(line) ||
       STEP_EXIT.test(line) ||
@@ -63,16 +92,19 @@ function contextAfter(lines: readonly string[], index: number): string[] {
   return context;
 }
 
+/** Bun prints the error and its stack before the test's result, and on GitHub
+ * once more as an annotation that leaves the message out. */
 function bunMessage(lines: readonly string[], index: number): string[] {
-  // Bun prints the assertion and diff before the test result. Stop at the
-  // previous result so even a long diff only visits lines from this test.
+  let first = -1;
+  let annotation = -1;
   for (let previous = index - 1; previous >= 0; previous--) {
-    const line = lines[previous]?.trim() ?? "";
+    const line = matched(lines[previous]);
     if (PASS.test(line) || BUN_FAIL.test(line)) break;
-    if (ERROR.test(line))
-      return lines.slice(previous, Math.min(index, previous + 6));
+    if (line.startsWith("##[error]")) annotation = previous;
+    else if (ERROR.test(line)) first = previous;
   }
-  return [];
+  const from = first === -1 ? annotation : first;
+  return from === -1 ? [] : lines.slice(from, Math.min(index, from + 10));
 }
 
 function diagnostic(
@@ -81,7 +113,15 @@ function diagnostic(
   line: string,
   lintFile: string,
 ): string[] {
-  if (BUN_FAIL.test(line)) return [line, ...bunMessage(lines, index)];
+  if (BUN_FAIL.test(line)) {
+    // A test that ran out of time says so below its result.
+    const note = matched(lines[index + 1]);
+    return [
+      line,
+      ...(note.startsWith("^ ") ? [note] : []),
+      ...bunMessage(lines, index),
+    ];
+  }
   if (ESLINT.test(line)) return [lintFile, line];
   return [line, ...contextAfter(lines, index)];
 }
@@ -91,7 +131,7 @@ function runnerDiagnostics(lines: readonly string[], limit: number): string {
   let size = 0;
   let lintFile = "";
   for (const [index, raw] of lines.entries()) {
-    const line = raw.trim();
+    const line = matched(raw);
     if (!LINT_ROW.test(line)) lintFile = LINT_FILE.test(line) ? line : "";
     if (!DIAGNOSTICS.some((pattern) => pattern.test(line))) continue;
     const block = diagnostic(lines, index, line, lintFile)
@@ -107,57 +147,53 @@ function runnerDiagnostics(lines: readonly string[], limit: number): string {
   return clip([...diagnostics].join("\n\n"), limit, CUT);
 }
 
-/** In plain output, show recent errors and the final Actions exit notice.
- * The notice has its own slot so it cannot hide a substantive error. */
-function lastErrors(lines: readonly string[], diagnostics: string): number[] {
-  const errors: number[] = [];
-  let exit = -1;
-  for (const [index, raw] of lines.entries()) {
-    const line = raw.trim();
-    if (STEP_EXIT.test(line)) exit = index;
-    else if (
-      (ERROR.test(line) || FILE_ERROR.test(line)) &&
-      !diagnostics.includes(line)
-    ) {
-      errors.push(index);
-      if (errors.length > 2) errors.shift();
-    }
-  }
-  if (!diagnostics && exit !== -1) errors.push(exit);
-  return errors;
-}
+const isError = (line: string) =>
+  ERROR.test(line) ||
+  (NAMED_ERROR.test(line) && !NO_ERROR.test(line) && !PASS.test(line));
 
-function errorContext(
+/** The last errors that no runner's diagnostic holds, with what is around them.
+ * The exit notice of a step says nothing, and the tail has it. */
+function lastErrors(
   lines: readonly string[],
-  errors: readonly number[],
+  diagnostics: string,
   limit: number,
 ): string {
-  if (!errors.length) return "";
-  const nearby = new Set<number>();
-  for (const index of errors)
-    for (
-      let line = Math.max(0, index - 2);
-      line < Math.min(lines.length, index + 3);
-      line++
-    )
-      nearby.add(line);
-  const lineLimit = Math.min(LINE_LIMIT, Math.floor(limit / nearby.size) - 1);
-  return [...nearby]
-    .sort((a, b) => a - b)
-    .map((index) => clip(lines[index] ?? "", lineLimit, CUT))
+  const known = new Set(diagnostics.split("\n"));
+  const kept = new Map<number, string>();
+  let left = limit;
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = matched(lines[index]);
+    if (STEP_EXIT.test(line) || known.has(line) || !isError(line)) continue;
+    const from = Math.max(0, index - 2);
+    const block = lines
+      .slice(from, index + 3)
+      .map((text, at) => [from + at, clip(text, LINE_LIMIT, CUT)] as const)
+      .filter(([at, text]) => text.trim() && !kept.has(at));
+    // The error itself comes first when there is no room for all of it.
+    block.sort(([a], [b]) => Number(b === index) - Number(a === index));
+    for (const [at, text] of block) {
+      if (text.length >= left) continue;
+      kept.set(at, text);
+      left -= text.length + 1;
+    }
+    if (left < LINE_LIMIT / 4) break;
+  }
+  return [...kept]
+    .sort(([a], [b]) => a - b)
+    .map(([, text]) => text)
     .join("\n");
 }
 
 function failureDetails(text: string, limit: number): string {
   const lines = text.split("\n");
-  const plainLimit = Math.floor(limit / 4);
-  const diagnostics = runnerDiagnostics(lines, limit - plainLimit - 2);
-  const plain = errorContext(
+  const diagnostics = runnerDiagnostics(lines, limit);
+  const plain = lastErrors(
     lines,
-    lastErrors(lines, diagnostics),
-    diagnostics ? plainLimit : limit,
+    diagnostics,
+    diagnostics ? Math.floor(limit / 4) : limit,
   );
-  return [diagnostics, plain].filter(Boolean).join("\n\n");
+  const room = limit - (plain ? plain.length + 2 : 0);
+  return [clip(diagnostics, room, CUT), plain].filter(Boolean).join("\n\n");
 }
 
 function partsOf({ log, name, failedSteps = [] }: JobLog, limit: number) {
@@ -180,7 +216,10 @@ function partsOf({ log, name, failedSteps = [] }: JobLog, limit: number) {
     };
 
   const failure = [heading, details].filter(Boolean).join("\n");
+  // Steps that run after a failure can print more than the tail holds.
+  const error = text.lastIndexOf("##[error]");
   const tail = text
+    .slice(0, error === -1 ? text.length : error + AFTER_ERROR)
     .slice(-(limit - failure.length - job.length - TAIL.length - 5))
     .trimStart();
   return {

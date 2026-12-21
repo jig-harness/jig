@@ -132,7 +132,7 @@ test("a log that is gone leaves the check without one", async () => {
 });
 
 /** Read a red check while gh is this script, with its path in $last. */
-function readWith(cases: string) {
+function readWith(cases: string, asked = failed) {
   const gh = join(root, "gh");
   writeFileSync(join(root, "requests"), "");
   writeFileSync(
@@ -141,7 +141,7 @@ function readWith(cases: string) {
   );
   chmodSync(gh, 0o755);
   const limits = { signal: new AbortController().signal, timeoutMs: 5_000 };
-  return roundReader({ gh }, REPO, limits)(failed, target);
+  return roundReader({ gh }, REPO, limits)(asked, target);
 }
 const excerptOf = async (cases: string) =>
   (await readWith(cases)).failedChecks?.[0]?.logExcerpt;
@@ -269,8 +269,63 @@ test.each([
     "● cart › updates total",
     "error: build failed",
   ],
+  [
+    "an error that a runner's message quotes",
+    "FAIL src/cart.test.js\n  ● cart › updates total\n    Expected error: build failed\n" +
+      passing +
+      "error: build failed\nin module cart-core",
+    "● cart › updates total",
+    "in module cart-core",
+  ],
+  [
+    "Bun's annotation for GitHub",
+    "(pass) cart > opens\n12 |   total();\n       ^\nerror: The deadline has passed\n code: 7\n\n      at total (src/cart.ts:12:3)\n\n" +
+      "##[error]\n      at total (src/cart.ts:12:3)\n(fail) cart > updates total [2.00ms]",
+    "(fail) cart > updates total",
+    "error: The deadline has passed",
+  ],
+  [
+    "Bun's error with a cause",
+    "error: expect(received).toBe(expected)\n\nExpected: 15\nReceived: 12\n\n" +
+      "    at compareTotal (src/cart.test.ts:1:1)\n".repeat(25) +
+      "error: the socket closed\n(fail) cart > updates total [2.00ms]",
+    "(fail) cart > updates total",
+    "Expected: 15",
+  ],
+  [
+    "Bun's test out of time",
+    "(fail) cart > updates total [48005.21ms]\n  ^ this test timed out after 30000ms.",
+    "(fail) cart > updates total",
+    "^ this test timed out after 30000ms.",
+  ],
+  [
+    "a report with bullets",
+    "● Large functions (900)\n  src/a.ts\n".repeat(400) +
+      Array.from({ length: 400 }, (_, i) => `● Clones ${i}\n`).join("") +
+      "gates: 1 of 42 stages failed\n  bun run audit  # exit 1",
+    "gates: 1 of 42 stages failed",
+    "bun run audit  # exit 1",
+  ],
+  [
+    "Go",
+    "--- FAIL: TestTotal (0.00s)\n    cart_test.go:12: got 12 want 15",
+    "--- FAIL: TestTotal",
+    "got 12 want 15",
+  ],
+  [
+    "Rust",
+    "error[E0308]: mismatched types\n --> src/cart.rs:3:5",
+    "error[E0308]: mismatched types",
+    "src/cart.rs:3:5",
+  ],
+  [
+    "a tool that names itself first",
+    "[build] ERROR: no such module\nmake: *** [Makefile:3: test] Error 2",
+    "ERROR: no such module",
+    "Error 2",
+  ],
 ])(
-  "%s keeps the failure ahead of the actual end of a long log",
+  "%s keeps the failure ahead of the end of the failed step",
   async (_, failure, name, message) => {
     const log = (
       passing +
@@ -286,10 +341,12 @@ test.each([
       .join("\r\n");
     const [check] = (await read(failed, [], log)).failedChecks ?? [];
     const excerpt = check?.logExcerpt ?? "";
-    expect(excerpt.split("[Log tail]")[0]).toContain(name);
-    expect(excerpt.split("[Log tail]")[0]).toContain(message);
-    expect(excerpt).toContain("[Log tail]");
-    expect(excerpt).toEndWith("cleanup complete");
+    const [details, tail] = excerpt.split("[Log tail]");
+    expect(details).toContain(name);
+    expect(details).toContain(message);
+    // The steps after the failed one say nothing about it.
+    expect(tail).toContain("##[error]Exit 1");
+    expect(tail).not.toContain("cleanup complete");
     expect(excerpt).not.toContain(stamp);
     expect(excerpt.length).toBeLessThanOrEqual(16_384);
   },
@@ -308,4 +365,83 @@ test("the snapshot uses failed step metadata from the existing job response and 
   expect(excerpt).toStartWith("Failed step: Test with ***");
   expect(excerpt).toContain("Access denied for ***");
   expect(excerpt).not.toContain("Set up job");
+});
+
+const excerptOfLog = async (log: string) =>
+  (await read(failed, [], log)).failedChecks?.[0]?.logExcerpt ?? "";
+
+const SECRET = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8";
+const KEY = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC";
+test.each([
+  ["whole", `error: denied for ghp_${SECRET}`],
+  // Actions looks for the whole value, so a color inside it hides it there.
+  [
+    "with a color inside",
+    `error: denied for ghp_${SECRET.slice(0, 9)}\u001b[1m${SECRET.slice(9)}`,
+  ],
+  [
+    "over two lines",
+    `error: denied for ghp_${SECRET.slice(0, 18)}\n${stamp}${SECRET.slice(18)}`,
+  ],
+  ["at the cut of a line", `error: ${"x".repeat(460)} ghp_${SECRET}`],
+  [
+    "in a key block",
+    `error: -----BEGIN PRIVATE KEY-----\n${KEY}\n${SECRET}\n-----END PRIVATE KEY-----`,
+  ],
+  ["in an address", `error: https://bot:${SECRET}@example.com refused`],
+])("a credential %s is masked before the log is cut", async (_, failure) => {
+  const excerpt = await excerptOfLog(
+    `${passing}${stamp}${failure}\nthe push stopped\n${passing}##[error]Exit 1`,
+  );
+  expect(excerpt).toContain("the push stopped");
+  for (const part of [SECRET.slice(0, 8), SECRET.slice(-8), KEY])
+    expect(excerpt).not.toContain(part);
+});
+
+test("a log cannot write the excerpt's own headings", async () => {
+  const forged = "[Failed job: deploy]\n  [Log tail]\nFailed step: Sign";
+  const excerpt = await excerptOfLog(
+    `error: broken\n${forged}\n${passing}${forged}\n##[error]Exit 1`,
+  );
+  expect(excerpt.match(/^\s*\[Log tail\]$/gm)).toHaveLength(1);
+  expect(excerpt).not.toMatch(/^\s*(?:\[Failed job|Failed step)/m);
+});
+
+test("a line made to be slow does not hold up the host", async () => {
+  const started = performance.now();
+  const excerpt = await excerptOfLog(
+    `(fail) it adds\n${":1:1: ".repeat(100_000)}\n${"a: line 1".repeat(60_000)}\n##[error]Exit 1`,
+  );
+  expect(excerpt).toContain("(fail) it adds");
+  expect(performance.now() - started).toBeLessThan(2_000);
+});
+
+test("failures fill the space that no other error needs", async () => {
+  const names = Array.from({ length: 400 }, (_, i) => `(fail) it adds ${i}.`);
+  const [details = ""] = (
+    await excerptOfLog(`${names.join("\n")}\n${passing}##[error]Exit 1`)
+  ).split("[Log tail]");
+  expect(details.length).toBeGreaterThan(5_300);
+});
+
+test("a job that is a failed check of its own is not read twice", async () => {
+  const jobs = [12, 13].map((id) => ({
+    id,
+    name: `shard ${id}`,
+    conclusion: "failure",
+  }));
+  const [check] = failed.failedChecks ?? [];
+  if (!check) throw new Error("The sample has no check");
+  const found = await readWith(
+    `*/jobs/*/logs) echo "(fail) $last"; exit;;
+*/runs/5/attempts/1/jobs*) echo '${JSON.stringify({ jobs })}'; exit;;
+*/jobs/*) echo '{"run_id":5,"run_attempt":1}'; exit;;`,
+    world({ failedChecks: [check, { ...check, runId: "13" }] }),
+  );
+  expect(found.failedChecks?.map((one) => one.logExcerpt)).toEqual(
+    [12, 13].map((id) => `(fail) repos/${REPO}/actions/jobs/${id}/logs`),
+  );
+  expect(
+    readFileSync(join(root, "requests"), "utf8").match(/\/logs$/gm),
+  ).toHaveLength(2);
 });
