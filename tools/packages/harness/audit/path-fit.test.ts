@@ -5,6 +5,15 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
+import {
+  checkConfig,
+  loadSchema,
+} from "../../../../packages/harness/src/skills/audit/lib/schema.ts";
+import { PR_INSTRUCTIONS_PATH_PATTERN } from "../../../../plugin/shared/drive/pr-policy.ts";
+import {
+  parsePrInstructionsPath,
+  PR_GUIDANCE_MAX_BYTES,
+} from "../../../../plugin/shared/drive/pr-templates.ts";
 import { cleanEnv, runScript, scratchRepo } from "./helpers.ts";
 
 const repos: string[] = [];
@@ -64,5 +73,90 @@ describe("the repository icon path", () => {
     expect(valid.findings.map((f) => f.id)).not.toContain(
       "type:repository.icon",
     );
+  });
+
+  test("pull_requests.instructions holds to its repository-relative file path contract", () => {
+    const instructions = (value: string, files: Record<string, string> = {}) =>
+      iconFit({
+        ".config/jig.yaml": `pull_requests:\n  instructions: ${value}\n`,
+        ...files,
+      });
+    for (const bad of [
+      "/abs/pr.md",
+      "../outside.md",
+      "docs/../pr.md",
+      "~/pr.md",
+      "docs/",
+    ])
+      expect(ids(instructions(bad), "error")).toContain(
+        "type:pull_requests.instructions",
+      );
+    const directory = instructions("docs/pr.md", { "docs/pr.md/keep": "x" });
+    expect(ids(directory, "error")).not.toContain(
+      "type:pull_requests.instructions",
+    );
+    const notAFile = directory.findings.find(
+      (f) => f.id === "derivation:pull_requests.instructions",
+    );
+    expect(notAFile?.severity).toBe("warning");
+    expect(notAFile?.message).toContain("is not a regular file");
+    const missing = instructions("docs/missing.md");
+    expect(ids(missing, "warning")).toContain(
+      "derivation:pull_requests.instructions",
+    );
+    const oversized = instructions("docs/big.md", {
+      "docs/big.md": "x".repeat(PR_GUIDANCE_MAX_BYTES + 1),
+    });
+    const tooBig = oversized.findings.find(
+      (f) => f.id === "derivation:pull_requests.instructions",
+    );
+    expect(tooBig?.severity).toBe("warning");
+    expect(tooBig?.message).toContain("exceeds");
+    const valid = instructions("docs/pr-instructions.md", {
+      "docs/pr-instructions.md": "Write a concise summary.\n",
+    });
+    expect(valid.findings.map((f) => f.id)).not.toContain(
+      "derivation:pull_requests.instructions",
+    );
+    expect(valid.findings.map((f) => f.id)).not.toContain(
+      "type:pull_requests.instructions",
+    );
+  });
+
+  test("pull_requests.instructions schema matches the runtime path parser on all edge cases", () => {
+    const schema = loadSchema();
+    expect(
+      schema.fields.find((f) => f.path === "pull_requests.instructions"),
+    ).toMatchObject({
+      type: "path",
+      exists: "expected",
+      file: true,
+      pattern: PR_INSTRUCTIONS_PATH_PATTERN,
+      repository_only: true,
+      read_by: ["do-item", "dispatch"],
+    });
+    for (const value of [
+      "docs/pr-instructions.md",
+      "./docs/pr-instructions.md",
+      ".github/pr-guide.md",
+      " /abs/pr.md",
+      "\\abs\\pr.md",
+      "\tdocs/pr.md",
+      "docs/pr.md ",
+      "docs/pr.md\u0085",
+      "../outside.md",
+      "docs/../pr.md",
+      "~/pr.md",
+      "C:/pr.md",
+      "docs/",
+      ".",
+      "",
+    ]) {
+      const schemaOk =
+        checkConfig({ pull_requests: { instructions: value } }, schema)
+          .length === 0;
+      const runtimeOk = parsePrInstructionsPath(value).ok;
+      expect([value, schemaOk]).toEqual([value, runtimeOk]);
+    }
   });
 });

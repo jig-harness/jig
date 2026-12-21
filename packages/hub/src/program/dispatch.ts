@@ -53,10 +53,10 @@ export interface IssueName {
 }
 
 /** The command line stops waiting after 30 s. */
-const READ_MS = 20_000;
+export const READ_MS = 20_000;
 const REOFFER_RETRY_MS = 60_000;
 /** A delivery can overtake the read that the offer rests on. */
-const MAX_TRIES = 3;
+export const MAX_TRIES = 3;
 
 const REASONS = {
   "quarantine-active": "nothing new is offered during the recovery quarantine",
@@ -67,7 +67,8 @@ const REASONS = {
   "already-claimed": "a host already works on the issue",
   "work-completed": "an attempt has completed this issue",
   "publication-unsettled": "an effect of a previous attempt is unsettled",
-  "already-published": "an attempt has published a pull request for this issue",
+  "already-published":
+    "a pull request of the Hub, or one that it took over, covers this issue",
   "attempts-exhausted": "the issue has no attempts remaining",
   "stale-evidence": "the issue keeps changing; try again",
   "recovery-paused": "the repository's binding ended meanwhile",
@@ -97,10 +98,11 @@ function checkRead(result: RefreshResult): void {
   }
 }
 
-const NO_HOST: Record<NoHost, string> = {
+export const NO_HOST: Record<NoHost, string> = {
   "no-host": "no host is enrolled",
   "outside-scope": "the grant of no enrolled host names this repository",
   "grant-unavailable": REASONS["grant-unavailable"],
+  "hosts-outdated": "every host that serves this repository needs an update",
   "hosts-busy": "every host that serves this repository has no free slot",
 };
 
@@ -127,7 +129,7 @@ const WAITS: ReadonlyMap<string, (owner: string) => string> = new Map([
   [ANOTHER_HUB, (owner: string) => anotherHubHint(owner)],
 ]);
 
-async function boundRepository(
+export async function boundRepository(
   source: IssueSource | undefined,
   repo: string,
 ): Promise<{ source: IssueSource; repository: GithubRepository }> {

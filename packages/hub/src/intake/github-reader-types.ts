@@ -26,6 +26,8 @@ export interface GithubReaderOptions extends GovernedSource {
   readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
   readonly deliveryBudgetKey?: string;
   readonly tracksReadiness?: (repo: string, number: number) => boolean;
+  /** Whether an owner handed the pull request of this work over to the Hub. */
+  readonly isTakenOver?: (workId: string) => boolean;
   /** Whether a delivery said that this target's pickup or hold label changed. */
   readonly relabelled?: (target: SourceTarget) => boolean;
   /** A pull request that carries the mark of a Hub, this one or another. */

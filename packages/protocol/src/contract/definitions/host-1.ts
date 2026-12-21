@@ -37,6 +37,9 @@ export const hostPart1 = {
         failedCheckCount: Type.Optional(
           Type.Integer({ minimum: 0, maximum: 64 }),
         ),
+        // An owner handed the pull request over, so another line named its
+        // branch. Sent only to a host that asks for such work in its feed.
+        takenOver: Type.Optional(Type.Literal(true)),
       },
       { additionalProperties: false },
     ),
@@ -53,10 +56,13 @@ export const hostPart1 = {
           minItems: 1,
           maxItems: 16,
         }),
-        // Opening tracker work ID for issues tracked outside the forge (e.g. Linear).
+        // Opening tracker work ID for issues tracked outside the forge (e.g.
+        // Linear), and always for a pull request that was taken over. One
+        // without an issue names its own number there.
         issueWorkId: Type.Optional(
           Type.Ref("common.schema.json#/$defs/subjectId"),
         ),
+        takenOver: Type.Optional(Type.Literal(true)),
       },
       { additionalProperties: false },
     ),
@@ -711,6 +717,8 @@ export const hostPart1 = {
         {
           cursor: Type.Ref("common.schema.json#/$defs/nullableCursorToken"),
           publicationEvents: Type.Optional(Type.Literal(true)),
+          // The host takes work on pull requests that Jig did not open.
+          takenOverPulls: Type.Optional(Type.Literal(true)),
           ackedStreamSeq: Type.Optional(
             Type.Ref("common.schema.json#/$defs/nonNegSeq"),
           ),

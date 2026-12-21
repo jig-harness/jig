@@ -5,11 +5,12 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
-import { accountBudgets } from "./account-budgets.ts";
+import { accountBudgets, canTrackBudget } from "./account-budgets.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import type { Answer } from "./harness.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
 import {
+  accountDigest,
   DEFAULT_LIMIT_MS,
   type Look,
   outsideLimit,
@@ -184,7 +185,14 @@ export function openRunners(options: RunnersOptions) {
   const { config, unitSignIn, forEvery = {}, clock, log, changed } = options;
   for (const runner of config.runners) reportModelPolicy(runner, log);
   const shared = sharedQuota(clock);
-  const budgets = accountBudgets(config.runners);
+  const keyOf = (runner: Runner) => accountDigest(runner, unitSignIn);
+  const budgets = accountBudgets(config.runners, {
+    ...(config.state && config.instance
+      ? { storage: { state: config.state, instance: config.instance } }
+      : {}),
+    unitSignIn,
+    log,
+  });
   const skips = new Map<Runner, Skip & { readonly stamp: string }>();
 
   const skippedRunners = () =>
@@ -387,9 +395,11 @@ export function openRunners(options: RunnersOptions) {
       : look(runner, env, signal);
   }
 
-  const measuredAt = new Map<Runner, number>();
+  const measuredAt = new Map<string, number>();
   async function measure(runner: Runner, env: Env, signal: AbortSignal) {
-    measuredAt.set(runner, clock.now());
+    const atMs = clock.now();
+    measuredAt.set(keyOf(runner), atMs);
+    budgets.recordAttempt(runner, atMs);
     const seen = await seeLimits(runner, env, signal);
     if (seen?.readAtMs !== undefined)
       budgets.remember(runner, seen, seen.readAtMs);
@@ -406,6 +416,18 @@ export function openRunners(options: RunnersOptions) {
     }
   }
 
+  const canRefreshBudget = (runner: Runner) =>
+    canTrackBudget(runner) &&
+    (Boolean(runner.quotaSource) || isCodexRunner(runner.kind));
+
+  function isIdleReadDue(runner: Runner, key: string, nowMs: number): boolean {
+    const last =
+      measuredAt.get(key) ??
+      budgets.lastAttemptAt(runner, nowMs) ??
+      budgets.lastReadAt(runner, nowMs);
+    return last === undefined || nowMs - last >= IDLE_READ_MS;
+  }
+
   function limitedUntil(runner: Runner): number | null {
     const skip = skips.get(runner);
     return skip?.why === "limit" && skip.untilMs > clock.now()
@@ -414,7 +436,7 @@ export function openRunners(options: RunnersOptions) {
   }
 
   return {
-    accountBudgets: () => budgets.report(limitedUntil),
+    accountBudgets: () => budgets.report(limitedUntil, clock.now()),
 
     /** A future reset only when every candidate is stopped by an account limit. */
     capacityUntil(candidates: readonly Runner[]): number | undefined {
@@ -426,17 +448,14 @@ export function openRunners(options: RunnersOptions) {
 
     async refreshBudgets(signal: AbortSignal) {
       let read = false;
+      const seenAccounts = new Set<string>();
       for (const runner of config.runners) {
         if (signal.aborted) break;
-        // Only a full Claude sign-in or a harness with a quota endpoint can
-        // supply idle readings. Setup tokens and gateways learn from attempts.
-        if (
-          !runner.account ||
-          (!runner.quotaSource && !isCodexRunner(runner.kind))
-        )
-          continue;
-        const last = measuredAt.get(runner);
-        if (last !== undefined && clock.now() - last < IDLE_READ_MS) continue;
+        if (!canRefreshBudget(runner)) continue;
+        const key = keyOf(runner);
+        if (seenAccounts.has(key)) continue;
+        seenAccounts.add(key);
+        if (!isIdleReadDue(runner, key, clock.now())) continue;
         const env = envOf(runner);
         if (env && (await measure(runner, env, signal))) read = true;
       }

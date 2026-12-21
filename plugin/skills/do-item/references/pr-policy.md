@@ -70,8 +70,12 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
   title rendered from `pull_requests.title_pattern` (`ENG-12: <summary>`):
   use it, shortening only the summary part, never the key.
 
-  Fill the body from the planned template when there is one, put the
-  issue-link line in it, and repeat every warning in the status message.
+  Fill the body from the planned template when there is one — use the vetted
+  base-commit template content (`body.templateContents`) or read it from the
+  pinned `baseCommit` (never from the checkout's working tree) — follow any
+  base-commit pull-request instructions (`pull_requests.instructions`) the
+  plan prints, put the issue-link line in it, and repeat every warning in the
+  status message.
   When the item's claim overrode its blockers (its claim JSON carried
   `"override"`), add a `## Blocker override` section: the person's reason,
   and one advisory line, `Merge after: <blocker keys>`, naming the blockers

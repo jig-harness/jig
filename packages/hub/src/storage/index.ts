@@ -155,3 +155,8 @@ export type {
   PeriodQuery,
 } from "./measurement/reads.ts";
 export type { ReviewPage, ReviewResponse } from "./measurement/review.ts";
+export type {
+  TakeoverAnswer,
+  TakeoverRefusal,
+  TakeoverTerms,
+} from "./take-over-pull.ts";

@@ -2,7 +2,7 @@
 // and its request are recorded by the same recovered writer.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { holdsWork } from "./lapse.ts";
-import { madeEffect, openedPulls } from "./publication.ts";
+import { madeEffect, managedPulls } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
 import { canonicalJson, repoPartition } from "./records.ts";
@@ -48,7 +48,7 @@ function pullLocationFor(
 ) {
   const issue = sourceIssue(tx, workId);
   const openedByNumber = new Map(
-    (issue ? openedPulls(tx, issue) : []).map((one) => [
+    (issue ? managedPulls(tx, issue) : []).map((one) => [
       one.pullId.split(":").at(-1),
       sourceItemOf(one.pullId),
     ]),

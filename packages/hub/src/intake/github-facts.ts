@@ -133,6 +133,35 @@ function closingLinks(
   };
 }
 
+/** The landed range and merge timestamp of a merged pull request. Left out
+ * unless GitHub states the merge time, the merge commit, and its first parent.
+ * GitHub GraphQL exposes only `mergeCommit.parents[0]` (exact for merge commits,
+ * squash merges, and single-commit rebases; GitHub does not report merge method
+ * or a separate pre-rebase base tip without extra inspection). */
+function landedChange(pull: Json) {
+  if (pull.state !== "MERGED") return undefined;
+  const occurredAtMs = instantMs(pull.mergedAt);
+  const mergeCommit = object(pull.mergeCommit);
+  const afterSha = commitSha(mergeCommit?.oid);
+  const parents = object(mergeCommit?.parents)?.nodes;
+  const beforeSha = Array.isArray(parents)
+    ? commitSha(object(parents[0])?.oid)
+    : undefined;
+  if (
+    occurredAtMs === undefined ||
+    beforeSha === undefined ||
+    afterSha === undefined
+  )
+    return undefined;
+  return {
+    eventId: "merge",
+    revision: 1,
+    occurredAtMs,
+    beforeSha,
+    afterSha,
+  };
+}
+
 export function pullFacts(
   { pull, threads, timeline }: PullPages,
   context: GithubContext,
@@ -166,6 +195,7 @@ export function pullFacts(
     ...stated("deletions", count(pull.deletions, 10_000_000)),
     ...stated("changedFiles", count(pull.changedFiles, 100_000)),
     ...stated("actorAttribution", attribution(pull.author)),
+    ...stated("landed", landedChange(pull)),
     ...(baseRef === undefined
       ? {}
       : { approvalEvidence: approvalEvidence(pull, baseRef, timeline) }),

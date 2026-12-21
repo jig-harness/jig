@@ -15,6 +15,7 @@ import { basename, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import { HARNESS } from "../../../packages/harness/src/isolation-check.ts";
+import { git } from "./git-fixture.ts";
 import { skipsIsolation } from "./isolated-host.ts";
 import {
   agentLog,
@@ -805,6 +806,168 @@ describe.skipIf(skipsIsolation("order kinds"))(
         expect(String(answer?.payload.reason)).toContain("ignored by git");
         expect(agentLog(suite)).toEqual([]);
       });
+    });
+
+    test("a pickup agent receives base-commit PR template, instructions, and title policy, while a review round does not", async () => {
+      const repoDir = join(suite.scratch, "pr-guidance-origin");
+      mkdirSync(repoDir, { recursive: true });
+      git(repoDir, ["init", "-q", "-b", "main"]);
+      git(repoDir, ["config", "user.email", "test@example.com"]);
+      git(repoDir, ["config", "user.name", "Test"]);
+      git(repoDir, [
+        "remote",
+        "add",
+        "origin",
+        "https://forge.example/acme/app.git",
+      ]);
+      mkdirSync(join(repoDir, ".github"), { recursive: true });
+      mkdirSync(join(repoDir, "docs"), { recursive: true });
+      mkdirSync(join(repoDir, ".config"), { recursive: true });
+      writeFileSync(
+        join(repoDir, ".github/pull_request_template.md"),
+        "## Base Summary\n<!-- hint -->\n- [ ] Checked\n",
+      );
+      writeFileSync(
+        join(repoDir, "docs/pr-instructions.md"),
+        "Base PR rule: state user impact.\n",
+      );
+      writeFileSync(
+        join(repoDir, ".config/jig.yaml"),
+        'pull_requests:\n  instructions: docs/pr-instructions.md\n  title_format: pattern\n  title_pattern: "{key}: {summary}"\n  issue_link: refs\n',
+      );
+      git(repoDir, ["add", "-A"]);
+      git(repoDir, ["commit", "-q", "-m", "base"]);
+      const baseSha = git(repoDir, ["rev-parse", "HEAD"]);
+
+      git(repoDir, ["checkout", "-q", "-b", "pr-head"]);
+      writeFileSync(
+        join(repoDir, ".github/pull_request_template.md"),
+        "## Head Override\n",
+      );
+      writeFileSync(
+        join(repoDir, "docs/pr-instructions.md"),
+        "Head PR rule: forbidden.\n",
+      );
+      git(repoDir, ["add", "-A"]);
+      git(repoDir, ["commit", "-q", "-m", "head"]);
+      const headSha = git(repoDir, ["rev-parse", "HEAD"]);
+
+      const runWithRepo = async (
+        name: string,
+        checkoutSha: string,
+        work: Work,
+        own: Fields,
+        evidence: Fields,
+      ) => {
+        planAgent(suite, planOf(work));
+        const root = join(suite.scratch, "attempts", name);
+        const worktree = join(root, "worktrees", "w7-a3");
+        mkdirSync(join(root, "snapshots"), { recursive: true });
+        mkdirSync(join(root, "artifacts", "w7-a3"), { recursive: true });
+        git(repoDir, ["worktree", "add", "--detach", worktree, checkoutSha]);
+        const body = JSON.stringify({
+          snapshotId: "1".repeat(32),
+          workId: "w7",
+          repo: "acme/app",
+          evidenceRevision: 81,
+          authorityGeneration: 7,
+          observedAtMs: 1_765_900_000_000,
+          ...evidence,
+        });
+        const snapPath = join(root, "snapshots", "evidence.json");
+        writeFileSync(snapPath, body, { mode: 0o444 });
+        const snapshot = {
+          mode: "file-ref",
+          snapshotRef: "snapshots/evidence.json",
+          snapshotDigest: digestOf(body),
+          evidenceRevision: 81,
+        };
+        const session = new Dispatcher(suite, home, root);
+        await session.send(handshake(home, true));
+        expect((await session.next())?.kind).toBe("harness.handshake");
+        await session.send(
+          message(work.kind, {
+            workId: "w7",
+            attempt: 3,
+            authorityGeneration: 7,
+            repo: "acme/app",
+            snapshot,
+            execution: {
+              workspaceRef: "worktrees/w7-a3",
+              outputDir: "artifacts/w7-a3",
+              procedure: "do-item",
+              model: "claude-sonnet-4-6",
+              deadlineAtMs: Date.now() + 60_000,
+            },
+            publicationMode: "proposal-only",
+            ...own,
+          }),
+        );
+        const first = await session.next();
+        expect(first?.kind).toBe("worker.evidence.refresh");
+        await session.send({
+          ...message("worker.evidence.updated", {
+            workId: "w7",
+            attempt: 3,
+            snapshot,
+          }),
+          replyTo: first?.id,
+        });
+        const answer = await session.next();
+        return { answer, ran: await session.ended() };
+      };
+
+      const pickupRes = await runWithRepo(
+        "pr-guidance-pickup",
+        baseSha,
+        WORK.pickup,
+        { itemId: "12", baseSha },
+        {
+          tracker: {
+            sourceInstanceId: "forge",
+            itemId: "12",
+            issueKey: "ENG-12",
+            state: "open",
+            labels: [],
+            title: "Say hello",
+          },
+        },
+      );
+      expectSpawnExit(pickupRes.ran, 0, "pickup with PR guidance");
+      expect(pickupRes.answer?.kind).toBe("pickup.proposed");
+      const pickupPrompt = agentLog(suite).find(
+        (entry) => entry.event === "started",
+      )?.input;
+      expect(pickupPrompt).toContain("## Base Summary");
+      expect(pickupPrompt).toContain("Base PR rule: state user impact.");
+      expect(pickupPrompt).toContain("ENG-12: <summary>");
+      expect(pickupPrompt).toContain("Refs ENG-12");
+      expect(pickupPrompt).not.toContain("Head Override");
+      expect(pickupPrompt).not.toContain("Head PR rule");
+
+      const reviewRes = await runWithRepo(
+        "pr-guidance-review",
+        headSha,
+        WORK.review,
+        { prNumber: 7, headSha, threads: [THREAD] },
+        {
+          pr: {
+            prNumber: 7,
+            branch: "pr-head",
+            headSha,
+            baseSha,
+            mergeableState: "clean",
+          },
+        },
+      );
+      expectSpawnExit(reviewRes.ran, 0, "review without PR guidance");
+      expect(reviewRes.answer?.kind).toBe("review.proposed");
+      const reviewPrompt = agentLog(suite).find(
+        (entry) => entry.event === "started",
+      )?.input;
+      expect(reviewPrompt).not.toContain("## Base Summary");
+      expect(reviewPrompt).not.toContain("Base PR rule: state user impact.");
+      expect(reviewPrompt).not.toContain("## Head Override");
     });
   },
 );

@@ -601,6 +601,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
               comparisonFiles: true,
               tracksReadiness: (repo, number) =>
                 storage.tracksPullReadiness(repo, number),
+              isTakenOver: (workId) => storage.isTakenOver(workId),
               relabelled: (target) =>
                 (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
               onHubMark: noteHub,

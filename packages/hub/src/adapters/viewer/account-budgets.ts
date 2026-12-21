@@ -20,15 +20,33 @@ type Storage = Pick<
 >;
 type Reports = ReturnType<Storage["accountReports"]>;
 
+function activeAccount(account: AccountBudget, nowMs: number): AccountBudget {
+  let hasActive = false;
+  const windows = account.windows.flatMap((window) => {
+    if (window.resetsAtMs !== null && window.resetsAtMs <= nowMs)
+      return window.reservePercent === null
+        ? []
+        : [{ ...window, usedPercent: null, resetsAtMs: null }];
+    if (window.usedPercent !== null) hasActive = true;
+    return [window];
+  });
+  return {
+    ...account,
+    readAtMs: hasActive ? account.readAtMs : null,
+    windows,
+  };
+}
+
 function mergeAccount(
   account: AccountBudget,
   prior: AccountBudget | undefined,
   nowMs: number,
 ): AccountBudget {
+  const fresh = activeAccount(account, nowMs);
   const newest =
-    !prior || (account.readAtMs ?? 0) > (prior.readAtMs ?? 0) ? account : prior;
+    !prior || (fresh.readAtMs ?? 0) > (prior.readAtMs ?? 0) ? fresh : prior;
   const limitUntilMs = Math.max(
-    account.limitUntilMs ?? 0,
+    fresh.limitUntilMs ?? 0,
     prior?.limitUntilMs ?? 0,
   );
   return {

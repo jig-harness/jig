@@ -7,6 +7,7 @@ import type { Forge } from "./first-run-forge.ts";
 interface Written {
   readonly body: string;
   readonly html_url?: string;
+  readonly author_association?: string;
   readonly created_at: string;
   updated_at: string;
 }
@@ -73,7 +74,12 @@ export function openTracker(forge: Forge, repo: string) {
       merged: isMerged,
       merge_commit_sha: isMerged ? end.sha : null,
       merged_at: isMerged ? end.at : null,
-      head: { ref: pull.head, sha: forge.head(pull.head) },
+      state: end ? "closed" : "open",
+      head: {
+        ref: pull.head,
+        sha: forge.head(pull.head),
+        repo: { full_name: repo },
+      },
       base: { ref: pull.base, sha: forge.baseSha },
     });
   }
@@ -134,9 +140,17 @@ export function openTracker(forge: Forge, repo: string) {
       Object.assign(issue, { state: "open", state_reason: "reopened" });
       reopenings.set(number, [{ event: "reopened", created_at: now() }]);
     },
-    comment(number: number, body: string) {
+    comment(number: number, body: string, author_association = "MEMBER") {
       const at = now();
-      comments.get(number)?.push({ body, created_at: at, updated_at: at });
+      comments
+        .get(number)
+        ?.push({ body, author_association, created_at: at, updated_at: at });
+    },
+
+    /** Its author writes a comment anew. */
+    edit(number: number, index: number, body: string) {
+      const comment = comments.get(number)?.[index];
+      if (comment) Object.assign(comment, { body, updated_at: now() });
     },
 
     /** What the Hub's reader gets for a pull request. */
@@ -155,6 +169,12 @@ export function openTracker(forge: Forge, repo: string) {
         followupThreads: state.followupThreads,
       };
     },
+    /** Every comment on an issue or a pull request, with its hidden marks. */
+    comments: (number: number) =>
+      (comments.get(number) ?? []).map(({ body, author_association }) => ({
+        body,
+        authorAssociation: author_association,
+      })),
     openPulls: () =>
       forge.pulls.map(({ number }) => number).filter((one) => !ends.has(one)),
 

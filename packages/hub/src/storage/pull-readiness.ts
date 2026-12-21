@@ -17,6 +17,7 @@ import {
   openedPullNumber,
 } from "./publication.ts";
 import { settlePull, unsettledMerge } from "./pull-settlement.ts";
+import { takenNumbers, takeoverOfWork } from "./pull-takeover.ts";
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
 import { pullItem } from "./source-facts.ts";
 import type {
@@ -269,6 +270,9 @@ export function pullReadinessOperations(db: Queries) {
   return {
     tracksPullReadiness: (repo: string, number: number) =>
       readQuery(() => openingWork(db, repo, number).length > 0),
+    /** Whether an owner handed this pull request over. */
+    isTakenOver: (workId: string) =>
+      readQuery(() => takeoverOfWork(db, workId) !== undefined),
     pullsToRead(partition: string, repo: string, nowMs: number) {
       return readQuery(() =>
         db
@@ -276,6 +280,7 @@ export function pullReadinessOperations(db: Queries) {
         WITH opened AS (
           SELECT DISTINCT ${openedPullNumber} AS number FROM effect AS e
           WHERE ${openedPullEffect} AND lower(json_extract(e.target_body,'$.repo'))=${repo.toLowerCase()}
+          UNION ${takenNumbers(partition)}
         )
         SELECT o.number FROM opened AS o
         LEFT JOIN source_item AS i ON i.p=${partition} AND i.pr_number=CAST(o.number AS INTEGER)

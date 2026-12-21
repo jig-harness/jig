@@ -78,6 +78,8 @@ const ROUND_WAITS: Record<
   "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
   "comparison-refused":
     "This comparison was refused. The next repair waits until the head or base changes.",
+  "earlier-line":
+    "Jig waits, because the earlier dispatcher may still work on this pull request.",
   "no-progress":
     "Two repair rounds in a row left the commit as it was, so a person takes over.",
 };

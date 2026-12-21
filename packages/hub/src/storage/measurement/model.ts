@@ -19,7 +19,8 @@ const SOURCE_KINDS = {
   "forge-finding": "finding",
   "forge-thread": "thread",
   ci: "check",
-  // The whole report of an item. It shows a current state and is never counted.
+  // The whole report of an item or review page. Never counted into totals.
+  "forge-review-page": "report",
   tracker: "report",
   forge: "report",
 } as const;
@@ -61,6 +62,7 @@ export const MEASURES = {
   "required-pulls": "delivery",
   "review-events": "review",
   merges: "merge",
+  "cycle-time-ms": "merge",
   "check-runs": "check",
   "summary-findings": "finding",
   "review-threads": "thread",

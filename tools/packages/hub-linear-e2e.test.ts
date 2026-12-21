@@ -473,7 +473,7 @@ describe("Linear pickup reader and org/team isolation", () => {
       const { tracker } = followupTrackerFor(
         settings,
         REPO,
-        `issue:${ORG_A}:${TEAM_A}:lin-paged`,
+        { issueWorkId: `issue:${ORG_A}:${TEAM_A}:lin-paged` },
         tokenUse.of(files.ghToken),
       );
       const observed = await shownWrite(

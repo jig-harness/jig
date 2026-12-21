@@ -15,6 +15,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { claimable, type PendingOffer, type PickupRecord } from "./offers.ts";
+import { coveredByTakeover } from "./pull-takeover.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -180,7 +181,7 @@ function openOffer(
         expires_ms: bigint;
       }
     >(
-      sql`SELECT offer_id,evaluation,expires_ms,host_id,boot,grant_rev,payload FROM offer
+      sql`SELECT work_id,offer_id,evaluation,expires_ms,host_id,boot,grant_rev,payload FROM offer
         WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
     )
     .find((pending) => claimable(db, pending, nowMs));
@@ -311,7 +312,8 @@ export function pickupOperations(
       ),
 
     /** The open issues with the label, and everything that decides whether one
-     * may start, all read at one moment. */
+     * may start, all read at one moment. One behind a pull request that was
+     * taken over is not up for pickup. */
     pickupWork(query: PickupQuery): PickupWork {
       const p = checkSourcePartition(query.partition);
       const repositories = JSON.stringify(query.repositoryIds.map(identifier));
@@ -335,7 +337,8 @@ export function pickupOperations(
                   AND json_extract(i.item,'$[0]') IN (SELECT value FROM json_each(${repositories}))
                 ORDER BY i.item`,
             )
-            .map(({ item }) => issueOf(query, storedIdentifier(item), nowMs)),
+            .map(({ item }) => issueOf(query, storedIdentifier(item), nowMs))
+            .filter(({ workId }) => !coveredByTakeover(read, workId)),
         };
       });
     },

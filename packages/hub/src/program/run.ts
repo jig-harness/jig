@@ -31,10 +31,13 @@ import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline, listenerDrainMs } from "./shutdown.ts";
+import { createTakeOver } from "./take-over.ts";
 import { connectSources } from "./sources.ts";
 import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
+import { healthTotalsHandler } from "../viewer/health-totals.ts";
+import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
@@ -276,6 +279,8 @@ async function serve(
   const viewReads = {
     ...workReadHandlers(views),
     ...rolloutStatusHandler({ ...views, rollout }),
+    ...healthTotalsHandler(views),
+    ...workRoundsHandler(views),
     ...optionalPushHandlers({
       ...views,
       config: pushConfig,
@@ -375,6 +380,11 @@ async function serve(
         clock,
         random: randomBytes,
         inTurn,
+        source: issueSource,
+      }),
+      takeOver: createTakeOver({
+        storage: authority,
+        clock,
         source: issueSource,
       }),
     },

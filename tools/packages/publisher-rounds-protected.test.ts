@@ -549,3 +549,25 @@ test.each([
     expect(host.effects.slots).toHaveLength(3);
   },
 );
+
+test("the author's branch is not pushed to once it is the default branch", async () => {
+  await using host = publisherScratch();
+  const { headSha, baseSha } = openPull(host, protecting(""), {
+    keepsBase: true,
+  });
+  const request = roundRequest(host, {
+    headSha,
+    baseSha,
+    patch: patchFor(host, "README.md", "updated\n"),
+  });
+  Object.assign(request.claim.round ?? {}, { takenOver: true });
+  host.effects.beforeHandOver = () => {
+    host.effects.beforeHandOver = undefined;
+    host.forge.defaultBranch = BRANCH;
+  };
+  expect(await host.start().publish(request)).toMatchObject({
+    state: "failed",
+    reason: expect.stringContaining("is the default branch now"),
+  });
+  expect(host.remote.show("rev-parse", BRANCH)).toBe(headSha);
+});

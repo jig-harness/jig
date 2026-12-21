@@ -25,6 +25,7 @@ import {
   carryFollowup,
   prepareFollowup,
   shownWrite,
+  takenBy,
   writeOf,
 } from "./followup.ts";
 import { githubForge, type ShownPull } from "./forge.ts";
@@ -32,7 +33,6 @@ import { gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
 import { pullMark } from "./marks.ts";
 import {
   checkConflictOffer,
-  comparisonMoved,
   prepareRound,
   requireRoundComparison,
   RoundProtectionChanged,
@@ -58,7 +58,7 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
-import { proposalResult, summaryOf } from "./results.ts";
+import { proposalResult, terminalResult } from "./results.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
 import { neverPushed, savedApproval } from "./recovery.ts";
@@ -132,13 +132,8 @@ const RETRY_MS = 5_000;
 /** How often to look for an effect whose answer was lost. */
 const LOOKS = 5;
 
-/** What an attempt did to the pull request that its result names. */
-const OUTCOMES = {
-  published: "completed",
-  failed: "failed",
-  person: "refused",
-  stopped: "aborted",
-} as const satisfies Record<Ended["state"], WorkResult["outcome"]>;
+type CloseRequest = Pick<ResumeRequest, "claim" | "signal"> &
+  Pick<PublishRequest, "executionMeta">;
 
 export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;
@@ -204,18 +199,14 @@ export function createPublisher(options: PublisherOptions) {
     const { workId, attempt, followup } = claim;
     const common = { workId, attempt, repo, forge: settings.forge, baseBranch };
     if (followup) {
-      const target = followupTrackerFor(
-        settings,
-        repo,
-        followup.issueWorkId,
-        tokenOf(repo),
-      );
+      const dest = followupTrackerFor(settings, repo, followup, tokenOf(repo));
       const { prNumber } = followup;
       const place = {
-        ...target,
+        ...dest,
         directory,
         origin: settings.forge.git,
         managedBase: baseBranch,
+        isTaken: takenBy(forge, followup),
         isReverted: (mergedInto: string) =>
           onBase(repo, mergedInto, baseSha, (copy) =>
             copy.isReverted(baseSha, prNumber),
@@ -330,7 +321,7 @@ export function createPublisher(options: PublisherOptions) {
     const { tracker } = followupTrackerFor(
       settings,
       repo,
-      followup.issueWorkId,
+      followup,
       tokenOf(repo),
     );
     const observed = await shownWrite(tracker, followup, write);
@@ -601,7 +592,7 @@ export function createPublisher(options: PublisherOptions) {
     const dest = followupTrackerFor(
       settings,
       prepared.repo,
-      followup.issueWorkId,
+      followup,
       tokenOf(prepared.repo),
     );
     const { repo, baseBranch, baseSha: mergeSha } = prepared;
@@ -614,7 +605,7 @@ export function createPublisher(options: PublisherOptions) {
       token: dest.token,
       label: dest.label,
       now,
-      recheck: recheckOf(prepared, prepared.commit),
+      isTaken: takenBy(places(repo).forge, work.request.claim.followup),
     });
   }
 
@@ -761,28 +752,13 @@ export function createPublisher(options: PublisherOptions) {
 
   /** Close the attempt at the hub. An attempt that is over stays as it is. */
   async function close(
-    { claim }: Pick<PublishRequest, "claim">,
+    request: Pick<PublishRequest, "claim" | "executionMeta">,
     pause: Work["pause"],
-    { end, endedAtMs }: EndedAt,
+    ended: EndedAt,
   ) {
     try {
       await pause.answered(() =>
-        options.report({
-          idempotencyKey: `end:${digestOf(claim.workId).slice(-32)}:${claim.attempt}`,
-          workId: claim.workId,
-          attempt: claim.attempt,
-          leaseId: claim.leaseId,
-          resultKind: "terminal",
-          outcome: OUTCOMES[end.state],
-          ...(claim.round &&
-          end.state === "failed" &&
-          comparisonMoved(end.reason)
-            ? { roundComparisonMoved: true as const }
-            : {}),
-          evidenceRevision: claim.evidenceRevision,
-          summary: summaryOf(claim, end),
-          completedAtMs: endedAtMs,
-        }),
+        options.report(terminalResult(request, ended)),
       );
     } catch (error) {
       if (!OVER.has(codeOf(error))) throw error;
@@ -791,7 +767,7 @@ export function createPublisher(options: PublisherOptions) {
 
   /** Bring an attempt to its end and tell the hub, unless its signal is first. */
   async function finish(
-    request: Pick<ResumeRequest, "claim" | "signal">,
+    request: CloseRequest,
     end: (
       publication: Publication,
       pause: Work["pause"],
@@ -956,7 +932,7 @@ export function createPublisher(options: PublisherOptions) {
     },
 
     /** Close an attempt at the hub that has nothing to publish. */
-    fail: (request: Pick<ResumeRequest, "claim" | "signal">, reason: string) =>
+    fail: (request: CloseRequest, reason: string) =>
       finish(request, () => ({ state: "failed", reason })),
 
     /** The attempt is over for this host. What it still proposed waits for

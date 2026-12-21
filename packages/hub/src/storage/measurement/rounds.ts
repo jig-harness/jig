@@ -1,0 +1,550 @@
+// Scope: derive per-round review history for one pull request from stored
+// forge, review-page, thread, finding, CI, and work-scope evidence under the
+// viewer's current grant. Never guesses zero for unread rounds; withholds any
+// round resting on work outside the viewer's grant at once.
+import {
+  MAX_WORK_ROUNDS,
+  type RoundMeasuredCount,
+  type WorkRound,
+} from "@jig/protocol/work-rounds";
+import { sql } from "drizzle-orm/sql";
+import { type Queries, refuse } from "../connection.ts";
+import { managedPulls } from "../publication.ts";
+import { canonicalJson, parseStoredJson } from "../records.ts";
+import type { SourceItemRef } from "../source-model.ts";
+import { sourceItemOf, workIdOf } from "../work-id.ts";
+import {
+  type Boundary,
+  boundaryReader,
+  type MeasurementReader,
+  type Sight,
+  sightOf,
+  workBoundary,
+} from "./boundary.ts";
+import { purgeOf } from "./erased.ts";
+import { countedAt, fields, newestSql, readEvidence } from "./model.ts";
+import { horizons } from "./periods.ts";
+import { isDisputed } from "./samples.ts";
+
+const SHA40 = /^[0-9a-f]{40}$/;
+// Every read below names the source with a plus, which keeps SQLite on the index
+// of the item: a search by source reads the reports of every pull.
+const ABSENT: RoundMeasuredCount = { kind: "absent" };
+const WITHHELD: RoundMeasuredCount = { kind: "withheld" };
+
+interface RoundSpan {
+  readonly round: number;
+  readonly headSha: string;
+  readonly startedAtMs: number;
+  endedAtMs: number | null;
+  readonly mergeableStates: Set<string>;
+}
+
+interface ReviewPageFact {
+  readonly headSha: string | null;
+  readonly observedAtMs: number;
+  readonly complete: boolean;
+  readonly threadIds: ReadonlySet<string> | null;
+}
+
+interface ThreadFact {
+  readonly threadId: string;
+  readonly resolved: boolean;
+  readonly observedAtMs: number;
+  readonly commentTimes: readonly number[];
+}
+
+interface WorkRoundsAnswer {
+  readonly ok: true;
+  readonly workId: string;
+  readonly prNumber: number | null;
+  readonly covers: readonly string[];
+  readonly totalRounds: number;
+  readonly truncated: boolean;
+  readonly keptFromMs: number | null;
+  readonly rounds: readonly WorkRound[];
+}
+
+function repoOfPartition(partition: string): Boundary {
+  if (!partition.startsWith("repo:")) return [];
+  const key = parseStoredJson(partition.slice("repo:".length));
+  const repository = Array.isArray(key) ? key[1] : undefined;
+  return typeof repository === "string" ? [repository] : [];
+}
+
+function pullNumberOf(item: string): number | null {
+  const parsed = parseStoredJson(item);
+  return Array.isArray(parsed) &&
+    parsed[0] === "pull" &&
+    typeof parsed[1] === "number" &&
+    Number.isSafeInteger(parsed[1]) &&
+    parsed[1] >= 1
+    ? parsed[1]
+    : null;
+}
+
+function resolvePullTarget(
+  tx: Queries,
+  workId: string,
+): {
+  readonly pullRef: SourceItemRef | null;
+  readonly prNumber: number | null;
+  readonly workIds: readonly string[];
+  readonly fallbackBoundary: Boundary;
+} | null {
+  const ref = sourceItemOf(workId);
+  if (!ref) return null;
+  if (workId.startsWith("pull:")) {
+    const prNumber = pullNumberOf(ref.item);
+    const opened = managedPulls(tx, ref).map(({ workId: id }) => id);
+    return {
+      pullRef: ref,
+      prNumber,
+      workIds: [...new Set([workId, ...opened])],
+      fallbackBoundary: repoOfPartition(ref.partition),
+    };
+  }
+  if (workId.startsWith("issue:")) {
+    const opened = managedPulls(tx, ref);
+    const last = opened.at(-1);
+    const pullRef = last ? (sourceItemOf(last.pullId) ?? null) : null;
+    const prNumber = pullRef ? pullNumberOf(pullRef.item) : null;
+    const pullId = pullRef ? workIdOf(pullRef) : undefined;
+    return {
+      pullRef,
+      prNumber,
+      workIds: [...new Set([workId, ...(pullId ? [pullId] : [])])],
+      fallbackBoundary: pullRef
+        ? repoOfPartition(pullRef.partition)
+        : workBoundary(tx, workId),
+    };
+  }
+  return null;
+}
+
+function readPullEndMs(
+  tx: Queries,
+  { partition, item }: SourceItemRef,
+): number | null {
+  const landed = readEvidence(
+    tx,
+    sql`o.p=${partition} AND +o.source='forge-landed' AND o.binding=${item} AND ${newestSql}`,
+  );
+  const times = landed
+    .filter((row) => !isDisputed(row) && row.occurredAtMs !== null)
+    .map((row) => row.occurredAtMs as number);
+  return times.length > 0 ? Math.min(...times) : null;
+}
+
+interface ForgeStep {
+  readonly headSha: string;
+  readonly observedAtMs: number;
+  readonly mergeable: string;
+  readonly closedAtMs: number | null;
+}
+
+function closedTimeOf(
+  obs: Readonly<Record<string, unknown>>,
+  observedAtMs: number,
+): number | null {
+  const { state, closedAtMs } = obs;
+  if (state !== "closed" && state !== "merged") return null;
+  return typeof closedAtMs === "number" ? closedAtMs : observedAtMs;
+}
+
+function parseForgeStep(row: {
+  readonly details: Readonly<Record<string, unknown>>;
+  readonly observedAtMs: number;
+}): ForgeStep | null {
+  if (row.details.trust !== "trusted") return null;
+  const obs = fields(row.details.observation);
+  if (!obs || typeof obs.headSha !== "string" || !SHA40.test(obs.headSha))
+    return null;
+  const mergeable =
+    typeof obs.mergeableState === "string" ? obs.mergeableState : "unknown";
+  return {
+    headSha: obs.headSha,
+    observedAtMs: row.observedAtMs,
+    mergeable,
+    closedAtMs: closedTimeOf(obs, row.observedAtMs),
+  };
+}
+
+function appendStep(spans: RoundSpan[], step: ForgeStep): void {
+  const last = spans.at(-1);
+  if (last && last.headSha === step.headSha) {
+    if (step.mergeable !== "unknown") last.mergeableStates.add(step.mergeable);
+    return;
+  }
+  if (last) last.endedAtMs = step.observedAtMs;
+  spans.push({
+    round: spans.length + 1,
+    headSha: step.headSha,
+    startedAtMs: step.observedAtMs,
+    endedAtMs: null,
+    mergeableStates: new Set(
+      step.mergeable === "unknown" ? [] : [step.mergeable],
+    ),
+  });
+}
+
+/** Reads are kept for a time, but the approval state that each stated stays. One
+ * from before the first kept read shows that rounds before it are gone. */
+function hasEarlierRead(
+  tx: Queries,
+  { partition, item }: SourceItemRef,
+  beforeMs: number,
+): boolean {
+  return (
+    tx.all(
+      sql`SELECT 1 FROM event_record WHERE p=${partition} AND family='approval'
+        AND binding=${item} AND occurred_ms<${beforeMs} LIMIT 1`,
+    ).length > 0
+  );
+}
+
+function buildSpans(
+  tx: Queries,
+  ref: SourceItemRef,
+  nowMs: number,
+): {
+  readonly spans: readonly RoundSpan[];
+  readonly keptFromMs: number | null;
+} {
+  const rows = readEvidence(
+    tx,
+    sql`o.p=${ref.partition} AND +o.source='forge' AND o.binding=${ref.item}
+      ORDER BY o.observed_ms ASC, o.revision ASC`,
+  );
+  const spans: RoundSpan[] = [];
+  let closedAtMs: number | null = null;
+  for (const row of rows) {
+    const step = parseForgeStep(row);
+    if (!step) continue;
+    if (step.closedAtMs !== null)
+      closedAtMs =
+        closedAtMs === null
+          ? step.closedAtMs
+          : Math.min(closedAtMs, step.closedAtMs);
+    appendStep(spans, step);
+  }
+  const finalEnd = readPullEndMs(tx, ref) ?? closedAtMs;
+  const last = spans.at(-1);
+  if (last && finalEnd !== null)
+    last.endedAtMs = Math.max(finalEnd, last.startedAtMs);
+  const from = spans[0]?.startedAtMs;
+  const isTrimmed =
+    from !== undefined &&
+    hasEarlierRead(tx, ref, Math.min(from, horizons(nowMs).evidenceMs));
+  return { spans, keptFromMs: isTrimmed ? from : null };
+}
+
+function readReviewPages(
+  tx: Queries,
+  ref: SourceItemRef,
+): readonly ReviewPageFact[] {
+  return readEvidence(
+    tx,
+    sql`o.p=${ref.partition} AND +o.source='forge-review-page' AND o.binding=${ref.item} AND ${newestSql}
+      ORDER BY o.observed_ms ASC`,
+  ).map((row) => {
+    const page = fields(row.details.page);
+    const ids = Array.isArray(page?.threadIds)
+      ? new Set(
+          page.threadIds.filter((x): x is string => typeof x === "string"),
+        )
+      : null;
+    return {
+      headSha: typeof page?.headSha === "string" ? page.headSha : null,
+      observedAtMs: row.observedAtMs,
+      complete: row.coverage === "complete",
+      threadIds: ids,
+    };
+  });
+}
+
+function readThreads(tx: Queries, ref: SourceItemRef): readonly ThreadFact[] {
+  return readEvidence(
+    tx,
+    sql`o.p=${ref.partition} AND +o.source='forge-thread' AND o.binding=${ref.item}
+      ORDER BY o.observed_ms ASC, o.revision ASC`,
+  )
+    .filter((row) => !isDisputed(row))
+    .map((row) => {
+      const thread = fields(row.details.thread);
+      const rawComments = Array.isArray(thread?.comments)
+        ? thread.comments
+        : [];
+      const commentTimes = rawComments
+        .map((c) => fields(c)?.createdAtMs)
+        .filter((t): t is number => typeof t === "number");
+      return {
+        threadId:
+          typeof thread?.threadId === "string" ? thread.threadId : row.eventId,
+        resolved: thread?.resolved === true,
+        observedAtMs: row.observedAtMs,
+        commentTimes,
+      };
+    });
+}
+
+function readFindingTimes(tx: Queries, ref: SourceItemRef): readonly number[] {
+  return readEvidence(
+    tx,
+    sql`o.p=${ref.partition} AND +o.source='forge-finding' AND o.binding=${ref.item} AND ${newestSql}`,
+  )
+    .filter((row) => !isDisputed(row))
+    .map((row) => row.occurredAtMs ?? row.observedAtMs);
+}
+
+function failedChecksForSha(
+  tx: Queries,
+  partition: string,
+  sha: string,
+): number | undefined {
+  const binding = canonicalJson(["commit", sha]);
+  const rows = readEvidence(
+    tx,
+    sql`o.p=${partition} AND +o.source='ci' AND o.binding=${binding}
+      ORDER BY o.observed_ms ASC, o.revision ASC`,
+  );
+  if (rows.length === 0) return undefined;
+  const checks = new Map<string, string>();
+  for (const row of rows) {
+    const obs = fields(row.details.observation);
+    const name = typeof obs?.checkName === "string" ? obs.checkName : undefined;
+    const status = typeof obs?.status === "string" ? obs.status : undefined;
+    if (name && status) checks.set(name, status);
+  }
+  const statuses = [...checks.values()];
+  const failed = statuses.filter((status) => status === "failed").length;
+  if (failed > 0) return failed;
+  const complete = rows.some((row) => row.coverage === "complete");
+  const allTerminal =
+    statuses.length > 0 &&
+    statuses.every((status) => status === "passed" || status === "failed");
+  return complete && allTerminal ? 0 : undefined;
+}
+
+function readCheckFailures(
+  tx: Queries,
+  partition: string,
+  shas: readonly string[],
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const sha of new Set(shas)) {
+    const failed = failedChecksForSha(tx, partition, sha);
+    if (failed !== undefined) counts.set(sha, failed);
+  }
+  return counts;
+}
+
+function inSpan(atMs: number, span: RoundSpan): boolean {
+  return (
+    atMs >= span.startedAtMs &&
+    (span.endedAtMs === null || atMs < span.endedAtMs)
+  );
+}
+
+function hiddenRunTimes(
+  tx: Queries,
+  sight: Sight,
+  workIds: readonly string[],
+): { readonly allHidden: boolean; readonly times: readonly number[] } {
+  const boundaries = boundaryReader(tx);
+  const times: number[] = [];
+  let allHidden = false;
+  for (const wid of workIds) {
+    const wb = workBoundary(tx, wid);
+    if (wb.length > 0 && sight.of(wb) === "mixed") allHidden = true;
+    const runs = readEvidence(
+      tx,
+      sql`o.p='work' AND o.work_id=${wid} AND ${newestSql}`,
+    );
+    for (const run of runs)
+      if (sight.of(boundaries.of(run)) !== "visible")
+        times.push(countedAt(run));
+  }
+  return { allHidden, times };
+}
+
+function coveringReviewPage(
+  pages: readonly ReviewPageFact[],
+  span: RoundSpan,
+): ReviewPageFact | undefined {
+  let matched: ReviewPageFact | undefined;
+  for (const page of pages) {
+    if (!page.complete) continue;
+    if (page.headSha !== null && page.headSha !== span.headSha) continue;
+    const within =
+      page.observedAtMs >= span.startedAtMs &&
+      (span.endedAtMs === null || page.observedAtMs <= span.endedAtMs);
+    if (within) matched = page;
+  }
+  return matched;
+}
+
+function latestThreadsInSpan(
+  threads: readonly ThreadFact[],
+  span: RoundSpan,
+  memberIds: ReadonlySet<string> | null,
+): readonly ThreadFact[] {
+  const latest = new Map<string, ThreadFact>();
+  for (const thread of threads) {
+    if (span.endedAtMs === null || thread.observedAtMs <= span.endedAtMs)
+      latest.set(thread.threadId, thread);
+  }
+  const all = [...latest.values()];
+  return memberIds ? all.filter((t) => memberIds.has(t.threadId)) : all;
+}
+
+function reviewMeasures(
+  span: RoundSpan,
+  pages: readonly ReviewPageFact[],
+  threads: readonly ThreadFact[],
+  findingTimes: readonly number[],
+): {
+  readonly newComments: RoundMeasuredCount;
+  readonly openThreads: RoundMeasuredCount;
+} {
+  const page = coveringReviewPage(pages, span);
+  if (!page) return { newComments: ABSENT, openThreads: ABSENT };
+  const active = latestThreadsInSpan(threads, span, page.threadIds);
+  const commentCount = active.reduce(
+    (sum, t) => sum + t.commentTimes.filter((ms) => inSpan(ms, span)).length,
+    0,
+  );
+  const findingCount = findingTimes.filter((ms) => inSpan(ms, span)).length;
+  const openThreads = active.filter((t) => !t.resolved).length;
+  return {
+    newComments: { kind: "measured", count: commentCount + findingCount },
+    openThreads: { kind: "measured", count: openThreads },
+  };
+}
+
+function toWorkRound(
+  tx: Queries,
+  repoBoundary: Boundary,
+  span: RoundSpan,
+  hidden: { readonly allHidden: boolean; readonly times: readonly number[] },
+  pages: readonly ReviewPageFact[],
+  threads: readonly ThreadFact[],
+  findingTimes: readonly number[],
+  checkFailures: ReadonlyMap<string, number>,
+): WorkRound {
+  const purged = purgeOf(tx, repoBoundary, span.startedAtMs);
+  if (purged !== undefined) {
+    const withdrawn: RoundMeasuredCount = { kind: "withdrawn", atMs: purged };
+    return {
+      round: span.round,
+      headSha: span.headSha,
+      startedAtMs: span.startedAtMs,
+      endedAtMs: span.endedAtMs,
+      newComments: withdrawn,
+      openThreads: withdrawn,
+      failures: withdrawn,
+      conflicts: withdrawn,
+    };
+  }
+  if (hidden.allHidden || hidden.times.some((t) => inSpan(t, span))) {
+    return {
+      round: span.round,
+      headSha: span.headSha,
+      startedAtMs: span.startedAtMs,
+      endedAtMs: span.endedAtMs,
+      newComments: WITHHELD,
+      openThreads: WITHHELD,
+      failures: WITHHELD,
+      conflicts: WITHHELD,
+    };
+  }
+  const { newComments, openThreads } = reviewMeasures(
+    span,
+    pages,
+    threads,
+    findingTimes,
+  );
+  const failed = checkFailures.get(span.headSha);
+  const failures: RoundMeasuredCount =
+    failed === undefined ? ABSENT : { kind: "measured", count: failed };
+  const conflicts: RoundMeasuredCount =
+    span.mergeableStates.size === 0
+      ? ABSENT
+      : { kind: "measured", count: span.mergeableStates.has("dirty") ? 1 : 0 };
+  return {
+    round: span.round,
+    headSha: span.headSha,
+    startedAtMs: span.startedAtMs,
+    endedAtMs: span.endedAtMs,
+    newComments,
+    openThreads,
+    failures,
+    conflicts,
+  };
+}
+
+/** Read one pull request's review rounds under the viewer's current grant. */
+export function readWorkRounds(
+  tx: Queries,
+  reader: MeasurementReader,
+  workId: string,
+  nowMs: number,
+) {
+  const sight = sightOf(tx, reader, nowMs);
+  if ("ok" in sight) return sight;
+  const resolved = resolvePullTarget(tx, workId);
+  if (!resolved) return refuse("not-found");
+  const { pullRef, prNumber, workIds, fallbackBoundary } = resolved;
+  if (fallbackBoundary.length > 0 && sight.of(fallbackBoundary) === "hidden")
+    return refuse("outside-scope");
+  if (!pullRef) {
+    const empty: WorkRoundsAnswer = {
+      ok: true,
+      workId,
+      prNumber: null,
+      covers: sight.covers,
+      totalRounds: 0,
+      truncated: false,
+      keptFromMs: null,
+      rounds: [],
+    };
+    return empty;
+  }
+  const repoBoundary = repoOfPartition(pullRef.partition);
+  if (sight.of(repoBoundary) !== "visible") return refuse("outside-scope");
+  const { spans: allSpans, keptFromMs } = buildSpans(tx, pullRef, nowMs);
+  const totalRounds = allSpans.length;
+  const truncated = totalRounds > MAX_WORK_ROUNDS;
+  const spans = truncated ? allSpans.slice(-MAX_WORK_ROUNDS) : allSpans;
+  const hidden = hiddenRunTimes(tx, sight, workIds);
+  const pages = readReviewPages(tx, pullRef);
+  const threads = readThreads(tx, pullRef);
+  const findingTimes = readFindingTimes(tx, pullRef);
+  const checkFailures = readCheckFailures(
+    tx,
+    pullRef.partition,
+    spans.map((span) => span.headSha),
+  );
+  const answer: WorkRoundsAnswer = {
+    ok: true,
+    workId,
+    prNumber,
+    covers: sight.covers,
+    totalRounds,
+    truncated,
+    keptFromMs,
+    rounds: spans.map((span) =>
+      toWorkRound(
+        tx,
+        repoBoundary,
+        span,
+        hidden,
+        pages,
+        threads,
+        findingTimes,
+        checkFailures,
+      ),
+    ),
+  };
+  return answer;
+}

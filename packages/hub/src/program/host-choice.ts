@@ -23,6 +23,8 @@ export type NoHost =
   | "outside-scope"
   /** Each host that may serve it has not connected with its present grant. */
   | "grant-unavailable"
+  /** Each of those is too old for a pull request that was handed over. */
+  | "hosts-outdated"
   /** Each host that may serve it has no free slot now, or no runner. */
   | "hosts-busy";
 
@@ -37,6 +39,7 @@ type Storage = Pick<
   | "feedAskedAt"
   | "expiredOfferTurns"
   | "declinedHosts"
+  | "takesOverPulls"
 >;
 
 /** The hosts as they are now. An offer is chosen for in its own turn, since
@@ -74,15 +77,25 @@ export function hostChoice(storage: Storage, nowMs: number) {
     !several || (storage.feedAskedAt(hostId) ?? -Infinity) > nowMs - PRESENT_MS;
 
   /** The host for an offer in `repo`, the one named by `prefer` when it may
-   * take it, else the one with the most free slots. */
-  function pick(repo: string, prefer?: string, workId?: string): HostChoice {
+   * take it, else the one with the most free slots. `takenOver` asks for one
+   * that carries on a pull request which was handed over. */
+  function pick(
+    repo: string,
+    prefer?: string,
+    workId?: string,
+    takenOver = false,
+  ): HostChoice {
     if (!hosts.length) return { why: "no-host" };
     const serving = servingRepo(repo);
     if (!serving.length) return { why: "outside-scope" };
-    const ready = serving.filter(
+    const connected = serving.filter(
       (host) => loadOf(host.hostId).ready && present(host),
     );
-    if (!ready.length) return { why: "grant-unavailable" };
+    if (!connected.length) return { why: "grant-unavailable" };
+    const ready = takenOver
+      ? connected.filter(({ hostId }) => storage.takesOverPulls(hostId))
+      : connected;
+    if (!ready.length) return { why: "hosts-outdated" };
     const declined =
       workId === undefined ? undefined : storage.declinedHosts(workId, serving);
     const open = ready.filter(
@@ -145,10 +158,12 @@ export const offerToHost = (
     repo,
     prefer,
     workId,
+    takenOver,
   }: {
     readonly repo: string;
     readonly prefer?: string | undefined;
     readonly workId: string;
+    readonly takenOver?: boolean;
   },
   offer: (
     host: StoredEnrollment,
@@ -157,6 +172,6 @@ export const offerToHost = (
 ): Promise<boolean | undefined> =>
   inTurn(async () => {
     const choices = hostChoice(storage, clock.wallMs());
-    const { host } = choices.pick(repo, prefer, workId);
+    const { host } = choices.pick(repo, prefer, workId, takenOver);
     return host ? (await offer(host, choices.lifetime(repo))).ok : undefined;
   });

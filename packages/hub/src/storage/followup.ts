@@ -10,8 +10,10 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
-import { madeEffect, openedPulls } from "./publication.ts";
+import { madeEffect, managedPulls } from "./publication.ts";
+import { readinessFacts } from "./pull-readiness.ts";
 import { settlementOf } from "./pull-settlement.ts";
+import { takeoverOf } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import {
   pullRepositoryId,
@@ -20,6 +22,7 @@ import {
   sourceIneligibleUntil,
 } from "./repo-hold-labels.ts";
 import { hasRetrySlot } from "./retry.ts";
+import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf } from "./work-id.ts";
 
@@ -39,7 +42,8 @@ export const FOLLOWUP_ARMS = ["tracker", "deferrals"] as const;
 export interface Followup {
   readonly mergeSha: string;
   readonly prNumber: number;
-  /** The work whose attempt opened the pull request. */
+  /** The work whose attempt opened the pull request, or that it was taken over
+   * for. */
   readonly issue: string;
 }
 
@@ -124,8 +128,25 @@ function attemptsOn(tx: Queries, workId: string) {
   };
 }
 
+/** Whether the earlier line took the follow-up of a pull request that was handed
+ * over. It writes that on the merged pull request, so only a read of the merge
+ * tells. Without a whole one a person looks. */
+function followedUpElsewhere(
+  tx: Queries,
+  ref: SourceItemRef,
+  mergeSha: string,
+): "done" | "person" | undefined {
+  if (!takeoverOf(tx, ref)) return undefined;
+  const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
+  const facts = item && readinessFacts(tx, item, 0, true);
+  if (facts?.mergeSha !== mergeSha || !facts.earlierLine) return "person";
+  const { followedUp, followupUnproven } = facts.earlierLine;
+  if (followedUp) return "done";
+  return followupUnproven && "person";
+}
+
 /** Where the follow-up of a pull request stands. Undefined until a read found
- * it merged, and for one that no attempt opened. */
+ * it merged, and for one that the Hub does not look after. */
 export function followupState(
   tx: Queries,
   workId: string,
@@ -133,7 +154,7 @@ export function followupState(
 ): FollowupState | undefined {
   const ref = workId.startsWith("pull:") ? sourceItemOf(workId) : undefined;
   const settled = ref && settlementOf(tx, ref);
-  const [opened] = ref ? openedPulls(tx, ref) : [];
+  const [opened] = ref ? managedPulls(tx, ref) : [];
   if (settled?.outcome !== "merged" || !ref || !opened) return undefined;
   const followup: Followup = {
     mergeSha: settled.mergeSha,
@@ -144,6 +165,8 @@ export function followupState(
   if (isOpen) return { kind: "working" };
   if (ends.some(({ terminal }) => terminal === "completed"))
     return { kind: "done" };
+  const elsewhere = followedUpElsewhere(tx, ref, settled.mergeSha);
+  if (elsewhere) return { kind: elsewhere };
   const unsettled = first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND ${holdsWork} LIMIT 1`,
