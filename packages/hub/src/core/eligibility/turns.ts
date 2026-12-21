@@ -20,6 +20,7 @@ export interface TurnOffer {
   readonly repo: string;
   readonly actionKind: WorkActionKind;
   readonly lane: PriorityLane | "unallocated";
+  readonly objectiveId?: string | undefined;
   readonly memberCount: number;
   readonly expedited: boolean;
 }

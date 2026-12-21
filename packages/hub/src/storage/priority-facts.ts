@@ -32,6 +32,8 @@ export interface PriorityFacts extends NamedIssue {
 export interface IssueStart extends SourceItemRef {
   readonly workId: string;
   readonly atMs: number;
+  /** It is offered now, and no host took it yet. */
+  readonly pending: boolean;
 }
 
 const MAX_DEPTH = 32;
@@ -99,11 +101,16 @@ export function priorityFactOperations(read: Queries, now: () => number) {
           ...taken.map(({ work_id, at }) => ({
             workId: work_id,
             atMs: storedInteger(at, "attempt.granted_ms"),
+            pending: false,
           })),
-          ...offered.map(({ work_id }) => ({ workId: work_id, atMs: nowMs })),
-        ].flatMap(({ workId, atMs }) => {
+          ...offered.map(({ work_id }) => ({
+            workId: work_id,
+            atMs: nowMs,
+            pending: true,
+          })),
+        ].flatMap(({ workId, ...start }) => {
           const ref = sourceItemOf(workId);
-          return ref ? [{ ...ref, workId, atMs }] : [];
+          return ref ? [{ ...ref, workId, ...start }] : [];
         });
       });
     },

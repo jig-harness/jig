@@ -2,6 +2,7 @@
 // and the lane weights, as one versioned setting. What the texts mean is decided
 // where they are read. An older Hub does not read the setting and offers work by
 // tracker priority.
+import { sql } from "drizzle-orm/sql";
 import {
   changed,
   HubStorageError,
@@ -13,7 +14,12 @@ import {
   unchanged,
 } from "./connection.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { appendEvent, latestEvent } from "./source-events.ts";
+import {
+  appendEvent,
+  decodeEvent,
+  latestEvent,
+  type StoredEvent,
+} from "./source-events.ts";
 
 const PARTITION = "directory";
 const FAMILY = "owner-priorities";
@@ -33,6 +39,12 @@ export interface OwnerPrioritiesTerms
   extends Pick<OwnerPriorities, "revision" | "record" | "actor"> {
   /** Left out, the stored ones stay. */
   readonly weights?: string;
+}
+
+/** Weights as they were from one moment on, null for the defaults. */
+export interface WeightsFrom {
+  readonly fromMs: number;
+  readonly weights: string | null;
 }
 
 function current(db: Queries): OwnerPriorities | undefined {
@@ -79,6 +91,23 @@ export function ownerPrioritiesOperations(
 
   return {
     ownerPriorities: () => readQuery(() => current(read)),
+
+    /** The weights that were in force, the oldest first. The defaults were
+     * before them. */
+    ownerWeights: (): readonly WeightsFrom[] =>
+      readQuery(() =>
+        read
+          .all<StoredEvent>(
+            sql`SELECT revision,occurred_ms,body FROM event_record
+              WHERE p=${PARTITION} AND family=${FAMILY} AND entity=${ENTITY}
+              ORDER BY revision`,
+          )
+          .map(decodeEvent)
+          .map(({ occurredAtMs, body: { weights } }) => ({
+            fromMs: occurredAtMs,
+            weights: typeof weights === "string" ? weights : null,
+          })),
+      ),
 
     /** Keep a record. An older revision than the stored one is refused, and so
      * is another record under the same revision. */

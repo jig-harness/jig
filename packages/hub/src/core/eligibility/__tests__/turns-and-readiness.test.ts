@@ -181,6 +181,35 @@ describe("fair cross-repository turn-sharing", () => {
     ]);
   });
 
+  test("hostRanking gives each objective its share over all repositories", () => {
+    const offers = ["1", "2", "3"].flatMap((id) => [
+      offer("org/a", id, { objectiveId: "a" }),
+      offer("org/b", id, { objectiveId: "b" }),
+    ]);
+    const { ordered } = orderAcrossRepositories({
+      offers,
+      repoOrder: ["org/a", "org/b"],
+      hostRanking: {
+        enforce: true,
+        weights: DEFAULT_WEIGHTS,
+        week: { d0: 0, charges: [] },
+        epochs: { startN: {} },
+        objectives: [
+          { id: "a", lane: "core", share: 2 / 3 },
+          { id: "b", lane: "core", share: 1 / 3 },
+        ],
+      },
+    });
+    expect(ordered.map((o) => o.workId)).toEqual([
+      "org/a#1",
+      "org/b#1",
+      "org/a#2",
+      "org/a#3",
+      "org/b#2",
+      "org/b#3",
+    ]);
+  });
+
   test("hostRanking surfaces paused lanes and held unallocated offers in withheld and honors expedited", () => {
     const res = orderAcrossRepositories({
       offers: [

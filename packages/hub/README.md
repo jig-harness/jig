@@ -1317,7 +1317,7 @@ weights of the lanes. The Hub checks both files before it keeps anything, and th
 count from its next evaluation on. To change the record, raise its
 `revision`: an older revision (`stale-revision`) and another record under the
 same one (`revision-conflict`) are refused. Without `--weights` the kept
-weights stay. The last command goes back to the repositories' records and the
+weights stay. After `--remove` any revision counts again. The last command goes back to the repositories' records and the
 default weights. The setting survives a restart and a restore. An older Hub
 ignores it.
 
@@ -1335,18 +1335,22 @@ not count.
 | Then | Objectives, and other bugs with an assignee, by the weights of their lanes (`core` 50, `tactical` 25, `peripheral` 10, `bug-other` 15) | Yes, over all repositories |
 | Last | Issues outside every objective, by the tracker's priority | No |
 
-Within a lane, the objective that is furthest behind its share goes first. An
-objective with nothing to start lends its share to the others. A lane with
+Within a lane, the objective that is furthest behind its share goes first,
+whichever repository its issues are in. Where several records have objectives
+in one lane, each record gets an equal part of it. An objective with nothing to
+start lends its share to the others. A lane with
 weight 0 starts nothing, and its issues wait with `lane-paused`. Each attempt
-and each open offer of this week counts as one start. A lane that had nothing to
-start does not catch up for that time.
+and each open offer of this week counts as one start. What a start earned the
+`peripheral` lane stays as the weights of its time gave it. A lane that had
+nothing to start, not even an offer that no host took yet, does not catch up for
+that time.
 
 **What belongs to an objective.** An issue that the objective names by its key,
 one below an epic that it names, or one that carries a named label, itself or on
 an epic above it. The first objective of the record that matches counts. The Hub
 uses the parents that it already stores. An issue below a parent that it never
 read goes last and is named under `problems`, unless an objective names the issue
-itself. A bug is an issue with the label `bug`; the Hub does not read GitHub's
+or a parent that the Hub did read. A bug is an issue with the label `bug`; the Hub does not read GitHub's
 own issue type. `objective_bugs: true` under `repositories.<owner>/<name>` of
 the weights leaves Medium and Low bugs in their objective.
 
@@ -1355,7 +1359,8 @@ reference to one of the repository's objectives. Every other repository keeps
 its own record.
 
 **Nothing stops for a broken record.** A repository's record that is missing or
-broken orders nothing, and its issues follow the tracker's priority. An objective
+broken orders nothing: its issues go after those of the objectives, by the
+tracker's priority. An objective
 of yours that refers to it matches nothing until the record is repaired. An
 objective may name a repository that no host may work in: nothing starts there,
 its other issues do, and its share is lent. It counts from the moment that a

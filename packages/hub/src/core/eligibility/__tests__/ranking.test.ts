@@ -193,7 +193,10 @@ describe("priority lane ranking", () => {
   });
 
   test("weightedWalk accounts for multi-member batch charges", () => {
-    const queues = new Map<WeightedLane, Array<{ id: string; count: number }>>([
+    const queues = new Map<
+      WeightedLane,
+      Array<{ id: string; count: number; objectiveId?: string }>
+    >([
       [
         "core",
         [
@@ -231,6 +234,43 @@ describe("priority lane ranking", () => {
       peripheral: 0,
       "bug-other": 0,
     });
+  });
+
+  test("weightedWalk gives each objective its share, whichever repository its work is in", () => {
+    const core = (id: string, objectiveId: string) => ({ id, objectiveId });
+    // The repositories took turns, but the objectives have 75 and 25 per cent.
+    const queues = new Map([
+      [
+        "core" as const,
+        [
+          core("a1", "a"),
+          core("b1", "b"),
+          core("a2", "a"),
+          core("b2", "b"),
+          core("a3", "a"),
+          core("a4", "a"),
+        ],
+      ],
+    ]);
+    const objectives = [
+      { id: "a", lane: "core" as const, share: 0.75 },
+      { id: "b", lane: "core" as const, share: 0.25 },
+    ];
+    const walk = (charges: WeekCharge[]) =>
+      weightedWalk(
+        queues,
+        policy({ objectives, week: { d0: 0, charges } }),
+      ).map(({ id }) => id);
+    expect(walk([])).toEqual(["a1", "a2", "b1", "a3", "a4", "b2"]);
+    // What started before in this week counts too.
+    const started = {
+      claimId: "c",
+      lane: "core" as const,
+      objective: "a",
+      peripheralShare: 0.1,
+      atMs: 0,
+    };
+    expect(walk([started, started, started])[0]).toBe("b1");
   });
 
   test("clamps negative and non-finite lane weights to 0 (paused)", () => {

@@ -201,9 +201,12 @@ export function objectiveShares(
   return map;
 }
 
+/** What the choice within a lane needs to know of an entry. */
+type Placed = Pick<RankCandidate, "objectiveId">;
+
 function selectObjective(
   lane: WeightedLane,
-  pool: readonly RankCandidate[],
+  pool: readonly Placed[],
   state: Counters,
   objectives: readonly ObjectiveSpec[],
 ): { readonly chosen: string | null; readonly why: string } {
@@ -387,12 +390,12 @@ function partitionCandidates(
   return { pools, withheld };
 }
 
-function takeFromPool(
+function takeFromPool<T extends Placed>(
   lane: WeightedLane,
-  pool: RankCandidate[],
+  pool: T[],
   state: Counters,
   objectives: readonly ObjectiveSpec[],
-): { readonly item: RankCandidate | undefined; readonly why: string } {
+): { readonly item: T | undefined; readonly why: string } {
   if (lane === "bug-other") return { item: pool.shift(), why: "" };
   const picked = selectObjective(lane, pool, state, objectives);
   const index =
@@ -495,11 +498,12 @@ function chargeEntry(
   state: Counters,
   lane: WeightedLane,
   charged: number | readonly WeightedLane[],
+  objective: string | null,
   peripheralShare: number,
 ): void {
   if (typeof charged === "number") {
     for (let k = Math.max(1, charged); k > 0; k--) {
-      advanceCounters(state, lane, null, peripheralShare);
+      advanceCounters(state, lane, objective, peripheralShare);
     }
     return;
   }
@@ -509,11 +513,12 @@ function chargeEntry(
 
 /**
  * Interleave already-ordered per-lane queues across repositories by deficit and
- * peripheral floor, charging multi-member batches once per member.
+ * peripheral floor, and within a lane by the deficit of the policy's objectives,
+ * charging multi-member batches once per member.
  */
-export function weightedWalk<T>(
+export function weightedWalk<T extends Placed>(
   queues: ReadonlyMap<WeightedLane, readonly T[]>,
-  policy: Pick<RankingPolicy, "weights" | "week" | "epochs">,
+  policy: Pick<RankingPolicy, "weights" | "week" | "epochs" | "objectives">,
   starts: (entry: T) => number | readonly WeightedLane[] = () => 1,
 ): T[] {
   const shares = laneShares(policy.weights);
@@ -529,10 +534,21 @@ export function weightedWalk<T>(
     if (readyLanes.length === 0) break;
     const owed = state.d0 + state.e + shares.peripheral - state.p;
     const { lane } = chooseLane(readyLanes, shares, state, owed);
-    const entry = left.get(lane)?.shift();
+    const { item: entry } = takeFromPool(
+      lane,
+      left.get(lane) ?? [],
+      state,
+      policy.objectives ?? [],
+    );
     if (entry === undefined) break;
     out.push(entry);
-    chargeEntry(state, lane, starts(entry), shares.peripheral);
+    chargeEntry(
+      state,
+      lane,
+      starts(entry),
+      entry.objectiveId ?? null,
+      shares.peripheral,
+    );
   }
   return out;
 }

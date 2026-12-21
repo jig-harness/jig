@@ -10,6 +10,7 @@ import {
 import type { PrioritiesFile } from "../../intake/index.ts";
 import type { PriorityFacts } from "../../storage/index.ts";
 import {
+  allObjectives,
   individualRecord,
   ownerWeights,
   placeOf,
@@ -175,6 +176,17 @@ describe("the records in force", () => {
     expect(governing.get(SHOP)).toMatchObject({ level: "repository" });
     expect(problems).toHaveLength(2);
     expect(lanes["bug-other"]).toBe(15);
+  });
+
+  test("over all repositories each record in force has an equal part of a lane", () => {
+    const records = priorityRecords(setting(), FILES);
+    const core = allObjectives(records).filter(({ lane }) => lane === "core");
+    const share = (id: string) =>
+      core.find((objective) => objective.id === id)?.share;
+    // The individual record and the site's own one share the core lane.
+    expect(share("individual:owner:checks")).toBeCloseTo(0.15);
+    expect(share("repository:example-owner/site:upstream")).toBeCloseTo(0.25);
+    expect(core.reduce((sum, o) => sum + (o.share ?? 0), 0)).toBeCloseTo(1);
   });
 
   test("a record for another repository does not count", () => {
