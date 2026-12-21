@@ -4,11 +4,14 @@
 import {
   refuse,
   succeed,
+  type ViewerAccess,
   type ViewerProjection,
 } from "../../core/viewer/ports.ts";
+import { safeDisplayLabel } from "../../storage/host-names.ts";
 import type {
   RecoveredHubStorage,
   SourceItemView,
+  WorkItem,
 } from "../../storage/index.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
@@ -23,7 +26,8 @@ export interface RecoveredWorkProjectionOptions {
   readonly storage: Pick<
     RecoveredHubStorage,
     "workItem" | "approvalEvents" | "linkedItems"
-  >;
+  > &
+    Partial<Pick<RecoveredHubStorage, "hostRecord">>;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
 }
@@ -52,6 +56,24 @@ export function createRecoveredWorkProjection({
     } as ApprovalHistory;
   }
 
+  function ranOnOf(
+    attempt: WorkItem["attempt"],
+    access: ViewerAccess,
+  ): Reply<"work.show">["ranOn"] {
+    if (!attempt) return undefined;
+    const host = storage.hostRecord?.(attempt.hostId);
+    if (!host) return undefined;
+    const place = attempt.executionPlace;
+    const canSeePersonal =
+      access.fleetScope === "all" ||
+      access.visibleHostIds.includes(attempt.hostId);
+    if (host.hostKind === "personal" && !canSeePersonal)
+      return { name: null, ...(place ? { place } : {}) };
+    const name = safeDisplayLabel(host.label);
+    if (!name) return undefined;
+    return { name, ...(place ? { place } : {}) };
+  }
+
   const reads: WorkReads = {
     "work.show"({ workId }, { access }) {
       const work = storage.workItem(workId, visible(access));
@@ -68,8 +90,10 @@ export function createRecoveredWorkProjection({
       if (!row)
         return refuse("not-found", "No such work is visible to the viewer.");
       const { attempt } = work;
+      const ranOn = ranOnOf(attempt, access);
       return succeed({
         row,
+        ...(ranOn ? { ranOn } : {}),
         ...(history ? { approvalHistory: history } : {}),
         activeAttempt: attempt?.terminal === null ? attempt.number : null,
       });

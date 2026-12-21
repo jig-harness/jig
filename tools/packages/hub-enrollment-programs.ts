@@ -18,6 +18,7 @@ export interface JoinAs {
 }
 
 const LABEL = "runner \u009b31m\u202e\u{e0041}";
+const SETTLED_LABEL = "runner 31m";
 /** A child's output as lines, read as they arrive. */
 async function* lines(output: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder();
@@ -118,7 +119,7 @@ export function enrollmentPrograms(
     if (!shown?.value) throw new HubFixtureError(await errors);
     const notice = JSON.parse(shown.value);
     expect(await administer(["joins"])).toMatchObject([
-      { userCode: notice.userCode, status: "pending" },
+      { userCode: notice.userCode, label: as.label, status: "pending" },
     ]);
     const approve = (keyFingerprint: string, code?: number) =>
       administer(
@@ -160,7 +161,7 @@ export function enrollmentPrograms(
     expect(await host("status")).toMatchObject({ hostId, grantRevision: 1 });
     expect(await host("restart")).toMatchObject({ grantRevision: 2 });
     expect(await administer(["hosts"])).toMatchObject([
-      { hostId, label: LABEL, status: "active", grantRevision: 2 },
+      { hostId, label: SETTLED_LABEL, status: "active", grantRevision: 2 },
     ]);
     expect(await administer(["revoke", "host", hostId])).toMatchObject({
       hostId,
