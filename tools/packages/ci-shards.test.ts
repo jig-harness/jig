@@ -59,6 +59,14 @@ const VALID_DIGEST = `18.7-alpine@sha256:${"a".repeat(64)}`;
 
 const URL_GUARD = `: "\${JIG_HUB_POSTGRES_TEST_URL:?missing}"`;
 
+const boundaryStep = (
+  loadYaml(readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8")) as {
+    jobs: { packages: { steps: { name?: string; run?: string }[] } };
+  }
+).jobs.packages.steps.find(
+  (step) => step.name === "Run package boundary checks",
+);
+
 function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
   const wfHeader = overrides.wfHeader ?? "";
   const matrix = overrides.matrix ?? "        shard: [boundary, one]";
@@ -103,7 +111,14 @@ function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
     "        run: bun install",
     "      - name: Run package boundary checks",
     `        if: ${overrides.boundaryIf ?? `${EXPR} matrix.shard == 'boundary' }}`}`,
-    "        run: bun run packages",
+    "        env:",
+    `          EVENT_NAME: ${EXPR} github.event_name }}`,
+    `          BEFORE_SHA: ${EXPR} github.event.before }}`,
+    "        run: |",
+    ...(overrides.boundaryRun ?? boundaryStep?.run ?? "")
+      .trimEnd()
+      .split("\n")
+      .map((line) => `          ${line}`),
     "      - id: hub-postgres",
     `        if: ${pgIf}`,
     "        env:",
@@ -367,6 +382,15 @@ test("workflow validation rejects a skipped package boundary shard", () => {
   );
   expect(validateWorkflowShards(dir, shards)).toContain(
     "packages boundary step must run on the boundary shard",
+  );
+});
+
+test("workflow validation rejects a no-op package boundary shard", () => {
+  const { dir, shards } = makeFixtureRepo(
+    minimalValidWorkflow({ boundaryRun: "echo noop" }),
+  );
+  expect(validateWorkflowShards(dir, shards)).toContain(
+    "packages boundary step must run package checks against the event's base",
   );
 });
 
