@@ -240,8 +240,8 @@ export class PushSettings {
     this.#maxDevices = reply.maxDevices;
     this.#activeCount = reply.activeCount;
     this.#termDays = reply.termDays;
-    this.#offered = Boolean(reply.enabled && reply.vapidPublicKey);
-    if (!this.#offered) {
+    this.#offered = false;
+    if (!reply.enabled || !reply.vapidPublicKey) {
       this.#hubState = "disabled";
       this.#vapidPublicKey = undefined;
       this.#subscriptionId = undefined;
@@ -249,6 +249,7 @@ export class PushSettings {
       this.#notice = "Push notifications are off on this Hub.";
       return;
     }
+    this.#offered = true;
     this.#hubState = "enabled";
     this.#vapidPublicKey = reply.vapidPublicKey;
     this.#subscriptionId = reply.subscription?.subscriptionId;
