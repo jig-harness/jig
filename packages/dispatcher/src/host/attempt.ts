@@ -122,6 +122,7 @@ export interface LaunchLedger {
     handOver: () => Promise<
       { readonly applied: AppliedProof } | { readonly refused: RefusalProof }
     >,
+    beforeHandOver?: () => Promise<void>,
   ): Promise<{ readonly state: string; readonly code?: string }>;
   exited(
     workId: string,
@@ -170,6 +171,13 @@ export interface HostPorts {
   readonly refuses?: (offer: Offer) => string | undefined;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
+  /** A refused conflict can be reported once any admitted launch is burned. */
+  readonly conflictRefusal?: (
+    offer: Offer,
+    grant: Grant,
+    signal: AbortSignal,
+    afterAdmission: boolean,
+  ) => Promise<(() => Promise<void>) | undefined>;
   /** Optional Linear pickup reader and idempotent claim handler. */
   readonly linear?: {
     readonly readIssue: (
@@ -625,7 +633,15 @@ export function hostAttempts(
     ledger: LaunchLedger,
     { workflow, commit, order: orderOf }: Assignment,
     frozen: Parameters<Assignment["order"]>[0],
-    { signIn, signal }: { signIn: SignIn; signal: AbortSignal },
+    {
+      signIn,
+      signal,
+      beforeHandOver,
+    }: {
+      signIn: SignIn;
+      signal: AbortSignal;
+      beforeHandOver: () => Promise<void>;
+    },
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
     const runId = randomId();
@@ -688,6 +704,7 @@ export function hostAttempts(
             },
           };
         },
+        beforeHandOver,
       )
       .catch(async (error: unknown) => {
         await session?.end();
@@ -738,6 +755,13 @@ export function hostAttempts(
     const { signal } = halt;
     const { workId, attempt } = grant;
     const assignment = assign(offer, grant);
+    const staleConflict = (afterAdmission: boolean) =>
+      ports.conflictRefusal?.(offer, grant, signal, afterAdmission);
+    const beforeSetup = await staleConflict(false);
+    if (beforeSetup) {
+      await beforeSetup();
+      return "refused-before-launch";
+    }
     const workspace: Workspace = workspaceOf(offer, grant);
     const evidence = async (name: string, timeoutMs: number) =>
       workspace.freeze(
@@ -758,9 +782,20 @@ export function hostAttempts(
     const ready = await readyToLaunch(claimed, signal, () => read(READ_MS));
     if (!ready) return "refused-before-launch";
     const { signIn, frozen } = ready;
+    const prevented = new ProgramFailed("The attempt can no longer launch");
+    let refusal: (() => Promise<void>) | undefined;
+    const beforeHandOver = async () => {
+      refusal = await staleConflict(true);
+      if (refusal || signal.aborted) throw prevented;
+    };
     const started = await launch(claimed, ledger, assignment, frozen, {
       signIn,
       signal,
+      beforeHandOver,
+    }).catch(async (error: unknown) => {
+      if (error !== prevented) throw error;
+      await refusal?.();
+      return undefined;
     });
     if (!started) return "refused-before-launch";
     const { session, order, runId, mismatch } = started;

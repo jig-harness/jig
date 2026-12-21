@@ -22,6 +22,14 @@ const momentOf = (value: unknown): number => {
 };
 const revisionOf = (shown: Json) => momentOf(shown.updated_at);
 
+/** How many commits GitHub counts in a pull request, if it says so. */
+export const commitsOf = ({
+  commits,
+}: Readonly<Record<string, unknown>>): number | undefined =>
+  typeof commits === "number" && Number.isSafeInteger(commits) && commits >= 0
+    ? commits
+    : undefined;
+
 export function githubTracker(api: string, repo: string, token: () => string) {
   const { ask, readable } = githubApi(api, repo, token);
 
@@ -92,7 +100,36 @@ export function githubTracker(api: string, repo: string, token: () => string) {
         baseBranch,
         text: typeof pull.body === "string" ? pull.body : "",
         mergedAtMs: momentOf(pull.merged_at),
+        commits: commitsOf(pull),
       };
+    },
+
+    /** Every path changed by a pull request (including both sides of a
+     * rename), or undefined if incomplete. */
+    async pullFiles(prNumber: number): Promise<readonly string[] | undefined> {
+      const namesOf = (entry: unknown): readonly string[] | undefined => {
+        const { filename, previous_filename: previous } = object(entry);
+        if (typeof filename !== "string" || !filename) return undefined;
+        if (previous === undefined) return [filename];
+        return typeof previous === "string" && previous
+          ? [filename, previous]
+          : undefined;
+      };
+      const files = new Set<string>();
+      for (let page = 1; page <= 30; page += 1) {
+        const shown = readable(
+          await ask(`/pulls/${prNumber}/files?per_page=${PAGE}&page=${page}`),
+        );
+        if (!Array.isArray(shown)) return undefined;
+        for (const entry of shown) {
+          const names = namesOf(entry);
+          if (!names) return undefined;
+          for (const name of names) files.add(name);
+        }
+        if (shown.length < PAGE) return [...files];
+      }
+      // GitHub caps the list at 3,000 files; fail closed when truncated.
+      return undefined;
     },
 
     issue,
