@@ -40,6 +40,14 @@ function setCurrent(node: HTMLAnchorElement, current: boolean): void {
   else node.removeAttribute("aria-current");
 }
 
+function showCapacityWait(count: HTMLElement, waiting: boolean): void {
+  if (count.hidden === !waiting) return;
+  count.hidden = !waiting;
+  if (waiting)
+    count.append("!", h("span", "sr-only", " Work waits for account capacity"));
+  else count.replaceChildren();
+}
+
 export class Frame {
   readonly root: HTMLElement;
   readonly find = h("button", "app-tool search-button", icon("search", 19));
@@ -57,13 +65,7 @@ export class Frame {
     nav.setAttribute("aria-label", "Relay");
     for (const [section, label] of tabs) {
       const count = h("b", `count ${section}`);
-      if (section === "health") {
-        count.hidden = true;
-        count.append(
-          "!",
-          h("span", "sr-only", " Work waits for account capacity"),
-        );
-      }
+      if (section === "health") count.hidden = true;
       const node = link("", relayHref(section));
       node.append(icon(section, 19), label, count);
       nav.append(node);
@@ -104,7 +106,7 @@ export class Frame {
       node.hidden = listed && name !== "work";
       setCurrent(node, name === shown);
       if (name === "health") {
-        count.hidden = !state.capacityWaiting;
+        showCapacityWait(count, state.capacityWaiting ?? false);
         continue;
       }
       const [number, words] = waiting[name] ?? [0, ""];
