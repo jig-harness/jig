@@ -16,10 +16,9 @@ the repository, and a contributor can skip them.
 ## Commits and pull requests
 
 - Conventional Commits (`feat:`, `docs:`, `chore:`, …), on feature branches
-  with pull requests against `main`. Hosted hub program work targets the
-  `hub-1.0` [program branch](GLOSSARY.md#program-branch) instead, and `main`
-  stays frozen meanwhile.
-  There, code with no place in the target architecture is
+  with pull requests against `main`. The hosted hub's
+  [program branch](GLOSSARY.md#program-branch), `hub-1.0`, is merged and takes
+  no more work. As it was there, code with no place in the target architecture is
   deleted once kept code no longer imports it, and the delivery tooling keeps
   working at every step
   ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
@@ -131,7 +130,7 @@ for collection setup and the checks before removal.
 Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECYCLE.md):
 
 1. Before opening, read your whole diff against the pull request's base
-   (`main`, or `hub-1.0` for program work) as a reviewer would and run
+   (`main`) as a reviewer would and run
    `bun run gates`.
 2. Open the pull request as a draft. Jig's AI reviewer reviews drafts
    (`drive.reviews_drafts: true`), so the reviewers that skip drafts spend
