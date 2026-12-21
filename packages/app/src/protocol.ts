@@ -227,6 +227,7 @@ export class ViewerProtocol {
     const id = `r-${randomHex(16)}`;
     const headers = new Headers({
       accept: acceptOf(kind),
+      "x-jig-host-capacity-reason": "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });

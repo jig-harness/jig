@@ -1,7 +1,7 @@
 // Scope: the viewer definitions of the hosted hub contract, part 1 of
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/viewer.schema.json.
 import { type TProperties, Type } from "typebox";
-import { OneOf, OpaqueMap } from "../portable.ts";
+import { BoundedCode, OneOf, OpaqueMap } from "../portable.ts";
 
 /** A host reports the three slot counts together. */
 function capacityEntry(properties: TProperties) {
@@ -11,6 +11,7 @@ function capacityEntry(properties: TProperties) {
       Type.Object(
         {
           ...properties,
+          limitedBy: Type.Optional(BoundedCode),
           totalSlots: slots,
           usedSlots: slots,
           availableSlots: slots,

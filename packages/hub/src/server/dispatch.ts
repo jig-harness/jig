@@ -33,6 +33,7 @@ import {
   type ReplyContext,
   type ReplyCorrelation,
   replyTraceId,
+  withoutHostCapacityReason,
   withoutViewerTiming,
 } from "./reply.ts";
 import {
@@ -321,7 +322,10 @@ async function dispatchMessage(
   if (!context.accepting()) throw new RequestRefusal("recovery-paused");
   const answer =
     local ?? (await replyForRoute(context, request, route.name, correlation));
-  const reply = request.workTiming ? answer : withoutViewerTiming(answer);
+  const timed = request.workTiming ? answer : withoutViewerTiming(answer);
+  const reply = request.hostCapacityReason
+    ? timed
+    : withoutHostCapacityReason(timed);
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {
@@ -412,6 +416,7 @@ async function authenticateRequest(
       headers.get("accept") === WORK_TIMING_ACCEPT ||
       headers.get("accept") === VIEWER_ICONS_ACCEPT,
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
+    hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,

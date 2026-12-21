@@ -62,13 +62,21 @@ function statusOf(
   quarantined: boolean,
 ): HostCapacityEntry["status"] {
   if (host.status === "revoked") return "revoked";
-  // An older dispatcher reports only what changed. Its feed requests show that
+  // A dispatcher may report only what changed. Its feed requests show that
   // it is there, and its last report still holds.
   const contactMs = Math.max(sample?.seen ?? 0, askedAtMs);
   if (sample?.boot !== host.boot || nowMs - contactMs > STALE_MS)
     return "offline";
   if (quarantined) return "quarantined";
   return sample.report.degraded ? "degraded" : "online";
+}
+
+function capacityReason(
+  boot: string,
+  sample: ReturnType<RecoveredHubStorage["hostCapacityFacts"]>["sample"],
+) {
+  const limitedBy = sample?.boot === boot ? sample.report.limitedBy : undefined;
+  return limitedBy === undefined ? {} : { limitedBy };
 }
 
 export function createHostCapacity({
@@ -129,6 +137,7 @@ export function createHostCapacity({
         lastSeenAtMs,
         incarnation: boot,
         packageSetStatus: "compatible" as const,
+        ...capacityReason(boot, sample),
         accountWalls:
           all && sample?.boot === boot ? (report?.accountWalls ?? []) : [],
         circuitBreakerStates: [],

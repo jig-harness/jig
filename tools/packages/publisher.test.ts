@@ -908,12 +908,33 @@ test("the hub records the proposal and the end that the publisher reports", asyn
       host.reports.push(result);
     },
   });
-  const request = host.request(host.propose(host.patch()));
+  const executionMeta = {
+    place: "process",
+    procedure: "do-item",
+    model: "example-model",
+    exitCode: 0,
+    durationMs: 42,
+  };
+  const request = {
+    ...host.request(host.propose(host.patch())),
+    executionMeta,
+  };
   expect(await started.publish(request)).toEqual(published);
   using db = new Database(hub.config.databasePath, { readonly: true });
   expect(db.query("SELECT terminal, patch_digest FROM attempt").all()).toEqual([
     { terminal: "completed", patch_digest: digestOf(host.patch()) },
   ]);
+  expect(host.reports[0]).toMatchObject({
+    resultKind: "proposal",
+    executionMeta,
+  });
+  expect(
+    db
+      .query(
+        "SELECT json_extract(details, '$.execution.place') AS place FROM observation WHERE json_extract(details, '$.resultKind')='proposal'",
+      )
+      .get(),
+  ).toEqual({ place: "process" });
 });
 
 test("an operator-resolved push gives publication recovery no authority", async () => {

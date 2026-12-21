@@ -28,6 +28,8 @@ import {
   enrollmentScratch,
   openHost,
   openHub,
+  request,
+  type TestHub,
 } from "./hub-enrollment-fixture.ts";
 import { OFFER, workIdOf, workOffers } from "./hub-offer-fixture.ts";
 
@@ -177,6 +179,20 @@ export async function eventually<T>(
   }
 }
 
+interface FleetFixture {
+  readonly hub: TestHub;
+  readonly feeds: Map<string, HubHandler>;
+  readonly offerWork: Awaited<ReturnType<typeof workOffers>>;
+  readonly rememberTarget: (
+    offerId: string,
+    target: {
+      targetKind: "pickup";
+      itemId: string;
+      baseSha: string;
+    },
+  ) => void;
+}
+
 /** `files` are in the repository beside its README. `rollout` is what the Hub
  * needs for rolling upgrades, from the dispatcher's digest. */
 export async function openExecutionHost(
@@ -188,7 +204,9 @@ export async function openExecutionHost(
   ) => ReturnType<
     NonNullable<NonNullable<Parameters<typeof openHub>[2]>["rollout"]>
   >,
+  options: { fleet?: FleetFixture; totalSlots?: number } = {},
 ) {
+  const { fleet, totalSlots } = options;
   const scratch = enrollmentScratch({ realTime: true });
   const at = (...parts: string[]) => join(scratch.directory, ...parts);
   const home = await installInto(suite, `host-${name}`);
@@ -205,15 +223,39 @@ export async function openExecutionHost(
   const targets = new Map<string, ReturnType<typeof targetOf>>();
   const feed = scriptedFeed();
   const hostPackage = measureProgram(program);
-  const hub = await openHub(scratch, "hub", {
-    hostPackage,
-    offeredTarget: (offerId) => targets.get(offerId),
-    feed: feed.handler,
-    ...(rollout ? { rollout: () => rollout(`sha256:${hostPackage}`) } : {}),
-  });
+  const feeds = fleet?.feeds ?? new Map<string, HubHandler>();
+  const rememberTarget =
+    fleet?.rememberTarget ??
+    ((offerId, target) => {
+      targets.set(offerId, target);
+    });
+  const hub: TestHub =
+    fleet?.hub ??
+    (await openHub(scratch, "hub", {
+      hostPackage,
+      offeredTarget: (offerId) => targets.get(offerId),
+      feed: (input) => {
+        const { principal } = input;
+        const found =
+          principal.kind === "host"
+            ? hub.hub.findCredential(principal.credentialId)
+            : undefined;
+        const id = found?.enrollment.hostId;
+        if (id) hub.hub.feedAsked(id);
+        return ((id && feeds.get(id)) || feed.handler)(input);
+      },
+      ...(rollout ? { rollout: () => rollout(`sha256:${hostPackage}`) } : {}),
+    }));
   const host = openHost(scratch, hub, "host", hostPackage);
-  await host.join();
-  const offerWork = await workOffers(hub, scratch);
+  const enrolled = await host.join({
+    ...request,
+    ...(totalSlots !== undefined
+      ? { scope: { repositories: [REPO], queues: ["default"] } }
+      : {}),
+    totalSlots: totalSlots ?? request.totalSlots,
+  });
+  feeds.set(enrolled.hostId, feed.handler);
+  const offerWork = fleet?.offerWork ?? (await workOffers(hub, scratch));
 
   const issue = {
     state: "open",
@@ -361,6 +403,11 @@ export async function openExecutionHost(
   return {
     hub,
     host,
+    peer: (name: string, totalSlots: number) =>
+      openExecutionHost(suite, name, files, undefined, {
+        fleet: { hub, feeds, rememberTarget, offerWork },
+        totalSlots,
+      }),
     baseSha,
     setIssue,
     configure,
@@ -420,7 +467,7 @@ export async function openExecutionHost(
       await offerWork(host, stored);
       const { item = ITEM, offerId = OFFER, evaluation = 1 } = edit;
       const target = targetOf(item);
-      targets.set(offerId, target);
+      rememberTarget(offerId, target);
       const labels = edit.labels?.map((name) => ({ name }));
       if (item !== ITEM) setIssue(labels && { labels }, item);
       const offer: Omit<Offer, "streamSeq"> = {
@@ -446,7 +493,7 @@ export async function openExecutionHost(
         child.kill("SIGKILL");
         await child.exited;
       }
-      await hub[Symbol.asyncDispose]();
+      if (!fleet) await hub[Symbol.asyncDispose]();
       scratch[Symbol.dispose]();
     },
   };

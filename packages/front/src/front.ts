@@ -60,6 +60,7 @@ const PASSED = [
   "origin",
   "traceparent",
   "x-jig-csrf",
+  "x-jig-host-capacity-reason",
   "x-jig-instance-id",
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
