@@ -383,6 +383,26 @@ test.each([
     "over two lines",
     `error: denied for ghp_${SECRET.slice(0, 18)}\n${stamp}${SECRET.slice(18)}`,
   ],
+  [
+    "that breaks early",
+    `error: denied for ghp_${SECRET.slice(0, 3)}\n${stamp}${SECRET.slice(3)}`,
+  ],
+  [
+    "with text after its second line",
+    `error: denied for ghp_${SECRET.slice(0, 18)}\n${SECRET.slice(18)} was refused`,
+  ],
+  [
+    "of another kind over two lines",
+    `error: Authorization: Bearer ${SECRET.slice(0, 18)}\n${SECRET.slice(18)}`,
+  ],
+  [
+    "with a name over two lines",
+    `error: {"refresh_token": "${SECRET.slice(0, 18)}\n${SECRET.slice(18)}"}`,
+  ],
+  [
+    "in an address over two lines",
+    `error: https://bot:${SECRET.slice(0, 18)}\n${SECRET.slice(18)}@example.com refused`,
+  ],
   ["at the cut of a line", `error: ${"x".repeat(460)} ghp_${SECRET}`],
   [
     "in a key block",
@@ -444,4 +464,13 @@ test("a job that is a failed check of its own is not read twice", async () => {
   expect(
     readFileSync(join(root, "requests"), "utf8").match(/\/logs$/gm),
   ).toHaveLength(2);
+});
+
+test("a masked credential takes no other line with it", async () => {
+  const excerpt = await excerptOfLog(
+    `error: ghp_${SECRET}\n  expected 12 to be 15\nnpm_config_cache=/tmp/cache`,
+  );
+  expect(excerpt).toBe(
+    "error: ***\n  expected 12 to be 15\nnpm_config_cache=/tmp/cache",
+  );
 });

@@ -11,14 +11,27 @@ const TAIL = "[Log tail]";
 /** A line that would read as one of the excerpt's own headings. */
 const HEADING = /^[ \t]*(?=\[(?:Failed job|Log tail)\b|Failed step:)/gm;
 
-/** The rest of a credential that goes on alone on the next lines. */
-const WRAPPED = String.raw`(?:\n[ \t]*[\w+/=.-]{4,}(?=\n|$))*`;
+/** The rest of a credential on the next line: alone there, or a run that has a
+ * digit, as few words do. */
+const NEXT = String.raw`\n[ \t]*(?:[\w+/=.-]{4,}(?=\n|$)|(?=[\w+/=-]*\d)[\w+/=-]{8,})`;
+/** What a credential starts with. Its length counts over all its lines. */
 const CREDENTIALS = [
-  String.raw`\b(?:gh[pousr]_|github_pat_|glpat-|npm_|xox[abprs]-|AKIA)[\w-]{8,}`,
-  String.raw`\bsk-[\w-]{20,}`,
-  String.raw`-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:\\n|[\w+/=])*`,
-].map((shape) => new RegExp(shape + WRAPPED, "g"));
-const ADDRESS_LOGIN = /(:\/\/)[^/\s:@]{0,256}:[^/\s@]{1,1024}@/g;
+  String.raw`(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|glpat-|npm_(?![a-z]+_)|xox[abprs]-|AKIA|AIza|ya29\.|1\/\/|eyJ|sk-(?:ant-|proj-)?)`,
+  String.raw`\b[Bb]earer\s+`,
+  String.raw`\b(?:access_token|refresh_token|id_token|client_secret|oauth_token)\\?["']?\s*[:=]\s*\\?["']?`,
+].map(
+  (start) =>
+    new RegExp(
+      String.raw`${start}(?:[\w+/=.~-]{8,}|[\w+/=.~-]*(?=${NEXT}))(?:${NEXT})*`,
+      "g",
+    ),
+);
+const KEY_BLOCK = new RegExp(
+  String.raw`-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:\\n|[\w+/=])*(?:${NEXT})*`,
+  "g",
+);
+const ADDRESS_LOGIN =
+  /(:\/\/)[^/\s:@]{0,256}:[^/\s@]{1,1024}(?:\n[ \t]*[^/\s@]{1,1024})?@/g;
 
 const BUN_FAIL = /^\(fail\) /;
 const ESLINT = /^\d+:\d+\s+error\s/;
@@ -52,10 +65,12 @@ export type JobLog = {
 /** Actions masks the values it knows. It misses one with a color inside, and one
  * nobody told it, so known shapes go before anything is selected or cut. */
 const masked = (text: string) =>
-  CREDENTIALS.reduce(
-    (left, shape) => left.replace(shape, "***"),
-    redactOAuthSecrets(text),
-  ).replace(ADDRESS_LOGIN, "$1***@");
+  redactOAuthSecrets(
+    [KEY_BLOCK, ...CREDENTIALS].reduce(
+      (left, shape) => left.replace(shape, "***"),
+      text.replace(ADDRESS_LOGIN, "$1***@"),
+    ),
+  );
 
 function logText(log: string): string {
   const text = Bun.stripANSI(log)
