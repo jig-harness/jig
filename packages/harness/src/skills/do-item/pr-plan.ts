@@ -72,7 +72,6 @@ import {
 } from "../../../../../plugin/shared/drive/pr-conventions.ts";
 import {
   findCodeowners,
-  findPrTemplates,
   issueLinkLine,
   listNativeStacks,
   listOpenPulls,
@@ -99,6 +98,11 @@ import {
   uncountedNote,
 } from "./lib/change-size.ts";
 import { prDiffContext, type Signal } from "./lib/pr-diff-context.ts";
+import {
+  formatPrBodyLines,
+  type PlannedPrBody,
+  readBasePrBodyGuidance,
+} from "./lib/pr-instructions.ts";
 import { lookup } from "../../../../../plugin/shared/rule-matcher.ts";
 import { linkKeyFor } from "./lib/link-key.ts";
 import { trackerConfigFrom } from "../../../../../plugin/shared/tracker/config.ts";
@@ -169,7 +173,7 @@ interface OpenPlan {
     /** The pattern rendered for the issue's key and title; `null` without both. */
     rendered: string | null;
   };
-  body: { templates: string[]; issueLink: string | null };
+  body: PlannedPrBody;
   size: {
     changedLines: number;
     budget: number | null;
@@ -643,6 +647,12 @@ async function buildOpenPlan(opts: {
     policy,
     `${remote}/${integration}`,
   );
+  const bodyGuidance = await readBasePrBodyGuidance(
+    root,
+    remote,
+    base,
+    warnings,
+  );
   if (labels.length > 0)
     warnings.push(
       `gh pr create fails when a label does not exist in the repository; the labels are ${labels.join(", ")}`,
@@ -659,7 +669,7 @@ async function buildOpenPlan(opts: {
     openAs,
     title: planTitle(title, policy.titlePattern, issue, opts.issueJson),
     body: {
-      templates: findPrTemplates(root),
+      ...bodyGuidance,
       issueLink:
         issue === null
           ? null
@@ -711,11 +721,7 @@ function formatOpenPlan(plan: OpenPlan): string {
   for (const cmd of plan.afterCreate)
     lines.push(`then:        ${cmd.map(shellQuote).join(" ")}`);
   lines.push(titleLine(plan.title));
-  lines.push(
-    `template:    ${plan.body.templates.length === 0 ? "none" : plan.body.templates.join(", ")}`,
-  );
-  if (plan.body.issueLink !== null)
-    lines.push(`issue link:  ${plan.body.issueLink}`);
+  lines.push(...formatPrBodyLines(plan.body));
   lines.push(
     `size:        ${plan.size.changedLines} changed lines${plan.size.budget === null ? "" : ` of ${plan.size.budget}`}${plan.size.acceptedReason === null ? "" : ` (over budget, accepted: ${plan.size.acceptedReason})`}${uncountedNote(plan.size.uncounted)}`,
   );
