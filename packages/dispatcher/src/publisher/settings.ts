@@ -15,6 +15,7 @@ import {
   type StoredToken,
 } from "@jig/protocol/token-file";
 
+import { type LinearSettings, linearSettings } from "./linear-settings.ts";
 import {
   mergeSettings,
   type MergeSettings,
@@ -36,6 +37,7 @@ export interface PublisherSettings {
    * file, and of each round and follow-up. On unless turned off. */
   readonly approval: boolean;
   readonly merge?: MergeSettings;
+  readonly linear?: LinearSettings;
   /** The owner may give that approval in the dashboard. */
   readonly dashboardApproval?: boolean;
   /** Both addresses of one GitHub server, so that the repository it describes
@@ -53,6 +55,7 @@ const FIELDS = [
   "dashboardApproval",
   "server",
   "merge",
+  "linear",
 ];
 const SLUG = /^[a-z0-9-]{1,39}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
 const PERSON = /^[^\p{Cc}<>]{1,128}$/u;
@@ -79,6 +82,18 @@ function forgeOf(server: unknown): PublisherSettings["forge"] {
     git,
     api: git === GITHUB ? "https://api.github.com" : `${git}/api/v3`,
   };
+}
+
+function committerOf(value: unknown): PublisherSettings["committer"] {
+  const { name, email } = record(value, "committer");
+  if (
+    typeof name !== "string" ||
+    typeof email !== "string" ||
+    !PERSON.test(name) ||
+    !PERSON.test(email)
+  )
+    return fail("committer");
+  return { name, email };
 }
 
 export function parseSettings(text: string): PublisherSettings {
@@ -115,23 +130,17 @@ export function parseSettings(text: string): PublisherSettings {
   if (typeof approval !== "boolean") return fail("approval");
   if (dashboardApproval !== undefined && typeof dashboardApproval !== "boolean")
     return fail("dashboardApproval");
-  const { name, email } = record(settings.committer, "committer");
-  if (
-    typeof name !== "string" ||
-    typeof email !== "string" ||
-    !PERSON.test(name) ||
-    !PERSON.test(email)
-  )
-    return fail("committer");
   const merge = mergeSettings(settings.merge);
+  const linear = linearSettings(settings.linear, repositories);
   return {
     ...(merge ? { merge } : {}),
+    ...(linear ? { linear } : {}),
+    ...(dashboardApproval === true ? { dashboardApproval } : {}),
     repositories,
     resolveThreads,
     tokenFile,
     approval,
-    ...(dashboardApproval === true ? { dashboardApproval } : {}),
-    committer: { name, email },
+    committer: committerOf(settings.committer),
     forge: forgeOf(server),
   };
 }
@@ -157,8 +166,12 @@ function readPrivate(path: string): string {
   }
 }
 
-export const readSettings = (path: string): PublisherSettings =>
-  parseSettings(readPrivate(path));
+export function readSettings(path: string): PublisherSettings {
+  const settings = parseSettings(readPrivate(path));
+  for (const org of Object.values(settings.linear ?? {}))
+    storedToken(org.tokenFile);
+  return settings;
+}
 
 /** The token as its file holds it now, also when it has ended. */
 export function storedToken(path: string): StoredToken {

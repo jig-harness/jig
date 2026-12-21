@@ -8,15 +8,22 @@ import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
 import { openEffectJournal } from "../effects/journal.ts";
 import { effectLedger } from "../effects/ledger.ts";
+import {
+  linearClient,
+  linearRoute,
+  parseLinearWorkId,
+} from "../publisher/linear.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { createPublisher } from "../publisher/publish.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
-import { readSettings, storedToken } from "../publisher/settings.ts";
+import { readSettings, storedToken, tokenUse } from "../publisher/settings.ts";
 import type { Finished, HostPorts } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
+import { claimLinearIssue, observeLinearClaim } from "./linear-claim.ts";
+import { ProgramFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
 
 type Recovery = Omit<Finished, "answer" | "files">;
@@ -31,6 +38,7 @@ type Effects = Pick<
   | "finish"
   | "refuses"
   | "over"
+  | "linear"
   | "mergeTick"
   | "mergePrivatePaths"
   | "publicationApproved"
@@ -52,8 +60,13 @@ function claimOf({ offer, grant }: Held) {
   if (target.targetKind === "pickup")
     return { ...claim, baseSha: target.baseSha, baseBranch: target.baseBranch };
   if (target.targetKind === "followup") {
-    const { prNumber, mergeSha, baseBranch } = target;
-    return { ...claim, baseSha: mergeSha, baseBranch, followup: { prNumber } };
+    const { prNumber, mergeSha, baseBranch, issueWorkId } = target;
+    return {
+      ...claim,
+      baseSha: mergeSha,
+      baseBranch,
+      followup: { prNumber, ...(issueWorkId ? { issueWorkId } : {}) },
+    };
   }
   const { kind, target: pull } = roundOf(offer) ?? {};
   return (
@@ -107,6 +120,11 @@ export function hostEffects(
     /** Of a launch the ledger knows itself whether it can still run. */
     async observe(effect) {
       const { request } = effect;
+      if (
+        request.effectKind === "tracker.write" &&
+        request.workId.startsWith("issue:")
+      )
+        return await observeLinearClaim(settings, request as ClaimRequest, now);
       return request.effectKind === "git.push" ||
         request.effectKind === "forge.write" ||
         request.effectKind === "tracker.write"
@@ -150,8 +168,31 @@ export function hostEffects(
       log("waiting", { workId, attempt, ...cause }),
   });
 
+  const linearPort: HostPorts["linear"] = settings.linear
+    ? {
+        async readIssue(workId, repo, limits, options) {
+          const checked = linearRoute(settings.linear, workId, repo);
+          if ("refusal" in checked) throw new ProgramFailed(checked.refusal);
+          const { work, org } = checked.route;
+          const client = linearClient(
+            work.organizationId,
+            org.endpoint,
+            tokenUse.of(org.tokenFile),
+          );
+          const read = await client.readIssue(work.teamId, work.itemId, {
+            ...options,
+            ...limits,
+          });
+          return read.issue;
+        },
+        claim: (offer, grant, signal) =>
+          claimLinearIssue({ settings, offer, grant, ledger, now, signal }),
+      }
+    : undefined;
+
   const mergeTick = publisherMergeCycle(config, settings, hub, now, log);
   return {
+    ...(linearPort ? { linear: linearPort } : {}),
     ...(mergeTick && settings.merge
       ? {
           mergeTick,
@@ -189,10 +230,21 @@ export function hostEffects(
       };
     },
     ledger: { ...ledger, recover },
-    refuses: ({ repo }) =>
-      settings.repositories.includes(repo)
-        ? undefined
-        : "The publisher's settings do not name the repository",
+    refuses(offer) {
+      if (!settings.repositories.includes(offer.repo))
+        return "The publisher's settings do not name the repository";
+      const linearWork =
+        offer.target.targetKind === "pickup" && parseLinearWorkId(offer.workId)
+          ? offer.workId
+          : offer.target.targetKind === "followup" &&
+              offer.target.issueWorkId &&
+              parseLinearWorkId(offer.target.issueWorkId)
+            ? offer.target.issueWorkId
+            : undefined;
+      if (!linearWork) return undefined;
+      const checked = linearRoute(settings.linear, linearWork, offer.repo);
+      return "refusal" in checked ? checked.refusal : undefined;
+    },
     publicationApproved: (event) => {
       decisions.set(keyOf(event.payload), event);
     },
@@ -227,3 +279,4 @@ export function hostEffects(
 }
 
 type Published = Parameters<ReturnType<typeof createPublisher>["observe"]>[0];
+type ClaimRequest = Parameters<typeof observeLinearClaim>[1];

@@ -1,6 +1,6 @@
 // A viewer may restore one spent claim slot after an attempt ends. The slot
 // and its request are recorded by the same recovered writer.
-import { madeEffect } from "./publication.ts";
+import { madeEffect, openedPulls } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
 import { canonicalJson, repoPartition } from "./records.ts";
@@ -30,6 +30,33 @@ interface PublicationObstacle {
   readonly merged?: true;
 }
 
+function pullLocationFor(
+  tx: Queries,
+  workId: string,
+  publications: readonly { readonly number: string | null }[],
+) {
+  const issue = sourceIssue(tx, workId);
+  const openedByNumber = new Map(
+    (issue ? openedPulls(tx, issue) : []).map((one) => [
+      one.pullId.split(":").at(-1),
+      sourceItemOf(one.pullId),
+    ]),
+  );
+  const fallbackPartition =
+    issue?.repo &&
+    repoPartition(issue.partition.slice("tracker:".length), issue.repo);
+  return publications.map(({ number }) => {
+    const pullRef = number ? openedByNumber.get(number) : undefined;
+    const partition = pullRef?.partition ?? fallbackPartition;
+    if (!partition || !number || !/^[1-9]\d{0,7}$/.test(number))
+      return undefined;
+    return {
+      partition,
+      target: pullRef?.item ?? canonicalJson(["pull", Number(number)]),
+    };
+  });
+}
+
 /** A past publication is safe to retry only when its PR is known to be
  * closed without a merge. Missing or overtaken evidence leaves it blocked.
  * Every earlier attempt is closed here, so a reservation it never consumed can
@@ -53,17 +80,13 @@ export function retryPublicationObstacle(
       AND json_extract(target_body,'$.action')='pr-open' AND ${madeEffect}`,
   );
   if (!publications.length) return undefined;
-  const issue = sourceIssue(tx, workId);
-  const partition =
-    issue?.repo &&
-    repoPartition(issue.partition.slice("tracker:".length), issue.repo);
   let blocked = false;
-  for (const { number } of publications) {
-    if (!partition || !number || !/^[1-9]\d{0,7}$/.test(number)) {
+  for (const location of pullLocationFor(tx, workId, publications)) {
+    if (!location) {
       blocked = true;
       continue;
     }
-    const target = canonicalJson(["pull", Number(number)]);
+    const { partition, target } = location;
     const pull = first<{ source_state: string | null; trust: string | null }>(
       tx,
       sql`SELECT source_state,json_extract(family_revision,'$.state.trust') AS trust

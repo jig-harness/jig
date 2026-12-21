@@ -35,7 +35,7 @@ import {
   type FollowupTarget,
   readMerge,
 } from "./followup.ts";
-import { readOpenIssue } from "./issue.ts";
+import { type Issue, readOpenIssue } from "./issue.ts";
 import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { aloneInUnit, ProgramFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
@@ -86,6 +86,8 @@ interface Assignment {
   readonly base: string;
   /** What the source says now. Throws when the work may not start on it. */
   readonly read: (signal: AbortSignal, timeoutMs: number) => Promise<Evidence>;
+  /** Optional idempotent tracker claim before taking the initial snapshot. */
+  readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
   readonly order: (frozen: ReturnType<Workspace["freeze"]>) => Order;
 }
 
@@ -153,6 +155,20 @@ export interface HostPorts {
   readonly refuses?: (offer: Offer) => string | undefined;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
+  /** Optional Linear pickup reader and idempotent claim handler. */
+  readonly linear?: {
+    readonly readIssue: (
+      workId: string,
+      repo: string,
+      limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+      options: { readonly openOnly: boolean },
+    ) => Promise<Issue>;
+    readonly claim: (
+      offer: Offer,
+      grant: Grant,
+      signal: AbortSignal,
+    ) => Promise<void>;
+  };
   /** The agent's sign-in, for the harness alone. */
   readonly mergePrivatePaths?: readonly string[];
   readonly signIn?: Readonly<Record<string, string>>;
@@ -194,7 +210,8 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     if (
       offer.target.targetKind === "pickup" &&
       offer.workId.startsWith("issue:") &&
-      !offer.workId.startsWith("issue:github.com:")
+      !offer.workId.startsWith("issue:github.com:") &&
+      !ports.linear
     )
       return "This host reads only GitHub issues for pickup";
     if (offer.contextBundles?.length || offer.requiredConnectors?.length)
@@ -302,14 +319,28 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     target: Extract<Offer["target"], { targetKind: "pickup" }>,
   ): Assignment {
     const { itemId, baseSha } = target;
+    const isLinear =
+      grant.workId.startsWith("issue:") &&
+      !grant.workId.startsWith("issue:github.com:");
     return {
       workflow: "pickup",
       commit: baseSha,
       base: baseSha,
+      ...(isLinear && ports.linear
+        ? {
+            beforeRead: (signal: AbortSignal) =>
+              ports.linear?.claim(offer, grant, signal) ?? Promise.resolve(),
+          }
+        : {}),
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
         return {
-          tracker: await readOpenIssue(config.gh, offer.repo, itemId, limits),
+          tracker:
+            isLinear && ports.linear
+              ? await ports.linear.readIssue(grant.workId, offer.repo, limits, {
+                  openOnly: true,
+                })
+              : await readOpenIssue(config.gh, offer.repo, itemId, limits),
         };
       },
       order: ({ delivery }) => ({
@@ -343,7 +374,13 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       base: mergeSha,
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
-        return await readMerge(config, offer.repo, target, limits);
+        return await readMerge(
+          config,
+          offer.repo,
+          target,
+          limits,
+          ports.linear?.readIssue,
+        );
       },
       order: ({ delivery }) => ({
         kind: "followup.execute",
@@ -540,6 +577,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       );
     const { commit, base } = assignment;
     await workspace.create({ sha: commit, base }, signal);
+    await assignment.beforeRead?.(signal);
     const order = assignment.order(await evidence("1", READ_MS));
     if (signal.aborted) return "refused-before-launch";
     const started = await launch(offer, grant, ledger, assignment);

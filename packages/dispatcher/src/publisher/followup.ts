@@ -3,8 +3,11 @@
 // comment on the issue of the merge, and closing it. The rest is named to the
 // owner, who approves the exact texts. Every write carries a hidden mark of the
 // merge, so none is made twice, not even by another try.
-import type { TrackerTarget } from "./effects.ts";
+import { carryOut, type Work } from "./work.ts";
+import type { AppliedProof, TrackerTarget } from "./effects.ts";
 import type { gitRepository } from "./git.ts";
+import { parseLinearWorkId } from "./linear.ts";
+import type { FollowupTracker } from "./linear-tracker.ts";
 import { type Marks, marksOf } from "./marks.ts";
 import { PublicationProblem } from "./problem.ts";
 import {
@@ -18,7 +21,7 @@ import type {
   PreparedFollowup,
   TrackerWrite,
 } from "./publications.ts";
-import type { Tracker, Written } from "./tracker.ts";
+import type { Written } from "./tracker.ts";
 
 type Update = ReturnType<typeof readFollowup>["updates"][number];
 type Filing = Extract<Update, { action: "create-followup" }>;
@@ -28,12 +31,16 @@ interface Places {
     ReturnType<typeof gitRepository>,
     "prepare" | "isReverted"
   >;
-  readonly tracker: Tracker;
+  readonly tracker: FollowupTracker;
   /** Where a change counts as delivered: the base the Hub recorded, or else
    * the default branch. */
   readonly managedBase: string;
   /** The publisher's own. */
   readonly directory: string;
+  /** Opening tracker work ID for non-GitHub trackers (e.g. Linear). */
+  readonly issueWorkId?: string;
+  /** Pull request link prefix (`<origin>/<repo>/pull/`) when required in comment. */
+  readonly prUrl?: string;
 }
 
 /** GitHub takes a little more than this in one comment or issue. */
@@ -64,12 +71,24 @@ function filingOf(
 }
 
 /** Why this host does not write an update that the agent asks for. */
-function whyNot(update: Update, { repo }: PublicationClaim, issue: string) {
-  if (update.sourceInstanceId !== repo || update.itemId !== issue)
+function whyNot(
+  update: Update,
+  expectedSource: string,
+  issue: string,
+  targetState: string,
+  isLinear: boolean,
+) {
+  if (update.sourceInstanceId !== expectedSource || update.itemId !== issue)
     return `${update.action} on ${update.sourceInstanceId}#${update.itemId}: only the issue of the merge is written to`;
   if (update.action === "assign" || update.action === "label-set")
     return `${update.action}: this host does not change assignees or labels`;
-  if (update.action === "state-transition" && update.state !== "closed")
+  if (isLinear && update.action === "create-followup")
+    return `${update.action}: this host settles Linear comments and state only`;
+  if (
+    update.action === "state-transition" &&
+    update.state !== "closed" &&
+    update.state !== targetState
+  )
     return `state-transition to ${update.state}: this host only closes an issue`;
   return undefined;
 }
@@ -88,7 +107,7 @@ interface Merge {
 async function filingsOf(
   asked: readonly Update[],
   { prNumber, issue, mergedAtMs, marks }: Merge,
-  tracker: Tracker,
+  tracker: FollowupTracker,
 ) {
   const writes: TrackerWrite[] = [];
   const leftOut: string[] = [];
@@ -110,17 +129,19 @@ async function filingsOf(
 
 /** Why this merge does not finish its issue, whatever the agent found. */
 function unfinished(
-  { issue, baseBranch, text }: Awaited<ReturnType<Tracker["merge"]>>,
+  { issue, baseBranch, text }: Awaited<ReturnType<FollowupTracker["merge"]>>,
   managedBase: string,
+  issueKey?: string,
 ): string | undefined {
   if (baseBranch !== managedBase)
     return `The merge went into ${baseBranch} and not into ${managedBase}, so the issue is not closed`;
+  const key = (issueKey ?? issue).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const says = (words: string) =>
-    new RegExp(`\\b(?:${words}):?\\s+\\[?(?:\\S*[/#])?${issue}\\b`, "i").test(
+    new RegExp(`\\b(?:${words}):?\\s+\\[?(?:\\S*[/#])?${key}\\b`, "i").test(
       text,
     );
   return says("part of") && !says("close[sd]?|fix(?:e[sd])?|resolve[sd]?")
-    ? `The pull request is only part of #${issue}, so the issue is not closed`
+    ? `The pull request is only part of ${issueKey ?? `#${issue}`}, so the issue is not closed`
     : undefined;
 }
 
@@ -131,6 +152,7 @@ function closing(
   isClosed: boolean,
   isReverted: boolean,
   partial: string | undefined,
+  targetState: string,
 ) {
   const isAsked = asked.some(({ action }) => action === "state-transition");
   const leftOut = [
@@ -156,26 +178,31 @@ function closing(
     ) &&
     isAsked;
   const writes: TrackerWrite[] = mayClose
-    ? [{ action: "state-transition", state: "closed" }]
+    ? [{ action: "state-transition", state: targetState }]
     : [];
   return { writes, leftOut };
 }
 
 /** The one comment, which says what the agent asks to say, or else what it
- * found. */
+ * found. Includes the pull request link when settling an external tracker. */
 function commentOf(
   asked: readonly Update[],
   summary: string,
   isReverted: boolean,
   mark: string,
+  pullLink?: string,
 ) {
   const said = asked.flatMap((update) =>
     update.action === "comment" ? [update.comment] : [],
   );
-  const text = [
+  const base = [
     ...(said.length ? said : [summary]),
     ...(isReverted ? [REVERTED] : []),
   ].join("\n\n");
+  const text =
+    pullLink && !base.includes(pullLink)
+      ? `${base}\n\nPull request: ${pullLink}`
+      : base;
   if (text.length > TEXT_LIMIT)
     throw new PublicationProblem("failed", "The comment is too long");
   const write: TrackerWrite = {
@@ -191,34 +218,45 @@ export async function prepareFollowup(
   prNumber: number,
   proposal: Proposal,
   files: string,
-  { git, tracker, managedBase, directory }: Places,
+  { git, tracker, managedBase, directory, issueWorkId, prUrl }: Places,
 ): Promise<
   Pick<Prepared, "title" | "body" | "baseBranch" | "branch"> & {
     followup: PreparedFollowup;
   }
 > {
   const { repo, baseSha: mergeSha } = claim;
+  const linear = issueWorkId ? parseLinearWorkId(issueWorkId) : undefined;
   const found = readFollowup(claim, proposal, files);
   const shown = await tracker.merge(prNumber, mergeSha);
   const { issue, baseBranch, mergedAtMs } = shown;
   await git.prepare(baseBranch, mergeSha);
   const isReverted = await git.isReverted(mergeSha, prNumber);
-  const { isClosed } = await tracker.issue(issue);
+  const state = await tracker.issue(issue);
+  const targetState = state.targetState ?? "closed";
+  const expectedSource = linear?.organizationId ?? repo;
   const marks = marksOf(directory, repo, prNumber, mergeSha);
-  const refused = found.updates.flatMap(
-    (update) => whyNot(update, claim, issue) ?? [],
-  );
-  const asked = found.updates.filter((update) => !whyNot(update, claim, issue));
+  const check = (update: Update) =>
+    whyNot(update, expectedSource, issue, targetState, linear !== undefined);
+  const refused = found.updates.flatMap((update) => check(update) ?? []);
+  const asked = found.updates.filter((update) => !check(update));
   const merge = { prNumber, issue, mergedAtMs, marks };
   const filings = await filingsOf(asked, merge, tracker);
-  const comment = commentOf(asked, found.summary, isReverted, marks.comment);
+  const pullLink = prUrl ? `${prUrl}${prNumber}` : undefined;
+  const comment = commentOf(
+    asked,
+    found.summary,
+    isReverted,
+    marks.comment,
+    pullLink,
+  );
   const isSaid = await tracker.commented(issue, marks.comment, mergedAtMs);
   const close = closing(
     asked,
     found.arms,
-    isClosed,
+    state.isClosed,
     isReverted,
-    unfinished(shown, managedBase),
+    unfinished(shown, managedBase, state.issueKey),
+    targetState,
   );
   return {
     title: `Follow up on the merge of #${prNumber}`,
@@ -228,6 +266,7 @@ export async function prepareFollowup(
     followup: {
       prNumber,
       issue,
+      ...(issueWorkId ? { issueWorkId } : {}),
       mergedAtMs,
       writes: [
         ...filings.writes,
@@ -247,13 +286,14 @@ export async function prepareFollowup(
 }
 
 /** How the hub knows this write. */
-export function trackerTarget(
+function trackerTarget(
   { workId, authorityGeneration }: PublicationClaim,
-  { issue }: PreparedFollowup,
+  { issue, issueWorkId }: PreparedFollowup,
   write: TrackerWrite,
 ): TrackerTarget {
+  const linear = issueWorkId ? parseLinearWorkId(issueWorkId) : undefined;
   const place = {
-    sourceInstanceId: workId.split(":")[1] ?? "",
+    sourceInstanceId: linear?.organizationId ?? workId.split(":")[1] ?? "",
     itemId: issue,
     bindingAuthorityGeneration: authorityGeneration,
   };
@@ -294,9 +334,9 @@ export const writeOf = (
         digestOf(write.title) === target.titleDigest),
   );
 
-/** When GitHub shows a write as made, its revision. */
+/** When the tracker shows a write as made, its revision. */
 export async function shownWrite(
-  tracker: Tracker,
+  tracker: FollowupTracker,
   { issue, mergedAtMs }: PreparedFollowup,
   write: TrackerWrite,
 ): Promise<number | undefined> {
@@ -306,14 +346,14 @@ export async function shownWrite(
     case "comment":
       return await tracker.commented(issue, write.mark, mergedAtMs);
     case "state-transition": {
-      const { isClosed, revision } = await tracker.issue(issue);
+      const { isClosed, revision } = await tracker.issue(issue, write.state);
       return isClosed ? revision : undefined;
     }
   }
 }
 
-export function makeWrite(
-  tracker: Tracker,
+function makeWrite(
+  tracker: FollowupTracker,
   { issue }: PreparedFollowup,
   write: TrackerWrite,
 ): Promise<Written> {
@@ -323,12 +363,87 @@ export function makeWrite(
     case "comment":
       return tracker.comment(issue, write.body);
     case "state-transition":
-      return tracker.close(issue);
+      return tracker.close(issue, write.state);
   }
 }
 
-export const WHAT: Readonly<Record<TrackerWrite["action"], string>> = {
+const WHAT: Readonly<Record<TrackerWrite["action"], string>> = {
   "create-followup": "Filing an issue",
   comment: "Commenting on the issue",
   "state-transition": "Closing the issue",
 };
+
+class Reverted extends Error {
+  override name = "Reverted";
+  constructor() {
+    super("The merge was reverted, so the issue stays open");
+  }
+}
+
+/** Make the writes of a follow-up in order. A reverted merge closes nothing. */
+export async function carryFollowup(
+  work: Work,
+  prepared: Prepared,
+  followup: PreparedFollowup,
+  deps: {
+    readonly git: Pick<
+      ReturnType<typeof gitRepository>,
+      "prepare" | "isReverted"
+    >;
+    readonly tracker: FollowupTracker;
+    readonly token: Work["token"];
+    readonly label: string;
+    readonly now: () => number;
+  },
+) {
+  const { baseBranch, baseSha: mergeSha } = prepared;
+  const { git, tracker, token, label, now } = deps;
+  const wroteAt = (revision: number): AppliedProof => ({
+    kind: "tracker-write-applied",
+    trackerRevision: revision,
+    observedAtMs: now(),
+  });
+  const ended = {
+    state: "published",
+    pullRequest: followup.prNumber,
+  } as const;
+  for (const write of followup.writes)
+    try {
+      const seen = async () => {
+        const at = await shownWrite(tracker, followup, write);
+        return at === undefined ? undefined : wroteAt(at);
+      };
+      const target = trackerTarget(work.request.claim, followup, write);
+      await carryOut(
+        { ...work, token },
+        { effectKind: "tracker.write", target },
+        WHAT[write.action],
+        async () => {
+          if (write.action !== "state-transition") return await seen();
+          await git.prepare(baseBranch, mergeSha);
+          if (await git.isReverted(mergeSha, followup.prNumber))
+            throw new Reverted();
+          return await seen();
+        },
+        async () => {
+          const before = await seen();
+          if (before) return { applied: before };
+          const result = await makeWrite(tracker, followup, write);
+          return "revision" in result
+            ? { applied: wroteAt(result.revision) }
+            : {
+                refused: {
+                  kind: "tracker-http-rejected",
+                  httpStatus: result.refused,
+                  refusedAtMs: now(),
+                  reason: `${label} answered ${result.refused}`,
+                },
+              };
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof Reverted)) throw error;
+      return { ...ended, undone: error.message };
+    }
+  return ended;
+}

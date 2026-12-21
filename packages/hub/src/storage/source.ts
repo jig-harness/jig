@@ -345,6 +345,13 @@ function observationMatchesDelta(
   }
 }
 
+/** Claim changes an open attempt itself applied to an external tracker issue,
+ * so a later poll observing those exact changes does not stale the attempt. */
+export interface ClaimedTrackerFields {
+  readonly stateMoved?: string;
+  readonly assigned?: boolean;
+}
+
 /** The facts of the trusted, complete read committed at this watermark,
  * without the time and revision at which it was read. */
 function trackerFacts(
@@ -376,14 +383,54 @@ function trackerFacts(
   )?.facts;
 }
 
+const OPEN_WORKFLOWS = new Set(["backlogged", "queued", "in-progress"]);
+
+function sameAfterClaim(
+  admittedRaw: string,
+  currentRaw: string,
+  claimed: ClaimedTrackerFields,
+): boolean {
+  const admitted = parseStoredJson(admittedRaw) as {
+    observation?: Record<string, unknown>;
+  };
+  const current = parseStoredJson(currentRaw) as {
+    observation?: Record<string, unknown>;
+  };
+  const aObs = admitted?.observation;
+  const cObs = current?.observation;
+  if (!aObs || !cObs) return false;
+  if (
+    cObs.closedAtMs !== null ||
+    !OPEN_WORKFLOWS.has(String(cObs.workflowState ?? ""))
+  )
+    return false;
+  if (claimed.stateMoved !== undefined && cObs.state !== claimed.stateMoved)
+    return false;
+  const strip = (obs: Record<string, unknown>) => {
+    const copy = { ...obs };
+    if (claimed.stateMoved !== undefined) {
+      delete copy.state;
+      delete copy.workflowState;
+    }
+    if (claimed.assigned) delete copy.assignee;
+    return copy;
+  };
+  return (
+    canonicalJson({ ...admitted, observation: strip(aObs) }) ===
+    canonicalJson({ ...current, observation: strip(cObs) })
+  );
+}
+
 /**
  * Whether work that has started may go on. The source must be as fully read as
  * for an offer, but a newer read of the same tracker item that states the same
- * facts, as after a comment, changes nothing the work was admitted on.
+ * facts, as after a comment or this attempt's own claim write, changes nothing
+ * the work was admitted on.
  */
 export function startedEvidenceMatches(
   tx: Queries,
   input: SourcePosition,
+  claimed?: ClaimedTrackerFields,
 ): boolean {
   if (sourceEvidenceMatches(tx, input)) return true;
   const { partition, target, watermark } = input;
@@ -394,10 +441,10 @@ export function startedEvidenceMatches(
   )
     return false;
   const admitted = trackerFacts(tx, partition, target, watermark);
-  return (
-    admitted !== undefined &&
-    admitted === trackerFacts(tx, partition, target, current)
-  );
+  const latest = trackerFacts(tx, partition, target, current);
+  if (admitted === undefined || latest === undefined) return false;
+  if (admitted === latest) return true;
+  return claimed !== undefined && sameAfterClaim(admitted, latest, claimed);
 }
 
 export function sourceEvidenceMatches(

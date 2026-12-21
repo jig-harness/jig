@@ -1,0 +1,237 @@
+// Scope: idempotent Linear pickup claim (state move and/or assignee) through
+// the host's shared effect ledger, plus recovery observation without a prepared
+// publication record.
+import type { EffectLedger } from "../effects/ledger.ts";
+import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
+import {
+  linearClient,
+  linearRoute,
+  parseLinearWorkId,
+  resolveLinearState,
+} from "../publisher/linear.ts";
+import { digestOf } from "../publisher/proposal.ts";
+import { type PublisherSettings, tokenUse } from "../publisher/settings.ts";
+import type { Grant } from "./hub.ts";
+import { pause } from "./lease.ts";
+import { ProgramFailed } from "./process.ts";
+import type { Offer } from "./slot.ts";
+
+const RETRY_MS = 2_000;
+const PASSING = new Set([
+  "hub-unreachable",
+  "unverified-reply",
+  "hub-busy",
+  "rate-limited",
+  "recovery-paused",
+  "quarantine-active",
+  "deadline-passed",
+  "never-reserved",
+  "never-consumed",
+  "never-handed-over",
+]);
+
+type ClaimEffect = {
+  readonly effectKind: "tracker.write";
+  readonly target: Extract<
+    TrackerTarget,
+    { action: "state-transition" | "assign" }
+  >;
+};
+
+/** Observe a pickup claim `tracker.write` directly on Linear (before any
+ * publication exists on disk), so a crash right after the write settles cleanly. */
+export async function observeLinearClaim(
+  settings: PublisherSettings,
+  request: {
+    readonly workId: string;
+    readonly effectKind: "tracker.write";
+    readonly target: TrackerTarget;
+  },
+  now: () => number,
+): Promise<{ readonly applied: AppliedProof } | undefined> {
+  const work = parseLinearWorkId(request.workId);
+  if (!work) return undefined;
+  const org = settings.linear?.[work.organizationId];
+  const team = org?.teams[work.teamId];
+  if (!org || !team) return undefined;
+  const { target } = request;
+  if (
+    target.sourceInstanceId !== work.organizationId ||
+    target.itemId !== work.itemId
+  )
+    return undefined;
+  const client = linearClient(
+    work.organizationId,
+    org.endpoint,
+    tokenUse.of(org.tokenFile),
+  );
+  if (target.action === "state-transition") {
+    const at = await client.observeState(
+      work.teamId,
+      work.itemId,
+      target.targetState,
+    );
+    return at === undefined
+      ? undefined
+      : {
+          applied: {
+            kind: "tracker-write-applied",
+            trackerRevision: at,
+            observedAtMs: now(),
+          },
+        };
+  }
+  if (target.action === "assign" && target.assignee) {
+    const at = await client.observeAssign(
+      work.teamId,
+      work.itemId,
+      target.assignee,
+    );
+    return at === undefined
+      ? undefined
+      : {
+          applied: {
+            kind: "tracker-write-applied",
+            trackerRevision: at,
+            observedAtMs: now(),
+          },
+        };
+  }
+  return undefined;
+}
+
+async function performClaimWrite(
+  ledger: Pick<EffectLedger, "perform">,
+  grant: Grant,
+  effect: ClaimEffect,
+  token: ReturnType<typeof tokenUse.of>,
+  handOver: () => Promise<
+    { readonly revision: number } | { readonly refused: number }
+  >,
+  now: () => number,
+  signal: AbortSignal,
+): Promise<void> {
+  const lease = {
+    workId: grant.workId,
+    attempt: grant.attempt,
+    leaseId: grant.leaseId,
+    grantRevision: grant.grantRevision,
+    evidenceRevision: grant.evidenceRevision,
+  };
+  for (;;) {
+    if (signal.aborted)
+      throw new ProgramFailed("Stopped while claiming the Linear issue");
+    token.lasts();
+    const outcome = await ledger.perform(
+      lease,
+      effect,
+      async () => {
+        const result = await handOver();
+        return "revision" in result
+          ? {
+              applied: {
+                kind: "tracker-write-applied",
+                trackerRevision: result.revision,
+                observedAtMs: now(),
+              },
+            }
+          : {
+              refused: {
+                kind: "tracker-http-rejected",
+                httpStatus: result.refused,
+                refusedAtMs: now(),
+                reason: `Linear answered ${result.refused}`,
+              },
+            };
+      },
+      async () => {
+        token.lasts();
+        if (signal.aborted)
+          throw new ProgramFailed("Stopped while claiming the Linear issue");
+      },
+    );
+    if (outcome.state === "applied" && outcome.reported) return;
+    const transient =
+      (outcome.state === "applied" && !outcome.reported) ||
+      (outcome.state === "not-started" && PASSING.has(outcome.code));
+    if (!transient)
+      throw new ProgramFailed(
+        `Linear claim ${effect.target.action} did not succeed (${outcome.state}${
+          "code" in outcome ? `: ${outcome.code}` : ""
+        })`,
+      );
+    await pause(RETRY_MS, signal);
+  }
+}
+
+/** Run the configured Linear claim write(s) idempotently before launching. */
+export async function claimLinearIssue(options: {
+  readonly settings: PublisherSettings;
+  readonly offer: Offer;
+  readonly grant: Grant;
+  readonly ledger: Pick<EffectLedger, "perform">;
+  readonly now: () => number;
+  readonly signal: AbortSignal;
+}): Promise<void> {
+  const { settings, offer, grant, ledger, now, signal } = options;
+  const checked = linearRoute(settings.linear, grant.workId, offer.repo);
+  if ("refusal" in checked) throw new ProgramFailed(checked.refusal);
+  const { work, org, team } = checked.route;
+  const { claim } = team;
+  if (!claim) return;
+  const token = tokenUse.of(org.tokenFile);
+  token.lasts();
+  const client = linearClient(work.organizationId, org.endpoint, token);
+  const read = await client.readIssue(work.teamId, work.itemId, {
+    openOnly: true,
+    signal,
+  });
+  if (claim.state) {
+    const resolved = resolveLinearState(read.teamStates, claim.state);
+    await performClaimWrite(
+      ledger,
+      grant,
+      {
+        effectKind: "tracker.write",
+        target: {
+          sourceInstanceId: work.organizationId,
+          itemId: work.itemId,
+          action: "state-transition",
+          targetState: resolved.name,
+          bodyDigest: digestOf(resolved.name),
+          bindingAuthorityGeneration: grant.authorityGeneration,
+        },
+      },
+      token,
+      () => client.applyState(work.teamId, work.itemId, resolved.name),
+      now,
+      signal,
+    );
+  }
+  if (claim.assignee) {
+    const assigneeId = await client.resolveAssignee(
+      work.teamId,
+      work.itemId,
+      claim.assignee,
+    );
+    await performClaimWrite(
+      ledger,
+      grant,
+      {
+        effectKind: "tracker.write",
+        target: {
+          sourceInstanceId: work.organizationId,
+          itemId: work.itemId,
+          action: "assign",
+          assignee: assigneeId,
+          bodyDigest: digestOf(assigneeId),
+          bindingAuthorityGeneration: grant.authorityGeneration,
+        },
+      },
+      token,
+      () => client.applyAssign(work.teamId, work.itemId, assigneeId),
+      now,
+      signal,
+    );
+  }
+}
