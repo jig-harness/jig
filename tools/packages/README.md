@@ -256,6 +256,7 @@ still denies and records calls to bind a socket.
 | `check.ts`                                                        | The command.                                                  |
 | `boundaries.ts`                                                   | The boundary map and snapshots of a revision.                 |
 | `select.ts`                                                       | Selection (pure).                                             |
+| `select-walkthroughs.ts`                                          | Targeted PostgreSQL walkthrough selection and report check.   |
 | `inputs.ts`                                                       | The directories a package's results may read (pure).          |
 | `exit-status.ts`                                                  | How a child process ended: exit code, signal, timeout (pure). |
 | `reconcile.ts`                                                    | Reconciliation and the obligation checks (pure).              |
@@ -263,7 +264,7 @@ still denies and records calls to bind a socket.
 | `cache-policy.ts`                                                 | The cache policy (pure).                                      |
 | `evidence.ts`                                                     | Evidence records and input digests.                           |
 | `task.ts`, `build-package.ts`                                     | What the package scripts run.                                 |
-| `artifact-check.ts`, `deny-network.ts`                            | The artifact check and install test.                          |
+| `artifact-check.ts`, `artifact-scope.ts`, `deny-network.ts`       | The artifact check, lexical scope tracker and install test.   |
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
 | `harness/release.ts`                                              | Compiles and signs a release of the standalone harness.       |
 | `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
