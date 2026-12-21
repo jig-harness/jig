@@ -524,7 +524,7 @@ are explicitly deferred past cutover.
       `approvedConnectors[]` into their own isolated per-launch configuration
       directories and instruction/skill flags without exposing host state or
       ambient configuration.
-  - **Prompt-cache efficiency payoff:** Prompt-cache prefix layout remains a
+  - **Prompt-cache efficiency payoff:** [Prompt-cache prefix](../../GLOSSARY.md#prompt-cache-prefix) layout remains a
     harness-layer responsibility rather than a hub wire concern, and immutable
     pinned `contextBundles[]` give every harness a deterministic, stable
     cacheable prefix across turns and across tasks sharing the same scaffolding

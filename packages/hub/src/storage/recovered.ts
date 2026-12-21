@@ -43,6 +43,7 @@ import { requestReasonOperations } from "./request-reason.ts";
 import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
 import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
 import { feedOperations } from "./feed.ts";
+import { accountBudgetOperations } from "./account-budgets.ts";
 import { hostOperations } from "./host.ts";
 import { connectorWriter } from "./connector-write.ts";
 import { connectorScanOperations, inventoryOperations } from "./inventory.ts";
@@ -482,7 +483,7 @@ export async function recoverHubStorage(
       sourceBindingReads(read),
       sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
     ),
-    hostOperations(mutate, now),
+    Object.assign(hostOperations(mutate, now), accountBudgetOperations(read)),
   );
   const sources = Object.assign(
     intake,

@@ -46,12 +46,51 @@ function labelled(
 
 /** A number is a pull request or an issue, as a forge counts them together.
  * The repository may be named in full or by its last part. */
-function hasNumber(row: Row, number: number, repo?: string): boolean {
+function hasNumber(row: SearchFields, number: number, repo?: string): boolean {
   const inRepo =
     !repo ||
     same(row.repoId, repo) ||
     row.repoId.toLowerCase().endsWith(`/${repo.toLowerCase()}`);
   return inRepo && (row.prNumber === number || row.issueKey === String(number));
+}
+
+type SearchFields = Pick<
+  Row,
+  "repoId" | "issueKey" | "title" | "prNumber" | "epicId"
+>;
+
+function matchesQuery(row: SearchFields, wanted: string): boolean {
+  const text = wanted.trim();
+  const [, repo, number] = NUMBERED.exec(text) ?? [];
+  return number
+    ? hasNumber(row, Number(number), repo)
+    : contains(row.title, text) || contains(row.issueKey, text);
+}
+
+const hasKey = (key: string | undefined, wanted: readonly string[]) =>
+  wanted.some((value) => same(key, value));
+
+/** Keep rows that might match through links until their viewer projection exists. */
+export function searchFilter({
+  query,
+  titleContains,
+  issueKeys,
+  epicIds,
+}: WorkListFilter) {
+  if (
+    query === undefined &&
+    titleContains === undefined &&
+    !issueKeys &&
+    !epicIds
+  )
+    return undefined;
+  return (row: SearchFields, mayHaveLinkedIssues: boolean) =>
+    (query === undefined || matchesQuery(row, query)) &&
+    (titleContains === undefined || contains(row.title, titleContains)) &&
+    (!issueKeys || mayHaveLinkedIssues || hasKey(row.issueKey, issueKeys)) &&
+    (!epicIds ||
+      mayHaveLinkedIssues ||
+      hasKey(row.epicId ?? undefined, epicIds));
 }
 
 /** Every field of the contract's filter has its rule here, or this does not
@@ -72,11 +111,8 @@ const RULES: {
     hostId === null ||
     (hostId !== undefined && attempt?.terminal !== null),
   issueKeys: ({ issueKey, linkedIssues = [] }, wanted) =>
-    wanted.some((key) =>
-      [issueKey, ...linkedIssues.map((issue) => issue.issueKey)].some((own) =>
-        same(own, key),
-      ),
-    ),
+    hasKey(issueKey, wanted) ||
+    linkedIssues.some((issue) => hasKey(issue.issueKey, wanted)),
   pullRefs: (row, wanted) =>
     wanted.some(({ repoId, prNumber }) =>
       [row, ...(row.linkedPulls ?? [])].some(
@@ -86,11 +122,8 @@ const RULES: {
       ),
     ),
   epicIds: ({ epicId, linkedIssues = [] }, wanted) =>
-    wanted.some((epic) =>
-      [epicId, ...linkedIssues.map((issue) => issue.epicId)].some((own) =>
-        same(own, epic),
-      ),
-    ),
+    hasKey(epicId ?? undefined, wanted) ||
+    linkedIssues.some((issue) => hasKey(issue.epicId ?? undefined, wanted)),
   workflowStates: ({ workflowState }, wanted) => isOneOf(workflowState, wanted),
   driveStates: ({ driveState }, wanted) => isOneOf(driveState, wanted),
   blockerKinds: ({ blockerKinds = [] }, wanted) =>
@@ -109,13 +142,7 @@ const RULES: {
   issueLabels: ({ issueLabels }, wanted) => labelled(issueLabels, wanted),
   pullLabels: ({ pullLabels }, wanted) => labelled(pullLabels, wanted),
   titleContains: ({ title }, wanted) => contains(title, wanted),
-  query: (row, wanted) => {
-    const text = wanted.trim();
-    const [, repo, number] = NUMBERED.exec(text) ?? [];
-    return number
-      ? hasNumber(row, Number(number), repo)
-      : contains(row.title, text) || contains(row.issueKey, text);
-  },
+  query: matchesQuery,
   updatedAfterMs: ({ updatedAtMs }, wanted) => updatedAtMs >= wanted,
   updatedBeforeMs: ({ updatedAtMs }, wanted) => updatedAtMs <= wanted,
   closedAfterMs: ({ closedAtMs }, wanted) =>
