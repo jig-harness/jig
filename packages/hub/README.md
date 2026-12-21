@@ -1277,7 +1277,8 @@ quarantine hold here too.
 issue whose key its title or branch carries. Name another with `--issue`, by
 `<owner>/<repository>#<number>` in the same repository or by its tracker key.
 The same option corrects it later, while the pull request is open. The Hub does
-not offer the issue while the pull request is open or after it was merged. After
+not offer the issue, or another one of the repository that the pull request
+closes, while the pull request is open or after it was merged. After
 a close without a merge the issue is free again. Without an issue, the follow-up
 comments on the pull request itself.
 

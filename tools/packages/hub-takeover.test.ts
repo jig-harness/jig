@@ -305,6 +305,47 @@ test("the issue behind it is not started again while it is open", async () => {
   expect(await on.claim(ISSUE_WORK)).toMatchObject({ workId: ISSUE_WORK });
 });
 
+test("an issue that it closes is not started when a person names another one", async () => {
+  await using on = await openTakeover();
+  on.reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer({ number: Number(variables.number) }),
+  );
+  await on.seedIssue();
+  await on.seedIssue(`["${REPO_ID}","13"]`);
+  const closes = (...numbers: number[]) => ({
+    closingIssuesReferences: list(
+      numbers.map((number) => ({
+        number,
+        repository: { databaseId: REPO_ID },
+      })),
+    ),
+  });
+  // Whether 13 is wrong or one of two, 12 has its pull request.
+  for (const more of [closes(12), closes(12, 13)]) {
+    show(on.reads, { more });
+    await on.takeOver({ issue: "13" });
+    await expect(on.dispatch()).rejects.toEqual(refusal("already-published"));
+  }
+  await on.read({ more: { ...closes(12), state: "CLOSED" } });
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+});
+
+test("a host that works on an issue it closes keeps the Hub from taking it over for another", async () => {
+  await using on = await openTakeover();
+  on.reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer({ number: Number(variables.number) }),
+  );
+  await on.seedIssue();
+  await on.seedIssue(`["${REPO_ID}","13"]`);
+  await on.dispatch();
+  expect(await on.claim(ISSUE_WORK)).toMatchObject({ workId: ISSUE_WORK });
+  show(on.reads, { more: CLOSES });
+  await expect(on.takeOver({ issue: "13" })).rejects.toEqual(
+    refusal("already-claimed"),
+  );
+  expect(takeovers(on)).toEqual([]);
+});
+
 test("a host that works on the issue keeps the Hub from taking over", async () => {
   await using on = await openTakeover();
   await on.seedIssue();

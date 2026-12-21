@@ -234,7 +234,13 @@ function decide(
   if (taken?.issue === issue) return answer({ taken });
   const line = earlierLineHold(facts, item.labels, nowMs);
   if (line) return answer({ refused: `earlier-line-${line}` });
-  const works = [workId, issue, ...(taken ? [taken.issue] : [])];
+  // Work on an issue that it states counts too when a person names another.
+  const works = [
+    workId,
+    issue,
+    ...(taken ? [taken.issue] : []),
+    ...issuesStated(tx, item, branch, terms),
+  ];
   const working = busy(tx, works, branch, terms);
   if (working) return answer({ refused: working });
   const takeover: Takeover = taken

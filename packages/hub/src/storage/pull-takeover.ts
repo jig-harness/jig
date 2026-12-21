@@ -6,6 +6,7 @@ import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import { isDriven } from "@jig/protocol/earlier-line";
 import { first, HubStorageError, type Queries } from "./connection.ts";
 import { appendEvent, eventBody, latestEvent } from "./source-events.ts";
+import { itemLinks } from "./source-links.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -74,10 +75,29 @@ export function takenFor(
     });
 }
 
+/** The pull requests that were taken over and close this issue, whatever issue
+ * a person named for them. */
+function takenThatClose(db: Queries, issue: string): readonly string[] {
+  const ref = sourceItemOf(issue);
+  if (!ref) return [];
+  return itemLinks(db, ref.partition, ref.item)
+    .filter(
+      ({ relation, direction, peer }) =>
+        relation === "closes" &&
+        direction !== "outgoing" &&
+        takeoverOf(db, peer) !== undefined,
+    )
+    .flatMap(({ peer }) => workIdOf(peer) ?? []);
+}
+
 /** Whether work must not start, because a pull request that was taken over for
- * it is open or was merged. One that was closed is given up. */
+ * it, or that closes it, is open or was merged. One that was closed is given
+ * up. */
 export const coveredByTakeover = (db: Queries, issue: string): boolean =>
-  takenFor(db, issue).some(({ pullId }) => {
+  [
+    ...takenFor(db, issue).map(({ pullId }) => pullId),
+    ...takenThatClose(db, issue),
+  ].some((pullId) => {
     const ref = sourceItemOf(pullId);
     return !first(
       db,
