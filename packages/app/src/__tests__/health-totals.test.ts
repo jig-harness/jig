@@ -236,9 +236,17 @@ test("the day the Hub began to record merges, any day before it and today are pa
   const view = setup({
     healthTotals: async (days) => ({
       ...buildSeries(days, {
-        0: merged(1),
-        1: merged(4),
-        2: merged(3),
+        0: merged(0),
+        1: merged(1000),
+        2: {
+          ...merged(3),
+          cycleTimeMs: {
+            kind: "measured",
+            total: 6 * HOUR,
+            count: 3,
+            missing: 0,
+          },
+        },
         5: merged(1),
       }),
       firstMergeSeenAtMs: TODAY - 2 * DAY + 20 * HOUR,
@@ -252,9 +260,16 @@ test("the day the Hub began to record merges, any day before it and today are pa
     const said = bars.map((bar) => bar.getAttribute("aria-label") ?? "");
     expect(said[1]).toContain("partial day, at least 1 merged PRs");
     expect(said[4]).toContain("partial day, at least 3 merged PRs");
-    expect(said[5]).toEndWith("UTC: 4 merged PRs");
-    expect(said[6]).toContain("so far today 1 merged PRs");
+    expect(said[5]).toEndWith("UTC: 1,000 merged PRs");
+    expect(said[6]).toContain("so far today 0 merged PRs");
     expect(bars[4]?.querySelector(".health-bar-count")?.textContent).toBe("3+");
+    const heights = bars.map(
+      (bar) => bar.querySelector<HTMLElement>(".health-bar-fill")?.style.height,
+    );
+    expect(heights.slice(4)).toEqual(["0.3%", "100%", undefined]);
+    // More merges can lower an average, so a partial one is no lower bound.
+    const cycle = view.fleet.root.querySelector(".trend-cycle .trend-line");
+    expect(cycle?.getAttribute("aria-label")).toContain(": 2h, partial day; ");
     bars[4]?.click();
     expect(
       view.fleet.root.querySelector(".health-day-detail")?.textContent,

@@ -51,6 +51,11 @@ const PARTIAL_WORDS: Readonly<Record<PartialDay, string>> = {
   running: "so far today",
   collecting: "partial day, at least",
 };
+/** For a daily average too, which later merges can lower as well as raise. */
+const PARTIAL_TREND_WORDS: Readonly<Record<PartialDay, string>> = {
+  running: "so far today",
+  collecting: "partial day",
+};
 
 type WindowSummary =
   | {
@@ -207,8 +212,7 @@ function dayButton(
   let bar: HTMLElement;
   let aria: string;
   if (merges.kind === "measured") {
-    const pct =
-      maxMerges > 0 ? Math.round((merges.total / maxMerges) * 100) : 0;
+    const pct = maxMerges > 0 ? (merges.total / maxMerges) * 100 : 0;
     const fill = h("i", "health-bar-fill");
     fill.style.height = `${pct}%`;
     bar = h(
@@ -219,7 +223,7 @@ function dayButton(
         "health-bar-count",
         `${reported(merges.total)}${partial === "collecting" ? "+" : ""}`,
       ),
-      fill,
+      merges.total > 0 && fill,
     );
     if (partial) bar.classList.add("health-bar-partial");
     aria = `${label} UTC: ${partial ? `${PARTIAL_WORDS[partial]} ` : ""}${reported(merges.total)} merged PRs`;
@@ -284,7 +288,7 @@ function trends(
       const partial = partialOf(day, totals);
       const said = `${utcDate.format(day.dayStartMs)}: ${withGap(figure, value)}`;
       return {
-        said: partial ? `${said}, ${PARTIAL_WORDS[partial]}` : said,
+        said: partial ? `${said}, ${PARTIAL_TREND_WORDS[partial]}` : said,
         value: value.kind === "measured" ? height(value) : undefined,
         partial: !!partial,
       };
