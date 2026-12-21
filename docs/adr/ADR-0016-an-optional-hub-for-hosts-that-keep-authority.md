@@ -488,7 +488,8 @@ shows it at once and asks the Hub only for what changed since.
   disk, an evicted database or a browser without IndexedDB or without
   [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API)
   leaves the page as it was. A list the browser will not remove is never
-  shown again: the device stops keeping. Safari removes script-written storage of a site not used for 7 days
+  shown again: the device stops keeping, and keeps again only once the old
+  list is gone. A sign-out in one tab stops every open tab writing. Safari removes script-written storage of a site not used for 7 days
   of browsing unless the page is installed on the home screen. The list
   belongs to the browser profile: two people sharing one profile behind the
   same gateway would see each other's last list until hello, so they use

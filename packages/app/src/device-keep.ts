@@ -2,8 +2,10 @@
 // person's way to make it forget.
 import { button, h, replaceWithFocus } from "./dom.ts";
 
-/** The browser storage key that says a person asked this device to keep nothing. */
+/** The browser storage key that says this device keeps nothing. */
 const KEEP_KEY = "jig-relay-keep-view";
+/** Changes at each sign-out, so every open tab stops keeping. */
+const ENDED_KEY = "jig-relay-keep-ended";
 
 type Flags = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -11,20 +13,41 @@ export function keepsView(storage: Flags): boolean {
   return storage.getItem(KEEP_KEY) !== "off";
 }
 
-/** Removes the kept list; where the browser would not, this device keeps and
- * shows none from now on, so nobody after the person sees it. */
-export async function forgetOrRefuse(
+/** Whether this page may keep the list: the person lets it, and nobody has
+ * signed out in any tab since the page opened. */
+export function keepingHere(storage: Flags): () => boolean {
+  const ended = storage.getItem(ENDED_KEY);
+  return () => keepsView(storage) && storage.getItem(ENDED_KEY) === ended;
+}
+
+/** A sign-out: no open tab keeps the list from now on. */
+export function endKeeping(storage: Flags): void {
+  storage.setItem(ENDED_KEY, crypto.randomUUID());
+}
+
+/** The browser would not remove the list: this device keeps and shows none,
+ * so nobody after the person sees it. */
+export function refuseKeeping(storage: Flags): void {
+  storage.setItem(KEEP_KEY, "off");
+}
+
+/** Turns keeping off or on. Either way the list is removed first; keeping
+ * comes back only once nothing old is left. */
+export async function setKeeping(
   storage: Flags,
+  keep: boolean,
   forget: () => Promise<void>,
 ): Promise<boolean> {
+  if (!keep) refuseKeeping(storage);
   try {
     await forget();
-    return true;
   } catch (error) {
     void error;
-    storage.setItem(KEEP_KEY, "off");
+    refuseKeeping(storage);
     return false;
   }
+  if (keep) storage.removeItem(KEEP_KEY);
+  return true;
 }
 
 /** The Account page's panel for what this device keeps. */
@@ -60,15 +83,12 @@ export class DeviceKeep {
   }
 
   async #toggle(keeps: boolean): Promise<void> {
-    if (keeps) {
-      this.#storage.setItem(KEEP_KEY, "off");
-      this.#said = (await forgetOrRefuse(this.#storage, this.#forget))
+    const done = await setKeeping(this.#storage, !keeps, this.#forget);
+    this.#said = !done
+      ? "The browser did not remove the old list, so this device keeps and shows none. Clearing this site's data in the browser's settings removes it."
+      : keeps
         ? "Forgotten. This device keeps no list now."
-        : "The browser did not remove the list. This device shows it no more; clearing this site's data in the browser's settings removes it.";
-    } else {
-      this.#storage.removeItem(KEEP_KEY);
-      this.#said = "";
-    }
+        : "";
     this.update();
   }
 }

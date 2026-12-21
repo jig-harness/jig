@@ -279,6 +279,9 @@ interface Written {
 export interface ViewStoreOptions {
   /** Whether the person lets this device keep the list. */
   readonly allowed?: () => boolean;
+  /** Called when the browser will not remove the list: from then on the
+   * device keeps and shows none. */
+  readonly refuse?: () => void;
   readonly writeMs?: number;
   readonly now?: () => number;
 }
@@ -292,6 +295,7 @@ export interface ViewStoreOptions {
 export class ViewStore {
   readonly #records: KeptRecords | undefined;
   readonly #allowed: () => boolean;
+  readonly #refuse: () => void;
   readonly #writeMs: number;
   readonly #now: () => number;
   readonly #writer = randomId();
@@ -307,6 +311,7 @@ export class ViewStore {
   ) {
     this.#records = records;
     this.#allowed = options.allowed ?? (() => true);
+    this.#refuse = options.refuse ?? (() => undefined);
     this.#writeMs = options.writeMs ?? WRITE_MS;
     this.#now = options.now ?? deviceNow;
   }
@@ -360,9 +365,12 @@ export class ViewStore {
     this.#written = undefined;
     const records = this.#records;
     if (!records) return Promise.resolve();
-    const cleared = this.#queue.then(() =>
-      records.exclusive(() => records.clear()),
-    );
+    const cleared = this.#queue
+      .then(() => records.exclusive(() => records.clear()))
+      .catch((error: unknown) => {
+        this.#refuse();
+        throw error;
+      });
     this.#queue = cleared.catch(() => undefined);
     return cleared;
   }
@@ -372,6 +380,8 @@ export class ViewStore {
     if (!records || this.#broken || !this.#allowed()) return;
     try {
       await records.exclusive(async () => {
+        // Another tab may have ended keeping while this one waited.
+        if (!this.#allowed()) return;
         if (await this.#inPlace(records, kept)) return;
         await this.#whole(records, kept);
       });
@@ -380,7 +390,7 @@ export class ViewStore {
       void error;
       this.#broken = true;
       this.#written = undefined;
-      await records.clear().catch(() => undefined);
+      await records.clear().catch(() => this.#refuse());
     }
   }
 

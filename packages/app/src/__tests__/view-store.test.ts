@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { forgetOrRefuse, keepsView } from "../device-keep.ts";
+import {
+  endKeeping,
+  keepingHere,
+  keepsView,
+  refuseKeeping,
+  setKeeping,
+} from "../device-keep.ts";
 import {
   type KeptHead,
   type KeptRecords,
@@ -316,26 +322,64 @@ test("a write the disk refuses leaves the page working without a kept list", asy
   expect(db.steps.at(-1)).toBe("clear");
 });
 
-test("a list the browser will not remove is shown no more", async () => {
-  const db = memoryRecords();
-  const flags = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => flags.get(key) ?? null,
-    setItem: (key: string, value: string) => void flags.set(key, value),
-    removeItem: (key: string) => void flags.delete(key),
+function flags() {
+  const set = new Map<string, string>();
+  return {
+    getItem: (key: string) => set.get(key) ?? null,
+    setItem: (key: string, value: string) => void set.set(key, value),
+    removeItem: (key: string) => void set.delete(key),
   };
+}
+
+test("a list the browser will not remove is shown no more, and kept no more", async () => {
+  const db = memoryRecords();
+  const storage = flags();
   const page = new ViewStore(db.records, {
-    allowed: () => keepsView(storage),
+    allowed: keepingHere(storage),
+    refuse: () => refuseKeeping(storage),
     writeMs: 60_000,
     now: () => NOW,
   });
   page.keep(keptOf(viewOf(rowsOf(2))));
   await page.flush();
+  const clear = db.records.clear;
   db.records.clear = () => Promise.reject(new Error("UnknownError"));
-  expect(await forgetOrRefuse(storage, () => page.clear())).toBe(false);
+  // A removal the viewer asks for by itself, as when the grant ends.
+  expect(
+    await page.clear().then(
+      () => "cleared",
+      () => "failed",
+    ),
+  ).toBe("failed");
   expect(db.head).toBeDefined();
   expect(await page.load()).toBeUndefined();
   page.keep(keptOf(viewOf(rowsOf(2), "feed-next")));
   await page.flush();
   expect(db.head?.cursor).toBe("feed-start");
+  // Keeping again waits until the old list is gone.
+  expect(await setKeeping(storage, true, () => page.clear())).toBe(false);
+  expect(keepsView(storage)).toBe(false);
+  db.records.clear = clear;
+  expect(await setKeeping(storage, true, () => page.clear())).toBe(true);
+  expect(keepsView(storage)).toBe(true);
+  expect(db.head).toBeUndefined();
+});
+
+test("a sign-out in one tab stops every other tab keeping", async () => {
+  const db = memoryRecords();
+  const storage = flags();
+  const other = new ViewStore(db.records, {
+    allowed: keepingHere(storage),
+    writeMs: 60_000,
+    now: () => NOW,
+  });
+  // Its write waits for the lock while the other tab signs out.
+  db.records.exclusive = (task) => {
+    endKeeping(storage);
+    return task();
+  };
+  other.keep(keptOf(viewOf(rowsOf(2))));
+  await other.flush();
+  expect(db.head).toBeUndefined();
+  expect(await other.load()).toBeUndefined();
 });

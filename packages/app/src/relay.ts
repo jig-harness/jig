@@ -4,7 +4,12 @@ import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
-import { DeviceKeep, forgetOrRefuse, keepsView } from "./device-keep.ts";
+import {
+  DeviceKeep,
+  endKeeping,
+  keepingHere,
+  refuseKeeping,
+} from "./device-keep.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
 import { h, link, timestamp } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
@@ -111,7 +116,10 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     new LiveViewer(
       new ViewerProtocol(browser),
       undefined,
-      new ViewStore(indexedRecords(), { allowed: () => keepsView(storage) }),
+      new ViewStore(indexedRecords(), {
+        allowed: keepingHere(storage),
+        refuse: () => refuseKeeping(storage),
+      }),
     );
   const lifetime = new AbortController();
   const signal = lifetime.signal;
@@ -135,7 +143,8 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   let push: PushSettings | undefined;
   const endDevice = async () => {
     // Signing out leaves no list of this person's work on the device.
-    await forgetOrRefuse(storage, () => viewer.forgetDevice(true));
+    endKeeping(storage);
+    await viewer.forgetDevice(true).catch(() => undefined);
     const ended = await endDevicePush(viewer);
     await push?.recheck();
     return ended;
