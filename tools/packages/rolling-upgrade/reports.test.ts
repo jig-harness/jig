@@ -234,7 +234,8 @@ test("nor can a dispatcher whose every release is revoked", async () => {
   // No release that the Hub knows lists it yet.
   expect(await revoke(1, `sha256:${"9".repeat(64)}`)).toEqual(ok);
   await second.host.restart();
-  expect(await world.add(...files)).toEqual(ok);
+  // Without its freshness statement, which names no revocation.
+  expect(await world.add(files[0], files[1])).toEqual(ok);
   // The release that it does not belong to says nothing about it.
   expect(await revoke(2, targetManifestDigest)).toEqual(ok);
   await second.host.restart();
