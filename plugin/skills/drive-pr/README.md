@@ -215,10 +215,10 @@ reviewer's check run, comment marker and commit stamp
 ([fields](../../CONFIGURATION.md#review),
 [AI reviewers](../../EXTENDING.md#ai-reviewers)).
 
-The drive reports explicitly non-blocking wind-down backlog entries in its
+The drive reports explicitly non-blocking wind-down [sticky backlog](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#sticky-backlog) entries in its
 status JSON. Those entries need no reply and do not block convergence.
 For blocking backlog entries, the drive distinguishes findings the reviewer
-confirmed at the current head from carried-forward entries. Before admitting
+confirmed at the current head from [carried-forward](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#re-detection) entries. Before admitting
 a review round, the drive can run one verification pass per head, counted
 across re-arms in this clone. It answers
 fixes already in the tree without pushing another commit. Entries without
