@@ -1072,8 +1072,7 @@ To enable Merge when ready, set `pull_requests.merge.when_ready: true` in
 `.config/jig.yaml` on the pull request's base branch. The switch expires after
 seven days and follows repair pushes the Hub can prove for that pull request.
 
-Add a `merge` object to the private `publisher.json`, whose repositories must
-then all belong to one owner. Set `dashboardOrigin`
+Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
 to the dashboard's HTTPS origin, `browserState` to the absolute path holding
 its browser authentication state, and `frontSecretFile` to the absolute path
 of the front's shared secret. Keep these paths and the merge token outside
@@ -1082,14 +1081,40 @@ that the files and origin are unreachable from the agent namespace. A missing
 or stale report keeps new sends off.
 
 Use the default `"identity": "app"` with a separate private `merge.tokenFile`
-holding a refreshed GitHub App installation token. Give the App permission to
-read branch protection and write merges. Configure a protected base branch
-with administrator enforcement and no bypass allowances. The publisher
-requires readable branch protection and an empty list of repository and
-inherited rulesets to prove that guard. An unreadable or unsupported branch
-policy leaves the wish waiting.
+holding a refreshed GitHub App installation token. Give the App write access
+to Contents and Pull requests, and read access to Checks and Commit statuses.
+GitHub's own rules must hold the App back on the base branch: an active
+ruleset that requires a pull request, with the App on no bypass list of any
+ruleset that applies there. The publisher asks GitHub for the branch's rules
+and for whether this App can bypass them. For a branch without rulesets it
+accepts classic branch protection with administrator enforcement and no bypass
+allowances, which the App can read only with read access to Administration. A
+missing or unreadable rule leaves the wish waiting.
 
-For one dispatcher and one person with `work.merge`, the owner may set
+For repositories of several owners, install a merge App on each owner, the
+same one or one each, and name one file for each in `merge.tokenFiles`, in place of `merge.tokenFile`:
+
+```json
+"merge": {
+  "tokenFiles": {
+    "acme": "/home/builder/.jig/acme-merge-token",
+    "acme-labs": "/home/builder/.jig/acme-labs-merge-token"
+  },
+  "dashboardOrigin": "https://jig.example.com",
+  "browserState": "/home/builder/.jig/browser",
+  "frontSecretFile": "/home/builder/.jig/front-secret"
+}
+```
+
+Every request of a merge uses the token of its repository's owner. An owner
+without a file, two owners with one file, and a file that `tokenFile` or
+`tokenFiles` already names for publishing are refused, and the dispatcher does
+not start. While an owner's token is unusable, equals another token, or fails
+the isolation test, that owner gets no merge and the others go on. The
+dispatcher's log says `merge-ready` or `merge-off` with the owner and the
+reason, at the start and at each change.
+
+For one dispatcher, one owner of repositories and one person with `work.merge`, the owner may set
 `"identity": "publisher"` and omit `merge.tokenFile` to reuse the existing
 publisher token. This setting gives up GitHub's branch rules as an independent
 guard when the account can bypass them. The publisher requires GitHub to

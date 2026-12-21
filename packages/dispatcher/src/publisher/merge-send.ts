@@ -9,12 +9,9 @@ import type { HostHub } from "../host/hub.ts";
 import type { HostConfig } from "../host/config.ts";
 import { mergeGithub, type Target } from "./merge-github.ts";
 import { proveMergeIsolation } from "./merge-proof.ts";
-import {
-  onlyTokenFile,
-  type PublisherSettings,
-  readToken,
-  SettingsProblem,
-} from "./settings.ts";
+import type { MergeSettings } from "./merge-settings.ts";
+import { ownerOf, SettingsProblem } from "./owner-files.ts";
+import { type PublisherSettings, readToken } from "./settings.ts";
 
 type Ask = (
   payload: PublisherMergeRequest["payload"],
@@ -31,6 +28,94 @@ const named = ({ requestId, repo, prNumber, headSha }: Target) => ({
   headSha,
 });
 
+/** An owner's merge token, which no other owner and no publisher has. */
+async function mergeToken(
+  settings: PublisherSettings,
+  merge: MergeSettings,
+  owner: string,
+): Promise<string> {
+  const token = readToken(merge.tokenFiles[owner] ?? "");
+  if (merge.identity === "publisher") return token;
+  const own = readToken(settings.tokenFiles[owner] ?? "");
+  // A file of another owner without a usable token turns off only that owner.
+  const others = await Promise.allSettled(
+    [settings.tokenFiles, merge.tokenFiles]
+      .flatMap((files) => Object.entries(files))
+      .filter(([name]) => name !== owner)
+      .map(async ([, file]) => readToken(file)),
+  );
+  if (
+    token === own ||
+    others.some((read) => read.status === "fulfilled" && read.value === token)
+  )
+    throw new SettingsProblem(
+      "The merge App must use a separate credential for each owner",
+    );
+  return token;
+}
+
+interface OwnerState {
+  /** Undefined while the owner's token cannot be used. */
+  readonly token?: string;
+  /** Why the owner gets no merge. */
+  readonly problem?: string;
+}
+
+/** Reads each owner's merge token and proves once a minute that no agent can
+ * reach it. One owner's problem leaves the others as they are. */
+function ownerStates(
+  config: HostConfig,
+  settings: PublisherSettings,
+  merge: MergeSettings,
+  now: () => number,
+  log: Log,
+) {
+  const proofs = new Map<string, { at: number; isolated: boolean }>();
+  const said = new Map<string, string>();
+  async function stateOf(
+    owner: string,
+    file: string,
+    signal: AbortSignal,
+  ): Promise<OwnerState> {
+    let token: string | undefined;
+    try {
+      token = await mergeToken(settings, merge, owner);
+      let proof = proofs.get(owner);
+      if (!proof || now() - proof.at >= 60_000) {
+        const isolated = await proveMergeIsolation(config, merge, file, signal);
+        proof = { at: now(), isolated };
+        proofs.set(owner, proof);
+      }
+      if (proof.isolated) return { token };
+      return {
+        token,
+        problem: "An agent could reach the merge credential or the dashboard",
+      };
+    } catch (error) {
+      const problem =
+        error instanceof SettingsProblem
+          ? error.message
+          : "The proof of isolation could not run";
+      return { ...(token === undefined ? {} : { token }), problem };
+    }
+  }
+  return async (signal: AbortSignal) =>
+    new Map(
+      await Promise.all(
+        Object.entries(merge.tokenFiles).map(async ([owner, file]) => {
+          const state = await stateOf(owner, file, signal);
+          const { problem = "" } = state;
+          if (said.get(owner) !== problem && !signal.aborted) {
+            said.set(owner, problem);
+            if (problem) log("merge-off", { owner, reason: problem });
+            else log("merge-ready", { owner });
+          }
+          return [owner, state] as const;
+        }),
+      ),
+    );
+}
+
 /** Called by the host while its attempt slot is idle. No agent or attempt
  * lease is used. A consumed but unanswered send comes back only as verify. */
 export function publisherMergeCycle(
@@ -42,10 +127,7 @@ export function publisherMergeCycle(
 ) {
   const merge = settings.merge;
   if (!merge) return undefined;
-  const publisherFile = onlyTokenFile(settings);
-  const tokenFile = merge.tokenFile ?? publisherFile;
-  let proofAt = -Infinity;
-  let isolated = false;
+  const readOwners = ownerStates(config, settings, merge, now, log);
   let nextRepository = 0;
   const cursors = new Map<string, string>();
   const repositories = [...new Set(settings.repositories)];
@@ -88,32 +170,35 @@ export function publisherMergeCycle(
       ...(afterRequestId ? { afterRequestId } : {}),
     } as const;
     nextRepository = (nextRepository + 1) % repositories.length;
-    let token: string;
     let frontSecretDigest: string;
     try {
-      token = readToken(tokenFile);
       frontSecretDigest = `sha256:${createHash("sha256").update(readToken(merge.frontSecretFile)).digest("hex")}`;
-      if (merge.identity === "app" && token === readToken(publisherFile))
-        throw new SettingsProblem(
-          "The merge App must use a separate credential",
-        );
-      if (now() - proofAt >= 60_000) {
-        isolated = await proveMergeIsolation(config, merge, tokenFile, signal);
-        proofAt = now();
-      }
     } catch (error) {
       await ask({ ...poll, isolated: false });
       throw error;
     }
+    const owners = await readOwners(signal);
+    // The hub offers merges only in the repositories it is told of here.
+    const ready = repositories.filter((repo) => {
+      const owner = owners.get(ownerOf(repo));
+      return owner !== undefined && owner.problem === undefined;
+    });
     const forge = mergeGithub({
       api: settings.forge.api,
       identity: merge.identity,
-      token: () => token,
+      token(repo) {
+        const token = owners.get(ownerOf(repo))?.token;
+        if (token === undefined)
+          throw new SettingsProblem(`No merge token can be used for ${repo}`);
+        return token;
+      },
     });
     await sendMergeTick(
       forge,
       ask,
-      { ...poll, isolated, frontSecretDigest },
+      ready.length
+        ? { ...poll, repositories: ready, isolated: true, frontSecretDigest }
+        : { ...poll, isolated: false, frontSecretDigest },
       signal,
       log,
       now,
@@ -156,6 +241,7 @@ export async function sendMergeTick(
   }
   if (offer.step !== "prepare" || !poll.isolated || signal.aborted) return;
   const { target } = offer;
+  if (!poll.repositories.includes(target.repo)) return;
   const { requestId } = target;
   const read = await forge.inspect(target, attempt);
   if (read.kind === "access-ended") {

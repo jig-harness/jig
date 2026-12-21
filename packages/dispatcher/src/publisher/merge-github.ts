@@ -1,6 +1,6 @@
 import {
+  MERGE_SEND_QUERY,
   mergeReadFingerprint,
-  PULL_READINESS_QUERY,
 } from "@jig/protocol/merge-readiness";
 import type {
   PublisherMergeReply,
@@ -22,7 +22,9 @@ interface Answer {
 }
 interface Github {
   readonly api: string;
-  readonly token: () => string;
+  /** The token of a repository's owner. Each request about a target sends the
+   * one for the target's own repository. */
+  readonly token: (repo: string) => string;
   readonly identity: "app" | "publisher";
   readonly fetch?: typeof fetch;
 }
@@ -39,6 +41,7 @@ const sha = (value: unknown): value is string =>
 const branchPath = (name: string) =>
   name.split("/").map(encodeURIComponent).join("/");
 const BYTES = 1024 * 1024;
+const RULES_PAGE = 100;
 
 async function responseBody(response: Response): Promise<unknown> {
   const chunks: Uint8Array[] = [];
@@ -62,7 +65,7 @@ async function responseBody(response: Response): Promise<unknown> {
   }
 }
 
-function githubRequest(options: Github) {
+function githubRequest(options: Github, repo: string) {
   return async (
     url: string,
     method = "GET",
@@ -79,7 +82,7 @@ function githubRequest(options: Github) {
           : AbortSignal.timeout(10_000),
         headers: {
           Accept: "application/vnd.github+json",
-          Authorization: `Bearer ${options.token()}`,
+          Authorization: `Bearer ${options.token(repo)}`,
           "Content-Type": "application/json",
           "User-Agent": "jig-dispatcher",
           "X-GitHub-Api-Version": "2022-11-28",
@@ -174,34 +177,74 @@ function bypassEmpty(value: unknown) {
   );
 }
 
+/** Whether rulesets hold this App back on the branch: at least one requires a
+ * pull request, and the App may bypass none that applies. GitHub answers
+ * `current_user_can_bypass` for the token that asks. */
+async function rulesetGuard(
+  request: ReturnType<typeof githubRequest>,
+  repo: string,
+  rules: readonly unknown[],
+  signal?: AbortSignal,
+) {
+  const entries = rules.map(record);
+  // A full page may hide another rule.
+  if (
+    entries.length === RULES_PAGE ||
+    !entries.some(({ type }) => type === "pull_request")
+  )
+    return false;
+  const ids = [...new Set(entries.map((rule) => rule.ruleset_id))];
+  const held = await Promise.all(
+    ids.map(async (id) => {
+      if (!Number.isSafeInteger(id)) return false;
+      const { status, body } = await request(
+        `${repo}/rulesets/${String(id)}`,
+        "GET",
+        undefined,
+        signal,
+      );
+      const ruleset = record(body);
+      return (
+        status === 200 &&
+        ruleset.id === id &&
+        ruleset.enforcement === "active" &&
+        ruleset.current_user_can_bypass === "never"
+      );
+    }),
+  );
+  return held.every(Boolean);
+}
+
+/** Whether GitHub's own rules hold this App back on the branch. A missing
+ * rule, or one that cannot be read, does not establish a guard. */
 async function branchGuard(
   request: ReturnType<typeof githubRequest>,
   repo: string,
   branch: string,
   signal?: AbortSignal,
 ) {
-  // A missing rule or an unreadable bypass list does not establish a guard.
+  const rules = await request(
+    `${repo}/rules/branches/${branchPath(branch)}?per_page=${RULES_PAGE}`,
+    "GET",
+    undefined,
+    signal,
+  );
+  if (rules.status !== 200 || !Array.isArray(rules.body)) return false;
+  if (rules.body.length)
+    return await rulesetGuard(request, repo, rules.body, signal);
+  // Classic protection is readable only with access to Administration.
   const protection = await request(
     `${repo}/branches/${branchPath(branch)}/protection`,
     "GET",
     undefined,
     signal,
   );
-  if (protection.status !== 200) return false;
   const policy = record(protection.body);
   const reviews = record(policy.required_pull_request_reviews);
-  const rulesets = await request(
-    `${repo}/rulesets?includes_parents=true&per_page=100`,
-    "GET",
-    undefined,
-    signal,
-  );
   return (
+    protection.status === 200 &&
     record(policy.enforce_admins).enabled === true &&
-    bypassEmpty(reviews.bypass_pull_request_allowances) &&
-    rulesets.status === 200 &&
-    Array.isArray(rulesets.body) &&
-    rulesets.body.length === 0
+    bypassEmpty(reviews.bypass_pull_request_allowances)
   );
 }
 
@@ -238,12 +281,12 @@ const trailer = (target: Target) =>
   `Merge-requested-by: ${target.forgeLogin}\nMerge-request-id: ${target.requestId}`;
 
 export function mergeGithub(options: Github) {
-  const request = githubRequest(options);
   const repoOf = (target: Target) => `${options.api}/repos/${target.repo}`;
   const pullOf = (target: Target) =>
     `${repoOf(target)}/pulls/${target.prNumber}`;
   return {
     async inspect(target: Target, signal?: AbortSignal): Promise<Inspection> {
+      const request = githubRequest(options, target.repo);
       const repo = repoOf(target);
       const access = await request(
         `${repo}/collaborators/${encodeURIComponent(target.forgeLogin)}/permission`,
@@ -274,7 +317,7 @@ export function mergeGithub(options: Github) {
         graphql,
         "POST",
         {
-          query: PULL_READINESS_QUERY,
+          query: MERGE_SEND_QUERY,
           variables: { owner, name, number: target.prNumber },
         },
         signal,
@@ -290,7 +333,7 @@ export function mergeGithub(options: Github) {
       target: Target,
       signal?: AbortSignal,
     ): Promise<Settlement | undefined> {
-      const sent = await request(
+      const sent = await githubRequest(options, target.repo)(
         `${pullOf(target)}/merge`,
         "PUT",
         {
@@ -311,6 +354,7 @@ export function mergeGithub(options: Github) {
       target: Target,
       signal?: AbortSignal,
     ): Promise<Settlement | undefined> {
+      const request = githubRequest(options, target.repo);
       const read = await request(pullOf(target), "GET", undefined, signal);
       if (read.status !== 200) return undefined;
       const pull = record(read.body);
