@@ -10,9 +10,43 @@ import {
   type HubClient,
   randomId,
 } from "@jig/protocol/hub-client";
-import type { PublicationClaim } from "./proposal.ts";
-import type { Ended, Prepared } from "./publications.ts";
+import { digestOf, type PublicationClaim } from "./proposal.ts";
+import { comparisonMoved } from "./prepare-round.ts";
+import type { Ended, EndedAt, Prepared } from "./publications.ts";
 import type { PublishRequest } from "./publish.ts";
+
+/** What an attempt did to the pull request that its result names. */
+const OUTCOMES = {
+  published: "completed",
+  failed: "failed",
+  person: "refused",
+  stopped: "aborted",
+} as const satisfies Record<
+  Ended["state"],
+  WorkResultRequest["payload"]["outcome"]
+>;
+
+/** Build the terminal result that closes an attempt at the Hub. */
+export function terminalResult(
+  { claim, executionMeta }: Pick<PublishRequest, "claim" | "executionMeta">,
+  { end, endedAtMs }: EndedAt,
+): WorkResultRequest["payload"] {
+  return {
+    idempotencyKey: `end:${digestOf(claim.workId).slice(-32)}:${claim.attempt}`,
+    workId: claim.workId,
+    attempt: claim.attempt,
+    leaseId: claim.leaseId,
+    resultKind: "terminal",
+    outcome: OUTCOMES[end.state],
+    ...(claim.round && end.state === "failed" && comparisonMoved(end.reason)
+      ? { roundComparisonMoved: true as const }
+      : {}),
+    evidenceRevision: claim.evidenceRevision,
+    ...(executionMeta ? { executionMeta } : {}),
+    summary: summaryOf(claim, end),
+    completedAtMs: endedAtMs,
+  };
+}
 
 /** Build the keyed result once, so every retry sends the same payload. */
 export function proposalResult(
@@ -106,7 +140,7 @@ const WROTE = {
 
 /** What a person reads of the end: the writes, how it ended, and what a
  * follow-up left out. */
-export function summaryOf(claim: PublicationClaim, end: Ended): string {
+function summaryOf(claim: PublicationClaim, end: Ended): string {
   const written = (end.written ?? []).map(({ action, url }) =>
     url ? `${WROTE[action]} ${url}` : WROTE[action],
   );

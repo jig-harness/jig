@@ -279,6 +279,7 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       const fleet = new FleetHealth(viewer, route.hostId);
       refresh = () => fleet.update(state, route.hostId);
       content = fleet;
+      action.append(fleet.action);
       grid.replaceChildren(fleet.root, detail.root);
     } else if (route.section === "account") {
       const settings = new PushSettings(viewer);

@@ -29,7 +29,7 @@ import {
   pullFacts,
 } from "./github-facts.ts";
 import { baseAt, baseProblem } from "./github-base.ts";
-import { readEarlierLine } from "./github-earlier-line.ts";
+import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
 import { readRepositoryIcon } from "./github-repo-icon.ts";
 import {
@@ -479,7 +479,12 @@ async function finishPull(
       found.item,
     );
     if (!line.ok) return line;
-    readiness = { ...readiness, earlierLine: line.value };
+    const author = authorOf(found.item);
+    readiness = {
+      ...readiness,
+      earlierLine: line.value,
+      ...(author === undefined ? {} : { author }),
+    };
     answer = ok({ ...answer.value, pullReadiness: readiness });
   }
   if (!readiness?.points || found.item.state !== "OPEN") return answer;

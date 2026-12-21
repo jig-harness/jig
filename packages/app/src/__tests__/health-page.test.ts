@@ -41,11 +41,12 @@ test("merges over time say that they are unknown, and draw no chart", async () =
     await view.settled();
     expect(said(view, ".health-merged h2")).toEqual(["Unknown merged PRs"]);
     expect(said(view, ".health-readout li")).toEqual([
-      "Median cycle · Unknown",
+      "Average cycle · Unknown",
       "Agent hours · Unknown",
-      "Stalled work · Unknown",
     ]);
-    expect(one(view, ".health-merged svg")).toBeNull();
+    expect(one(view, ".health-bars")).toBeNull();
+    expect(one(view, ".health-trends")?.hidden).toBe(true);
+    expect(view.fleet.action.hidden).toBe(true);
   } finally {
     view.fleet.dispose();
   }
@@ -57,6 +58,7 @@ test("a viewer who may not read health gets none of its figures", async () => {
     await view.settled();
     expect(view.text()).toContain("Your access does not include fleet health.");
     expect(one(view, ".health-merged")?.hidden).toBe(true);
+    expect(view.fleet.action.hidden).toBe(true);
     expect(said(view, ".health-fact")).toEqual([]);
     expect(said(view, ".host-report")).toEqual([]);
   } finally {

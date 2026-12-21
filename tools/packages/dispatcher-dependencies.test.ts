@@ -195,10 +195,42 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
       const { root, workspace } = await worktree("elsewhere", {
         left: "1.0.0",
       });
-      await expect(
-        prepareWorkspace(root, workspace, DERIVED, never, { programs }),
-      ).rejects.toThrow("The dependencies were not installed");
+      const failure = await prepareWorkspace(root, workspace, DERIVED, never, {
+        programs,
+      }).then(
+        () => "",
+        (error: unknown) =>
+          error instanceof Error ? error.message : String(error),
+      );
+      expect(failure).toContain("The dependencies were not installed");
+      expect(failure).toContain(`127.0.0.1:${registry.port}`);
+      expect(failure).toContain("registries");
+      expect(failure).toContain("host.json");
       expect(asked).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "names only the hosts refused to the step that failed",
+    async () => {
+      const { root, workspace } = await worktree("steps", { left: "1.0.0" });
+      const setup = {
+        ...DERIVED,
+        commands: ["bun install --frozen-lockfile || true", "exit 3"],
+      };
+      const failure = await prepareWorkspace(root, workspace, setup, never, {
+        programs,
+      }).then(
+        () => "",
+        (error: unknown) =>
+          error instanceof Error ? error.message : String(error),
+      );
+      expect(failure).toStartWith(
+        'Setup command 2 of 2, "exit 3", failed with exit code 3',
+      );
+      expect(failure).not.toContain(`127.0.0.1:${registry.port}`);
+      expect(failure).not.toContain("refused");
     },
     SLOW,
   );

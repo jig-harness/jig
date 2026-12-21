@@ -15,9 +15,9 @@ test("higher priority wins before dependent pickups, unique flagged lines and to
       .reverse()
       .sort(rank)
       .map((r) => r.issue),
-  ).toEqual([83, 87, 88, 42, 89]);
+  ).toEqual([83, 88, 42, 87, 89]);
   const a = rows[0],
-    b = rows[1];
+    b = { ...rows[1], priority: a.priority, blocked: a.blocked.slice(0, 1) };
   expect(rank({ ...a, blocked: [] }, b)).toBeGreaterThan(0);
   expect(rank({ ...a, blocked: b.blocked }, b)).toBeLessThan(0);
   expect(
@@ -43,6 +43,20 @@ test("holds differ from possible overlap and all same-target changes need rechec
 });
 test("picking a different first change never mutates the input", () => {
   const original = rows.map((r) => r.issue);
-  expect(reordered(original, 88)).toEqual([88, 83, 87, 42, 89]);
+  expect(reordered(original, 88)).toEqual([88, 83, 42, 87, 89]);
   expect(original[0]).toBe(83);
+});
+test("missing classifications stay distinct from measured zero", () => {
+  const studio = rows.filter((r) => r.repo === "studio");
+  expect(studio.map((r) => r.sensitive)).toEqual([null, null]);
+  expect(rows.find((r) => r.issue === 42)?.sensitive).toBe(0);
+  expect(
+    rank(
+      { ...studio[0], priority: "Unknown" },
+      { ...studio[0], priority: "Unset" },
+    ),
+  ).toBe(0);
+  expect(rows.map((r) => r.issue)).toEqual(
+    [...rows].sort(rank).map((r) => r.issue),
+  );
 });
