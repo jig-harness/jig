@@ -822,7 +822,9 @@ export class PersonalWrites {
     if (fault) refuse(fault);
     return (
       dispatchPlace(now, this.#viewer.state.authority?.githubPickupLabel) ??
-      refuse("This issue’s tracker is unavailable for dispatch.")
+      refuse(
+        "Dispatch from the browser supports GitHub and bound Linear issues.",
+      )
     );
   }
 

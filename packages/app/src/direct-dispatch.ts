@@ -205,7 +205,7 @@ export function dispatchFault(
   const hostedFault = hosted ? hostedDispatchFault(row, state) : undefined;
   if (hostedFault) return hostedFault;
   if (!dispatchPlace(row, state.authority?.githubPickupLabel))
-    return "This issue’s tracker is unavailable for dispatch.";
+    return "Dispatch from the browser supports GitHub and bound Linear issues.";
   if (row.blockedBy === undefined) return "Dependencies are unknown.";
   const open = openDependencies(row, state);
   if (open.length) return `Blocked by ${open.join(", ")}.`;
