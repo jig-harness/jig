@@ -351,7 +351,7 @@ export function createSourceRefresher(
     );
   }
 
-  /** A managed pull uses the reserve, so another pull's spent share says
+  /** A managed target uses the reserve, so another one's spent share says
    * nothing about it. */
   function laneOf(pending: SourceTarget) {
     const priority = readerOf(pending)?.isManaged?.(pending)

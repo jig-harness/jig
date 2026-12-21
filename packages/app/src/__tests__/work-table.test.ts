@@ -319,9 +319,7 @@ test("a removed row loses its approval controls immediately", async () => {
 test("the details say what the Hub does not report, and stay as opened", async () => {
   const { view, show, fixture } = await details(issue);
   expect(view.root.textContent).toContain(issue.reason ?? "");
-  expect(view.root.querySelector(".eyebrow")?.textContent).toBe(
-    "example/app · On a host",
-  );
+  expect(view.root.querySelector(".eyebrow")?.textContent).toBe("example/app");
   expect(view.root.querySelector(".detail-back")?.textContent).toBe(
     "← All work",
   );

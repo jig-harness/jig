@@ -15,7 +15,12 @@ import { type MergeStatus, mergeStatus } from "./merge-evidence.ts";
 import { candidate, Suggestions } from "./merge-order.ts";
 import { mergeList, type MergeListState, pickLabel } from "./merge-view.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
-import { KeysetPages, visibleHosts, visibleRepositories } from "./query.ts";
+import {
+  hasFleetAccess,
+  KeysetPages,
+  visibleHosts,
+  visibleRepositories,
+} from "./query.ts";
 import { icon } from "./icons.ts";
 import { age } from "./health-model.ts";
 import { priorityName } from "./record-presentation.ts";
@@ -152,13 +157,16 @@ export class WorkList {
     const controller = new AbortController();
     this.#signal = controller;
     this.#message = undefined;
+    const baseFilter: WorkListFilter = hasFleetAccess(this.#state)
+      ? this.#query.filter
+      : (({ hostIds: _hostIds, ...rest }) => rest)(this.#query.filter);
     const filter: WorkListFilter =
-      this.#section === "merge" && !this.#query.filter.mergeReadiness
+      this.#section === "merge" && !baseFilter.mergeReadiness
         ? {
-            ...this.#query.filter,
+            ...baseFilter,
             mergeReadiness: [...queueReadiness],
           }
-        : this.#query.filter;
+        : baseFilter;
     const cursor = this.#pages.cursor;
     if (!preserve) this.#page = undefined;
     this.#render();

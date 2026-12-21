@@ -147,7 +147,7 @@ test("the read client gets an issue and a pull request with no host enrolled", a
           state: "waiting",
           evidenceRevision: revisionOf(ISSUE),
           updatedAtMs: start - 3 * MINUTE,
-          reason: "No offer to a host is open. History coverage: unknown.",
+          reason: "No offer is open. History coverage: unknown.",
         },
         activeAttempt: null,
         grantRevision: 1,
@@ -330,7 +330,7 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
     reason: `${offered} Its host skips codex until ${at(3)}: the limit is reached. ${history}`,
   });
   seen = [];
-  await expectRow({ reason: `${offered} ${history}` });
+  await expectRow({ reason: `Offered until ${at(5)}. ${history}` });
   seen = [HOST];
   says(2, [{ ...wall, resetsAtMs: null }]);
   await expectRow({
@@ -349,7 +349,7 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   );
   await expectRow({ reason: `${offered} ${nobody} ${history}` });
   seen = [];
-  await expectRow({ reason: `${offered} ${history}` });
+  await expectRow({ reason: `Offered until ${at(5)}. ${history}` });
   seen = [HOST];
   scratch.advance(5 * MINUTE);
   await expectRow({

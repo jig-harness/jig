@@ -62,6 +62,7 @@ const PASSED = [
   "x-jig-csrf",
   "x-jig-host-capacity-reason",
   "x-jig-instance-id",
+  "x-jig-work-ran-on",
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
 const DEVICE_PATHS = ["/feed/work/publication/", "/feed/merge/"];

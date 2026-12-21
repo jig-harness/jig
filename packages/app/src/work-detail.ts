@@ -26,7 +26,7 @@ import { othersReady } from "./merge-order.ts";
 import { prose } from "./prose.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
-import { displayHost, visibleHosts } from "./query.ts";
+import { displayHost, hasFleetAccess, visibleHosts } from "./query.ts";
 import {
   approvalSummary,
   approvedByForge,
@@ -40,7 +40,7 @@ import {
   statusBadges,
 } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
-import { relayHref, type Route } from "./routes.ts";
+import { hostHref, relayHref, type Route } from "./routes.ts";
 import type { WorkActions } from "./work-actions.ts";
 import { type TimeFact, tick, timeFacts } from "./work-time.ts";
 
@@ -75,9 +75,30 @@ export function hostText(
   row: ViewerRowUpdate,
   state: LiveState,
 ): string | undefined {
-  if (!row.hostId) return undefined;
+  if (!hasFleetAccess(state) || !row.hostId) return undefined;
   const host = visibleHosts(state).find(({ hostId }) => hostId === row.hostId);
-  return host?.displayName ?? "On a host";
+  return host?.displayName;
+}
+
+function ranOnLine(
+  row: ViewerRowUpdate,
+  state: LiveState,
+  detail?: Detail,
+): HTMLElement | undefined {
+  const ranOn = detail?.ranOn;
+  if (!ranOn) return undefined;
+  if (ranOn.name === null)
+    return h("p", "detail-ran-on", "Ran on a personal host");
+  const host =
+    hasFleetAccess(state) && row.hostId
+      ? visibleHosts(state).find(({ hostId }) => hostId === row.hostId)
+      : undefined;
+  return h(
+    "p",
+    "detail-ran-on",
+    "Ran on ",
+    host ? link(ranOn.name, hostHref(host.hostId), "inline-link") : ranOn.name,
+  );
 }
 
 /** The pages of this record that hold more of it than its details do. */
@@ -157,6 +178,7 @@ function recordFacts(
   return h(
     "section",
     "detail-section",
+    ranOnLine(row, state, detail),
     row.assignee !== undefined &&
       h(
         "p",

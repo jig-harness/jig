@@ -546,7 +546,11 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
     ),
   };
   expect(await alice.changed()).toMatchObject(asked);
-  expect(await bob.changed()).toMatchObject(asked);
+  expect(await bob.changed()).toMatchObject({
+    state: "running",
+    blockerKinds: ["stopped", "hold"],
+    reason: expect.stringContaining("Asked to stop. Waiting for confirmation."),
+  });
 
   await report({ outcome: "aborted" }, "2".repeat(32));
   expect(await alice.changed()).toMatchObject({

@@ -20,6 +20,7 @@ export interface JoinApproval {
   readonly generation: number;
   readonly ownerEligible: boolean;
   readonly scope: HostScope;
+  readonly label?: string;
   readonly redeemChallenge: string;
   readonly actor: string;
 }
@@ -89,6 +90,7 @@ type EventFamily =
   | "join"
   | "enrollment"
   | "host-label"
+  | "host-name-pool"
   | "revocation"
   | "audit"
   | "viewer"

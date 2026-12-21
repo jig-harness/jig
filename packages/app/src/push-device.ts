@@ -230,19 +230,20 @@ export async function endDevicePush(
   viewer: LiveViewer,
   env: PushBrowserEnv = browserPushEnv(),
 ): Promise<boolean> {
-  try {
-    const { subscription } = await currentSubscription(env);
-    if (!subscription) return true;
-    const { endpoint } = subscription;
-    const [dropped, removed] = await Promise.all([
-      detachBrowserSubscription(subscription),
-      viewer.pushUnsubscribe({ endpoint }, AbortSignal.timeout(5_000)).then(
-        () => true,
-        () => false,
-      ),
-    ]);
-    return dropped || removed;
-  } catch {
-    return false;
-  }
+  const found = await currentSubscription(env).catch((error: unknown) => {
+    void error;
+    return undefined;
+  });
+  if (!found) return false;
+  const { subscription } = found;
+  if (!subscription) return true;
+  const { endpoint } = subscription;
+  const [dropped, removed] = await Promise.all([
+    detachBrowserSubscription(subscription),
+    viewer.pushUnsubscribe({ endpoint }, AbortSignal.timeout(5_000)).then(
+      () => true,
+      () => false,
+    ),
+  ]);
+  return dropped || removed;
 }

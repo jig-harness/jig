@@ -568,7 +568,7 @@ export class FleetHealth {
     const first = this.#pages.index === 1;
     const scope = {
       wholeFleet,
-      hostId: this.#hostId,
+      hostId: readsHosts(this.#state) ? this.#hostId : undefined,
       complete: first && this.#page?.page.hasMore === false,
       current: (hostId: string) => this.#current(hostId),
       filterable: (host: HostCapacityEntry) =>
@@ -605,8 +605,14 @@ export class FleetHealth {
     );
     // A page that has no hosts to list has nothing to choose between either.
     this.#details.hidden =
-      !hosts.length && !this.#hostId && this.#navigation.hidden;
-    paint(this.#hosts, cards.length ? [h("ul", "host-cards", ...cards)] : []);
+      !readsHosts(this.#state) ||
+      (!hosts.length && !this.#hostId && this.#navigation.hidden);
+    paint(
+      this.#hosts,
+      readsHosts(this.#state) && cards.length
+        ? [h("ul", "host-cards", ...cards)]
+        : [],
+    );
   }
 
   #renderPicker(): void {
@@ -619,8 +625,9 @@ export class FleetHealth {
     const options = [...known.values()]
       .filter((host) => hostFilterable(host, scope))
       .map((host) => choice(host.hostId, host.displayName));
-    this.#filter.hidden = !readsHosts(this.#state) || !this.#state.view;
-    const selected = this.#hostId ?? "";
+    const canPick = readsHosts(this.#state) && !!this.#state.view;
+    this.#filter.hidden = !canPick;
+    const selected = canPick ? (this.#hostId ?? "") : "";
     if (selected && !options.some(({ value }) => value === selected))
       options.push(choice(selected, "Selected host"));
     const next = [choice("", "All visible hosts"), ...options];
