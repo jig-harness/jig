@@ -71,6 +71,11 @@ export function openSeats(
 
   const free = () =>
     runners.filter((runner) => runner.weight !== 0 && !unavailable(runner));
+  const enabled = runners.filter(({ weight }) => weight !== 0);
+  const localSlots = Math.min(
+    limit,
+    enabled.reduce((sum, { slots }) => sum + slots, 0),
+  );
   const open = () => (held < limit ? free() : []);
 
   /** Those whose reserve can be read, or all when it can be for none. */
@@ -112,6 +117,22 @@ export function openSeats(
   }
 
   return {
+    /** Total slots under the local account limits, including slots in use. An
+     * agent on a runner that cannot take another one still counts: the Hub
+     * takes every running agent off. */
+    capacity() {
+      const able = enabled.filter(isUsable);
+      const usable = able.reduce((sum, { slots }) => sum + slots, 0);
+      const inUse = runners
+        .filter((runner) => !able.includes(runner))
+        .reduce((sum, runner) => sum + (running.get(runner) ?? 0), 0);
+      return {
+        usableSlots: Math.min(limit, usable + inUse),
+        ...(Math.min(limit, usable) < localSlots
+          ? { limitedBy: "accounts" }
+          : {}),
+      };
+    },
     /** The names of the runners a new attempt could take now. */
     open: (): string =>
       open()

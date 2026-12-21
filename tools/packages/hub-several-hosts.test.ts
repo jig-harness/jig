@@ -4,6 +4,7 @@
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { issueTarget } from "../../packages/hub/src/intake/index.ts";
+import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import { startFollowups } from "../../packages/hub/src/program/followups.ts";
 import { startLapses } from "../../packages/hub/src/program/lapses.ts";
 import { issueNames } from "../../packages/hub/src/program/pickup-input.ts";
@@ -491,6 +492,7 @@ async function reportCapacity(
     resetsAtMs: number;
   }[],
   hostSampleSeq = 1,
+  capacity = {},
 ) {
   const reply = await signedBy(
     host.state.current(),
@@ -508,11 +510,85 @@ async function reportCapacity(
         activeAttempts: 0,
         degraded: availableSlots === 0 || accountWalls.length > 0,
         accountWalls,
+        ...capacity,
       },
     },
   )();
   expect(reply).toMatchObject({ status: 200, kind: "host.status.recorded" });
 }
+
+test("usable slots count claims immediately and free a place for a held proposal", async () => {
+  const { offers, hosts, idOf } = await twoHosts(SCOPE, 3);
+  await using _offers = offers;
+  const [first, second] = hosts;
+  if (!first || !second) throw new Error("two hosts");
+  const { hub, scratch, feed } = offers;
+  for (const { feed } of hosts) await feed.poll(null);
+  await reportCapacity(offers, 3, [], 1, { usableSlots: 1 });
+  expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: idOf(first) });
+  const served = await feed.poll(null);
+  const [event] = served.events;
+  if (event?.kind !== "work.offered") throw new Error("no offer");
+  expect(await claim(offers, served, "lease-capacity")).toMatchObject({
+    ok: true,
+  });
+
+  // Even a newly delivered sample may have been taken before the claim.
+  await reportCapacity(offers, 3, [], 2, { usableSlots: 1 });
+  expect(await offers.dispatch({ repo: REPO, number: "13" })).toMatchObject({
+    hostId: idOf(second),
+  });
+  await expect(offers.dispatch({ repo: REPO, number: "14" })).rejects.toEqual(
+    refusal("hosts-busy"),
+  );
+  expect(
+    await hub.hub.recordWorkResult({
+      hostId: idOf(first),
+      authorityGeneration: 1,
+      nowMs: scratch.clock.now(),
+      id: "proposal-capacity",
+      result: {
+        idempotencyKey: "proposal-capacity",
+        workId: WORK_ID,
+        attempt: 1,
+        leaseId: "lease-capacity",
+        resultKind: "proposal",
+        outcome: "proposed",
+        evidenceRevision: event.payload.evidenceRevision,
+        patchDigest: `sha256:${"7".repeat(64)}`,
+        approvalId: "ask-capacity",
+        completedAtMs: scratch.clock.now(),
+      },
+    }),
+  ).toMatchObject({ ok: true });
+  const pick = () => hostChoice(hub.hub, scratch.clock.now()).pick(REPO);
+  expect(pick()).toMatchObject({ host: { hostId: idOf(first) } });
+  await hub.restart();
+  for (const { feed } of hosts) await feed.poll(null);
+  expect(pick()).toMatchObject({ host: { hostId: idOf(first) } });
+  const firstLoad = hub.hub.hostLoads(hub.hub.enrollments()).get(idOf(first));
+  expect(firstLoad).toMatchObject({
+    held: 1,
+    running: 0,
+    capacity: { usableSlots: 1 },
+  });
+});
+
+test("a lone host's reported zero usable slots prevent pickup until it resumes", async () => {
+  await using offers = await openOffers();
+  await offers.host.join({ ...request, scope: SCOPE, totalSlots: 3 });
+  await offers.feed.poll(null);
+  const evaluate = await pickupsOf(offers, [12, 13]);
+  await reportCapacity(offers, 3, [], 1, {
+    usableSlots: 0,
+    limitedBy: "paused",
+  });
+  await evaluate();
+  expect((await offers.feed.poll(null)).events).toEqual([]);
+  await reportCapacity(offers, 3, [], 2, { usableSlots: 1 });
+  await evaluate();
+  expect((await offers.feed.poll(null)).events).toHaveLength(1);
+});
 
 test("a host reporting a pause gets no work and can take offers again after resume", async () => {
   const { offers, hosts } = await twoHosts(SCOPE, 3);

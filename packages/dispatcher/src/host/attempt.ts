@@ -11,6 +11,7 @@ import type {
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { HostConfig, Runner } from "./config.ts";
+import { executionDetails, type Finished } from "./finished.ts";
 import {
   type Answer,
   type CancelReason,
@@ -147,21 +148,6 @@ export interface LaunchLedger {
 interface Halt {
   readonly signal: AbortSignal;
   readonly stop: (reason: CancelReason) => void;
-}
-
-/** A finished attempt whose lease is still held. */
-export interface Finished {
-  readonly offer: Offer;
-  readonly grant: Grant;
-  readonly answer: Answer;
-  /** What the agent left, if it proposed. It outlives the attempt. */
-  readonly files: string;
-  /** Ends when the attempt may do nothing more. */
-  readonly signal: AbortSignal;
-  /** Why the attempt may not act now, although it is not over. */
-  readonly obstacle: KeptLease["obstacle"];
-  /** Ask the hub about the lease now. */
-  readonly recheck: KeptLease["renewNow"];
 }
 
 export interface HostPorts {
@@ -898,12 +884,14 @@ export function hostAttempts(
       ...(seat.reason() ? { reason: seat.reason() } : {}),
       process: session.name?.pid,
     });
+    const beganAtMs = clock.now();
     const refresh = async () => (await read(REFRESH_MS)).delivery;
     const answer: Answer =
       mismatch || signal.aborted
         ? { kind: "ended" }
         : await answerOrHalt(session, order, refresh, halt);
     const exitCode = await session.end();
+    const elapsedMs = clock.now() - beganAtMs;
     runners.learn(runner, answer);
     seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
@@ -928,6 +916,13 @@ export function hostAttempts(
         offer,
         grant,
         answer,
+        ...executionDetails(
+          hub,
+          answer,
+          order.payload.execution,
+          exitCode,
+          elapsedMs,
+        ),
         files,
         signal,
         obstacle,

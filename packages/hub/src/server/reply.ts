@@ -86,6 +86,39 @@ export function withoutViewerTiming(reply: HubReply): HubReply {
   };
 }
 
+const hostCapacityRows = new Map([
+  ["viewer.snapshot", "health"],
+  ["viewer.batch", "healthDelta"],
+]);
+
+/** Older viewers use a closed schema for hosts in pages and Health. */
+export function withoutHostCapacityReason(reply: HubReply): HubReply {
+  const message = object(reply.message);
+  const payload = object(message?.payload);
+  if (!message || !payload || typeof message.kind !== "string") return reply;
+  const section = hostCapacityRows.get(message.kind);
+  const container = section ? object(payload[section]) : payload;
+  const field = section ? "hosts" : "items";
+  if ((!section && message.kind !== "host.capacity") || !container)
+    return reply;
+  const rows = container[field];
+  if (!Array.isArray(rows)) return reply;
+  const stripped = rows.map((value: unknown) => {
+    const row = object(value);
+    if (!row) return value;
+    const { limitedBy: _limitedBy, ...rest } = row;
+    return rest;
+  });
+  const result = { ...container, [field]: stripped };
+  return {
+    ...reply,
+    message: {
+      ...message,
+      payload: section ? { ...payload, [section]: result } : result,
+    },
+  };
+}
+
 export function checkReply(
   reply: HubReply,
   route: ListenerRoute,
