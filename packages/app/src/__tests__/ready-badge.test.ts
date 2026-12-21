@@ -93,56 +93,50 @@ describe("ReadyBadge", () => {
     winB.badge.dispose();
   });
 
-  test("ignores stale local repaints and older peer sequence numbers after a newer peer update", () => {
+  test("ignores unchanged local repaints after a peer updates or clears the badge", () => {
     const hub = makeBadgeHub();
     const winA = hub.open("inst_1\0alice\0digest_1");
     const winB = hub.open("inst_1\0alice\0digest_1");
 
-    // Both windows start at streamSeq 10 with 0 ready.
-    winA.badge.update(0, 10);
-    winB.badge.update(0, 10);
+    // Both windows start at 0 ready.
+    winA.badge.update(0);
+    winB.badge.update(0);
 
-    // Window A advances to streamSeq 11 with 1 ready and broadcasts to Window B.
-    winA.badge.update(1, 11);
+    // Window A sees 1 ready and broadcasts to Window B.
+    winA.badge.update(1);
     expect(winA.doc.title).toBe("(1) Relay · Jig");
     expect(winB.doc.title).toBe("(1) Relay · Jig");
 
-    // Window B repaints from its unchanged stale view (streamSeq 10, ready 0)
-    // before its own feed catches up: neither window may revert to 0.
-    winB.badge.update(0, 10);
+    // Window B repaints from its unchanged view (0 ready) before its own feed
+    // catches up: neither window may revert to 0 or clear the app icon badge.
+    winB.badge.update(0);
     expect(winA.doc.title).toBe("(1) Relay · Jig");
     expect(winB.doc.title).toBe("(1) Relay · Jig");
     expect(winA.calls.at(-1)).toBe(1);
     expect(winB.calls.at(-1)).toBe(1);
 
-    // A third window with an older snapshot (streamSeq 10) also cannot clobber.
-    const winC = hub.open("inst_1\0alice\0digest_1");
-    winC.badge.update(0, 10);
-    expect(winA.doc.title).toBe("(1) Relay · Jig");
-    expect(winB.doc.title).toBe("(1) Relay · Jig");
-
-    // Once Window B catches up to streamSeq 11 (ready 1), and Window A's
-    // readiness expires at the same streamSeq 11 (ready 0), Window B clears and
-    // an unchanged repaint of (1, 11) on Window B does not restore 1.
-    winB.badge.update(1, 11);
-    winA.badge.update(0, 11);
+    // Once Window B catches up to 1 ready, and Window A later clears to 0
+    // (for example on feed change or readiness expiry), Window B clears and an
+    // unchanged repaint of 1 on Window B does not restore 1.
+    winB.badge.update(1);
+    winA.badge.update(0);
     expect(winA.doc.title).toBe("Relay · Jig");
     expect(winB.doc.title).toBe("Relay · Jig");
-    winB.badge.update(1, 11);
+    winB.badge.update(1);
     expect(winA.doc.title).toBe("Relay · Jig");
     expect(winB.doc.title).toBe("Relay · Jig");
     expect(winA.calls.at(-1)).toBe("clear");
     expect(winB.calls.at(-1)).toBe("clear");
 
-    // A newer feed update (streamSeq 12, ready 2) updates every window again.
-    winA.badge.update(2, 12);
+    // A genuine local change on Window B (1 -> 2) propagates to Window A again.
+    winB.badge.update(2);
     expect(winA.doc.title).toBe("(2) Relay · Jig");
     expect(winB.doc.title).toBe("(2) Relay · Jig");
-    expect(winC.doc.title).toBe("(2) Relay · Jig");
+    expect(winA.calls.at(-1)).toBe(2);
+    expect(winB.calls.at(-1)).toBe(2);
 
     winA.badge.dispose();
     winB.badge.dispose();
-    winC.badge.dispose();
   });
 
   test("ignores unsupported or rejecting Badging APIs without throwing", () => {

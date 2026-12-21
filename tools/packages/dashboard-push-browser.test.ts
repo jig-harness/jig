@@ -639,8 +639,8 @@ test.skipIf(skipBrowser)(
       const badgeAfterReady2 = await page2.evaluate(
         () => window.__badgeCalls ?? [],
       );
-      expect(badgeAfterReady1).toContain(1);
-      expect(badgeAfterReady2).toContain(1);
+      expect(badgeAfterReady1[badgeAfterReady1.length - 1]).toBe(1);
+      expect(badgeAfterReady2[badgeAfterReady2.length - 1]).toBe(1);
 
       // Mark PR no longer ready (unresolved thread / no readiness) -> both windows clear to 0.
       await keepPull(
