@@ -4,9 +4,10 @@ release: patch
 
 ### Fixed
 
-- `file-deferred.ts` titles the issue it files for a deferred finding after
-  the finding's first line of prose. Lines that hold only HTML comment
-  markers (escaped or not) and the reviewer's severity line are skipped. When
-  no quoted line is prose, the reason recorded for the deferral is used, so a
-  finding from a reviewer that opens its comments with markers is no longer
-  filed as `Deferred from PR #N: &lt;!-- … -->`. **Consumer action:** none.
+- `file-deferred.ts` opens each finding it files into a pull request's
+  follow-up issue with a heading naming the finding by its first line of
+  prose. HTML comment markers (escaped or not, on one line or several) and
+  the reviewer's severity line are skipped, while prose that opens with a bold
+  severity word is kept. When no quoted line is prose, the reason recorded for
+  the deferral is used, so a finding from a reviewer that opens its comments
+  with markers is no longer named `&lt;!-- … -->`. **Consumer action:** none.

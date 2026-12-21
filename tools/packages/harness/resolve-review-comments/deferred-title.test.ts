@@ -1,9 +1,9 @@
 /**
- * The title `file-deferred.ts` files a deferred entry under: the finding's
+ * The subject `file-deferred.ts` files a deferred entry under: the finding's
  * prose, never the reviewer's markers or severity line.
  */
 import { describe, expect, test } from "bun:test";
-import { issueTitle } from "../../../../packages/harness/src/skills/resolve-review-comments/file-deferred.ts";
+import { entrySubject } from "../../../../packages/harness/src/skills/resolve-review-comments/file-deferred.ts";
 import {
   type DeferredEntry,
   deferredEntries,
@@ -27,7 +27,7 @@ function entry(finding: string, reason = "out of scope here"): DeferredEntry {
   return only;
 }
 
-describe("the title of a deferred finding", () => {
+describe("the subject of a deferred finding", () => {
   test("skips the reviewer's markers and severity line for the finding's prose", () => {
     const e = entry(
       [
@@ -39,18 +39,17 @@ describe("the title of a deferred finding", () => {
       ].join("\n"),
     );
     expect(e.text).toContain("> &lt;!-- ai-review-inline -->");
-    expect(issueTitle(e, "42")).toBe(
-      "Deferred from PR #42: The retry loop never re-reads the token, so a refreshed one is ignored.",
+    expect(entrySubject(e)).toBe(
+      "The retry loop never re-reads the token, so a refreshed one is ignored.",
     );
   });
 
   test("takes the prose after a marker on the same line", () => {
     expect(
-      issueTitle(
+      entrySubject(
         entry("<!-- ai-review-inline --> Cache key ignores the locale"),
-        "42",
       ),
-    ).toBe("Deferred from PR #42: Cache key ignores the locale");
+    ).toBe("Cache key ignores the locale");
   });
 
   test("falls back to the recorded reason when no quoted line is prose", () => {
@@ -58,14 +57,32 @@ describe("the title of a deferred finding", () => {
       "<!-- ai-review-inline -->\n🟠 **high** · confidence: high",
       "needs a schema change; <!-- not a marker --> tracked separately",
     );
-    expect(issueTitle(e, "42")).toBe(
-      "Deferred from PR #42: needs a schema change; tracked separately",
-    );
+    expect(entrySubject(e)).toBe("needs a schema change; tracked separately");
   });
 
   test("keeps a plain finding's first line", () => {
-    expect(issueTitle(entry("Null check missing\n\nmore detail"), "7")).toBe(
-      "Deferred from PR #7: Null check missing",
+    expect(entrySubject(entry("Null check missing\n\nmore detail"))).toBe(
+      "Null check missing",
+    );
+  });
+
+  test("skips a comment that runs over several lines", () => {
+    expect(
+      entrySubject(
+        entry("<!-- reviewer\nmetadata -->\nThe lock is never released"),
+      ),
+    ).toBe("The lock is never released");
+  });
+
+  test("keeps prose that opens with a bold severity word", () => {
+    expect(
+      entrySubject(entry("**High** memory usage crashes the worker")),
+    ).toBe("High memory usage crashes the worker");
+  });
+
+  test("skips a severity line with nothing after the word", () => {
+    expect(entrySubject(entry("🟠 **high**\n\nThe cache is unbounded"))).toBe(
+      "The cache is unbounded",
     );
   });
 });

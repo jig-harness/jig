@@ -215,12 +215,15 @@ interface Plan {
   labelConflict?: (labels: string[]) => string | undefined;
 }
 
-/** An HTML comment, its opener escaped as the section quotes it or not. */
-const HTML_COMMENT = /(?:<|&lt;)!--.*?-->/g;
+/**
+ * An HTML comment, its opener escaped as the section quotes it or not; it
+ * may run over several lines.
+ */
+const HTML_COMMENT = /(?:<|&lt;)!--[\s\S]*?-->/g;
 
-/** `line` without HTML comments and Markdown emphasis or code marks. */
-function plain(line: string): string {
-  return line
+/** `text` without HTML comments and Markdown emphasis or code marks, on one line. */
+function plain(text: string): string {
+  return text
     .replace(HTML_COMMENT, "")
     .replace(/[*_`]/g, "")
     .replace(/\s+/g, " ")
@@ -228,37 +231,65 @@ function plain(line: string): string {
 }
 
 /**
- * The title an entry is filed under: its first quoted line that is prose,
- * past lines that are only HTML comments (a reviewer's markers) and the
- * reviewer's severity line (`🟡 **medium** · …`); else the reason the entry
- * records for its deferral.
+ * A line that is only the reviewer's severity metadata (`🟡 **medium**`, or
+ * `🟡 **medium** · category: …`), not prose that opens with a bold severity
+ * word (`**High** memory usage crashes the worker`).
  */
-export function issueTitle(entry: DeferredEntry, pr: string): string {
-  const prose = entry.text
+function severityLine(line: string): boolean {
+  const lead = SEVERITY_FIELD.exec(line);
+  return lead !== null && /^\s*(?:[·|]|$)/u.test(line.slice(lead[0].length));
+}
+
+/**
+ * The subject an entry is filed under: its first quoted line that is prose,
+ * once HTML comments (a reviewer's markers, on one line or several) are gone
+ * and past the reviewer's severity line; else the reason the entry records
+ * for its deferral.
+ */
+export function entrySubject(entry: DeferredEntry): string {
+  const quote = entry.text
     .split("\n")
-    .filter((l) => l.startsWith("> "))
-    .map((l) => l.slice(2).replace(HTML_COMMENT, "").trim())
-    .filter((l) => !SEVERITY_FIELD.test(l))
+    .filter((l) => l === ">" || l.startsWith("> "))
+    .map((l) => l.slice(2))
+    .join("\n")
+    .replace(HTML_COMMENT, "");
+  const prose = quote
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => !severityLine(l))
     .map(plain)
     .find((l) => l !== "");
   const reason = entryReason(entry);
   const subject =
     prose ??
     ((reason === null ? "" : plain(reason)) || "a deferred review finding");
-  return `Deferred from PR #${pr}: ${subject.length > 80 ? `${subject.slice(0, 79)}…` : subject}`;
+  return subject.length > 80 ? `${subject.slice(0, 79)}…` : subject;
 }
 
-/** The issue an entry becomes. */
+/**
+ * The heading an entry opens with in the issue it is filed into. One issue
+ * holds every finding of a pull request and type (`lib/tracker-defer-batch.ts`)
+ * under the title that batch carries, so each finding is named by its heading.
+ */
+function entryHeading(entry: DeferredEntry): string {
+  return `### ${entrySubject(entry)}`;
+}
+
+/**
+ * The entry an issue gains for `entry`; the issue's title is its batch's
+ * (`lib/tracker-defer-batch.ts`).
+ */
 function issueFor(
   entry: DeferredEntry,
   pr: string,
   prUrl: string,
   labels: string[],
   facets: Pick<NewIssue, "type" | "priority" | "size">,
-): NewIssue {
+): Omit<NewIssue, "title"> {
   return {
-    title: issueTitle(entry, pr),
     description: [
+      entryHeading(entry),
+      "",
       `Filed by \`file-deferred.ts\` from [pull request #${pr}](${prUrl}), whose review deferred it there because no tracker adapter could file it at the time.`,
       "",
       entry.text,
@@ -451,7 +482,7 @@ async function readyHeld(
     pr,
     type,
     identity: identityLine(entry),
-    text: `${entry.text}\n\n${identityLine(entry)}\n${textLine(entry)}`,
+    text: `${entryHeading(entry)}\n\n${entry.text}\n\n${identityLine(entry)}\n${textLine(entry)}`,
     category: entry.category ?? "unknown",
     priority: severityPriority(entry.severity ?? "unknown"),
     size: context.plan?.facets.size,
