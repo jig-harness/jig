@@ -1,3 +1,7 @@
+---
+release: patch
+---
+
 ### Fixed
 
 - The [transparent follow-up](../GLOSSARY.md#transparent-follow-up) glossary

@@ -1579,10 +1579,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "84456253e9086b806fa76e52c8f228eb63012bdbacc8ebd92846d529b2b5749f",
+      "specSha256": "58ee5b66a445fa09295ecf477ca4962e0d39a679daed7efab90f2b8ed37e49f3",
       "disposition": "not-modeled",
       "rules": [],
-      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "Only a glossary link was added to the section; the operation is deferred past cutover and has no model."
     },
     {
       "id": "OP-EXT-17",

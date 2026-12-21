@@ -2420,7 +2420,9 @@ make, use the entry's term instead.
   commit. An entry the reviewer forwards from an earlier review without
   checking it again is **carried forward**: it keeps the commit at which it
   was last confirmed, when that commit is known, and says nothing about the
-  current head. The drive treats such an entry as unverified; for a
+  current head. The drive treats such an entry as unverified, and also a
+  `re-detected` one whose last confirmed commit is not both the reviewed and
+  the current head; for a
   blocking entry it checks the claim against the head itself before acting
   on it, while an explicitly non-blocking entry needs no answer
   ([drive-pr](plugin/skills/drive-pr/README.md)).
@@ -4718,7 +4720,7 @@ make, use the entry's term instead.
   It takes them only when the run is automatic and `gates.dispatch_fast` is
   true: in a session its dispatcher starts, in a pass of a drive a dispatched
   session armed with or without its own opt-in, or in a pass of a drive whose
-  arm opted in, never in CI, and never when the run names `--full`, `--fast`
+  arm opted in, or where a person set `JIG_TARGETED_CHECKS=1`, never in CI, and never when the run names `--full`, `--fast`
   or a part ([configuration](plugin/CONFIGURATION.md#gates)).
 - **Remote test box (Testbox)** — a disposable machine, warmed for one run, that
   re-runs a repository's heavy test and build checks away from the laptop. A
@@ -4887,8 +4889,9 @@ make, use the entry's term instead.
   again (*token anatomy* names those stages). Whether it does, and what each
   stage costs, depends on the provider, for example on a minimum length and
   on how long the cache keeps it. A value interpolated early in the document,
-  before the static body, invalidates the cache from that point on, so no
-  byte after it is read back; a prompt therefore puts the values its calls
+  before the static body, shortens what calls have in common: calls whose
+  values differ share only what precedes them; a prompt therefore puts the
+  values its calls
   differ by (invocation arguments, one reviewer's brief among several) at the
   end, after the text every call shares, which is also what lets parallel
   calls share one prefix. *Avoid*: KV-cache prefix (that names the store an
