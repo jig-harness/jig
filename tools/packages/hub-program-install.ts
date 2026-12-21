@@ -121,6 +121,10 @@ interface ServeOptions {
   readonly env?: Record<string, string>;
   /** End the program without a chance to finish anything. */
   readonly crash?: boolean;
+  readonly fault?: (
+    child: Pick<Bun.Subprocess, "exited" | "signalCode">,
+    stderr: Promise<string>,
+  ) => Promise<void>;
 }
 
 interface LogRow {
@@ -302,6 +306,10 @@ async function install(cwd: string) {
         };
       }
       await walk(listeners);
+      if (options.fault) {
+        await options.fault(child, errors);
+        return [];
+      }
       if (options.crash) {
         child.kill("SIGKILL");
         await child.exited;
@@ -336,7 +344,7 @@ async function install(cwd: string) {
     }
   }
   /** The installed programs of one host that trusts this Hub's key. */
-  const enrollment = (hubUrl: string, repository?: string) =>
+  const enrollment = (hubUrl: string, repository?: string, state?: string) =>
     enrollmentPrograms(
       cwd,
       env,
@@ -347,6 +355,7 @@ async function install(cwd: string) {
         hubKeyFingerprint,
       },
       repository,
+      state,
     );
   return { cwd, config, run, runBeside, serve, enrollment, clock, signIn };
 }

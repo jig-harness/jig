@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import { administer, isAdministration } from "./program/administration-cli.ts";
 import { runBindSource } from "./program/bind-source.ts";
+import { guardHubExit } from "./program/fatal-exit.ts";
 import { run } from "./program/run.ts";
 import {
   isRecoveryCommand,
@@ -147,6 +148,7 @@ export {
 // messages through them and prints the results.
 const bindings = { admin, browser, cli, host, integration, mcp };
 if (import.meta.main) {
+  using _fatalExit = guardHubExit();
   const steps = process.argv[2];
   if (basename(process.argv[1] ?? "") === "bind-source")
     await runBindSource(process.argv.slice(2));

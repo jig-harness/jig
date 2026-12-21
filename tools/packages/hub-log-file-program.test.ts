@@ -11,6 +11,7 @@ import {
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { type Program, withProgram } from "./hub-program-install.ts";
+import { within } from "./hub-server-inbox.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 
 /** The configuration fields of a log in a file. JSON leaves out the others. */
@@ -42,6 +43,113 @@ async function readiness(feed: string) {
   });
   return reply.status;
 }
+
+test.each([
+  ["uncaughtException", "throw new Error('crash-private-marker')"],
+  [
+    "unhandledRejection",
+    "void Promise.reject(new Error('crash-private-marker'))",
+  ],
+  ["process.exit", "process.exit(0)"],
+])(
+  "the installed Hub recovers after %s with unfolded dispatcher writes",
+  async (reason, action) => {
+    await withProgram(async (program) => {
+      const { run, serve, enrollment, clock } = program;
+      const { log, in: at } = paths(program);
+      const wal = `${log}-wal`;
+      const overrides = logAt(log);
+      const trigger = at("crash-now");
+      writeFileSync(
+        at("fault.js"),
+        `
+      import { existsSync } from "node:fs";
+      const timer = setInterval(() => {
+        if (!existsSync(${JSON.stringify(trigger)})) return;
+        clearInterval(timer);
+        ${action};
+      }, 5);
+      timer.unref();
+    `,
+      );
+      run("provision", overrides);
+      clock.set(-360_000);
+      const acknowledged = new Map<
+        string,
+        {
+          hostId: string;
+          grantRevision: number;
+          incarnation: string;
+          grantExpiresAtMs: number;
+        }
+      >();
+      let crashed:
+        | { signal: Bun.Subprocess["signalCode"]; stderr: string }
+        | undefined;
+      const dispatchers = (host: string) => [
+        enrollment(host),
+        enrollment(host, undefined, "second-state"),
+      ];
+      await serve(
+        async ({ host }) => {
+          clock.set(0);
+          const hosts = dispatchers(host);
+          for (const dispatcher of hosts) await dispatcher.join();
+          const main = stamps(log);
+          const size = statSync(wal).size;
+          const replies = await Promise.all(
+            hosts.map((dispatcher) => dispatcher.host("restart")),
+          );
+          for (const {
+            hostId,
+            grantRevision,
+            incarnation,
+            grantExpiresAtMs,
+          } of replies) {
+            expect(grantRevision).toBe(2);
+            acknowledged.set(hostId, {
+              hostId,
+              grantRevision,
+              incarnation,
+              grantExpiresAtMs,
+            });
+          }
+          expect(acknowledged.size).toBe(2);
+          expect(stamps(log)).toEqual(main);
+          expect(statSync(wal).size).toBeGreaterThan(size);
+        },
+        {
+          overrides,
+          preload: at("fault.js"),
+          async fault(child, stderr) {
+            writeFileSync(trigger, "");
+            expect(await within(child.exited, 5000)).toBeDefined();
+            crashed = { signal: child.signalCode, stderr: await stderr };
+          },
+        },
+      );
+      await serve(
+        async ({ host, feed }) => {
+          expect(await readiness(feed)).toBe(200);
+          for (const dispatcher of dispatchers(host)) {
+            const status = await dispatcher.host("status");
+            const expected = acknowledged.get(status.hostId);
+            expect(expected).toBeDefined();
+            expect(status).toMatchObject(expected ?? {});
+          }
+        },
+        { overrides },
+      );
+      expect(crashed?.signal).toBe("SIGKILL");
+      const stderr = crashed?.stderr ?? "";
+      expect(stderr).not.toContain("crash-private-marker");
+      expect(
+        stderr.split("\n").filter((line) => line.includes("hub.fatal")),
+      ).toEqual([`{"event":"hub.fatal","reason":"${reason}"}`]);
+    });
+  },
+  90_000,
+);
 
 test("provision, start, decide, kill, start, back up and restore with the log in a file", async () => {
   await withProgram(async (program) => {
