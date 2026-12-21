@@ -612,8 +612,9 @@ attempt and the other agents work on. Print and install the unit again after an
 upgrade from a version that ran one attempt at a time.
 
 Each step is on disk before it is taken, so a new dispatcher knows what the
-last one may have done. It never continues an attempt: it ends what is left of
-each and gives the leases back. Those attempts are spent. This also
+last one may have done. It never continues an agent: it ends what is left of
+each attempt and gives the leases back. Those attempts are spent, except one
+whose draft was [already on its way](#publish-what-an-attempt-made). This also
 ends a proposal that waits for approval, so restart the dispatcher when
 `proposals` prints nothing and the journal shows no `waiting` after the last
 `released`. What an agent proposed is never deleted before it is published: the
@@ -653,7 +654,7 @@ agent, with a number of slots:
 | `kind` | The agent's program: `claude` or `codex`. |
 | `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind. |
 | `signIn` | Where the runner's sign-in is, as an absolute path. For `claude`, a private file like `agent.env`; without it, `agent.env` itself. For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, the `CODEX_HOME` of the dispatcher's environment. |
-| `slots` | How many agents of this runner may run at once. |
+| `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
 A new attempt takes the first runner in the list that has a free slot and can

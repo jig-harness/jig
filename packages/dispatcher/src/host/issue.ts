@@ -1,7 +1,7 @@
 // Scope: what an offered issue says now, read from its forge with the host's
 // own gh. A worker sees it only through the attempt's snapshot.
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
-import { ProgramFailed, runTool } from "./process.ts";
+import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
 
 export type Issue = NonNullable<WorkerSnapshotFile["tracker"]>;
 
@@ -20,8 +20,30 @@ export async function readOpenIssue(
   ...asked: Parameters<typeof readIssue>
 ): Promise<Issue> {
   const { issue } = await readIssue(...asked);
-  if (issue.state !== "open") throw new ProgramFailed("The issue is closed");
+  requireOpen(issue);
   return issue;
+}
+
+/** Every label of an open issue, whole. A snapshot holds only some of them. */
+export async function labelsOfOpenIssue(
+  ...asked: Parameters<typeof readIssue>
+): Promise<readonly string[]> {
+  const { issue, labels } = await readIssue(...asked);
+  requireOpen(issue);
+  return labels;
+}
+
+function requireOpen({ state }: Issue) {
+  if (state !== "open") throw new ProgramFailed("The issue is closed");
+}
+
+/** What the tool printed. An answer that was cut off is no answer. */
+function parsed(printed: string): unknown {
+  try {
+    return JSON.parse(printed);
+  } catch {
+    throw new ToolFailed("The forge's answer cannot be read");
+  }
 }
 
 interface ForgeIssue {
@@ -48,13 +70,18 @@ function isForgeIssue(value: unknown): value is ForgeIssue {
   );
 }
 
-/** The issue as it is, whatever its state, and how many comments it has. */
+/** The issue as it is, whatever its state, with all of its labels and how many
+ * comments it has. */
 export async function readIssue(
   gh: string,
   repo: string,
   itemId: string,
   limits: { signal: AbortSignal; timeoutMs: number },
-): Promise<{ readonly issue: Issue; readonly comments: number }> {
+): Promise<{
+  readonly issue: Issue;
+  readonly labels: readonly string[];
+  readonly comments: number;
+}> {
   if (!/^[1-9][0-9]{0,7}$/.test(itemId))
     throw new ProgramFailed("The offer does not name an issue by its number");
   const printed = await runTool(
@@ -62,7 +89,7 @@ export async function readIssue(
     ["api", "--method", "GET", `repos/${repo}/issues/${itemId}`],
     limits,
   );
-  const shown: unknown = JSON.parse(printed);
+  const shown = parsed(printed);
   if (!isForgeIssue(shown) || shown.pull_request)
     throw new ProgramFailed("The forge did not answer with an issue");
   // A forge answers for a moved issue from its new repository.
@@ -73,17 +100,18 @@ export async function readIssue(
     throw new ProgramFailed("The issue is in another repository now");
   const labels = shown.labels
     .map((label) => (typeof label === "string" ? label : label.name))
-    .filter((name) => name !== undefined && name !== "");
+    .filter((name) => name !== undefined)
+    .filter((name) => name !== "");
   const issue = {
     sourceInstanceId: repo.slice(0, 128),
     itemId,
     state: shown.state,
     labels: labels
-      .map((name) => clip(name as string, LABEL_LIMIT))
+      .map((name) => clip(name, LABEL_LIMIT))
       .sort((one, other) => (one < other ? -1 : 1))
       .slice(0, 64),
     title: clip(shown.title, TITLE_LIMIT) || "(no title)",
     body: clip(shown.body ?? "", BODY_LIMIT, CUT),
   };
-  return { issue, comments: Number(shown.comments ?? 0) };
+  return { issue, labels, comments: Number(shown.comments ?? 0) };
 }

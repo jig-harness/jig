@@ -612,6 +612,15 @@ describe("a configuration", () => {
       { runners: [{ ...RUNNER, model: "gpt-6.2-sol" }] },
     ],
     ["the same name twice", { runners: [RUNNER, RUNNER] }],
+    [
+      "more slots than a host may report",
+      {
+        runners: [
+          { ...RUNNER, slots: 200 },
+          { ...RUNNER, name: "second", slots: 1 },
+        ],
+      },
+    ],
     ["a limit and no runners", { runners: undefined, limit: 2 }],
     ["both forms", { execution: config.execution }],
   ])("with %s in its runners is refused", (_name, edit) => {

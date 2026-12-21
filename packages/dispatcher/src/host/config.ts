@@ -211,12 +211,12 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
   const runners = listed.map(readRunner);
   if (new Set(runners.map(({ name }) => name)).size !== runners.length)
     throw invalid("Two runners have the same name");
+  const sum = runners.reduce((all, { slots }) => all + slots, 0);
+  if (sum > MOST_SLOTS)
+    throw invalid(`The runners have more than ${MOST_SLOTS} slots together`);
   return {
     runners,
-    limit:
-      limit === undefined
-        ? runners.reduce((sum, { slots }) => sum + slots, 0)
-        : count(config, "limit", MOST_SLOTS),
+    limit: limit === undefined ? sum : count(config, "limit", MOST_SLOTS),
   };
 }
 

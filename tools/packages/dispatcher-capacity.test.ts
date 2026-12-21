@@ -449,13 +449,16 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
       SLOW,
     );
 
-    test(
-      "an offer whose issue cannot be read for a moment is asked for again",
-      async () => {
+    test.each([
+      ["cannot be read", "exit 1"],
+      ["is cut off", `echo '{"number":'; exit 0`],
+    ])(
+      "an offer whose issue %s for a moment is asked for again",
+      async (_name, answer) => {
         await using world = await openExecutionHost(suite, "unread");
         both(world, {});
         const fails = world.path("gh.sh");
-        writeFileSync(fails, `/bin/rm '${fails}'; exit 1\n`);
+        writeFileSync(fails, `/bin/rm '${fails}'; ${answer}\n`);
         const loop = world.start();
         await loop.event("following");
         await offer(world, [21]);
@@ -473,7 +476,9 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         both(world, {});
         const loop = world.start();
         await loop.event("following");
-        const labels = ["runner:claude"];
+        // More labels than the agent is told of, and this one after them all.
+        const others = Array.from({ length: 64 }, (_, n) => `a-${n}`);
+        const labels = [...others, "runner:claude"];
         await world.offer({ item: 21, offerId: hex("1"), labels });
         await ready(1);
         await world.offer({ item: 22, offerId: hex("2"), labels });

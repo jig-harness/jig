@@ -35,7 +35,7 @@ import {
   type FollowupTarget,
   readMerge,
 } from "./followup.ts";
-import { readOpenIssue } from "./issue.ts";
+import { labelsOfOpenIssue, readOpenIssue } from "./issue.ts";
 import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
@@ -251,7 +251,7 @@ export function hostAttempts(
   async function wishOf({ offerId, repo, target }: Offer) {
     if (wishes.has(offerId) || target.targetKind !== "pickup")
       return wishes.get(offerId);
-    const { labels } = await readOpenIssue(config.gh, repo, target.itemId, {
+    const labels = await labelsOfOpenIssue(config.gh, repo, target.itemId, {
       signal: shutdown,
       timeoutMs: READ_MS,
     });
