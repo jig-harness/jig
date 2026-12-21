@@ -6,7 +6,9 @@ import {
   request,
   signedBy,
 } from "./hub-enrollment-fixture.ts";
+import { feedOf } from "./hub-offers-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
+import { openWork, storeWork } from "./hub-work-fixture.ts";
 
 test("the Hub pages named hosts, keeps an unreported host distinct from zero, and filters by fleet grant", async () => {
   using scratch = enrollmentScratch();
@@ -139,4 +141,90 @@ test("the Hub pages named hosts, keeps an unreported host distinct from zero, an
   expect(
     (await read({ pageCursor: first.payload.page.nextCursor })).status,
   ).toBe(403);
+});
+
+test("fleet access names no repository outside the viewer's own", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { hostId, incarnation } = await openHost(scratch, hub).join();
+  storeWork(hub, (db) => {
+    const lease = db.query(
+      "INSERT INTO owner_lease(p,repo,generation,lease_id,host_id,boot,grant_rev,expires_ms) VALUES ('work',?,1,?,?,?,1,?)",
+    );
+    for (const repo of ["sample/widgets", "sample/secrets"])
+      lease.run(repo, repo, hostId, incarnation, scratch.clock.now() + 60_000);
+  });
+  const allow = (repositories: readonly string[]) =>
+    hub.admin.allowViewer({
+      ...terms,
+      repositories,
+      capabilities: ["work.read", "health.read"],
+      fleetScope: "all",
+    });
+  const read = async () =>
+    JSON.stringify([
+      (
+        await ask(
+          hub,
+          "feed",
+          "/feed/fleet/hosts",
+          asAlice,
+          frame("host.capacity", {}),
+        )
+      ).payload,
+      (
+        await ask(
+          hub,
+          "feed",
+          "/feed/snapshot",
+          asAlice,
+          frame("viewer.snapshot", { views: ["health", "work"] }),
+        )
+      ).payload,
+    ]);
+
+  await allow(["sample/widgets", "sample/secrets"]);
+  expect(await read()).toContain("sample/secrets");
+  await allow(["sample/widgets"]);
+  const narrowed = await read();
+  expect(narrowed).toContain("sample/widgets");
+  expect(narrowed).not.toContain("sample/secrets");
+});
+
+test("a host that reports only changes stays online while it asks for its feed", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "older-host");
+  const host = openHost(scratch, hub);
+  const enrollment = await host.join();
+  const report = signedBy(
+    enrollment,
+    hub.pin,
+    scratch.clock,
+    "/v1/status",
+    frame("host.status", {
+      hostSampleSeq: 1,
+      sampledAtMs: scratch.clock.now(),
+      totalSlots: 4,
+      availableSlots: 4,
+      activeAttempts: 0,
+      degraded: false,
+    }),
+  );
+  expect((await report()).status).toBe(200);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    fleetScope: "all",
+  });
+  const read = () =>
+    ask(hub, "feed", "/feed/fleet/hosts", asAlice, frame("host.capacity", {}));
+  scratch.advance(600_000);
+  await feedOf(host, hub, scratch).poll(null);
+  expect(await read()).toMatchObject({
+    payload: { items: [{ status: "online", availableSlots: 4 }] },
+  });
+  scratch.advance(121_000);
+  expect(await read()).toMatchObject({
+    payload: { items: [{ status: "offline" }] },
+  });
 });

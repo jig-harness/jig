@@ -26,7 +26,11 @@ const NONE = {
 export interface FleetOptions {
   readonly storage: Pick<
     RecoveredHubStorage,
-    "enrollments" | "hostCapacityFacts" | "quarantine" | "workItem"
+    | "enrollments"
+    | "feedAskedAt"
+    | "hostCapacityFacts"
+    | "quarantine"
+    | "workItem"
   >;
   readonly repositories: readonly BoundRepository[];
   readonly cursorKey: Uint8Array;
@@ -53,11 +57,15 @@ function displayName(hostId: string, label: string) {
 function statusOf(
   host: { status: string; boot: string },
   sample: ReturnType<RecoveredHubStorage["hostCapacityFacts"]>["sample"],
+  askedAtMs: number,
   nowMs: number,
   quarantined: boolean,
 ): HostCapacityEntry["status"] {
   if (host.status === "revoked") return "revoked";
-  if (!sample || sample.boot !== host.boot || nowMs - sample.seen > STALE_MS)
+  // An older dispatcher reports only what changed. Its feed requests show that
+  // it is there, and its last report still holds.
+  const contactMs = Math.max(sample?.seen ?? 0, askedAtMs);
+  if (sample?.boot !== host.boot || nowMs - contactMs > STALE_MS)
     return "offline";
   if (quarantined) return "quarantined";
   return sample.report.degraded ? "degraded" : "online";
@@ -111,7 +119,13 @@ export function createHostCapacity({
       const common = {
         hostId,
         displayName: displayName(hostId, label ?? host.label),
-        status: statusOf(host, sample, nowMs, quarantined),
+        status: statusOf(
+          host,
+          sample,
+          storage.feedAskedAt(hostId) ?? 0,
+          nowMs,
+          quarantined,
+        ),
         lastSeenAtMs,
         incarnation: boot,
         packageSetStatus: "compatible" as const,
@@ -123,8 +137,9 @@ export function createHostCapacity({
           1000,
           effects.filter(includesWork).length,
         ),
-        ownerLeaseRepos: ownerLeaseRepos.filter(
-          (repo) => all || access.repositories.includes(repo),
+        // Fleet access shows every host, but no repository of another owner.
+        ownerLeaseRepos: ownerLeaseRepos.filter((repo) =>
+          access.repositories.includes(repo),
         ),
       };
       return hostKind === "shared"
