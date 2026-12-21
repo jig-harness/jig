@@ -64,7 +64,7 @@ export interface SourceRefresher {
     answer: ReadOutcome<TargetAnswer>,
   ): Promise<RefreshResult | undefined>;
   /** One pass over the targets whose read is due. The storage leaves out those
-   * whose hold has not ended. A spent quota ends the pass. */
+   * whose hold has not ended. A spent quota ends the pass for its owner's. */
   refreshPending(
     partition: string,
     options: { readonly limit: number; readonly signal?: AbortSignal },
@@ -114,7 +114,7 @@ const OVERTAKEN: RefreshResult = {
   holdUntilAtMs: null,
 };
 
-/** One more read of any target would only meet the same spent quota. */
+/** One more read with the same credential would only meet the same spent quota. */
 const isSpent = (result: RefreshResult) =>
   result.kind === "unread" &&
   (result.reason === "quota-wait" || result.reason === "budget-exhausted");
@@ -198,6 +198,17 @@ export function createSourceRefresher(
     readers.find((candidate) =>
       candidate.subjectOf(target.partition, targetNamespace(target)),
     );
+
+  /** Whose credential reads a target. The owners of one forge share a tracker
+   * partition, and each has a quota of its own. */
+  function quotaOf(target: SourceTarget): string {
+    const { partition } = target;
+    const subject = readerOf(target)?.subjectOf(
+      partition,
+      targetNamespace(target),
+    );
+    return subject?.kind === "repository" ? subject.ownerId : partition;
+  }
 
   /** Read until an answer holds. A comparison that moved between two pages and
    * a delivery that landed during the read both ask for another read. */
@@ -299,13 +310,16 @@ export function createSourceRefresher(
         Math.min(limit, MAX_PENDING),
         nowMs(),
       );
+      const spent = new Set<string>();
       for (const { target } of due) {
         if (signal?.aborted) break;
         const pending = { partition, target };
+        const quota = quotaOf(pending);
+        // It would only meet the same spent quota as the one before it.
+        if (spent.has(quota)) continue;
         const result = await refresh(pending, signal);
         results.push({ ...pending, result });
-        // The targets behind it would only meet the same spent quota.
-        if (isSpent(result)) break;
+        if (isSpent(result)) spent.add(quota);
       }
       return results;
     },

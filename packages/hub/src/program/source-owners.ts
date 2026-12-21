@@ -109,6 +109,8 @@ export function byOwner(
         ? await reader.base(repository, signal)
         : unread("outside-scope");
     },
+    knownBase: (repository) =>
+      ofRepository(repository.repositoryId).knownBase?.(repository),
   };
 }
 

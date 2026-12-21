@@ -8,18 +8,27 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
 import type { GithubReader } from "../../packages/hub/src/intake/github-reader.ts";
+import { unread } from "../../packages/hub/src/intake/read.ts";
+import { createSourceRefresher } from "../../packages/hub/src/intake/refresh.ts";
+import { issueTarget } from "../../packages/hub/src/intake/targets.ts";
 import { byOwner } from "../../packages/hub/src/program/source-owners.ts";
 import { connectSources } from "../../packages/hub/src/program/sources.ts";
 import {
   readSources,
   readSourceSecrets,
 } from "../../packages/hub/src/program/sources-config.ts";
-import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import {
+  type RecoveredHubStorage,
+  trackerPartition,
+} from "../../packages/hub/src/storage/index.ts";
+import {
+  FORGE,
   githubDelivery,
   openIntakeStorage,
   pullEvent,
 } from "./hub-intake-fixture.ts";
+import { deliver } from "./hub-read-fixture.ts";
+import { CLOCK_MS } from "./hub-server-data.ts";
 import { openSources, SECRETS, sourcesConfig } from "./hub-sources-fixture.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
 
@@ -299,6 +308,68 @@ test("a managed base is read only for a repository as it is configured", async (
       failure: { code: "outside-scope" },
     });
   expect(asked).toEqual([OTHER.ownerId]);
+});
+
+test("the last known base is the one its owner's reader keeps", () => {
+  const first = { ...OTHER, owner: "first-owner", ownerId: "1" };
+  const reader = (baseSha: string) =>
+    ({
+      knownBase: () => ({ baseBranch: "main", baseSha }),
+    }) as unknown as GithubReader;
+  const readers = byOwner(
+    new Map([
+      [first.ownerId, reader("first")],
+      [OTHER.ownerId, reader("other")],
+    ]),
+    [{ ...first, repositoryId: "11" }, OTHER],
+  );
+  expect(readers.knownBase?.(OTHER)).toMatchObject({ baseSha: "other" });
+});
+
+test("one owner's spent quota ends no pass over the other's issues", async () => {
+  using opened = openIntakeStorage();
+  const partition = trackerPartition(FORGE);
+  const asked: string[] = [];
+  /** A reader that answers "no such issue", or that its quota is spent. */
+  const reader = (ownerId: string, repoId: string, spent: boolean) =>
+    ({
+      subjectOf: (_: string, namespace: string | null) =>
+        namespace === repoId
+          ? { kind: "repository", forgeId: FORGE, ownerId, repoId }
+          : undefined,
+      read: async ({ target }: { target: string }) => {
+        asked.push(target);
+        return spent
+          ? unread("quota-wait")
+          : {
+              ok: true,
+              value: { kind: "absent", authorityGeneration: 1 },
+            };
+      },
+    }) as unknown as GithubReader;
+  const readers = byOwner(
+    new Map([
+      ["1", reader("1", "11", true)],
+      [OTHER.ownerId, reader(OTHER.ownerId, OTHER.repositoryId, false)],
+    ]),
+    [
+      { ...OTHER, owner: "first-owner", ownerId: "1", repositoryId: "11" },
+      OTHER,
+    ],
+  );
+  const refresher = createSourceRefresher({
+    storage: opened.storage as never,
+    readers: [readers],
+    nowMs: () => CLOCK_MS,
+    onDefect: () => undefined,
+  });
+  const spentFirst = issueTarget("11", "1");
+  const others = issueTarget(OTHER.repositoryId, "3");
+  for (const target of [spentFirst, issueTarget("11", "2"), others])
+    deliver(opened.storage, { partition, target });
+  await refresher.refreshPending(partition, { limit: 10 });
+  // The first owner is asked once, and the other one all the same.
+  expect(asked).toEqual([spentFirst, others]);
 });
 
 describe("a configuration of several owners", () => {
