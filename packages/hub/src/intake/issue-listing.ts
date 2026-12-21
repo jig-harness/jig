@@ -98,6 +98,7 @@ export function createPullLister(options: {
     },
   };
 }
+
 type Listing = Omit<
   Parameters<HubStorage["issuesToRead"]>[0],
   "nowMs" | "since"
