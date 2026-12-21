@@ -30,6 +30,35 @@ interface RolloutValues {
   readonly leave?: readonly string[];
 }
 
+/** How many keys the objects in a value have, all of them together. */
+const keysIn = (value: unknown): number =>
+  typeof value === "object" && value !== null
+    ? Object.values(value).reduce<number>(
+        (sum, inner) => sum + keysIn(inner),
+        Array.isArray(value) ? 0 : Object.keys(value).length,
+      )
+    : 0;
+
+/** A release file as its bytes say it. JSON.parse keeps the last of two equal
+ * keys, so a person could read another value than the one that is signed. No
+ * refusal repeats the text, which may be a key named by mistake. */
+function readReleaseFile(file: string): unknown {
+  const wrong = (problem: string) =>
+    new Refusal("invalid-configuration", undefined, `${file} ${problem}`);
+  let text: string;
+  let value: unknown;
+  try {
+    text = readFileSync(file, "utf8");
+    value = JSON.parse(text);
+  } catch {
+    throw wrong("is not readable JSON");
+  }
+  // Outside of its strings, JSON has one colon for each key.
+  const colons = text.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length - 1;
+  if (colons !== keysIn(value)) throw wrong("has a key twice");
+  return value;
+}
+
 /** How many names each action takes, and the fields it sends. */
 const actions: Readonly<
   Record<
@@ -45,7 +74,7 @@ const actions: Readonly<
   add: {
     takes: [1, 64],
     fields: (_values, files) => ({
-      files: files.map((file) => JSON.parse(readFileSync(file, "utf8"))),
+      files: files.map(readReleaseFile),
     }),
   },
   start: {
@@ -119,7 +148,7 @@ export function signRelease(args: readonly string[]) {
       );
     const { schema, read } = FILES[kind];
     const file = checked("invalid-configuration", () => {
-      const body: unknown = JSON.parse(readFileSync(bodyFile, "utf8"));
+      const body: unknown = readReleaseFile(bodyFile);
       const key = createPrivateKey(readSecretFile(keyFile));
       return { schema, [kind]: body, signature: signBody(schema, body, key) };
     });

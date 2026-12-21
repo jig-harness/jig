@@ -228,3 +228,27 @@ test("a Hub that no step lists starts no rollout", async () => {
     }),
   ).toEqual(refused("no step lists this Hub's package"));
 });
+
+test("a rollout ends on a Hub that none of its steps lists, and work goes on", async () => {
+  await using world = await openRollout();
+  const { first, second, hub } = world;
+  expect(await world.begin()).toEqual(ok);
+  // An urgent fix of the Hub, brought in the ordinary way.
+  await world.replaceHub({ ...old, hub: old.app });
+  const work = await world.offered(first, 1);
+  expect(await work.claim()).toMatchObject({ code: "combination-refused" });
+  const finish = (...leave: Member[]) =>
+    hub.hub.finishRollout({
+      ...operator,
+      leave: leave.map(({ hostId }) => hostId),
+      compatible: new Set([old.dispatcher]),
+    });
+  expect(await finish(first)).toEqual(
+    refused("no step lists this Hub. Name every host with --leave"),
+  );
+  expect(await finish(first, second)).toEqual(ok);
+  expect(await work.claim()).toEqual(ok);
+  expect(await work.renew()).toMatchObject({
+    value: [{ status: "renewed" }],
+  });
+});

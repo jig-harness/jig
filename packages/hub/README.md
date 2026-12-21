@@ -597,7 +597,8 @@ While a rollout is active:
   new work begins, and hosts that run packages of both releases stop. A newer
   statement lets them go on at once. After a transition has expired or was
   revoked, `finish --leave <host>` for each host that stays behind ends the
-  rollout, and work goes on with what runs then.
+  rollout, and work goes on with what runs then. The same ends it after you
+  installed a Hub that no step lists: name every host.
 
 Afterwards `compatiblePackageDigests` alone says which dispatchers may sign in,
 so `finish` is refused until it names the new ones.
