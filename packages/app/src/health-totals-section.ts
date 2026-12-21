@@ -25,6 +25,32 @@ const utcDayNum = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
+const utcMoment = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: "UTC",
+});
+
+/** Why the figures of a day are not the whole day, if they are not. */
+type PartialDay = "running" | "collecting";
+
+function partialOf(
+  { dayStartMs }: HealthDayTotals,
+  { firstMergeSeenAtMs, serverTimeMs }: HealthTotalsPayload,
+): PartialDay | undefined {
+  if (firstMergeSeenAtMs !== null && dayStartMs <= firstMergeSeenAtMs)
+    return "collecting";
+  return serverTimeMs < dayStartMs + 24 * hourMs ? "running" : undefined;
+}
+
+const PARTIAL_WORDS: Readonly<Record<PartialDay, string>> = {
+  running: "so far today",
+  collecting: "partial day, at least",
+};
+
 type WindowSummary =
   | {
       readonly kind: "measured";
@@ -161,6 +187,7 @@ function fallbackCard(): HTMLElement[] {
 function dayButton(
   day: HealthDayTotals,
   maxMerges: number,
+  partial: PartialDay | undefined,
   selected: boolean,
   onSelect: () => void,
 ): HTMLElement {
@@ -179,10 +206,15 @@ function dayButton(
     bar = h(
       "span",
       "health-bar-track",
-      h("b", "health-bar-count", reported(merges.total)),
+      h(
+        "b",
+        "health-bar-count",
+        `${reported(merges.total)}${partial === "collecting" ? "+" : ""}`,
+      ),
       fill,
     );
-    aria = `${label} UTC: ${reported(merges.total)} merged PRs`;
+    if (partial) bar.classList.add("health-bar-partial");
+    aria = `${label} UTC: ${partial ? `${PARTIAL_WORDS[partial]} ` : ""}${reported(merges.total)} merged PRs`;
   } else if (merges.kind === "withheld") {
     bar = h(
       "span",
@@ -218,9 +250,13 @@ function dayButton(
   return btn;
 }
 
-function detailNodes(day: HealthDayTotals): (Node | string)[] {
+function detailNodes(
+  day: HealthDayTotals,
+  partial: PartialDay | undefined,
+): (Node | string)[] {
   return [
     h("b", "", `${utcDate.format(day.dayStartMs)} UTC`),
+    partial ? ` · ${partial === "running" ? "So far" : "Partial day"}` : "",
     ` · ${formatDayMerges(day.merges)} · Cycle: ${formatCycle(day.cycleTimeMs)} · Agent: ${formatAgentHours(day.agentDurationMs)}`,
   ];
 }
@@ -304,7 +340,9 @@ export class HealthTotalsSection {
         "aria-pressed",
         String(button.getAttribute("data-day") === String(day.dayStartMs)),
       );
-    this.#detail.replaceChildren(...detailNodes(day));
+    this.#detail.replaceChildren(
+      ...detailNodes(day, this.#totals && partialOf(day, this.#totals)),
+    );
   }
 
   async #read(): Promise<void> {
@@ -368,7 +406,7 @@ export class HealthTotalsSection {
       this.#renderPending(phase);
       return;
     }
-    const { series } = totals;
+    const { firstMergeSeenAtMs: since, series } = totals;
     const merges = summarize(series.map((d) => d.merges));
     const cycle = summarize(series.map((d) => d.cycleTimeMs));
     const hours = summarize(series.map((d) => d.agentDurationMs));
@@ -385,8 +423,12 @@ export class HealthTotalsSection {
       "div",
       "health-bars",
       ...series.map((day) =>
-        dayButton(day, maxMerges, selected?.dayStartMs === day.dayStartMs, () =>
-          this.#selectDay(day),
+        dayButton(
+          day,
+          maxMerges,
+          partialOf(day, totals),
+          selected?.dayStartMs === day.dayStartMs,
+          () => this.#selectDay(day),
         ),
       ),
     );
@@ -399,7 +441,10 @@ export class HealthTotalsSection {
     const note = windowNote(series, merges, cycle, hours);
     const problem =
       phase === "live" ? this.#problem : "Not live. Showing last report.";
-    if (selected) this.#detail.replaceChildren(...detailNodes(selected));
+    if (selected)
+      this.#detail.replaceChildren(
+        ...detailNodes(selected, partialOf(selected, totals)),
+      );
     else this.#detail.replaceChildren();
 
     paint(this.root, [
@@ -416,6 +461,15 @@ export class HealthTotalsSection {
       ),
       ...(problem ? [h("p", "checking-text", problem)] : []),
       ...(note ? [h("p", "muted", note)] : []),
+      ...(since === null || since < (series[0]?.dayStartMs ?? 0)
+        ? []
+        : [
+            h(
+              "p",
+              "muted",
+              `First merge recorded ${utcMoment.format(since)} UTC. That day and earlier days are partial.`,
+            ),
+          ]),
       bars,
       ...(selected ? [this.#detail] : []),
       h(

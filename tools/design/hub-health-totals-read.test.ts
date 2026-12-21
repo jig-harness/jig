@@ -146,6 +146,10 @@ test("health.totals returns 7-day and 14-day series with gaps, never zeros, and 
   expect(fourteen.status).toBe(200);
   expect(isHealthTotalsReply(fourteen.body)).toBe(true);
   expect(fourteen.body.payload.series).toHaveLength(14);
+  // The Hub learned of that old merge when it read it, so its day is partial.
+  expect(fourteen.body.payload.firstMergeSeenAtMs).toBe(
+    today - 10 * DAY_MS + HOUR,
+  );
   // 10 days ago is index 3 (13 - 10 = 3).
   expect(fourteen.body.payload.series[3]?.merges).toEqual({
     kind: "measured",
@@ -332,6 +336,8 @@ test("health.totals refuses viewers without health access and narrows/withholds 
   const narrowPayload =
     narrowRes.payload as unknown as HealthTotalsReply["payload"];
   expect(narrowPayload.covers).toEqual([REPO_A.repoId]);
+  // The first merge of a repository outside the grant is not told either.
+  expect(narrowPayload.firstMergeSeenAtMs).toBe(today + HOUR);
   expect(narrowPayload.series[6]?.merges).toEqual({
     kind: "measured",
     total: 1,
