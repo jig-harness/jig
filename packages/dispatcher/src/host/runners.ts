@@ -7,9 +7,17 @@ import type { HostClock } from "@jig/protocol/hub-client";
 import type { HostConfig, Runner } from "./config.ts";
 import type { Answer } from "./harness.ts";
 import { ProgramFailed, runTool } from "./process.ts";
+import {
+  DEFAULT_LIMIT_MS,
+  type Look,
+  outsideLimit,
+  quotaSignIn,
+  reserveReached,
+  sharedQuota,
+} from "./quotas.ts";
 
 /** How long a runner is passed over when nobody said until when. */
-const UNKNOWN_MS = 3_600_000;
+const UNKNOWN_MS = DEFAULT_LIMIT_MS;
 /** The shortest time, also for a limit that says it is over already. */
 const SHORTEST_MS = 60_000;
 /** And the longest, whatever time was named. */
@@ -17,8 +25,36 @@ const LONGEST_MS = 31 * 86_400_000;
 const LOOK_MS = 20_000;
 /** The name of Claude Code's sign-in in a file of environment variables. */
 export const CLAUDE_SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";
-/** And the directory of Codex's. */
+/** And the directories of Codex's and Antigravity's. */
 const CODEX_HOME = "CODEX_HOME";
+const ANTIGRAVITY_HOME = "JIG_ANTIGRAVITY_HOME";
+const ANTIGRAVITY_TOKEN = join(
+  ".gemini",
+  "antigravity-cli",
+  "antigravity-oauth-token",
+);
+const OPENCODE_KEY_FILE = "JIG_OPENCODE_KEY_FILE";
+const OPENCODE_BASE_URL = "JIG_OPENCODE_BASE_URL";
+const ANTHROPIC_AUTH_TOKEN = "ANTHROPIC_AUTH_TOKEN";
+const ANTHROPIC_BASE_URL = "ANTHROPIC_BASE_URL";
+const ANTHROPIC_API_KEY = "ANTHROPIC_API_KEY";
+/** Unit-provided Claude credentials and endpoint inherited when a claude runner
+ * omits its own `signIn` and `baseUrl`. */
+const CLAUDE_UNIT_VARS = [
+  CLAUDE_SIGN_IN,
+  ANTHROPIC_API_KEY,
+  ANTHROPIC_AUTH_TOKEN,
+  ANTHROPIC_BASE_URL,
+] as const;
+/** Sign-in variables taken out of the host process's environment at start so
+ * only the matching runner's harness receives each one. */
+export const SIGN_IN_VARS = [
+  ...CLAUDE_UNIT_VARS,
+  CODEX_HOME,
+  ANTIGRAVITY_HOME,
+  OPENCODE_KEY_FILE,
+  OPENCODE_BASE_URL,
+] as const;
 
 type Env = Readonly<Record<string, string>>;
 
@@ -38,35 +74,73 @@ const WHY: Readonly<Record<string, Skip["why"]>> = {
   unauthorized: "sign-in",
 };
 
-/** Codex without a sign-in of its own uses the one the unit names. */
-function signInFile({ kind, signIn }: Runner): string | undefined {
-  if (kind !== "codex") return signIn;
-  const home = signIn ?? process.env[CODEX_HOME];
-  return home && join(home, "auth.json");
+/** The file whose change signals that a failed sign-in was renewed. */
+function signInFile(
+  { kind, signIn }: Runner,
+  unitSignIn: Env,
+): string | undefined {
+  if (kind === "codex") {
+    const home = signIn ?? unitSignIn[CODEX_HOME] ?? process.env[CODEX_HOME];
+    return home && join(home, "auth.json");
+  }
+  if (kind === "antigravity") {
+    const home =
+      signIn ?? unitSignIn[ANTIGRAVITY_HOME] ?? process.env[ANTIGRAVITY_HOME];
+    return home && join(home, ANTIGRAVITY_TOKEN);
+  }
+  if (kind === "opencode")
+    return (
+      signIn ?? unitSignIn[OPENCODE_KEY_FILE] ?? process.env[OPENCODE_KEY_FILE]
+    );
+  return signIn;
 }
 
 /** Changes whenever the owner, or the harness, renews the sign-in. */
-function stampOf(runner: Runner): string {
-  const file = signInFile(runner);
+function stampOf(runner: Runner, unitSignIn: Env): string {
+  const file = signInFile(runner, unitSignIn);
   if (!file) return "";
   const { mtimeMs = 0, ino = 0 } =
     statSync(file, { throwIfNoEntry: false }) ?? {};
   return `${ino}:${mtimeMs}`;
 }
 
-function claudeSignIn(file: string): Env {
-  const line = readFileSync(file, "utf8")
-    .split("\n")
-    .find((each) => each.startsWith(`${CLAUDE_SIGN_IN}=`));
-  const token = line?.slice(CLAUDE_SIGN_IN.length + 1).trim();
-  if (!token) throw new ProgramFailed(`It holds no ${CLAUDE_SIGN_IN}`);
-  return { [CLAUDE_SIGN_IN]: token };
+function optionalHttpsUrl(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const url = URL.canParse(raw) ? new URL(raw) : undefined;
+  const isPlain =
+    url?.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash;
+  if (!isPlain)
+    throw new ProgramFailed(`${ANTHROPIC_BASE_URL} is not a plain https URL`);
+  return raw;
 }
 
-interface Look {
-  readonly state: string;
-  readonly resetsAtMs: number | null;
-  readonly reason: string;
+function claudeSignIn(file: string): Env {
+  const lines = readFileSync(file, "utf8").split("\n");
+  const entryOf = (name: string) =>
+    lines
+      .find((each) => each.startsWith(`${name}=`))
+      ?.slice(name.length + 1)
+      .trim();
+  const token = entryOf(CLAUDE_SIGN_IN);
+  if (!token) throw new ProgramFailed(`It holds no ${CLAUDE_SIGN_IN}`);
+  const baseUrl = optionalHttpsUrl(entryOf(ANTHROPIC_BASE_URL));
+  return baseUrl
+    ? { [CLAUDE_SIGN_IN]: token, [ANTHROPIC_BASE_URL]: baseUrl }
+    : { [CLAUDE_SIGN_IN]: token };
+}
+
+function providerKeySignIn(file: string, baseUrl: string): Env {
+  const key = readFileSync(file, "utf8").split(/\r?\n/, 1)[0]?.trim();
+  if (!key) throw new ProgramFailed("It holds no key");
+  return {
+    [ANTHROPIC_AUTH_TOKEN]: key,
+    [ANTHROPIC_BASE_URL]: baseUrl,
+    [ANTHROPIC_API_KEY]: "",
+  };
 }
 
 const isLook = (value: unknown): value is Look => {
@@ -83,7 +157,8 @@ const isLook = (value: unknown): value is Look => {
 };
 
 export interface RunnersOptions {
-  readonly config: Pick<HostConfig, "harness" | "runners">;
+  readonly config: Pick<HostConfig, "harness" | "runners"> &
+    Partial<Pick<HostConfig, "state" | "instance">>;
   /** The sign-in the unit holds for Claude Code. */
   readonly unitSignIn: Env;
   /** What every harness is given besides its sign-in. */
@@ -96,23 +171,26 @@ export interface RunnersOptions {
 
 export function openRunners(options: RunnersOptions) {
   const { config, unitSignIn, forEvery = {}, clock, log, changed } = options;
+  const shared = sharedQuota(clock);
   const skips = new Map<Runner, Skip & { readonly stamp: string }>();
 
-  const tell = () =>
-    changed([...skips.values()].map(({ stamp: _, ...skip }) => skip));
+  const skippedRunners = () =>
+    [...skips.values()].map(({ stamp: _, ...skip }) => skip);
+  const tell = () => changed(skippedRunners());
 
   function skip(
     runner: Runner,
     why: Skip["why"],
     reason: string,
     resetsAtMs = clock.now() + UNKNOWN_MS,
+    shortestMs = SHORTEST_MS,
   ) {
     const nowMs = clock.now();
     const untilMs = Math.ceil(
-      Math.min(Math.max(resetsAtMs, nowMs + SHORTEST_MS), nowMs + LONGEST_MS),
+      Math.min(Math.max(resetsAtMs, nowMs + shortestMs), nowMs + LONGEST_MS),
     );
     const { name } = runner;
-    const stamp = stampOf(runner);
+    const stamp = stampOf(runner, unitSignIn);
     skips.set(runner, { runner: name, why, untilMs, stamp });
     const until = Temporal.Instant.fromEpochMilliseconds(untilMs).toString();
     log("runner-skipped", { runner: name, why, reason, until });
@@ -125,12 +203,31 @@ export function openRunners(options: RunnersOptions) {
     if (!skipped) return true;
     // A renewed sign-in mends a failed one. It does not end a limit.
     const isMended =
-      skipped.why === "sign-in" && stampOf(runner) !== skipped.stamp;
+      skipped.why === "sign-in" &&
+      stampOf(runner, unitSignIn) !== skipped.stamp;
     if (clock.now() < skipped.untilMs && !isMended) return false;
     skips.delete(runner);
     log("runner-back", { runner: runner.name });
     tell();
     return true;
+  }
+
+  function canLaunch(runner: Runner): boolean {
+    const usable = isUsable(runner);
+    const skipped = skips.get(runner);
+    const { state, instance } = config;
+    const external =
+      state && instance ? outsideLimit({ state, instance }, runner) : undefined;
+    if (external === undefined || external <= clock.now()) return usable;
+    if (external > (skipped?.untilMs ?? 0))
+      skip(
+        runner,
+        "limit",
+        "An outside consumer reported the account limit",
+        external,
+        0,
+      );
+    return false;
   }
 
   /** What the harness can tell of the account without an agent. An older one
@@ -154,12 +251,39 @@ export function openRunners(options: RunnersOptions) {
     }
   }
 
+  const singleVar = (name: string, value: string | undefined): Env =>
+    value ? { [name]: value } : {};
+
   function envOf(runner: Runner): Env | undefined {
-    const { kind, signIn } = runner;
-    if (kind === "codex") return signIn ? { [CODEX_HOME]: signIn } : {};
-    if (!signIn) return unitSignIn;
+    const { kind, signIn, baseUrl } = runner;
+    if (kind === "codex")
+      return singleVar(CODEX_HOME, signIn ?? unitSignIn[CODEX_HOME]);
+    if (kind === "antigravity")
+      return singleVar(
+        ANTIGRAVITY_HOME,
+        signIn ?? unitSignIn[ANTIGRAVITY_HOME],
+      );
+    if (kind === "opencode")
+      return {
+        ...singleVar(
+          OPENCODE_KEY_FILE,
+          signIn ?? unitSignIn[OPENCODE_KEY_FILE],
+        ),
+        ...singleVar(
+          OPENCODE_BASE_URL,
+          baseUrl ?? unitSignIn[OPENCODE_BASE_URL],
+        ),
+      };
+    if (!signIn)
+      return Object.fromEntries(
+        CLAUDE_UNIT_VARS.flatMap((name) =>
+          unitSignIn[name] ? [[name, unitSignIn[name]]] : [],
+        ),
+      );
     try {
-      return claudeSignIn(signIn);
+      return baseUrl
+        ? providerKeySignIn(signIn, baseUrl)
+        : claudeSignIn(signIn);
     } catch (error) {
       const said = error instanceof Error ? error.message : String(error);
       skip(runner, "sign-in", `The sign-in file cannot be used: ${said}`);
@@ -167,25 +291,76 @@ export function openRunners(options: RunnersOptions) {
     }
   }
 
+  const unread = new Set<Runner>();
+  /** Whether nobody can tell how near the runner's reserve is, for hours maybe:
+   * its quota sign-in has ended or cannot be read. */
+  function isUnread(runner: Runner): boolean {
+    const { name, quotaSource, reserve } = runner;
+    if (!reserve || !quotaSource) return false;
+    if (quotaSignIn(quotaSource, clock.now())) {
+      unread.delete(runner);
+      return false;
+    }
+    if (!unread.has(runner)) {
+      unread.add(runner);
+      log("quota-unread", {
+        runner: name,
+        reason: "The quota sign-in has ended or cannot be read",
+      });
+    }
+    return true;
+  }
+
+  async function seeLimits(runner: Runner, env: Env, signal: AbortSignal) {
+    if (runner.quotaSource) {
+      return shared(runner, () => {
+        const token = quotaSignIn(runner.quotaSource ?? "", clock.now());
+        if (!token) return Promise.resolve(undefined);
+        return look(
+          runner,
+          {
+            [CLAUDE_SIGN_IN]: token,
+            ANTHROPIC_API_KEY: "",
+            ANTHROPIC_AUTH_TOKEN: "",
+            ANTHROPIC_BASE_URL: "",
+          },
+          signal,
+        );
+      });
+    }
+    return runner.reserve
+      ? shared(runner, () => look(runner, env, signal))
+      : look(runner, env, signal);
+  }
+
   return {
     isUsable,
+    isUnread,
+    canLaunch,
+    skippedRunners,
 
     /** Say of each runner whose time has come that it is back. The Hub offers
      * nothing to a host without one, so no offer would make it look. */
     lookAgain() {
-      for (const runner of skips.keys()) isUsable(runner);
+      for (const runner of config.runners) canLaunch(runner);
     },
 
     /** The runner's sign-in for one harness, or undefined when the runner
      * cannot work now and is passed over from here. */
     async ready(runner: Runner, signal: AbortSignal): Promise<Env | undefined> {
-      if (!isUsable(runner)) return undefined;
+      if (!canLaunch(runner)) return undefined;
       const signIn = envOf(runner);
       const env = signIn && { ...signIn, ...forEvery };
       if (!env) return undefined;
-      const seen = await look(runner, env, signal);
+      const seen = await seeLimits(runner, env, signal);
+      if (!canLaunch(runner)) return undefined;
+      const reserve = seen && reserveReached(seen, runner.reserve, clock.now());
+      if (reserve) {
+        skip(runner, "limit", reserve.reason, reserve.resetsAtMs, 0);
+        return undefined;
+      }
       const why = seen && WHY[seen.state];
-      if (!why) return env;
+      if (!why || (runner.quotaSource && why === "sign-in")) return env;
       skip(runner, why, seen.reason, seen.resetsAtMs ?? undefined);
       return undefined;
     },

@@ -2,6 +2,7 @@
 // expects, the checkouts it works from, and how a worker runs. Every program
 // is named by its absolute path.
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
 import { defaultStateDirectory } from "../enrollment/state.ts";
@@ -14,14 +15,35 @@ type Effort = (typeof EFFORTS)[number];
 const KINDS = {
   claude: /^claude-[a-z0-9.-]{1,64}$/,
   codex: /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
+  antigravity: /^gemini-[a-z0-9.-]{1,64}$/,
+  opencode:
+    /^[a-z][a-z0-9-]{0,63}\/[A-Za-z0-9._:+-]+(?:\/[A-Za-z0-9._:+-]+)*(?:#[A-Za-z0-9._:+-]+)?$/,
 } as const;
+/** A provider's own model name for a `claude` runner with a custom `baseUrl`. */
+const CUSTOM_CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
+const ANTIGRAVITY_FORBIDDEN_PROCEDURES = new Set([
+  "resolve-conflicts",
+  "conflict.resolve",
+  "fix-ci",
+  "ci.repair",
+  "followup",
+  "followup.execute",
+  "owner.duty",
+]);
+/** The harness takes no other order for it, so no other work may reach it. */
+const ANTIGRAVITY_STAGES = ["pickup", "review"] as const;
+const UNSAFE_DIR = /[()*\p{Cc}]/u;
 type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
   typeof value === "string" && Object.hasOwn(KINDS, value);
 const MOST_SLOTS = 200;
+const STAGES = ["pickup", "repair", "followup", "review"] as const;
+const TIERS = ["simple", "standard", "complex"] as const;
+export type RunnerStage = (typeof STAGES)[number];
+export type RunnerTier = (typeof TIERS)[number];
 
 /** One agent this host may start: which, how, and how many at once. */
-export interface Runner {
+export interface Runner extends RunnerQuota {
   readonly name: string;
   readonly kind: Kind;
   readonly model: string;
@@ -30,9 +52,17 @@ export interface Runner {
   /** How long one attempt may take. */
   readonly minutes: number;
   readonly slots: number;
-  /** Where its sign-in is: a private file for Claude Code, and a directory for
-   * Codex. Without one, either gets the sign-in that the unit names. */
+  readonly stages?: readonly RunnerStage[];
+  readonly tiers?: readonly RunnerTier[];
+  readonly weight?: number;
+  readonly stageCaps?: Readonly<Partial<Record<RunnerStage, number>>>;
+  /** Where its sign-in is: a private file for Claude Code or OpenCode, and a
+   * directory for Codex and Antigravity. Without one, it gets the sign-in that
+   * the unit names. */
   readonly signIn?: string;
+  /** The provider's HTTPS base address for an OpenCode runner or a Claude Code
+   * runner targeting an Anthropic-compatible endpoint. */
+  readonly baseUrl?: string;
 }
 
 export interface HostConfig {
@@ -168,15 +198,189 @@ function readExecution(execution: Fields) {
   };
 }
 
+function selection<T extends string>(
+  value: unknown,
+  name: string,
+  choices: readonly T[],
+): readonly T[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    new Set(value).size !== value.length ||
+    value.some((entry) => !choices.includes(entry))
+  )
+    throw invalid(
+      `"${name}" is a nonempty list without repeats from ${choices.join(", ")}`,
+    );
+  return value;
+}
+
+function routingOf(
+  runner: Fields,
+  kind: Kind,
+  slots: number,
+): Pick<Runner, "stages" | "tiers" | "weight" | "stageCaps"> {
+  const served = kind === "antigravity" ? ANTIGRAVITY_STAGES : STAGES;
+  const {
+    stages = kind === "antigravity" ? served : undefined,
+    tiers,
+    weight,
+    stageCaps,
+  } = runner;
+  const caps =
+    stageCaps === undefined
+      ? undefined
+      : fields(stageCaps, "stageCaps", [...STAGES]);
+  if (
+    weight !== undefined &&
+    (!Number.isSafeInteger(weight) || Number(weight) < 0)
+  )
+    throw invalid('"weight" is a nonnegative whole number');
+  return {
+    ...(stages === undefined
+      ? {}
+      : { stages: selection(stages, "stages", served) }),
+    ...(tiers === undefined ? {} : { tiers: selection(tiers, "tiers", TIERS) }),
+    ...(weight === undefined ? {} : { weight: Number(weight) }),
+    ...(caps === undefined
+      ? {}
+      : {
+          stageCaps: Object.fromEntries(
+            Object.keys(caps).map((stage) => [
+              stage,
+              count(caps, stage, slots),
+            ]),
+          ),
+        }),
+  };
+}
+
+function checkAntigravity(procedure: string, signIn?: string) {
+  if (ANTIGRAVITY_FORBIDDEN_PROCEDURES.has(procedure))
+    throw invalid(
+      `"procedure" (${procedure}) is not supported by antigravity; use pickup or review`,
+    );
+  if (signIn === undefined) return;
+  if (
+    signIn !== signIn.trim() ||
+    signIn.endsWith("/") ||
+    signIn.split("/").includes("..") ||
+    UNSAFE_DIR.test(signIn) ||
+    signIn === homedir()
+  )
+    throw invalid(
+      '"signIn" for antigravity must be a private directory of the hub, not the person\'s home',
+    );
+}
+
+const hasUnsafeUrlChars = (raw: string): boolean =>
+  [...raw].some((ch) => {
+    const code = ch.codePointAt(0) ?? 0;
+    return code <= 0x20 || code === 0x7f || ch === "\\";
+  });
+
+function checkBaseUrlPath(raw: string): void {
+  const written = /^https:\/\/([^/?#\\]+)(\/[^?#\\]*)?$/i.exec(raw);
+  const host = written?.[1] ?? "";
+  if (written === null || host.startsWith("@") || host.startsWith(":@"))
+    throw invalid('"baseUrl" is not a plain https URL');
+  const pathname = written[2] ?? "";
+  const hasDot = pathname
+    .split("/")
+    .some((part) => part === "." || part === "..");
+  if (pathname.includes("%") || hasDot)
+    throw invalid('"baseUrl" must not carry percent escapes or dot segments');
+}
+
+function isPrivateIpv4(host: string): boolean {
+  const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!parts) return false;
+  const [a = 0, b = 0] = parts.slice(1).map(Number);
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
+function isInternalHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (lower === "localhost" || lower.endsWith(".localhost")) return true;
+  if (lower.startsWith("[") && lower.endsWith("]")) {
+    const inner = lower.slice(1, -1);
+    return (
+      inner === "::1" ||
+      inner === "::" ||
+      /^fe[89ab][0-9a-f]:/.test(inner) ||
+      inner.startsWith("fc") ||
+      inner.startsWith("fd") ||
+      inner.startsWith("::ffff:")
+    );
+  }
+  return isPrivateIpv4(lower);
+}
+
+function readBaseUrl(from: Fields): string {
+  const raw = from.baseUrl;
+  if (typeof raw !== "string" || raw === "" || raw !== raw.trim())
+    throw invalid('"baseUrl" is a plain https address');
+  if (hasUnsafeUrlChars(raw) || !URL.canParse(raw))
+    throw invalid('"baseUrl" is not a valid URL');
+  const url = new URL(raw);
+  if (url.protocol !== "https:")
+    throw invalid('"baseUrl" must be an https address');
+  if (isInternalHost(url.hostname))
+    throw invalid('"baseUrl" must not target a loopback or private address');
+  if (url.username !== "" || url.password !== "")
+    throw invalid('"baseUrl" must not carry credentials');
+  if (url.search !== "" || url.hash !== "" || /[?#]/.test(raw))
+    throw invalid('"baseUrl" must not carry a query or fragment');
+  checkBaseUrlPath(raw);
+  return raw;
+}
+
 function readRunner(value: unknown): Runner {
-  const allowed = ["name", "kind", "slots", "signIn", ...EXECUTION];
+  const allowed = [
+    "name",
+    "kind",
+    "slots",
+    "signIn",
+    "baseUrl",
+    "stages",
+    "tiers",
+    "weight",
+    "stageCaps",
+    ...EXECUTION,
+  ];
   const runner = fields(value, "A runner", allowed);
   const { kind } = runner;
   if (!isKind(kind))
-    throw invalid(`"kind" is ${Object.keys(KINDS).join(" or ")}`);
+    throw invalid(`"kind" is ${Object.keys(KINDS).join(", ")}`);
   const execution = readExecution(runner);
-  if (!KINDS[kind].test(execution.model))
-    throw invalid(`${execution.model} is not a model of ${kind}`);
+  const supportsBaseUrl = kind === "opencode" || kind === "claude";
+  if (!supportsBaseUrl && runner.baseUrl !== undefined)
+    throw invalid(`"baseUrl" is not supported for ${kind}`);
+  const baseUrl =
+    kind === "opencode" || runner.baseUrl !== undefined
+      ? readBaseUrl(runner)
+      : undefined;
+  const modelPattern =
+    kind === "claude" && baseUrl !== undefined
+      ? CUSTOM_CLAUDE_MODEL
+      : KINDS[kind];
+  if (!modelPattern.test(execution.model))
+    throw invalid(`"model" (${execution.model}) is not a model of ${kind}`);
+  const requiresSignIn = kind === "opencode" || baseUrl !== undefined;
+  const signIn =
+    requiresSignIn || runner.signIn !== undefined
+      ? path(runner, "signIn")
+      : undefined;
+  if (kind === "antigravity") checkAntigravity(execution.procedure, signIn);
+  const slots = count(runner, "slots", MOST_SLOTS);
   return {
     name: text(
       runner,
@@ -185,22 +389,31 @@ function readRunner(value: unknown): Runner {
       "a runner's name, in lower case",
     ),
     kind,
-    slots: count(runner, "slots", MOST_SLOTS),
+    slots,
+    ...routingOf(runner, kind, slots),
     ...execution,
-    ...(runner.signIn === undefined ? {} : { signIn: path(runner, "signIn") }),
+    ...(signIn === undefined ? {} : { signIn }),
+    ...(baseUrl === undefined ? {} : { baseUrl }),
   };
 }
 
-/** The runners and the limit. `execution` alone is one slot, on Codex for a
- * model of Codex and else on Claude Code. */
+const EXECUTION_KINDS = ["codex", "antigravity", "opencode"] as const;
+
+/** The runners and the limit. `execution` alone is one slot, choosing the kind
+ * from its model. */
 function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
   const { execution, runners: listed, limit } = config;
   if (listed === undefined) {
     if (limit !== undefined) throw invalid('"limit" belongs to "runners"');
     const only = readExecution(fields(execution, "execution", EXECUTION));
-    const kind = KINDS.codex.test(only.model) ? "codex" : "claude";
+    const kind: Kind =
+      EXECUTION_KINDS.find((candidate) => KINDS[candidate].test(only.model)) ??
+      "claude";
+    if (kind === "antigravity") checkAntigravity(only.procedure);
     return {
-      runners: [{ name: kind, kind, slots: 1, ...only }],
+      runners: [
+        { name: kind, kind, slots: 1, ...routingOf({}, kind, 1), ...only },
+      ],
       limit: 1,
     };
   }
@@ -208,9 +421,11 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
     throw invalid('Name "execution" or "runners", and not both');
   if (!Array.isArray(listed) || listed.length === 0)
     throw invalid('"runners" is a list of at least one runner');
-  const runners = listed.map(readRunner);
+  const runners = listed.map(readRunnerWithQuota);
   if (new Set(runners.map(({ name }) => name)).size !== runners.length)
     throw invalid("Two runners have the same name");
+  if (runners.every(({ weight }) => weight === 0))
+    throw invalid('Give at least one runner a "weight" above 0');
   const sum = runners.reduce((all, { slots }) => all + slots, 0);
   if (sum > MOST_SLOTS)
     throw invalid(`The runners have more than ${MOST_SLOTS} slots together`);
@@ -270,4 +485,51 @@ export function readHostConfig(file: string): HostConfig {
     throw invalid("The configuration file cannot be read", error);
   }
   return parseHostConfig(value);
+}
+
+const QUOTA_WINDOWS = ["short", "weekly"] as const;
+export type QuotaWindow = (typeof QUOTA_WINDOWS)[number];
+
+interface RunnerQuota {
+  /** A full Claude login for quota reads, kept outside every agent mount. */
+  readonly quotaSource?: string;
+  readonly reserve?: Readonly<Partial<Record<QuotaWindow, number>>>;
+}
+
+function quotaOf(runner: Fields, kind: Kind): RunnerQuota {
+  if (
+    runner.quotaSource !== undefined &&
+    (kind !== "claude" || runner.baseUrl !== undefined)
+  )
+    throw invalid('"quotaSource" is a full Claude sign-in directory');
+  const reserve =
+    runner.reserve === undefined
+      ? undefined
+      : fields(runner.reserve, "reserve", [...QUOTA_WINDOWS]);
+  if (
+    reserve &&
+    Object.values(reserve).some(
+      (value) =>
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > 100,
+    )
+  )
+    throw invalid('"reserve" percentages are between 0 and 100');
+  return {
+    ...(runner.quotaSource === undefined
+      ? {}
+      : { quotaSource: path(runner, "quotaSource") }),
+    ...(reserve === undefined ? {} : { reserve }),
+  };
+}
+
+function readRunnerWithQuota(value: unknown): Runner {
+  const { quotaSource, reserve, ...execution } = fields(value, "A runner");
+  const runner = readRunner(execution);
+  return {
+    ...runner,
+    ...quotaOf({ ...execution, quotaSource, reserve }, runner.kind),
+  };
 }
