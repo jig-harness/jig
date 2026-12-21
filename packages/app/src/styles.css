@@ -97,7 +97,7 @@ code, kbd, .mono { font-family: var(--mono); font-size: 0.86em; }
 kbd { color: var(--muted); font-size: 0.76em; font-weight: normal; }
 small { font-size: 11.5px; font-weight: 500; }
 .icon { flex: 0 0 auto; }
-.sr-only, .updated-word {
+.sr-only, .column-word {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -315,6 +315,9 @@ small { font-size: 11.5px; font-weight: 500; }
 .record-state .tag.checking { color: var(--warning); }
 .record-state .tag.blocked { color: var(--error); }
 .record-diff code { white-space: nowrap; }
+.record-report { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 22px; color: var(--muted); font-size: 12px; }
+.record-report b { margin-inline-start: 3px; color: var(--text); font-weight: 650; }
+.record-report b.bad { color: var(--error); }
 .work-table small.waiting { color: var(--warning); }
 .work-rows:not(.work-table) > .work-row:last-child { border-bottom: 0; }
 .work-rows:not(.work-table) > .work-row:first-child { border-radius: 11px 11px 0 0; }
@@ -810,9 +813,6 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
 
 @media (min-width: 1051px) and (max-width: 1270px) {
   [data-section="work"] > .view-grid { gap: 16px; }
-  .record-columns { grid-template-columns: 0.8fr 2.1fr 1fr 0.75fr 0.95fr; }
-  .record-columns > :last-child { display: none; }
-  .unranked .record-columns { grid-template-columns: 2.9fr 1fr 0.75fr 0.95fr; }
 }
 
 @media (max-width: 1060px) {
@@ -885,9 +885,9 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   .record-comments { grid-area: 3 / 1; }
   .record-columns > .none { display: none; }
   .record-diff { grid-area: 3 / 2; text-align: end; }
-  .record-updated { grid-column: 1 / -1; display: flex; color: var(--muted); font-size: 12px; }
-  .updated-word { position: static; width: auto; height: auto; clip-path: none; white-space: pre; }
-  .record-updated small { margin-inline-start: auto; }
+  .record-elapsed { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+  .record-elapsed .column-word { position: static; width: auto; height: auto; clip-path: none; white-space: pre; }
+  .record-report { justify-content: space-between; gap: 6px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--muted) 9%, transparent); }
   .merge-table { border-block-start: 0; }
   .merge-section { margin-block: 14px 12px; font-size: 12px; }
   .merge-section h2 { font-size: 18px; }

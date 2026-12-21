@@ -14,6 +14,15 @@ export class Unanswered extends Error {
   override name = "Unanswered";
 }
 
+/** Linear refused the whole operation before applying it. */
+export class LinearRateLimited extends Unanswered {
+  readonly retryAfterMs: number | undefined;
+  constructor(retryAfterMs?: number) {
+    super("Linear rate limit");
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
 /** Why an issue keeps the state it has. Thrown before a write is sent. */
 export class StateStays extends Error {
   override name = "StateStays";

@@ -7,6 +7,10 @@ import {
   COMPARE_OPERATION,
   TREE_OPERATION,
 } from "../../intake/github-changed-files.ts";
+import {
+  GITHUB_LOGIN,
+  PERMISSION_OPERATION,
+} from "../../intake/github-review-permission.ts";
 import type { SourceAnswer, SourceTransport } from "../../intake/index.ts";
 import { type Fields, fieldsOf } from "../source-bindings/answer-fields.ts";
 import {
@@ -31,7 +35,8 @@ const PROBE_QUERY = {
 } as const satisfies Record<SourceName, string>;
 
 const LINEAR_QUOTA_WINDOW_MS = 3_600_000;
-const DEFAULT_LINEAR_QUOTA_WAIT_MS = 300_000;
+const FIRST_LINEAR_WAIT_MS = 2_000;
+const MAX_LINEAR_WAIT_MS = 60_000;
 
 export interface GraphqlTransportOptions extends HttpOptions {
   readonly source: SourceName;
@@ -46,6 +51,41 @@ const authorization = (source: SourceName, token: string | undefined) =>
     ? token
     : `Bearer ${token}`;
 
+function restPath({
+  operation,
+  variables,
+}: Pick<Parameters<SourceTransport>[0], "operation" | "variables">) {
+  const { owner, name, repositoryId, login, base, head } = variables;
+  // Use GitHub's numeric route so a name change cannot retarget the lookup.
+  if (operation === PERMISSION_OPERATION)
+    return typeof repositoryId === "string" &&
+      /^[1-9]\d{0,127}$/.test(repositoryId) &&
+      typeof login === "string" &&
+      GITHUB_LOGIN.test(login)
+      ? `/repositories/${repositoryId}/collaborators/${login}/permission`
+      : undefined;
+  if (
+    typeof owner !== "string" ||
+    typeof name !== "string" ||
+    !/^[a-z0-9][a-z0-9-]*$/i.test(owner) ||
+    !/^[a-z0-9._-]+$/i.test(name) ||
+    name === "." ||
+    name === ".."
+  )
+    return undefined;
+  const repo = `/repos/${owner}/${name}`;
+  if (
+    typeof base !== "string" ||
+    typeof head !== "string" ||
+    !/^[a-f0-9]{40}$/.test(base) ||
+    !/^[a-f0-9]{40}$/.test(head)
+  )
+    return undefined;
+  return operation === TREE_OPERATION
+    ? `${repo}/git/trees/${head}?recursive=1`
+    : `${repo}/compare/${base}...${head}?per_page=1`;
+}
+
 export function createGraphqlTransport(options: GraphqlTransportOptions): {
   readonly send: SourceTransport;
   readonly write: SourceTransport;
@@ -54,6 +94,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
 } {
   const { source, key, token, clock } = options;
   let resetAtMs = 0;
+  let linearBackoffMs = FIRST_LINEAR_WAIT_MS;
   const quotaResetAtMs = () =>
     resetAtMs > 0 && resetAtMs > clock.wallMs() ? resetAtMs : undefined;
 
@@ -64,20 +105,20 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     const reset = quotaResetAtMs();
     if (reset !== undefined)
       return { kind: "refused", code: "quota-wait", resetAtMs: reset };
+    if (source !== "linear") return await send(options, request);
     const answer = await send(options, request);
-    if (
-      source !== "linear" ||
-      answer.kind !== "refused" ||
-      answer.code !== "quota-wait"
-    )
+    if (answer.kind === "success") linearBackoffMs = FIRST_LINEAR_WAIT_MS;
+    if (answer.kind !== "refused" || answer.code !== "quota-wait")
       return answer;
     const now = clock.wallMs();
-    const named = answer.resetAtMs ?? 0;
-    const nextReset =
-      named > now && named <= now + LINEAR_QUOTA_WINDOW_MS
-        ? named
-        : now + DEFAULT_LINEAR_QUOTA_WAIT_MS;
-    resetAtMs = Math.max(resetAtMs, nextReset);
+    const nextReset = answer.resetAtMs ?? now + linearBackoffMs;
+    // Readers that were under way together met one refusal, not several.
+    if (quotaResetAtMs() === undefined)
+      linearBackoffMs = Math.min(linearBackoffMs * 2, MAX_LINEAR_WAIT_MS);
+    resetAtMs = Math.max(
+      resetAtMs,
+      Math.min(nextReset, now + LINEAR_QUOTA_WINDOW_MS),
+    );
     return { ...answer, resetAtMs };
   }
 
@@ -93,6 +134,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
       key,
       url: GRAPHQL_URL[source],
       ...admission,
+      ...(source === "linear" && { linearBackoffMs }),
       get authorization() {
         return source === "linear" ? authorization(source, token()) : initial;
       },
@@ -102,41 +144,38 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     };
   };
 
-  const githubFiles: SourceTransport = async ({
-    operation,
-    variables,
-    deadline,
-    budgetKey,
-    priority,
-  }) => {
-    const { owner, name, base, head } = variables;
-    if (
-      source !== "github" ||
-      typeof owner !== "string" ||
-      typeof name !== "string" ||
-      !/^[a-z0-9][a-z0-9-]*$/i.test(owner) ||
-      !/^[a-z0-9._-]+$/i.test(name) ||
-      name === "." ||
-      name === ".." ||
-      typeof base !== "string" ||
-      typeof head !== "string" ||
-      !/^[a-f0-9]{40}$/.test(base) ||
-      !/^[a-f0-9]{40}$/.test(head)
-    )
+  const githubRest: SourceTransport = async (call) => {
+    const { operation, deadline, budgetKey, priority } = call;
+    const path = restPath(call);
+    if (source !== "github" || path === undefined)
       return { kind: "refused", code: "invalid-reply" };
-    const answer = await sendRead(options, {
+    const permission = operation === PERMISSION_OPERATION;
+    const request = {
       key,
       budgetKey,
-      priority,
-      url: `https://api.github.com/repos/${owner}/${name}/${
-        operation === TREE_OPERATION
-          ? `git/trees/${head}?recursive=1`
-          : `compare/${base}...${head}?per_page=1`
-      }`,
+      priority: permission ? false : priority,
+      url: `https://api.github.com${path}`,
       authorization: authorization(source, token()),
       headers: {},
       deadline,
-    });
+    };
+    // Permission lookups are optional background work, even during a
+    // priority read of a pull. Neither GitHub resource's reserve admits one.
+    const wait = permission
+      ? options.githubBudget?.wait("graphql", false)
+      : undefined;
+    if (wait !== undefined) {
+      options.onGithubWait?.(request, "graphql", wait);
+      return {
+        kind: "refused",
+        code: "quota-wait",
+        resetAtMs: wait,
+        unsent: true,
+      };
+    }
+    const answer = permission
+      ? await sendOnce(options, { ...request, exactNumbers: true })
+      : await sendRead(options, request);
     return answer.kind === "success"
       ? { kind: "success", value: { data: answer.value.body } }
       : answer;
@@ -150,8 +189,12 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     budgetKey,
     priority,
   }) => {
-    if (operation === COMPARE_OPERATION || operation === TREE_OPERATION)
-      return githubFiles({
+    if (
+      operation === COMPARE_OPERATION ||
+      operation === TREE_OPERATION ||
+      operation === PERMISSION_OPERATION
+    )
+      return githubRest({
         operation,
         query,
         variables,

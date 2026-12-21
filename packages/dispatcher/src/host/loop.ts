@@ -146,6 +146,7 @@ export async function runHost(
             signal,
             obstacle: kept.obstacle,
             recheck: kept.renewNow,
+            leaseWake: kept.wakeSignal,
           });
         }
         if (!ending.aborted) await attempts.release(slot, offer, grant, reason);

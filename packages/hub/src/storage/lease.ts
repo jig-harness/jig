@@ -200,6 +200,22 @@ function freeTargets(tx: Queries, workId: string, attempt: number): boolean {
   return true;
 }
 
+/** Restore the pickup budget only before any launch could have run. */
+function returnThrottledPickup(tx: Queries, workId: string, attempt: number) {
+  if (
+    !workId.startsWith("issue:") ||
+    workId.startsWith("issue:github.com:") ||
+    first(
+      tx,
+      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
+      AND attempt_no=${attempt} AND effect_kind='launch' LIMIT 1`,
+    )
+  )
+    return;
+  tx.run(sql`UPDATE work_order SET remaining=1
+    WHERE p='work' AND work_id=${workId} AND remaining=0`);
+}
+
 function decodeReceipt(value: unknown): LeaseReleaseReceipt {
   if (
     typeof value !== "object" ||
@@ -265,10 +281,13 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
             return { ...unchanged, value: decodeReceipt(replay.outcome) };
           const lease = storedLease(tx, request);
           if (lease?.host_id !== hostId) return refuse("not-found");
-          if (lease.terminal === null)
+          if (lease.terminal === null) {
             tx.run(
               sql`UPDATE attempt SET terminal=${`released:${reason}`} WHERE p='work' AND lease_id=${leaseId}`,
             );
+            if (reason === "tracker-rate-limited")
+              returnThrottledPickup(tx, workId, attempt);
+          }
           const value: LeaseReleaseReceipt = {
             leaseId,
             releasedAtMs: nowMs,

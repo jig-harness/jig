@@ -16,7 +16,7 @@
 .rq-tools :is(input, select) { min-height: 40px; }
 .rq-tools .query-find .icon { inset-block-start: 12px; }
 .rq-gap { margin-block-end: 14px; font-size: 13px; }
-.rq-grid { --rq-cols: minmax(0, 1fr) 145px 110px 76px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
+.rq-grid { --rq-cols: minmax(0, 1fr) 145px 110px 90px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
 .rq-grid ol { margin: 0; padding: 0; list-style: none; }
 .rq-grid .rq-line { position: relative; display: grid; grid-template-columns: var(--rq-cols); align-items: center; gap: 18px; padding: 15px 20px; border: 0; color: var(--muted); font-size: 13px; }
 .rq-grid.preview .rq-line { grid-template-columns: 42px var(--rq-cols) 84px; }
@@ -42,7 +42,7 @@
   .rq-facets { width: 100%; }
   .rq-tools .query-find { flex: 1; }
   .rq-tools .query-find input { width: 100%; }
-  .rq-grid { --rq-cols: minmax(0, 1fr) 128px 90px 64px; }
+  .rq-grid { --rq-cols: minmax(0, 1fr) 128px 90px 86px; }
   .rq-grid .rq-line { gap: 9px; padding: 14px; }
 }
 
@@ -52,6 +52,7 @@
   .rq-grid .rq-line + .rq-line.work-row { border-block-start: 1px solid var(--line); }
   .rq-issue { order: 1; width: 100%; }
   .rq-age { margin-inline-start: auto; }
+  .rq-age .column-word { position: static; width: auto; height: auto; clip-path: none; white-space: pre; }
   .rq-host small { display: inline; }
   .rq-host small::before { content: " · "; }
   .rq-dep, .rq-actions { order: 2; }
