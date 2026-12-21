@@ -16,6 +16,11 @@ import {
   serializeModeRecord,
 } from "../../packages/hub/src/core/source-bindings/mode-record.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
+import {
+  offeredSources,
+  sourceId,
+} from "../../packages/hub/src/storage/source-bindings.ts";
+import { targetKey } from "../../packages/hub/src/storage/work.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import {
@@ -247,10 +252,12 @@ test("a named registry that decided for itself keeps the store from answering ag
   const says = async (
     authorityGeneration: number,
     pinnedInstanceId?: string,
+    record?: ModeRecord,
   ) => {
     const facts = {
       subject: SUBJECT,
       authorityGeneration,
+      ...(record ? { record } : {}),
       head: "a".repeat(40),
       verifiedAtMs: 1,
     };
@@ -267,8 +274,13 @@ test("a named registry that decided for itself keeps the store from answering ag
   await storage.bindSource(change);
   // A registry without a version, or with one from here, decided nothing new.
   expect(await says(0)).toBeUndefined();
-  expect(await says(1, "hub")).toBeUndefined();
-  expect(await says(1, "hub-b")).toBe(true);
+  const [bound] = storage.storedHistories(SUBJECT)[0]?.records ?? [];
+  if (!bound) throw new HubFixtureError("nothing is bound");
+  expect(await says(1, "hub", bound)).toBeUndefined();
+  // The same Hub at the same generation, in a history that began elsewhere.
+  expect(
+    await says(1, "hub", { ...bound, updatedAtMs: bound.updatedAtMs + 1 }),
+  ).toBe(true);
 
   // An append-only registry without a version bound the source to nobody.
   const back = (records: readonly ModeRecord[]) =>
@@ -472,4 +484,25 @@ test("a clock that went back gives a removal that a registry accepts", async () 
   const { record } =
     hub.hub.storedSource(SUBJECT, hub.hub.fence.recoveryEpoch) ?? {};
   expect(record?.drainedRemoval?.drainedAtMs).toBe(record?.updatedAtMs);
+});
+
+test("a claim is held by every repository and team that its offer concerns", () => {
+  const branch = targetKey({
+    kind: "branch",
+    sourceInstanceId: FORGE,
+    repositoryId: "1001",
+    ref: "refs/heads/jig/issue-1-1",
+  });
+  const issue = "issue:tracker-1:team-1:lin-1";
+  const [repository, team] = [
+    sourceId(FORGE, "1001"),
+    sourceId("tracker-1", "team-1"),
+  ];
+  expect(offeredSources([issue], [branch]).toSorted()).toEqual(
+    [repository, team].toSorted(),
+  );
+  // A follow-up is work on the pull request, and settles the team's issue.
+  expect(
+    offeredSources([`pull:${FORGE}:1001:7`, issue], []).toSorted(),
+  ).toEqual([repository, team].toSorted());
 });

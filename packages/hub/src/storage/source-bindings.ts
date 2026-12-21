@@ -189,19 +189,22 @@ export const sourceIds = (targets: readonly ExclusiveTarget[]) =>
     ),
   );
 
-/** The same of a recorded offer, from its work ID and its stored targets. */
+/** The same of a recorded offer, from the items it is about and its stored targets. */
 export function offeredSources(
-  workId: string,
+  items: readonly string[],
   targets: readonly { readonly kind: string; readonly id: string }[],
 ): readonly string[] {
-  const [, sourceInstanceId = "", namespace = ""] = workId.split(":");
+  const about = items.map((item) => {
+    const [, sourceInstanceId = "", namespace = ""] = item.split(":");
+    return sourceId(sourceInstanceId, namespace);
+  });
   const branches = targets
     .filter(({ kind }) => kind === "branch")
     .map(({ id }) => {
       const [forgeId = "", repositoryId = ""] = parseStoredJson(id) as string[];
       return sourceId(forgeId, repositoryId);
     });
-  return [sourceId(sourceInstanceId, namespace), ...branches];
+  return [...about, ...branches];
 }
 
 /** Whether an offer for these repositories and teams has to wait. The caller asks inside the
@@ -276,18 +279,15 @@ function hasOpenWork(
   );
 }
 
-/** Whether a registry's answer is one of the versions kept here. The generation
- * rises with every change of who works the source. */
+/** Whether a registry's answer is one of the versions kept here. */
 const isKept = (db: Queries, binding: VerifiedBinding): boolean =>
   historiesOf(db, ownerOf(binding.subject)).some(
     ({ subject, records }) =>
       subjectKey(subject) === subjectKey(binding.subject) &&
       records.some(
-        ({ authorityGeneration, mode, pinnedInstanceId }) =>
-          authorityGeneration === binding.authorityGeneration &&
-          mode === binding.mode &&
-          pinnedInstanceId ===
-            (binding.mode === "managed" ? binding.pinnedInstanceId : null),
+        (record) =>
+          binding.record !== undefined &&
+          serializeModeRecord(record) === serializeModeRecord(binding.record),
       ),
   );
 

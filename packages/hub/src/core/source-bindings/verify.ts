@@ -548,6 +548,7 @@ function bindingOf(
       ...(latest.trackerBinding === undefined
         ? {}
         : { trackerBinding: latest.trackerBinding }),
+      record: latest,
       ...facts,
     };
   const unmanaged = (proof: UnmanagedProof): VerifiedBinding => ({
@@ -555,6 +556,7 @@ function bindingOf(
     mode: "unmanaged",
     proof,
     authorityGeneration: latest?.authorityGeneration ?? 0,
+    ...(latest ? { record: latest } : {}),
     ...facts,
   });
   if (latest !== null) return unmanaged("explicit-record");
