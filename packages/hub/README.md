@@ -1237,9 +1237,84 @@ A comment on the issue while the attempt runs does not stop it. A change to the
 facts the Hub keeps about the issue, such as its state, labels or assignee,
 does. The pickup label that follows a dispatch from the dashboard does not.
 
+## Take over a pull request
+
+The Hub looks after the pull requests that its attempts opened, and leaves every
+other one alone. To hand it one more, for example one that a person or a
+dependency bot opened, name it:
+
+```sh
+bun main.js take-over hub.json example-owner/sample#12
+```
+
+From then on the pull request gets [repair rounds](#repair-the-pull-request)
+and, after its merge, one [follow-up](#after-the-merge). Holds, stops, limits,
+[approvals](#publish-what-an-attempt-made) and the repositories of each host
+count as for the Hub's own. Its pushes go to the branch that the author named.
+
+The Hub reads the pull request at that moment and prints its work ID, its
+branch, the issue behind it, and whether this call `recorded` anything.
+`waitsFor` says why no host could take its work yet. Repeating the command
+changes nothing. A refusal records nothing and names the reason:
+
+| Refusal | Why |
+| --- | --- |
+| `closed`, `fork` | It is not open, or its branch is in another repository. Jig pushes to no fork. |
+| `base-branch`, `other-base` | Its branch is one that other work is merged into, or it goes into another branch than the [managed one](#configuring-the-sources). |
+| `own-pull` | An attempt opened it, so the Hub looks after it already. |
+| `several-issues`, `issue-unknown` | More than one issue may be behind it, or the Hub knows no issue in this repository by the name you gave. |
+| `issues-unread` | GitHub did not list everything that it closes. Name the issue with `--issue`. |
+| `already-claimed`, `publication-unsettled` | A host works on it or on its issue, or nobody knows how an earlier write for one of them ended. |
+| `earlier-line-driven` | An earlier dispatcher drives it, or its record of that cannot be read. Stop that drive first. |
+| `earlier-line-asked` | The label `drive` or `rearm` asks an earlier dispatcher to drive it. |
+| `earlier-line-unread` | It has more than 2,000 comments, too many to know whether an earlier dispatcher drives it. |
+| `not-found`, `source-unread`, `stale-evidence` | GitHub knows no such pull request, gave no usable answer, or it changed during each of three reads. |
+
+The refusals of `dispatch` that concern the binding of the repository or the
+quarantine hold here too.
+
+**The issue behind it** is the one that the pull request closes, or the tracker
+issue whose key its title or branch carries. Name another with `--issue`, by
+`<owner>/<repository>#<number>` in the same repository or by its tracker key.
+The same option corrects it later, while the pull request is open. The Hub does
+not offer the issue while the pull request is open or after it was merged. After
+a close without a merge the issue is free again. Without an issue, the follow-up
+comments on the pull request itself.
+
+**A dependency bot** may rebase or recreate its branch while a round runs. The
+push of the round is then refused, nothing is overwritten, and the next read
+decides again at the new head. Many bots stop updating a branch once somebody
+else pushed to it.
+
+**With an earlier dispatcher.** Take the repository out of that dispatcher
+before you hand its pull requests over. It does not know what the Hub took over,
+and could start a drive or a second follow-up. The Hub reads its
+records on the pull request at the takeover, before each offer, and once more
+right before a push or a follow-up. While one of its drives runs, the Hub
+neither offers nor pushes, and nobody can merge the pull request from the
+dashboard. A follow-up that it claimed is never done again,
+however it ended. The mark of a follow-up counts only from the owner, a member
+or a collaborator of the repository, or from an app. With such a mark from
+anybody else, the Hub leaves the follow-up to a person; delete that comment to
+let the Hub do it. After a drive that stopped without saying so, the Hub waits
+until the drive's own time limit has passed, at most four hours.
+
+A host needs this release to get such work, and the Hub offers it to no other. To
+end the Hub's work on a pull request, hold or stop it in Work, or give it the
+label `jig:hold`. A held pull request can be taken over, and waits.
+
+A Hub of the release before ignores the takeovers. When you go back to one, it
+leaves those pull requests alone, and it can offer their issues again. The
+takeovers count again once you return.
+
+The [takeover suite](../../tools/packages/hub-takeover.test.ts) covers each
+refusal, repeated and simultaneous commands, and a Hub that dies on either side of
+the record.
+
 ## Repair the pull request
 
-Review comments and failed checks on a pull request that an attempt opened get
+Review comments and failed checks on a pull request that an attempt opened, or
+that you [handed over](#take-over-a-pull-request), get
 a repair round: one more attempt, on the pull request itself. So does
 [a conflict with the base branch](#resolve-a-conflict-with-the-base-branch). The
 Hub offers a round for comments and checks as soon as both are true:
@@ -1302,7 +1377,8 @@ for a person stays open.
 A thread that somebody wrote to meanwhile stays open. When a reply is refused,
 the attempt ends as `failed` and keeps what the agent proposed, as above.
 
-The host carries out rounds only for a branch that the publisher named. The Hub
+The host carries out rounds only for a branch that the publisher named, or for a
+pull request that was handed over. The Hub
 offers a round as it offers an issue, to the host of the pull request's last
 round while that host may take it.
 
@@ -1352,7 +1428,8 @@ left the head as it was.
 ## After the merge
 
 Jig never merges. The Hub reads each pull request that one of its attempts
-opened, also after it was down, and records once how it ended:
+opened or that was [handed over](#take-over-a-pull-request), also after it was
+down, and records once how it ended:
 
 - **Merged.** The issue is settled with the merge commit and is never offered
   again for that work. A later revert does not change that.

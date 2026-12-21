@@ -25,6 +25,7 @@ import {
   carryFollowup,
   prepareFollowup,
   shownWrite,
+  takenBy,
   writeOf,
 } from "./followup.ts";
 import { githubForge, type ShownPull } from "./forge.ts";
@@ -204,18 +205,14 @@ export function createPublisher(options: PublisherOptions) {
     const { workId, attempt, followup } = claim;
     const common = { workId, attempt, repo, forge: settings.forge, baseBranch };
     if (followup) {
-      const target = followupTrackerFor(
-        settings,
-        repo,
-        followup.issueWorkId,
-        tokenOf(repo),
-      );
+      const dest = followupTrackerFor(settings, repo, followup, tokenOf(repo));
       const { prNumber } = followup;
       const place = {
-        ...target,
+        ...dest,
         directory,
         origin: settings.forge.git,
         managedBase: baseBranch,
+        isTaken: takenBy(forge, followup),
         isReverted: (mergedInto: string) =>
           onBase(repo, mergedInto, baseSha, (copy) =>
             copy.isReverted(baseSha, prNumber),
@@ -330,7 +327,7 @@ export function createPublisher(options: PublisherOptions) {
     const { tracker } = followupTrackerFor(
       settings,
       repo,
-      followup.issueWorkId,
+      followup,
       tokenOf(repo),
     );
     const observed = await shownWrite(tracker, followup, write);
@@ -601,7 +598,7 @@ export function createPublisher(options: PublisherOptions) {
     const dest = followupTrackerFor(
       settings,
       prepared.repo,
-      followup.issueWorkId,
+      followup,
       tokenOf(prepared.repo),
     );
     const { repo, baseBranch, baseSha: mergeSha } = prepared;
@@ -614,7 +611,7 @@ export function createPublisher(options: PublisherOptions) {
       token: dest.token,
       label: dest.label,
       now,
-      recheck: recheckOf(prepared, prepared.commit),
+      isTaken: takenBy(places(repo).forge, work.request.claim.followup),
     });
   }
 

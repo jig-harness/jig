@@ -11,7 +11,7 @@ import {
   type AgentRun,
   agentRunOf,
   matchesOpeningBase,
-  openedPulls,
+  managedPulls,
   type PublicationWithApproval,
   publicationOf,
 } from "./publication.ts";
@@ -97,10 +97,12 @@ export type LinkedItem = Omit<SourceLink, "peer"> & {
 };
 
 /** A peer that the Hub knows of only because an attempt opened the pull
- * request. Whoever may not see the attempt's host may not learn it. */
+ * request, or because an owner handed that over. Whoever may not see the
+ * attempt's host may not learn it. */
 export interface PublishedLink {
   readonly peer: SourceItemView;
-  readonly hostId: string;
+  /** Absent for a pull request that was handed over. */
+  readonly hostId?: string;
   /** The pull request's repository as the host named it. */
   readonly repoId: string;
   /** The run that led to the pull request. */
@@ -309,7 +311,7 @@ export function workItemOperations(db: Queries, now: () => number) {
     ref: SourceItemRef,
     nowMs: number,
   ): SettledPull | undefined {
-    const pullId = openedPulls(db, ref).at(-1)?.pullId;
+    const pullId = managedPulls(db, ref).at(-1)?.pullId;
     const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
     const settlement = pull && settlementOf(db, pull);
     if (!pullId || !settlement || settlement.outcome === "reopened")
@@ -560,14 +562,24 @@ export function workItemOperations(db: Queries, now: () => number) {
         }
         const ref = { partition, item };
         const id = workIdOf(ref);
-        const published = openedPulls(db, ref).flatMap(
+        const published = managedPulls(db, ref).flatMap(
           ({ workId, attempt, pullId, hostId, repoId }): PublishedLink[] => {
-            const agentRun = agentRunOf(db, workId, attempt);
+            const agentRun =
+              attempt === undefined
+                ? undefined
+                : agentRunOf(db, workId, attempt);
             const other = sourceItemOf(id === pullId ? workId : pullId);
             const peer = other && sourceItem(other.partition, other.item);
             return peer?.repositoryId &&
               repositoryIds.includes(peer.repositoryId)
-              ? [{ peer, hostId, repoId, ...(agentRun ? { agentRun } : {}) }]
+              ? [
+                  {
+                    peer,
+                    repoId,
+                    ...(hostId === undefined ? {} : { hostId }),
+                    ...(agentRun ? { agentRun } : {}),
+                  },
+                ]
               : [];
           },
         );

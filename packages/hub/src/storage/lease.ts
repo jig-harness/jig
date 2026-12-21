@@ -180,7 +180,7 @@ function renewed(
   tx.run(
     sql`UPDATE attempt SET expires_ms=${leaseExpiresAtMs} WHERE p='work' AND lease_id=${leaseId}`,
   );
-  return controls.includes("hold") || (round && roundHeld(tx, workId))
+  return controls.includes("hold") || (round && roundHeld(tx, workId, nowMs))
     ? { leaseId, status: "work-stopped", stopReason: "hold", leaseExpiresAtMs }
     : { leaseId, status: "renewed", leaseExpiresAtMs };
 }

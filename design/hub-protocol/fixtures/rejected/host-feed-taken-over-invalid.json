@@ -1,0 +1,11 @@
+{
+  "kind": "host.feed",
+  "v": 1,
+  "id": "hf-taken-01",
+  "payload": {
+    "cursor": null,
+    "takenOverPulls": false,
+    "waitMs": 30000,
+    "maxEvents": 50
+  }
+}

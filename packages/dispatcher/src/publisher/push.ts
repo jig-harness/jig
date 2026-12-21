@@ -4,6 +4,7 @@ import type { AppliedProof } from "./effects.ts";
 import type { githubForge } from "./forge.ts";
 import type { gitRepository } from "./git.ts";
 import { requireRoundPush } from "./prepare-round.ts";
+import { isDriven } from "@jig/protocol/earlier-line";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import type { PublicationClaim } from "./proposal.ts";
 import type { Prepared } from "./publications.ts";
@@ -42,6 +43,23 @@ export async function checkRoundBase(
 ) {
   if (round && (round.merges || claim.baseBranch !== undefined))
     await forge.requireBase(round.prNumber, branch, baseBranch);
+}
+
+/** The earlier dispatcher line can start a drive after the Hub's last read. The
+ * push then waits until that is over, or until the Hub ends the round. The
+ * author's branch can also become the default one, which no round pushes to. */
+async function requireTakenOver(
+  forge: Forge,
+  { prNumber, branch }: { prNumber: number; branch: string },
+  nowMs: number,
+) {
+  if ((await forge.defaultBranch()) === branch)
+    throw new PublicationProblem(
+      "failed",
+      `${branch} is the default branch now, so no round pushes to it`,
+    );
+  if (isDriven(await forge.earlierLine(prNumber), nowMs))
+    throw new Unanswered(`The earlier dispatcher works on #${prNumber} now`);
 }
 
 async function checkApprovedBase(
@@ -87,10 +105,17 @@ export async function pushPrepared(
     prepared.preview?.round?.baseSha ??
     claim.round?.comparisonBaseSha ??
     round?.merges;
-  const check = () =>
-    round && comparisonBase
-      ? requireRoundPush(prepared, options, comparisonBase)
-      : checkRoundBase(claim, prepared, forge);
+  const check = async () => {
+    if (claim.round?.takenOver)
+      await requireTakenOver(
+        forge,
+        { prNumber: claim.round.prNumber, branch },
+        now(),
+      );
+    if (round && comparisonBase)
+      await requireRoundPush(prepared, options, comparisonBase);
+    else await checkRoundBase(claim, prepared, forge);
+  };
   if (
     round?.merges &&
     (await git.parents(commit)).join() !== [baseSha, round.merges].join()

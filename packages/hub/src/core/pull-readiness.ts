@@ -1,6 +1,7 @@
 // The merge judgment for one GitHub comparison and its base policy
 // read with it. Authority to send a merge is a separate decision.
 import type { ForgeObservation } from "@jig/protocol/contract";
+import type { EarlierLine } from "@jig/protocol/earlier-line";
 
 type Pull = Omit<ForgeObservation, "sourceRevision">;
 type Review = NonNullable<Pull["approvalEvidence"]>["events"][number];
@@ -48,6 +49,9 @@ export interface MergePolicy {
     readonly shaMarker: string;
   } | null;
   readonly holdLabels: readonly string[];
+  /** The labels by which a person asks the earlier dispatcher line for a
+   * drive. Only where the repository switched its labels on. */
+  readonly driveLabels?: readonly string[];
 }
 
 export interface PullCheck {
@@ -100,6 +104,9 @@ export interface PullReadinessFacts {
   readonly mergeState: string | null;
   readonly threadsComplete: boolean;
   readonly reviewedHead: boolean;
+  /** What the earlier dispatcher line recorded in the comments. Null when they
+   * are too many to read, and absent for a pull request of the Hub's own. */
+  readonly earlierLine?: EarlierLine | null;
   /** The commit that a merge made. Only once GitHub names it. */
   readonly mergeSha?: string;
 }

@@ -8,7 +8,8 @@ import {
   publicationStarted,
   proposalRecord,
 } from "./publication-record.ts";
-import { parseStoredJson } from "./records.ts";
+import { parseStoredJson, repoPartition } from "./records.ts";
+import { takenFor, takenNumbers, takeoverOf } from "./pull-takeover.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -48,7 +49,7 @@ export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
 
 /** Matches `pr-open` effects whose offer targets `forge`/`repository`, whether
  * the opening issue lives on that forge or an external tracker such as Linear. */
-export function opensPullInRepo(forge: string, repository: string) {
+function opensPullInRepo(forge: string, repository: string) {
   return sql`(e.work_id LIKE ${`issue:${forge}:${repository}:%`}
     OR (e.work_id LIKE 'issue:%' AND e.work_id NOT LIKE ${`issue:${forge}:%`}
       AND EXISTS (
@@ -62,6 +63,13 @@ export function opensPullInRepo(forge: string, repository: string) {
       )))`;
 }
 
+/** The numbers of the pull requests of one repository that the Hub looks after:
+ * its attempts opened them, or an owner handed them over. */
+export const managedNumbers = (forge: string, repository: string) =>
+  sql`SELECT ${openedPullNumber} AS number FROM effect AS e
+    WHERE ${openedPullEffect} AND ${opensPullInRepo(forge, repository)}
+    UNION ${takenNumbers(repoPartition(forge, repository))}`;
+
 /** Matches the effect that opened the pull request of this work ID. */
 export function opensPull(workId: string) {
   const [kind, forge = "", repository = "", number = ""] = workId.split(":");
@@ -71,24 +79,28 @@ export function opensPull(workId: string) {
     : sql`0`;
 }
 
-/** The base that this pull request was opened against. */
+/** The base that this pull request was opened against, or had when an owner
+ * handed it over. */
 export const openingBase = (
   db: Queries,
   ref: SourceItemRef,
 ): string | undefined =>
+  takeoverOf(db, ref)?.baseBranch ??
   first<{ base: string }>(
     db,
     sql`SELECT json_extract(e.target_body,'$.baseBranch') AS base FROM effect AS e
       WHERE ${opensPull(workIdOf(ref) ?? "")} LIMIT 1`,
   )?.base;
 
-/** Whether the observed comparison still targets the base we opened. An
- * external pull request has no managed base to match. */
+/** Whether the observed comparison still targets the base we opened or took
+ * over. An external pull request has no managed base to match. */
 export function matchesOpeningBase(
   db: Queries,
   ref: SourceItemRef,
   observedBase: string | null | undefined,
 ): boolean {
+  const taken = takeoverOf(db, ref);
+  if (taken) return taken.baseBranch === observedBase;
   const opening = opensPull(workIdOf(ref) ?? "");
   return !first(
     db,
@@ -185,15 +197,31 @@ export function publicationOf(
     : { state: "publishing", ...approvedBy };
 }
 
-/** The pull requests that attempts opened for this item, or the work for which
- * one opened it. Supports both forge-hosted issues and external tracker issues
- * whose offer targeted a configured forge repository. */
-export function openedPulls(
+/** A pull request that the Hub looks after. No attempt opened one that an owner
+ * handed over. */
+export type ManagedPull = Pick<OpenedPull, "workId" | "pullId" | "repoId"> &
+  Partial<Pick<OpenedPull, "attempt" | "hostId">>;
+
+/** The pull requests that attempts opened for this item or that were taken over
+ * for it, or the work behind it when it is one. Supports both forge-hosted
+ * issues and external tracker issues whose offer targeted a configured forge
+ * repository. */
+export function managedPulls(
   db: Queries,
   ref: SourceItemRef,
-): readonly OpenedPull[] {
+): readonly ManagedPull[] {
   const id = workIdOf(ref);
-  return id === undefined ? [] : readOpenedPulls(db, id);
+  if (id === undefined) return [];
+  const own = takeoverOf(db, ref);
+  const taken = own ? [{ ...own, pullId: id }] : takenFor(db, id);
+  return [
+    ...readOpenedPulls(db, id),
+    ...taken.map(({ pullId, issue: workId, repo: repoId }) => ({
+      workId,
+      pullId,
+      repoId,
+    })),
+  ];
 }
 
 /** Every pull request that an attempt opened, in one read. */

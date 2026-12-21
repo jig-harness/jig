@@ -116,6 +116,8 @@ export async function openReads(
       ? {
           tracksReadiness: (repo, number) =>
             options.storage?.tracksPullReadiness(repo, number) ?? false,
+          isTakenOver: (workId) =>
+            options.storage?.isTakenOver(workId) ?? false,
         }
       : {}),
   });

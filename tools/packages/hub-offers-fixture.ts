@@ -92,9 +92,14 @@ export async function openOffers({
   partition = true,
   withoutDeclines = false,
   rollout,
+  wrapLog,
+  teamRepositories,
 }: {
+  teamRepositories?: ReadonlyMap<string, string>;
   partition?: boolean;
   withoutDeclines?: boolean;
+  /** The local recovery log as a test bends it. */
+  wrapLog?: NonNullable<Parameters<typeof openHub>[2]>["wrapLog"];
   rollout?: NonNullable<Parameters<typeof openHub>[2]>["rollout"];
 } = {}) {
   const scratch = enrollmentScratch();
@@ -111,14 +116,19 @@ export async function openOffers({
     ...(recovery ? { recovery } : {}),
     ...(rollout ? { rollout } : {}),
     withoutDeclines,
+    ...(wrapLog ? { wrapLog } : {}),
     repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
   });
   if (partition) expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
   const host = openHost(scratch, hub);
   const asked = { ...request, scope: SCOPE };
   const reads = await openReads({
-    storage: hub.hub,
+    // A restart opens the storage again: the readers follow it.
+    storage: new Proxy(hub.hub, {
+      get: (_, key) => Reflect.get(hub.hub, key, hub.hub),
+    }),
     nowMs: scratch.clock.now,
+    ...(teamRepositories ? { teamRepositories } : {}),
   });
   reads.answer("JigBase", () => baseAnswer());
   reads.answer("JigIssue", () => issueAnswer());

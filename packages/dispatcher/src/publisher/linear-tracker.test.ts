@@ -35,7 +35,7 @@ test("a Linear follow-up knows how many commits its pull request had", async () 
   const { tracker } = followupTrackerFor(
     settings,
     "sample/widgets",
-    "issue:org:team:item",
+    { issueWorkId: "issue:org:team:item" },
     token,
   );
   // Without it, the files of the merge stay unknown and the owner is asked.

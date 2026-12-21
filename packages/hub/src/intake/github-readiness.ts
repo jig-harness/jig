@@ -95,6 +95,15 @@ function reviewWitness(
   return { mode, stickyMarker, shaMarker, logins, requireBot: app !== null };
 }
 
+/** The labels that ask the earlier dispatcher line to drive a pull request.
+ * Only checked settings reach this. */
+function driveLabels(root: Json): Pick<MergePolicy, "driveLabels"> {
+  const labels = object(object(root.dispatch)?.labels);
+  if (labels?.enabled !== true) return {};
+  const prefix = labels.prefix === undefined ? "jig:" : String(labels.prefix);
+  return { driveLabels: [`${prefix}drive`, `${prefix}rearm`] };
+}
+
 function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
   const pulls = object(root.pull_requests);
   const merge = object(pulls?.merge);
@@ -140,6 +149,7 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     reviewerPattern: pattern,
     reviewWitness: witness,
     holdLabels: holds,
+    ...driveLabels(root),
   };
 }
 
