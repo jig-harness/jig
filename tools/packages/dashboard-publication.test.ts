@@ -1,11 +1,19 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { createPrivateKey } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LiveViewer } from "../../packages/app/src/live-viewer.ts";
 import { ViewerProtocol } from "../../packages/app/src/protocol.ts";
 import { browser } from "../../packages/app/src/__tests__/binding.ts";
 import { createFront } from "../../packages/front/src/front.ts";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
+import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { pause } from "../../packages/dispatcher/src/host/lease.ts";
+import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
+import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
+import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { hubEffects } from "../../packages/dispatcher/src/effects/hub.ts";
 import { openEffectJournal } from "../../packages/dispatcher/src/effects/journal.ts";
 import { effectLedger } from "../../packages/dispatcher/src/effects/ledger.ts";
@@ -34,7 +42,8 @@ import {
   WORK,
 } from "./hub-work-result-fixture.ts";
 import { ask, bearer, frame, terms } from "./hub-viewer-requests.ts";
-import { BRANCH, publisherScratch } from "./publisher-fixture.ts";
+import { openForge } from "./first-run-forge.ts";
+import { BRANCH, publisherScratch, REPO, TOKEN } from "./publisher-fixture.ts";
 
 const COMPUTER = "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/150.0";
 const PHONE =
@@ -497,3 +506,191 @@ test("the host's next process hears the approval of a result that the last one l
     { kind: "work.publication.approved", id: requestId, payload: { digest } },
   ]);
 });
+
+test("the active publisher wakes only for its own live approval, waits on a hold, and publishes once", async () => {
+  await using world = await openWorld();
+  await using scratch = publisherScratch();
+  const forge = openForge(join(scratch.root, "http-forge"), REPO, TOKEN);
+  using _closeForge = { [Symbol.dispose]: forge.stop };
+  const state = join(world.scratch.directory, "host");
+  const config = parseHostConfig({
+    instance: "hub",
+    state,
+    harness: {
+      program: "/usr/bin/true",
+      manifestDigest: `sha256:${"a".repeat(64)}`,
+      packageDigest: `sha256:${"b".repeat(64)}`,
+    },
+    repositories: { [REPO]: forge.clone },
+    execution: { model: "claude-opus-5-5", procedure: "do-item", minutes: 1 },
+    git: "/usr/bin/git",
+    gh: "/usr/bin/true",
+  });
+  writeFileSync(
+    config.publisherFile,
+    JSON.stringify({
+      repositories: [REPO],
+      tokenFile: scratch.tokenFile,
+      dashboardApproval: true,
+      server: forge.server,
+      committer: { name: "Jig", email: "jig@example.test" },
+    }),
+    { mode: 0o600 },
+  );
+
+  const { clock } = world.scratch;
+  const hub = hostHub(openEnrollmentState(state, "hub"), clock);
+  const approvalPauses: AbortSignal[] = [];
+  let waitsFor = "";
+  let approvalId = "";
+  const delivered = Promise.withResolvers<void>();
+  let received: WorkPublicationApprovedEvent | undefined;
+  const feed: typeof hub.feed = async (cursor, signal) => {
+    if (received) delivered.resolve();
+    const batch = await hub.feed(cursor, signal);
+    received ??= batch.events.find(
+      (event) => event.kind === "work.publication.approved",
+    );
+    return batch;
+  };
+  const onHold = Promise.withResolvers<void>();
+  const leaseWake = new AbortController();
+  const stop = new AbortController();
+  let held = false;
+  const effects = hostEffects(
+    config,
+    world.enrollment.hostId,
+    hub,
+    clock,
+    (event, details = {}) => {
+      if (event !== "waiting") return;
+      waitsFor = String(Reflect.get(details, "for"));
+      if (waitsFor === "release") onHold.resolve();
+      if (waitsFor === "approval")
+        approvalId = String(Reflect.get(details, "reason")).slice(
+          "approve ".length,
+        );
+    },
+    (_ms, signal = stop.signal) => {
+      if (waitsFor === "approval") approvalPauses.push(signal);
+      return pause(60_000, signal);
+    },
+  );
+  const loop = runHost(
+    {
+      ...effects,
+      hub: { ...hub, feed },
+      config,
+      clock,
+      log: () => undefined,
+      slots: openSlots(join(state, "attempts"), join(state, "attempt.json")),
+      takeOver: async () => undefined,
+    },
+    stop.signal,
+  );
+  const target = {
+    targetKind: "pickup",
+    itemId: WORK,
+    baseSha: forge.baseSha,
+  } as const;
+  const atMs = clock.now();
+  const offer = {
+    offerId: "a".repeat(32),
+    workId: WORK,
+    repo: REPO,
+    actionKind: "pickup",
+    target,
+    streamSeq: 1,
+    evidenceRevision: 1,
+    evaluationGeneration: 1,
+    grantRevision: 1,
+    offerExpiresAtMs: atMs + 60_000,
+  } as const;
+  const publication = effects.finish({
+    offer,
+    grant: {
+      ...offer,
+      instanceId: "hub",
+      hostId: world.enrollment.hostId,
+      incarnation: hub.self().incarnation,
+      attempt: 1,
+      leaseId: LEASE,
+      authorityGeneration: 1,
+      serverTimeMs: atMs,
+      leaseExpiresAtMs: atMs + 300_000,
+      endsAtMs: atMs + 300_000,
+    },
+    answer: {
+      kind: "proposed",
+      proposal: scratch.propose(forge.patchOf("Approved from the feed.\n")),
+    },
+    files: scratch.files,
+    signal: stop.signal,
+    obstacle: () => (held ? "hold" : undefined),
+    recheck: () => undefined,
+    leaseWake: () => leaseWake.signal,
+  });
+
+  try {
+    await eventually("approval awaited", () => approvalPauses.length === 1);
+    const { preview } = await world.show();
+    assert(preview);
+    const approval = {
+      workId: WORK,
+      attempt: 1,
+      approvalId,
+      digest: preview.digest,
+      expiresAtMs: atMs + 60_000,
+    };
+    for (const other of [
+      { attempt: 2 },
+      { workId: "issue:github.com:999:7" },
+      { approvalId: "f".repeat(32) },
+      { digest: digestOf("another result") },
+      { expiresAtMs: atMs },
+    ])
+      effects.publicationApproved?.({
+        kind: "work.publication.approved",
+        v: 1,
+        id: crypto.randomUUID(),
+        payload: { ...approval, ...other },
+      });
+    expect(approvalPauses[0]?.aborted).toBe(false);
+
+    const decide = (action: "approve" | "withdraw", idempotencyKey: string) =>
+      world.decide({
+        workId: WORK,
+        attempt: 1,
+        digest: preview.digest,
+        action,
+        idempotencyKey,
+        protectedFilesRead: true,
+      });
+    held = true;
+    await decide("approve", "approve-over-active-feed");
+    await delivered.promise;
+    expect(approvalPauses[0]?.aborted).toBe(true);
+    await onHold.promise;
+    expect(forge.pushes).toBe(0);
+    expect(forge.pulls).toHaveLength(0);
+
+    // Taken back between the wake and the write: the publisher asks again, and
+    // the old approval wakes it no more.
+    await decide("withdraw", "withdraw-while-held");
+    held = false;
+    leaseWake.abort();
+    await eventually("asked again", () => approvalPauses.length === 2);
+    assert(received);
+    effects.publicationApproved?.(received);
+    expect(approvalPauses[1]?.aborted).toBe(false);
+    expect(forge.pushes).toBe(0);
+
+    await decide("approve", "approve-again");
+    await publication;
+    expect(forge.pushes).toBe(1);
+    expect(forge.pulls).toMatchObject([{ draft: true, head: BRANCH }]);
+  } finally {
+    stop.abort();
+    await Promise.all([loop, publication]);
+  }
+}, 15_000);
