@@ -3,6 +3,98 @@
   "$id": "https://jig-harness.dev/design/hub-protocol/schemas/common.schema.json",
   "title": "Hosted Hub Protocol Common Definitions",
   "$defs": {
+    "accountBudget": {
+      "type": "object",
+      "required": [
+        "name",
+        "provider",
+        "shared",
+        "windows",
+        "readAtMs",
+        "limitUntilMs"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/accountBudgetName"
+        },
+        "provider": {
+          "$ref": "#/$defs/accountBudgetProvider"
+        },
+        "shared": {
+          "type": "boolean"
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/accountBudgetWindow"
+          },
+          "maxItems": 2
+        },
+        "readAtMs": {
+          "$ref": "#/$defs/nullableEpochMs"
+        },
+        "limitUntilMs": {
+          "$ref": "#/$defs/nullableEpochMs"
+        }
+      },
+      "additionalProperties": false
+    },
+    "accountBudgetWindow": {
+      "type": "object",
+      "required": ["name", "usedPercent", "resetsAtMs", "reservePercent"],
+      "properties": {
+        "name": {
+          "enum": ["short", "weekly"],
+          "type": "string"
+        },
+        "usedPercent": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resetsAtMs": {
+          "$ref": "#/$defs/nullableEpochMs"
+        },
+        "reservePercent": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "accountBudgetProvider": {
+      "enum": [
+        "anthropic",
+        "openai",
+        "google",
+        "openscale",
+        "melious",
+        "opencode",
+        "other"
+      ],
+      "type": "string"
+    },
+    "accountBudgetName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "pattern": "^[A-Za-z][A-Za-z0-9 -]*$"
+    },
     "idToken": {
       "type": "string",
       "minLength": 1,

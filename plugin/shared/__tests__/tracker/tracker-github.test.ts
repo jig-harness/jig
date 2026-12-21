@@ -394,7 +394,7 @@ describe("GitHub adapter: reading an issue", () => {
     });
     expect(t.commentAuthors).toBe(true);
     const facts = await t.issueComments("#1");
-    expect(query).toContain("author { login");
+    expect(query).toContain("author { __typename login");
     expect(
       facts.comments.map((c) => ({
         author: c.author,

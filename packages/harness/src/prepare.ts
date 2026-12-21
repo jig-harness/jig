@@ -17,7 +17,7 @@ import { readSnapshot, type Snapshot } from "./snapshot.ts";
 import type { WriteFrame } from "./stdout.ts";
 import { type Checkpoint, checkPoint, endingOf, now } from "./time.ts";
 import { TOOLS, toolFor } from "./tools.ts";
-import type { Ending } from "./watch.ts";
+import { type Ending, untilSignedIn } from "./watch.ts";
 
 export interface Session {
   readonly installed: Installed;
@@ -95,13 +95,21 @@ async function toolProbePrecheck(
   checkpoint?: Checkpoint,
 ): Promise<Refusal | Ending | undefined> {
   if (tool.id !== "antigravity") return undefined;
-  return probeAntigravityCli({
-    program: tool.program,
-    probeEnv: agentEnv(process.env, "antigravity"),
-    deadlineAtMs: order.payload.execution.deadlineAtMs,
-    checkpoint,
-    inbox: session.inbox,
-  });
+  return untilSignedIn(
+    () =>
+      probeAntigravityCli({
+        program: tool.program,
+        probeEnv: agentEnv(process.env, "antigravity"),
+        deadlineAtMs: order.payload.execution.deadlineAtMs,
+        checkpoint,
+        inbox: session.inbox,
+      }),
+    // Only a probe that ran out of time; one that says "signed out" is final.
+    (came) =>
+      came !== undefined && "code" in came && came.code === "deadline-passed",
+    order,
+    session,
+  );
 }
 
 export async function prepare(

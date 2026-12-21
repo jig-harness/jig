@@ -37,7 +37,10 @@ const posture: Pick<
   unresolvedEffectCount: 0,
 };
 // Distinct numbers, so a value derived from two of them cannot pass unseen.
-export const shared: HostCapacityEntry = {
+export const shared: Extract<
+  HostCapacityEntry,
+  { hostKind: "shared"; totalSlots: number }
+> = {
   ...posture,
   hostId: "a".repeat(32),
   displayName: "Shared runner",
@@ -49,24 +52,26 @@ export const shared: HostCapacityEntry = {
   availableSlots: 31,
   activeAttemptCount: 12,
 };
-export const mine: PersonalHostCapacityEntry = {
-  ...posture,
-  hostId: "b".repeat(32),
-  displayName: "My laptop",
-  hostKind: "personal",
-  ownership: "mine",
-  totalSlots: 4,
-  usedSlots: 1,
-  availableSlots: 3,
-  activeAttemptCount: 1,
-};
-export const peer: PersonalHostCapacityEntry = {
-  ...mine,
-  hostId: "c".repeat(32),
-  displayName: "Peer desktop",
-  ownership: "peer",
-  ownerPrincipalId: "peer-principal",
-};
+export const mine: Extract<PersonalHostCapacityEntry, { totalSlots: number }> =
+  {
+    ...posture,
+    hostId: "b".repeat(32),
+    displayName: "My laptop",
+    hostKind: "personal",
+    ownership: "mine",
+    totalSlots: 4,
+    usedSlots: 1,
+    availableSlots: 3,
+    activeAttemptCount: 1,
+  };
+export const peer: Extract<PersonalHostCapacityEntry, { totalSlots: number }> =
+  {
+    ...mine,
+    hostId: "c".repeat(32),
+    displayName: "Peer desktop",
+    ownership: "peer",
+    ownerPrincipalId: "peer-principal",
+  };
 export const unknownId = "d".repeat(32);
 
 type Authority = ViewerHelloReply["payload"];

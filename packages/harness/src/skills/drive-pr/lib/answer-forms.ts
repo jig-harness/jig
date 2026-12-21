@@ -24,6 +24,7 @@ import { parseMs } from "../../../../../../plugin/shared/time.ts";
 
 export interface CommentLike extends VerifiedAuthor {
   author: string;
+  authorAccountType?: string;
   association: string;
   at: string;
   editedAt?: string | null;

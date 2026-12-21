@@ -499,7 +499,7 @@ bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/finding-
 Their marker attests that the finding is answered. Both require
 `--pushed-sha`, verified against the PR's live head *and* this worktree's
 clean HEAD. Use step 6 after pushing a fix made in this round. For a
-carried-forward finding verified against the clean PR head, § 2 can post
+[carried-forward](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#re-detection) finding verified against the clean PR head, § 2 can post
 the answer directly. `finish-round.ts` claims each finding before posting the batch; when you
 post a held finding by hand instead (settling one of its refusals), do the same
 — `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state claim-held --kind finding` before `answer-summary-finding.ts`,
@@ -508,7 +508,7 @@ post a held finding by hand instead (settling one of its refusals), do the same
 That SHA is also stamped into the marker, and it is what keeps the answer honest
 afterwards. `rejected` / `wont-fix` / `deferred` are claims about the finding's
 **merit**, which no later commit changes, so they key on content alone and a
-standing backlog item stays answered on every later head. `accepted` and `moot`
+standing [sticky backlog](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#sticky-backlog) item stays answered on every later head. `accepted` and `moot`
 claim only "answered as of this head" — an incomplete fix, a revert, or a later
 round reintroducing the code a `moot` said was gone reproduces the finding
 verbatim, so a content-keyed marker would suppress the live occurrence forever.

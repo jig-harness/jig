@@ -11,6 +11,7 @@ import {
   permissionReuse,
   type PermissionStore,
 } from "./permission-cache.ts";
+import { authorLogin } from "./drive/trusted-automation.ts";
 import { ghCall } from "../../../../plugin/shared/proc.ts";
 import { currentMs } from "../../../../plugin/shared/time.ts";
 
@@ -168,6 +169,8 @@ export type RepositoryAuthorTrust = (
   login: string,
   association: string,
   self?: string | null,
+  /** The account's type as a GraphQL listing names it (`__typename`), when known. */
+  accountType?: string,
 ) => Promise<boolean | null>;
 
 /**
@@ -177,7 +180,8 @@ export type RepositoryAuthorTrust = (
  * the read lasts. A permission kept from an
  * earlier read of the repository under the same credential key is reused while it
  * is fresh (`permission-cache.ts`); an app's bot permission cannot be read
- * at all, so it answers unreadable without asking.
+ * at all, so it answers unreadable without asking. A bot is known by its
+ * `[bot]` suffix or, as GraphQL names it without one, by its `Bot` type.
  * Each other lookup reads a single permission through the governed forge
  * transport under a short deadline, and keeps what GitHub answered.
  */
@@ -243,7 +247,10 @@ export function repositoryAuthorTrust(
     });
     return held;
   }
-  return async (login, association, self = null) => {
+  return async (listed, association, self = null, accountType) => {
+    // GraphQL names an app's bot without its suffix, as it would a person of
+    // that name: the suffix goes on before the login is compared with anyone.
+    const login = authorLogin(accountType ?? "", listed);
     if (isTrustedAuthor(login, association, self)) return true;
     if (login === "") return false;
     // An app bot's permission cannot be read, whichever credential reads it:
@@ -301,10 +308,13 @@ export async function verifyGitHubComment<T>(
     valueAt(comment, "authorAssociation");
   if (!isRecord(comment) || typeof author !== "string" || author === "")
     return comment as T & VerifiedAuthor;
+  const accountType = valueAt(comment, "author", "__typename");
+  const own = comment.viewerDidAuthor === true;
   const authorRepositoryWriter = await trusted(
     author,
     typeof association === "string" ? association : "",
-    comment.viewerDidAuthor === true ? author : self,
+    own ? author : self,
+    ...(typeof accountType === "string" && !own ? [accountType] : []),
   );
   return { ...comment, authorRepositoryWriter };
 }

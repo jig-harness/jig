@@ -2,6 +2,7 @@
 // declaration of design/hub-protocol/schemas/common.schema.json.
 import { Type } from "typebox";
 import { type ContractDocument, OneOf, OpaqueMap } from "../portable.ts";
+import { accountBudgetDefinitions } from "./account-budgets.ts";
 import { commonMerge } from "./common-merge.ts";
 
 export const common: ContractDocument = {
@@ -9,6 +10,7 @@ export const common: ContractDocument = {
   id: "https://jig-harness.dev/design/hub-protocol/schemas/common.schema.json",
   title: "Hosted Hub Protocol Common Definitions",
   definitions: {
+    ...accountBudgetDefinitions,
     publicationPreview: Type.Object(
       {
         digest: Type.Ref("#/$defs/sha256Digest"),
