@@ -16,6 +16,7 @@ import {
   type Outcome,
 } from "../../../../plugin/shared/outcome.ts";
 import { load } from "../../../../plugin/shared/yaml.ts";
+import { TOOL_IDS } from "../tools.ts";
 
 /** Which file a value came from: the harness's own, or the installation's. */
 export type Layer = "jig" | "installation";
@@ -105,7 +106,6 @@ const URL_SHAPE =
 const CURRENCY = /^[A-Z]{3}$/;
 const INPUTS = ["text", "image", "audio", "video", "document"];
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
-const HARNESSES = ["claude", "codex", "antigravity", "opencode"];
 const STAGES = ["pickup", "repair", "followup", "review"];
 
 /** The first field that does not have the shape. It travels as a throw only to `parseProfiles`. */
@@ -339,7 +339,7 @@ const supplierOf =
       ...(harnesses === undefined
         ? {}
         : {
-            harnesses: listOf(oneOf(HARNESSES))(harnesses, `${at}.harnesses`),
+            harnesses: listOf(oneOf(TOOL_IDS))(harnesses, `${at}.harnesses`),
           }),
       facts: factsOf(given, at, SUPPLIER_FACTS, sources, layer),
     };
