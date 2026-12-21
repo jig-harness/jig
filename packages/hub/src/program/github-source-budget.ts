@@ -13,6 +13,7 @@ export const GITHUB_READS = "github-reads";
 export const repositoryBudgetKey = (key: string, id: string) =>
   `${key}.repo.${id}`;
 
+export const deliveryBudgetKey = (key: string) => `${key}.delivery`;
 export const reserveBudgetKey = (key: string) => `${key}.reserve`;
 const probeBudgetKey = (key: string) => `${key}.probe`;
 
@@ -28,13 +29,18 @@ export function githubBudgetLimits(config: SourcesConfig) {
         .filter((repository) => repository.ownerId === ownerId)
         .map((repository) => repository.repositoryId) ?? [];
     const limit = github?.callsPerHour ?? 0;
-    const shares = githubShares(limit, ids);
+    const shares = githubShares(
+      limit,
+      ids,
+      Boolean(github?.webhookSecretFiles.length),
+    );
     const reserve = reserveBudgetKey(key);
     const probe = probeBudgetKey(key);
     probes.set(key, probe);
     const entries = [
       [reserve, shares.reserve],
       [probe, shares.probes],
+      [deliveryBudgetKey(key), shares.delivery],
       ...Object.entries(shares.repositories).map(
         ([id, units]) => [repositoryBudgetKey(key, id), units] as const,
       ),

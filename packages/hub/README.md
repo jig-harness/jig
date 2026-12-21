@@ -1722,17 +1722,15 @@ the Hub reads only the other.
   comparisons, and 200 in a warm hour. The previous poll needed 4,800. Allow
   extra requests for scans, longer review histories, new commits, deliveries,
   issue listings and publication.
-- **Linear's allowance** keeps one fifth of `linear.callsPerHour`, rounded down,
-  for the issues that a webhook or a report names and for the checks before an
-  offer. Listings, and the reads they ask for, stop at the other four fifths. So a
-  webhook's issue does not wait for the first read of a large team, as long as
-  webhooks and those checks have not used the rest of the hour's allowance
-  themselves. The log names the listing's share as `linear-reads.background`.
+- **Linear's allowance.** With webhooks enabled, listings usually get four
+  fifths of `linear.callsPerHour`. Delivery reads have their own share of the
+  remainder, leaving room for offer checks and explicit dispatch. Polling-only
+  installations continue to use the whole allowance.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
-  allowance to reads needed for publication, pickup and repairs. A webhook that
-  puts the pickup label or `jig:hold` on an issue, or takes it off, has the issue
-  read from that fifth too. Each configured
+  allowance to reads needed for publication, pickup and repairs. Deliveries
+  that change the pickup label or `jig:hold` have a share of the background
+  allowance before the rest is divided by repository. Each configured
   repository gets an equal share of the background requests. A small allowance
   pays for recovery checks even when one repository has used its share. Grants
   also count against the owner's total, including any requests charged before

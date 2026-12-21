@@ -421,6 +421,10 @@ async function repeat(
     await settleRetry(options, reserved.value.id, deadline, false);
     return stateOr(after);
   }
+  if (reserved.value.canSend?.() === false) {
+    await settleRetry(options, reserved.value.id, deadline, false);
+    return stopOr("held");
+  }
   const answer = await sendOnce(options, request);
   if (answer.kind === "refused" && answer.unsent) {
     await settleRetry(options, reserved.value.id, deadline, false);

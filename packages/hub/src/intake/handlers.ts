@@ -214,10 +214,18 @@ async function intake(
   const items = configuredConcerns(options, await itemsOf(options, mapped));
   if (items.length === 0) return REPLY.ignored;
   const kept = new Set<Kept>();
-  const label = object(payload.label)?.name;
+  const relabelled =
+    payload.action === "labeled" || payload.action === "unlabeled";
+  const label = relabelled ? object(payload.label)?.name : undefined;
   for (const item of await served(options, items)) {
-    kept.add(await record(options, item, bodyDigest, request));
-    if (typeof label === "string") options.onLabel?.(item.target, label);
+    const saved = await record(options, item, bodyDigest, request);
+    kept.add(saved);
+    if (
+      saved === "recorded" &&
+      source === "github" &&
+      typeof label === "string"
+    )
+      options.onLabel?.(item.target, label);
   }
   if (kept.has("recorded")) return recordedFor(source);
   return kept.has("duplicate") ? REPLY.duplicate : REPLY.ignored;

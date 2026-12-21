@@ -33,6 +33,7 @@ export interface LinearReaderOptions extends GovernedSource {
   /** Pays for a listing and the reads it asks for. `budgetKey` pays for the
    * issues that a delivery named, and without this for every read. */
   readonly backgroundBudgetKey?: string;
+  readonly deliveryBudgetKey?: string;
 }
 
 export interface LinearReader extends SourceReader {
@@ -269,6 +270,7 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
     budgetKey: options.backgroundBudgetKey ?? options.budgetKey,
   };
   const urgent = { ...options, priority: true };
+  const delivery = { ...urgent, budgetKey: options.deliveryBudgetKey };
 
   const open = (
     teamId: string,
@@ -288,7 +290,7 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
     },
     // A listing reads what it found itself, so a due target is one that a
     // delivery or a report named.
-    isManaged: () => true,
+    isManaged: () => options.deliveryBudgetKey !== undefined,
     async read(target, signal, priority) {
       const parsed =
         target.partition === partition ? parseTarget(target) : undefined;
@@ -297,7 +299,11 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
             open(
               parsed.namespace,
               signal,
-              priority === undefined ? background : urgent,
+              priority === "repair"
+                ? delivery
+                : priority === "pickup"
+                  ? urgent
+                  : background,
             ),
             parsed.itemId,
             forge,

@@ -103,6 +103,7 @@ import {
 } from "./sources-config.ts";
 
 import {
+  deliveryBudgetKey,
   GITHUB_READS,
   githubBudgetLimits,
   githubSourceBudget,
@@ -148,11 +149,13 @@ export const KEYS = {
   deliveries: "github-deliveries",
   linear: "linear-reads",
   linearBackground: "linear-reads.background",
+  linearDelivery: "linear-reads.delivery",
 } as const;
 
-/** What a listing may take of Linear's allowance. The rest is left for issues
- * that a delivery named, and for the checks before an offer. */
-const linearBackground = (limit: number) => limit - Math.floor(limit / 5);
+const linearDelivery = (linear: SourcesConfig["linear"]) =>
+  linear && linear.webhookSecretFiles.length > 0 && linear.callsPerHour >= 3
+    ? Math.max(1, Math.floor(linear.callsPerHour / 10))
+    : 0;
 
 const HOUR_MS = 3_600_000;
 /** GitHub takes 5,000 requests an hour from one token. */
@@ -206,10 +209,11 @@ export function governance({
   const outbound = kept && { ...kept, clock, registry: registry.value };
   const github = githubBudgetLimits(config);
   const linear = config.linear?.callsPerHour ?? 0;
-  const parents = new Map(github.parents).set(KEYS.linearBackground, {
-    key: KEYS.linear,
-    limit: linear,
-  });
+  const delivery = linearDelivery(config.linear);
+  const parent = { key: KEYS.linear, limit: linear };
+  const parents = new Map(github.parents)
+    .set(KEYS.linearBackground, parent)
+    .set(KEYS.linearDelivery, parent);
   return {
     clock,
     trust,
@@ -232,7 +236,9 @@ export function governance({
         ...github.limits,
         [KEYS.deliveries]: 600,
         [KEYS.linear]: linear,
-        [KEYS.linearBackground]: linearBackground(linear),
+        [KEYS.linearBackground]:
+          linear - (delivery ? Math.max(2, Math.floor(linear / 5)) : 0),
+        [KEYS.linearDelivery]: delivery,
       },
     }),
   };
@@ -378,7 +384,12 @@ function buildLinearSource(
   );
   const reader = createLinearReader({
     ...source,
-    backgroundBudgetKey: KEYS.linearBackground,
+    ...(linearDelivery(linear)
+      ? {
+          backgroundBudgetKey: KEYS.linearBackground,
+          deliveryBudgetKey: KEYS.linearDelivery,
+        }
+      : {}),
     organizationId: linear.organizationId,
     ...(teamRepositories.size > 0 ? { teamRepositories } : {}),
     ...(github
@@ -407,7 +418,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
   const githubBudget = githubSourceBudget(config, clock.wallMs);
-  const { probes } = githubBudgetLimits(config);
+  const { probes, limits } = githubBudgetLimits(config);
   const governed = governance({
     ...options,
     onBudgetExhausted(wait) {
@@ -541,33 +552,29 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     github &&
     byOwner(
       new Map(
-        github.owners.map(({ ownerId }) => [
-          ownerId,
-          createGithubReader({
-            ...source(
-              "github",
-              ownerKey(config, KEYS.github, ownerId),
-              readsOf(config, ownerId),
-              ownerId,
-            ),
-            budgetFor(repositoryId, priority) {
-              const key = ownerKey(config, KEYS.github, ownerId);
-              return priority
-                ? reserveBudgetKey(key)
-                : repositoryBudgetKey(key, repositoryId);
-            },
-            forgeId: GITHUB_FORGE,
-            repositories: github.repositories.filter(
-              (repository) => repository.ownerId === ownerId,
-            ),
-            comparisonFiles: true,
-            tracksReadiness: (repo, number) =>
-              storage.tracksPullReadiness(repo, number),
-            relabelled: (target) =>
-              (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
-            onHubMark: noteHub,
-          }),
-        ]),
+        github.owners.map(({ ownerId }) => {
+          const key = ownerKey(config, KEYS.github, ownerId);
+          const delivery = deliveryBudgetKey(key);
+          return [
+            ownerId,
+            createGithubReader({
+              ...source("github", key, readsOf(config, ownerId), ownerId),
+              ...(limits[delivery] ? { deliveryBudgetKey: delivery } : {}),
+              budgetFor: (id, priority) =>
+                priority ? reserveBudgetKey(key) : repositoryBudgetKey(key, id),
+              forgeId: GITHUB_FORGE,
+              repositories: github.repositories.filter(
+                (repository) => repository.ownerId === ownerId,
+              ),
+              comparisonFiles: true,
+              tracksReadiness: (repo, number) =>
+                storage.tracksPullReadiness(repo, number),
+              relabelled: (target) =>
+                (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
+              onHubMark: noteHub,
+            }),
+          ];
+        }),
       ),
       github.repositories,
     );

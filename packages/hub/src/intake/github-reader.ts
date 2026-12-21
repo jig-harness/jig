@@ -114,6 +114,7 @@ export interface GithubReaderOptions extends GovernedSource {
   readonly repositories: readonly GithubRepository[];
   readonly comparisonFiles?: boolean;
   readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
+  readonly deliveryBudgetKey?: string;
   readonly tracksReadiness?: (repo: string, number: number) => boolean;
   /** Whether a delivery said that this target's pickup or hold label changed. */
   readonly relabelled?: (target: SourceTarget) => boolean;
@@ -855,13 +856,19 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     signal?: AbortSignal,
     origin?: Parameters<typeof startRead>[3],
     priority = false,
+    delivery = false,
   ) => ({
     forgeId,
     repository,
     pages: startRead(
       {
         ...options,
-        budgetKey: options.budgetFor?.(repository.repositoryId, priority),
+        budgetKey: delivery
+          ? options.deliveryBudgetKey
+          : options.budgetFor?.(repository.repositoryId, priority),
+        transport: delivery
+          ? (request) => options.transport({ ...request, priority: false })
+          : options.transport,
         priority,
       },
       subject(repository),
@@ -905,7 +912,8 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       return repository && subject(repository);
     },
     isManaged(target) {
-      if (options.relabelled?.(target)) return true;
+      if (options.deliveryBudgetKey && options.relabelled?.(target))
+        return true;
       const parsed = parseTarget(target);
       const repository = repositoryOf(
         target.partition,
@@ -928,7 +936,13 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       );
       if (!parsed || !repository) return unread("outside-scope");
       return await readTarget(
-        open(repository, signal, undefined, priority !== undefined),
+        open(
+          repository,
+          signal,
+          undefined,
+          priority !== undefined,
+          priority === "repair" && parsed.kind === "issue",
+        ),
         parsed,
         options.tracksReadiness,
       );
