@@ -172,14 +172,20 @@ export interface Sight {
 
 const GRANTED = "repository:";
 const MAY_READ = "capability:work.read";
+export const TOTALS_CAPABILITIES = [
+  "capability:work.read",
+  "capability:health.read",
+  "capability:fleet.read",
+] as const;
 
 /** The reader's repositories under the grant that both the directory and the
  * work partition hold now. Any other revision reads nothing, and neither does
- * a grant that does not let its holder read work. */
+ * a grant that lacks a required capability. */
 export function sightOf(
   tx: Queries,
   { subject, grantRevision, repositories }: MeasurementReader,
   nowMs: number,
+  capabilities: readonly string[] = [MAY_READ],
 ): Sight | ReturnType<typeof refuse<"grant-stale" | "outside-scope">> {
   const rows = tx.all<{
     grant_rev: bigint;
@@ -202,7 +208,8 @@ export function sightOf(
     return refuse("grant-stale");
   const scope = fields(parseStoredJson(one.scope_body))?.scope;
   const granted = new Set(Array.isArray(scope) ? scope : []);
-  if (!granted.has(MAY_READ)) return refuse("outside-scope");
+  if (!capabilities.some((capability) => granted.has(capability)))
+    return refuse("outside-scope");
   const seen = repositories.filter(({ repoId }) =>
     granted.has(`${GRANTED}${repoId}`),
   );

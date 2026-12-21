@@ -10,16 +10,25 @@ import {
   type Wire,
 } from "@jig/protocol/binding-runtime";
 import {
+  HEALTH_TOTALS_ROUTE,
+  type HealthTotalsReply,
+  type HealthTotalsRequest,
+} from "@jig/protocol/health-totals";
+import {
   ROLLOUT_STATUS_ROUTE,
   type RolloutStatusReply,
   type RolloutStatusRequest,
 } from "@jig/protocol/rolling-upgrade-viewer";
 
-/** What the dashboard asks: the contract's browser calls and the rollout's. */
+/** What the dashboard asks: the contract's browser calls, rollout, and totals. */
 export type ViewerCalls = BrowserCalls & {
   "rollout.status": {
     request: RolloutStatusRequest;
     reply: RolloutStatusReply | ErrorEnvelope;
+  };
+  "health.totals": {
+    request: HealthTotalsRequest;
+    reply: HealthTotalsReply | ErrorEnvelope;
   };
 };
 
@@ -36,6 +45,7 @@ type Route =
   | "thread.get"
   | "request.show"
   | "rollout.status"
+  | "health.totals"
   | "viewer.token.list"
   | Mutation;
 
@@ -74,6 +84,7 @@ const limits: Record<
   "thread.get": [5_000, 1_048_576],
   "request.show": [2_000, 32_768],
   "rollout.status": [5_000, 1_048_576],
+  "health.totals": [5_000, 1_048_576],
   "viewer.token.list": [2_000, 1_048_576],
   "viewer.token.issue": [2_000, 65_536],
   "viewer.token.revoke": [2_000, 16_384],
@@ -192,6 +203,10 @@ function withRollout({
       [ROLLOUT_STATUS_ROUTE.name]: {
         ...ROLLOUT_STATUS_ROUTE,
         replies: [...replies, ...refusals],
+      },
+      [HEALTH_TOTALS_ROUTE.name]: {
+        ...HEALTH_TOTALS_ROUTE,
+        replies: [...HEALTH_TOTALS_ROUTE.replies, ...refusals],
       },
     },
   };

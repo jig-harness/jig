@@ -1,0 +1,25 @@
+.health-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.health-window { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.health-window button { padding: 4px 10px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.health-window button[aria-pressed="true"] { background: var(--accent-panel); color: var(--accent); font-weight: 600; }
+.health-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; align-items: end; margin-block-start: 8px; }
+.health-bar { display: grid; gap: 4px; justify-items: center; padding: 4px 2px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.health-bar[aria-pressed="true"] { border-color: var(--accent); background: var(--raised); color: var(--text); }
+.health-bar-track { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 3px; width: 100%; height: 84px; }
+.health-bar-count { font-size: 11px; font-weight: 600; color: var(--text); line-height: 1; }
+.health-bar-fill { display: block; width: min(28px, 80%); border-radius: 4px 4px 2px 2px; background: var(--accent); opacity: 0.85; }
+.health-bar-mark { display: block; width: min(28px, 80%); height: 4px; border-radius: 2px; }
+.health-bar-gap .health-bar-count { color: var(--muted); }
+.health-bar-gap .health-bar-mark { border-block-end: 2px dashed var(--line); background: transparent; }
+.health-bar-withheld .health-bar-count { color: var(--warning); }
+.health-bar-withheld .health-bar-mark { background: var(--warning); }
+.health-bar-withdrawn .health-bar-count { color: var(--error); }
+.health-bar-withdrawn .health-bar-mark { background: var(--error); }
+.health-bar small { font-size: 11px; }
+.health-day-detail { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.health-day-detail b { color: var(--text); font-weight: 600; }
+@media (max-width: 520px) {
+  .health-bars { gap: 2px; }
+  .health-bar { padding: 3px 0; }
+  .health-bar-count, .health-bar small { font-size: 10px; }
+}

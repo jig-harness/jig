@@ -10,8 +10,8 @@ import {
   healthFacts,
   hostReports,
   howToRead,
-  mergedPulls,
 } from "./health-page.ts";
+import { HealthTotalsSection } from "./health-totals-section.ts";
 import { hostCard } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
@@ -58,7 +58,7 @@ export class FleetHealth {
   readonly root: HTMLElement;
   readonly #viewer: LiveViewer;
   readonly #alerts = h("div", "health-alerts");
-  readonly #merged = mergedPulls();
+  readonly #totals: HealthTotalsSection;
   readonly #facts = h("div", "health-facts-row");
   readonly #capacity = h("div", "");
   readonly #reports = h("div", "");
@@ -100,6 +100,7 @@ export class FleetHealth {
 
   constructor(viewer: LiveViewer, hostId?: string) {
     this.#viewer = viewer;
+    this.#totals = new HealthTotalsSection(viewer);
     this.#rollout = new RolloutSection(viewer);
     this.#state = viewer.state;
     this.#hostId = hostId;
@@ -154,7 +155,7 @@ export class FleetHealth {
       h(
         "div",
         "health-layout",
-        this.#merged,
+        this.#totals.root,
         this.#facts,
         h(
           "section",
@@ -233,6 +234,7 @@ export class FleetHealth {
     this.#signal = undefined;
     this.#healthSignal?.abort();
     this.#healthSignal = undefined;
+    this.#totals.dispose();
     this.#rollout.dispose();
     clearTimeout(this.#timer);
   }
@@ -334,7 +336,9 @@ export class FleetHealth {
     )
       this.#request();
     this.#refreshHealth();
-    this.#rollout.update(this.#state, readsHealth(this.#state));
+    const allowed = readsHealth(this.#state);
+    this.#totals.update(this.#state, allowed);
+    this.#rollout.update(this.#state, allowed);
     this.#render();
   }
 
@@ -562,7 +566,7 @@ export class FleetHealth {
     this.#renderAlerts();
     const { authority, now, phase, view } = this.#state;
     const shown = view && readsHealth(this.#state) ? view.health : undefined;
-    this.#merged.hidden = !shown;
+    this.#totals.root.hidden = !shown;
     this.#facts.hidden = !shown;
     const wholeFleet = authority?.fleetScope === "all";
     const first = this.#pages.index === 1;

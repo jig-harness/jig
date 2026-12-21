@@ -1,0 +1,394 @@
+// Scope: 7-day and 14-day daily totals on Health (merged PRs, cycle time, and
+// agent hours). A day without evidence stays a gap (never zero), and any total
+// resting on work outside the viewer's grant is named as withheld.
+import type {
+  HealthDayTotals,
+  HealthMeasuredValue,
+  HealthTotalsPayload,
+} from "@jig/protocol/health-totals";
+import { h, paint } from "./dom.ts";
+import { duration, reported } from "./health-model.ts";
+import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { diagnostic, ViewerError } from "./protocol.ts";
+
+const readMs = 30_000;
+const unservedMs = 20 * readMs;
+const hourMs = 3_600_000;
+
+const utcDate = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+const utcDayNum = new Intl.DateTimeFormat("en-US", {
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+type WindowSummary =
+  | {
+      readonly kind: "measured";
+      readonly total: number;
+      readonly count: number;
+      readonly missing: number;
+      readonly gapDays: number;
+    }
+  | {
+      readonly kind: "absent";
+      readonly gapDays: number;
+      readonly missing: number;
+    }
+  | { readonly kind: "withheld" }
+  | { readonly kind: "withdrawn"; readonly atMs: number };
+
+function summarize(values: readonly HealthMeasuredValue[]): WindowSummary {
+  let total = 0;
+  let count = 0;
+  let missing = 0;
+  let gapDays = 0;
+  let withdrawnAtMs: number | undefined;
+  for (const value of values) {
+    if (value.kind === "withheld") return { kind: "withheld" };
+    if (value.kind === "withdrawn") {
+      withdrawnAtMs = Math.max(withdrawnAtMs ?? 0, value.atMs);
+      continue;
+    }
+    if (value.kind === "absent") {
+      gapDays += 1;
+      missing += value.missing;
+    } else {
+      total += value.total;
+      count += value.count;
+      missing += value.missing;
+    }
+  }
+  if (withdrawnAtMs !== undefined)
+    return { kind: "withdrawn", atMs: withdrawnAtMs };
+  if (count === 0) return { kind: "absent", gapDays, missing };
+  return { kind: "measured", total, count, missing, gapDays };
+}
+
+function formatHours(ms: number): string {
+  if (ms === 0) return "0h";
+  const hours = ms / hourMs;
+  if (hours < 0.1) return "<0.1h";
+  return `${hours.toFixed(1).replace(/\.0$/, "")}h`;
+}
+
+function stateLabel(value: Pick<HealthMeasuredValue, "kind">): string {
+  switch (value.kind) {
+    case "absent":
+      return "No evidence";
+    case "withheld":
+      return "Withheld";
+    case "withdrawn":
+      return "Withdrawn";
+    case "measured":
+      return "";
+  }
+}
+
+function formatCycle(value: HealthMeasuredValue | WindowSummary): string {
+  if (value.kind !== "measured") return stateLabel(value);
+  const mean = Math.round(value.total / value.count);
+  const gap =
+    value.missing > 0 ? ` (${reported(value.missing)} unmeasured)` : "";
+  return `${duration(mean)}${gap}`;
+}
+
+function formatAgentHours(value: HealthMeasuredValue | WindowSummary): string {
+  if (value.kind !== "measured") return stateLabel(value);
+  const gap =
+    value.missing > 0 ? ` (${reported(value.missing)} unmeasured)` : "";
+  return `${formatHours(value.total)}${gap}`;
+}
+
+function formatDayMerges(value: HealthMeasuredValue): string {
+  if (value.kind !== "measured") return stateLabel(value);
+  return `${reported(value.total)} merged`;
+}
+
+function formatRange(series: readonly HealthDayTotals[]): string {
+  const first = series[0];
+  const last = series.at(-1);
+  if (!first || !last) return "";
+  return `${utcDate.format(first.dayStartMs)}–${utcDate.format(last.dayStartMs)} UTC`;
+}
+
+function windowNote(
+  series: readonly HealthDayTotals[],
+  merges: WindowSummary,
+  cycle: WindowSummary,
+  hours: WindowSummary,
+): string | undefined {
+  if (
+    merges.kind === "withheld" ||
+    cycle.kind === "withheld" ||
+    hours.kind === "withheld"
+  )
+    return "Some totals rest on work outside your grant and are withheld.";
+  if (
+    merges.kind === "withdrawn" ||
+    cycle.kind === "withdrawn" ||
+    hours.kind === "withdrawn"
+  )
+    return "Some days were withdrawn after evidence was purged.";
+  if (merges.kind === "absent")
+    return `No merge facts recorded in the last ${series.length} days. Days without evidence stay gaps, never zero.`;
+  if (merges.gapDays > 0)
+    return `${reported(merges.gapDays)} of ${series.length} days without merge evidence (shown as gaps, never zero).`;
+  return undefined;
+}
+
+function fallbackCard(): HTMLElement[] {
+  return [
+    h("h2", "", h("strong", "", "Unknown"), " merged PRs"),
+    h(
+      "p",
+      "muted",
+      "The Hub does not report when a pull request merged yet, so there is no chart to draw.",
+    ),
+    h(
+      "ul",
+      "health-readout",
+      ...["Median cycle", "Agent hours", "Stalled work"].map((name) =>
+        h("li", "", `${name} · Unknown`),
+      ),
+    ),
+  ];
+}
+
+function dayButton(
+  day: HealthDayTotals,
+  maxMerges: number,
+  selected: boolean,
+  onSelect: () => void,
+): HTMLElement {
+  const label = utcDate.format(day.dayStartMs);
+  const num = utcDayNum.format(day.dayStartMs);
+  const { merges } = day;
+  let bar: HTMLElement;
+  let aria: string;
+  if (merges.kind === "measured") {
+    const pct =
+      maxMerges > 0
+        ? Math.max(8, Math.round((merges.total / maxMerges) * 100))
+        : 8;
+    const fill = h("i", "health-bar-fill");
+    fill.style.height = `${pct}%`;
+    bar = h(
+      "span",
+      "health-bar-track",
+      h("b", "health-bar-count", reported(merges.total)),
+      fill,
+    );
+    aria = `${label} UTC: ${reported(merges.total)} merged PRs`;
+  } else if (merges.kind === "withheld") {
+    bar = h(
+      "span",
+      "health-bar-track health-bar-withheld",
+      h("b", "health-bar-count", "?"),
+      h("i", "health-bar-mark"),
+    );
+    aria = `${label} UTC: withheld`;
+  } else if (merges.kind === "withdrawn") {
+    bar = h(
+      "span",
+      "health-bar-track health-bar-withdrawn",
+      h("b", "health-bar-count", "×"),
+      h("i", "health-bar-mark"),
+    );
+    aria = `${label} UTC: withdrawn`;
+  } else {
+    bar = h(
+      "span",
+      "health-bar-track health-bar-gap",
+      h("b", "health-bar-count", "—"),
+      h("i", "health-bar-mark"),
+    );
+    aria = `${label} UTC: no evidence (gap)`;
+  }
+  const btn = h("button", "health-bar", bar, h("small", "", num));
+  btn.type = "button";
+  btn.setAttribute("aria-pressed", String(selected));
+  btn.setAttribute("aria-label", aria);
+  btn.addEventListener("click", onSelect);
+  return btn;
+}
+
+export class HealthTotalsSection {
+  readonly root = h("section", "health-card health-merged");
+  readonly #viewer: LiveViewer;
+  #scopeEpoch: number;
+  #days: 7 | 14 = 7;
+  #selectedDayMs: number | undefined;
+  #reading: AbortController | undefined;
+  #totals: HealthTotalsPayload | undefined;
+  #problem: string | undefined;
+  #readFrom = 0;
+
+  constructor(viewer: LiveViewer) {
+    this.#viewer = viewer;
+    this.#scopeEpoch = viewer.state.scopeEpoch;
+    paint(this.root, fallbackCard());
+  }
+
+  update(state: LiveState, allowed: boolean): void {
+    this.root.hidden = !allowed;
+    if (state.scopeEpoch !== this.#scopeEpoch) {
+      this.#scopeEpoch = state.scopeEpoch;
+      this.#forget();
+    }
+    const { now, phase } = state;
+    const from = Math.max(this.#readFrom, this.#viewer.capacityFrom);
+    if (allowed && phase === "live" && !this.#reading && now >= from)
+      void this.#read();
+    this.#render(state);
+  }
+
+  dispose(): void {
+    this.#reading?.abort();
+    this.#reading = undefined;
+  }
+
+  #forget(): void {
+    this.dispose();
+    this.#totals = undefined;
+    this.#selectedDayMs = undefined;
+    this.#problem = undefined;
+    this.#readFrom = 0;
+  }
+
+  #chooseWindow(days: 7 | 14): void {
+    if (this.#days === days) return;
+    this.#days = days;
+    this.#selectedDayMs = undefined;
+    this.dispose();
+    this.#readFrom = 0;
+    this.#problem = undefined;
+    if (this.#viewer.state.phase === "live") void this.#read();
+    this.#render(this.#viewer.state);
+  }
+
+  async #read(): Promise<void> {
+    const reading = new AbortController();
+    this.#reading = reading;
+    const requestedDays = this.#days;
+    let nextMs = readMs;
+    try {
+      const totals = await this.#viewer.healthTotals(
+        requestedDays,
+        reading.signal,
+      );
+      if (reading.signal.aborted || requestedDays !== this.#days) return;
+      this.#totals = totals;
+      this.#problem = undefined;
+    } catch (error) {
+      if (reading.signal.aborted) return;
+      if (error instanceof ViewerError && error.code === "not-found") {
+        this.#totals = undefined;
+        this.#problem = undefined;
+        nextMs = unservedMs;
+      } else if (this.#viewer.state.phase !== "live") nextMs = 0;
+      else this.#problem = diagnostic(error, "Daily totals unavailable.");
+    }
+    this.#reading = undefined;
+    const { state } = this.#viewer;
+    this.#readFrom = state.now + nextMs;
+    this.#render(state);
+  }
+
+  #render({ phase }: LiveState): void {
+    const totals = this.#totals;
+    if (!totals) {
+      const nodes = fallbackCard();
+      if (this.#problem && phase === "live")
+        nodes.splice(1, 0, h("p", "checking-text", this.#problem));
+      paint(this.root, nodes);
+      return;
+    }
+    const { series } = totals;
+    const merges = summarize(series.map((d) => d.merges));
+    const cycle = summarize(series.map((d) => d.cycleTimeMs));
+    const hours = summarize(series.map((d) => d.agentDurationMs));
+    const maxMerges = Math.max(
+      0,
+      ...series.map((d) => (d.merges.kind === "measured" ? d.merges.total : 0)),
+    );
+    const selected =
+      series.find((d) => d.dayStartMs === this.#selectedDayMs) ?? series.at(-1);
+    const headline =
+      merges.kind === "measured" ? reported(merges.total) : stateLabel(merges);
+
+    const toggle = h(
+      "div",
+      "health-window",
+      ...([7, 14] as const).map((n) => {
+        const btn = h("button", "", `${n}d`);
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", String(this.#days === n));
+        btn.addEventListener("click", () => this.#chooseWindow(n));
+        return btn;
+      }),
+    );
+
+    const bars = h(
+      "div",
+      "health-bars",
+      ...series.map((day) =>
+        dayButton(
+          day,
+          maxMerges,
+          selected?.dayStartMs === day.dayStartMs,
+          () => {
+            this.#selectedDayMs = day.dayStartMs;
+            this.#render(this.#viewer.state);
+          },
+        ),
+      ),
+    );
+    bars.setAttribute("role", "group");
+    bars.setAttribute(
+      "aria-label",
+      `Daily merged pull requests (${this.#days} days)`,
+    );
+
+    const note = windowNote(series, merges, cycle, hours);
+    const problem =
+      phase === "live" ? this.#problem : "Not live. Showing last report.";
+    const detail =
+      selected &&
+      h(
+        "p",
+        "health-day-detail",
+        h("b", "", `${utcDate.format(selected.dayStartMs)} UTC`),
+        ` · ${formatDayMerges(selected.merges)} · Cycle: ${formatCycle(selected.cycleTimeMs)} · Agent: ${formatAgentHours(selected.agentDurationMs)}`,
+      );
+    detail?.setAttribute("aria-live", "polite");
+
+    paint(this.root, [
+      h(
+        "div",
+        "health-heading",
+        h("h2", "", h("strong", "", headline), " merged PRs"),
+        h(
+          "div",
+          "health-controls",
+          h("span", "eyebrow", formatRange(series)),
+          toggle,
+        ),
+      ),
+      ...(problem ? [h("p", "checking-text", problem)] : []),
+      ...(note ? [h("p", "muted", note)] : []),
+      bars,
+      ...(detail ? [detail] : []),
+      h(
+        "ul",
+        "health-readout",
+        h("li", "", `Average cycle · ${formatCycle(cycle)}`),
+        h("li", "", `Agent hours · ${formatAgentHours(hours)}`),
+        h("li", "", "Stalled work · Unknown"),
+      ),
+    ]);
+  }
+}

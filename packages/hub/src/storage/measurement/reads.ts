@@ -16,6 +16,7 @@ import {
   type MeasurementReader,
   type Sight,
   sightOf,
+  TOTALS_CAPABILITIES,
 } from "./boundary.ts";
 import { isPurged, purgeOf } from "./erased.ts";
 import { type MeasuredRow, measuredRow } from "./measured-row.ts";
@@ -228,7 +229,7 @@ export function readTotals(
   { resolution, startMs, measure }: PeriodQuery,
   nowMs: number,
 ) {
-  const sight = sightOf(tx, reader, nowMs);
+  const sight = sightOf(tx, reader, nowMs, TOTALS_CAPABILITIES);
   if ("ok" in sight) return sight;
   const isDay = resolution === "day";
   if (startMs !== (isDay ? dayOf(startMs) : monthOf(startMs)))
