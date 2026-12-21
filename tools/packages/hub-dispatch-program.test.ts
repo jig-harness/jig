@@ -9,8 +9,10 @@ import { isHostBatchReply } from "../../packages/protocol/src/contract/entry.ts"
 import { signedBy } from "./hub-enrollment-fixture.ts";
 import { provisionAnchor, withProgram } from "./hub-program-install.ts";
 import { list } from "./hub-read-fixture.ts";
+import { sendRequest } from "./hub-server-wire.ts";
 import {
   ISSUE_PARTITION,
+  issueDelivery,
   openSources,
   readHub,
   sourcesConfig,
@@ -127,34 +129,23 @@ test.skipIf(!postgres)(
           return reply.payload;
         }
 
-        /** The evidence revision the work partition holds for `workId`. */
-        const currentRevision = (workId: string) =>
+        /** The newest evidence revision the Hub has recorded of an issue. */
+        const currentRevision = (number: string) =>
           readHub(config.databasePath, (db) =>
             db
-              .query<{ evidence_rev: number }, [string]>(
-                "SELECT evidence_rev FROM work_order WHERE p='work' AND work_id=?",
+              .query<{ latest: number }, [string, string]>(
+                "SELECT latest FROM source_fence WHERE p=? AND target=?",
               )
-              .get(workId),
-          )?.evidence_rev;
+              .get(ISSUE_PARTITION, JSON.stringify(["1001", number])),
+          )?.latest;
 
-        /** Whether a committed read still waits for the work partition. */
-        const readPending = () =>
-          readHub(
-            config.databasePath,
-            (db) =>
-              db
-                .query(
-                  "SELECT 1 FROM invalidation WHERE p=? AND applied_ms IS NULL",
-                )
-                .get(ISSUE_PARTITION) !== null,
-          );
-
-        /** After a restart whose issue read `hold` keeps, the offer in `batch`
-         * still stands: nothing new was read. It is granted once the read is in
-         * the work partition. */
+        /** After a restart whose issue reads `hold` keeps, a delivery names the
+         * offered issue. The offer in `batch` is withheld and its claim refused
+         * until the Hub has read the issue again, then it is granted. */
         async function claimOnce(
           batch: Awaited<ReturnType<typeof poll>>,
           hold: ReturnType<typeof issueReadHold>,
+          webhooks: string,
         ) {
           const event = batch.events[0];
           if (event?.kind !== "work.offered")
@@ -167,6 +158,8 @@ test.skipIf(!postgres)(
             grantRevision,
             target,
           } = event.payload;
+          if (target.targetKind !== "pickup")
+            throw new Error("no issue was offered");
           const claim = (id: string) =>
             ask("/v1/work/claim", {
               kind: "work.claim",
@@ -182,13 +175,24 @@ test.skipIf(!postgres)(
               },
             });
           await within("the restart's issue read", hold.heard);
-          // The offer's evidence has not moved; the read is still to come, and
-          // the feed still serves the offer.
+          expect(currentRevision(target.itemId)).toBe(evidenceRevision);
+          const delivered = await sendRequest(new URL(webhooks), {
+            path: "/webhooks/github",
+            ...issueDelivery("2026-12-16T11:00:00Z", Number(target.itemId)),
+          });
+          expect(delivered.status).toBe(202);
           expect({
             offered: evidenceRevision,
-            current: currentRevision(workId),
-          }).toEqual({ offered: evidenceRevision, current: evidenceRevision });
-          expect((await poll(null)).events).toEqual(batch.events);
+            current: currentRevision(target.itemId),
+          }).toEqual({
+            offered: evidenceRevision,
+            current: evidenceRevision + 1,
+          });
+          expect((await poll(null)).events).toEqual([]);
+          expect(await claim(`claim-${offerId}`)).toMatchObject({
+            status: 409,
+            payload: { code: "stale-revision" },
+          });
           hold.release();
           const read = await once(
             "the offer after the read",
@@ -196,10 +200,10 @@ test.skipIf(!postgres)(
             ({ events }) => events.length === 0,
           );
           expect(read.events).toEqual(batch.events);
-          await until("the read in the work partition", () => !readPending());
-          // A read committed after that check is refused until it is in.
+          // Another read of the restart may still be on its way to the work
+          // partition. A host asks again, and so does this one.
           const granted = await once(
-            "the claim after the read",
+            "the grant after the read",
             () => claim(`claim-${offerId}`),
             ({ payload }) => payload.code === "stale-revision",
           );
@@ -267,10 +271,10 @@ test.skipIf(!postgres)(
         }, start);
         const restarted = issueReadHold();
         apis.state.app = restarted.app;
-        await serve(async () => {
+        await serve(async ({ webhooks }) => {
           if (!served) throw new Error("nothing was offered");
           expect((await poll(served.cursor)).events).toEqual([]);
-          await claimOnce(served, restarted);
+          await claimOnce(served, restarted, webhooks);
         }, start);
 
         // With a pickup label, a marked issue needs no command.
@@ -296,9 +300,9 @@ test.skipIf(!postgres)(
         }, automatic);
         const relabelled = issueReadHold();
         apis.state.app = relabelled.app;
-        await serve(async () => {
+        await serve(async ({ webhooks }) => {
           if (!labelled) throw new Error("nothing was offered");
-          await claimOnce(labelled, relabelled);
+          await claimOnce(labelled, relabelled, webhooks);
         }, automatic);
         expect(apis.registry.fake.defects).toEqual([]);
       },
