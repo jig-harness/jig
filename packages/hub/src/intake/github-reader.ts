@@ -39,6 +39,11 @@ import {
   readIssuePriority,
 } from "./github-priority.ts";
 import {
+  FOLLOWUP_THREADS_QUERY,
+  type FollowupThreads,
+  followupThreadsOf,
+} from "./github-followup-threads.ts";
+import {
   BASE_QUERY,
   COMMIT_QUERY,
   ISSUE_QUERY,
@@ -60,6 +65,8 @@ import {
 import {
   answerErrors,
   below,
+  Gathered,
+  nodesOf,
   members,
   missing,
   nextCursor,
@@ -210,12 +217,6 @@ function comparison(pull: Json): string {
   ]);
 }
 
-/** The nodes of one page, or undefined when the answer does not hold them. */
-function nodesOf(connection: unknown): readonly unknown[] | undefined {
-  const nodes = object(connection)?.nodes;
-  return Array.isArray(nodes) ? nodes : undefined;
-}
-
 type ChangedFiles = NonNullable<PullReadinessFacts["changedFiles"]>;
 
 /** One read in progress: its pages, and the repository it asks about. */
@@ -255,29 +256,6 @@ function factContext(
     partial,
     observedAtMs: pages.startedAtMs,
   };
-}
-
-/** One list gathered over the pages of a read. */
-class Gathered {
-  readonly nodes: unknown[] = [];
-  cursor: string | null = null;
-  done = false;
-  readonly #seen = new Set<string | null>();
-
-  /** Take the list's part of one page. False when the page does not hold its
-   * nodes, does not say whether the list goes on, or names a page that was
-   * already asked for. A finished list ignores later pages. */
-  add(connection: unknown): boolean {
-    if (this.done) return true;
-    const nodes = nodesOf(connection);
-    const next = nextCursor(connection);
-    if (!nodes || next === undefined || this.#seen.has(next)) return false;
-    this.#seen.add(next);
-    this.nodes.push(...nodes);
-    this.done = next === null;
-    this.cursor = next ?? this.cursor;
-    return true;
-  }
 }
 
 /** The pages of one pull, which must all describe one comparison. */
@@ -735,6 +713,12 @@ export interface ManagedBase {
 }
 
 export interface GithubReader extends SourceReader {
+  followupThreads(
+    repositoryId: string,
+    number: number,
+    mergeSha: string,
+    signal: AbortSignal,
+  ): Promise<FollowupThreads | undefined>;
   readPulls(
     repositoryId: string,
     targets: readonly SourceTarget[],
@@ -898,6 +882,22 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   };
 
   return {
+    async followupThreads(repositoryId, number, mergeSha, signal) {
+      const repository = byId.get(repositoryId);
+      if (!repository) return undefined;
+      const answer = await seek(
+        open(repository, signal),
+        {
+          operation: "JigFollowupThreads",
+          query: FOLLOWUP_THREADS_QUERY,
+          variables: { number },
+        },
+        { field: "pullRequest", id: "number", value: number },
+      );
+      return answer.ok && answer.value.kind === "item" && !answer.value.partial
+        ? followupThreadsOf(answer.value.item, mergeSha)
+        : undefined;
+    },
     subjectOf(partition, namespace) {
       const repository = repositoryOf(partition, namespace);
       return repository && subject(repository);

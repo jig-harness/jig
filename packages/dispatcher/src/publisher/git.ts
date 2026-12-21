@@ -32,7 +32,6 @@ const MARKER_WIDTH = 7;
 /** The widest one that a pattern of `git grep` can count. */
 const WIDEST = 255;
 const SHA = /^[0-9a-f]{40}$/;
-const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 interface Ended {
   readonly code: number;
@@ -532,36 +531,6 @@ export function gitRepository(
     },
 
     parents,
-
-    /** The files changed by one commit relative to its first parent, or the
-     * empty tree for a root commit. */
-    async commitFiles(sha: string): Promise<ChangedFile[]> {
-      const [parent] = await parents(sha);
-      return changes(parent ?? EMPTY_TREE, sha);
-    },
-
-    /** The raw file changes (preserving old and new link/submodule modes)
-     * across the last `count` first-parent commits ending at `sha`. */
-    async recentCommitFiles(
-      sha: string,
-      count: number,
-    ): Promise<ChangedFile[]> {
-      const listed = await done([
-        "log",
-        "-n",
-        String(count),
-        "--first-parent",
-        "-m",
-        "--root",
-        "-r",
-        "-z",
-        "--no-renames",
-        "--raw",
-        "--format=",
-        sha,
-      ]);
-      return parseRawChanges(listed);
-    },
 
     /** Read policy from the fetched base or a round's verified comparison.
      * Only a regular file blob counts: a symlink or submodule at the policy

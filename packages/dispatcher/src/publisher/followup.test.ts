@@ -71,7 +71,13 @@ async function prepare(
     summary: "Did it.",
   } as unknown as Proposal;
   const seen = async (...asked: (string | number)[]) =>
-    marks.some((mark) => asked.includes(mark)) ? 1 : undefined;
+    marks.some((mark) =>
+      asked.some(
+        (prefix) => typeof prefix === "string" && mark.startsWith(prefix),
+      ),
+    )
+      ? { revision: 1 }
+      : undefined;
   const shown = {
     merge: async () => ({
       issue: "12",
@@ -156,18 +162,23 @@ test("whatever is not written is named", async () => {
       { ...file, title: "Two" },
       { ...file, title: "Three", itemId: "13" },
       { ...ITEM, action: "state-transition", state: "reopened" },
+      { ...CLOSE, itemId: "13" },
+      { ...file, sourceInstanceId: "other/repo", title: "Elsewhere" },
       { ...ITEM, action: "assign", assignee: "somebody" },
     ],
     { marks: [filed("Two"), comment] },
   );
-  expect(writes).toMatchObject([{ action: "create-followup", title: "One" }]);
+  expect(writes).toEqual([]);
   const named = [
     "#13",
     "reopened",
+    "state-transition on",
+    "other/repo",
     "assign",
+    '"One" exceeds the limit',
+    '"Two" exceeds the limit',
     '"One" has no assignee',
-    '"One" again',
-    '"Two" is already filed',
+    "already filed one",
     "already wrote one",
   ];
   expect(leftOut).toEqual(named.map((text) => expect.stringContaining(text)));

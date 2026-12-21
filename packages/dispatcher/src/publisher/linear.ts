@@ -628,6 +628,7 @@ export function linearClient(
         inTargetState: read.stateId === target.id,
         targetStateName: target.name,
         revision: read.updatedAtMs,
+        url: read.issue.url,
         issueKey: read.issueKey,
       };
     },
@@ -702,7 +703,17 @@ export function linearClient(
       const isMarked = (c: { id: string; body: string }) =>
         c.id === id || c.body.includes(mark);
       const firstHit = read.comments.find(isMarked);
-      if (firstHit) return firstHit.updatedAtMs;
+      const receipt = ({
+        id,
+        updatedAtMs,
+      }: {
+        id: string;
+        updatedAtMs: number;
+      }) => ({
+        revision: updatedAtMs,
+        ...(read.issue.url ? { url: `${read.issue.url}#comment-${id}` } : {}),
+      });
+      if (firstHit) return receipt(firstHit);
       let page = read.commentsPageInfo;
       const seenCursors = new Set<string>();
       for (let count = 1; page.hasNextPage; count += 1) {
@@ -717,7 +728,7 @@ export function linearClient(
         seenCursors.add(page.endCursor);
         const next = await nextCommentPage(teamId, itemId, page.endCursor);
         const hit = next.raw.find(isMarked);
-        if (hit) return hit.updatedAtMs;
+        if (hit) return receipt(hit);
         page = next.pageInfo;
       }
       return undefined;
@@ -730,13 +741,17 @@ export function linearClient(
       mark: string,
     ): Promise<Written> {
       // Confirm org & team scope before posting.
-      await readIssue(teamId, itemId, { openOnly: false });
-      return await mutate(
+      const { issue } = await readIssue(teamId, itemId, { openOnly: false });
+      const id = commentIdOf(mark);
+      const result = await mutate(
         COMMENT_MUTATION,
-        { id: commentIdOf(mark), issueId: itemId, body },
+        { id, issueId: itemId, body },
         "commentCreate",
         "comment",
       );
+      return "revision" in result && issue.url
+        ? { ...result, url: `${issue.url}#comment-${id}` }
+        : result;
     },
   };
 }

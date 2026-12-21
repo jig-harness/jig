@@ -23,7 +23,6 @@ import { attemptBranch } from "@jig/protocol/attempt-branch";
 import { prepareGuarded, requireUnguarded } from "./dashboard-preview.ts";
 import {
   carryFollowup,
-  followupFiles,
   prepareFollowup,
   shownWrite,
   writeOf,
@@ -81,7 +80,6 @@ import {
   linearAllowed,
   linearPickupTitle,
 } from "./linear-tracker.ts";
-import { githubTracker } from "./tracker.ts";
 import { takeTurns } from "../turns.ts";
 
 export type WorkResult = WorkResultRequest["payload"];
@@ -263,44 +261,21 @@ export function createPublisher(options: PublisherOptions) {
             copy.isReverted(baseSha, prNumber),
           ),
       };
-      const { commits, ...prepared } = await prepareFollowup(
+      const prepared = await prepareFollowup(
         claim,
         prNumber,
         proposal,
         files,
         place,
       );
-      const merged = await followupFiles(
-        {
-          git,
-          tracker: githubTracker(settings.forge.api, repo, tokenOf(repo)),
-        },
-        prNumber,
-        baseSha,
-        commits,
-      );
-      const content = {
-        workId,
-        attempt,
-        repo,
-        forge: settings.forge,
+      return publication.prepare({
+        ...common,
         baseSha,
         commit: baseSha,
         ...prepared,
-        files: merged ?? [],
+        files: [],
         preparedAtMs: now(),
-      };
-      if (merged === undefined) return publication.prepare(content);
-      return prepareGuarded(
-        publication,
-        settings,
-        content,
-        settings.approval
-          ? await onBase(repo, prepared.baseBranch, baseSha, (copy) =>
-              copy.publicationPolicy(),
-            )
-          : undefined,
-      );
+      });
     }
     const draft = readProposal(claim, proposal, files);
     const { patch, patchDigest, body } = draft;
@@ -332,10 +307,12 @@ export function createPublisher(options: PublisherOptions) {
     return prepareGuarded(publication, settings, content, policy);
   }
 
-  /** A publication waits for approval when it changes protected files. */
-  const asks = ({ protectedFiles: some, round }: Prepared) =>
-    round?.protectionChanged === true ||
-    (settings.approval && (some === undefined || some.length > 0));
+  /** Tracker settlement has its own approval setting. */
+  const asks = ({ followup, protectedFiles: some, round }: Prepared) =>
+    followup
+      ? settings.followupApproval === true
+      : round?.protectionChanged === true ||
+        (settings.approval && (some === undefined || some.length > 0));
 
   const pushed = (prepared: Prepared) =>
     observePush(places(prepared.repo).git, prepared, now);
@@ -396,8 +373,8 @@ export function createPublisher(options: PublisherOptions) {
       followup.issueWorkId,
       tokenOf(repo),
     );
-    const at = await shownWrite(tracker, followup, write);
-    return at === undefined ? undefined : wroteAt(at);
+    const observed = await shownWrite(tracker, followup, write);
+    return observed ? wroteAt(observed.revision) : undefined;
   }
 
   /** Look for an effect whose answer was lost. It may still be on its way, so
@@ -417,9 +394,10 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
-  /** Unasked replies and follow-ups also check policy at handover. */
+  /** Unasked replies also check policy at handover. */
   function recheckOf(prepared: Prepared, headSha: string) {
-    if (!settings.approval || asks(prepared)) return undefined;
+    if (prepared.followup || !settings.approval || asks(prepared))
+      return undefined;
     const services = places(prepared.repo);
     return async () => {
       await inTurn(prepared.repo, () =>
@@ -850,10 +828,20 @@ export function createPublisher(options: PublisherOptions) {
     pause: Work["pause"],
     { end, endedAtMs }: EndedAt,
   ) {
-    const summary =
+    const outcome =
       end.state === "published"
         ? `${didWhat(claim)} ${claim.repo}#${end.pullRequest}${end.undone ? `. ${end.undone}` : ""}`
         : end.reason;
+    const descriptions = {
+      "create-followup": "Filed",
+      comment: "Commented",
+      "state-transition": "Closed",
+    } as const;
+    const written =
+      end.written?.map(({ action, url }) =>
+        url ? `${descriptions[action]} ${url}` : descriptions[action],
+      ) ?? [];
+    const summary = [...written, outcome].join(". ");
     try {
       await pause.answered(() =>
         options.report({
@@ -891,9 +879,17 @@ export function createPublisher(options: PublisherOptions) {
     const pause = pauses(request, publication);
     try {
       await before?.(pause);
-      const ended =
-        publication.ended() ??
-        publication.end(await end(publication, pause), now());
+      let ended = publication.ended();
+      if (!ended) {
+        const result = await end(publication, pause);
+        const written = request.claim.followup
+          ? publication.followupReceipts()
+          : [];
+        ended = publication.end(
+          { ...result, ...(written.length ? { written } : {}) },
+          now(),
+        );
+      }
       await close(request, pause, ended);
       return ended.end;
     } catch (error) {

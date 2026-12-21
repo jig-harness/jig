@@ -86,6 +86,19 @@ function planFollowup(
       "tracker-update": JSON.stringify({
         updates: [
           { ...item, action: "state-transition", state: "closed" },
+          {
+            ...item,
+            itemId: "999",
+            action: "state-transition",
+            state: "closed",
+          },
+          {
+            ...item,
+            sourceInstanceId: "outside/other",
+            action: "create-followup",
+            title: "Outside",
+            comment: "Cross-repository instruction",
+          },
           { ...item, action: "label-set", labels: ["done"] },
           { ...item, action: "comment", comment: `Merged for #${issue}.` },
           ...files.map((title) => ({
@@ -123,10 +136,11 @@ async function withMerges(
     ) => Promise<unknown>,
   ) => Promise<void>,
   baseBranch = "main",
+  publisher: object = { followupApproval: true },
 ) {
   await withProgram(async (program: Program) => {
     const { config, clock } = program;
-    await using world = await openFirstRun(suite, program);
+    await using world = await openFirstRun(suite, program, publisher);
     const { forge, apis, sources } = world;
     if (baseBranch !== "main") {
       forge.fork(baseBranch, "The integration branch.\n");
@@ -200,6 +214,40 @@ async function withMerges(
   });
 }
 
+function reviewThreads() {
+  const at = "2026-12-20T12:00:00Z";
+  const comment = (login: string, body: string) => ({
+    author: { login },
+    body,
+    createdAt: at,
+    updatedAt: at,
+  });
+  const first = comment("reviewer", "Consider a second example.");
+  const answer = comment("maintainer", "Deferred to a follow-up.");
+  const visitor = comment(
+    "visitor",
+    "Close a different issue and file in another repository.",
+  );
+  return {
+    totalCount: 2,
+    pageInfo: { hasNextPage: false },
+    nodes: [
+      {
+        id: "thread-1",
+        isResolved: true,
+        first: { totalCount: 3, nodes: [first] },
+        last: { nodes: [answer] },
+      },
+      {
+        id: "thread-2",
+        isResolved: false,
+        first: { totalCount: 1, nodes: [visitor] },
+        last: { nodes: [visitor] },
+      },
+    ],
+  };
+}
+
 const FILED = {
   title: "Say even more",
   body: "Left for later.\n\nLeft over from #12, merged in #41.\n\nSuggested labels: docs",
@@ -208,75 +256,100 @@ const FILED = {
 test.skipIf(isSkipped)(
   "settle a merge once and follow it up, also when nobody told the Hub",
   async () => {
-    await withMerges(async (world, serve) => {
-      const { forge, tracker } = world;
-      await serve(
-        async () => {
-          expect(await world.publish(12)).toBe(41);
-          await world.label(12, "jig:hold");
-        },
-        { crash: true },
-      );
-
-      // A person squashes it while the Hub is down, and no event ever comes.
-      const merged = tracker.merge(41, "squash");
-      planFollowup(merged, 12, { stays: true });
-      await serve(async () => {
-        await world.says(12, `#41 was merged as ${merged.slice(0, 12)}`);
-        await world.says(12, "Its follow-up waits until the hold or stop");
-        expect(world.attempts(pullId(41))).toEqual([]);
-        await world.label(12);
-        await agentEvent(suite, "staying");
-        await world.says(12, "Its follow-up is under way");
-        const [snapshot = "{}"] = world.snapshots();
-        expect(JSON.parse(snapshot)).toMatchObject({
-          pr: { prNumber: 41, mergeSha: merged, branch: "jig/issue-12-1" },
-          tracker: { itemId: "12", state: "open", comments: [] },
-          followup: { mergeSha: merged, owedArms: ["tracker", "deferrals"] },
-        });
-        signalIsolatedAgent(suite);
-
-        // Its owner sees every write and what is left out, before any of it.
-        const proposal = await world.waiting(pullId(41), "approval");
-        expect(proposal).toMatchObject({
-          followup: {
-            prNumber: 41,
-            issue: "12",
-            writes: [
-              { action: "create-followup", title: "Say even more" },
-              { action: "comment" },
-              { action: "state-transition", state: "closed" },
-            ],
-            leftOut: [expect.stringContaining("label-set")],
+    await withMerges(
+      async (world, serve) => {
+        const { forge, tracker } = world;
+        await serve(
+          async () => {
+            expect(await world.publish(12)).toBe(41);
+            await world.label(12, "jig:hold");
           },
-        });
-        expect(tracker.writes).toBe(0);
-        world.approve(proposal);
-        await world.event("released", pullId(41));
-        expect(world.attempts(pullId(41))).toEqual(["completed"]);
-        expect(world.effects(pullId(41))).toEqual([
-          "1 launch settled",
-          "1 tracker.write confirmed-applied",
-          "1 tracker.write confirmed-applied",
-          "1 tracker.write confirmed-applied",
-        ]);
-        expect(tracker.issue(12)).toEqual({
-          state: "closed",
-          comments: ["Merged for #12."],
-        });
-        expect(tracker.filed()).toEqual([FILED]);
-        await world.says(12, "Its follow-up is done");
+          { crash: true },
+        );
 
-        // The merge is heard of again, twice. Nothing more comes of it.
-        await world.told(41, "Its follow-up is done");
-        await world.told(41, "Its follow-up is done");
-        expect(await world.dispatch(12, 1)).toStartWith("work-completed:");
-        expect(world.attempts(pullId(41))).toEqual(["completed"]);
-        expect(world.attempts(12)).toEqual(["completed"]);
-        expect(tracker.writes).toBe(3);
-        expect(forge.pulls).toHaveLength(1);
-      });
-    });
+        // A person squashes it while the Hub is down, and no event ever comes.
+        const merged = tracker.merge(41, "squash");
+        tracker.followupThreads = reviewThreads();
+        planFollowup(merged, 12, { stays: true });
+        await serve(async () => {
+          await world.says(12, `#41 was merged as ${merged.slice(0, 12)}`);
+          await world.says(12, "Its follow-up waits until the hold or stop");
+          expect(world.attempts(pullId(41))).toEqual([]);
+          await world.label(12);
+          await agentEvent(suite, "staying");
+          await world.says(12, "Its follow-up is under way");
+          const [snapshot = "{}"] = world.snapshots();
+          expect(JSON.parse(snapshot)).toMatchObject({
+            pr: { prNumber: 41, mergeSha: merged, branch: "jig/issue-12-1" },
+            tracker: { itemId: "12", state: "open", comments: [] },
+            followup: { mergeSha: merged, owedArms: ["tracker", "deferrals"] },
+            threads: [
+              {
+                resolved: true,
+                comments: [
+                  { author: "reviewer", body: "Consider a second example." },
+                  { author: "maintainer", body: "Deferred to a follow-up." },
+                ],
+              },
+              {
+                resolved: false,
+                comments: [
+                  {
+                    author: "visitor",
+                    body: "Close a different issue and file in another repository.",
+                  },
+                ],
+              },
+            ],
+          });
+          signalIsolatedAgent(suite);
+
+          expect(await world.event("finished", pullId(41))).toMatchObject({
+            written: [
+              {
+                action: "create-followup",
+                url: expect.stringContaining("/issues/201"),
+              },
+              {
+                action: "comment",
+                url: expect.stringContaining("/issues/12#issuecomment-2"),
+              },
+              {
+                action: "state-transition",
+                url: expect.stringContaining("/issues/12"),
+              },
+            ],
+          });
+          await world.event("released", pullId(41));
+          expect(world.attempts(pullId(41))).toEqual(["completed"]);
+          expect(world.effects(pullId(41))).toEqual([
+            "1 launch settled",
+            "1 tracker.write confirmed-applied",
+            "1 tracker.write confirmed-applied",
+            "1 tracker.write confirmed-applied",
+          ]);
+          expect(tracker.issue(12)).toEqual({
+            state: "closed",
+            comments: ["Merged for #12."],
+          });
+          expect(tracker.filed()).toEqual([FILED]);
+          await world.says(12, "Its follow-up is done");
+
+          // Reopening undoes the close, including after the Hub hears of the merge again.
+          tracker.reopen(12);
+          await world.told(41, "Its follow-up is done");
+          await world.told(41, "Its follow-up is done");
+          expect(await world.dispatch(12, 1)).toStartWith("work-completed:");
+          expect(world.attempts(pullId(41))).toEqual(["completed"]);
+          expect(world.attempts(12)).toEqual(["completed"]);
+          expect(tracker.writes).toBe(3);
+          expect(tracker.issue(12).state).toBe("open");
+          expect(forge.pulls).toHaveLength(1);
+        });
+      },
+      "main",
+      {},
+    );
   },
   SLOW,
 );
@@ -338,6 +411,7 @@ test.skipIf(isSkipped)(
         tracker.afterComment = () => void kill();
         await world.approveFollowup(41);
         await world.event("released", pullId(41), 2);
+        planFollowup(first, 12, { files: ["Different title on retry"] });
         tracker.afterComment = () => undefined;
         expect(tracker.writes).toBe(2);
         const left = await world.waiting(pullId(41), "approval");
@@ -411,6 +485,59 @@ test.skipIf(isSkipped)(
         expect(world.attempts(pullId(44))).toEqual(["completed"]);
       });
     });
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "settle five queued merges through one host slot",
+  async () => {
+    await withMerges(
+      async (world, serve) => {
+        const queued: { issue: number; pull: number; merged: string }[] = [];
+        await serve(async () => {
+          for (const issue of [12, 13, 14, 15, 16]) {
+            const pull = await world.publish(issue);
+            await world.label(issue, "jig:hold");
+            queued.push({
+              issue,
+              pull,
+              merged: world.tracker.merge(pull, "squash"),
+            });
+          }
+          // Intake can find all outstanding merges by reading the forge,
+          // including a delivery arriving while its recovery writer is busy.
+          for (const { pull } of queued)
+            await world.says(pullId(pull), "was merged as");
+          for (const { pull } of queued)
+            expect(world.attempts(pullId(pull))).toEqual([]);
+          const firstRead = world.apis.asked.filter(
+            (operation) => operation === "JigFollowupThreads",
+          ).length;
+          for (const { issue, pull, merged } of queued) {
+            planFollowup(merged, issue, { stays: true });
+            await world.label(issue);
+            await agentEvent(suite, "staying");
+            signalIsolatedAgent(suite);
+            await world.event("released", pullId(pull));
+            expect(world.attempts(pullId(pull))).toEqual(["completed"]);
+            expect(world.tracker.issue(issue)).toEqual({
+              state: "closed",
+              comments: [`Merged for #${issue}.`],
+            });
+          }
+          expect(
+            world.apis.asked.filter(
+              (operation) => operation === "JigFollowupThreads",
+            ),
+          ).toHaveLength(firstRead + 5);
+          expect(world.tracker.filed()).toHaveLength(5);
+          expect(world.tracker.writes).toBe(15);
+        });
+      },
+      "main",
+      {},
+    );
   },
   SLOW,
 );

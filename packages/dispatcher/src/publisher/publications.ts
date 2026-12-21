@@ -59,6 +59,11 @@ export type TrackerWrite =
     }
   | { readonly action: "state-transition"; readonly state: string };
 
+export interface FollowupReceipt {
+  readonly action: TrackerWrite["action"];
+  readonly url?: string;
+}
+
 /** What the follow-up of a merge writes instead of opening a pull request. */
 export interface PreparedFollowup {
   readonly prNumber: number;
@@ -69,6 +74,8 @@ export interface PreparedFollowup {
   readonly mergedAtMs: number;
   /** In this order. Closing the issue is the last. */
   readonly writes: readonly TrackerWrite[];
+  readonly priorWrites?: readonly FollowupReceipt[];
+  readonly issueUrl?: string;
   /** What was asked for and this host does not do, and what the agent could
    * not settle. */
   readonly leftOut: readonly string[];
@@ -105,7 +112,7 @@ export interface Prepared {
   readonly preview?: PublicationPreview;
 }
 
-export type Ended =
+export type Ended = (
   | {
       readonly state: "published";
       readonly pullRequest: number;
@@ -113,7 +120,8 @@ export type Ended =
       readonly undone?: string;
     }
   | { readonly state: "failed" | "person"; readonly reason: string }
-  | { readonly state: "stopped"; readonly reason: string };
+  | { readonly state: "stopped"; readonly reason: string }
+) & { readonly written?: readonly FollowupReceipt[] };
 
 export interface EndedAt {
   readonly end: Ended;
@@ -195,6 +203,13 @@ const isApproval = (
 
 const isWaiting = (value: unknown): value is Waiting =>
   has(value, "for", "reason", "sinceMs");
+
+const isFollowupReceipt = (value: unknown): value is FollowupReceipt =>
+  has(value, "action") &&
+  (value.action === "create-followup" ||
+    value.action === "comment" ||
+    value.action === "state-transition") &&
+  (!has(value, "url") || typeof value.url === "string");
 
 const isEnded = (value: unknown): value is EndedAt =>
   has(value, "end", "endedAtMs") &&
@@ -288,6 +303,14 @@ export function openPublications(root: string) {
       wait: (waiting: Waiting) => write(folder, "waiting", waiting),
       goOn: () =>
         rmSync(join(directory, folder, "waiting.json"), { force: true }),
+      followupReceipts: () =>
+        [
+          read(folder, "followup-create-followup", isFollowupReceipt),
+          read(folder, "followup-comment", isFollowupReceipt),
+          read(folder, "followup-state-transition", isFollowupReceipt),
+        ].filter((receipt) => receipt !== undefined),
+      recordFollowup: (receipt: FollowupReceipt) =>
+        write(folder, `followup-${receipt.action}`, receipt),
       ended: () => read(folder, "ended", isEnded),
       end(end: Ended, endedAtMs: number): EndedAt {
         const ended = { end, endedAtMs };

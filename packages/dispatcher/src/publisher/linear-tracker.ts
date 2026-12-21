@@ -118,13 +118,14 @@ function linearFollowupTracker(
         revision: state.revision,
         targetState: state.targetStateName,
         issueKey: state.issueKey,
+        ...(state.url ? { url: state.url } : {}),
       };
     },
 
     commented: (number: string, mark: string, _sinceMs: number) =>
       client.commented(teamId, number, mark),
 
-    filed: async () => undefined as number | undefined,
+    filed: async () => undefined,
 
     comment: (number: string, body: string, mark: string): Promise<Written> =>
       client.comment(teamId, number, body, mark),
@@ -193,10 +194,7 @@ export function followupTrackerFor(
   };
 }
 
-export type FollowupTracker = Omit<
-  Tracker,
-  "issue" | "close" | "comment" | "pullFiles"
-> & {
+export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
   readonly comment: (
     number: string,
     body: string,
@@ -211,6 +209,7 @@ export type FollowupTracker = Omit<
     readonly revision: number;
     readonly targetState?: string;
     readonly issueKey?: string;
+    readonly url?: string;
   }>;
   readonly close: (number: string, targetState?: string) => Promise<Written>;
 };

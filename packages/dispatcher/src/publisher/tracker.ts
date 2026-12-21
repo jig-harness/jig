@@ -6,10 +6,13 @@ import { PublicationProblem, Unanswered } from "./problem.ts";
 
 const PAGE = 100;
 
-/** When GitHub last changed what was written, or why it did not write it. */
-export type Written =
-  | { readonly revision: number }
-  | { readonly refused: number };
+/** A tracker record found or written at the destination. */
+export interface ObservedWrite {
+  readonly revision: number;
+  readonly url?: string;
+}
+
+export type Written = ObservedWrite | { readonly refused: number };
 
 type Json = ReturnType<typeof object>;
 
@@ -20,7 +23,10 @@ const momentOf = (value: unknown): number => {
     throw new Unanswered("GitHub did not say when it was written");
   }
 };
-const revisionOf = (shown: Json) => momentOf(shown.updated_at);
+const observed = (shown: Json): ObservedWrite => ({
+  revision: momentOf(shown.updated_at),
+  ...(typeof shown.html_url === "string" ? { url: shown.html_url } : {}),
+});
 
 /** How many commits GitHub counts in a pull request, if it says so. */
 export const commitsOf = ({
@@ -39,7 +45,7 @@ export function githubTracker(api: string, repo: string, token: () => string) {
     path: string,
     mark: string,
     isOver: (entry: Json) => boolean = () => false,
-  ): Promise<number | undefined> {
+  ): Promise<ObservedWrite | undefined> {
     for (let page = 1; ; page += 1) {
       const shown = readable(
         await ask(`${path}&per_page=${PAGE}&page=${page}`),
@@ -50,7 +56,7 @@ export function githubTracker(api: string, repo: string, token: () => string) {
         ({ body, pull_request: pull }) =>
           !pull && typeof body === "string" && body.includes(mark),
       );
-      if (found) return revisionOf(found);
+      if (found) return observed(found);
       const last = entries.at(-1);
       if (!last || entries.length < PAGE || isOver(last)) return undefined;
     }
@@ -63,8 +69,7 @@ export function githubTracker(api: string, repo: string, token: () => string) {
   ): Promise<Written> {
     const answer = await ask(path, body, method);
     const { status } = answer;
-    if (status === 200 || status === 201)
-      return { revision: revisionOf(object(answer.body)) };
+    if (status === 200 || status === 201) return observed(object(answer.body));
     if (status >= 400 && status < 500 && status !== 408)
       return { refused: status };
     throw new Unanswered(`GitHub answered ${status} to the issue`);
@@ -74,7 +79,7 @@ export function githubTracker(api: string, repo: string, token: () => string) {
     const shown = object(readable(await ask(`/issues/${number}`)));
     if (String(shown.number) !== number || shown.pull_request)
       throw new PublicationProblem("person", "The issue is not there any more");
-    return { isClosed: shown.state === "closed", revision: revisionOf(shown) };
+    return { ...observed(shown), isClosed: shown.state === "closed" };
   }
 
   return {
@@ -102,34 +107,6 @@ export function githubTracker(api: string, repo: string, token: () => string) {
         mergedAtMs: momentOf(pull.merged_at),
         commits: commitsOf(pull),
       };
-    },
-
-    /** Every path changed by a pull request (including both sides of a
-     * rename), or undefined if incomplete. */
-    async pullFiles(prNumber: number): Promise<readonly string[] | undefined> {
-      const namesOf = (entry: unknown): readonly string[] | undefined => {
-        const { filename, previous_filename: previous } = object(entry);
-        if (typeof filename !== "string" || !filename) return undefined;
-        if (previous === undefined) return [filename];
-        return typeof previous === "string" && previous
-          ? [filename, previous]
-          : undefined;
-      };
-      const files = new Set<string>();
-      for (let page = 1; page <= 30; page += 1) {
-        const shown = readable(
-          await ask(`/pulls/${prNumber}/files?per_page=${PAGE}&page=${page}`),
-        );
-        if (!Array.isArray(shown)) return undefined;
-        for (const entry of shown) {
-          const names = namesOf(entry);
-          if (!names) return undefined;
-          for (const name of names) files.add(name);
-        }
-        if (shown.length < PAGE) return [...files];
-      }
-      // GitHub caps the list at 3,000 files; fail closed when truncated.
-      return undefined;
     },
 
     issue,

@@ -6,6 +6,7 @@ import type { Forge } from "./first-run-forge.ts";
 
 interface Written {
   readonly body: string;
+  readonly html_url?: string;
   readonly created_at: string;
   updated_at: string;
 }
@@ -39,6 +40,7 @@ export function openTracker(forge: Forge, repo: string) {
       body,
       state: "open",
       repository_url: `https://api.github.com/repos/${repo}`,
+      html_url: `https://github.com/${repo}/issues/${number}`,
       labels: [],
       created_at: at,
       updated_at: at,
@@ -55,6 +57,7 @@ export function openTracker(forge: Forge, repo: string) {
     writes: 0,
     /** What the description of every pull request says. */
     pullText: "Why.",
+    followupThreads: undefined as object | undefined,
   };
 
   function shownPull(number: number) {
@@ -89,7 +92,12 @@ export function openTracker(forge: Forge, repo: string) {
       issue.state = "closed";
       return Response.json(issue);
     }
-    const comment = { body: String(body), created_at: at, updated_at: at };
+    const comment = {
+      body: String(body),
+      created_at: at,
+      updated_at: at,
+      html_url: `${issue.html_url}#issuecomment-${state.writes}`,
+    };
     comments.get(issue.number)?.push(comment);
     await state.afterComment();
     return Response.json(comment, { status: 201 });
@@ -117,6 +125,10 @@ export function openTracker(forge: Forge, repo: string) {
       return sha;
     },
     close: (number: number) => ends.set(number, { state: "CLOSED" }),
+    reopen(number: number) {
+      const issue = issues.find((one) => one.number === number);
+      if (issue) issue.state = "open";
+    },
     comment(number: number, body: string) {
       const at = now();
       comments.get(number)?.push({ body, created_at: at, updated_at: at });
@@ -135,6 +147,7 @@ export function openTracker(forge: Forge, repo: string) {
         baseRefName: pull.base,
         mergeable: "UNKNOWN",
         mergeCommit: end?.state === "MERGED" ? { oid: end.sha } : null,
+        followupThreads: state.followupThreads,
       };
     },
     openPulls: () =>
