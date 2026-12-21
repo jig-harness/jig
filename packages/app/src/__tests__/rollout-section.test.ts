@@ -205,3 +205,37 @@ test("another access drops the status, and an answer for the old one is not show
   await Bun.sleep(0);
   expect(section(view).hidden).toBe(true);
 });
+
+test("one read runs at a time, waits as long as the Hub asked, and ends with the page", async () => {
+  const signals: AbortSignal[] = [];
+  using view = open({
+    capacityFrom: NOW + minute,
+    rollout: (signal) => {
+      signals.push(signal);
+      return new Promise(() => {});
+    },
+  });
+  view.change({});
+  expect(signals).toHaveLength(0);
+  view.elapse(minute);
+  view.change({});
+  view.change({});
+  expect(signals.map(({ aborted }) => aborted)).toEqual([false]);
+  view.fleet.dispose();
+  expect(signals.map(({ aborted }) => aborted)).toEqual([true]);
+});
+
+test("a read that a lost connection ended runs again once the page is live", async () => {
+  const first = Promise.withResolvers<RolloutStatus>();
+  let reads = 0;
+  using view = open({
+    rollout: () => (reads++ ? Promise.resolve(running) : first.promise),
+  });
+  view.change({ phase: "offline" });
+  first.reject(new ViewerError("offline"));
+  await Bun.sleep(0);
+  view.change({ phase: "live" });
+  expect(view.rollout).toHaveBeenCalledTimes(2);
+  await shown(view);
+  expect(section(view).querySelector(".checking-text")).toBeNull();
+});

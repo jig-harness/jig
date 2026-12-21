@@ -1,7 +1,7 @@
 // Scope: the status of a rolling upgrade on the `feed` and `auth` listeners, for
 // whoever the listener has already verified. A Hub that has no release key and
 // no rollout refuses it, as one that never heard of it.
-import { isRolloutStatusRequest } from "@jig/protocol/rolling-upgrade-viewer";
+import type { RolloutStatusRequest } from "@jig/protocol/rolling-upgrade-viewer";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
@@ -26,9 +26,7 @@ export function rolloutStatusHandler({
   return {
     async "rollout.status"(request) {
       const { access } = sessionOf(request);
-      const { message } = request;
-      if (!isRolloutStatusRequest(message))
-        throw new RequestRefusal("invalid-request");
+      const message = request.message as RolloutStatusRequest;
       await checkAuthority(hub, request.signal);
       // The grant may have changed since the listener read it.
       viewerValue(viewers.verifyAccess(access));

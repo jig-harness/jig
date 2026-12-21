@@ -61,12 +61,8 @@ const askStatus = (
     frame("rollout.status", {}),
   );
 
-test("the dashboard reads a halted rollout through the front as the operator sees it", async () => {
-  await using world = await openRollout();
-  const { hub, scratch, first, second, status } = world;
-  await hub.admin.allowViewer(whole);
-  await halted(world);
-
+/** The dashboard's own client, live before this Hub through the front. */
+async function openPage({ hub, scratch }: World) {
   const unix = join(scratch.directory, "front.sock");
   const front = createFront({
     hubUrl: hub.listeners.feed.origin,
@@ -88,29 +84,39 @@ test("the dashboard reads a halted rollout through the front as the operator see
       });
     }),
   );
-  try {
-    const live = Promise.withResolvers<void>();
-    viewer.subscribe(({ phase }) => {
-      if (phase === "live") live.resolve();
-    });
-    viewer.setActive(true);
-    await live.promise;
-    const read = await viewer.rollout(new AbortController().signal);
-    expect(read).toEqual(status());
-    expect(read).toMatchObject({
-      state: "halted",
-      approval: { by: "operator" },
-      hub: { digest: next.hub, step: "writer" },
-    });
-    expect(read.stoppedBecause).toContain(second.hostId);
-    expect(read.installations.map(({ hostId }) => hostId).sort()).toEqual(
-      [first.hostId, second.hostId].sort(),
-    );
-  } finally {
-    viewer.dispose();
-    front.closeAllConnections();
-    await new Promise((resolve) => front.close(resolve));
-  }
+  const live = Promise.withResolvers<void>();
+  viewer.subscribe(({ phase }) => {
+    if (phase === "live") live.resolve();
+  });
+  viewer.setActive(true);
+  await live.promise;
+  return {
+    read: () => viewer.rollout(new AbortController().signal),
+    async [Symbol.asyncDispose]() {
+      viewer.dispose();
+      front.closeAllConnections();
+      await new Promise((resolve) => front.close(resolve));
+    },
+  };
+}
+
+test("the dashboard reads a halted rollout through the front as the operator sees it", async () => {
+  await using world = await openRollout();
+  const { hub, first, second, status } = world;
+  await hub.admin.allowViewer(whole);
+  await halted(world);
+  await using page = await openPage(world);
+  const read = await page.read();
+  expect(read).toEqual(status());
+  expect(read).toMatchObject({
+    state: "halted",
+    approval: { by: "operator" },
+    hub: { digest: next.hub, step: "writer" },
+  });
+  expect(read.stoppedBecause).toContain(second.hostId);
+  expect(read.installations.map(({ hostId }) => hostId).sort()).toEqual(
+    [first.hostId, second.hostId].sort(),
+  );
 });
 
 test("who may not see the hosts gets no host, no count of them and no text that names one", async () => {
@@ -168,4 +174,9 @@ test("a Hub that takes part answers before its first rollout, and another one do
   await using plain = await openRollout({ rollout: false });
   await plain.hub.admin.allowViewer(whole);
   expect(await askStatus(plain.hub)).toEqual(refused(404, "not-found"));
+  await using page = await openPage(plain);
+  // The page hides its section only for this code.
+  expect(await page.read().catch((error: unknown) => error)).toMatchObject({
+    code: "not-found",
+  });
 });

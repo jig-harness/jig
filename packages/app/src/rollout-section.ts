@@ -148,7 +148,7 @@ export class RolloutSection {
 
   /** The page calls this at each change, and at least every 30 seconds. */
   update(state: LiveState, allowed: boolean): void {
-    if (state.scopeEpoch !== this.#scopeEpoch || !allowed) {
+    if (state.scopeEpoch !== this.#scopeEpoch) {
       this.#scopeEpoch = state.scopeEpoch;
       this.#forget();
     }
