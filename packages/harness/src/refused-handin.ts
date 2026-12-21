@@ -80,6 +80,21 @@ function decisionOf(kind: unknown, bytes: Buffer): Decision | undefined {
   return { kind: kind as StructuredKind, value: readableJson(bytes) };
 }
 
+/** Saves one listed file when it fits in what is left, and returns the bytes it took. */
+function saveFile(
+  directory: string,
+  name: string,
+  bytes: Buffer,
+  left: number,
+): number {
+  if (bytes.length > left) {
+    appendFileSync(join(directory, REASON), `${name} was too large to keep\n`);
+    return 0;
+  }
+  writeFileSync(join(directory, name), bytes, { mode: 0o600 });
+  return bytes.length;
+}
+
 function saveFiles(
   outputDir: string,
   directory: string,
@@ -109,15 +124,7 @@ function saveFiles(
     const decision = decisionOf(kind, file.value);
     if (decision) decisions.push(decision);
     const name = `${index + 1}-${decision?.kind ?? "artifact"}`;
-    if (file.value.length > left) {
-      appendFileSync(
-        join(directory, REASON),
-        `${name} was too large to keep\n`,
-      );
-      continue;
-    }
-    left -= file.value.length;
-    writeFileSync(join(directory, name), file.value, { mode: 0o600 });
+    left -= saveFile(directory, name, file.value, left);
   }
   return ok({ envelope, decisions });
 }
