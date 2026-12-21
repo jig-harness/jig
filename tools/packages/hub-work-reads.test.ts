@@ -2,11 +2,15 @@
 // joined, over its real listeners and through the harness's own client.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { drizzle } from "drizzle-orm/bun-sqlite";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
 import {
   sourceItemOf,
   workIdOf,
 } from "../../packages/hub/src/storage/index.ts";
+import type { Queries } from "../../packages/hub/src/storage/connection.ts";
+import { workItemOperations } from "../../packages/hub/src/storage/work-items.ts";
 import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 import type { HubRequest } from "../../packages/hub/src/server/types.ts";
@@ -67,6 +71,14 @@ async function shownHistory(hub: TestHub) {
   const { coverage, events } = approvalHistory;
   return { coverage, ids: events.map(({ eventId }) => eventId) };
 }
+
+/** One item as it is read alone, and as the list has it. */
+const bothReads = (hub: TestHub, workId: string) => [
+  hub.hub.workItem(workId, [WIDGETS.repositoryId]),
+  hub.hub
+    .openWorkItems([WIDGETS.repositoryId], 100, 0)
+    .items.find((item) => item.workId === workId),
+];
 
 const show = (
   hub: TestHub,
@@ -274,6 +286,9 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
       signal: new AbortController().signal,
     } as unknown as ViewerReadContext);
     assert(shown.ok);
+    // The list asks less of an item with no record, and must say the same.
+    const [alone, listed] = [ISSUE].flatMap((id) => bothReads(hub, id));
+    expect(listed).toEqual(alone);
     return shown.value as unknown as {
       row: { state: string; reason: string };
       activeAttempt: number | null;
@@ -474,6 +489,65 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   expect(reason).toStartWith("Closed at its source. Stopped until");
   expect(reason).toEndWith(`. ${history}`);
   expect(reason).not.toContain("No attempts remain");
+});
+
+test("the list spends its reads on items the Hub has a record of", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const nowMs = scratch.clock.now();
+  storeWork(hub, (db) => {
+    db.run(
+      "INSERT INTO work_order VALUES ('work',?,'refs/heads/main',41,1,NULL,2,'{}')",
+      [ISSUE],
+    );
+    db.run(
+      `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'lease-1',1,NULL,NULL,'published',1)`,
+      [ISSUE, HOST],
+    );
+    db.run(
+      `INSERT INTO effect VALUES ('work','r-1',?,1,?,'forge.write',
+        '{"action":"pr-open","repo":"sample/widgets"}','digest',1,'confirmed-applied',
+        '{"appliedProof":{"forgeRecordId":"7"}}',1)`,
+      [ISSUE, "1".repeat(32)],
+    );
+    db.run(
+      "INSERT INTO control_request VALUES ('work','hold-1',?,'hold','person',1,'{}',NULL)",
+      [ISSUE],
+    );
+  });
+  // A hold on the issue also holds the pull request that it opened.
+  for (const workId of [ISSUE, PULL]) {
+    const [alone, listed] = bothReads(hub, workId);
+    expect(alone).toMatchObject({ controls: ["hold"] });
+    expect(listed).toEqual(alone);
+  }
+
+  using database = new Database(hub.config.databasePath, {
+    readonly: true,
+    safeIntegers: true,
+  });
+  let asked = 0;
+  const db = new Proxy(drizzle({ client: database }), {
+    get(target, name, self) {
+      if (name === "all") asked += 1;
+      return Reflect.get(target, name, self);
+    },
+  });
+  const list = () => {
+    asked = 0;
+    const { items } = workItemOperations(
+      db as object as Queries,
+      () => nowMs,
+    ).openWorkItems([WIDGETS.repositoryId], 100);
+    return { items: items.length, asked };
+  };
+  const before = list();
+  for (let number = 100; number < 120; number += 1)
+    await keepIssue(hub, `issue:${FORGE}:1001:${number}`, nowMs);
+  const after = list();
+  expect(after.items - before.items).toBe(20);
+  // Each more item is read once, and nothing else is asked of it.
+  expect(after.asked - before.asked).toBeLessThanOrEqual(20);
 });
 
 test("a pull request shows its newest approval events, oldest first", async () => {
