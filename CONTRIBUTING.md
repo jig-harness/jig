@@ -1121,7 +1121,10 @@ A release goes like this:
    `plugin/` without a note that asks for a release). A `since:` the change
    adds names `next`.
 2. Merge it with green gates.
-3. The release workflow (`.github/workflows/release.yml`) then runs the
+3. Start the release workflow (`gh workflow run release.yml --ref main`). It
+   has no push trigger until the standalone harness is installed wherever the
+   plugin is, because the waiting release moves the skills' scripts there.
+   The workflow (`.github/workflows/release.yml`) runs the
    `changelog` skill's release step on main, through the skill's action from
    this checkout (`./plugin/skills/changelog`), so Jig releases with the
    version being changed: it moves `version` in both manifests to the next

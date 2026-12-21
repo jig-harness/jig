@@ -234,11 +234,14 @@ test("the gates workflow's push trigger is the contract's: main and the program 
   expect(workflowOn("gates.yml").push).toEqual(PR_TRIGGERS.push);
 });
 
-test("release, channels and website start for main alone, so a gates run on hub-1.0 releases and deploys nothing", () => {
+test("release, channels and website start for main alone, and a person starts a release", () => {
+  // No push trigger: a merge into main leaves its notes waiting, so the
+  // plugin that needs the standalone harness reaches no machine before it.
   // The tag jobs react to a finished gates run; its head branch filter is what
   // keeps a hub-1.0 run from planning a tag.
   const release = workflowOn("release.yml");
-  expect(release.push).toEqual({ branches: ["main"] });
+  expect(release).not.toHaveProperty("push");
+  expect(release).toHaveProperty("workflow_dispatch");
   expect(release.workflow_run).toEqual({
     workflows: ["gates"],
     types: ["completed"],

@@ -1,4 +1,4 @@
-# After every merge to main, writes the change notes under changes/ into
+# Started by hand for now (see `on:`), writes the change notes under changes/ into
 # CHANGELOG.md and, when a note asks for a release, moves both plugin
 # manifests to the next version; once the release commit's gates pass, tags
 # it `v<version>` (docs/adr/ADR-0004-change-notes-released-after-the-merge.md).
@@ -36,9 +36,13 @@
 # `latest` release channel to the newest tagged version (channels.yml).
 name: release
 
+# No push trigger for now: a person starts each release by hand
+# (`gh workflow run release.yml --ref main`), and the notes wait under changes/
+# until then. The notes that came with the hosted Hub delete the plugin's
+# scripts, which the standalone harness then runs, so a release before that
+# harness is installed stops the skills and the scheduled jobs of every machine
+# that follows `latest`. Once it is, put `push: branches: [main]` back.
 on:
-  push:
-    branches: [main]
   workflow_run:
     workflows: [gates]
     types: [completed]
