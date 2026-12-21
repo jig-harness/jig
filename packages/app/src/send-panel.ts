@@ -120,7 +120,8 @@ export class SendPanel {
     const { attempt, reason, labelUncertain } = outcome;
     const label =
       attempt.kind === "dispatch" ? attempt.place.pickup?.label : undefined;
-    const access = offer.repo ? this.#access(offer.repo) : undefined;
+    const linear = attempt.kind === "dispatch" && attempt.place.linear;
+    const access = !linear && offer.repo ? this.#access(offer.repo) : undefined;
     const add =
       !access && label && !labelUncertain
         ? [
@@ -157,6 +158,8 @@ export class SendPanel {
     if (outcome.attempt.kind === "answer")
       return "Answer sent · Accepted by GitHub";
     if (!hosted) return "Accepted by GitHub";
+    if (outcome.attempt.place.linear)
+      return "Dispatched by the Hub · Linear pickup label confirmed";
     return outcome.requests > 0
       ? "Dispatched by the Hub · Label added on GitHub"
       : "Dispatched by the Hub";

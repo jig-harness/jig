@@ -214,6 +214,8 @@ export interface HubReply {
     readonly boot: string;
     readonly grantRevision: number;
   };
+  /** Result of the pickup label step after a Linear dispatch. */
+  readonly linearPickupLabel?: "confirmed" | "unconfirmed";
   /** Tell the browser to drop its session cookie. */
   readonly clearSession?: true;
 }
