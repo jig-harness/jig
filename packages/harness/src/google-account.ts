@@ -6,12 +6,14 @@
 // a certificate for that one name that only this run's client trusts, and
 // passes on nothing but the question.
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { once } from "node:events";
 import { writeFileSync } from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { createServer } from "node:https";
 import { dirname, join } from "node:path";
-import { sendUpstreamHttp } from "./codex-gateway.ts";
+import {
+  type HttpRequest,
+  type HttpResponse,
+  openUnixHttpServer,
+  sendUpstreamHttp,
+} from "./codex-gateway.ts";
 import { type ModelHost, openGateway } from "./model-gateway.ts";
 import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 import { now } from "./time.ts";
@@ -107,7 +109,7 @@ export async function openGoogleGateway(
   account: URL = ACCOUNT,
 ): Promise<Outcome<() => void>> {
   const { key, cert } = certificateFor(ACCOUNT.hostname);
-  const answer = (client: IncomingMessage, reply: ServerResponse): void => {
+  const answer = (client: HttpRequest, reply: HttpResponse): void => {
     const { authorization = "" } = client.headers;
     if (
       client.method !== "GET" ||
@@ -124,34 +126,31 @@ export async function openGoogleGateway(
     sendUpstreamHttp(account, "GET", headers, undefined, reply);
   };
   const scratch = dirname(path);
-  const socket = join(scratch, "info.sock");
-  const server = createServer(
-    { key, cert, maxHeaderSize: HEADER_BYTES },
-    answer,
-  );
-  const end = (): void => {
-    server.close();
-    server.closeAllConnections();
-  };
   try {
     writeFileSync(certificateIn(scratch), cert, { flag: "wx" });
-    server.listen(socket);
-    await once(server, "listening");
   } catch (error) {
     return refuse(
       "dependency-unavailable",
       `the way to the Google account could not be opened (${errorName(error)})`,
     );
   }
+  const socket = join(scratch, "info.sock");
+  const end = await openUnixHttpServer(
+    socket,
+    answer,
+    (_request, inner) => inner.destroy(),
+    { maxHeaderSize: HEADER_BYTES, tls: { key, cert } },
+  );
+  if (!end.ok) return end;
   const own = { host: ACCOUNT.hostname, port: 443, socket };
   const close = await openGateway(path, [own, ...hosts], onDenied);
   if (!close.ok) {
-    end();
+    end.value();
     return close;
   }
   return ok(() => {
     close.value();
-    end();
+    end.value();
   });
 }
 
