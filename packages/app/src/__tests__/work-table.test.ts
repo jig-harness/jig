@@ -50,13 +50,8 @@ test("a line names a priority only where one is set", () => {
   ]);
 });
 
-test("a line invents no diff, comments or host the Hub did not send", () => {
+test("a line invents no diff or comments the Hub did not send", () => {
   expect([cell(issue, "diff"), cell(issue, "comments")]).toEqual(["—", "—"]);
-  expect(cell(issue, "updated")).toBe("Updated 17 min ago");
-  const named = line(issue, new Map([["host-1", "Cedar"]]));
-  expect(named.querySelector(".record-updated small")?.textContent).toBe(
-    "Cedar",
-  );
   const pull = { ...ready, additions: 14, deletions: 4, commentCount: 1 };
   expect(cell(pull, "diff")).toBe("Lines changed +14 −4");
   // How many threads are open is a separate fact, and it did not come.
@@ -375,30 +370,48 @@ test("the details lead to the epic of an item", async () => {
 
 const MINUTE = 60_000;
 const started = { ...issue, agentStartedAtMs: NOW - 72 * MINUTE };
-const timeOf = (row: ViewerRowUpdate) =>
-  line(row).querySelector(".record-time")?.textContent;
+const report = (row: ViewerRowUpdate, hosts?: Map<string, string>) =>
+  [...line(row, hosts).querySelectorAll(".record-report > *")].map(
+    ({ textContent }) => textContent,
+  );
 
-test("a line says how long the work runs, waits for approval or took", () => {
-  expect(timeOf(started)).toBe("Running 1 h 12 min");
+test("a line says how long the work runs or took, and how long it waits", () => {
+  const times = (row: ViewerRowUpdate) => [
+    cell(row, "elapsed"),
+    cell(row, "time"),
+  ];
+  expect(times(started)).toEqual(["Elapsed 1 h 12 min", undefined]);
   const done = { ...started, agentEndedAtMs: NOW - 49 * MINUTE };
-  expect(timeOf(done)).toBe("Took 23 min");
+  expect(times(done)).toEqual(["Elapsed 23 min", undefined]);
   expect(
-    timeOf({
+    times({
       ...done,
       state: "waiting",
       approvalAskedAtMs: NOW - 8 * MINUTE,
     }),
-  ).toBe("Waiting 8 min");
+  ).toEqual(["Elapsed 23 min", "8 min"]);
   // A pull request says it as well.
-  expect(timeOf({ ...ready, agentStartedAtMs: NOW, agentEndedAtMs: NOW })).toBe(
-    "Took <1 min",
-  );
-  // Nobody knows whether an agent that was lost still runs.
-  expect(timeOf({ ...started, state: "checking" })).toBe("End unknown");
-  expect(timeOf(issue)).toBe("Start unknown");
-  // So does work that ended before the Hub kept its start.
-  expect(timeOf({ ...issue, state: "blocked" })).toBe("Start unknown");
-  expect(timeOf({ ...issue, state: "queued", hostId: null })).toBeUndefined();
+  expect(
+    cell({ ...ready, agentStartedAtMs: NOW, agentEndedAtMs: NOW }, "elapsed"),
+  ).toBe("Elapsed <1 min");
+  // Nobody knows how long an agent worked that was lost, or when one started
+  // before the Hub kept that.
+  expect(times({ ...started, state: "checking" })).toEqual(["—", undefined]);
+  expect(times(issue)).toEqual(["—", undefined]);
+});
+
+test("the line below the columns holds only what the Hub reports", () => {
+  expect(report(issue)).toEqual(["Updated 17 min ago"]);
+  const checked = { ...issue, ciStatus: "failed" } as const;
+  expect(report(checked, new Map([["host-1", "Cedar"]]))).toEqual([
+    "Host Cedar",
+    "Checks Failed",
+    "Updated 17 min ago",
+  ]);
+  expect(line(checked).querySelector(".record-report .bad")).not.toBeNull();
+  const passed = { ...issue, ciStatus: "passed" } as const;
+  expect(line(passed).querySelector(".record-report .bad")).toBeNull();
+  expect(report({ ...issue, ciStatus: "unknown" })).toHaveLength(1);
 });
 
 test("the list and details show unknown for a visible older run that opened a pull request", async () => {
@@ -413,23 +426,19 @@ test("the list and details show unknown for a visible older run that opened a pu
     hostId: null,
     linkedIssues: [{ ...linkedIssue, linkSource: "dispatcher" }],
   } satisfies ViewerRowUpdate;
-  expect(timeOf(opening)).toBe("Start unknown");
+  expect(cell(opening, "elapsed")).toBe("—");
   const { view } = await details(opening);
   expect(view.root.querySelector(".detail-fold summary")?.textContent).toBe(
     "Time since pickup · Unknown",
   );
   view.dispose();
-  expect(
-    timeOf({
-      ...opening,
-      linkedIssues: [
-        {
-          ...linkedIssue,
-          linkSource: "pr-body",
-        },
-      ],
-    }),
-  ).toBeUndefined();
+  // One that only a text links to says nothing of a run.
+  const { view: other } = await details({
+    ...opening,
+    linkedIssues: [{ ...linkedIssue, linkSource: "pr-body" }],
+  });
+  expect(other.root.querySelector(".detail-fold")).toBeNull();
+  other.dispose();
 });
 
 test("the clock of a line and of the details goes on in place", async () => {
@@ -437,7 +446,7 @@ test("the clock of a line and of the details goes on in place", async () => {
   const half = { ...started, agentStartedAtMs: NOW - 72.5 * MINUTE };
   fixture.rows(half, ready);
   list.update(fixture.state, undefined, true);
-  await until(() => !!list.root.querySelector(".record-time"));
+  await until(() => !!list.root.querySelector(".record-elapsed .clock"));
   const clock = () => list.root.querySelector("[data-since]");
   // Its line is written anew only when the age of its last change moves on.
   const first = clock();
@@ -534,9 +543,9 @@ test("a line that grows older keeps the focus on its links", async () => {
   const first = page();
   first?.focus();
   list.update(fixture.set({ now: NOW + 120_000 }), undefined, true);
-  expect(list.root.querySelector(".record-updated")?.textContent).toBe(
-    "Updated 19 min ago",
-  );
+  expect(
+    list.root.querySelector(".record-report > :last-child")?.textContent,
+  ).toBe("Updated 19 min ago");
   expect(page()).not.toBe(first);
   expect(document.activeElement).toBe(page());
   list.dispose();

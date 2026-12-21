@@ -64,19 +64,18 @@ function hasAttempt(row: ViewerRowUpdate): boolean {
   );
 }
 
-/** What a line of the list says, or nothing where no agent took the work. */
-export function lineTime(
-  row: ViewerRowUpdate,
+/** How long the work has waited for approval, for the list to say under its
+ * state. */
+export const waitingTime = (
+  { approvalAskedAtMs: asked }: ViewerRowUpdate,
   now: number,
-): HTMLElement | undefined {
-  const say = (...text: Time[]) => h("small", "record-time", ...text);
-  if (row.approvalAskedAtMs !== undefined)
-    return say("Waiting ", clock(row.approvalAskedAtMs, now));
+): HTMLElement | undefined =>
+  asked === undefined ? undefined : clock(asked, now);
+
+/** How long an agent works on it or took, where both ends are known. */
+export function elapsed(row: ViewerRowUpdate, now: number): Time | undefined {
   const { kind, time } = agentTime(row, now);
-  if (kind === "running") return say("Running ", time);
-  if (kind === "took") return say("Took ", time);
-  if (kind === "no-end") return say("End unknown");
-  return hasAttempt(row) ? say("Start unknown") : undefined;
+  return kind === "running" || kind === "took" ? time : undefined;
 }
 
 export interface TimeFact {
