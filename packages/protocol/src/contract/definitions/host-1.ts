@@ -869,7 +869,7 @@ export const hostPart1 = {
           ),
           accountBudgets: Type.Optional(
             Type.Array(Type.Ref("common.schema.json#/$defs/accountBudget"), {
-              maxItems: 32,
+              maxItems: 200,
             }),
           ),
           quotaBlockedUntilMs: Type.Optional(

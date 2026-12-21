@@ -1657,7 +1657,7 @@
               "items": {
                 "$ref": "common.schema.json#/$defs/accountBudget"
               },
-              "maxItems": 32
+              "maxItems": 200
             },
             "quotaBlockedUntilMs": {
               "$ref": "common.schema.json#/$defs/epochMs"

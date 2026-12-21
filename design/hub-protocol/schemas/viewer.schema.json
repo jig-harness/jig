@@ -1335,7 +1335,7 @@
           "items": {
             "$ref": "common.schema.json#/$defs/accountBudget"
           },
-          "maxItems": 200
+          "maxItems": 1000
         },
         "capacityWaitUntilMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
