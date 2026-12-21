@@ -903,3 +903,18 @@ test("a contract under a folder whose name begins with two dots is inside the re
   expectSpawnExit(result, 1);
   expect(result.stderr).toContain("must not exceed 1 at the base");
 });
+
+test.skipIf(process.platform === "win32")(
+  "a backslash in a folder's name is part of the name, not a separator",
+  () => {
+    // A decoy at the slash spelling holds a higher count at the base.
+    const decoy = join(scratch, "backslash", "..api/local/openapi.yaml");
+    mkdirSync(dirname(decoy), { recursive: true });
+    writeFileSync(decoy, TWO_LOOSE);
+    const contract = "..api\\local/openapi.yaml";
+    const root = scenario("backslash", ONE_LOOSE, TWO_LOOSE, contract);
+    const result = run(countGate, ["--base", "main", contract], root);
+    expectSpawnExit(result, 1);
+    expect(result.stderr).toContain("must not exceed 1 at the base");
+  },
+);

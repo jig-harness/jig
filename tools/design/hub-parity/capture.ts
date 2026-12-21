@@ -87,10 +87,12 @@ function install(repo: string, tag: string): { root: string; commit: string } {
   const commit = git(repo, ["rev-parse", "--verify", `${tag}^{commit}`]);
   const root = mkdtempSync(join(tmpdir(), "jig-hub-release-"));
   const rel = relative(repo, root);
-  if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
+    rmSync(root, { recursive: true, force: true });
     throw new ReleaseCaptureError(
       `the install directory ${root} is inside the checkout`,
     );
+  }
   let expected: string[];
   try {
     expected = shippedEntries(repo, commit)

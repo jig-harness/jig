@@ -194,14 +194,16 @@ describe("orphan report", () => {
 
   test("an entry starting with / names a folder whose name begins with two dots", () => {
     const exclude = outputs();
+    mkdirSync(join(docs, "..notes"), { recursive: true });
+    writeFileSync(join(docs, "..notes/added.md"), "# Added\n");
+    const before = findOrphans(docs, { exclude, root });
+    expect(before).toContain("..notes/added.md");
     writeFileSync(
       join(docs, "guides/quick-tips.md"),
       "---\ntitle: Tips\nrelated: [/docs/..notes/added.md]\n---\n",
     );
-    mkdirSync(join(docs, "..notes"), { recursive: true });
-    writeFileSync(join(docs, "..notes/added.md"), "# Added\n");
-    expect(findOrphans(docs, { exclude, root })).not.toContain(
-      "..notes/added.md",
+    expect(findOrphans(docs, { exclude, root })).toEqual(
+      before.filter((orphan) => orphan !== "..notes/added.md"),
     );
   });
 

@@ -3,17 +3,17 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import { load } from "../../../../plugin/shared/yaml.ts";
 import {
   commandProblems,
-  configFit,
   NOTHING_TO_SUGGEST,
 } from "../../../../packages/harness/src/skills/audit/config-fit.ts";
 import {
@@ -39,6 +39,7 @@ const repo = (files: Record<string, string>) => {
 };
 
 interface Report {
+  file: string;
   configured: boolean;
   forge: string;
   facts: Record<string, string>;
@@ -308,20 +309,26 @@ describe("command lines", () => {
 });
 
 describe("the configuration file", () => {
-  test("the report names a file inside the repository relatively, a folder beginning with two dots included", async () => {
-    const dir = repo({ "README.md": "# r\n" });
-    const at = (file: string) =>
-      configFit({
-        root: dir,
-        file,
-        offline: true,
-        recordPath: join(dir, "record.json"),
-      }).then((report) => report.file);
-    expect(await at(join(dir, "..config/jig.yaml"))).toBe(
-      join("..config", "jig.yaml"),
+  test("the report names an overlay inside the repository relatively, a folder beginning with two dots included, and one outside it absolutely", () => {
+    const dir = realpathSync(
+      repo({ "..config/jig.yaml": "changelog:\n  file: CHANGELOG.md\n" }),
     );
-    const outside = join(dir, "..", "jig.yaml");
-    expect(await at(outside)).toBe(outside);
+    const inside = fitIn(dir, ["--offline"], {
+      ...cleanEnv(),
+      JIG_OVERLAY: join(dir, "..config/jig.yaml"),
+    });
+    expect([inside.configured, inside.file]).toEqual([
+      true,
+      join("..config", "jig.yaml"),
+    ]);
+    const outside = fitIn(dir, ["--offline"], {
+      ...cleanEnv(),
+      JIG_OVERLAY: join("..", "jig.yaml"),
+    });
+    expect([outside.configured, outside.file]).toEqual([
+      false,
+      join(dirname(dir), "jig.yaml"),
+    ]);
   });
 
   test("no file is reported, and the repository's shape suggests a gate command", () => {

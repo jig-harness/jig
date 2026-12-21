@@ -31,7 +31,7 @@
 //   check-no-migration-edits.ts --base <ref> [--head <ref>] [--repo <dir>]
 //     [--match <extended regular expression>] <migrations directory>
 import { realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { cli, ere } from "../../../../lib/cli.ts";
 import { type Finding, reportFindings } from "../../../../lib/findings.ts";
 import {
@@ -250,12 +250,19 @@ function relativeDir(repo: Repository, dir: string): string {
   const full = realPath(
     isAbsolute(dir) ? dir : resolve(realPath(repo.root), dir),
   );
-  const rel = relative(top, full).replaceAll("\\", "/");
-  if (rel === "" || rel === ".." || rel.startsWith("../") || isAbsolute(rel))
+  // Containment is decided on the native path, and only the platform's own
+  // separator becomes `/` for git: on POSIX a backslash is part of a name.
+  const rel = relative(top, full);
+  if (
+    rel === "" ||
+    rel === ".." ||
+    rel.startsWith(`..${sep}`) ||
+    isAbsolute(rel)
+  )
     throw new InputError(
       `the migrations directory is not inside the repository: ${dir}`,
     );
-  return rel;
+  return rel.split(sep).join("/");
 }
 
 function finding(change: Change, base: string): Finding {

@@ -43,7 +43,7 @@
 
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
 import { statSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { runMain, USAGE_EXIT } from "../../../../../plugin/shared/cli.ts";
 import { Defect } from "../../../../../plugin/shared/errors.ts";
 import {
@@ -333,9 +333,13 @@ function sharedAreaLabels(
 export function normalizeRepoPath(input: string, root: string): string {
   let path = input.replace(/\\/g, "/");
   if (isAbsolute(input)) {
-    const rel = relative(root, input).replace(/\\/g, "/");
+    // Containment is decided on the native path, and only the platform's own
+    // separator becomes `/`: on POSIX a backslash is part of a name.
+    const rel = relative(root, input);
     path =
-      rel === ".." || rel.startsWith("../") || isAbsolute(rel) ? path : rel;
+      rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+        ? path
+        : rel.split(sep).join("/");
   }
   return path.replace(/^(\.\/)+/, "").replace(/\/+$/, "");
 }
