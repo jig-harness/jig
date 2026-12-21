@@ -20,6 +20,7 @@ import { hostHub } from "./hub.ts";
 import { runHost } from "./loop.ts";
 import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
+import { CLAUDE_SIGN_IN } from "./runners.ts";
 import { openSlots } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
 
@@ -55,15 +56,12 @@ type Effects = (
   | "publicationApproved"
 > & { readonly resume?: ResumePublication };
 
-/** The name of the agent's sign-in in the unit's environment. */
-const SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";
-
 /** Take the agent's sign-in out of this process's environment, which git and
  * gh inherit. */
 function takeSignIn(): Record<string, string> {
-  const token = process.env[SIGN_IN];
-  delete process.env[SIGN_IN];
-  return token ? { [SIGN_IN]: token } : {};
+  const token = process.env[CLAUDE_SIGN_IN];
+  delete process.env[CLAUDE_SIGN_IN];
+  return token ? { [CLAUDE_SIGN_IN]: token } : {};
 }
 
 /** Run the loop until the unit stops it. */
@@ -85,16 +83,7 @@ export async function follow(
   const isOver = await runHost(
     {
       ...hostEffects,
-      signIn: {
-        ...signIn,
-        ...(hostEffects.mergePrivatePaths
-          ? {
-              JIG_MERGE_PRIVATE_PATHS: JSON.stringify(
-                hostEffects.mergePrivatePaths,
-              ),
-            }
-          : {}),
-      },
+      signIn,
       config,
       hub,
       slots: openSlots(

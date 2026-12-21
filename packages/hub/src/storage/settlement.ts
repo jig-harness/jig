@@ -203,7 +203,9 @@ function recordBurnResolution(
   let state: "confirmed-absent" | "overtaken" | "escalated";
   if (verified.kind === "verified") {
     advanceBurnTip(tx, binding, verified.links);
-    releaseSettledEffect(tx, input, "confirmed-absent");
+    releaseSettledEffect(tx, input, "confirmed-absent", {
+      unusedAdmission: true,
+    });
     state = "confirmed-absent";
   } else if (resigning) {
     tx.run(

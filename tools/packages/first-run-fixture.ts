@@ -137,11 +137,17 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
         packageDigest: harness.digest,
       },
       repositories: { [REPO]: forge.clone },
-      execution: {
+      // The first has no sign-in yet, so the second does the work.
+      runners: ["unsigned", "claude"].map((name) => ({
+        name,
+        kind: "claude",
         model: "claude-sonnet-5-5",
         procedure: "do-item",
         minutes: 5,
-      },
+        slots: 1,
+        ...(name === "unsigned" ? { signIn: at("no-sign-in.env") } : {}),
+      })),
+      limit: 1,
       git: suite.git,
       gh,
     }),
@@ -161,17 +167,31 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
   // A minute between two renewals is three seconds here. No other time differs.
   const clock = at("renews-sooner.js");
   const killBeforeReport = at("kill-before-pull-report");
+  const killPushAt = at("kill-push-at");
   const restartGate = at("restart-gate");
   writeFileSync(
     clock,
     `delete process.env.BUN_OPTIONS;
 require(${JSON.stringify(at("clock.js"))});
-const { existsSync, unlinkSync } = require("node:fs");
+const { existsSync, readFileSync, unlinkSync } = require("node:fs");
 const restartGate = ${JSON.stringify(restartGate)};
 const restartBy = performance.now() + 20_000;
 while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
 const fetch = globalThis.fetch;
 globalThis.fetch = Object.assign((url, options) => {
+  const marker = ${JSON.stringify(killPushAt)};
+  if (existsSync(marker)) {
+    const step = readFileSync(marker, "utf8");
+    const path = String(url);
+    const body = String(options?.body);
+    const before = step === "work/result"
+      ? path.endsWith("/v1/work/result") && body.includes('"resultKind":"terminal"')
+      : path.endsWith("/v1/effect/" + step) && (step === "consume" || body.includes("git-push-applied"));
+    if (before) {
+      unlinkSync(marker);
+      process.kill(process.pid, "SIGKILL");
+    }
+  }
   if (String(url).endsWith("/v1/effect/reconcile") &&
       String(options?.body).includes("forge-write-applied") &&
       existsSync(${JSON.stringify(killBeforeReport)})) {
@@ -422,6 +442,18 @@ globalThis.setTimeout = Object.assign(
         );
         return found.length >= count && found.at(-1);
       }),
+    /** The runners the host passes over, as the Hub last heard. */
+    passedOver: () =>
+      readHub(config.databasePath, (db) =>
+        db
+          .query(
+            `SELECT json_extract(w.value,'$.provider') FROM observation AS o,
+              json_each(o.details,'$.payload.accountWalls') AS w
+              WHERE o.source='host-status' AND o.observed_ms=
+                (SELECT MAX(observed_ms) FROM observation WHERE source='host-status')`,
+          )
+          .values(),
+      ).flat(),
     /** Every attempt of an issue, by how it ended. */
     attempts: (issue: Item) =>
       readHub(config.databasePath, (db) =>
@@ -463,6 +495,8 @@ globalThis.setTimeout = Object.assign(
       }
     },
     killBeforePullReport: () => writeFileSync(killBeforeReport, ""),
+    killRoundPushBefore: (step: "consume" | "reconcile" | "work/result") =>
+      writeFileSync(killPushAt, step),
     expireLease: () => program.clock.set(310_000),
     locks: (issue: Item) =>
       readHub(config.databasePath, (db) =>

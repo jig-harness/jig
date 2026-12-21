@@ -27,19 +27,23 @@ const UNSETTLED = sql.raw(
 interface EarlierRound {
   readonly attempt: number;
   readonly round: DriveRound;
+  readonly comparisonRefused: boolean;
 }
 
 function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
   return db
-    .all<{ attempt_no: bigint; round: string }>(
-      sql`SELECT r.attempt_no,json_extract(o.payload,'$.round') AS round FROM attempt_recovery AS r
+    .all<{ attempt_no: bigint; round: string; moved: bigint | null }>(
+      sql`SELECT r.attempt_no,json_extract(o.payload,'$.round') AS round,
+        json_extract(a.proposal,'$.roundComparisonMoved') AS moved FROM attempt_recovery AS r
+        JOIN attempt AS a ON a.p=r.p AND a.work_id=r.work_id AND a.attempt_no=r.attempt_no
         JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
         WHERE r.p='work' AND r.work_id=${workId} AND json_extract(o.payload,'$.round') IS NOT NULL
         ORDER BY r.attempt_no`,
     )
-    .map(({ attempt_no, round }) => ({
+    .map(({ attempt_no, round, moved }) => ({
       attempt: Number(attempt_no),
       round: parseStoredJson(round) as DriveRound,
+      comparisonRefused: Number(moved) === 1,
     }));
 }
 
@@ -166,12 +170,22 @@ export function roundState(db: Queries, workId: string, nowMs: number) {
     answered: answeredPoints(db, workId),
     rounds: bound,
   });
+  const refused = rounds.some(
+    ({ comparisonRefused, round }) =>
+      comparisonRefused &&
+      round.headSha === pull.headSha &&
+      round.baseSha === pull.baseSha &&
+      (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
+  );
   const task = rounds.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
   return {
     ref,
     rounds: rounds.length,
-    decision,
+    decision:
+      refused && decision.kind === "round"
+        ? ({ kind: "wait", reason: "comparison-refused" } as const)
+        : decision,
     ...(newest ? { newest } : {}),
   };
 }

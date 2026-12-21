@@ -5,6 +5,7 @@
 // The harness sees which host is asked for and never what is said to it.
 import { once } from "node:events";
 import { connect, createServer, type Server, type Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import type { Environment } from "./agent-env.ts";
 import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 
@@ -43,8 +44,12 @@ export function modelHostOf(env: Environment): Outcome<ModelHost> {
       );
 }
 
+/** The `host:port` authority a CONNECT request names, with brackets around an IPv6 literal. */
+export const authorityOf = ({ host, port }: ModelHost): string =>
+  `${host.includes(":") && !host.startsWith("[") ? `[${host}]` : host}:${port}`;
+
 /** Passes bytes both ways until either side ends, and then ends both. */
-function join(a: Socket, b: Socket): void {
+function join(a: Duplex, b: Duplex): void {
   for (const [from, to] of [
     [a, b],
     [b, a],
@@ -56,9 +61,20 @@ function join(a: Socket, b: Socket): void {
   }
 }
 
-/** Connects `client` to the model, and ends the connection with the client however early it goes. */
-function connectTo(model: ModelHost, client: Socket, rest: Buffer): void {
-  const upstream = connect(model.port, model.host);
+/** Connects `client` to `model` for a CONNECT tunnel, tracking both ends when `tracked` is given. */
+export function tunnelConnect(
+  model: ModelHost,
+  client: Duplex,
+  rest: Buffer,
+  tracked?: Set<Duplex>,
+): void {
+  const upstream = connect(model.port, model.host.replace(/^\[|\]$/g, ""));
+  if (tracked !== undefined) {
+    tracked.add(client);
+    tracked.add(upstream);
+    client.once("close", () => tracked.delete(client));
+    upstream.once("close", () => tracked.delete(upstream));
+  }
   const giveUp = (): void => {
     client.destroy();
   };
@@ -71,7 +87,7 @@ function connectTo(model: ModelHost, client: Socket, rest: Buffer): void {
     // From here on, what the model said last still reaches the client.
     upstream.off("close", giveUp);
     client.write(answer("200 Connection Established"));
-    upstream.write(rest);
+    if (rest.length > 0) upstream.write(rest);
     join(client, upstream);
   });
 }
@@ -88,10 +104,10 @@ function admit(client: Socket, models: readonly ModelHost[]): void {
     client.setTimeout(0);
     const [line] = held.toString("latin1", 0, Math.max(end, 0)).split("\r\n");
     const model = models.find(
-      ({ host, port }) => line === `CONNECT ${host}:${port} HTTP/1.1`,
+      (entry) => line === `CONNECT ${authorityOf(entry)} HTTP/1.1`,
     );
     if (model !== undefined && end <= HEAD_BYTES)
-      connectTo(model, client, held.subarray(end + HEAD_END.length));
+      tunnelConnect(model, client, held.subarray(end + HEAD_END.length));
     else client.end(answer("403 Forbidden"));
   };
   client.setTimeout(HEAD_MS, () => client.destroy());

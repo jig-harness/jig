@@ -682,8 +682,14 @@ describe("Linear end-to-end host lifecycle", () => {
           runners: [{ name: "claude", kind: "claude", slots: 1 } as Runner],
           limit: 1,
         },
+        () => true,
         () => undefined,
       ),
+      {
+        isUsable: () => true,
+        ready: async () => ({}),
+        learn: () => undefined,
+      } as never,
       new AbortController().signal,
     );
     try {
