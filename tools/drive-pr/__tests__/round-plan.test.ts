@@ -7,7 +7,13 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -294,6 +300,33 @@ process.stdout.write(JSON.stringify({ validation: { localChecks: ['echo stub-che
       );
     },
   );
+
+  // A bare commit at a multi-commit cherry-pick's stop removes
+  // CHERRY_PICK_HEAD but leaves the commits still to apply in
+  // `sequencer/todo`, with a clean tree.
+  it("refuses a multi-commit cherry-pick concluded at a stop with a bare commit", () => {
+    mustGit("checkout", "-q", "-b", "incoming", "origin/develop");
+    writeFileSync(join(dir, "a.txt"), "incoming\n");
+    mustGit("commit", "-q", "-am", "incoming change");
+    writeFileSync(join(dir, "c.txt"), "still to apply\n");
+    mustGit("add", "c.txt");
+    mustGit("commit", "-q", "-m", "incoming follow-up");
+    mustGit("checkout", "-q", "main");
+    expectGitExit(1, "cherry-pick", "origin/develop..incoming");
+    writeFileSync(join(dir, "a.txt"), "branch, with incoming\n");
+    mustGit("add", "a.txt");
+    mustGit("commit", "-q", "--no-edit");
+    expect(existsSync(join(dir, ".git", "CHERRY_PICK_HEAD"))).toBe(false);
+    expect(mustGit("status", "--porcelain")).toBe("");
+    const r = roundPlan();
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain(
+      "an unconcluded git operation is present (sequencer/todo)",
+    );
+    expect(r.stderr).toContain("git cherry-pick --continue");
+    expect(r.stderr).toContain("git revert --continue");
+    expect(r.stdout).not.toContain("echo stub-check");
+  });
 
   // The rest are synthesized: the probe reads marker existence, and each is
   // what git leaves behind for its paused operation.

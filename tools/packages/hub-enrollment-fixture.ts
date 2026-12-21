@@ -55,6 +55,7 @@ import {
 import { publicationActions } from "../../packages/hub/src/viewer/publication-actions.ts";
 import { workDispatchActions } from "../../packages/hub/src/viewer/work-dispatch.ts";
 import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
+import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
 import {
   workReadHandlers,
   type WorkReadOptions,
@@ -254,6 +255,7 @@ export async function openHub(
     const feed = feedReads(views);
     const viewReads = {
       ...workReadHandlers(views),
+      ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),
       ...feed.handlers,
       ...(options.dashboardApprovalHosts
         ? publicationActions({

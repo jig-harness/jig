@@ -1,5 +1,6 @@
 // Scope: the rollout status that the dashboard and the administrator's command
 // both show. It names no host route, so a browser bundle can hold it.
+import type { RouteBinding } from "../contract/binding-runtime.ts";
 import {
   boundedString,
   closed,
@@ -93,3 +94,22 @@ export const isRolloutStatusRequest = (
 export const isRolloutStatusReply = (
   value: unknown,
 ): value is RolloutStatusReply => STATUS_REPLY(value, "rollout.status").ok;
+
+/** The dashboard's read of the status. The frozen contract does not have it, so
+ * the Hub and the dashboard each add it to their own routes. */
+export const ROLLOUT_STATUS_ROUTE = {
+  name: "rollout.status",
+  opIds: [],
+  endpoints: (["feed", "auth"] as const).map((listener) => ({
+    method: "POST",
+    path: ROLLOUT_STATUS_PATH,
+    listener,
+    direction: "client-to-hub",
+  })),
+  version: 1,
+  idempotencyClass: "read-idempotent",
+  capabilities: ["health.read", "fleet.read"],
+  request: { kind: "rollout.status", check: isRolloutStatusRequest },
+  replies: [{ kind: "rollout.status", check: isRolloutStatusReply }],
+  deliveries: [],
+} satisfies RouteBinding;

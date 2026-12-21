@@ -64,7 +64,11 @@ import { definedFields } from "../defined-fields.ts";
 import { fail } from "./cli.ts";
 import { drivenBranchName } from "./driven-branch.ts";
 import { consumerRoot, remoteName } from "../consumer.ts";
-import { gitCallTimeoutSeconds, readTimeoutEnv } from "./proc.ts";
+import {
+  gitCallTimeoutSeconds,
+  gitOperationAdvice,
+  readTimeoutEnv,
+} from "./proc.ts";
 import { repoOfUrl } from "./repo-url.ts";
 
 /**
@@ -82,7 +86,7 @@ export function refuseOpenOperation(marker: string): never {
       ? "This conflict-resolve round did not start it: finish that merge, or abort it and start over, as SKILL.md § 0 says."
       : marker === "MERGE_HEAD"
         ? "The round inherits it: with every conflict resolved, run round-plan.ts (it plans an open merge) and what it prints, conclude the merge with a commit, then re-run this; with conflicts left, resolve them or abort it (git merge --abort). SKILL.md § 5 says how."
-        : "Conclude or abort it first: git merge --abort / git cherry-pick --abort / git revert --abort / git rebase --abort",
+        : `Conclude or abort it first: ${gitOperationAdvice(marker)}.`,
   );
 }
 

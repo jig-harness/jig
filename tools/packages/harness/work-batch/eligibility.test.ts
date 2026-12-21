@@ -10,8 +10,18 @@ import {
   sanitizeForDisplay,
   stateStanding,
 } from "../../../../packages/harness/src/skills/work-batch/lib/eligibility.ts";
+import { gapLines } from "../../../../packages/harness/src/skills/work-batch/lib/gaps.ts";
 import { parseCatalog } from "../../../../plugin/shared/change-areas/change-areas-catalog.ts";
-import { issue, policy, relabel } from "./helpers.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  areaNamedBy,
+  batchPolicy,
+  policyFrom,
+} from "../../../../packages/harness/src/skills/work-batch/lib/policy.ts";
+import { lintTaxonomyText } from "../../../../plugin/shared/taxonomy/taxonomy.ts";
+import { catalog, issue, OVERLAY, policy, relabel } from "./helpers.ts";
 
 const none = { claimed: new Set<string>() };
 const P = policy({
@@ -279,6 +289,130 @@ describe("context labels the configuration does not know", () => {
         none,
       ),
     ).toBeNull();
+  });
+});
+
+describe("context labels the label taxonomy declares", () => {
+  // Context labels no route and no catalog area names, declared by the
+  // taxonomy, beside a category outside the context prefixes.
+  const TAXONOMY = `version: 1
+types: [{ id: bug }, { id: feature }, { id: chore }]
+statuses: [{ id: todo }]
+flags: []
+categories:
+  - id: domain
+    prefix: "domain:"
+    labels: [{ id: ledger }]
+  - id: agent
+    prefix: "agent:"
+    labels: [{ id: frontend }]
+  - id: area
+    prefix: "area:"
+    labels: [{ id: frontend }]
+  - id: team
+    prefix: "team:"
+    labels: [{ id: core }]
+`;
+  const taxonomy = () => {
+    const lint = lintTaxonomyText(TAXONOMY);
+    expect(lint.problems).toEqual([]);
+    return lint.taxonomy;
+  };
+  const declared = batchPolicy(OVERLAY, catalog(), null, taxonomy());
+  const only = (label: string) =>
+    issue("ENG-1", { labels: ["small", "web", "bug", label] });
+
+  it("admits an issue whose only context label the taxonomy declares", () => {
+    for (const label of ["domain:ledger", "agent:frontend", "area:frontend"])
+      expect(excludeReason(only(label), declared, none)).toBeNull();
+  });
+
+  it("still holds back an unknown area-shaped label beside other context", () => {
+    const candidate = only("domain:ledger");
+    candidate.labels.push("area:fronted");
+    expect(excludeReason(candidate, declared, none)).toEqual({
+      kind: "unknown-area-label",
+      labels: ["area:fronted"],
+    });
+  });
+
+  it("does not report a taxonomy context label as a labelling-gap blocker", () => {
+    const gap = {
+      identifier: "ENG-1",
+      title: "Without a size",
+      url: null,
+      labels: ["web", "bug", "area:frontend"],
+      missing: ["size" as const],
+      isEpic: false,
+    };
+    expect(gapLines([gap], declared).at(-1)).toBe(
+      "  ENG-1  Without a size  (no size)",
+    );
+  });
+
+  it("still holds back a context label the taxonomy does not declare", () => {
+    expect(excludeReason(only("domain:typo"), declared, none)).toEqual({
+      kind: "unknown-context-label",
+      labels: ["domain:typo"],
+    });
+  });
+
+  it("adds no label outside the context prefixes, and names no area", () => {
+    expect(declared.knownContextLabels).not.toContain("team:core");
+    expect(declared.knownAreaLabels).not.toContain("area:frontend");
+    expect(areaNamedBy(declared, "area:frontend")).toBeUndefined();
+    expect(declared.areaLabelPrefixes).toEqual(policy().areaLabelPrefixes);
+  });
+
+  it("is unchanged with no taxonomy", () => {
+    expect(batchPolicy(OVERLAY, catalog()).knownContextLabels).toEqual(
+      policy().knownContextLabels,
+    );
+    expect(excludeReason(only("domain:ledger"), policy(), none)).toEqual({
+      kind: "unknown-context-label",
+      labels: ["domain:ledger"],
+    });
+  });
+
+  it("still requires a known area for an area-prefixed agent route without a taxonomy", () => {
+    const routed = policy({
+      do_item: {
+        agents: {
+          codearea_areas: { "area:billing": "billing" },
+          labels: { "area:frontend": "frontend-dev" },
+        },
+      },
+    });
+    expect(excludeReason(only("area:frontend"), routed, none)).toEqual({
+      kind: "unknown-area-label",
+      labels: ["area:frontend"],
+    });
+  });
+
+  it("reads the taxonomy issue_tracker.taxonomy names from the repository", () => {
+    const dir = mkdtempSync(join(tmpdir(), "work-batch-taxonomy-"));
+    try {
+      writeFileSync(join(dir, "labels.yaml"), TAXONOMY);
+      const read = (setting?: string) =>
+        policyFrom(
+          {
+            ...OVERLAY,
+            issue_tracker: {
+              ...(OVERLAY.issue_tracker as Record<string, unknown>),
+              ...(setting === undefined ? {} : { taxonomy: setting }),
+            },
+          },
+          catalog(),
+          dir,
+        );
+      // With a taxonomy, type is the issue's facet.
+      const typed = { ...only("domain:ledger"), type: "bug" };
+      expect(excludeReason(typed, read("labels.yaml"), none)).toBeNull();
+      // The default label-taxonomy.yaml is absent: nothing is added.
+      expect(read().knownContextLabels).toEqual(policy().knownContextLabels);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
