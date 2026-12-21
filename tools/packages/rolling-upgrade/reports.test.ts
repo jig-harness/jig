@@ -171,6 +171,10 @@ test("a host waits for its permission until another one serves, unless the pause
   });
   await world.present();
   expect(await first.askSwitch(ask)).toMatchObject({ status: 200 });
+  // What was given once is told again, whoever left since.
+  world.scratch.advance(3 * MINUTE);
+  await world.present(first);
+  expect(await first.askSwitch(ask)).toMatchObject({ status: 200 });
 
   const alone = await started();
   await using _alone = alone.world;
