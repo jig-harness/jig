@@ -54,11 +54,11 @@ import {
   type CorpusRole,
 } from "./terminal-states-corpus.ts";
 import {
-  closeTypeScriptService,
   createSingleFileProgram,
   type FileChecker,
   type ResolvedSymbol,
   requireFreshModule,
+  withProgramBuildBudget,
 } from "./terminal-states-ts-service.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { delimiter, relative, resolve } from "node:path";
@@ -71,7 +71,7 @@ import {
   TERMINAL_STATES,
 } from "../../../packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts";
 
-export { closeTypeScriptService };
+export { closeTypeScriptService } from "./terminal-states-ts-service.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 
@@ -3924,7 +3924,7 @@ export async function checkDriveStatusBindings(
   return 0;
 }
 
-export async function runCheck(): Promise<number> {
+export const runCheck = withProgramBuildBudget(async (): Promise<number> => {
   const corpus = scanDocumentedCorpus();
   if (typeof corpus === "number") return corpus;
   const corpusProblem = reportCorpusProblems(corpus);
@@ -3966,4 +3966,4 @@ export async function runCheck(): Promise<number> {
   );
   console.log("   the surrounding sentence describing it is still correct.");
   return 0;
-}
+});
