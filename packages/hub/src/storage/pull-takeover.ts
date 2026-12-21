@@ -75,6 +75,22 @@ export function takenFor(
     });
 }
 
+/** All pull requests that were ever taken over and the work named for them, in
+ * one read. */
+export const everTaken = (db: Queries): ReadonlySet<string> =>
+  new Set(
+    db
+      .all<{ p: string; entity: string; binding: string }>(
+        sql`SELECT DISTINCT e.p,e.entity,e.binding FROM partition_head AS h CROSS JOIN event_record AS e
+          WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p AND e.family=${FAMILY}`,
+      )
+      .flatMap(({ p: partition, entity: item, binding }) => [
+        workIdOf({ partition, item }) ?? [],
+        binding,
+      ])
+      .flat(),
+  );
+
 /** The pull requests that were taken over and close this issue, whatever issue
  * a person named for them. */
 function takenThatClose(db: Queries, issue: string): readonly string[] {

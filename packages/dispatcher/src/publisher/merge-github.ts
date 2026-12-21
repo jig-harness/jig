@@ -28,10 +28,29 @@ interface Github {
   readonly token: (repo: string) => string;
   readonly identity: "app" | "publisher";
   readonly fetch?: typeof fetch;
+  /** Methods already sent in this publisher process, preserved across ticks. */
+  readonly sentMethods?: Map<string, MergeMethod>;
+}
+export type MergeMethod = "merge" | "squash";
+export interface MergeChoice {
+  readonly method: MergeMethod;
+  readonly title?: string;
+}
+export interface AllowedMethods {
+  readonly merge: boolean;
+  readonly squash: boolean;
 }
 type Inspection =
-  | { readonly kind: "ready"; readonly evidence: string }
-  | { readonly kind: "access-ended" | "waiting" };
+  | {
+      readonly kind: "ready";
+      readonly evidence: string;
+      readonly method: MergeMethod;
+      readonly allowed: AllowedMethods;
+      readonly title?: string;
+    }
+  | { readonly kind: "access-ended" }
+  /** `reason` says in plain words why no merge method can be used. */
+  | { readonly kind: "waiting"; readonly reason?: string };
 
 const record = (value: unknown): Json =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -142,20 +161,149 @@ function cleanPull(
   return pull;
 }
 
-function readyEvidence(
+const asObject = (value: unknown): Json | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Json)
+    : undefined;
+
+/** Which merge methods one branch rule allows, or undefined when unreadable. */
+function ruleAllowance(raw: unknown): AllowedMethods | undefined {
+  const entry = asObject(raw);
+  if (!entry || typeof entry.type !== "string") return undefined;
+  if (entry.type === "required_linear_history")
+    return { merge: false, squash: true };
+  if (entry.type !== "pull_request") return { merge: true, squash: true };
+  const params =
+    entry.parameters === undefined ? {} : asObject(entry.parameters);
+  if (!params) return undefined;
+  const methods = params.allowed_merge_methods;
+  if (methods === undefined) return { merge: true, squash: true };
+  if (!Array.isArray(methods)) return undefined;
+  return {
+    merge: methods.includes("merge"),
+    squash: methods.includes("squash"),
+  };
+}
+
+/** Which merge methods every `pull_request` and `required_linear_history`
+ * branch rule allows, or undefined when any rule entry cannot be read. */
+function rulesetMethods(rules: readonly unknown[]): AllowedMethods | undefined {
+  let merge = true;
+  let squash = true;
+  for (const raw of rules) {
+    const allowed = ruleAllowance(raw);
+    if (!allowed) return undefined;
+    merge = merge && allowed.merge;
+    squash = squash && allowed.squash;
+  }
+  return { merge, squash };
+}
+
+function methodFromYaml(
+  text: string,
+):
+  | { readonly ok: true; readonly method?: MergeMethod }
+  | { readonly ok: false } {
+  let parsed: unknown;
+  try {
+    parsed = Bun.YAML.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return { ok: false };
+    throw error;
+  }
+  const root = asObject(parsed);
+  if (!root) return { ok: false };
+  if (root.pull_requests === undefined) return { ok: true };
+  const pulls = asObject(root.pull_requests);
+  if (!pulls) return { ok: false };
+  if (pulls.merge === undefined) return { ok: true };
+  const merge = asObject(pulls.merge);
+  if (!merge) return { ok: false };
+  if (merge.method === undefined) return { ok: true };
+  return merge.method === "merge" || merge.method === "squash"
+    ? { ok: true, method: merge.method }
+    : { ok: false };
+}
+
+/** The repository's own choice from `.config/jig.yaml` on the base branch, or
+ * `{ ok: false }` when the file is unreadable or names an unsupported method. */
+function configuredMethod(
+  baseTarget: Json,
+):
+  | { readonly ok: true; readonly method?: MergeMethod }
+  | { readonly ok: false } {
+  if (!("file" in baseTarget)) return { ok: false };
+  if (baseTarget.file === null) return { ok: true };
+  const file = asObject(baseTarget.file);
+  if (!file) return { ok: false };
+  const blob = asObject(file.object);
+  if (
+    !blob ||
+    !sha(blob.oid) ||
+    blob.__typename !== "Blob" ||
+    blob.isTruncated !== false ||
+    typeof blob.text !== "string" ||
+    blob.text.length > 256_000
+  )
+    return { ok: false };
+  return methodFromYaml(blob.text);
+}
+
+const METHOD =
+  "`pull_requests.merge.method` in .config/jig.yaml on the base branch";
+
+/** Decide the merge method before sending. A method must be allowed by both
+ * the repository settings and every applicable branch rule. */
+function chooseMethod(
+  repo: Json,
+  ruleset: AllowedMethods,
+  configured: ReturnType<typeof configuredMethod>,
+):
+  | { readonly method: MergeMethod; readonly allowed: AllowedMethods }
+  | { readonly reason: string } {
+  if (!configured.ok)
+    return {
+      reason: `Nothing was merged: ${METHOD} is not merge or squash, or the file cannot be read`,
+    };
+  if (
+    typeof repo.mergeCommitAllowed !== "boolean" ||
+    typeof repo.squashMergeAllowed !== "boolean"
+  )
+    return {
+      reason:
+        "Nothing was merged: GitHub did not say which merge methods the repository allows",
+    };
+  const allowed: AllowedMethods = {
+    merge: repo.mergeCommitAllowed && ruleset.merge,
+    squash: repo.squashMergeAllowed && ruleset.squash,
+  };
+  const wanted = configured.method ?? (allowed.merge ? "merge" : "squash");
+  if (allowed[wanted]) return { method: wanted, allowed };
+  return {
+    reason: configured.method
+      ? `Nothing was merged: ${METHOD} asks for ${wanted}, which the repository or a branch rule does not allow`
+      : "Nothing was merged: the repository and its branch rules allow neither a merge commit nor a squash",
+  };
+}
+
+function readyInspection(
   value: unknown,
   target: Target,
   identity: Github["identity"],
-): string | undefined {
+  ruleset: AllowedMethods,
+): Inspection {
   const pull = cleanPull(value, target, identity);
-  if (!pull) return undefined;
+  if (!pull) return { kind: "waiting" };
+  const repo = record(record(record(value).data).repository);
   const head = record(record(pull.headRef).target);
+  const baseTarget = record(record(pull.baseRef).target);
   const threads = nodes(pull.reviewThreads);
   const labels = nodes(pull.labels);
   const checks =
     head.statusCheckRollup === null
       ? []
       : nodes(record(head.statusCheckRollup).contexts);
+  const chosen = chooseMethod(repo, ruleset, configuredMethod(baseTarget));
   if (
     head.oid !== target.headSha ||
     !threads ||
@@ -167,8 +315,19 @@ function readyEvidence(
       DEFAULT_HOLD_LABELS.includes(String(record(label).name)),
     )
   )
-    return undefined;
-  return mergeReadFingerprint(pull);
+    return { kind: "waiting" };
+  if ("reason" in chosen) return { kind: "waiting", reason: chosen.reason };
+  const title =
+    typeof pull.title === "string"
+      ? pull.title.replace(/\s+/g, " ").trim()
+      : "";
+  return {
+    kind: "ready",
+    evidence: mergeReadFingerprint(pull),
+    method: chosen.method,
+    allowed: chosen.allowed,
+    ...(title ? { title } : {}),
+  };
 }
 
 function bypassEmpty(value: unknown) {
@@ -255,23 +414,43 @@ async function rulesetGuard(
   );
 }
 
-/** Whether GitHub's own rules hold this App back on the branch. A missing
- * rule, or one that cannot be read, does not establish a guard. */
-async function branchGuard(
+/** Active branch rules returned by GitHub, or undefined when unreadable or cut
+ * short at the page limit. */
+async function branchRules(
   request: ReturnType<typeof githubRequest>,
   repo: string,
   branch: string,
   signal?: AbortSignal,
-) {
+): Promise<readonly unknown[] | undefined> {
   const rules = await request(
     `${repo}/rules/branches/${branchPath(branch)}?per_page=${RULES_PAGE}`,
     "GET",
     undefined,
     signal,
   );
-  if (rules.status !== 200 || !Array.isArray(rules.body)) return false;
-  if (rules.body.length)
-    return await rulesetGuard(request, repo, branch, rules.body, signal);
+  return rules.status === 200 &&
+    Array.isArray(rules.body) &&
+    rules.body.length < RULES_PAGE
+    ? rules.body
+    : undefined;
+}
+
+/** Whether GitHub's own rules hold this App back on the branch, and which merge
+ * methods its active `pull_request` rules allow. A missing or unreadable rule
+ * does not establish a guard. */
+async function branchGuard(
+  request: ReturnType<typeof githubRequest>,
+  repo: string,
+  branch: string,
+  signal?: AbortSignal,
+): Promise<AllowedMethods | undefined> {
+  const rules = await branchRules(request, repo, branch, signal);
+  if (!rules) return undefined;
+  if (rules.length) {
+    return (await rulesetGuard(request, repo, branch, rules, signal))
+      ? rulesetMethods(rules)
+      : undefined;
+  }
   // Classic protection is readable only with access to Administration.
   const protection = await request(
     `${repo}/branches/${branchPath(branch)}/protection`,
@@ -281,11 +460,23 @@ async function branchGuard(
   );
   const policy = record(protection.body);
   const reviews = record(policy.required_pull_request_reviews);
-  return (
-    protection.status === 200 &&
+  const linear = record(policy.required_linear_history).enabled === true;
+  return protection.status === 200 &&
     record(policy.enforce_admins).enabled === true &&
     bypassEmpty(reviews.bypass_pull_request_allowances)
-  );
+    ? { merge: !linear, squash: true }
+    : undefined;
+}
+
+/** Which merge methods active branch rulesets allow for a publisher identity. */
+async function publisherRules(
+  request: ReturnType<typeof githubRequest>,
+  repo: string,
+  branch: string,
+  signal?: AbortSignal,
+): Promise<AllowedMethods | undefined> {
+  const rules = await branchRules(request, repo, branch, signal);
+  return rules ? rulesetMethods(rules) : undefined;
 }
 
 async function appGuards(
@@ -293,37 +484,77 @@ async function appGuards(
   request: ReturnType<typeof githubRequest>,
   target: Target,
   signal?: AbortSignal,
-) {
+): Promise<AllowedMethods | undefined> {
   const installation = await request(
     `${options.api}/installation/repositories?per_page=100`,
     "GET",
     undefined,
     signal,
   );
-  if (installation.status !== 200) return false;
+  if (installation.status !== 200) return undefined;
   const { repositories, total_count: total } = record(installation.body);
-  return (
-    Array.isArray(repositories) &&
-    repositories.length === total &&
-    repositories.some(
+  if (
+    !Array.isArray(repositories) ||
+    repositories.length !== total ||
+    !repositories.some(
       (repo) => String(record(repo).id) === target.repositoryId,
-    ) &&
-    (await branchGuard(
-      request,
-      `${options.api}/repos/${target.repo}`,
-      target.baseRef,
-      signal,
-    ))
+    )
+  )
+    return undefined;
+  return await branchGuard(
+    request,
+    `${options.api}/repos/${target.repo}`,
+    target.baseRef,
+    signal,
   );
 }
 
 const trailer = (target: Target) =>
   `Merge-requested-by: ${target.forgeLogin}\nMerge-request-id: ${target.requestId}`;
 
+const commitTitle = (target: Target, choice: MergeChoice) => {
+  if (choice.method === "squash") {
+    const clean = choice.title?.replace(/\s+/g, " ").trim();
+    if (clean)
+      return clean.endsWith(`(#${target.prNumber})`)
+        ? clean
+        : `${clean} (#${target.prNumber})`;
+  }
+  return `Merge pull request #${target.prNumber}`;
+};
+
+function parentsMatch(
+  parents: unknown,
+  target: Target,
+  method?: MergeMethod,
+): boolean {
+  if (!Array.isArray(parents)) return false;
+  const isMerge =
+    parents.length === 2 &&
+    record(parents[0]).sha === target.baseSha &&
+    record(parents[1]).sha === target.headSha;
+  const isSquash =
+    parents.length === 1 && record(parents[0]).sha === target.baseSha;
+  if (method === "merge") return isMerge;
+  if (method === "squash") return isSquash;
+  return isMerge || isSquash;
+}
+
 export function mergeGithub(options: Github) {
   const repoOf = (target: Target) => `${options.api}/repos/${target.repo}`;
   const pullOf = (target: Target) =>
     `${repoOf(target)}/pulls/${target.prNumber}`;
+  // Remembers which method this process sent for a wish so a later `verify`
+  // poll in the same process still enforces the exact expected parent shape.
+  const sentMethods = options.sentMethods ?? new Map<string, MergeMethod>();
+  const rememberMethod = (requestId: string, method: MergeMethod) => {
+    sentMethods.delete(requestId);
+    sentMethods.set(requestId, method);
+    if (sentMethods.size > 256) {
+      const oldest = sentMethods.keys().next().value;
+      if (oldest !== undefined) sentMethods.delete(oldest);
+    }
+  };
   return {
     async inspect(target: Target, signal?: AbortSignal): Promise<Inspection> {
       const request = githubRequest(options, target.repo);
@@ -344,11 +575,11 @@ export function mergeGithub(options: Github) {
         return { kind: "access-ended" };
       if (!["write", "maintain", "admin"].includes(String(permission)))
         return { kind: "waiting" };
-      if (
-        options.identity === "app" &&
-        !(await appGuards(options, request, target, signal))
-      )
-        return { kind: "waiting" };
+      const ruleset =
+        options.identity === "app"
+          ? await appGuards(options, request, target, signal)
+          : await publisherRules(request, repo, target.baseRef, signal);
+      if (!ruleset) return { kind: "waiting" };
       const [owner, name] = target.repo.split("/");
       const graphql = options.api.endsWith("/api/v3")
         ? options.api.replace(/\/v3$/, "/graphql")
@@ -362,24 +593,24 @@ export function mergeGithub(options: Github) {
         },
         signal,
       );
-      const evidence =
-        answer.status === 200
-          ? readyEvidence(answer.body, target, options.identity)
-          : undefined;
-      return evidence ? { kind: "ready", evidence } : { kind: "waiting" };
+      return answer.status === 200
+        ? readyInspection(answer.body, target, options.identity, ruleset)
+        : { kind: "waiting" };
     },
 
     async send(
       target: Target,
+      choice: MergeChoice = { method: "merge" },
       signal?: AbortSignal,
     ): Promise<Settlement | undefined> {
+      rememberMethod(target.requestId, choice.method);
       const sent = await githubRequest(options, target.repo)(
         `${pullOf(target)}/merge`,
         "PUT",
         {
           sha: target.headSha,
-          merge_method: "merge",
-          commit_title: `Merge pull request #${target.prNumber}`,
+          merge_method: choice.method,
+          commit_title: commitTitle(target, choice),
           commit_message: trailer(target),
         },
         signal,
@@ -392,8 +623,10 @@ export function mergeGithub(options: Github) {
 
     async observe(
       target: Target,
+      method?: MergeMethod,
       signal?: AbortSignal,
     ): Promise<Settlement | undefined> {
+      const expectedMethod = method ?? sentMethods.get(target.requestId);
       const request = githubRequest(options, target.repo);
       const read = await request(pullOf(target), "GET", undefined, signal);
       if (read.status !== 200) return undefined;
@@ -410,18 +643,17 @@ export function mergeGithub(options: Github) {
         return { kind: "contradicted" };
       const commit = await request(
         `${repoOf(target)}/commits/${mergeCommitSha}`,
+        "GET",
+        undefined,
+        signal,
       );
       if (commit.status !== 200) return undefined;
       const body = record(commit.body);
       const message = record(body.commit).message;
-      const parents = body.parents;
       return typeof message === "string" &&
         message.trimEnd().split(/\r?\n/).slice(-2).join("\n") ===
           trailer(target) &&
-        Array.isArray(parents) &&
-        parents.length === 2 &&
-        record(parents[0]).sha === target.baseSha &&
-        record(parents[1]).sha === target.headSha
+        parentsMatch(body.parents, target, expectedMethod)
         ? { kind: "merged", mergeCommitSha }
         : { kind: "contradicted" };
     },

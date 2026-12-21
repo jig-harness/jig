@@ -69,21 +69,36 @@ function requireProvisioned(storage: Config["storage"]) {
   checked("storage-unavailable", () => verifyStored(storage));
 }
 
+// One deadline over the whole stop (listeners, storage, and logger flush),
+// cancelled once the flush completes so late socket teardown cannot trigger it.
+function createShutdownDeadline(shutdownMs: number) {
+  let handle: ReturnType<typeof armShutdownDeadline> | undefined;
+  return {
+    arm() {
+      handle ??= armShutdownDeadline(shutdownMs, () => {
+        console.error(JSON.stringify({ event: "hub.shutdown-deadline" }));
+        process.kill(process.pid, "SIGKILL");
+      });
+    },
+    [Symbol.dispose]() {
+      handle?.cancel();
+    },
+  };
+}
+
 // The installed Hub owns the process. Signals only wake the main task,
 // which disposes the listeners, recovery log, database and logger in order.
 function termination(
   shutdownMs: number,
   clock: Pick<ReturnType<typeof createSystemClock>, "monotonicMs">,
+  armDeadline: () => void,
 ) {
   const stopped = Promise.withResolvers<void>();
   let startedAtMs: number | undefined;
   const notify = () => {
     if (startedAtMs !== undefined) return;
     startedAtMs = clock.monotonicMs();
-    armShutdownDeadline(shutdownMs, () => {
-      console.error(JSON.stringify({ event: "hub.shutdown-deadline" }));
-      process.kill(process.pid, "SIGKILL");
-    });
+    armDeadline();
     stopped.resolve();
   };
   const signals = ["SIGTERM", "SIGINT"] as const;
@@ -141,6 +156,7 @@ async function serve(
   config: Config,
   clock: ReturnType<typeof createSystemClock>,
   logger: BoundedLogger,
+  armDeadline: () => void,
 ) {
   const { storage, server, expectedManifestDigest, expectedPackageDigest } =
     config;
@@ -283,7 +299,7 @@ async function serve(
       inTurn,
     }),
   };
-  using stop = termination(config.shutdownMs, clock);
+  using stop = termination(config.shutdownMs, clock, armDeadline);
   let webhookRefusals = 0;
   const result = await startHub({
     ...server,
@@ -530,8 +546,9 @@ export async function run(command: "start" | "provision", args: string[]) {
         "hub.recovery-failure": FAILURE_EVENT,
       },
     });
+    using shutdownDeadline = createShutdownDeadline(config.shutdownMs);
     await using _flush = { [Symbol.asyncDispose]: () => logger.idle() };
-    await serve(config, clock, logger);
+    await serve(config, clock, logger, shutdownDeadline.arm);
     logger.log({ level: "info", event: "hub.stopped" });
   } catch (error) {
     console.error(diagnostic(error));

@@ -539,3 +539,28 @@ test("a Hub that dies on either side of the record knows it once or not at all",
   }
   expect(deaths).toBe(2);
 });
+
+test("the list shows of a pull request and its issue what each shows alone", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  show(on.reads, { more: CLOSES });
+  await on.takeOver();
+  await on.store().recordWorkControl({
+    requestId: "control-hold",
+    target: ISSUE_WORK,
+    action: "hold",
+    actor: "operator",
+    revision: 1,
+  });
+  const within = [String(REPO_ID)];
+  const alone = (id: string) => on.hub.hub.workItem(id, within);
+  const listed = (id: string) =>
+    on.hub.hub
+      .openWorkItems(within, 100, 0)
+      .items.find(({ workId }) => workId === id);
+  expect(listed(PULL_WORK)?.controls).toEqual(["hold"]);
+  expect(listed(PULL_WORK)).toEqual(alone(PULL_WORK));
+  await on.read({ more: { ...CLOSES, ...merged } });
+  expect(listed(ISSUE_WORK)?.settled?.settlement.outcome).toBe("merged");
+  expect(listed(ISSUE_WORK)).toEqual(alone(ISSUE_WORK));
+});

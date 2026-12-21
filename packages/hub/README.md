@@ -1123,8 +1123,17 @@ publisher token. This setting gives up GitHub's branch rules as an independent
 guard when the account can bypass them. The publisher requires GitHub to
 report the exact comparison as `CLEAN` before a send.
 
+The publisher makes a merge commit, or a squash where the repository or a
+ruleset allows only that. A repository that allows both names its choice in
+`pull_requests.merge.method` on the base branch. The confirmation in the
+dashboard does not name the method. When no method is usable, for example
+because the setting has another value or names one that GitHub does not allow,
+nothing is sent, the request keeps waiting until it expires, and the
+dispatcher's log says `merge-waiting` with the reason.
+
 GitHub's write pins the head. The publisher checks the base just before the
-write and checks both parents on read-back. If the base moves between the read
+write and checks the parents on read-back: the base and the head of a merge
+commit, the base alone of a squash. If the base moves between the read
 and the write, read-back can detect it after the merge.
 
 An unanswered send stays in Verifying. The publisher reads the pull request
@@ -1907,6 +1916,18 @@ the Hub reads only the other.
   closed, has the label `jig:hold`, is assigned to someone other than the
   configured `assignee`, or is in another started state than the configured
   `state`. A state in which a person closed the issue is kept after the merge.
+  Linear announces the claim's own writes to the Hub as well. Until the Hub has
+  read an announced change, it answers the next write or the launch with
+  `hub-busy`, and the host asks again for up to two minutes. The attempt's own
+  change then lets it go on. A person's ends it if it changes the state, the
+  assignee, a label, the title, the priority, the parent or a blocker. A new
+  description or comment does not, and the agent gets it. A claim that ends
+  before an agent starts gives the issue its earlier state and assignee back,
+  unless it was changed since. The host logs `claim-undone`, or `claim-left`
+  with the state it left. Such an end costs no attempt, but the third in a row
+  does, and the issue then waits for a person. A host that is killed during a
+  claim leaves the issue as it is: the attempt is not spent either, and the next
+  offer goes on with that claim.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
