@@ -59,6 +59,7 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
+import { proposalResult } from "./results.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
 import { neverPushed, savedApproval } from "./recovery.ts";
@@ -686,41 +687,12 @@ export function createPublisher(options: PublisherOptions) {
     pause: Work["pause"],
     prepared: Prepared,
   ) {
-    const { claim, proposal } = request;
-    const asked = asks(prepared);
-    const preview =
-      settings.dashboardApproval && asked ? prepared.preview : undefined;
-    const result: WorkResult = {
-      // The owner may turn the approval off while a proposal waits for it. That
-      // is another report, and a key stands for one report.
-      idempotencyKey: `proposal:${prepared.id}${preview ? ":dashboard" : asked ? "" : ":unasked"}`,
-      workId: claim.workId,
-      attempt: claim.attempt,
-      leaseId: claim.leaseId,
-      resultKind: "proposal",
-      outcome: "proposed",
-      evidenceRevision: claim.evidenceRevision,
-      ...(prepared.patchDigest ? { patchDigest: prepared.patchDigest } : {}),
-      ...(asked ? { approvalId: prepared.id } : {}),
-      ...(preview ? { publicationPreview: preview } : {}),
-      artifactDigests: proposal.artifacts.map(
-        ({ artifactId, kind, digest, sizeBytes }) => ({
-          artifactId,
-          kind,
-          digest,
-          sizeBytes,
-        }),
-      ),
-      usage: proposal.usage,
-      ...(request.executionMeta
-        ? { executionMeta: request.executionMeta }
-        : {}),
-      ...(proposal.learningSignals
-        ? { learningSignals: proposal.learningSignals }
-        : {}),
-      summary: proposal.summary,
-      completedAtMs: prepared.preparedAtMs,
-    };
+    const result = proposalResult(
+      request,
+      prepared,
+      asks(prepared),
+      settings.dashboardApproval,
+    );
     await pause.answered(() => options.report(result));
   }
 

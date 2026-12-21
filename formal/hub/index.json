@@ -1652,10 +1652,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "4d721d2ac282205e9cd9825a389e1df8dd0773ac9f847bbbb7a882b44bf5dd03",
+      "specSha256": "ed34568f161cc64482649e7b906a53a82e161300dcd04dfe2edc61eb89df3432",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "Account observations add advisory telemetry. The enrolled host and incarnation still control who may record a sample."
+      "unchangedReason": "The dependency recovery model checks who may record a status through the active enrollment and incarnation. It represents offer admission without numeric slot counts."
     },
     {
       "id": "OP-HOST-04",
@@ -1695,10 +1695,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "ffd05b974208fa62fe7d4fe851d1151007864e6809d04eace194dbf3dadbec2c",
+      "specSha256": "2a79808544aea0b8243a3f69d85fd7be152615f704426b9ce40ed6e34803f192",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Publisher approval gating for repair rounds and follow-ups is host policy; Hub work.result transitions are unchanged."
+      "unchangedReason": "Execution place adds optional measurement data. Result ownership, replay and publication transitions stay the same."
     },
     {
       "id": "OP-HOST-08",
@@ -2139,9 +2139,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "2bc25f24b2e6383e90769e4875fec89d6a3b5f51f4970b4fdcae932ae9370a57",
+      "specSha256": "d7319fb6f4c32e8624491b841e5dffd56bced6121b379027974b5829fa531840",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": ["instance-boundary"],
+      "unchangedReason": "The instance boundary model checks the grant for the requested work. The optional schema reserves display data and the Hub still sends the same work detail."
     },
     {
       "id": "OP-VIEW-06",
@@ -2241,12 +2242,12 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "829a65b5fe5128fb4290be86450b569bf9f6708b3f25104178582a5faf6bf4c6",
+      "specSha256": "a362f780401652ae80407cd1d6b63848a2803140a46feeb213577c82f7a89f2d",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The host list still filters by the live grant before reply. Null slot counts and the repository names left out are display data that no model rule reads."
+      "unchangedReason": "The host list filters rows by the live fleet grant. Optional capacity reasons are display data outside the modeled rules."
     },
     {
       "id": "OP-VIEW-16",

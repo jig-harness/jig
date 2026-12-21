@@ -26,7 +26,8 @@ import {
   tokenUse,
   SettingsProblem,
 } from "../publisher/settings.ts";
-import type { Finished, HostPorts } from "./attempt.ts";
+import type { HostPorts } from "./attempt.ts";
+import type { Finished } from "./finished.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";

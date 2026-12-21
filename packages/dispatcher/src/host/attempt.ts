@@ -11,6 +11,7 @@ import type {
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { HostConfig, Runner } from "./config.ts";
+import { executionDetails, type Finished } from "./finished.ts";
 import {
   type Answer,
   type CancelReason,
@@ -146,49 +147,6 @@ export interface LaunchLedger {
 interface Halt {
   readonly signal: AbortSignal;
   readonly stop: (reason: CancelReason) => void;
-}
-
-/** A finished attempt whose lease is still held. */
-export interface Finished {
-  readonly offer: Offer;
-  readonly grant: Grant;
-  readonly answer: Answer;
-  readonly executionMeta?: NonNullable<
-    import("@jig/protocol/contract").WorkResultRequest["payload"]["executionMeta"]
-  >;
-  /** What the agent left, if it proposed. It outlives the attempt. */
-  readonly files: string;
-  /** Ends when the attempt may do nothing more. */
-  readonly signal: AbortSignal;
-  /** Why the attempt may not act now, although it is not over. */
-  readonly obstacle: KeptLease["obstacle"];
-  /** Ask the hub about the lease now. */
-  readonly recheck: KeptLease["renewNow"];
-}
-
-function executionDetails(
-  hub: HostHub,
-  answer: Answer,
-  { procedure, model, effort }: Order["payload"]["execution"],
-  exitCode: number | null,
-  elapsedMs: number,
-): Pick<Finished, "executionMeta"> {
-  if (
-    answer.kind !== "proposed" ||
-    exitCode === null ||
-    !hub.acceptsExecutionPlace()
-  )
-    return {};
-  return {
-    executionMeta: {
-      procedure,
-      model,
-      ...(effort ? { effort } : {}),
-      exitCode,
-      durationMs: Math.min(86_400_000, Math.max(0, elapsedMs)),
-      place: "process",
-    },
-  };
 }
 
 export interface HostPorts {
