@@ -121,6 +121,8 @@ const EDGE = closed({
   direction: oneOf(["forward", "reverse"]),
   requiresDrain: bool,
   requiresHubHandover: bool,
+  /** The move itself was run, not only the steps on either side. */
+  exercised: bool,
   /** The old and the new software each read what the other one wrote. */
   readableBothWays: bool,
 });
@@ -207,8 +209,9 @@ export type SignedRevocation = ReadShape<typeof SIGNED_REVOCATION>;
 const FRESHNESS = closed({
   checkedAtMs: safeInt(1),
   highestSequence: safeInt(0),
-  /** Every revocation in force, so that a list with one missing is refused. */
-  revocationIds: listOf(id, 0, 256),
+  /** Every revocation in force and the digest of its body, so that a list with
+   * one missing, or with another body under a listed name, is refused. */
+  revocations: listOf(closed({ revocationId: id, digest }), 0, 256),
 });
 
 export const SIGNED_FRESHNESS = closed({

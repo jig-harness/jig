@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
+import { canonicalDigest } from "../../../packages/protocol/src/effect-journal.ts";
 import {
-  foreignPackage,
+  releaseProblem,
   type RunningSet,
   revokedBy,
   signBody,
-  stepsOf,
+  standsAt,
+  testedAt,
   type Transition,
   TRANSITION_SCHEMA,
   verifyFreshness,
@@ -68,6 +70,24 @@ test("a signed file is believed only as it was signed, by a pinned key", () => {
   ).toBe("invalid-artifact");
 });
 
+test("a release lists what every installation runs, for each platform", () => {
+  const codeWith = (change: Partial<typeof source>) =>
+    codeOf(verifyManifest(release.manifest({ ...source, ...change }), roots));
+  const without = (name: string) =>
+    source.components.filter(({ component }) => component !== name);
+  expect(codeWith({ components: without("harness") })).toBe("invalid-artifact");
+  expect(codeWith({ components: without("integration") })).toBe("ok");
+  const components = source.components.map((listed) =>
+    listed.component === "dispatcher"
+      ? { ...listed, platform: "linux-x64" }
+      : listed,
+  );
+  expect(codeWith({ components })).toBe("ok");
+  expect(
+    codeWith({ components, platforms: ["linux-x64", "darwin-arm64"] }),
+  ).toBe("invalid-artifact");
+});
+
 test("a signature made for one kind of file is none on another", () => {
   const signature = signBody(TRANSITION_SCHEMA, source, release.key);
   expect(
@@ -79,6 +99,11 @@ test("a signature made for one kind of file is none on another", () => {
 
 test("a transition needs its dates, a new sequence and complete evidence", () => {
   const { evidence, edges, steps } = transition;
+  const back = {
+    fromStep: "tools",
+    toStep: "harness",
+    direction: "reverse" as const,
+  };
   expect(checked({})).toBe("ok");
   expect(checked({ expiresAtMs: NOW })).toBe("expired-transition");
   expect(checked({ issuedAtMs: NOW + DAY })).toBe("invalid-artifact");
@@ -88,36 +113,76 @@ test("a transition needs its dates, a new sequence and complete evidence", () =>
     { evidence: { ...evidence, stepsExercised: ["baseline"] } },
     { edges: edges.map((edge) => ({ ...edge, readableBothWays: false })) },
     { edges: edges.map((edge) => ({ ...edge, toStep: "elsewhere" })) },
-    {
-      edges: edges.map((edge) => ({ ...edge, direction: "reverse" as const })),
-    },
+    // The way back was not tested against what the newer release wrote.
+    { edges: [...edges, { ...edges[0], ...back }] as Transition["edges"] },
+    { edges: edges.map((edge) => ({ ...edge, exercised: false })) },
+    // The last step stands alone.
+    { edges: edges.slice(0, -1) },
+    { platforms: ["linux-x64", "darwin-arm64"] },
     { steps: [...steps, ...steps.slice(0, 1)] },
   ])
     expect(checked(change)).toBe("incomplete-evidence");
 });
 
-test("a transition may name only packages of its two releases", () => {
-  expect(foreignPackage(transition, source, target)).toBeUndefined();
-  const [first, ...rest] = transition.steps;
+const verified = (manifest: typeof source) => ({
+  manifest,
+  digest: canonicalDigest(manifest),
+});
+const problemOf = (
+  change: Partial<Transition>,
+  [from, to] = [verified(source), verified(target)],
+) => releaseProblem({ ...transition, ...change }, from, to);
+
+test("a transition leads from its first release to its second one", () => {
+  expect(problemOf({})).toBeUndefined();
+  const again = verified({ ...source, sequence: 7 });
+  for (const releases of [
+    [again, verified(target)],
+    [verified(source), again],
+  ] as const)
+    expect(problemOf({}, [...releases])).toContain("not the manifests");
+  const { steps } = transition;
+  // It would start, or end, with a package of the other release.
+  expect(problemOf({ steps: steps.slice(1) })).toContain(next.hub);
+  expect(problemOf({ steps: steps.slice(0, -1) })).toContain(old.plugin);
   const other = packageSet("C");
-  const smuggled = {
-    ...transition,
-    steps: [
-      ...rest,
+  const smuggled = steps.map((step) => ({
+    ...step,
+    otherHosts: [
       {
-        ...first,
-        otherHosts: [
-          {
-            dispatcher: old.dispatcher,
-            harness: other.harness,
-            plugin: old.plugin,
-            integration: "absent-optional",
-          },
-        ],
+        dispatcher: old.dispatcher,
+        harness: other.harness,
+        plugin: old.plugin,
+        integration: "absent-optional" as const,
       },
     ],
-  } as Transition;
-  expect(foreignPackage(smuggled, source, target)).toContain(other.harness);
+  }));
+  expect(problemOf({ steps: smuggled })).toContain(other.harness);
+});
+
+test("a package listed for one tool or platform is not listed for others", () => {
+  const only = (name: string, scope: object) =>
+    verified({
+      ...target,
+      components: target.components.map((listed) =>
+        listed.component === name ? { ...listed, ...scope } : listed,
+      ),
+    });
+  const against = (to: ReturnType<typeof verified>, change = {}) =>
+    problemOf({ targetManifestDigest: to.digest, ...change }, [
+      verified(source),
+      to,
+    ]);
+  const steps = transition.steps.map((step, at, all) => ({
+    ...step,
+    toolPlugins: { codex: at === all.length - 1 ? next.plugin : old.plugin },
+  }));
+  const codex = only("plugin", { toolId: "codex" });
+  expect(against(only("plugin", {}), { steps })).toBeUndefined();
+  // The step's common plugin is for every tool, and this one is for one.
+  expect(against(codex, { steps })).toContain(next.plugin);
+  const elsewhere = only("dispatcher", { platform: "darwin-arm64" });
+  expect(against(elsewhere)).toContain(next.dispatcher);
 });
 
 const running = (change: Partial<RunningSet> = {}): RunningSet => ({
@@ -125,12 +190,13 @@ const running = (change: Partial<RunningSet> = {}): RunningSet => ({
   dispatcher: old.dispatcher,
   harness: old.harness,
   plugins: { "claude-code": old.plugin },
+  platform: "linux-x64",
   exchangeVersion: 2,
   schemaVersion: 8,
   ...change,
 });
 const namesOf = (set: RunningSet) =>
-  stepsOf(transition, set).map(({ step }) => step);
+  testedAt(transition, set).map(({ step }) => step);
 
 test("only a listed combination is allowed, never one inferred from pairs", () => {
   expect(namesOf(running())).toContain("writer");
@@ -141,6 +207,7 @@ test("only a listed combination is allowed, never one inferred from pairs", () =
   ).toEqual([]);
   expect(namesOf(running({ exchangeVersion: 3 }))).toEqual([]);
   expect(namesOf(running({ schemaVersion: 7 }))).toEqual([]);
+  expect(namesOf(running({ platform: "darwin-arm64" }))).toEqual([]);
   expect(
     namesOf(
       running({ plugins: { "claude-code": old.plugin, codex: next.plugin } }),
@@ -155,30 +222,74 @@ test("a tool with a plugin of its own is held to that plugin", () => {
     toolPlugins: { codex },
     otherHosts: [],
   }));
+  const own = { ...transition, steps };
   const set = running({ plugins: { "claude-code": old.plugin, codex } });
-  expect(stepsOf({ steps }, set)).not.toEqual([]);
+  expect(testedAt(own, set)).not.toEqual([]);
+  expect(testedAt(own, { ...set, plugins: { codex: old.plugin } })).toEqual([]);
+});
+
+test("a package that a host lacks passes only where its absence was tested", () => {
+  const { evidence } = transition;
+  const present = {
+    ...transition,
+    evidence: { ...evidence, absentPackages: [] },
+  };
+  expect(testedAt(present, running())).toEqual([]);
   expect(
-    stepsOf({ steps }, { ...set, plugins: { codex: old.plugin } }),
-  ).toEqual([]);
+    testedAt(present, running({ integration: old.integration })),
+  ).not.toEqual([]);
+  expect(testedAt(transition, running({ plugins: {} }))).toEqual([]);
+  const none = transition.steps.map((step) => ({
+    ...step,
+    plugin: "absent-optional" as const,
+    otherHosts: [],
+  }));
+  expect(
+    testedAt({ ...transition, steps: none }, running({ plugins: {} })),
+  ).not.toEqual([]);
+});
+
+test("a host stands only at the steps whose own packages it runs", () => {
+  const names = (set: RunningSet) =>
+    standsAt(transition, set).map(({ step }) => step);
+  // It was tested beside the last step too, and has not come that far.
+  expect(namesOf(running())).toContain("tools");
+  expect(names(running())).toEqual(["writer", "front", "app", "poller"]);
+  expect(names(running({ dispatcher: next.dispatcher }))).toEqual([
+    "dispatcher",
+  ]);
 });
 
 test("a list of revocations that lost one, or an older one, is refused", () => {
   const first = revocationOf(3, { componentDigests: [next.harness] });
-  const second = revocationOf(5, { manifestDigests: ["sha256:x"] });
+  const second = revocationOf(5, { manifestDigests: [old.hub] });
   const statement = release.freshness([first, second]);
-  const at = { nowMs: NOW, maxAgeMs: DAY, floor: 5 };
+  const last = { highestSequence: 5, checkedAtMs: NOW };
+  const at = { nowMs: NOW, maxAgeMs: DAY, last };
   const check = (known: (typeof first)[], limits = at, file = statement) =>
     codeOf(verifyFreshness(file, known, roots, limits));
   expect(check([first, second])).toBe("ok");
   expect(check([second])).toBe("incomplete-evidence");
   expect(check([first])).toBe("incomplete-evidence");
-  expect(check([first, second], { ...at, floor: 6 })).toBe("sequence-replay");
+  // The same name with another body withdraws something else.
+  expect(check([{ ...first, componentDigests: [] }, second])).toBe(
+    "incomplete-evidence",
+  );
+  const after = { ...last, highestSequence: 6 };
+  expect(check([first, second], { ...at, last: after })).toBe(
+    "sequence-replay",
+  );
+  const later = { ...last, checkedAtMs: NOW + 1 };
+  expect(check([first, second], { ...at, last: later })).toBe(
+    "sequence-replay",
+  );
   expect(check([first, second], { ...at, nowMs: NOW + 2 * DAY })).toBe(
     "revocation-stale",
   );
-  // An older statement cannot hide a revocation that this Hub already has.
+  // A statement that leaves one out does not hide what this Hub already has.
+  const none = { highestSequence: 0, checkedAtMs: 0 };
   expect(
-    check([first, second], { ...at, floor: 0 }, release.freshness([first])),
+    check([first, second], { ...at, last: none }, release.freshness([first])),
   ).toBe("incomplete-evidence");
   expect(
     revokedBy([first, second], { components: [old.harness, next.harness] }),

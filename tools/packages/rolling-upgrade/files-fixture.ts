@@ -107,6 +107,7 @@ export function transitionOf(
       direction: "forward" as const,
       requiresDrain: step === "dispatcher",
       requiresHubHandover: step === "writer",
+      exercised: true,
       readableBothWays: true,
     })),
     operations: { "host.hello": 2 },
@@ -123,7 +124,8 @@ export function transitionOf(
       substitutedBinaryRejected: true,
       expiredSessionRejected: true,
       reverseAgainstTargetState: false,
-      absentPackages: [],
+      // Only one host of a fleet runs the poller.
+      absentPackages: ["integration"],
       engines: ["sqlite"],
       platforms: ["linux-x64"],
       externalDependencies: [],
@@ -165,7 +167,10 @@ export function releaseKey() {
       const freshness = {
         checkedAtMs,
         highestSequence: Math.max(0, ...revocations.map((r) => r.sequence)),
-        revocationIds: revocations.map((r) => r.revocationId),
+        revocations: revocations.map((revocation) => ({
+          revocationId: revocation.revocationId,
+          digest: canonicalDigest(revocation),
+        })),
       };
       return {
         schema: FRESHNESS_SCHEMA,

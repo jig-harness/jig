@@ -2,6 +2,7 @@
 // signature by a pinned key, and what its contents must prove.
 import { canonicalDigest } from "../effect-journal.ts";
 import {
+  type ComponentName,
   FRESHNESS_SCHEMA,
   RELEASE_MANIFEST_SCHEMA,
   type ReleaseManifest,
@@ -59,6 +60,27 @@ export interface VerifiedManifest {
   readonly digest: string;
 }
 
+/** What every installation runs. The front, a poller and the plugins may be
+ * absent, and a step then says so. */
+const REQUIRED = ["hub", "app", "dispatcher", "harness"] as const;
+
+/** A package that names no platform runs on each. */
+function missingComponent({
+  components,
+  platforms,
+}: ReleaseManifest): string | undefined {
+  for (const name of REQUIRED)
+    for (const wanted of platforms)
+      if (
+        !components.some(
+          ({ component, platform }) =>
+            component === name && (platform ?? wanted) === wanted,
+        )
+      )
+        return `${name} for ${wanted}`;
+  return undefined;
+}
+
 export function verifyManifest(
   input: unknown,
   roots: readonly TrustRoot[],
@@ -74,6 +96,8 @@ export function verifyManifest(
   );
   if (new Set(names).size !== names.length)
     return refuse("invalid-artifact", "it lists a component twice");
+  const missing = missingComponent(manifest);
+  if (missing) return refuse("invalid-artifact", `it lists no ${missing}`);
   return ok({ manifest, digest: canonicalDigest(manifest) });
 }
 
@@ -95,10 +119,17 @@ function edgeProblem(
   { edges, evidence }: Transition,
   names: ReadonlySet<string>,
 ): string | undefined {
-  for (const { fromStep, toStep, direction, readableBothWays } of edges) {
+  for (const {
+    fromStep,
+    toStep,
+    direction,
+    exercised,
+    readableBothWays,
+  } of edges) {
     const edge = `${fromStep} to ${toStep}`;
     if (!names.has(fromStep) || !names.has(toStep) || fromStep === toStep)
       return `${edge} is not between two of its steps`;
+    if (!exercised) return `${edge} was not exercised`;
     if (direction === "reverse" && !evidence.reverseAgainstTargetState)
       return `${edge} was not tested against what the newer release wrote`;
     if (!readableBothWays) return `${edge} is not readable in both directions`;
@@ -106,8 +137,19 @@ function edgeProblem(
   return undefined;
 }
 
+/** The first step that the forward edges do not lead to from the first one. The
+ * last step is where the target release runs, so it must be among them. */
+function unreachable({ steps, edges }: Transition): string | undefined {
+  const reached = new Set(steps.slice(0, 1).map(({ step }) => step));
+  // A set visits what is added to it on the way.
+  for (const from of reached)
+    for (const { fromStep, toStep, direction } of edges)
+      if (fromStep === from && direction === "forward") reached.add(toStep);
+  return steps.find(({ step }) => !reached.has(step))?.step;
+}
+
 function evidenceProblem(transition: Transition): string | undefined {
-  const { steps, evidence } = transition;
+  const { steps, evidence, platforms } = transition;
   const names = new Set(steps.map(({ step }) => step));
   if (names.size !== steps.length) return "it lists a step twice";
   const untested = steps.find(
@@ -115,9 +157,12 @@ function evidenceProblem(transition: Transition): string | undefined {
   );
   if (untested) return `step ${untested.step} was not exercised`;
   const missing = REQUIRED_EVIDENCE.find((name) => !evidence[name]);
-  return missing
-    ? `the evidence lacks ${missing}`
-    : edgeProblem(transition, names);
+  if (missing) return `the evidence lacks ${missing}`;
+  const platform = platforms.find((p) => !evidence.platforms.includes(p));
+  if (platform) return `it was not tested on ${platform}`;
+  const cut = unreachable(transition);
+  if (cut) return `no forward edges lead to step ${cut}`;
+  return edgeProblem(transition, names);
 }
 
 export interface VerifiedTransition {
@@ -152,51 +197,98 @@ export function verifyTransition(
   return ok({ transition, digest: canonicalDigest(transition) });
 }
 
-type Listed = Pick<ReleaseManifest, "components">;
-
-function stepPackages(step: TransitionStep): readonly string[] {
-  const { hub, app, front, otherHosts = [] } = step;
-  return [
-    ...[`hub ${hub}`, `app ${app}`, `front ${front}`],
-    ...[step, ...otherHosts].flatMap((host) => [
-      `dispatcher ${host.dispatcher}`,
-      `harness ${host.harness}`,
-      `integration ${host.integration}`,
-      ...[host.plugin, ...Object.values(host.toolPlugins ?? {})].map(
-        (plugin) => `plugin ${plugin}`,
-      ),
-    ]),
-  ].filter((name) => !name.endsWith(" absent-optional"));
+interface Named {
+  readonly component: ComponentName;
+  readonly digest: string;
+  readonly toolId?: string;
 }
 
-/** The first package of a step that neither release lists. A transition moves
- * between two releases, so it may name nothing else. */
-export function foreignPackage(
-  { steps }: Transition,
-  source: Listed,
-  target: Listed,
-): string | undefined {
-  const listed = new Set(
-    [...source.components, ...target.components].map(
-      ({ component, digest }) => `${component} ${digest}`,
+type StepHost = Pick<
+  TransitionStep,
+  "dispatcher" | "harness" | "integration" | "plugin" | "toolPlugins"
+>;
+
+/** The packages of a host, a plugin with the tool it is for. */
+const hostPackages = (host: StepHost): readonly Named[] =>
+  [
+    { component: "dispatcher", digest: host.dispatcher } as const,
+    { component: "harness", digest: host.harness } as const,
+    { component: "integration", digest: host.integration } as const,
+    { component: "plugin", digest: host.plugin } as const,
+    ...Object.entries(host.toolPlugins ?? {}).map(([toolId, digest]) => ({
+      component: "plugin" as const,
+      digest,
+      toolId,
+    })),
+  ].filter(({ digest }) => digest !== "absent-optional");
+
+const ownPackages = (step: TransitionStep): readonly Named[] =>
+  [
+    { component: "hub", digest: step.hub } as const,
+    { component: "app", digest: step.app } as const,
+    { component: "front", digest: step.front } as const,
+    ...hostPackages(step),
+  ].filter(({ digest }) => digest !== "absent-optional");
+
+/** Whether a release lists a package for each platform of the transition. */
+const lists = (
+  { components }: ReleaseManifest,
+  platforms: readonly string[],
+  named: Named,
+): boolean =>
+  platforms.every((wanted) =>
+    components.some(
+      ({ component, digest, platform, toolId }) =>
+        component === named.component &&
+        digest === named.digest &&
+        (platform ?? wanted) === wanted &&
+        (toolId ?? named.toolId) === named.toolId,
     ),
   );
-  for (const step of steps) {
-    const foreign = stepPackages(step).find((name) => !listed.has(name));
-    if (foreign) return `${foreign} of step ${step.step}`;
+
+/** Why a transition does not lead from one of these releases to the other. Its
+ * first step runs only the source, its last only the target, and nothing else in
+ * it, a host tested beside a step too, comes from anywhere else. */
+export function releaseProblem(
+  transition: Transition,
+  source: VerifiedManifest,
+  target: VerifiedManifest,
+): string | undefined {
+  const { steps, platforms } = transition;
+  if (
+    source.digest !== transition.sourceManifestDigest ||
+    target.digest !== transition.targetManifestDigest
+  )
+    return "these are not the manifests of its two releases";
+  for (const [at, step] of steps.entries()) {
+    const both = [source.manifest, target.manifest];
+    const own = both.slice(at === steps.length - 1 ? 1 : 0, at === 0 ? 1 : 2);
+    const from = (releases: readonly ReleaseManifest[]) => (named: Named) =>
+      !releases.some((release) => lists(release, platforms, named));
+    const foreign =
+      ownPackages(step).find(from(own)) ??
+      (step.otherHosts ?? []).flatMap(hostPackages).find(from(both));
+    if (foreign)
+      return `${foreign.component} ${foreign.digest} of step ${step.step} is not in the release it should come from`;
   }
   return undefined;
+}
+
+export interface VerifiedRevocation {
+  readonly revocation: Revocation;
+  readonly digest: string;
 }
 
 export function verifyRevocation(
   input: unknown,
   roots: readonly TrustRoot[],
-): Checked<Revocation> {
+): Checked<VerifiedRevocation> {
   const read = SIGNED_REVOCATION(input, "revocation");
   if (!read.ok) return refuse("invalid-artifact", `not valid at ${read.at}`);
   const { revocation, signature } = read.value;
   return (
-    believed(REVOCATION_SCHEMA, revocation, signature, roots) ?? ok(revocation)
+    believed(REVOCATION_SCHEMA, revocation, signature, roots) ??
+    ok({ revocation, digest: canonicalDigest(revocation) })
   );
 }
 
@@ -206,39 +298,44 @@ export interface RevocationCheck {
 }
 
 /** Whether `known` is every revocation in force. The signed statement names them
- * all, so a list that lost one, or a statement older than `floor`, is refused. */
+ * all with their contents, so a list that lost one or holds another body is
+ * refused, as is a statement older than the last one that was accepted. */
 export function verifyFreshness(
   input: unknown,
-  known: readonly Pick<Revocation, "revocationId" | "sequence">[],
+  known: readonly Revocation[],
   roots: readonly TrustRoot[],
   {
     nowMs,
     maxAgeMs,
-    floor,
-  }: { nowMs: number; maxAgeMs: number; floor: number },
+    last,
+  }: { nowMs: number; maxAgeMs: number; last: RevocationCheck },
 ): Checked<RevocationCheck> {
   const read = SIGNED_FRESHNESS(input, "freshness");
   if (!read.ok) return refuse("invalid-artifact", `not valid at ${read.at}`);
   const { freshness, signature } = read.value;
   const problem = believed(FRESHNESS_SCHEMA, freshness, signature, roots);
   if (problem) return problem;
-  const { checkedAtMs, highestSequence, revocationIds } = freshness;
+  const { checkedAtMs, highestSequence, revocations } = freshness;
   if (nowMs - checkedAtMs > maxAgeMs || checkedAtMs > nowMs + CLOCK_LEEWAY_MS)
     return refuse("revocation-stale", "the revocation check is too old");
-  if (highestSequence < floor)
+  if (highestSequence < last.highestSequence || checkedAtMs < last.checkedAtMs)
     return refuse(
       "sequence-replay",
-      `it ends at ${highestSequence}, below ${floor}`,
+      "a later check of the revocations was already accepted",
     );
-  const held = new Set(known.map(({ revocationId }) => revocationId));
-  const missing = revocationIds.find((id) => !held.has(id));
+  const held = new Map(
+    known.map((body) => [body.revocationId, canonicalDigest(body)]),
+  );
+  const missing = revocations.find(
+    ({ revocationId, digest }) => held.get(revocationId) !== digest,
+  );
   const highest = Math.max(0, ...known.map(({ sequence }) => sequence));
-  if (missing !== undefined || highest !== highestSequence)
+  if (missing || highest !== highestSequence)
     return refuse(
       "incomplete-evidence",
-      missing === undefined
-        ? `the revocations end at ${highest}, the check at ${highestSequence}`
-        : `revocation ${missing} is missing`,
+      missing
+        ? `revocation ${missing.revocationId} is missing or another one`
+        : `the revocations end at ${highest}, the check at ${highestSequence}`,
     );
   return ok({ checkedAtMs, highestSequence });
 }
