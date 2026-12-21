@@ -46,14 +46,17 @@ export function rolloutHostHandlers(
         throw new RequestRefusal("version-incompatible");
       const hello = await hostHello(context, request, payload);
       const { hostId, incarnation } = hello;
-      const { standing } = accepted(
-        await hub.reportPackages({
-          hostId,
-          boot: incarnation,
-          installed: installed satisfies InstalledPackages,
-          compatible,
-        }),
-      );
+      const report = await hub.reportPackages({
+        hostId,
+        boot: incarnation,
+        installed: installed satisfies InstalledPackages,
+        compatible,
+      });
+      // The rollout ended in between. Asked again, the host is told so before
+      // anything changes, and then says version 1.
+      if (!report.ok && report.code === "combination-refused")
+        throw new RequestRefusal("hub-busy", RETRY_MS);
+      const { standing } = accepted(report);
       const answer = reply(context, message, "host.hello", {
         ...hello,
         rollout: standing,

@@ -12,13 +12,14 @@ import {
 } from "@jig/protocol/rolling-upgrade";
 import type { Queries } from "./connection.ts";
 import {
-  readHandover,
+  pendingHandover,
   readInventory,
   readManifest,
   readRevocations,
   readState,
   readSwitches,
   readTransition,
+  releasesOf,
   runningSet,
 } from "./rollout-rows.ts";
 
@@ -81,6 +82,19 @@ export function isWithdrawn(
   );
 }
 
+/** Whether a dispatcher that names nothing but itself may not come back: it is
+ * revoked, or each release that lists it is. */
+export function isDispatcherWithdrawn(db: Queries, digest: string): boolean {
+  const revocations = readRevocations(db);
+  if (!revocations.length) return false;
+  if (revokedBy(revocations, { components: [digest] })) return true;
+  const releases = releasesOf(db, digest);
+  return (
+    releases.length > 0 &&
+    releases.every((each) => revokedBy(revocations, { manifests: [each] }))
+  );
+}
+
 /** What holds up new work while a host or the Hub changes its packages. */
 function moving(
   db: Queries,
@@ -92,8 +106,7 @@ function moving(
       s.hostId === hostId && s.status === "permitted" && s.expiresAtMs > nowMs,
   );
   if (mayInstall) return "switching";
-  const handover = readHandover(db);
-  return handover && handover.expiresAtMs > nowMs ? "handover" : undefined;
+  return pendingHandover(db, nowMs) ? "handover" : undefined;
 }
 
 /** `start` asks for new work; `continue` for what already runs. */

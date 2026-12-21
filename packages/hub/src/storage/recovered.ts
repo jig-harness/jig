@@ -528,7 +528,7 @@ export async function recoverHubStorage(
     rolloutFileOperations(writer.mutate, now),
     rolloutOperations(writer.mutate, read, feedAskedAt, now),
     Object.assign(
-      rolloutHostOperations(writer.mutate, read, now),
+      rolloutHostOperations(writer.mutate, read, feedAskedAt, now),
       rolloutHandoverOperations(writer.mutate, feedAskedAt, now),
     ),
   );
