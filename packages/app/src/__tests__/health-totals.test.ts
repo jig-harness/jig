@@ -38,6 +38,14 @@ function buildSeries(
   };
 }
 
+function trendsOf(root: HTMLElement): string[] {
+  return [...root.querySelectorAll(".health-trend")].map((card) =>
+    ["h3", "p", "strong"]
+      .map((part) => card.querySelector(part)?.textContent)
+      .join(" | "),
+  );
+}
+
 test("Health renders 7d and 14d totals, names gaps, and updates readout on day click", async () => {
   const requested: (7 | 14)[] = [];
   const view = setup({
@@ -86,9 +94,10 @@ test("Health renders 7d and 14d totals, names gaps, and updates readout on day c
     expect(view.text()).toContain(
       "5 of 7 days without merge evidence (shown as gaps, never zero).",
     );
-    expect(view.text()).toContain("Average cycle · 2h (1 unmeasured)");
-    expect(view.text()).toContain("Agent hours · 6.5h");
-    expect(view.text()).toContain("Stalled work · Unknown");
+    expect(trendsOf(view.fleet.root)).toEqual([
+      "Average cycle | First launch to merge · 1 unmeasured | 2h",
+      "Agent hours | Time agents ran | 6.5h",
+    ]);
 
     // Clicking a gap day (index 5 = yesterday) names "No evidence", never zero.
     const bars = view.fleet.root.querySelectorAll<HTMLButtonElement>(
@@ -102,11 +111,9 @@ test("Health renders 7d and 14d totals, names gaps, and updates readout on day c
     expect(detail?.textContent).not.toContain("0 merged");
 
     // Switching to 14d requests the 14-day window and renders 14 day bars.
-    const toggle14 = [
-      ...view.fleet.root.querySelectorAll<HTMLButtonElement>(
-        ".health-window button",
-      ),
-    ].find((btn) => btn.textContent === "14d");
+    const toggle14 = [...view.fleet.action.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "14d",
+    );
     toggle14?.click();
     await view.settled();
     expect(requested).toEqual([7, 14]);
@@ -142,8 +149,10 @@ test("Health names withheld and withdrawn totals instead of making them smaller 
     expect(view.text()).toContain(
       "Some totals rest on work outside your grant and are withheld.",
     );
-    expect(view.text()).toContain("Average cycle · Withheld");
-    expect(view.text()).toContain("Agent hours · Withheld");
+    expect(trendsOf(view.fleet.root)).toEqual([
+      "Average cycle | First launch to merge | Withheld",
+      "Agent hours | Time agents ran | Withheld",
+    ]);
     const withheldBar = view.fleet.root.querySelector(".health-bar-withheld");
     expect(withheldBar).not.toBeNull();
   } finally {
@@ -163,8 +172,13 @@ test("Health shows No evidence (never zero) when all days in window are empty", 
     expect(view.text()).toContain(
       "No merge facts recorded in the last 7 days. Days without evidence stay gaps, never zero.",
     );
-    expect(view.text()).toContain("Average cycle · No evidence");
-    expect(view.text()).toContain("Agent hours · No evidence");
+    expect(trendsOf(view.fleet.root)).toEqual([
+      "Average cycle | First launch to merge | No evidence",
+      "Agent hours | Time agents ran | No evidence",
+    ]);
+    expect(
+      view.fleet.root.querySelector(".trend-line :is(polyline, circle)"),
+    ).toBeNull();
   } finally {
     view.fleet.dispose();
   }
@@ -200,15 +214,16 @@ test("day selection updates live detail in place and failed window switch clears
     expect(liveRegion?.textContent).toContain("5 merged");
 
     // Switching to 14d clears the 7d series and shows an error when 14d fails.
-    const btn14 = Array.from(
-      view.fleet.root.querySelectorAll<HTMLButtonElement>(
-        ".health-window button",
-      ),
-    ).find((b) => b.textContent === "14d");
+    const btn14 = Array.from(view.fleet.action.querySelectorAll("button")).find(
+      (b) => b.textContent === "14d",
+    );
     btn14?.click();
     await view.settled();
     expect(view.fleet.root.querySelector(".health-bars")).toBeNull();
+    expect(trendsOf(view.fleet.root)).toEqual([]);
     expect(view.text()).toContain("Daily totals unavailable.");
+    expect(view.fleet.action.hidden).toBe(false);
+    expect(btn14?.getAttribute("aria-pressed")).toBe("true");
   } finally {
     view.fleet.dispose();
   }
@@ -245,6 +260,53 @@ test("the day the Hub began to record merges, any day before it and today are pa
       view.fleet.root.querySelector(".health-day-detail")?.textContent,
     ).toContain("Partial day · 3 merged");
     expect(view.text()).toContain("That day and earlier days are partial.");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a trend's line breaks at a day without evidence and names each day", async () => {
+  const cycled = (hours: number, count = 2) => ({
+    cycleTimeMs: {
+      kind: "measured",
+      total: hours * count * HOUR,
+      count,
+      missing: 0,
+    } as const,
+  });
+  const view = setup({
+    healthTotals: async (days) =>
+      buildSeries(days, {
+        0: cycled(1),
+        1: cycled(4),
+        3: cycled(2, 6),
+        4: { cycleTimeMs: { kind: "withheld" } },
+        5: cycled(2),
+        6: cycled(3),
+      }),
+  });
+  try {
+    await view.settled();
+    const line = view.fleet.root.querySelector(".trend-cycle .trend-line");
+    const runs = [...(line?.querySelectorAll("polyline") ?? [])].map(
+      (run) => run.getAttribute("points")?.split(" ").length,
+    );
+    expect(runs).toEqual([2, 2]);
+    expect(line?.querySelectorAll("circle")).toHaveLength(5);
+    // Days of equal averages are equally high, however many merges they had.
+    const heights = [...(line?.querySelectorAll("circle") ?? [])].map((dot) =>
+      dot.getAttribute("cy"),
+    );
+    expect(heights[1]).toBe(heights[2] ?? "");
+    const dots = [...(line?.querySelectorAll("circle title") ?? [])].map(
+      (title) => title.textContent?.replace(/^\w+ \d+: /, ""),
+    );
+    expect(dots).toEqual(["3h", "2h", "2h", "4h", "1h, so far today"]);
+    const label = line?.getAttribute("aria-label") ?? "";
+    expect(label).toStartWith("Average cycle by day. ");
+    expect(label).toContain(": No evidence; ");
+    expect(label).toContain(": Withheld; ");
+    expect(line?.querySelectorAll(".trend-partial")).toHaveLength(1);
   } finally {
     view.fleet.dispose();
   }

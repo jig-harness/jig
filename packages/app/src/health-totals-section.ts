@@ -6,8 +6,9 @@ import type {
   HealthMeasuredValue,
   HealthTotalsPayload,
 } from "@jig/protocol/health-totals";
-import { h, paint } from "./dom.ts";
+import { button, h, paint } from "./dom.ts";
 import { duration, reported } from "./health-model.ts";
+import { type TrendPoint, trendCard } from "./health-trend.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 
@@ -114,19 +115,25 @@ function stateLabel(value: Pick<HealthMeasuredValue, "kind">): string {
   }
 }
 
-function formatCycle(value: HealthMeasuredValue | WindowSummary): string {
-  if (value.kind !== "measured") return stateLabel(value);
-  const mean = Math.round(value.total / value.count);
-  const gap =
-    value.missing > 0 ? ` (${reported(value.missing)} unmeasured)` : "";
-  return `${duration(mean)}${gap}`;
+type Figure = (value: HealthMeasuredValue | WindowSummary) => string;
+
+const cycleFigure: Figure = (value) =>
+  value.kind === "measured"
+    ? duration(Math.round(value.total / value.count))
+    : stateLabel(value);
+
+const hoursFigure: Figure = (value) =>
+  value.kind === "measured" ? formatHours(value.total) : stateLabel(value);
+
+function unmeasured(value: HealthMeasuredValue | WindowSummary): string {
+  return value.kind === "measured" && value.missing > 0
+    ? `${reported(value.missing)} unmeasured`
+    : "";
 }
 
-function formatAgentHours(value: HealthMeasuredValue | WindowSummary): string {
-  if (value.kind !== "measured") return stateLabel(value);
-  const gap =
-    value.missing > 0 ? ` (${reported(value.missing)} unmeasured)` : "";
-  return `${formatHours(value.total)}${gap}`;
+function withGap(figure: Figure, value: HealthMeasuredValue): string {
+  const gap = unmeasured(value);
+  return gap ? `${figure(value)} (${gap})` : figure(value);
 }
 
 function formatDayMerges(value: HealthMeasuredValue): string {
@@ -166,6 +173,15 @@ function windowNote(
   return undefined;
 }
 
+function unknownFigures(): HTMLElement {
+  return h(
+    "ul",
+    "health-readout",
+    h("li", "", "Average cycle · Unknown"),
+    h("li", "", "Agent hours · Unknown"),
+  );
+}
+
 function fallbackCard(): HTMLElement[] {
   return [
     h("h2", "", h("strong", "", "Unknown"), " merged PRs"),
@@ -174,13 +190,7 @@ function fallbackCard(): HTMLElement[] {
       "muted",
       "The Hub does not report when a pull request merged yet, so there is no chart to draw.",
     ),
-    h(
-      "ul",
-      "health-readout",
-      ...["Median cycle", "Agent hours", "Stalled work"].map((name) =>
-        h("li", "", `${name} · Unknown`),
-      ),
-    ),
+    unknownFigures(),
   ];
 }
 
@@ -198,9 +208,7 @@ function dayButton(
   let aria: string;
   if (merges.kind === "measured") {
     const pct =
-      maxMerges > 0
-        ? Math.max(8, Math.round((merges.total / maxMerges) * 100))
-        : 8;
+      maxMerges > 0 ? Math.round((merges.total / maxMerges) * 100) : 0;
     const fill = h("i", "health-bar-fill");
     fill.style.height = `${pct}%`;
     bar = h(
@@ -257,12 +265,66 @@ function detailNodes(
   return [
     h("b", "", `${utcDate.format(day.dayStartMs)} UTC`),
     partial ? ` · ${partial === "running" ? "So far" : "Partial day"}` : "",
-    ` · ${formatDayMerges(day.merges)} · Cycle: ${formatCycle(day.cycleTimeMs)} · Agent: ${formatAgentHours(day.agentDurationMs)}`,
+    ` · ${formatDayMerges(day.merges)} · Cycle: ${withGap(cycleFigure, day.cycleTimeMs)} · Agent: ${withGap(hoursFigure, day.agentDurationMs)}`,
+  ];
+}
+
+function trends(
+  totals: HealthTotalsPayload,
+  cycle: WindowSummary,
+  hours: WindowSummary,
+): HTMLElement[] {
+  const points = (
+    read: (day: HealthDayTotals) => HealthMeasuredValue,
+    figure: Figure,
+    height: (value: { total: number; count: number }) => number,
+  ): TrendPoint[] =>
+    totals.series.map((day) => {
+      const value = read(day);
+      const partial = partialOf(day, totals);
+      const said = `${utcDate.format(day.dayStartMs)}: ${withGap(figure, value)}`;
+      return {
+        said: partial ? `${said}, ${PARTIAL_WORDS[partial]}` : said,
+        value: value.kind === "measured" ? height(value) : undefined,
+        partial: !!partial,
+      };
+    });
+  const note = (text: string, summary: WindowSummary) =>
+    [text, unmeasured(summary)].filter(Boolean).join(" · ");
+  return [
+    trendCard({
+      tone: "cycle",
+      title: "Average cycle",
+      note: note("First launch to merge", cycle),
+      figure: cycleFigure(cycle),
+      points: points(
+        (day) => day.cycleTimeMs,
+        cycleFigure,
+        ({ total, count }) => total / count,
+      ),
+    }),
+    trendCard({
+      tone: "hours",
+      title: "Agent hours",
+      note: note("Time agents ran", hours),
+      figure: hoursFigure(hours),
+      points: points(
+        (day) => day.agentDurationMs,
+        hoursFigure,
+        ({ total }) => total,
+      ),
+    }),
   ];
 }
 
 export class HealthTotalsSection {
   readonly root = h("section", "health-card health-merged");
+  readonly trends = h("div", "health-trends");
+  /** The choice of days, which stands beside the page's title. */
+  readonly action = h("div", "health-window");
+  #shown = false;
+  /** Whether the Hub has answered for daily totals, so a choice has effect. */
+  #served = false;
   readonly #viewer: LiveViewer;
   readonly #detail = h("p", "health-day-detail");
   #scopeEpoch: number;
@@ -277,11 +339,32 @@ export class HealthTotalsSection {
     this.#viewer = viewer;
     this.#scopeEpoch = viewer.state.scopeEpoch;
     this.#detail.setAttribute("aria-live", "polite");
-    paint(this.root, fallbackCard());
+    this.action.setAttribute("role", "group");
+    this.action.setAttribute("aria-label", "Days shown");
+    for (const days of [7, 14] as const) {
+      const choice = button(`${days}d`, "");
+      choice.dataset.focus = `health-window-${days}`;
+      choice.setAttribute("aria-pressed", String(this.#days === days));
+      choice.addEventListener("click", () => {
+        for (const other of this.action.children)
+          other.setAttribute("aria-pressed", String(other === choice));
+        this.#chooseWindow(days);
+      });
+      this.action.append(choice);
+    }
+    this.#render(viewer.state);
+  }
+
+  /** Hides everything this section draws from a viewer who may not read it. */
+  show(shown: boolean): void {
+    this.#shown = shown;
+    this.root.hidden = !shown;
+    this.trends.hidden = !shown || !this.trends.childElementCount;
+    this.action.hidden = !shown || !this.#served;
   }
 
   update(state: LiveState, allowed: boolean): void {
-    this.root.hidden = !allowed;
+    this.#shown = allowed;
     if (state.scopeEpoch !== this.#scopeEpoch) {
       this.#scopeEpoch = state.scopeEpoch;
       this.#forget();
@@ -303,6 +386,7 @@ export class HealthTotalsSection {
     this.#totals = undefined;
     this.#selectedDayMs = undefined;
     this.#problem = undefined;
+    this.#served = false;
     this.#readFrom = 0;
   }
 
@@ -316,21 +400,6 @@ export class HealthTotalsSection {
     this.#problem = undefined;
     if (this.#viewer.state.phase === "live") void this.#read();
     this.#render(this.#viewer.state);
-  }
-
-  #windowToggle(): HTMLElement {
-    return h(
-      "div",
-      "health-window",
-      ...([7, 14] as const).map((n) => {
-        const btn = h("button", "", `${n}d`);
-        btn.type = "button";
-        btn.dataset.focus = `health-window-${n}`;
-        btn.setAttribute("aria-pressed", String(this.#days === n));
-        btn.addEventListener("click", () => this.#chooseWindow(n));
-        return btn;
-      }),
-    );
   }
 
   #selectDay(day: HealthDayTotals): void {
@@ -357,15 +426,20 @@ export class HealthTotalsSection {
       );
       if (reading.signal.aborted || requestedDays !== this.#days) return;
       this.#totals = totals;
+      this.#served = true;
       this.#problem = undefined;
     } catch (error) {
       if (reading.signal.aborted) return;
       if (error instanceof ViewerError && error.code === "not-found") {
         this.#totals = undefined;
         this.#problem = undefined;
+        this.#served = false;
         nextMs = unservedMs;
       } else if (this.#viewer.state.phase !== "live") nextMs = 0;
-      else this.#problem = diagnostic(error, "Daily totals unavailable.");
+      else {
+        this.#served = true;
+        this.#problem = diagnostic(error, "Daily totals unavailable.");
+      }
     }
     this.#reading = undefined;
     const { state } = this.#viewer;
@@ -374,6 +448,7 @@ export class HealthTotalsSection {
   }
 
   #renderPending(phase: LiveState["phase"]): void {
+    paint(this.trends, []);
     if (!this.#reading && !this.#problem) {
       paint(this.root, fallbackCard());
       return;
@@ -383,29 +458,20 @@ export class HealthTotalsSection {
         ? (this.#problem ?? `Loading ${this.#days}-day totals…`)
         : "Not live. Waiting to reload totals.";
     paint(this.root, [
-      h(
-        "div",
-        "health-heading",
-        h("h2", "", h("strong", "", "Unknown"), " merged PRs"),
-        h("div", "health-controls", this.#windowToggle()),
-      ),
+      h("h2", "", h("strong", "", "Unknown"), " merged PRs"),
       h("p", "checking-text", status),
-      h(
-        "ul",
-        "health-readout",
-        h("li", "", "Average cycle · Unknown"),
-        h("li", "", "Agent hours · Unknown"),
-        h("li", "", "Stalled work · Unknown"),
-      ),
+      unknownFigures(),
     ]);
   }
 
   #render({ phase }: LiveState): void {
     const totals = this.#totals;
-    if (!totals || totals.days !== this.#days) {
-      this.#renderPending(phase);
-      return;
-    }
+    if (totals?.days === this.#days) this.#renderTotals(totals, phase);
+    else this.#renderPending(phase);
+    this.show(this.#shown);
+  }
+
+  #renderTotals(totals: HealthTotalsPayload, phase: LiveState["phase"]): void {
     const { firstMergeSeenAtMs: since, series } = totals;
     const merges = summarize(series.map((d) => d.merges));
     const cycle = summarize(series.map((d) => d.cycleTimeMs));
@@ -452,12 +518,7 @@ export class HealthTotalsSection {
         "div",
         "health-heading",
         h("h2", "", h("strong", "", headline), " merged PRs"),
-        h(
-          "div",
-          "health-controls",
-          h("span", "eyebrow", formatRange(series)),
-          this.#windowToggle(),
-        ),
+        h("span", "eyebrow", formatRange(series)),
       ),
       ...(problem ? [h("p", "checking-text", problem)] : []),
       ...(note ? [h("p", "muted", note)] : []),
@@ -472,13 +533,7 @@ export class HealthTotalsSection {
           ]),
       bars,
       ...(selected ? [this.#detail] : []),
-      h(
-        "ul",
-        "health-readout",
-        h("li", "", `Average cycle · ${formatCycle(cycle)}`),
-        h("li", "", `Agent hours · ${formatAgentHours(hours)}`),
-        h("li", "", "Stalled work · Unknown"),
-      ),
     ]);
+    paint(this.trends, trends(totals, cycle, hours));
   }
 }

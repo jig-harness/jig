@@ -1,26 +1,54 @@
-.health-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.health-window { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.health-window button { padding: 4px 10px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
-.health-window button[aria-pressed="true"] { background: var(--accent-panel); color: var(--accent); font-weight: 600; }
-.health-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; align-items: end; margin-block-start: 8px; }
-.health-bar { display: grid; gap: 4px; justify-items: center; padding: 4px 2px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
-.health-bar[aria-pressed="true"] { border-color: var(--accent); background: var(--raised); color: var(--text); }
-.health-bar-track { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 3px; width: 100%; height: 84px; }
-.health-bar-count { font-size: 11px; font-weight: 600; color: var(--text); line-height: 1; }
-.health-bar-fill { display: block; width: min(28px, 80%); border-radius: 4px 4px 2px 2px; background: var(--accent); opacity: 0.85; }
-.health-bar-partial .health-bar-fill { border: 1px dashed var(--accent); background: transparent; opacity: 1; }
-.health-bar-mark { display: block; width: min(28px, 80%); height: 4px; border-radius: 2px; }
+.health-window { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.health-window button { min-width: 55px; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.health-window button:focus-visible { outline-offset: -3px; }
+.health-window button[aria-pressed="true"] { background: var(--accent-panel); color: var(--accent); }
+.health-bars {
+  --bar-from: #81ffe0;
+  --bar-to: #27877f;
+  display: flex;
+  height: 245px;
+  margin-block-start: 6px;
+  background: repeating-linear-gradient(0deg, var(--line) 0 1px, transparent 1px 25%) top / 100% calc(100% - 30px) no-repeat;
+}
+:root[data-theme="light"] .health-bars { --bar-from: #2eb39c; --bar-to: #047369; }
+.health-bar { display: grid; flex: 1; grid-template-rows: minmax(0, 1fr) 30px; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.health-bar:is(:hover, [aria-pressed="true"]) { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.health-bar-track { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-height: 0; padding-block-start: 24px; }
+.health-bar-track > * { flex: none; }
+.health-bar-count { margin-block-end: 4px; color: var(--text); font-weight: 570; line-height: 1.2; }
+.health-bar-fill { width: 64%; max-width: 62px; min-height: 3px; border-radius: 2px; background: linear-gradient(var(--bar-from), var(--bar-to)); }
+.health-bar-partial .health-bar-fill { border: 1px dashed var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.health-bar-mark { width: 64%; max-width: 62px; height: 3px; border-radius: 2px; }
 .health-bar-gap .health-bar-count { color: var(--muted); }
-.health-bar-gap .health-bar-mark { border-block-end: 2px dashed var(--line); background: transparent; }
+.health-bar-gap .health-bar-mark { border-block-end: 2px dashed var(--muted); }
 .health-bar-withheld .health-bar-count { color: var(--warning); }
 .health-bar-withheld .health-bar-mark { background: var(--warning); }
 .health-bar-withdrawn .health-bar-count { color: var(--error); }
 .health-bar-withdrawn .health-bar-mark { background: var(--error); }
-.health-bar small { font-size: 11px; }
-.health-day-detail { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
-.health-day-detail b { color: var(--text); font-weight: 600; }
-@media (max-width: 520px) {
-  .health-bars { gap: 2px; }
-  .health-bar { padding: 3px 0; }
-  .health-bar-count, .health-bar small { font-size: 10px; }
+.health-bar small { align-self: center; font-family: var(--mono); }
+.health-bar[aria-pressed="true"] :is(small, .health-bar-count) { color: var(--accent); }
+.health-card p.health-day-detail { margin-block-start: 8px; padding-block-start: 14px; border-block-start: 1px solid var(--line); color: var(--muted); }
+.health-day-detail b { color: var(--accent); font-weight: 600; }
+.health-trends { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.health-trend { --trend: var(--accent); }
+.trend-cycle { --trend: var(--blue); }
+.health-trend h3 { display: flex; align-items: center; gap: 8px; }
+.health-trend :is(h3 .icon, strong) { color: var(--trend); }
+.trend-line { display: block; width: 100%; fill: var(--trend); }
+.trend-line polygon { opacity: 0.08; }
+.trend-line polyline { fill: none; stroke: var(--trend); stroke-width: 2.4; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.trend-line .trend-base { stroke: var(--line); }
+.trend-line .trend-partial { fill: var(--card-to); stroke: var(--trend); stroke-width: 1.6; }
+@media (max-width: 1050px) {
+  .health-trends { gap: 10px; }
+}
+@media (max-width: 820px) {
+  .health-window button { min-width: 44px; }
+  .health-bars { height: 170px; }
+  .health-bar :is(.health-bar-count, small) { font-size: 11px; }
+  .health-trends { display: block; }
+  .health-card.health-trend { grid-template-columns: minmax(0, 1fr) 29% minmax(76px, auto); align-items: center; }
+  .health-trend .trend-line { order: 1; }
+  .trend-line polyline { stroke-width: 1.6; }
+  .health-card.health-trend strong { order: 2; font-size: 20px; text-align: end; }
 }
