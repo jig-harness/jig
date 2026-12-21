@@ -152,7 +152,8 @@ export async function prepareSwitch(
   const state = openEnrollmentState(config.state, config.instance);
   const reserved = await reservedStep(config, state, clock);
   // An operator's pause is empty. One of a `switch` names it, so that whoever
-  // gives up ends only the pause that is still its own.
+  // gives up ends only the pause that is still its own. With the permission it
+  // names none, so that no other `switch` ends it while packages are replaced.
   const before = readPrivate(config.pauseFile);
   const mine = `switch ${randomId()}`;
   if (before === undefined || before.startsWith("switch "))
@@ -160,7 +161,10 @@ export async function prepareSwitch(
   try {
     log("switch-paused", { toStep: reserved.toStep });
     const ask = asking(config, state, reserved, clock);
-    return await permitted(ask, reserved, clock, stop, log);
+    const permission = await permitted(ask, reserved, clock, stop, log);
+    if (readPrivate(config.pauseFile) !== "")
+      writePrivate(config.pauseFile, "permitted");
+    return permission;
   } catch (error) {
     if (readPrivate(config.pauseFile) === mine)
       rmSync(config.pauseFile, { force: true });

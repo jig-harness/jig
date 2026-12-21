@@ -167,6 +167,17 @@ export function readManifest(
   return read.ok ? read.value.manifest : damaged("release manifest");
 }
 
+/** The releases that list this package, each by the digest of its manifest. */
+export const releasesOf = (db: Queries, digest: string): readonly string[] =>
+  db
+    .all<{ digest: string }>(
+      sql`SELECT digest FROM rollout_manifest WHERE p='directory'`,
+    )
+    .map((row) => row.digest)
+    .filter((each) =>
+      readManifest(db, each)?.components.some((c) => c.digest === digest),
+    );
+
 export const readRevocations = (db: Queries): readonly Revocation[] =>
   db
     .all<{ body: string }>(

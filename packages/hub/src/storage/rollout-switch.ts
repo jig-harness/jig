@@ -29,6 +29,7 @@ import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson } from "./records.ts";
 import { refused, revokedAmong, type RolloutTrust } from "./rollout-files.ts";
 import { openWork, readFleet } from "./rollout-fleet.ts";
+import { isDispatcherWithdrawn } from "./rollout-gate.ts";
 import {
   announcedPause,
   holdsHost,
@@ -398,9 +399,9 @@ export function rolloutHostOperations(
         ),
       ),
 
-    /** Whether a signed revocation names this package. */
-    revokesPackage: (digest: string) =>
-      readQuery(() => revokedAmong(read, [digest]) !== undefined),
+    /** Whether a signed revocation keeps this dispatcher from coming back. */
+    withdrawsDispatcher: (digest: string) =>
+      readQuery(() => isDispatcherWithdrawn(read, digest)),
 
     /** Keep what a host's present process runs, and settle its switch by it. */
     reportPackages: (input: Reporting) =>

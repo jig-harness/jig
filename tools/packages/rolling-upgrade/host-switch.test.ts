@@ -221,6 +221,32 @@ test("a switch that is stopped shows no permission and ends no other pause", asy
   expect(paused()).toBe(false);
 });
 
+test("a switch that fails does not end the pause of one that was permitted", async () => {
+  const { world, job, host } = await reserved();
+  await using _world = world;
+  const other = hostOf(world);
+  other.slot.hold();
+  // The other command takes the pause over while the first one waits.
+  const took = Promise.withResolvers<void>();
+  const permitted = Promise.withResolvers<void>();
+  const failed = Promise.withResolvers<unknown>();
+  host.turns.push(async () => {
+    other.ask().then(failed.resolve, failed.resolve);
+    await took.promise;
+    other.slot.clear();
+    expect(await job.complete()).toEqual(ok);
+  });
+  other.turns.push(async () => {
+    took.resolve();
+    await permitted.promise;
+    other.stop.abort();
+  });
+  expect(await host.ask()).toMatchObject({ toStep: "dispatcher" });
+  permitted.resolve();
+  expect(String(await failed.promise)).toContain("given up");
+  expect(host.config.isPaused()).toBe(true);
+});
+
 test("switch asks for nothing without a report, a rollout or a reservation", async () => {
   await using world = await openRollout();
   const host = hostOf(world);
