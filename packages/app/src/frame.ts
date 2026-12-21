@@ -9,6 +9,7 @@ const tabs = [
   ["work", "Work"],
   ["merge", "Merge"],
   ["inbox", "Inbox"],
+  ["queue", "Queue"],
   ["health", "Health"],
 ] as const satisfies readonly (readonly [Section & IconName, string])[];
 type Tab = (typeof tabs)[number][0];

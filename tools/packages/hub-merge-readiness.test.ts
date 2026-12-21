@@ -167,6 +167,7 @@ async function setup(compareFiles = false) {
     requestId: () => uniqueRequestId("readiness-http"),
     clock,
     budget: governed.budget,
+    store: governed.store,
     async fetch(url, init) {
       expect(new Headers(init.headers).get("authorization")).toBe(
         "Bearer fake-read-only",

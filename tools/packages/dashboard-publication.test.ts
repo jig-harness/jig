@@ -214,8 +214,9 @@ test("Work accepts a desktop decision and the signed host feed leads to one exac
       title: "Say two",
       body: "It says two now.",
       files: ["README.md"],
+      protectedFiles: ["README.md"],
     });
-    expect(preview.diff).toContain("+two");
+    expect(preview).not.toHaveProperty("diff");
     expect(scratch.remote.branches()).toEqual([baseBranch, "main"]);
     const approval = {
       workId: WORK,

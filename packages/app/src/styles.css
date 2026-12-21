@@ -1,4 +1,5 @@
 @import "./activity.css";
+@import "./queue.css";
 
 @font-face {
   font-family: Manrope;
@@ -982,6 +983,10 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   .tag { border-color: CanvasText; }
 }
 
+.merge-confirmation { width: min(33rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); margin: auto; padding: clamp(1rem, 3vw, 1.5rem); overflow: auto; overflow-wrap: anywhere; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.merge-confirmation[open] { display: grid; gap: 8px; }
+.merge-confirmation::backdrop { background: rgb(0 0 0 / 55%); }
+.merge-confirmation-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
 .publication-review, .publication-result { display: grid; min-width: 0; gap: 10px; overflow-wrap: anywhere; }
 .publication-review:empty { display: none; }
 .publication-review code { unicode-bidi: isolate; }
