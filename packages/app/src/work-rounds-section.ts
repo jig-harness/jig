@@ -8,6 +8,7 @@ import type {
   WorkRoundsPayload,
 } from "@jig/protocol/work-rounds";
 import { h, paint } from "./dom.ts";
+import { icon } from "./icons.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 
@@ -294,13 +295,29 @@ function buildPlot(
   return svg;
 }
 
+/** A known outcome has its mark's colour; one that is not known has none. */
+function outcomeClass(value: RoundMeasuredCount, found: string): string {
+  if (value.kind !== "measured") return "";
+  return value.count > 0 ? found : "wr-passed";
+}
+
 function readingNodes(round: WorkRound): (Node | string)[] {
   return [
     h("b", "", formatCount(round.newComments, "new comment")),
     " · ",
     h("b", "", formatCount(round.openThreads, "open thread")),
     h("br"),
-    `${formatBuild(round.failures)} · ${formatConflict(round.conflicts)}`,
+    h(
+      "span",
+      outcomeClass(round.failures, "wr-fail"),
+      formatBuild(round.failures),
+    ),
+    " · ",
+    h(
+      "span",
+      outcomeClass(round.conflicts, "wr-warn"),
+      formatConflict(round.conflicts),
+    ),
   ];
 }
 
@@ -442,14 +459,14 @@ export class WorkRoundsSection {
     const current = rounds[at];
     if (!current) return;
 
-    const prevBtn = h("button", "wr-step-btn", "←");
+    const prevBtn = h("button", "wr-step-btn", icon("back", 17));
     prevBtn.type = "button";
     prevBtn.dataset.focus = "wr-prev";
     prevBtn.setAttribute("aria-label", "Previous round");
     prevBtn.disabled = at === 0;
     prevBtn.addEventListener("click", () => this.#step(at - 1, "prev"));
 
-    const nextBtn = h("button", "wr-step-btn", "→");
+    const nextBtn = h("button", "wr-step-btn", icon("open", 17));
     nextBtn.type = "button";
     nextBtn.dataset.focus = "wr-next";
     nextBtn.setAttribute("aria-label", "Next round");
@@ -511,7 +528,7 @@ export class WorkRoundsSection {
       h(
         "p",
         "wr-caption",
-        "× Failed · ◆ Conflict · ? Unread / withheld · Click a round to inspect",
+        "× Failed  ◆ Conflict  · None  ? Unread or withheld",
       ),
       h(
         "div",

@@ -103,6 +103,12 @@ test("WorkRoundsSection renders rounds plot, distinguishes measured zero from un
     expect(section.root.textContent).toContain("Round 3 of 3");
     expect(section.root.textContent).toContain("Unread new comments");
     expect(section.root.textContent).toContain("Checks unknown");
+    // An outcome that is not known looks neither passed nor failed.
+    const outcomes = () =>
+      [...section.root.querySelectorAll(".wr-reading span")].map(
+        (part) => part.className,
+      );
+    expect(outcomes()).toEqual(["", ""]);
 
     // Step back to Round 2 (measured 0 new comments, checks passed, no conflict).
     const prevBtn = () =>
@@ -115,6 +121,7 @@ test("WorkRoundsSection renders rounds plot, distinguishes measured zero from un
     expect(section.root.textContent).toContain("0 open threads");
     expect(section.root.textContent).toContain("Checks passed");
     expect(section.root.textContent).toContain("No conflict");
+    expect(outcomes()).toEqual(["wr-passed", "wr-passed"]);
 
     // Step back to Round 1 (4 new comments, 2 open threads, 1 failed check, conflict).
     prevBtn()?.click();
@@ -123,6 +130,7 @@ test("WorkRoundsSection renders rounds plot, distinguishes measured zero from un
     expect(section.root.textContent).toContain("2 open threads");
     expect(section.root.textContent).toContain("1 failed check");
     expect(section.root.textContent).toContain("Merge conflict");
+    expect(outcomes()).toEqual(["wr-fail", "wr-warn"]);
     // Reaching round 1 disables Previous and hands focus to Next.
     const nextBtn = section.root.querySelector<HTMLButtonElement>(
       "button[aria-label='Next round']",
