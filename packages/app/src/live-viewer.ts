@@ -173,6 +173,14 @@ function scopeMatches(a: Authority, b: Authority): boolean {
   );
 }
 
+function replyServerTime(
+  stamp: ScopeStamp,
+  metaTime: number | undefined,
+): number | undefined {
+  const serverTime = Math.max(metaTime ?? 0, stamp.serverTimeMs ?? 0);
+  return serverTime > 0 ? serverTime : undefined;
+}
+
 function checkPage(page: PageInfo, sentCursor: string | undefined): void {
   if (
     page.hasMore !== (page.nextCursor !== null) ||
@@ -371,7 +379,10 @@ export class LiveViewer {
       signal.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
       this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
-      const result = pages.add(reply.payload);
+      const result = pages.add(
+        reply.payload,
+        replyServerTime(reply.payload, reply.meta?.serverTimeMs),
+      );
       if (typeof result !== "string") return result;
       cursor = result;
     }
@@ -852,7 +863,10 @@ export class LiveViewer {
       }
       if (part.reset || part.scopeInvalidation)
         throw new ViewerError("cursor-expired");
-      const next = parts.add(part);
+      const next = parts.add(
+        part,
+        replyServerTime(part, reply.meta?.serverTimeMs),
+      );
       if ("rows" in next) return next;
       this.#phase = "catching-up";
       this.#emit();

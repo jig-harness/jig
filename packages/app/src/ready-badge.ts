@@ -68,23 +68,36 @@ function defaultChannel(name: string): BadgeChannelLike | undefined {
   return channel;
 }
 
-function parsePeerMessage(
-  data: unknown,
-): { readonly scopeKey: string; readonly count: number } | undefined {
+function finiteMs(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : undefined;
+}
+
+function parsePeerMessage(data: unknown):
+  | {
+      readonly scopeKey: string;
+      readonly count: number;
+      readonly asOfMs?: number;
+    }
+  | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const record = data as {
     type?: unknown;
     scopeKey?: unknown;
     count?: unknown;
+    asOfMs?: unknown;
   };
   if (record.type !== "ready-count") return undefined;
   if (typeof record.scopeKey !== "string" || record.scopeKey.length === 0)
     return undefined;
   if (typeof record.count !== "number" || !Number.isFinite(record.count))
     return undefined;
+  const asOfMs = finiteMs(record.asOfMs);
   return {
     scopeKey: record.scopeKey,
     count: normalizeReadyCount(record.count),
+    ...(asOfMs === undefined ? {} : { asOfMs }),
   };
 }
 
@@ -101,7 +114,9 @@ export class ReadyBadge {
   readonly #channel: BadgeChannelLike | undefined;
   #scopeKey: string | undefined;
   #count: number | undefined;
+  #appliedAtMs: number | undefined;
   #localCount: number | undefined;
+  #localAtMs: number | undefined;
 
   constructor(env: ReadyBadgeEnv = {}) {
     this.#doc =
@@ -119,6 +134,13 @@ export class ReadyBadge {
       const peer = parsePeerMessage(event.data);
       if (!peer || this.#scopeKey === undefined) return;
       if (peer.scopeKey !== this.#scopeKey) return;
+      if (
+        this.#appliedAtMs !== undefined &&
+        (peer.asOfMs === undefined || peer.asOfMs < this.#appliedAtMs)
+      ) {
+        return;
+      }
+      if (peer.asOfMs !== undefined) this.#appliedAtMs = peer.asOfMs;
       this.#apply(peer.count, false, true);
     });
   }
@@ -128,28 +150,40 @@ export class ReadyBadge {
   setScope(scopeKey: string | undefined): void {
     if (this.#scopeKey === scopeKey) return;
     this.#scopeKey = scopeKey;
-    this.#localCount = undefined;
+    this.#resetTracking();
     if (scopeKey === undefined) this.#apply(0, false, true);
   }
 
   /** Applies the current ready-to-merge count and shares changes with sibling
    * tabs in the same authority scope. Always forwards explicit updates to the
    * app icon so a delayed background push count is overwritten by live state.
-   * Ignores repaints whose local count did not change after a peer updated the
-   * badge, so a slower window cannot overwrite both windows with stale state. */
-  update(ready: number): void {
+   * Ignores updates older than a peer's Hub-timestamped count or unchanged
+   * repaints after a peer updated the badge. */
+  update(ready: number, asOfMs?: number): void {
     if (this.#scopeKey === undefined) return;
     const count = normalizeReadyCount(ready);
-    const localUnchanged = this.#localCount === count;
+    const at = finiteMs(asOfMs);
+    const localUnchanged = this.#localCount === count && this.#localAtMs === at;
+    if (
+      at !== undefined &&
+      this.#appliedAtMs !== undefined &&
+      at < this.#appliedAtMs
+    ) {
+      this.#localCount = count;
+      this.#localAtMs = at;
+      return;
+    }
     if (localUnchanged && this.#count !== count) return;
     this.#localCount = count;
-    this.#apply(count, !localUnchanged, true);
+    this.#localAtMs = at;
+    if (at !== undefined) this.#appliedAtMs = at;
+    this.#apply(count, !localUnchanged, true, at);
   }
 
   /** Unconditionally clears the page title prefix and app icon badge (even if
    * a background service worker push previously set a non-zero badge). */
   clear(broadcast = false): void {
-    this.#localCount = undefined;
+    this.#resetTracking();
     this.#apply(0, broadcast && this.#scopeKey !== undefined, true);
   }
 
@@ -157,7 +191,18 @@ export class ReadyBadge {
     this.#channel?.close();
   }
 
-  #apply(count: number, broadcast: boolean, forceBadge: boolean): void {
+  #resetTracking(): void {
+    this.#appliedAtMs = undefined;
+    this.#localCount = undefined;
+    this.#localAtMs = undefined;
+  }
+
+  #apply(
+    count: number,
+    broadcast: boolean,
+    forceBadge: boolean,
+    asOfMs?: number,
+  ): void {
     const changed = this.#count !== count;
     this.#count = count;
     if (this.#doc) {
@@ -171,6 +216,7 @@ export class ReadyBadge {
           type: "ready-count",
           scopeKey: this.#scopeKey,
           count,
+          ...(asOfMs === undefined ? {} : { asOfMs }),
         });
       } catch {
         // Ignore closed or restricted BroadcastChannel instances.

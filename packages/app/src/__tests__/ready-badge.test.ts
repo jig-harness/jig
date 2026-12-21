@@ -93,50 +93,62 @@ describe("ReadyBadge", () => {
     winB.badge.dispose();
   });
 
-  test("ignores unchanged local repaints after a peer updates or clears the badge", () => {
+  test("ignores unchanged local repaints, delayed transitions, and unversioned peer messages", () => {
     const hub = makeBadgeHub();
     const winA = hub.open("inst_1\0alice\0digest_1");
     const winB = hub.open("inst_1\0alice\0digest_1");
 
-    // Both windows start at 0 ready.
-    winA.badge.update(0);
-    winB.badge.update(0);
+    // Both windows start at 0 ready as of Hub time 1000.
+    winA.badge.update(0, 1_000);
+    winB.badge.update(0, 1_000);
 
-    // Window A sees 1 ready and broadcasts to Window B.
-    winA.badge.update(1);
-    expect(winA.doc.title).toBe("(1) Relay · Jig");
-    expect(winB.doc.title).toBe("(1) Relay · Jig");
+    // Window A advances 0 -> 1 at 2000, then 1 -> 2 at 3000.
+    winA.badge.update(1, 2_000);
+    winA.badge.update(2, 3_000);
+    expect(winA.doc.title).toBe("(2) Relay · Jig");
+    expect(winB.doc.title).toBe("(2) Relay · Jig");
 
-    // Window B repaints from its unchanged view (0 ready) before its own feed
-    // catches up: neither window may revert to 0 or clear the app icon badge.
-    winB.badge.update(0);
-    expect(winA.doc.title).toBe("(1) Relay · Jig");
-    expect(winB.doc.title).toBe("(1) Relay · Jig");
-    expect(winA.calls.at(-1)).toBe(1);
-    expect(winB.calls.at(-1)).toBe(1);
-
-    // Once Window B catches up to 1 ready, and Window A later clears to 0
-    // (for example on feed change or readiness expiry), Window B clears and an
-    // unchanged repaint of 1 on Window B does not restore 1.
-    winB.badge.update(1);
-    winA.badge.update(0);
-    expect(winA.doc.title).toBe("Relay · Jig");
-    expect(winB.doc.title).toBe("Relay · Jig");
-    winB.badge.update(1);
-    expect(winA.doc.title).toBe("Relay · Jig");
-    expect(winB.doc.title).toBe("Relay · Jig");
-    expect(winA.calls.at(-1)).toBe("clear");
-    expect(winB.calls.at(-1)).toBe("clear");
-
-    // A genuine local change on Window B (1 -> 2) propagates to Window A again.
-    winB.badge.update(2);
+    // Window B repaints from its unchanged view (0, 1000) and then processes a
+    // delayed 0 -> 1 feed response from 2000: neither may overwrite 2.
+    winB.badge.update(0, 1_000);
+    winB.badge.update(1, 2_000);
     expect(winA.doc.title).toBe("(2) Relay · Jig");
     expect(winB.doc.title).toBe("(2) Relay · Jig");
     expect(winA.calls.at(-1)).toBe(2);
     expect(winB.calls.at(-1)).toBe(2);
 
+    // A fresh window that receives a peer update before its own initial stale
+    // snapshot finishes cannot clobber the peer either.
+    const winC = hub.open("inst_1\0alice\0digest_1");
+    winA.badge.update(3, 4_000);
+    winC.badge.update(0, 1_000);
+    expect(winA.doc.title).toBe("(3) Relay · Jig");
+    expect(winC.doc.title).toBe("(3) Relay · Jig");
+
+    // An older-bundle window broadcasting without asOfMs cannot overwrite a
+    // Hub-timestamped count.
+    const legacy = hub.open("inst_1\0alice\0digest_1");
+    legacy.badge.update(0);
+    expect(winA.doc.title).toBe("(3) Relay · Jig");
+    expect(winB.doc.title).toBe("(3) Relay · Jig");
+
+    // Once Window B advances at 4500 with count still 3, and Window A's
+    // readiness expires at 5000 (0 ready), Window B clears and an unchanged
+    // repaint on Window B does not restore 3.
+    winB.badge.update(3, 4_500);
+    winA.badge.update(0, 5_000);
+    expect(winA.doc.title).toBe("Relay · Jig");
+    expect(winB.doc.title).toBe("Relay · Jig");
+    winB.badge.update(3, 4_500);
+    expect(winA.doc.title).toBe("Relay · Jig");
+    expect(winB.doc.title).toBe("Relay · Jig");
+    expect(winA.calls.at(-1)).toBe("clear");
+    expect(winB.calls.at(-1)).toBe("clear");
+
     winA.badge.dispose();
     winB.badge.dispose();
+    winC.badge.dispose();
+    legacy.badge.dispose();
   });
 
   test("ignores unsupported or rejecting Badging APIs without throwing", () => {
