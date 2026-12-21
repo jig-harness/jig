@@ -58,7 +58,7 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
-import { proposalResult, terminalResult } from "./results.ts";
+import { proposalResult, type Reported, terminalResult } from "./results.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
 import { neverPushed, savedApproval } from "./recovery.ts";
@@ -118,7 +118,7 @@ export interface PublisherOptions {
   ) => void;
 }
 
-export interface ResumeRequest {
+export interface ResumeRequest extends Reported {
   readonly claim: PublicationClaim;
   readonly lease: () => AttemptLease;
   readonly obstacle: () => "hold" | "hub" | undefined;
@@ -139,7 +139,7 @@ const RETRY_MS = 5_000;
 /** How often to look for an effect whose answer was lost. */
 const LOOKS = 5;
 
-type CloseRequest = Pick<ResumeRequest, "claim" | "signal"> &
+type CloseRequest = Pick<ResumeRequest, "claim" | "signal" | "measured"> &
   Pick<PublishRequest, "executionMeta">;
 
 export function createPublisher(options: PublisherOptions) {
@@ -747,7 +747,7 @@ export function createPublisher(options: PublisherOptions) {
 
   /** Close the attempt at the hub. An attempt that is over stays as it is. */
   async function close(
-    request: Pick<PublishRequest, "claim" | "executionMeta">,
+    request: Pick<PublishRequest, "claim" | "executionMeta" | "measured">,
     pause: Work["pause"],
     ended: EndedAt,
   ) {

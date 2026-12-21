@@ -4,6 +4,7 @@ import type { Answer, Order } from "./harness.ts";
 import type { Grant, HostHub } from "./hub.ts";
 import type { KeptLease } from "./lease.ts";
 import type { Offer } from "./slot.ts";
+import type { Measured } from "./usage.ts";
 
 /** A finished attempt whose lease is still held. */
 export interface Finished {
@@ -13,6 +14,8 @@ export interface Finished {
   readonly executionMeta?: NonNullable<
     WorkResultRequest["payload"]["executionMeta"]
   >;
+  /** What the attempt used, when the harness says. */
+  readonly measured?: Measured | undefined;
   /** What the agent left, if it proposed. It outlives the attempt. */
   readonly files: string;
   /** Ends when the attempt may do nothing more. */
