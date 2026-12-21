@@ -114,6 +114,7 @@ import {
   ROUTING_STAGE_ENV,
   passCommandNamesModel,
   passModelLine,
+  withOwnSettings,
   withoutModel,
 } from "../pass-model.ts";
 
@@ -703,7 +704,7 @@ function decidePass(
     delete process.env[ROUTING_STAGE_ENV];
     const pass = effectivePassAt(agent, model, stage);
     const extra = effectivePassArgs(pass.argv, args);
-    return { ...pass, argv: extra.argv, args: extra, stage };
+    return { ...withOwnSettings(pass, extra.argv), args: extra, stage };
   } catch (e) {
     return fail(
       e instanceof PassModelUsageError || e instanceof PassArgsUsageError

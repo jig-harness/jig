@@ -486,6 +486,8 @@ export interface EffectivePass {
   /** `null` when the pass command chooses its own model. */
   model: string | null;
   source: string;
+  /** The family alias a Claude Code pass's `model` was resolved from, when it was one. */
+  alias?: string;
 }
 
 /** The driver log's line naming the pass model and where it came from. */
@@ -562,6 +564,25 @@ function ownModel(
       config !== null && sameModel(PASS_RUNTIME, config.model, model)
         ? `${config.source}, as the pass command's --model`
         : `the pass command's own --model${model === value ? "" : ` ${value}`}`,
+    ...(model === value ? {} : { alias: value }),
+  };
+}
+
+/**
+ * `pass` once its final command `argv` is known (the pass arguments added):
+ * where that command chooses its own settings, a model resolved from a
+ * family alias goes back to the alias, for Claude Code to resolve under them.
+ */
+export function withOwnSettings(
+  pass: EffectivePass,
+  argv: readonly string[],
+): EffectivePass {
+  if (pass.alias === undefined || !loadsOwnSettings(argv))
+    return { ...pass, argv: [...argv] };
+  return {
+    argv: withModel(argv, pass.alias),
+    model: pass.alias,
+    source: `${pass.source}, as written: the pass command chooses its own settings`,
   };
 }
 
@@ -737,7 +758,7 @@ export function effectivePass(
         : own;
     return {
       argv: withModel(argv, chosen.model),
-      model: chosen.model,
+      ...chosen,
       source:
         replaced === null
           ? chosen.source
@@ -746,11 +767,7 @@ export function effectivePass(
   }
   if (own !== null) return ownModel(argv, own.value, configured);
   const chosen = launchedModel(argv, configured());
-  return {
-    argv: withModel(argv, chosen.model),
-    model: chosen.model,
-    source: chosen.source,
-  };
+  return { argv: withModel(argv, chosen.model), ...chosen };
 }
 
 /**

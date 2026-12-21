@@ -109,6 +109,15 @@ describe("the pass arguments", () => {
     );
   });
 
+  it("leaves the family alias for Claude Code to resolve when drive.pass_args brings its own settings", async () => {
+    const r = await dryRun(["claude", "-p", PROMPT], [], {
+      JIG__DRIVE__PASS_ARGS: "[--settings, provider.json]",
+    });
+    expect(wouldRun(r.stderr)).toBe(
+      `claude --model sonnet --settings provider.json -p ${PROMPT}`,
+    );
+  });
+
   it("runs an arm command's words once, as written, with or without the forwarded --pass-args", async () => {
     const armed = ["claude", "--model", "sonnet", ...BYPASS, "-p", PROMPT];
     const expected = `claude --model claude-sonnet-5-5 --permission-mode bypassPermissions -p ${PROMPT}`;

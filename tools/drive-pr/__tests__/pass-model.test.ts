@@ -14,6 +14,7 @@ import {
 } from "../../../packages/harness/src/skills/drive-pr/lib/claim.ts";
 import {
   effectivePass,
+  withOwnSettings,
   type PassModel,
   PassModelUsageError,
   resolveModelValue,
@@ -138,6 +139,45 @@ describe("resolveModelValue", () => {
   });
 });
 
+describe("withOwnSettings", () => {
+  const VIA_ALIAS: PassModel = {
+    model: "claude-sonnet-5-5",
+    source: "the default",
+    alias: "sonnet",
+  };
+
+  it("puts the family alias back once the final command chooses its own settings", () => {
+    const pass = effectivePass(PASS, undefined, () => VIA_ALIAS);
+    const argv = [...pass.argv, "--settings", "provider.json"];
+    expect(withOwnSettings(pass, argv)).toEqual({
+      argv: [
+        "claude",
+        "--model",
+        "sonnet",
+        ...PASS.slice(1),
+        "--settings",
+        "provider.json",
+      ],
+      model: "sonnet",
+      source:
+        "the default, as written: the pass command chooses its own settings",
+    });
+  });
+
+  it("keeps the model and takes the final command where nothing else changes", () => {
+    const pass = effectivePass(PASS, undefined, () => VIA_ALIAS);
+    const argv = [...pass.argv, "--permission-mode", "default"];
+    expect(withOwnSettings(pass, argv)).toEqual({ ...pass, argv });
+    const pinned = effectivePass(PASS, undefined, () => ({
+      model: "claude-opus-5-6",
+      source: "drive.pass_model",
+    }));
+    expect(
+      withOwnSettings(pinned, [...pinned.argv, "--settings", "p.json"]).model,
+    ).toBe("claude-opus-5-6");
+  });
+});
+
 describe("effectivePass", () => {
   it.each([
     [["--settings", "provider.json"]],
@@ -192,6 +232,7 @@ describe("effectivePass", () => {
     const own = ["claude", "--model", "opus", ...PASS.slice(1)];
     expect(effectivePass(own, undefined, unread)).toEqual({
       argv: ["claude", "--model", "claude-opus-5-5", ...PASS.slice(1)],
+      alias: "opus",
       model: "claude-opus-5-5",
       source: "the pass command's own --model opus",
     });
@@ -214,6 +255,7 @@ describe("effectivePass", () => {
     const own = ["claude", "--model", "sonnet", ...PASS.slice(1)];
     expect(effectivePass(own, undefined, configured)).toEqual({
       argv: ["claude", "--model", "claude-sonnet-5-5", ...PASS.slice(1)],
+      alias: "sonnet",
       model: "claude-sonnet-5-5",
       source: "the default, as the pass command's --model",
     });
