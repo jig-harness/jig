@@ -23,7 +23,10 @@ import {
   useDrivePrSuite,
 } from "./drive-pr-harness.ts";
 
-import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+} from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 
 import { createFindingsResolveHeldFixtures } from "./drive-pr-findings-resolve-held-fixtures.ts";
@@ -282,48 +285,6 @@ describe("resolve-held-thread.ts", () => {
     ]);
   });
 
-  it("restores (never resolves) when the held reply is an app's that is named like a writer", async () => {
-    const stateDir = scopedStateDir(
-      mkdtempSync(join(tmpdir(), "resolve-held-thread-app-name-")),
-      scratchClean.dir,
-    );
-    await seed(stateDir, ["bump-round", "999", "--head", PREV]);
-    await seed(stateDir, [
-      "hold",
-      "999",
-      "--key",
-      "PRRT_a",
-      "--kind",
-      "thread",
-      "--outcome",
-      "accepted",
-      "--comment-url",
-      ACCEPTED_COMMENT_URL,
-    ]);
-    await seed(stateDir, ["stamp-held", "999", "--sha", scratchClean.head]);
-    const thread = acceptedReplyThread("PRRT_a");
-    const r = await resolveHeld(
-      stateDir,
-      ["--key", "PRRT_a", "--pushed-sha", scratchClean.head],
-      {
-        head: scratchClean.head,
-        cwd: scratchClean.dir,
-        // The fixture keeps `example-user-2`, a person, as a writer.
-        threads: [
-          {
-            ...thread,
-            comments: (thread.comments ?? []).map((c, i) =>
-              i === 1 ? { ...c, bot: true } : c,
-            ),
-          },
-        ],
-      },
-    );
-    expect(r.exitCode).not.toBe(0);
-    expect(r.resolved).toBe("");
-    expect(r.stderr).toContain("no longer from a trusted author");
-  });
-
   // Reviewer bots post a confirming follow-up within seconds of an
   // outcome reply, so the strict "the held reply is the latest comment" rule
   // lost that race on every drain (measured: 4–5 cycles). The narrow
@@ -437,6 +398,20 @@ describe("resolve-held-thread.ts", () => {
           ]),
         ),
       );
+    });
+
+    it("restores when the held reply is an app's that is named like a writer", async () => {
+      // The fixture keeps `example-user-2`, a person, as a writer.
+      const [finding, reply] = acceptedReplyThread("PRRT_a").comments ?? [];
+      if (finding === undefined || reply === undefined)
+        throw new TypeError("the fixture thread has no reply");
+      const r = await holdAndResolve("app-name", {
+        ...acceptedReplyThread("PRRT_a"),
+        comments: [finding, { ...reply, bot: true }],
+      });
+      expectSpawnExitNot(r, 0);
+      expect(r.resolved).toBe("");
+      expect(r.stderr).toContain("no longer from a trusted author");
     });
 
     it("drains an already-resolved thread WITHOUT a mutation", async () => {
