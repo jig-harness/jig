@@ -374,7 +374,19 @@ The objects are the repository's whole history: an agent that looks for them
 can read what other branches committed. It can stage and commit in its git
 directory, and nothing of that reaches the repository: the harness takes the
 patch from the output directory. It reaches its model through the harness,
-which connects it to the model's hosts and ports and refuses the rest. Dependencies
+which admits a connection for one of the model's hosts and ports and refuses the
+rest. A provider may serve many services behind one shared front, which routes
+each request by the name inside the encryption, so the harness holds every
+admitted connection to its host: it ends the encryption itself, with a
+certificate made for the run that is valid for the allowed names alone and
+that only the agent's client is told to trust (`NODE_EXTRA_CA_CERTS` for
+Claude Code and OpenCode, `AGY_CA_CERT` for Antigravity). It passes a request on
+only when the TLS name and its `Host` (HTTP/1.1) or `:authority` (HTTP/2) name
+that host, on every request of a reused connection and for an upgrade, and it
+asks the host anew, checking the host's own certificate. It refuses any other
+request, a `CONNECT` inside, and an upgrade to anything but WebSocket: after a
+switch it reads no more, and after HTTP/2 or another protocol a request could
+name another host again. Codex's way admits no tunnel at all. Dependencies
 therefore have to be
 [installed before the handover](#installed-dependencies).
 
@@ -480,15 +492,15 @@ sign-in itself, and the harness never opens the file:
   `host:port` separated by commas. When a run ends for want of an address the
   isolation refused, its reason names the address, and standard error lists
   every address that was refused.
-  The gateway sees which host is asked for, not what is said to it. Google
-  answers for its other services at these hosts too, when a request inside the
-  connection names one, so the list does not keep an agent from them.
+  Google answers for its other services at these hosts too, when a request
+  names one, so the harness passes on only the requests that name the host
+  their connection was opened for ([the isolation](#the-agents-isolation)).
 - **One question at `www.googleapis.com`.** The client asks there whose account
   it is signed in with, and ends without an answer. The same host takes uploads
   to Cloud Storage and Drive, so no run is connected to it, not even when
-  `JIG_ANTIGRAVITY_HOSTS` lists it. The harness answers there itself, with a
-  certificate made for the run that is valid for this one name and that only
-  the native client is told to trust (`AGY_CA_CERT`). It passes on
+  `JIG_ANTIGRAVITY_HOSTS` lists it. The harness answers there itself, with the
+  run's certificate that only the native client is told to trust
+  (`AGY_CA_CERT`). It passes on
   `GET /oauth2/v2/userinfo` with the sign-in and nothing else of the request,
   keeps nothing of it, and refuses every other request.
 - **A network that is away for a moment.** A client that could not reach its

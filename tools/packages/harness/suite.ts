@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { git, isShipped } from "../../plugin/artifact.ts";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
+import { certificateFor } from "../../../packages/harness/src/held-hosts.ts";
 import type { ReleaseManifest } from "../../../packages/harness/src/manifest.ts";
 import type { InstallationRecord } from "../../../packages/harness/src/record.ts";
 import type { ToolId } from "../../../packages/harness/src/tools.ts";
@@ -82,7 +83,11 @@ export function startForge() {
  * The model's address for isolated agents, which reach nothing else: it gives
  * out the plan and remembers what they say.
  */
-function startModel() {
+function startModel(dir: string) {
+  // Encrypted as the model's own address is: the harness's gateway asks it anew.
+  const { key, cert } = certificateFor(["127.0.0.1"]);
+  const certFile = join(dir, "model.pem");
+  writeFileSync(certFile, cert);
   const model = {
     plan: "{}",
     log: [] as Record<string, unknown>[],
@@ -95,30 +100,38 @@ function startModel() {
     /** The headers of every request Codex's way passed on. */
     asked: [] as Record<string, string>[],
   };
+  const fetch = async (request: Request): Promise<Response> => {
+    const body = await request.text();
+    const { pathname } = new URL(request.url);
+    const fromCodex = pathname === "/codex/responses";
+    if (fromCodex) model.asked.push(Object.fromEntries(request.headers));
+    const what = fromCodex ? request.headers.get("x-codex-suite") : pathname;
+    if (what === "/log") model.log.push(JSON.parse(body));
+    if (what === "/answer")
+      return Response.json(model.answer.body, {
+        status: model.answer.status,
+        headers: model.answer.headers,
+      });
+    return new Response(model.plan);
+  };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    async fetch(request) {
-      const body = await request.text();
-      const { pathname } = new URL(request.url);
-      const fromCodex = pathname === "/codex/responses";
-      if (fromCodex) model.asked.push(Object.fromEntries(request.headers));
-      const what = fromCodex ? request.headers.get("x-codex-suite") : pathname;
-      if (what === "/log") model.log.push(JSON.parse(body));
-      if (what === "/answer")
-        return Response.json(model.answer.body, {
-          status: model.answer.status,
-          headers: model.answer.headers,
-        });
-      return new Response(model.plan);
-    },
+    tls: { key, cert },
+    fetch,
   });
+  // Codex's way asks an address on this machine without the encryption.
+  const plain = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch });
   return Object.assign(model, {
     /** The same address as the harness is told of for Codex. */
-    codexUrl: `http://127.0.0.1:${server.port}/codex`,
-    // The agent of the suite speaks to it without the encryption the address promises.
+    codexUrl: `http://127.0.0.1:${plain.port}/codex`,
     url: `https://127.0.0.1:${server.port}`,
-    stop: () => server.stop(true),
+    /** The certificate the harness trusts it by. */
+    certFile,
+    stop: () => {
+      server.stop(true);
+      plain.stop(true);
+    },
   });
 }
 
@@ -327,7 +340,7 @@ export async function startSuite({
     `https://${FORGE_HOST}/${REPOSITORY.owner}/${REPOSITORY.name}.git`,
   ]);
   const forge = startForge();
-  const model = startModel();
+  const model = startModel(scratch);
   writeSignIn(at("codex-sign-in"));
   return {
     isolatedAgent: managed ? compileAgent(agentDir) : undefined,
@@ -377,6 +390,7 @@ export const homeEnv = (
     ? {}
     : {
         ANTHROPIC_BASE_URL: suite.model.url,
+        NODE_EXTRA_CA_CERTS: suite.model.certFile,
         CLAUDE_CODE_OAUTH_TOKEN: SIGN_IN,
         CODEX_HOME: codexHome(suite),
         JIG_CODEX_URL: suite.model.codexUrl,

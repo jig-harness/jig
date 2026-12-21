@@ -322,7 +322,8 @@ describe.skipIf(skipsIsolation("opencode"))("a managed OpenCode", () => {
     expect(allowedHost?.found).toBe("200");
     expect(deniedHost?.found).toBe("403");
     expect(deniedForge?.found).toBe("403");
-    expect(extraHits).toBe(1);
+    // The tunnel is held: the host is asked only for a request addressed to it.
+    expect(extraHits).toBe(0);
     expect(refusedHits).toBe(0);
 
     // Every request that reached the provider server carried the real key injected outside isolation.
