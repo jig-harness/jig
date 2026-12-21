@@ -164,9 +164,15 @@ export async function runHost(
    * that were free and did not suit: with the same ones, looking again finds
    * nothing new. */
   let missed: { readonly unless?: string } | undefined;
-  const canTake = () => !taking && seats.open() !== "" && !config.isPaused();
+  /** A batch arrived while another offer's checks were still running. */
+  let unreadOffers = false;
   const canRetry = () =>
-    missed !== undefined && canTake() && missed.unless !== seats.open();
+    !taking &&
+    (unreadOffers ||
+      (missed !== undefined &&
+        !config.isPaused() &&
+        seats.open() !== "" &&
+        missed.unless !== seats.open()));
 
   /** What this host cannot account for ends every attempt of it. */
   function fail(error: unknown) {
@@ -260,7 +266,7 @@ export async function runHost(
     );
     if (fresh.length === 0) return;
     if (!taking) taking = takeFrom(fresh);
-    else missed = {};
+    else unreadOffers = true;
   }
 
   let nextRecovery = clock.now() + RECOVER_MS;
@@ -330,6 +336,7 @@ export async function runHost(
       status.refresh();
       refreshBudgets();
       if (canRetry()) {
+        unreadOffers = false;
         missed = undefined;
         cursor = null;
       }
