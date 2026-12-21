@@ -10,7 +10,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HostStatusRequest } from "@jig/protocol/contract";
 import type {
   HostConfig,
   Runner,
@@ -25,7 +24,7 @@ import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 const scratch = mkdtempSync(join(tmpdir(), "jig-account-budgets-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-type StatusPayload = HostStatusRequest["payload"];
+type StatusPayload = Parameters<LoopPorts["hub"]["status"]>[0];
 
 function writeHarness(name: string, body: string): HostConfig["harness"] {
   const program = join(scratch, `${name}.sh`);
