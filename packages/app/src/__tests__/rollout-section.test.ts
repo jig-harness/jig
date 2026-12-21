@@ -73,15 +73,15 @@ test("Fleet Health shows a rolling upgrade with what each host runs", async () =
     Hub: "writer · aaaaaaaaaaaa",
     "Hosts at the last step": "3 of 1",
     "Hosts out of work": "1, at most 2 at a time",
-    Approved: "by operator-1, for another 3 h",
-    "Mixed packages": "for another 2 d",
-    "Revocations checked": "7 min ago",
+    Approved: "by operator-1, for another 3h",
+    "Mixed packages": "for another 2d",
+    "Last revocation check": "7m",
   });
   expect(table(section(view), ".rollout-host .health-facts")).toEqual({
     Step: "None",
     Packages: "dispatcher cccccccccccc, plugin:codex dddddddddddd",
     "Open work": "5",
-    "Last contact": "9 min ago",
+    "Last contact": "9m",
     Next: "Install a release that is not revoked",
   });
   expect(tags(view)).toEqual([

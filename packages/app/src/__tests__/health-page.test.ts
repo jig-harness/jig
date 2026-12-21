@@ -82,9 +82,9 @@ test("the whole fleet's slots are summed, marked and listed by host", async () =
       "Across 3 hosts. 1 offline, quarantined or revoked left out.",
     );
     expect(said(view, ".host-report")).toEqual([
-      "FirstCurrent · 5 min ago4 / 6 used",
-      "SecondCurrent · 5 min ago2 / 4 used",
-      "ThirdOffline · 32 min agoUnknown",
+      "FirstCurrent · 5m ago4 / 6 used",
+      "SecondCurrent · 5m ago2 / 4 used",
+      "ThirdOffline · 32m agoUnknown",
     ]);
     expect(said(view, ".health-fact h3")).toContain("Tokens over 24 hours");
   } finally {
@@ -183,8 +183,8 @@ test("a viewer of part of the fleet gets no sum, and no host's share as its load
     ]);
     expect(one(view, ".slot-marks")).toBeNull();
     expect(said(view, ".host-report")).toEqual([
-      "FirstCurrent · 5 min ago",
-      "SecondCurrent · 5 min ago",
+      "FirstCurrent · 5m ago",
+      "SecondCurrent · 5m ago",
     ]);
     expect(said(view, ".health-fact h3")).not.toContain("Tokens over 24 hours");
   } finally {

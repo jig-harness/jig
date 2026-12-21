@@ -106,8 +106,8 @@ test("questions, what needs an act and what became of answers stand apart", asyn
     "Recent outcomes · 0",
   ]);
   expect(said(view.root, ".inbox-row")).toEqual([
-    `Scope1 min since it was askedInclude the draft?${REPO}Open`,
-    `Budget exhausted2 h since it was askedThe drive used its last round${REPO}Open`,
+    `Scope1m since it was askedInclude the draft?${REPO}Open`,
+    `Budget exhausted2h since it was askedThe drive used its last round${REPO}Open`,
   ]);
   view.dispose();
 });
