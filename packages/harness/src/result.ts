@@ -2,7 +2,7 @@
 // only what it decided: the files it wrote, its outcomes and a summary.
 // Digests, sizes and every identity (work, attempt, revision, commit, page)
 // are the harness's to add, so an agent cannot claim them.
-import { refuse, type Outcome, ok } from "./refusal.ts";
+import { malformedHandIn, refuse, type Outcome, ok } from "./refusal.ts";
 import {
   closed,
   flag,
@@ -97,13 +97,16 @@ export type Proposal = AgentResult & {
 };
 
 const unusable = (problem: string) =>
-  refuse("proposal-mismatch", `the agent's result ${problem}`);
+  malformedHandIn(`the agent's result ${problem}`);
+
+export const resultEnvelope = (body: string) =>
+  parseJson(body, RESULT, "result");
 
 export function parseResult(
   body: string,
   fields: readonly ResultField[],
 ): Outcome<Proposal> {
-  const parsed = parseJson(body, RESULT, "result");
+  const parsed = resultEnvelope(body);
   if (!parsed.ok) return unusable(`is not valid at ${parsed.at}`);
   const { schema: _, refused, summary, artifacts, ...own } = parsed.value;
   if (refused !== undefined)

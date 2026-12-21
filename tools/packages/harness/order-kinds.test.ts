@@ -3,10 +3,18 @@
 // of the order and nothing the agent claimed; and what does not answer the
 // order is refused before anything is proposed.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
+import { HARNESS } from "../../../packages/harness/src/isolation-check.ts";
 import { skipsIsolation } from "./isolated-host.ts";
 import {
   agentLog,
@@ -188,8 +196,8 @@ describe.skipIf(skipsIsolation("order kinds"))(
     afterAll(() => suite?.stop());
 
     /** Sends the order of `work`, confirms its evidence, and returns the answer and how the session ended. */
-    const roundTrip = async (name: string, work: Work) => {
-      planAgent(suite, planOf(work));
+    const roundTrip = async (name: string, work: Work, plan = planOf(work)) => {
+      planAgent(suite, plan);
       const attempt = newAttempt(suite, name);
       const snapshot = attempt.deliver("evidence.json", work.evidence);
       const session = new Dispatcher(suite, home, attempt.root);
@@ -229,6 +237,363 @@ describe.skipIf(skipsIsolation("order kinds"))(
         expect(summary).toBe("Done.");
       },
     );
+
+    test.each(["corrected", "still malformed"] as const)(
+      "a %s follow-up hand-in receives one correction pass",
+      async (outcome) => {
+        const { followup } = WORK;
+        const invalid = planOf({
+          ...followup,
+          files: {
+            "verdict.json": [
+              "followup-verdict",
+              {
+                mergeSha: MERGE,
+                settledArms: [
+                  { armId: "tracker", status: "settled" },
+                  { armId: "release", status: "pending" },
+                ],
+                summary: "One arm is left.",
+              },
+            ],
+          },
+        });
+        const plan =
+          outcome === "corrected"
+            ? { ...invalid, correctedFiles: planOf(followup).files }
+            : invalid;
+        const { answer, ran } = await roundTrip(outcome, followup, plan);
+        const starts = agentLog(suite).filter(
+          ({ event }) => event === "started",
+        );
+        expect(starts).toHaveLength(2);
+        expect(starts[1]?.input).toContain("/settledArms/1/status");
+        const saved = /refused hand-in saved at ([^;]+);/.exec(ran.stderr)?.[1];
+        expect(saved).toBeDefined();
+        expect(
+          readFileSync(join(saved ?? "", "1-followup-verdict"), "utf8"),
+        ).toContain('"status":"pending"');
+        if (outcome === "corrected") {
+          expectSpawnExit(ran, 0, "corrected hand-in");
+          expect(answer).toMatchObject({
+            kind: "followup.proposed",
+            payload: {
+              settledArms: ["tracker"],
+              usage: { inputTokens: 240, outputTokens: 60 },
+            },
+          });
+        } else {
+          expectSpawnExit(ran, 1, "invalid after correction");
+          expect(answer).toMatchObject({
+            kind: "worker.refused",
+            payload: {
+              code: "proposal-mismatch",
+              reason: expect.stringContaining("/settledArms/1/status"),
+            },
+          });
+        }
+      },
+    );
+
+    test("a correction cannot change a readable tracker request", async () => {
+      const { followup } = WORK;
+      const tracker = (comment: string) => ({
+        updates: [
+          {
+            sourceInstanceId: "forge",
+            itemId: "12",
+            action: "comment",
+            comment,
+          },
+        ],
+      });
+      const invalid = planOf({
+        ...followup,
+        files: {
+          ...followup.files,
+          "verdict.json": ["followup-verdict", { bad: true }],
+          "update.json": ["tracker-update", tracker("Original")],
+        },
+      });
+      const { answer } = await roundTrip("changed-request", followup, {
+        ...invalid,
+        correctedFiles: planOf({
+          ...followup,
+          files: {
+            ...followup.files,
+            "update.json": ["tracker-update", tracker("Changed")],
+          },
+        }).files,
+      });
+      expect(answer).toMatchObject({
+        kind: "worker.refused",
+        payload: {
+          reason: expect.stringContaining("changed a readable decision"),
+        },
+      });
+    });
+
+    test("a correction cannot append a tracker write", async () => {
+      const { followup } = WORK;
+      const comment = {
+        sourceInstanceId: "forge",
+        itemId: "12",
+        action: "comment",
+      };
+      const transition = {
+        sourceInstanceId: "forge",
+        itemId: "12",
+        action: "state-transition",
+        state: "closed",
+      };
+      const invalid = planOf({
+        ...followup,
+        files: {
+          ...followup.files,
+          "update.json": ["tracker-update", { updates: [comment] }],
+        },
+      });
+      const { answer } = await roundTrip("appended-write", followup, {
+        ...invalid,
+        correctedFiles: planOf({
+          ...followup,
+          files: {
+            ...followup.files,
+            "update.json": [
+              "tracker-update",
+              { updates: [{ ...comment, comment: "Corrected" }, transition] },
+            ],
+          },
+        }).files,
+      });
+      expect(answer).toMatchObject({
+        kind: "worker.refused",
+        payload: {
+          reason: expect.stringContaining("changed a readable decision"),
+        },
+      });
+    });
+
+    test("a repair hand-in correction cannot add a patch", async () => {
+      const { review } = WORK;
+      const invalid = planOf({
+        ...review,
+        reports: { ...review.reports, summary: false },
+      });
+      const { answer } = await roundTrip("appended-patch", review, {
+        ...invalid,
+        correctedFiles: planOf({
+          ...review,
+          files: { ...review.files, "a.patch": ["patch", PATCH] },
+        }).files,
+      });
+      expect(answer).toMatchObject({
+        kind: "worker.refused",
+        payload: {
+          reason: expect.stringContaining("changed a readable decision"),
+        },
+      });
+    });
+
+    test("a correction cannot claim an unreported review fix", async () => {
+      const review = {
+        ...WORK.review,
+        files: { ...WORK.review.files, "a.patch": ["patch", PATCH] },
+      } satisfies Work;
+      const invalid = planOf({ ...review, reports: { summaryOutcomes: [] } });
+      const { answer } = await roundTrip("new-disposition", review, {
+        ...invalid,
+        correctedFiles: planOf({
+          ...review,
+          reports: {
+            threadOutcomes: [{ ...THREAD, disposition: "fixed" }],
+            summaryOutcomes: [],
+          },
+        }).files,
+      });
+      expect(answer).toMatchObject({
+        kind: "worker.refused",
+        payload: {
+          reason: expect.stringContaining("changed a readable decision"),
+        },
+      });
+    });
+
+    test.each([
+      [
+        "tracker-update",
+        WORK.followup,
+        {
+          updates: [
+            {
+              sourceInstanceId: "forge",
+              itemId: "12",
+              action: "comment",
+              comment: "Done.",
+            },
+          ],
+        },
+      ],
+      [
+        "review-reply",
+        WORK.review,
+        { replies: [{ ...THREAD, body: "Done." }] },
+      ],
+    ] as const)(
+      "corrects a syntax error in a listed %s without changing its decision",
+      async (kind, work, body) => {
+        const file = kind === "review-reply" ? "replies.json" : "update.json";
+        const good = planOf({
+          ...work,
+          files: { ...work.files, [file]: [kind, body] },
+        });
+        const invalid = planOf({
+          ...work,
+          files: {
+            ...work.files,
+            [file]: [kind, JSON.stringify(body).replace(/}$/, ",}")],
+          },
+        });
+        const { answer, ran } = await roundTrip(`correct-${kind}`, work, {
+          ...invalid,
+          correctedFiles: good.files,
+        });
+        expectSpawnExit(ran, 0, "syntax correction");
+        expect(
+          agentLog(suite).filter(({ event }) => event === "started"),
+        ).toHaveLength(2);
+        expect(answer?.kind).toBe(work.reply);
+      },
+    );
+
+    test("a correction cannot turn a refusal into a proposal", async () => {
+      const { pickup } = WORK;
+      const { answer } = await roundTrip("declined", pickup, {
+        files: {
+          "jig-result.json": JSON.stringify({
+            schema: "jig-worker-result/v1",
+            refused: { code: "not-a-code", reason: "The task is unsafe." },
+          }),
+        },
+        correctedFiles: planOf(pickup).files,
+        stdout: USAGE_LINE,
+      });
+      expect(answer).toMatchObject({
+        kind: "worker.refused",
+        payload: {
+          reason: expect.stringContaining(
+            "changed a readable decision in refused",
+          ),
+        },
+      });
+    });
+
+    test("the check in the isolation finds an arm the repository defines itself", async () => {
+      const { followup } = WORK;
+      const [, verdict] = followup.files["verdict.json"];
+      const write = (settledArms: readonly unknown[]) => {
+        const files = planOf({
+          ...followup,
+          files: {
+            "verdict.json": ["followup-verdict", { ...verdict, settledArms }],
+          },
+        }).files as Record<string, string>;
+        return Object.entries(files)
+          .map(([name, body]) => `printf %s '${body}' > "$d/${name}"`)
+          .join(" && ");
+      };
+      // The command as the brief gives it, on files in a directory of its own.
+      const check = (settledArms: readonly unknown[]) => ({
+        run: [
+          "/bin/sh",
+          "-c",
+          `d=$(mktemp -d) && ${write(settledArms)} && ${HARNESS} check-handin followup.execute "$d" ${MERGE} tracker release`,
+        ],
+      });
+      const { ran } = await roundTrip("own-arms", followup, {
+        ...planOf(followup),
+        tries: [
+          check(verdict.settledArms),
+          check([
+            ...verdict.settledArms,
+            { armId: "website", status: "blocked" },
+          ]),
+        ],
+      });
+      expectSpawnExit(ran, 0, "follow-up with checks");
+      const log = agentLog(suite);
+      const { input } = log.find(({ event }) => event === "started") ?? {};
+      expect(input).toContain(`check-handin followup.execute '`);
+      expect(input).toContain(`' ${MERGE} tracker release\``);
+      expect(input).toContain("`followup.arms`");
+      const [valid, foreign] = log.filter(({ event }) => event === "tried");
+      expect(valid?.found).toContain("Hand-in format is valid.");
+      expect(foreign?.failed).toContain("one that is not owed");
+    });
+
+    test("saved hand-ins are private, bounded in size and in number", async () => {
+      const { followup } = WORK;
+      const [, verdict] = followup.files["verdict.json"];
+      const { ran } = await roundTrip("bounded", followup, {
+        ...planOf({
+          ...followup,
+          files: {
+            "verdict.json": ["followup-verdict", { ...verdict, summary: 1 }],
+            "big.txt": ["evidence", "x".repeat((16 << 20) + 1)],
+          },
+        }),
+      });
+      const saved =
+        /refused hand-in saved at ([^;]+);/.exec(ran.stderr)?.[1] ?? "";
+      expect(readdirSync(saved).toSorted()).toEqual([
+        "1-followup-verdict",
+        "jig-result.json",
+        "reason.txt",
+      ]);
+      expect(readFileSync(join(saved, "reason.txt"), "utf8")).toContain(
+        "2-artifact was too large to keep",
+      );
+      expect(statSync(saved).mode & 0o777).toBe(0o700);
+      for (const name of readdirSync(saved))
+        expect(statSync(join(saved, name)).mode & 0o777).toBe(0o600);
+
+      const root = dirname(saved);
+      for (let index = 0; index < 30; index += 1) {
+        const old = join(root, `handin-old-${index}`);
+        mkdirSync(old);
+        utimesSync(old, index, index);
+      }
+      const { ran: next } = await roundTrip("bounded-again", followup, {
+        ...planOf(followup),
+        files: {},
+      });
+      const kept = readdirSync(root);
+      expect(kept).toHaveLength(20);
+      expect(kept).not.toContain("handin-old-0");
+      const last = [
+        ...next.stderr.matchAll(/refused hand-in saved at ([^;]+);/g),
+      ].at(-1)?.[1];
+      expect(kept).toContain(basename(last ?? ""));
+    });
+
+    test("a refused envelope still leaves its readable files for inspection", async () => {
+      const { followup } = WORK;
+      const initial = planOf(followup);
+      const files = initial.files as Record<string, string>;
+      const result = JSON.parse(files["jig-result.json"] ?? "");
+      const { ran } = await roundTrip("refused-envelope", followup, {
+        ...initial,
+        files: {
+          ...files,
+          "jig-result.json": JSON.stringify({ ...result, summary: false }),
+        },
+      });
+      const saved = /refused hand-in saved at ([^;]+);/.exec(ran.stderr)?.[1];
+      expect(saved).toBeDefined();
+      expect(
+        readFileSync(join(saved ?? "", "1-followup-verdict"), "utf8"),
+      ).toContain('"settledArms"');
+    });
 
     test("a pickup is refused with the evidence of another item", async () => {
       const evidence = {

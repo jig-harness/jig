@@ -231,3 +231,43 @@ test("Stop asks first, sends once, and leaves the rest to the row", async () => 
   expect(find(actions.root, "Stop attempt")).toBeUndefined();
   expect(find(actions.root, "Release")).toBeDefined();
 });
+
+test("a failed follow-up offers a revision-bound retry", async () => {
+  const fixture = await writesFixture();
+  const sent: [string, Record<string, unknown>][] = [];
+  Object.defineProperty(fixture.viewer, "change", {
+    value: async (kind: string, payload: Record<string, unknown>) => {
+      sent.push([kind, payload]);
+      return { ...scope, requestId: "req-retry", state: "recorded" };
+    },
+  });
+  const actions = new HubActions(fixture.viewer);
+  const failed: ViewerRowUpdate = {
+    ...running,
+    state: "merged",
+    reason: "Follow-up attempt 1 failed.",
+    blockerKinds: [],
+  };
+  actions.update(fixture.state, failed);
+  expect(find(actions.root, "Retry follow-up")).toBeDefined();
+  find(actions.root, "Retry follow-up")?.click();
+  find(actions.root, "Retry it")?.click();
+  await until(() => sent.length === 1);
+  expect(sent).toEqual([
+    [
+      "work.retry",
+      {
+        workId: failed.workId,
+        expectedEvidenceRevision: failed.evidenceRevision,
+        idempotencyKey: expect.any(String),
+        reason: "Asked from the dashboard",
+      },
+    ],
+  ]);
+  actions.update(fixture.state, {
+    ...failed,
+    reason: "Its follow-up is done.",
+  });
+  expect(find(actions.root, "Retry follow-up")).toBeUndefined();
+  actions.dispose();
+});

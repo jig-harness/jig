@@ -609,6 +609,38 @@ export const viewerPart1 = {
         Type.Ref("common.schema.json#/$defs/subjectId"),
         { maxItems: 64 },
       ),
+      sourceBudgetWaits: Type.Optional(
+        Type.Array(
+          Type.Object(
+            {
+              ownerId: Type.Ref("common.schema.json#/$defs/subjectId"),
+              repositoryId: Type.Ref(
+                "common.schema.json#/$defs/nullableSubjectId",
+              ),
+              activity: OneOf([
+                Type.Literal("background"),
+                Type.Literal("priority"),
+              ]),
+              resource: OneOf([
+                Type.Literal("hub"),
+                Type.Literal("core"),
+                Type.Literal("graphql"),
+              ]),
+              limit: OneOf([
+                Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+                Type.Null(),
+              ]),
+              used: OneOf([
+                Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+                Type.Null(),
+              ]),
+              retryAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+            },
+            { additionalProperties: false },
+          ),
+          { maxItems: 250 },
+        ),
+      ),
       escalatedEffects: Type.Integer({ minimum: 0, maximum: 10000 }),
       hosts: Type.Optional(
         Type.Array(Type.Ref("#/$defs/hostCapacityEntry"), { maxItems: 200 }),

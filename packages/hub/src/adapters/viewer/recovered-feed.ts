@@ -66,10 +66,14 @@ export interface RecoveredFeedOptions {
   /** A restore raises it, which ends every cursor made before. */
   readonly recoveryEpoch: number;
   readonly now: () => number;
+  readonly budgetHealth?: (
+    repositoryIds: readonly string[],
+  ) => ViewerHealthSummary["sourceBudgetWaits"];
 }
 
 const healthStampOf = (health: ViewerHealthSummary) =>
   createHash("sha256").update(JSON.stringify(health)).digest("base64url");
+const watchesHealth = (views: readonly View[]) => views.includes("health");
 
 const PAGE = 50;
 /** Rows one snapshot may have. The Hub refuses more, and never cuts a list. */
@@ -141,6 +145,7 @@ export function createRecoveredFeed({
   cursorKey,
   recoveryEpoch,
   now,
+  budgetHealth,
 }: RecoveredFeedOptions) {
   const { visible, rowOf } = workRows({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
@@ -166,6 +171,11 @@ export function createRecoveredFeed({
   const feedCursor = (content: FeedCursor) =>
     cursors.seal("viewer.changes", content);
 
+  const canSeeHealth = (access: ViewerAccess, views: readonly View[]) =>
+    views.includes("health") &&
+    (access.capabilities.includes("health.read") ||
+      access.capabilities.includes("fleet.read"));
+
   function health(access: ViewerAccess, views: readonly View[]) {
     const summary: ViewerHealthSummary = {
       quarantineActive: false,
@@ -173,18 +183,12 @@ export function createRecoveredFeed({
       degradedSources: [],
       escalatedEffects: 0,
     };
-    const { capabilities } = access;
-    if (
-      !views.includes("health") ||
-      !(
-        capabilities.includes("health.read") ||
-        capabilities.includes("fleet.read")
-      )
-    )
-      return summary;
+    if (!canSeeHealth(access, views)) return summary;
     const repositoryIds = visible(access);
+    const sourceBudgetWaits = budgetHealth?.(repositoryIds);
     return {
       ...summary,
+      ...(sourceBudgetWaits?.length ? { sourceBudgetWaits } : {}),
       quarantineActive: storage.quarantine().active,
       activeHosts: access.visibleHostIds.length,
       hosts: fleet.hosts(access).items,
@@ -366,6 +370,7 @@ export function createRecoveredFeed({
     deltas: readonly Delta[],
     streamSeq: number,
     cursorAt: (streamSeq: number) => string,
+    healthDelta: ViewerHealthSummary | undefined,
   ): readonly Batch[] {
     const total = Math.max(1, Math.ceil(deltas.length / MAX_DELTAS));
     const batchId = crypto.randomUUID().replaceAll("-", "");
@@ -378,6 +383,7 @@ export function createRecoveredFeed({
           ? { batchId, batchPart: index + 1, batchTotal: total }
           : {}),
         streamSeq: seq,
+        ...(index === 0 && healthDelta ? { healthDelta } : {}),
         updates: part.flatMap((delta) => ("row" in delta ? [delta.row] : [])),
         removals: part.flatMap((delta) =>
           "gone" in delta ? [delta.gone] : [],
@@ -447,8 +453,10 @@ export function createRecoveredFeed({
     const { nowMs, position, deltas } = found;
     const summary = health(access, query.views);
     const healthStamp = healthStampOf(summary);
-    const changed =
-      query.views.includes("health") && healthStamp !== cursor.healthStamp;
+    const healthDelta =
+      watchesHealth(query.views) && healthStamp !== cursor.healthStamp
+        ? summary
+        : undefined;
     const cursorAt = (seq: number) =>
       feedCursor({
         owner,
@@ -457,16 +465,18 @@ export function createRecoveredFeed({
         streamSeq: seq,
         healthStamp,
       });
-    if (!deltas.length && !changed)
+    if (!deltas.length && !healthDelta)
       return {
         cursor: cursorAt(streamSeq),
         streamSeq,
         updates: [],
         removals: [],
       };
-    const parts = split(deltas, Math.max(nowMs, streamSeq + 1), cursorAt).map(
-      (part, index) =>
-        changed && index === 0 ? { ...part, healthDelta: summary } : part,
+    const parts = split(
+      deltas,
+      Math.max(nowMs, streamSeq + 1),
+      cursorAt,
+      healthDelta,
     );
     if (parts.length > 1)
       hold(
@@ -541,6 +551,11 @@ export function createRecoveredFeed({
     ): FeedPosition | undefined {
       const cursor = opened<FeedCursor>("viewer.changes", sent);
       if (!cursor || batchId !== undefined || !follows(cursor.owner, access))
+        return undefined;
+      if (
+        watchesHealth(cursor.query.views) &&
+        cursor.healthStamp !== healthStampOf(health(access, cursor.query.views))
+      )
         return undefined;
       const found = read(cursor.query, since ?? cursor.position, access);
       return found?.deltas.length === 0 ? found.position : undefined;

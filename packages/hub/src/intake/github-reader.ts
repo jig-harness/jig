@@ -29,6 +29,7 @@ import {
   issueLabels,
   pullFacts,
 } from "./github-facts.ts";
+import { baseAt, baseProblem } from "./github-base.ts";
 import { issuePriority } from "./github-priority.ts";
 import {
   BASE_QUERY,
@@ -98,6 +99,7 @@ export interface GithubReaderOptions extends GovernedSource {
   readonly forgeId: string;
   readonly repositories: readonly GithubRepository[];
   readonly comparisonFiles?: boolean;
+  readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
   readonly tracksReadiness?: (repo: string, number: number) => boolean;
 }
 
@@ -838,29 +840,6 @@ async function listOpenIssues(
     : unread("incomplete-read");
 }
 
-const SHA = /^[a-f0-9]{40}$/;
-
-/** An integration branch cannot be a branch the publisher may write. */
-function baseProblem(branch: string): string | undefined {
-  if (
-    !branch ||
-    branch.length > 255 ||
-    branch.startsWith("-") ||
-    branch === "HEAD" ||
-    branch.includes("..") ||
-    branch.includes("@{") ||
-    /[\s~^:?*[\\\p{Cc}]/u.test(branch) ||
-    branch.endsWith(".") ||
-    branch
-      .split("/")
-      .some((part) => !part || part.startsWith(".") || part.endsWith(".lock"))
-  )
-    return "The managed base has an invalid branch name.";
-  if (branch === "jig" || branch.startsWith("jig/issue-"))
-    return "The managed base is reserved for managed work.";
-  return undefined;
-}
-
 async function readBase({
   pages,
   repository,
@@ -882,28 +861,6 @@ async function readBase({
   const found = visible(answer.value, repository);
   if (!found || answerErrors(answer.value).length) return unread("not-visible");
   return baseAt(found, configured);
-}
-
-function baseAt(
-  found: Json,
-  configured: string | undefined,
-): ReadOutcome<ManagedBase> {
-  const defaultRef = object(found.defaultBranchRef);
-  const branch = configured ?? defaultRef?.name;
-  if (typeof branch !== "string") return unread("invalid-reply");
-  const problem = baseProblem(branch);
-  if (problem) return unread("invalid-reply", null, problem);
-  if (configured !== undefined && found.ref === null)
-    return unread(
-      "not-visible",
-      null,
-      `The managed base branch ${branch.length > 120 ? `${branch.slice(0, 120)}…` : branch} does not exist.`,
-    );
-  const ref = configured === undefined ? defaultRef : object(found.ref);
-  const sha = object(ref?.target)?.oid;
-  return typeof sha === "string" && SHA.test(sha)
-    ? ok({ baseBranch: branch, baseSha: sha })
-    : unread("invalid-reply");
 }
 
 export function createGithubReader(options: GithubReaderOptions): GithubReader {
@@ -935,10 +892,20 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     repository: GithubRepository,
     signal?: AbortSignal,
     origin?: Parameters<typeof startRead>[3],
+    priority = false,
   ) => ({
     forgeId,
     repository,
-    pages: startRead(options, subject(repository), signal, origin),
+    pages: startRead(
+      {
+        ...options,
+        budgetKey: options.budgetFor?.(repository.repositoryId, priority),
+        priority,
+      },
+      subject(repository),
+      signal,
+      origin,
+    ),
     comparisonFiles: options.comparisonFiles === true,
     comparisons,
   });
@@ -955,19 +922,33 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       const repository = repositoryOf(partition, namespace);
       return repository && subject(repository);
     },
-    async read(target, signal) {
+    isManaged(target) {
       const parsed = parseTarget(target);
       const repository = repositoryOf(
         target.partition,
         targetNamespace(target),
       );
-      return parsed && repository
-        ? await readTarget(
-            open(repository, signal),
-            parsed,
-            options.tracksReadiness,
-          )
-        : unread("outside-scope");
+      return (
+        parsed?.kind === "pull" &&
+        repository !== undefined &&
+        options.tracksReadiness?.(
+          `${repository.owner}/${repository.name}`,
+          parsed.prNumber,
+        ) === true
+      );
+    },
+    async read(target, signal, priority) {
+      const parsed = parseTarget(target);
+      const repository = repositoryOf(
+        target.partition,
+        targetNamespace(target),
+      );
+      if (!parsed || !repository) return unread("outside-scope");
+      return await readTarget(
+        open(repository, signal, undefined, priority !== undefined),
+        parsed,
+        options.tracksReadiness,
+      );
     },
     async readPulls(repositoryId, targets, signal) {
       const repository = byId.get(repositoryId);
@@ -1000,7 +981,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         : unread("outside-scope");
     },
     async base(repository, signal) {
-      const answer = await readBase(open(repository, signal));
+      const answer = await readBase(open(repository, signal, undefined, true));
       if (answer.ok) rememberBase(repository, answer.value);
       return answer;
     },
