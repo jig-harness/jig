@@ -233,12 +233,13 @@ describe("parsing a trace", () => {
         [
           `11 ???( <unfinished ...>`,
           `10 ???( <detached ...>`,
+          `13  ???()                             = ?`,
           `11 +++ exited with 0 +++`,
           `10 +++ killed by SIGKILL (core dumped) +++`,
         ].join("\n"),
         ROOT,
       ).blind,
-    ).toEqual([lost(11), lost(10)]);
+    ).toEqual([lost(11), lost(10), lost(13)]);
     expect(
       parseTrace(
         [`11 ???( <unfinished ...>`, `12 +++ exited with 0 +++`].join("\n"),
