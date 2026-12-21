@@ -4,6 +4,7 @@ import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
+import { DeviceKeep, keepsView } from "./device-keep.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
 import { h, link, timestamp } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
@@ -19,6 +20,7 @@ import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
 import { QueueView } from "./queue-view.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
+import { indexedRecords, ViewStore } from "./view-store.ts";
 import { destinations } from "./shortcuts.ts";
 import {
   clearDashboardServiceWorkerCache,
@@ -70,10 +72,21 @@ function hostsOnline({ view, authority }: LiveState): string {
 }
 
 /** Rows that nobody confirms now are kept to read, and say how old they are. */
-function staleText({ current, view, confirmedAtMs }: LiveState) {
-  return view && !current && confirmedAtMs !== undefined
-    ? `What you see is from ${timestamp(confirmedAtMs).textContent} and may have changed.`
-    : undefined;
+function staleText({ current, view, confirmedAtMs, kept }: LiveState) {
+  if (!view || current || confirmedAtMs === undefined) return undefined;
+  const at = timestamp(confirmedAtMs).textContent;
+  return kept
+    ? `As of ${at}, as this device kept it. Nothing can be done here until the Hub answers.`
+    : `What you see is from ${at} and may have changed.`;
+}
+
+/** How much of a new list has come, while it comes. */
+function progressText({ progress }: LiveState): string | undefined {
+  if (!progress) return undefined;
+  const { received, total } = progress;
+  return total && total > received
+    ? `Reading the newest list: ${received} of about ${total}.`
+    : `Reading the newest list: ${received} so far.`;
 }
 
 /** What a Hub without feeds shows instead, and what is missing. */
@@ -86,10 +99,15 @@ function listText({ view }: LiveState): string {
   return `${part} Updated every few seconds. Search, Merge, Inbox, Queue and Health appear once this Hub serves its live feeds.`;
 }
 
-function mountRelay(
-  root: HTMLElement,
-  viewer = new LiveViewer(new ViewerProtocol(browser)),
-): () => void {
+function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
+  const storage = browserStorage();
+  const viewer =
+    given ??
+    new LiveViewer(
+      new ViewerProtocol(browser),
+      undefined,
+      new ViewStore(indexedRecords(), { allowed: () => keepsView(storage) }),
+    );
   const lifetime = new AbortController();
   const signal = lifetime.signal;
   const narrow = matchMedia(PHONE_QUERY);
@@ -100,7 +118,6 @@ function mountRelay(
     ["merge", matchMedia("(max-width: 965px)")],
     ["inbox", matchMedia("(max-width: 760px)")],
   ]);
-  const storage = browserStorage();
   const vault = new CredentialVault({
     storage,
     unlock: deviceUnlock,
@@ -246,6 +263,7 @@ function mountRelay(
         globalThis.navigator?.locks,
       );
       const card = new AccountCard();
+      const device = new DeviceKeep(storage, () => viewer.forgetDevice());
       refresh = () => {
         card.update(state);
         credentials.update();
@@ -259,7 +277,7 @@ function mountRelay(
       };
       grid.replaceChildren(
         card.root,
-        h("div", "list-column", credentials.root, tokens.root),
+        h("div", "list-column", credentials.root, tokens.root, device.root),
       );
     } else mountRecords(route.section);
   }
@@ -343,6 +361,7 @@ function mountRelay(
     const message = [
       state.problem,
       stale,
+      progressText(state),
       listed === undefined ? undefined : listText(state),
       shown ? undefined : "This page needs them. Open Work instead.",
     ]

@@ -1,0 +1,312 @@
+import { expect, test } from "bun:test";
+import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import {
+  type KeptHead,
+  type KeptRecords,
+  type KeptView,
+  keptView,
+  ViewStore,
+} from "../view-store.ts";
+import type { CommittedView } from "../viewer-state.ts";
+import { checking, hello, NOW, ready, snapshot } from "./fixtures.ts";
+
+const DAY = 86_400_000;
+
+/** One origin's database, as the page sees it through its steps. */
+function memoryRecords() {
+  let head: KeptHead | undefined;
+  const rows = new Map<string, ViewerRowUpdate>();
+  const key = (gen: string, id: string) => `${gen}\n${id}`;
+  const steps: string[] = [];
+  let stall: ((step: string) => Promise<void> | undefined) | undefined;
+  const records: KeptRecords = {
+    read: () => {
+      steps.push("read");
+      if (!head) return Promise.resolve(undefined);
+      const gen = head.gen;
+      const own = [...rows]
+        .filter(([k]) => k.startsWith(`${gen}\n`))
+        .map(([, row]) => row);
+      return Promise.resolve({ head, rows: own });
+    },
+    async stage(gen, put) {
+      steps.push(`stage ${put.length}`);
+      await stall?.("stage");
+      for (const row of put) rows.set(key(gen, row.workId), row);
+    },
+    async apply(next, put, remove, owner) {
+      steps.push(`apply ${put.length}+${remove.length}`);
+      await stall?.("apply");
+      if (owner && (head?.gen !== owner.gen || head.writer !== owner.writer))
+        return false;
+      for (const id of remove) rows.delete(key(next.gen, id));
+      for (const row of put) rows.set(key(next.gen, row.workId), row);
+      head = structuredClone(next);
+      return true;
+    },
+    sweep(gen) {
+      steps.push("sweep");
+      for (const k of rows.keys())
+        if (!k.startsWith(`${gen}\n`)) rows.delete(k);
+      return Promise.resolve();
+    },
+    clear() {
+      steps.push("clear");
+      head = undefined;
+      rows.clear();
+      return Promise.resolve();
+    },
+    exclusive: (task) => task(),
+  };
+  return {
+    records,
+    steps,
+    get head() {
+      return head;
+    },
+    set head(next: KeptHead | undefined) {
+      head = next;
+    },
+    rows,
+    stallOn(fn: typeof stall) {
+      stall = fn;
+    },
+  };
+}
+
+function rowsOf(count: number, base = ready): Map<string, ViewerRowUpdate> {
+  const rows = new Map<string, ViewerRowUpdate>();
+  for (let i = 0; i < count; i += 1) {
+    const row = {
+      ...base,
+      workId: `w${i}`,
+      prNumber: i + 1,
+      updatedAtMs: NOW - i,
+    };
+    rows.set(row.workId, row);
+  }
+  return rows;
+}
+
+function viewOf(
+  rows: ReadonlyMap<string, ViewerRowUpdate>,
+  cursor = "feed-start",
+): CommittedView {
+  return {
+    cursor,
+    streamSeq: snapshot.streamSeq,
+    rows,
+    inbox: new Map(),
+    health: snapshot.health,
+  };
+}
+
+function keptOf(
+  view: CommittedView,
+  principalId = hello.principalId,
+): KeptView {
+  return {
+    scope: {
+      instanceId: hello.instanceId,
+      principalId,
+      grantRevision: hello.grantRevision,
+      scopeDigest: hello.scopeDigest,
+      grantExpiresAtMs: NOW + 30 * DAY,
+    },
+    view,
+    confirmedAtMs: NOW,
+    serverTimeMs: NOW,
+  };
+}
+
+const store = (records: KeptRecords, now = NOW) =>
+  new ViewStore(records, { writeMs: 60_000, now: () => now });
+
+test("a kept list comes back newest first with its cursor", async () => {
+  const db = memoryRecords();
+  const rows = rowsOf(3);
+  const reversed = new Map([...rows].reverse());
+  const first = store(db.records);
+  // Times as a page's clocks give them, with a fraction.
+  first.keep({ ...keptOf(viewOf(reversed)), serverTimeMs: NOW + 0.25 });
+  await first.flush();
+  const kept = await store(db.records, NOW + 60_000).load();
+  expect(kept?.view.cursor).toBe("feed-start");
+  expect([...(kept?.view.rows.keys() ?? [])]).toEqual(["w0", "w1", "w2"]);
+  expect(kept?.view.rows.get("w1")).toEqual(rows.get("w1") ?? ready);
+  expect(kept?.scope.principalId).toBe(hello.principalId);
+});
+
+test("a whole list is written in bounded steps, and a few changes in one", async () => {
+  const db = memoryRecords();
+  const rows = rowsOf(600);
+  const page = store(db.records);
+  page.keep(keptOf(viewOf(rows)));
+  await page.flush();
+  expect(db.steps).toEqual([
+    "stage 250",
+    "stage 250",
+    "stage 100",
+    "apply 0+0",
+    "sweep",
+  ]);
+  const changed = new Map(rows);
+  changed.set("w3", { ...checking, workId: "w3", updatedAtMs: NOW + 5 });
+  changed.delete("w4");
+  db.steps.length = 0;
+  page.keep(keptOf(viewOf(changed, "feed-next")));
+  await page.flush();
+  expect(db.steps).toEqual(["apply 1+1"]);
+  const kept = await store(db.records).load();
+  expect(kept?.view.rows.size).toBe(599);
+  expect(kept?.view.rows.get("w3")?.state).toBe("checking");
+  expect(kept?.view.cursor).toBe("feed-next");
+});
+
+test("changes wait for the next write instead of each being written", async () => {
+  const db = memoryRecords();
+  const page = store(db.records);
+  const rows = rowsOf(2);
+  page.keep(keptOf(viewOf(rows)));
+  page.keep(keptOf(viewOf(new Map(rows), "feed-next")));
+  page.keep(keptOf(viewOf(new Map(rows), "feed-later")));
+  expect(db.steps).toEqual([]);
+  await page.flush();
+  expect(db.steps.filter((step) => step.startsWith("apply"))).toHaveLength(1);
+  expect(db.head?.cursor).toBe("feed-later");
+});
+
+test("a page that ends in the middle of a write leaves the last whole list", async () => {
+  const db = memoryRecords();
+  const before = store(db.records);
+  before.keep(keptOf(viewOf(rowsOf(300))));
+  await before.flush();
+  const stalled = store(db.records);
+  // The second step of the new generation never finishes: the page is gone.
+  let stages = 0;
+  db.stallOn((step) =>
+    step === "stage" && ++stages === 2 ? new Promise(() => {}) : undefined,
+  );
+  stalled.keep(keptOf(viewOf(rowsOf(400), "feed-next")));
+  void stalled.flush();
+  await Promise.resolve();
+  db.stallOn(undefined);
+  const kept = await store(db.records).load();
+  expect(kept?.view.cursor).toBe("feed-start");
+  expect(kept?.view.rows.size).toBe(300);
+});
+
+test("a head without all of its rows is removed, not shown", async () => {
+  const db = memoryRecords();
+  const page = store(db.records);
+  page.keep(keptOf(viewOf(rowsOf(5))));
+  await page.flush();
+  db.rows.delete([...db.rows.keys()][2] ?? "");
+  expect(await store(db.records).load()).toBeUndefined();
+  expect(db.head).toBeUndefined();
+});
+
+test("a row in another release's shape is refused", async () => {
+  const db = memoryRecords();
+  const page = store(db.records);
+  page.keep(keptOf(viewOf(rowsOf(2))));
+  await page.flush();
+  const [first] = db.rows.keys();
+  const row = db.rows.get(first ?? "");
+  db.rows.set(first ?? "", { ...row, laterField: 1 } as ViewerRowUpdate);
+  expect(await store(db.records).load()).toBeUndefined();
+  expect(db.head).toBeUndefined();
+  const again = store(db.records);
+  again.keep(keptOf(viewOf(rowsOf(2))));
+  await again.flush();
+  const head = db.head;
+  if (!head) throw new Error("head expected");
+  db.head = { ...head, format: head.format + 1 };
+  expect(await store(db.records).load()).toBeUndefined();
+});
+
+test("a list too old, past its grant, or from a clock set back is not shown", () => {
+  const head: KeptHead = {
+    format: 1,
+    gen: "g",
+    writer: "p",
+    scope: keptOf(viewOf(new Map())).scope,
+    cursor: "feed-start",
+    streamSeq: 1,
+    rowCount: 0,
+    inbox: [],
+    health: snapshot.health,
+    confirmedAtMs: NOW,
+    serverTimeMs: NOW,
+  };
+  expect(keptView(head, [], NOW + 6 * DAY)).toBeDefined();
+  expect(keptView(head, [], NOW + 8 * DAY)).toBeUndefined();
+  expect(keptView(head, [], NOW - 10 * 60_000)).toBeUndefined();
+  const short = {
+    ...head,
+    scope: { ...head.scope, grantExpiresAtMs: NOW + DAY },
+  };
+  expect(keptView(short, [], NOW + DAY / 2)).toBeDefined();
+  expect(keptView(short, [], NOW + 2 * DAY)).toBeUndefined();
+});
+
+test("two pages never mix their rows in one generation", async () => {
+  const db = memoryRecords();
+  const a = store(db.records);
+  const b = store(db.records);
+  const rows = rowsOf(4);
+  a.keep(keptOf(viewOf(rows)));
+  await a.flush();
+  const other = new Map(rows);
+  other.delete("w0");
+  b.keep(keptOf(viewOf(other, "feed-b")));
+  await b.flush();
+  const later = new Map(rows);
+  later.set("w1", { ...checking, workId: "w1", updatedAtMs: NOW + 9 });
+  a.keep(keptOf(viewOf(later, "feed-a")));
+  await a.flush();
+  const kept = await store(db.records).load();
+  expect(kept?.view.cursor).toBe("feed-a");
+  expect([...(kept?.view.rows.keys() ?? [])].sort()).toEqual([
+    "w0",
+    "w1",
+    "w2",
+    "w3",
+  ]);
+  expect(kept?.view.rows.get("w1")?.state).toBe("checking");
+});
+
+test("a device that may keep nothing keeps nothing, and clearing drops what waits", async () => {
+  const db = memoryRecords();
+  let allowed = false;
+  const page = new ViewStore(db.records, {
+    allowed: () => allowed,
+    writeMs: 60_000,
+    now: () => NOW,
+  });
+  page.keep(keptOf(viewOf(rowsOf(2))));
+  await page.flush();
+  expect(db.head).toBeUndefined();
+  allowed = true;
+  page.keep(keptOf(viewOf(rowsOf(2))));
+  await page.clear();
+  await page.flush();
+  expect(db.head).toBeUndefined();
+});
+
+test("a write the disk refuses leaves the page working without a kept list", async () => {
+  const db = memoryRecords();
+  const page = store(db.records);
+  db.stallOn((step) =>
+    step === "stage"
+      ? Promise.reject(new Error("QuotaExceededError"))
+      : undefined,
+  );
+  page.keep(keptOf(viewOf(rowsOf(3))));
+  await page.flush();
+  db.stallOn(undefined);
+  page.keep(keptOf(viewOf(rowsOf(3), "feed-next")));
+  await page.flush();
+  expect(db.head).toBeUndefined();
+  expect(db.steps.at(-1)).toBe("clear");
+});
