@@ -200,6 +200,7 @@ describe("parsing a trace", () => {
       ),
     ).toEqual(["a process set up io_uring"]);
     expect(blind(`10 io_uring_setup(64, {flags=0} <unfinished ...>`)).toEqual([
+      `${LOST_CALL_PROBLEM} 10, so what that call read is unknown`,
       "a process called io_uring_setup, whose result the trace did not show",
     ]);
   });
@@ -256,6 +257,19 @@ describe("parsing a trace", () => {
     expect(parseTrace(`10 ???(  <unfinished ...>`, ROOT).blind).toEqual([
       'the trace held 1 line(s) the audit could not read, the first: "10 ???(  <unfinished ...>"',
     ]);
+  });
+
+  test.each([
+    ["10 openat( <unavailable>) = ? <unavailable>", 10],
+    ["10 openat() = ?", 10],
+    ["10 openat( <detached ...>", 10],
+    ["10 openat( <unfinished ...>\n10 +++ exited with 0 +++", 10],
+    ["10 <... openat resumed>) = 3", 10],
+    ["10 <... openat resumed>) = ? <unavailable>", 10],
+  ])("reports an incomplete named call: %s", (line, pid) => {
+    expect(parseTrace(line, ROOT).blind).toContain(
+      `${LOST_CALL_PROBLEM} ${pid}, so what that call read is unknown`,
+    );
   });
 });
 

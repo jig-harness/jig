@@ -139,6 +139,9 @@ const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
  */
 const LOST_CALL =
   /^(\d+)\s+\?\?\?\((?: <(?:unfinished|detached) \.\.\.>|\) += \?)\s*$/;
+/** strace can also lose the arguments or result of a call it could name. */
+const LOST_NAMED_CALL = /(?: <detached \.\.\.>| += \?(?: <unavailable>)?)\s*$/;
+const UNFINISHED = / <unfinished \.\.\.>\s*$/;
 /** What strace writes when a process ends: `+++ exited with 0 +++`, `+++ killed by SIGKILL +++`; it names no read. */
 const ENDED =
   /^\d+\s+\+\+\+ (?:exited with -?\d+|killed by \w+(?: \(core dumped\))?) \+\+\+\s*$/;
@@ -467,6 +470,18 @@ class TraceReader {
   }
 }
 
+/** Match both halves before the reader reorders any early child records. */
+function lostNamedCall(
+  { pid, name, resumed, rest }: Line,
+  unfinished: Map<number, string>,
+): boolean {
+  const expected = resumed ? name : undefined;
+  const lost = LOST_NAMED_CALL.test(rest) || unfinished.get(pid) !== expected;
+  if (UNFINISHED.test(rest)) unfinished.set(pid, name);
+  else unfinished.delete(pid);
+  return lost;
+}
+
 /**
  * The accesses a strace log (`-f -y`) records, each resolved against the
  * directory its process stood in: `root` for the first process, inherited by
@@ -475,16 +490,21 @@ class TraceReader {
 export function parseTrace(log: string, root: string): ParsedTrace {
   const reader = new TraceReader(root);
   const unread: string[] = [];
-  const lostPids = new Set<string>();
+  const lostPids = new Set<number>();
+  const unfinished = new Map<number, string>();
   for (const text of log.split("\n")) {
+    if (!text.trim()) continue;
     const line = lineOf(text);
-    if (line) reader.read(line);
-    else if (text.trim()) {
+    if (!line) {
       const lost = LOST_CALL.exec(text);
-      if (lost) lostPids.add(lost[1] as string);
+      if (lost) lostPids.add(Number(lost[1]));
       else if (!ENDED.test(text)) unread.push(text);
+      continue;
     }
+    if (lostNamedCall(line, unfinished)) lostPids.add(line.pid);
+    reader.read(line);
   }
+  for (const pid of unfinished.keys()) lostPids.add(pid);
   for (const pid of lostPids)
     reader.blind.add(
       `${LOST_CALL_PROBLEM} ${pid}, so what that call read is unknown`,
