@@ -21,10 +21,6 @@ import { storageSubject } from "./hub-replay/storage-subject.ts";
 import { replayCase, type ReplaySubject } from "./hub-replay/subject.ts";
 
 const root = new URL("../..", import.meta.url).pathname;
-/** Full replay gates run every recorded case against on-disk SQLite and
- * recovery-log files (plus mutated builds when faults run); the 30 s default
- * expires under CI disk contention. */
-const GATE_TIMEOUT_MS = 90_000;
 let cases: ReplayCase[];
 let report: GateReport;
 const clone = <T>(value: T): T => structuredClone(value);
@@ -32,7 +28,7 @@ const clone = <T>(value: T): T => structuredClone(value);
 beforeAll(async () => {
   cases = await loadReplayCases(root);
   report = await runGate({ root });
-}, GATE_TIMEOUT_MS);
+}, 60_000);
 
 const caseNamed = (name: string) => {
   const found = cases.find((c) => c.name === name);
@@ -235,21 +231,17 @@ test("an empty case list fails the gate", async () => {
   );
 });
 
-test(
-  "a stale archive fails the gate",
-  async () => {
-    const changed = loadFreshCases();
-    const stale = await runGate({
-      root,
-      cases: changed,
-      skip: ["evidence", "contract-cases"],
-    });
-    expect(
-      stale.stages.find((s) => s.name === "archive")?.failures.join(),
-    ).toContain("stale");
-  },
-  GATE_TIMEOUT_MS,
-);
+test("a stale archive fails the gate", async () => {
+  const changed = loadFreshCases();
+  const stale = await runGate({
+    root,
+    cases: changed,
+    skip: ["evidence", "contract-cases"],
+  });
+  expect(
+    stale.stages.find((s) => s.name === "archive")?.failures.join(),
+  ).toContain("stale");
+});
 
 function loadFreshCases(): ReplayCase[] {
   const edited = clone(cases);
