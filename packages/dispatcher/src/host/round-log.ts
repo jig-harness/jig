@@ -22,6 +22,7 @@ const DIAGNOSTICS = [
 const PASS = /^(?:[✓✔√]|PASS\b|\(pass\)|.*\bPASSED(?:\s*\[|$))/;
 const ERROR =
   /^(?:##\[error\]|::error\b|(?:[\w.]*Error|fatal|panic|npm (?:ERR!|error))[:\s]|Traceback \()/i;
+const FILE_ERROR = /^.+:\d+(?::\d+)?:\s*(?:fatal )?error:/i;
 const STEP_EXIT = /^##\[error\](?:Process completed with exit code|Exit \d)/;
 
 export type JobLog = {
@@ -63,13 +64,15 @@ function contextAfter(lines: readonly string[], index: number): string[] {
 }
 
 function bunMessage(lines: readonly string[], index: number): string[] {
-  const before = lines.slice(Math.max(0, index - 16), index);
-  const boundary = before.findLastIndex(
-    (line) => PASS.test(line.trim()) || BUN_FAIL.test(line.trim()),
-  );
-  const context = before.slice(boundary + 1);
-  const error = context.findIndex((line) => ERROR.test(line.trim()));
-  return error === -1 ? [] : context.slice(error);
+  // Bun prints the assertion and diff before the test result. Stop at the
+  // previous result so even a long diff only visits lines from this test.
+  for (let previous = index - 1; previous >= 0; previous--) {
+    const line = lines[previous]?.trim() ?? "";
+    if (PASS.test(line) || BUN_FAIL.test(line)) break;
+    if (ERROR.test(line))
+      return lines.slice(previous, Math.min(index, previous + 6));
+  }
+  return [];
 }
 
 function diagnostic(
@@ -106,18 +109,21 @@ function runnerDiagnostics(lines: readonly string[], limit: number): string {
 
 /** In plain output, show recent errors and the final Actions exit notice.
  * The notice has its own slot so it cannot hide a substantive error. */
-function lastErrors(lines: readonly string[]): number[] {
+function lastErrors(lines: readonly string[], diagnostics: string): number[] {
   const errors: number[] = [];
   let exit = -1;
   for (const [index, raw] of lines.entries()) {
     const line = raw.trim();
     if (STEP_EXIT.test(line)) exit = index;
-    else if (ERROR.test(line)) {
+    else if (
+      (ERROR.test(line) || FILE_ERROR.test(line)) &&
+      !diagnostics.includes(line)
+    ) {
       errors.push(index);
       if (errors.length > 2) errors.shift();
     }
   }
-  if (exit !== -1) errors.push(exit);
+  if (!diagnostics && exit !== -1) errors.push(exit);
   return errors;
 }
 
@@ -142,6 +148,18 @@ function errorContext(
     .join("\n");
 }
 
+function failureDetails(text: string, limit: number): string {
+  const lines = text.split("\n");
+  const plainLimit = Math.floor(limit / 4);
+  const diagnostics = runnerDiagnostics(lines, limit - plainLimit - 2);
+  const plain = errorContext(
+    lines,
+    lastErrors(lines, diagnostics),
+    diagnostics ? plainLimit : limit,
+  );
+  return [diagnostics, plain].filter(Boolean).join("\n\n");
+}
+
 function partsOf({ log, name, failedSteps = [] }: JobLog, limit: number) {
   const text = logText(log);
   const job = name ? `[Failed job: ${label(name)}]` : "";
@@ -151,11 +169,7 @@ function partsOf({ log, name, failedSteps = [] }: JobLog, limit: number) {
     CUT,
   );
   const heading = [job, steps].filter(Boolean).join("\n");
-  const lines = text.split("\n");
-  const detailsLimit = Math.floor(limit / 3);
-  const details =
-    runnerDiagnostics(lines, detailsLimit) ||
-    errorContext(lines, lastErrors(lines), detailsLimit);
+  const details = failureDetails(text, Math.floor(limit / 3));
   if (
     text.length + heading.length + 1 <= limit &&
     (!details || text.trimStart().startsWith(details))

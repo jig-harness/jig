@@ -216,7 +216,9 @@ test.each([
   ],
   [
     "Bun test",
-    "error: expect(received).toBe(expected)\n\nExpected: 15\nReceived: 12\n\n(fail) cart > updates total [2.00ms]",
+    "error: expect(received).toBe(expected)\n\nExpected: 15\nReceived: 12\n\n" +
+      "    at compareTotal (src/cart.test.ts:1:1)\n".repeat(25) +
+      "(fail) cart > updates total [2.00ms]",
     "(fail) cart > updates total",
     "Expected: 15",
   ],
@@ -252,6 +254,20 @@ test.each([
     "compiling cart\nerror: invalid input\nexit status 1",
     "compiling cart",
     "error: invalid input",
+  ],
+  [
+    "file-prefixed plain output",
+    "compiling cart\nsrc/cart.c:10:2: error: undeclared identifier\nexit status 1",
+    "compiling cart",
+    "src/cart.c:10:2: error: undeclared identifier",
+  ],
+  [
+    "a runner failure followed by another error",
+    "FAIL src/cart.test.js\n  ● cart › updates total\n    Expected: 15\n" +
+      passing +
+      "error: build failed",
+    "● cart › updates total",
+    "error: build failed",
   ],
 ])(
   "%s keeps the failure ahead of the actual end of a long log",
