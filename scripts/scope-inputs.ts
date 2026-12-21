@@ -419,7 +419,7 @@ export const GLOBAL_INPUTS: readonly string[] = [
  * A check's reads of git's revision state that a file model can still bound:
  * one commit that no later commit or ref can change, and the paths read at
  * it. A check may read only these objects; a read of any other commit, ref
- * or path keeps the check outside the model and runs it on every change.
+ * or path is reported by the read audit when the check runs.
  */
 export interface GitReadModel {
   /** The full commit id the check reads. */

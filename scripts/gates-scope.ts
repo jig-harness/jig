@@ -11,7 +11,8 @@
 //     commit. A rename is a deletion and an addition, and both paths count.
 //   * A check runs when a changed path is one of its inputs, when an added or
 //     deleted path changes the names of a directory it lists, when its inputs
-//     cannot be bounded, or when it is listed in `ALWAYS_RUN`.
+//     cannot be bounded, when it is listed in `ALWAYS_RUN`, or when the
+//     checkout lacks an object its `GIT_READ_MODELS` entry reads.
 //   * A modelled gate stage (`STAGE_MODELS`) is left out only when every
 //     changed path has only direct `docs` coverage and none is one of
 //     the stage's inputs, by the same rule a check runs by. A path outside
@@ -48,6 +49,7 @@ import { catalogProblems } from "./change-areas.ts";
 import { matchesGlob } from "../plugin/shared/glob.ts";
 import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
 import { parseInventory } from "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts";
+import { modelAvailable } from "./git-read-model.ts";
 import {
   byCheck,
   type CheckInputs,
@@ -96,8 +98,10 @@ const CONTRACT_FRESHNESS_CHECK = "bun tools/design/hub-freeze-inputs.ts";
  * commit it reads and the paths it reads at that commit. Such a check is not
  * in `ALWAYS_RUN`: a change to its command or inputs (the revision constant
  * included) is in its file model, and no other change can alter bytes at a
- * fixed commit. The read audit allows only those reads and reports any other
- * git state the check touches.
+ * fixed commit. The read audit allows only those reads, made as
+ * `git --no-replace-objects show <revision>:<path> --`, and reports any other
+ * git state the check touches. A checkout that lacks one of the objects, such
+ * as a shallow clone, runs the check.
  */
 export const GIT_READ_MODELS: Readonly<Record<string, GitReadModel>> = {
   "bun design/prototypes/relay-website/builder/build-catalog.mjs --check": {
@@ -105,6 +109,8 @@ export const GIT_READ_MODELS: Readonly<Record<string, GitReadModel>> = {
     paths: [
       "plugin/CONFIGURATION.md",
       "plugin/skills/audit/config-schema.yaml",
+      "plugin/skills/drive-pr/README.md",
+      "plugin/skills/resolve-review-comments/__tests__/fixtures/review-triage.yaml",
     ],
   },
 };
@@ -430,6 +436,17 @@ function touches(
   );
 }
 
+/**
+ * Whether `check` runs whatever the change: it is listed in `ALWAYS_RUN`, it
+ * is the contract freshness check, or the checkout lacks an object its
+ * `GIT_READ_MODELS` entry reads.
+ */
+function alwaysOwed(root: string, check: string): boolean {
+  if (check in ALWAYS_RUN || check === CONTRACT_FRESHNESS_CHECK) return true;
+  const model: GitReadModel | undefined = GIT_READ_MODELS[check];
+  return model !== undefined && !modelAvailable(root, model);
+}
+
 function scopedPlan(root: string, base: string): Plan {
   const operation = operationInProgress(root);
   if (operation) return { full: true, reason: `${operation} is in progress` };
@@ -446,8 +463,7 @@ function scopedPlan(root: string, base: string): Plan {
   const skip: string[] = [];
   for (const [check, group] of byCheck(entries)) {
     const owed =
-      check in ALWAYS_RUN ||
-      check === CONTRACT_FRESHNESS_CHECK ||
+      alwaysOwed(root, check) ||
       touches(checkInputs(before, group), change, listings);
     (owed ? run : skip).push(check);
   }

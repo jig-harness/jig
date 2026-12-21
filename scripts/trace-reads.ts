@@ -40,7 +40,7 @@ import {
   isInput,
   type Tree,
 } from "./scope-inputs.ts";
-import { GIT_VALUED, immutableGitRead } from "./git-read-model.ts";
+import { immutableGitRead } from "./git-read-model.ts";
 
 /** A check the audit cannot trace, or a repository it cannot read. */
 export class TraceError extends Error {}
@@ -676,6 +676,15 @@ function gitEnvironment(path: string): boolean {
     (inner === "info" && last === "info")
   );
 }
+
+/** Global options git takes before its subcommand, each with its value. */
+const GIT_VALUED = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+]);
 
 /**
  * Whether `argv` starts git for work that reads no revision state: comparing

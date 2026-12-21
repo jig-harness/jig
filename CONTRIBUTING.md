@@ -806,7 +806,11 @@ inputs files cannot bound (git's revision state, io_uring), run on every
 change with their reason. In CI, the checks leg runs each other check it
 runs under strace (`scripts/trace-reads.ts`), and fails one that reads a file
 outside its inputs or whose inputs the model cannot bound: declare the file
-in the entry's `source`, or list the check in `ALWAYS_RUN` with its reason.
+in the entry's `source`; for files read at one pinned commit, declare the
+full commit id and the paths in `GIT_READ_MODELS` and read each with
+`git --no-replace-objects show <commit>:<path> --`; otherwise list the check in
+`ALWAYS_RUN` with its reason. A `GIT_READ_MODELS` check runs on every change
+in a checkout that lacks one of its objects, such as a shallow clone.
 Checks listed in `ALWAYS_RUN` are not audited.
 
 The same planner, on the same base, decides which of the gate stages in

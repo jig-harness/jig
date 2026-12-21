@@ -87,7 +87,7 @@ async function auditFindings(
   untraceable: Map<string, string>,
 ): Promise<Finding[]> {
   const findings: Finding[] = [];
-  const remedy = `declare what it reads in the entry's \`source\`, or list the check in ALWAYS_RUN (scripts/gates-scope.ts) with the reason its inputs cannot be bounded`;
+  const remedy = `declare what it reads in the entry's \`source\`; for files read at one pinned commit, declare the full commit id and paths in GIT_READ_MODELS (scripts/gates-scope.ts) and read each with \`git --no-replace-objects show <commit>:<path> --\`; otherwise list the check in ALWAYS_RUN (scripts/gates-scope.ts) with the reason its inputs cannot be bounded`;
   for (const [check, reason] of untraceable)
     findings.push({
       rule: RULE,

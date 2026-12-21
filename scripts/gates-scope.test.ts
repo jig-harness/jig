@@ -7,6 +7,7 @@ import {
   rmSync,
   symlinkSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -685,8 +686,17 @@ const RELAY_SOURCE =
   "design/prototypes/relay-website/builder/build-catalog.mjs";
 
 describe("a check that reads one immutable git revision", () => {
-  /** A repository whose only generated check recognises a pinned revision. */
-  function relayFixture(): { root: string; base: string } {
+  const model = GIT_READ_MODELS[RELAY] as {
+    revision: string;
+    paths: readonly string[];
+  };
+
+  /**
+   * A repository whose only generated check is the relay check. With
+   * `objects`, it borrows Jig's object database, so it holds the pinned
+   * commit; without, it lacks it, as a shallow clone can.
+   */
+  function relayFixture(objects: boolean): { root: string; base: string } {
     const root = mkdtempSync(join(tmpdir(), "jig-gates-relay-"));
     temps.push(root);
     git(root, "init", "-q", "-b", "main");
@@ -705,11 +715,7 @@ describe("a check that reads one immutable git revision", () => {
         check: "${RELAY}"
 `,
     );
-    write(
-      root,
-      RELAY_SOURCE,
-      'const revision = "760af669d64643a486cc4315aa521cc6b83f3087";\n',
-    );
+    write(root, RELAY_SOURCE, `const revision = "${model.revision}";\n`);
     write(root, "out/catalog.js", "catalog\n");
     write(root, "docs/readme.md", "prose\n");
     for (const file of importClosure(workingTree(jig), [PLANNER_ENTRY]))
@@ -723,26 +729,60 @@ describe("a check that reads one immutable git revision", () => {
     git(root, "add", "-A");
     git(root, "commit", "-q", "-m", "base");
     git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    if (objects) {
+      const common = git(
+        jig,
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+      ).trim();
+      writeFileSync(
+        join(root, ".git/objects/info/alternates"),
+        `${join(common, "objects")}\n`,
+      );
+    }
     return { root, base: git(root, "rev-parse", "HEAD").trim() };
   }
 
   test("is modelled and is not always run", () => {
     expect(ALWAYS_RUN[RELAY]).toBeUndefined();
-    expect(GIT_READ_MODELS[RELAY]?.revision).toBe(
-      "760af669d64643a486cc4315aa521cc6b83f3087",
+    expect(model.revision).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  test("declares the revision and every path the real builder reads", () => {
+    const builder = readFileSync(join(jig, RELAY_SOURCE), "utf8");
+    const catalog = parseInventory(
+      loadYaml(readFileSync(join(jig, ".config/change-areas.yaml"), "utf8")),
     );
+    expect(catalog.some((entry) => entry.check === RELAY)).toBe(true);
+    expect(/const revision="([0-9a-f]+)"/.exec(builder)?.[1]).toBe(
+      model.revision,
+    );
+    expect(builder).toContain(
+      'execFileSync("git",["--no-replace-objects","show",revision+":plugin/"+p,"--"]',
+    );
+    const loaded = [...builder.matchAll(/\bload\('([^']+)'\)/g)].map(
+      (match) => `plugin/${match[1]}`,
+    );
+    expect([...new Set(loaded)].sort()).toEqual([...model.paths].sort());
   });
 
   test("skips an unrelated change and runs when its pinned revision moves", () => {
-    const unrelated = relayFixture();
+    const unrelated = relayFixture(true);
     write(unrelated.root, "docs/readme.md", "changed\n");
     expect(scoped(plan(unrelated.root, unrelated.base)).skip).toContain(RELAY);
-    const moved = relayFixture();
+    const moved = relayFixture(true);
     write(
       moved.root,
       RELAY_SOURCE,
       'const revision = "0123456789abcdef0123456789abcdef01234567";\n',
     );
     expect(scoped(plan(moved.root, moved.base)).run).toContain(RELAY);
+  });
+
+  test("runs on an unrelated change in a checkout that lacks the pinned objects", () => {
+    const missing = relayFixture(false);
+    write(missing.root, "docs/readme.md", "changed\n");
+    expect(scoped(plan(missing.root, missing.base)).run).toContain(RELAY);
   });
 });
