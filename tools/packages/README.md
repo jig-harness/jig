@@ -357,7 +357,8 @@ share the disposable PostgreSQL pair.
 and `recovery-log/postgres-checkpoint.test.ts` the log reads beneath it, each
 in databases that it creates and removes. They damage the log below the Hub's
 checkpoint, trigger each pause and start on a log of 400,000 entries, which
-takes about 30 seconds and a gigabyte of memory.
+takes about 30 seconds and a gigabyte of memory. Run them after the
+walkthroughs: all of them at once can use up the server's 100 connections.
 
 Reuse the URL to run another walkthrough on the same pair. The setup script
 refuses an existing pair. Remove the containers to tear down the pair or before
