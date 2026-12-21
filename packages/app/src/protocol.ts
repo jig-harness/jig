@@ -102,7 +102,7 @@ const limits: Record<
   Route,
   readonly [timeoutMs: number, responseBytes: number]
 > = {
-  "viewer.hello": [2_000, 16_384],
+  "viewer.hello": [5_000, 16_384],
   "viewer.snapshot": [5_000, 4_194_304],
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],

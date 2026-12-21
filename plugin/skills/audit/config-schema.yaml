@@ -950,6 +950,12 @@ fields:
     repository_only: true
     read_by: [dispatch]
     since: next
+  pull_requests.merge.method:
+    type: enum
+    values: [merge, squash]
+    repository_only: true
+    read_by: [dispatch]
+    since: next
   pull_requests.merge.identity.app_id:
     type: integer
     min: 1

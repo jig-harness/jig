@@ -6,6 +6,7 @@ import { first, type Queries, storedInteger } from "../connection.ts";
 import { agentRunOf, openedPulls } from "../publication.ts";
 import { canonicalJson } from "../records.ts";
 import { workIdOf } from "../work-id.ts";
+import { type Boundary, union, workBoundary } from "./boundary.ts";
 import type { StoredCharge } from "./charge-row.ts";
 import {
   contentDigest,
@@ -27,6 +28,9 @@ export interface Sample {
   /** The fact that counts this instead. It is named here, because a total that
    * leaves this out still rests on that fact. */
   readonly countedIn?: Evidence;
+  /** Additional repository boundary the sample rests on (e.g. a cross-repo
+   * launch behind a merge's cycle time), unioned with the evidence's own. */
+  readonly extraBoundary?: Boundary;
 }
 
 const sample = (
@@ -196,8 +200,12 @@ function durationMsOf(tx: Queries, row: Evidence): number | null {
   );
 }
 
-function firstLaunchMs(tx: Queries, workIds: readonly string[]): number | null {
+function firstLaunch(
+  tx: Queries,
+  workIds: readonly string[],
+): { readonly startedAtMs: number; readonly extraBoundary: Boundary } | null {
   let earliest: number | null = null;
+  const boundaries: Boundary[] = [];
   for (const workId of workIds) {
     const found = first<{ started: bigint | null }>(
       tx,
@@ -210,21 +218,32 @@ function firstLaunchMs(tx: Queries, workIds: readonly string[]): number | null {
     if (found?.started == null) continue;
     const ms = storedInteger(found.started, "launch start");
     earliest = earliest === null ? ms : Math.min(earliest, ms);
+    boundaries.push(workBoundary(tx, workId));
   }
-  return earliest;
+  return earliest === null
+    ? null
+    : { startedAtMs: earliest, extraBoundary: union(boundaries) };
 }
 
-function cycleTimeMs(tx: Queries, row: Evidence): number | null {
-  if (isDisputed(row) || row.occurredAtMs === null) return null;
+function cycleTimeSample(tx: Queries, row: Evidence): Sample {
+  if (isDisputed(row) || row.occurredAtMs === null)
+    return sample("cycle-time-ms", null);
   const ref = { partition: row.partition, item: row.binding };
   const pullId = workIdOf(ref);
-  if (!pullId) return null;
+  if (!pullId) return sample("cycle-time-ms", null);
   const workIds = [
     ...new Set([pullId, ...openedPulls(tx, ref).map(({ workId }) => workId)]),
   ];
-  const startedAtMs = firstLaunchMs(tx, workIds);
-  if (startedAtMs === null || row.occurredAtMs < startedAtMs) return null;
-  return row.occurredAtMs - startedAtMs;
+  const launch = firstLaunch(tx, workIds);
+  if (launch === null) return sample("cycle-time-ms", null);
+  const value =
+    row.occurredAtMs < launch.startedAtMs
+      ? null
+      : row.occurredAtMs - launch.startedAtMs;
+  return {
+    ...sample("cycle-time-ms", value),
+    extraBoundary: launch.extraBoundary,
+  };
 }
 
 function runSamples(tx: Queries, row: Evidence): Sample[] {
@@ -332,10 +351,7 @@ export function samplesOf(tx: Queries, row: Evidence): readonly Sample[] {
     case "review":
       return eventSamples(row);
     case "merge":
-      return [
-        counted(row, "merges"),
-        sample("cycle-time-ms", cycleTimeMs(tx, row)),
-      ];
+      return [counted(row, "merges"), cycleTimeSample(tx, row)];
     case "check":
       return [
         counted(row, "check-runs", outcome(row, "observation", "status")),

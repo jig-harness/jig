@@ -214,7 +214,32 @@ function sizeOf({ additions, deletions }: ViewerRowUpdate) {
 
 /** Passing over rows with a held key asks the Hub only where it rests. */
 const STEADY_MS = 150;
-const steady = () => new Promise((resolve) => setTimeout(resolve, STEADY_MS));
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const RETRY_MS = 3_000;
+const RETRY_MAX_MS = 60_000;
+/** Then the page rests until the feed changes, the connection returns, or the
+ * item is opened again. */
+const RETRIES_MAX = 6;
+const passing = new Set(["hub-busy", "rate-limited", "recovery-paused"]);
+
+/** How long to wait before a failed read may be asked again, or undefined
+ * where the Hub's answer would stay the same or enough was asked. */
+export function passingMs(error: unknown, retries: number): number | undefined {
+  const isPassing =
+    error instanceof ViewerError
+      ? passing.has(error.code)
+      : error instanceof TypeError ||
+        (error instanceof DOMException && error.name === "TimeoutError");
+  if (!isPassing || retries >= RETRIES_MAX) return undefined;
+  return Math.max(
+    Math.min(RETRY_MS * 2 ** retries, RETRY_MAX_MS),
+    hubWaitMs(error),
+  );
+}
+
+const hubWaitMs = (error: unknown): number =>
+  error instanceof ViewerError ? (error.retryMs ?? 0) : 0;
 
 /** Whether two reads describe one version of an item. */
 function sameVersion(row: ViewerRowUpdate, other: ViewerRowUpdate): boolean {
@@ -238,6 +263,9 @@ export class WorkDetail {
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
   #showSignal: AbortController | undefined;
+  #again: ReturnType<typeof setTimeout> | undefined;
+  #retries = 0;
+  #notBefore = 0;
   #extraSignal: AbortController | undefined;
   #message: string | undefined;
   /** Which of the closed facts a person has opened, kept as records change. */
@@ -325,7 +353,10 @@ export class WorkDetail {
   #updateReads(id: string | undefined, changed: boolean, connected: boolean) {
     if (changed) this.#cancelReads();
     if (this.#state.phase === "live") {
-      if (id && !this.#leftFeed && (changed || connected)) this.#request(id);
+      if (id && !this.#leftFeed && (changed || connected)) {
+        this.#retries = 0;
+        this.#request(id);
+      }
       return;
     }
     this.#cancelReads();
@@ -341,6 +372,7 @@ export class WorkDetail {
   }
 
   #cancelReads(): void {
+    clearTimeout(this.#again);
     this.#showSignal?.abort();
     this.#extraSignal?.abort();
     this.#showSignal = undefined;
@@ -351,9 +383,13 @@ export class WorkDetail {
     const controller = new AbortController();
     this.#showSignal = controller;
     const asked = performance.now();
-    const held = asked - this.#asked < STEADY_MS;
+    // The Hub's own wait holds for every read, also one a feed change starts.
+    const waitMs = Math.max(
+      asked - this.#asked < STEADY_MS ? STEADY_MS : 0,
+      this.#notBefore - asked,
+    );
     this.#asked = asked;
-    void (held ? steady() : Promise.resolve())
+    void (waitMs > 0 ? pause(waitMs) : Promise.resolve())
       .then(() => {
         controller.signal.throwIfAborted();
         return this.#viewer.show(id, controller.signal);
@@ -361,6 +397,8 @@ export class WorkDetail {
       .then((show) => {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
+        this.#message = undefined;
+        this.#retries = 0;
         const row = this.#state.view?.rows.get(id);
         if (!row || sameVersion(row, show.row)) this.#show = show;
         this.#render();
@@ -371,8 +409,19 @@ export class WorkDetail {
         if (error instanceof ViewerError && error.code === "not-found")
           this.#show = undefined;
         this.#message = diagnostic(error, "Work details unavailable.");
+        this.#askLater(id, error);
         this.#render();
       });
+  }
+
+  /** Nothing else asks again for an item that is not in the feed, so a Hub that
+   * was only slow or away would leave its page unavailable. */
+  #askLater(id: string, error: unknown): void {
+    this.#notBefore = performance.now() + hubWaitMs(error);
+    const waitMs = passingMs(error, this.#retries);
+    if (waitMs === undefined) return;
+    this.#retries += 1;
+    this.#again = setTimeout(() => this.#request(id), waitMs);
   }
 
   #loadExtra(id: string, key: string, kind: "thread" | "receipt"): void {
