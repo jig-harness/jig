@@ -237,13 +237,16 @@ export function workDispatchActions(
         const base = await resolveBase(hub, source, repository, signal);
         const offerId = random(16).toString("hex");
         const decision = await hub.dispatchViewerWork(
-          pickupTerms(issue, host, {
-            offerId,
-            watermark,
-            repo,
-            number: parsed.number,
-            ...base,
-          }),
+          {
+            ...pickupTerms(issue, host, {
+              offerId,
+              watermark,
+              repo,
+              number: parsed.number,
+              ...base,
+            }),
+            ...(source.pickupLabel ? { addedLabel: source.pickupLabel } : {}),
+          },
           {
             message,
             access,

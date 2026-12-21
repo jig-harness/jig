@@ -310,6 +310,9 @@ label (`jig:hub-pickup`) on the GitHub issue from the browser.
   token after Hub acceptance leaves a dispatched issue without the GitHub
   label; Relay explicitly reports that state and offers to add the label
   without sending `work.dispatch` again.
+- **The label is not new evidence.** A label change normally ends an offer and
+  its attempt. The Hub keeps the configured pickup label with the offer, so the
+  label that follows ends neither; any other change still does.
 - **What stays unchanged.** Labels added on GitHub by other actors remain
   picked up by the Hub's own reads and evaluator unchanged. Other browser acts
   keep their ADR-0019 / ADR-0023 path and outbound-call rules.

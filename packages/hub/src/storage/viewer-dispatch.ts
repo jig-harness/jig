@@ -26,7 +26,6 @@ import {
   hostGrantMatches,
   parseStoredJson,
   quarantined,
-  repoPartition,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
@@ -162,7 +161,7 @@ function knownBaseFromOffers(
   db: Queries,
   forgeId: string,
   repositoryId: string,
-  baseBranch: string | undefined,
+  baseBranch: string,
 ): { baseBranch: string; baseSha: string } | undefined {
   const prefix = `issue:${forgeId}:${repositoryId}:`;
   const rows = db.all<{ delta: string }>(
@@ -178,42 +177,8 @@ function knownBaseFromOffers(
       | undefined;
     const branch = body?.target?.baseBranch;
     const sha = body?.target?.baseSha;
-    if (
-      typeof branch === "string" &&
-      typeof sha === "string" &&
-      SHA.test(sha) &&
-      (baseBranch === undefined || branch === baseBranch)
-    )
-      return { baseBranch: branch, baseSha: sha };
-  }
-  return undefined;
-}
-
-function knownBaseFromPulls(
-  db: Queries,
-  forgeId: string,
-  repositoryId: string,
-  baseBranch: string | undefined,
-): { baseBranch: string; baseSha: string } | undefined {
-  const partition = repoPartition(forgeId, repositoryId);
-  const rows = db.all<{ body: string }>(
-    sql`SELECT body FROM source_item
-      WHERE p=${partition} AND kind='pull'
-      ORDER BY evidence_rev DESC LIMIT 16`,
-  );
-  for (const row of rows) {
-    const body = parseStoredJson(row.body) as
-      | { baseSha?: unknown; approval?: { baseRef?: unknown } }
-      | undefined;
-    const branch = body?.approval?.baseRef;
-    const sha = body?.baseSha;
-    if (
-      typeof branch === "string" &&
-      typeof sha === "string" &&
-      SHA.test(sha) &&
-      (baseBranch === undefined || branch === baseBranch)
-    )
-      return { baseBranch: branch, baseSha: sha };
+    if (typeof sha === "string" && SHA.test(sha) && branch === baseBranch)
+      return { baseBranch, baseSha: sha };
   }
   return undefined;
 }
@@ -247,17 +212,17 @@ export function viewerDispatchOperations(
       return readQuery(() => readUpToDate(read, item));
     },
 
-    /** Last known `{ baseBranch, baseSha }` for a repository from stored offers
-     * or pulls, used when the Hub's GitHub read budget is exhausted. */
+    /** The configured base branch at the commit of the last stored offer, used
+     * when the Hub's GitHub read budget is exhausted. With no configured branch
+     * an earlier offer does not show which branch is the default one now. */
     knownRepoBase(
       forgeId: string,
       repositoryId: string,
       baseBranch?: string,
     ): { baseBranch: string; baseSha: string } | undefined {
-      return readQuery(
-        () =>
-          knownBaseFromOffers(read, forgeId, repositoryId, baseBranch) ??
-          knownBaseFromPulls(read, forgeId, repositoryId, baseBranch),
+      if (baseBranch === undefined) return undefined;
+      return readQuery(() =>
+        knownBaseFromOffers(read, forgeId, repositoryId, baseBranch),
       );
     },
 

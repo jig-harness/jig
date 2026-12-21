@@ -12,6 +12,7 @@ import {
 } from "../../packages/hub/src/program/issue-offers.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
+import { canonicalDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
   enrollmentScratch,
   FRONT_SECRET,
@@ -25,6 +26,7 @@ import {
   claim,
   feedOf,
   ISSUE,
+  LEASE,
   REPO,
   SCOPE,
   WORK_ID,
@@ -50,6 +52,7 @@ const opened = { "X-Forwarded-Host": new URL(ORIGIN).host };
 const as = (person: string) => ({ ...opened, "Tailscale-User-Login": person });
 const asAlice = as("alice@example.com");
 const PICKUP_LABEL = "jig:hub-pickup";
+const DIGEST = `sha256:${"d".repeat(64)}`;
 
 const helloFrame = frame("viewer.hello", {
   clientKind: "browser",
@@ -568,4 +571,89 @@ test("direct dispatch selects the single host scoped to the issue's repository w
   });
   const served = await env.feed.poll(null);
   expect(served.events).toHaveLength(1);
+});
+
+/** The issue as the Hub reads it again after a webhook. */
+async function relabel(
+  env: Awaited<ReturnType<typeof openDirectDispatch>>,
+  names: readonly string[],
+) {
+  const delivery = await env.hub.hub.recordWebhookDelivery({
+    partition: PARTITION,
+    target: JSON.stringify([String(REPO_ID), "12"]),
+    authenticatedIdentity: `delivery-${randomBytes(4).toString("hex")}`,
+    bodyDigest: DIGEST,
+    receivedAtMs: env.scratch.clock.now(),
+  });
+  expect(delivery.ok).toBe(true);
+  await env.seedIssue(12, { labels: list(names.map((name) => ({ name }))) });
+}
+
+test("the pickup label Relay adds after a dispatch ends neither the offer nor its attempt", async () => {
+  await using env = await openDirectDispatch();
+  const rev = await env.seedIssue(12, { labels: list([{ name: "bug" }]) });
+  const sent = await env.dispatchRequest({ expectedEvidenceRevision: rev });
+  expect(sent.status).toBe(200);
+
+  // The host was busy: the label is read before the offer is claimed.
+  await relabel(env, ["bug", PICKUP_LABEL]);
+  const served = await env.feed.poll(null);
+  expect(served.events).toHaveLength(1);
+  const offers = { hub: env.hub, host: env.host, scratch: env.scratch };
+  expect(await claim(offers as never, served, LEASE)).toMatchObject({
+    ok: true,
+  });
+
+  const [event] = served.events;
+  if (event?.kind !== "work.offered") throw new Error("nothing was offered");
+  const enrollment = env.host.state.current();
+  const push = (id: string) => {
+    const nowMs = env.scratch.clock.now();
+    const effect = {
+      effectKind: "git.push" as const,
+      workId: WORK_ID,
+      attempt: 1,
+      target: {
+        repo: REPO,
+        branch: "jig/issue-12-1",
+        expectedHeadSha: null,
+        expectedNewHeadSha: "b".repeat(40),
+        patchDigest: DIGEST,
+        bindingAuthorityGeneration: 1,
+      },
+    };
+    return env.hub.hub.reserveEffect({
+      ...effect,
+      id,
+      hostId: enrollment.hostId,
+      boot: enrollment.incarnation,
+      grantRevision: enrollment.grantRevision,
+      authorityGeneration: 1,
+      leaseId: LEASE,
+      expectedEvidenceRevision: event.payload.evidenceRevision,
+      reservationId: randomBytes(16).toString("hex"),
+      effectDigest: canonicalDigest(effect),
+      evidenceDeadlineAtMs: nowMs + 50_000,
+      nowMs,
+    });
+  };
+  // Any other label still ends the attempt, with the pickup label or without.
+  await relabel(env, ["bug", PICKUP_LABEL, "jig:hold"]);
+  expect(await push("held")).toMatchObject({ code: "stale-evidence" });
+  await relabel(env, [PICKUP_LABEL]);
+  expect(await push("changed")).toMatchObject({ code: "stale-evidence" });
+  await relabel(env, ["bug", PICKUP_LABEL]);
+  expect(await push("labelled")).toMatchObject({ ok: true });
+});
+
+test("a base known from an earlier offer is used only for the configured branch", async () => {
+  await using env = await openDirectDispatch();
+  const rev = await env.seedIssue(12);
+  const known = (branch?: string) =>
+    env.hub.hub.knownRepoBase(FORGE, String(REPO_ID), branch);
+  expect(known("main")).toBeUndefined();
+  await env.dispatchRequest({ expectedEvidenceRevision: rev });
+  expect(known("main")).toEqual({ baseBranch: "main", baseSha: BASE });
+  expect(known("release")).toBeUndefined();
+  expect(known()).toBeUndefined();
 });

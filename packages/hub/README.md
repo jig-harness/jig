@@ -779,7 +779,7 @@ changes nothing about the work. An attempt that a person must look at ends as
 
 A comment on the issue while the attempt runs does not stop it. A change to the
 facts the Hub keeps about the issue, such as its state, labels or assignee,
-does.
+does. The pickup label that follows a dispatch from the dashboard does not.
 
 ## Repair the pull request
 

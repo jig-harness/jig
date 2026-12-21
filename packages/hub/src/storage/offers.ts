@@ -71,6 +71,8 @@ export interface OfferTerms
     Omit<CheckedHost, "nowMs">,
     Pick<OfferedWork, "repo" | "actionKind"> {
   readonly lifetimeMs: number;
+  /** The pickup label that a dispatch from the dashboard adds afterwards. */
+  readonly addedLabel?: string;
   /** The repository that gets the branch of the attempt. */
   readonly publishTo: {
     readonly sourceInstanceId: string;
