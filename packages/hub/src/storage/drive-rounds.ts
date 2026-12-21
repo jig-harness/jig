@@ -17,7 +17,12 @@ import { holdsWork } from "./lapse.ts";
 import { madeEffect, matchesOpeningBase, opensPull } from "./publication.ts";
 import { pullJudgment, readinessFacts } from "./pull-readiness.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
-import { lastSourceIneligibleAt } from "./repo-hold-labels.ts";
+import {
+  lastSourceIneligibleAt,
+  pullRepositoryId,
+  repoHoldLabels,
+  SOURCE_INELIGIBLE_COOLDOWN_MS,
+} from "./repo-hold-labels.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceItemOf } from "./work-id.ts";
 
@@ -96,6 +101,7 @@ function openings(db: Queries, workId: string) {
 }
 
 function isHeld(db: Queries, workId: string, nowMs: number) {
+  if (repoHoldLabels(db, pullRepositoryId(workId)) === null) return true;
   const order = first<{ target: string }>(
     db,
     sql`SELECT target FROM work_order WHERE p='work' AND work_id=${workId}`,
@@ -113,15 +119,26 @@ function changedSince(
   workId: string,
   readAtMs: number,
   headSha: string,
+  nowMs: number,
 ): boolean {
   const ineligibleAtMs = lastSourceIneligibleAt(db, workId);
-  if (ineligibleAtMs !== undefined && ineligibleAtMs >= readAtMs) return true;
+  if (
+    ineligibleAtMs !== undefined &&
+    ineligibleAtMs >= readAtMs &&
+    ineligibleAtMs + SOURCE_INELIGIBLE_COOLDOWN_MS > nowMs
+  )
+    return true;
   return !!first(
     db,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND (consumed_ms>=${readAtMs}
       OR (effect_kind='git.push' AND json_extract(target_body,'$.expectedHeadSha')=${headSha}
         AND ${madeEffect}))
-      UNION ALL SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND granted_ms>=${readAtMs} LIMIT 1`,
+      UNION ALL SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND granted_ms>=${readAtMs}
+        AND NOT EXISTS (
+          SELECT 1 FROM event_record e
+          WHERE e.p='work' AND e.family='source-ineligible'
+            AND e.entity=attempt.work_id AND e.revision=attempt.attempt_no
+        ) LIMIT 1`,
   );
 }
 
@@ -164,7 +181,7 @@ export function roundState(db: Queries, workId: string, nowMs: number) {
     !!pullLabels &&
     !!comparison &&
     pullLabels.revision >= comparison.revision &&
-    !changedSince(db, workId, readAtMs, headSha);
+    !changedSince(db, workId, readAtMs, headSha, nowMs);
   const read = isWhole && readinessFacts(db, item, nowMs);
   const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
   const rounds = earlierRounds(db, workId);
@@ -283,6 +300,7 @@ export function roundRuns(
 /** Whether the pull request carries a label that holds it. The round waits then,
  * as it does for a hold in Work, and goes on once the label is gone. */
 export function roundHeld(db: Queries, workId: string): boolean {
+  if (repoHoldLabels(db, pullRepositoryId(workId)) === null) return true;
   const ref = sourceItemOf(workId);
   const item =
     ref && sourceItemOperations(db).sourceItem(ref.partition, ref.item);

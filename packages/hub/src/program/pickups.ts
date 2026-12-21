@@ -3,6 +3,10 @@
 // pickup label (GitHub and Linear), offers each eligible one to a host that may
 // take it, and keeps why each of the others waits. Nothing else starts an
 // evaluation.
+import {
+  DEFAULT_HOLD_LABELS,
+  matchedHoldLabel,
+} from "@jig/protocol/hold-labels";
 import type { HubClock } from "../core/clock.ts";
 import {
   type EligibilityResult,
@@ -14,6 +18,7 @@ import type {
   PickupIssue,
   PickupWork,
   RecoveredHubStorage,
+  RepoHoldLabels,
 } from "../storage/index.ts";
 import { reofferDispatches } from "./dispatch.ts";
 import { type HostChoices, hostChoice, offerToHost } from "./host-choice.ts";
@@ -317,6 +322,19 @@ export function createPickups(options: PickupOptions) {
     return { served, servedTeams, unsure };
   }
 
+  async function persistBaseHolds(
+    repositoryId: string,
+    base: Awaited<ReturnType<IssueSource["reader"]["base"]>>,
+  ) {
+    const holds = base.ok
+      ? base.value.holdLabels
+      : source.reader.holdLabels?.(repositoryId) === null
+        ? null
+        : undefined;
+    if (holds !== undefined)
+      await storage.recordRepoHoldLabels(repositoryId, holds, clock.wallMs());
+  }
+
   async function readBases(wanted: ReadonlySet<string>, signal: AbortSignal) {
     const bases = new Map<GithubRepository, ManagedBase | string>();
     for (const repository of repositories) {
@@ -325,12 +343,7 @@ export function createPickups(options: PickupOptions) {
         repository,
         AbortSignal.any([signal, AbortSignal.timeout(READ_MS)]),
       );
-      if (base.ok && base.value.holdLabels)
-        await storage.recordRepoHoldLabels(
-          repository.repositoryId,
-          base.value.holdLabels,
-          clock.wallMs(),
-        );
+      await persistBaseHolds(repository.repositoryId, base);
       bases.set(
         repository,
         base.ok
@@ -445,26 +458,35 @@ export function createPickups(options: PickupOptions) {
     );
     const readHoldLabels = () =>
       new Map(
-        repositories.map((repository) => [
-          repository,
-          source.reader.holdLabels?.(repository.repositoryId) ??
-            storage.repoHoldLabels(repository.repositoryId),
-        ]),
+        repositories.map((repository) => {
+          const cached = source.reader.holdLabels?.(repository.repositoryId);
+          return [
+            repository,
+            cached !== undefined
+              ? cached
+              : storage.repoHoldLabels(repository.repositoryId),
+          ] as const;
+        }),
       );
+    const initialHoldLabels = readHoldLabels();
     const before: Answers = {
       served,
       servedTeams,
       granted,
       bases: new Map(),
-      holdLabels: readHoldLabels(),
+      holdLabels: initialHoldLabels,
     };
     const {
       result: { offers },
     } = decidePickups(looked.candidates, looked.meta, before);
-    const bases = await readBases(
-      new Set(offers.map(({ repo }) => repo)),
-      signal,
+    const wanted = policyRefreshRepos(
+      offers.map(({ repo }) => repo),
+      looked.candidates,
+      served,
+      granted,
+      initialHoldLabels,
     );
+    const bases = await readBases(wanted, signal);
     if (signal.aborted) return null;
     const { dueAtMs, failed } = await decide(choice, {
       ...before,
@@ -477,6 +499,32 @@ export function createPickups(options: PickupOptions) {
   }
 
   return { evaluate };
+}
+
+function policyRefreshRepos(
+  offerRepos: readonly string[],
+  candidates: readonly PickupCandidate[],
+  served: ReadonlySet<GithubRepository>,
+  granted: ReadonlySet<GithubRepository>,
+  holdLabels: ReadonlyMap<GithubRepository, RepoHoldLabels>,
+): ReadonlySet<string> {
+  const wanted = new Set(offerRepos);
+  for (const { names, issue } of candidates) {
+    const { repository } = names.resolve(issue.item.item);
+    if (!served.has(repository) || !granted.has(repository)) continue;
+    const holds = holdLabels.get(repository);
+    if (holds === null) {
+      wanted.add(repoName(repository));
+      continue;
+    }
+    const matched = matchedHoldLabel(
+      issue.item.labels,
+      holds ?? DEFAULT_HOLD_LABELS,
+    );
+    if (matched !== undefined && matched !== DEFAULT_HOLD_LABELS[0])
+      wanted.add(repoName(repository));
+  }
+  return wanted;
 }
 
 function earlier(due: number | null, retry: number | null): number | null {

@@ -23,37 +23,39 @@ const SOURCE_INELIGIBLE_FAMILY = "source-ineligible";
  * unless a newer Hub read of that source item arrives sooner. */
 export const SOURCE_INELIGIBLE_COOLDOWN_MS = 300_000;
 
-function sameHoldLabels(
-  one: readonly string[],
-  other: readonly string[],
-): boolean {
+/** Hold labels configured for a repository, or `null` when `.config/jig.yaml`
+ * was observed as invalid or truncated (fail closed until a valid read). */
+export type RepoHoldLabels = readonly string[] | null;
+
+function sameHoldLabels(one: RepoHoldLabels, other: RepoHoldLabels): boolean {
+  if (one === null || other === null) return one === other;
   return (
     one.length === other.length &&
     one.every((label, index) => label === other[index])
   );
 }
 
-function decodeHoldLabels(body: string): readonly string[] {
+function decodeHoldLabels(body: string): RepoHoldLabels {
   const parsed = parseStoredJson(body);
-  if (
-    typeof parsed === "object" &&
-    parsed !== null &&
-    "holdLabels" in parsed &&
-    Array.isArray(parsed.holdLabels) &&
-    parsed.holdLabels.every(
-      (label): label is string => typeof label === "string",
+  if (typeof parsed === "object" && parsed !== null && "holdLabels" in parsed) {
+    if (parsed.holdLabels === null) return null;
+    if (
+      Array.isArray(parsed.holdLabels) &&
+      parsed.holdLabels.every(
+        (label): label is string => typeof label === "string",
+      )
     )
-  )
-    return parsed.holdLabels;
+      return parsed.holdLabels;
+  }
   return DEFAULT_HOLD_LABELS;
 }
 
-/** The hold labels configured for `repositoryId`, or `DEFAULT_HOLD_LABELS` when
- * none have been stored yet. */
+/** The hold labels configured for `repositoryId`, `null` when `.config/jig.yaml`
+ * was observed invalid, or `DEFAULT_HOLD_LABELS` when none have been stored. */
 export function repoHoldLabels(
   db: Queries,
   repositoryId: string | null | undefined,
-): readonly string[] {
+): RepoHoldLabels {
   if (!repositoryId) return DEFAULT_HOLD_LABELS;
   const row = first<{ body: string }>(
     db,
@@ -68,7 +70,7 @@ export function repoHoldLabels(
 function needsHoldLabelsWrite(
   db: Queries,
   repositoryId: string,
-  holdLabels: readonly string[],
+  holdLabels: RepoHoldLabels,
 ): boolean {
   return !sameHoldLabels(repoHoldLabels(db, repositoryId), holdLabels);
 }
@@ -77,7 +79,7 @@ function needsHoldLabelsWrite(
 function saveRepoHoldLabels(
   tx: Queries,
   repositoryId: string,
-  holdLabels: readonly string[],
+  holdLabels: RepoHoldLabels,
   observedAtMs: number,
 ): boolean {
   const repo = identifier(repositoryId);
@@ -160,13 +162,13 @@ export function repoHoldLabelOperations(
   read: Queries,
 ) {
   return {
-    repoHoldLabels(repositoryId: string): readonly string[] {
+    repoHoldLabels(repositoryId: string): RepoHoldLabels {
       return readQuery(() => repoHoldLabels(read, repositoryId));
     },
 
     recordRepoHoldLabels(
       repositoryId: string,
-      holdLabels: readonly string[],
+      holdLabels: RepoHoldLabels,
       observedAtMs: number,
     ) {
       const repo = identifier(repositoryId);

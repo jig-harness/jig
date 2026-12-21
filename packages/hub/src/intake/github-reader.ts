@@ -122,7 +122,7 @@ type Found = {
   readonly partial: boolean;
   readonly policy: unknown;
   readonly priority: number | null | undefined;
-  readonly holdLabels: readonly string[] | undefined;
+  readonly holdLabels: readonly string[] | null | undefined;
 };
 type Located = Found | Extract<TargetAnswer, { readonly kind: "absent" }>;
 
@@ -222,7 +222,7 @@ interface Session {
   readonly permissions: ReturnType<typeof createReviewPermissionCache>;
   readonly comparisonFiles: boolean;
   readonly markOf: (pull: Json) => Promise<void>;
-  readonly rememberHoldLabels: (labels: readonly string[]) => void;
+  readonly rememberHoldLabels: (labels: readonly string[] | null) => void;
   readonly comparisons: Map<string, ChangedFiles>;
 }
 
@@ -479,6 +479,14 @@ async function withChangedFiles(
   });
 }
 
+function rememberPullHolds(
+  session: Session,
+  readiness: PullReadinessFacts | undefined,
+) {
+  if (readiness)
+    session.rememberHoldLabels(readiness.policy?.holdLabels ?? null);
+}
+
 async function finishPull(
   session: Session,
   number: number,
@@ -491,8 +499,7 @@ async function finishPull(
     answer = await withChangedFiles(session, number, found, answer);
   if (!answer.ok || answer.value.kind !== "found") return answer;
   const readiness = answer.value.pullReadiness;
-  if (readiness?.policy)
-    session.rememberHoldLabels(readiness.policy.holdLabels);
+  rememberPullHolds(session, readiness);
   if (!readiness?.points || found.item.state !== "OPEN") return answer;
   const permission = session.permissions(
     session.repository.repositoryId,
@@ -601,12 +608,12 @@ async function readIssue(
   if (!located.ok) return located;
   if (located.value.kind === "absent") return ok(located.value);
   const { item, priority, holdLabels } = located.value;
-  if (holdLabels) session.rememberHoldLabels(holdLabels);
+  if (holdLabels !== undefined) session.rememberHoldLabels(holdLabels);
   const facts = issueFacts(item, factContext(session, located.value), priority);
   return facts
     ? ok({
         ...facts,
-        ...(holdLabels
+        ...(holdLabels !== undefined
           ? {
               repoHoldLabels: {
                 repositoryId: session.repository.repositoryId,
@@ -736,8 +743,8 @@ async function listOpenIssues(
   const errors = answerErrors(answer.value);
   const holdLabels = locateHoldLabels(enclosing, errors);
   const base = baseAt(enclosing, repository.baseBranch);
-  const withHolds = holdLabels ? { holdLabels } : {};
-  if (holdLabels) rememberHoldLabels(holdLabels);
+  const withHolds = holdLabels !== undefined ? { holdLabels } : {};
+  if (holdLabels !== undefined) rememberHoldLabels(holdLabels);
   if (base.ok) onBase?.({ ...base.value, ...withHolds });
   const nodes = nodesOf(enclosing.issues);
   const next = nextCursor(enclosing.issues);
@@ -787,12 +794,14 @@ async function readBase({
   const base = baseAt(found, configured);
   if (!base.ok) return base;
   const holdLabels = locateHoldLabels(found, errors);
-  if (!holdLabels)
+  if (!holdLabels) {
+    rememberHoldLabels(null);
     return unread(
       "invalid-reply",
       null,
       "The repository's .config/jig.yaml hold labels are invalid.",
     );
+  }
   rememberHoldLabels(holdLabels);
   return ok({ ...base.value, holdLabels });
 }
@@ -822,7 +831,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     ({ kind: "repository", forgeId, ownerId, repoId: repositoryId }) as const;
 
   const comparisons: Session["comparisons"] = new Map();
-  const lastHoldLabels = new Map<string, readonly string[]>();
+  const lastHoldLabels = new Map<string, readonly string[] | null>();
   const permissions = createReviewPermissionCache(governed.clock.wallMs);
   const open = (
     repository: GithubRepository,
@@ -857,7 +866,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       const mark = hubMarkOf(subject(repository), pull);
       if (mark) await options.onHubMark?.(mark);
     },
-    rememberHoldLabels(labels: readonly string[]) {
+    rememberHoldLabels(labels: readonly string[] | null) {
       lastHoldLabels.set(repository.repositoryId, labels);
     },
     comparisons,

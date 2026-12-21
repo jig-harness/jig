@@ -11,7 +11,11 @@ import {
   UNCONFIRMED,
 } from "../intake/index.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
-import type { OfferedWork, RecoveredHubStorage } from "../storage/index.ts";
+import type {
+  OfferedWork,
+  RecoveredHubStorage,
+  RepoHoldLabels,
+} from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
 import { hostChoice, type NoHost, offerToHost } from "./host-choice.ts";
 import {
@@ -162,7 +166,7 @@ async function boundRepository(
 function startable(
   storage: RecoveredHubStorage,
   { partition, target }: ReturnType<typeof issueWork>["source"],
-  holdLabels: readonly string[],
+  holdLabels: RepoHoldLabels,
 ) {
   const { watermark } = storage.captureSourceTarget({ partition, target });
   const item = storage.sourceItem(partition, target);
@@ -172,6 +176,11 @@ function startable(
   const { issueLabels } = item.families;
   if (!issueLabels || issueLabels.coverage === "unknown")
     throw unread("the issue's labels are not all visible");
+  if (holdLabels === null)
+    throw new RefusedCommand(
+      "base-unavailable",
+      "the repository's .config/jig.yaml hold labels are invalid",
+    );
   const held = matchedHoldLabel(item.labels, holdLabels);
   if (held) throw new RefusedCommand("held", `the issue has the label ${held}`);
   return { title: item.title, watermark };
@@ -180,21 +189,26 @@ function startable(
 async function resolveHoldLabels(
   storage: RecoveredHubStorage,
   clock: Pick<HubClock, "wallMs">,
+  source: IssueSource,
   repositoryId: string,
   base:
     | {
         readonly ok: true;
-        readonly value: { readonly holdLabels?: readonly string[] };
+        readonly value: { readonly holdLabels?: RepoHoldLabels };
       }
     | { readonly ok: false },
-) {
-  if (base.ok && base.value.holdLabels) {
+): Promise<RepoHoldLabels> {
+  if (base.ok && base.value.holdLabels !== undefined) {
     await storage.recordRepoHoldLabels(
       repositoryId,
       base.value.holdLabels,
       clock.wallMs(),
     );
     return base.value.holdLabels;
+  }
+  if (!base.ok && source.reader.holdLabels?.(repositoryId) === null) {
+    await storage.recordRepoHoldLabels(repositoryId, null, clock.wallMs());
+    return null;
   }
   return storage.repoHoldLabels(repositoryId);
 }
@@ -221,6 +235,7 @@ export function createDispatch(options: DispatchOptions) {
     const holdLabels = await resolveHoldLabels(
       storage,
       clock,
+      source,
       repository.repositoryId,
       base,
     );
@@ -374,6 +389,7 @@ async function renewDispatch(
     const holdLabels = await resolveHoldLabels(
       storage,
       options.clock,
+      source,
       repository.repositoryId,
       base,
     );

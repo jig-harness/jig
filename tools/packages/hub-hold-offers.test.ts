@@ -492,5 +492,74 @@ test("work.dispatch, work.retry, and invalid .config/jig.yaml hold configs fail 
   await badPickups.evaluate(signal);
   expect((await badOffers.feed.poll(null)).events).toEqual([]);
   const item = badOffers.hub.hub.workItem(WORK_ID, [String(REPO_ID)]);
-  expect(item?.order?.baseRefusal).toContain("hold labels are invalid");
+  expect(item?.holdPolicyInvalid).toBe(true);
+  expect(badOffers.hub.hub.repoHoldLabels(String(REPO_ID))).toBeNull();
+});
+
+test("cached hold-all policy refreshes when .config/jig.yaml removes the label, and invalid policy fails closed across follow-ups and retries until repaired", async () => {
+  const signal = AbortSignal.timeout(10_000);
+  await using on = await openOffers();
+  await on.join();
+  const pickups = createPickups({
+    storage: on.hub.hub,
+    clock: {
+      wallMs: on.scratch.clock.now,
+      sleep: async () => "elapsed" as const,
+    },
+    random: randomBytes,
+    source: on.source,
+    label: LABEL,
+    inTurn: on.inTurn,
+  });
+
+  // Start with a custom hold label holding the only candidate.
+  let policyYaml = "ci:\n  hold_label: 'checks:held'\n";
+  on.reads.answer("JigBase", () => withPolicy(baseAnswer(), policyYaml));
+  on.reads.answer("JigIssue", () =>
+    withPolicy(
+      issueAnswer({
+        number: 12,
+        labels: list([{ name: LABEL }, { name: "checks:held" }]),
+      }),
+      policyYaml,
+    ),
+  );
+  expect(
+    await on.reads.refresher.refresh({
+      partition: PARTITION,
+      target: issueTarget(String(REPO_ID), "12"),
+    }),
+  ).toEqual(REFRESHED);
+  await pickups.evaluate(signal);
+  expect((await on.feed.poll(null)).events).toEqual([]);
+
+  // Policy changes on the base branch to rename the hold label: even though
+  // the cached policy held every candidate, evaluate() refreshes base and offers.
+  policyYaml = "ci:\n  hold_label: 'ci:paused'\n";
+  await pickups.evaluate(signal);
+  expect((await on.feed.poll(null)).events).toHaveLength(1);
+
+  // An invalid .config/jig.yaml observed during JigIssue fails closed on
+  // follow-ups and recovers once a valid policy is read.
+  await using world = await openPullWorld();
+  await world.readIssueOnHub([]);
+  await world.readPull({
+    state: "MERGED",
+    mergeCommit: { oid: world.repo.mergeSha },
+  });
+  expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([ROUND]);
+
+  await world.store.recordRepoHoldLabels(
+    String(REPO_ID),
+    null,
+    world.scratch.clock.now(),
+  );
+  expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([]);
+
+  await world.store.recordRepoHoldLabels(
+    String(REPO_ID),
+    ["jig:hold", "ci:hold"],
+    world.scratch.clock.now() + 1_000,
+  );
+  expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([ROUND]);
 });

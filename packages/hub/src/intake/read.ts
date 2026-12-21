@@ -96,7 +96,7 @@ export type TargetAnswer =
       readonly pullReadiness?: TrustedReadCommit["pullReadiness"];
       readonly repoHoldLabels?: {
         readonly repositoryId: string;
-        readonly holdLabels: readonly string[];
+        readonly holdLabels: readonly string[] | null;
       };
     }
   /** The answer shows the enclosing repository or team, and not the item. */

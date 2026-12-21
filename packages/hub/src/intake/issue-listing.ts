@@ -167,7 +167,7 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
         signal,
       );
       if (!answer.ok) return failedPage(answer.failure, cursor);
-      if (answer.value.holdLabels)
+      if (answer.value.holdLabels !== undefined)
         await storage.recordRepoHoldLabels?.(
           namespace,
           answer.value.holdLabels,

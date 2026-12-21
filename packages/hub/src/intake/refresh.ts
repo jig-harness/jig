@@ -185,10 +185,10 @@ export function createSourceRefresher(
   ): Promise<void> {
     const holds =
       found.repoHoldLabels ??
-      (found.pullReadiness?.policy && found.reads[0]?.kind === "forge"
+      (found.pullReadiness && found.reads[0]?.kind === "forge"
         ? {
             repositoryId: found.reads[0].repositoryId,
-            holdLabels: found.pullReadiness.policy.holdLabels,
+            holdLabels: found.pullReadiness.policy?.holdLabels ?? null,
           }
         : undefined);
     if (holds)

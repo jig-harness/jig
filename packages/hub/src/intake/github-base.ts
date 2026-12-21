@@ -38,28 +38,29 @@ export function baseProblem(branch: string): string | undefined {
 }
 
 /** Hold labels parsed from a GraphQL `.config/jig.yaml` blob. Missing file
- * uses `DEFAULT_HOLD_LABELS`; truncated or malformed YAML returns undefined. */
-function policyHoldLabels(value: unknown): readonly string[] | undefined {
+ * uses `DEFAULT_HOLD_LABELS`; truncated or malformed YAML returns `null` so
+ * callers fail closed until a valid policy is read. */
+function policyHoldLabels(value: unknown): readonly string[] | null {
   if (value === null || value === undefined) return DEFAULT_HOLD_LABELS;
   const blob = object(value);
-  if (blob?.isTruncated !== false || typeof blob.text !== "string")
-    return undefined;
-  return parseHoldLabels(blob.text);
+  if (blob?.isTruncated !== false || typeof blob.text !== "string") return null;
+  return parseHoldLabels(blob.text) ?? null;
 }
 
 /** Hold labels from a GraphQL `repository` answer, allowing a NOT_FOUND error
- * when `.config/jig.yaml` does not exist on the branch. */
+ * when `.config/jig.yaml` does not exist on the branch. Returns `null` when the
+ * policy blob is invalid, truncated, or unreadable, and `undefined` when not queried. */
 export function locateHoldLabels(
   enclosing: Json,
   errors: readonly ReturnType<typeof answerErrors>[number][],
   enabled = true,
-): readonly string[] | undefined {
+): readonly string[] | null | undefined {
   if (!enabled) return undefined;
   const policyErrors = errors.filter(priorityPolicyError);
   if (policyErrors.length > 0)
     return policyErrors.every((error) => missing(error, ISSUE_POLICY_PATH))
       ? policyHoldLabels(null)
-      : undefined;
+      : null;
   return policyHoldLabels(enclosing.priorityPolicy);
 }
 

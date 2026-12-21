@@ -22,6 +22,7 @@ import {
   type KeptPickup,
   type PickupIssue,
   type PickupWork,
+  type RepoHoldLabels,
   trackerPartition,
 } from "../storage/index.ts";
 import { canonicalJson } from "../storage/records.ts";
@@ -44,8 +45,8 @@ export interface Answers {
   readonly servedTeams?: ReadonlySet<string>;
   readonly granted: ReadonlySet<GithubRepository>;
   readonly bases: ReadonlyMap<GithubRepository, ManagedBase | string>;
-  /** Stored hold labels per repository, used before `bases` is populated. */
-  readonly holdLabels?: ReadonlyMap<GithubRepository, readonly string[]>;
+  /** Stored hold labels per repository (`null` when invalid), used before `bases` is populated. */
+  readonly holdLabels?: ReadonlyMap<GithubRepository, RepoHoldLabels>;
 }
 
 /** One resolved pickup issue with the names map that owns its partition. */
@@ -153,13 +154,23 @@ const known = ({ current, item: { families } }: PickupIssue) =>
     (name) => (families[name]?.coverage ?? "unknown") !== "unknown",
   );
 
+function holdsOf(
+  base: ManagedBase | string | undefined,
+  fallback: RepoHoldLabels | undefined,
+): RepoHoldLabels {
+  if (typeof base === "object" && base.holdLabels !== undefined)
+    return base.holdLabels;
+  return fallback !== undefined ? fallback : DEFAULT_HOLD_LABELS;
+}
+
 function holdOf(
   { item, hold }: PickupIssue,
-  holdLabels: readonly string[],
+  holdLabels: RepoHoldLabels,
 ): Pick<WorkItemState, "hold" | "holdUntilMs"> {
-  const until = matchedHoldLabel(item.labels, holdLabels)
-    ? null
-    : hold?.untilMs;
+  const until =
+    holdLabels === null || matchedHoldLabel(item.labels, holdLabels)
+      ? null
+      : hold?.untilMs;
   if (until === undefined) return {};
   return { hold: true, ...(until === null ? {} : { holdUntilMs: until }) };
 }
@@ -239,10 +250,7 @@ export function eligibilityInput(
     const repo = repoName(repository);
     const { priority, labels } = issue.item;
     const base = answers.bases.get(repository);
-    const holds =
-      (typeof base === "object" ? base.holdLabels : undefined) ??
-      answers.holdLabels?.get(repository) ??
-      DEFAULT_HOLD_LABELS;
+    const holds = holdsOf(base, answers.holdLabels?.get(repository));
     items.set(canonicalJson([repo, issue.workId]), {
       ...pickup(repo, issue.workId, number),
       state: known(issue) ? "ready" : "waiting",

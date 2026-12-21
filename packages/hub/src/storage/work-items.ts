@@ -80,6 +80,8 @@ export interface WorkItem {
   readonly controls: readonly ("hold" | "stop")[];
   /** The hold label currently present on an open issue, if any. */
   readonly holdLabel?: string;
+  /** True when the repository's `.config/jig.yaml` hold policy was observed invalid. */
+  readonly holdPolicyInvalid?: true;
   readonly autoMergeUntilMs?: number;
   /** The newest pull request that an attempt opened, once it has ended: this
    * item itself, or the one this issue led to. */
@@ -343,10 +345,10 @@ export function workItemOperations(db: Queries, now: () => number) {
   }
 
   function issueHold(item: SourceItemView, sourceOpen: boolean) {
-    const holdLabel =
-      item.kind === "issue" && sourceOpen
-        ? matchedHoldLabel(item.labels, repoHoldLabels(db, item.repositoryId))
-        : undefined;
+    if (item.kind !== "issue" || !sourceOpen) return {};
+    const holds = repoHoldLabels(db, item.repositoryId);
+    if (holds === null) return { holdPolicyInvalid: true as const };
+    const holdLabel = matchedHoldLabel(item.labels, holds);
     return holdLabel ? { holdLabel } : {};
   }
 

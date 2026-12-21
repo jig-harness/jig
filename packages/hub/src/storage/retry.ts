@@ -30,8 +30,9 @@ function sourceIssue(tx: Queries, workId: string) {
         AND item=${ref.item} AND facet='issue-label'`,
     )
     .map(({ value_text }) => value_text);
+  const holdLabels = repoHoldLabels(tx, row.repo);
   const held =
-    matchedHoldLabel(labels, repoHoldLabels(tx, row.repo)) !== undefined;
+    holdLabels === null || matchedHoldLabel(labels, holdLabels) !== undefined;
   return { ...ref, ...row, held };
 }
 

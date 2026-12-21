@@ -85,7 +85,9 @@ export function blockersOf(work: WorkItem, nowMs: number): readonly Blocker[] {
   const open = isOpenPull(item);
   return [
     ...(controls.includes("stop") ? ["stopped" as const] : []),
-    ...(controls.includes("hold") || work.holdLabel ? ["hold" as const] : []),
+    ...(controls.includes("hold") || work.holdLabel || work.holdPolicyInvalid
+      ? ["hold" as const]
+      : []),
     ...(open && inConflict(item) ? ["conflict" as const] : []),
     ...(open && item.ciStatus === "failed" ? ["ci-failing" as const] : []),
     ...(open && needsReview(item) ? ["review-needed" as const] : []),

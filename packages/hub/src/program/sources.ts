@@ -567,7 +567,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   function noteLabel(target: SourceTarget, label: string) {
     const repoId = targetNamespace(target);
     const holds = repoId ? storage.repoHoldLabels(repoId) : DEFAULT_HOLD_LABELS;
-    if (label !== github?.pickupLabel && !holds.includes(label)) return;
+    if (
+      label !== github?.pickupLabel &&
+      holds !== null &&
+      !holds.includes(label)
+    )
+      return;
     for (const [key, untilMs] of relabelled)
       if (untilMs <= nowMs()) relabelled.delete(key);
     relabelled.set(keyOf(target), nowMs() + HOUR_MS);

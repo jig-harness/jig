@@ -26,6 +26,7 @@ export {
   type StorageRefusal,
 } from "./connection.ts";
 export type { DirectoryGrant, GrantPropagation } from "./directory.ts";
+export type { RepoHoldLabels } from "./repo-hold-labels.ts";
 export {
   type CheckedHost,
   hostPartition,

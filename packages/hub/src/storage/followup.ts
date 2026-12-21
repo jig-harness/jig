@@ -15,6 +15,7 @@ import { settlementOf } from "./pull-settlement.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import {
   pullRepositoryId,
+  type RepoHoldLabels,
   repoHoldLabels,
   sourceIneligibleUntil,
 } from "./repo-hold-labels.ts";
@@ -52,8 +53,9 @@ export type FollowupState =
 const isHeldAtSource = (
   tx: Queries,
   { partition, item }: SourceItemRef,
-  holdLabels: readonly string[],
+  holdLabels: RepoHoldLabels,
 ) => {
+  if (holdLabels === null) return true;
   const labels = tx
     .all<{ value_text: string }>(
       sql`SELECT value_text FROM item_facet WHERE p=${partition} AND item=${item}
@@ -69,7 +71,7 @@ export function issueControls(
   tx: Queries,
   { issue }: Followup,
   nowMs?: number,
-  holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
+  holdLabels: RepoHoldLabels = DEFAULT_HOLD_LABELS,
 ): readonly ("hold" | "stop")[] {
   const ref = sourceItemOf(issue);
   const target = ref ? canonicalJson([ref.partition, ref.item]) : issue;

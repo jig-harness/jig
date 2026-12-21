@@ -222,9 +222,12 @@ async function resolveBase(
   source: IssueSource,
   repository: GithubRepository,
   signal: AbortSignal,
+  nowMs: number,
 ): Promise<ManagedBase> {
   const base = await source.reader.base(repository, signal);
   if (base.ok) return base.value;
+  if (source.reader.holdLabels?.(repository.repositoryId) === null)
+    await hub.recordRepoHoldLabels(repository.repositoryId, null, nowMs);
   if (base.failure.code === "budget-exhausted") {
     const known =
       source.reader.knownBase?.(repository) ??
@@ -342,8 +345,14 @@ export function workDispatchActions(
         await requireStartable(target, signal);
         const { watermark } = hub.captureSourceTarget(issue.source);
         if (watermark < 1) throw new RequestRefusal("not-found");
-        const base = await resolveBase(hub, source, repository, signal);
-        if (base.holdLabels)
+        const base = await resolveBase(
+          hub,
+          source,
+          repository,
+          signal,
+          clock.wallMs(),
+        );
+        if (base.holdLabels !== undefined)
           await hub.recordRepoHoldLabels(
             repository.repositoryId,
             base.holdLabels,
