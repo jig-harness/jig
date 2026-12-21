@@ -22,11 +22,17 @@ import {
   EnrollmentFailure,
   HubRefusal,
 } from "../../packages/protocol/src/enrollment-failure.ts";
+import type { HostClock } from "../../packages/protocol/src/hub-client.ts";
 import {
+  type HostConfig,
   parseHostConfig,
   type Runner,
 } from "../../packages/dispatcher/src/host/config.ts";
-import type { Grant, Renewal } from "../../packages/dispatcher/src/host/hub.ts";
+import type {
+  Grant,
+  HostHub,
+  Renewal,
+} from "../../packages/dispatcher/src/host/hub.ts";
 import { readOpenIssue } from "../../packages/dispatcher/src/host/issue.ts";
 import { keepLease } from "../../packages/dispatcher/src/host/lease.ts";
 import {
@@ -45,6 +51,7 @@ import {
 } from "../../packages/dispatcher/src/host/runners.ts";
 import { reportLimit } from "../../packages/dispatcher/src/host/quotas.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
+import { statusReport } from "../../packages/dispatcher/src/host/status.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import {
   eventually,
@@ -426,6 +433,36 @@ describe("the host's slots", () => {
       activeAttempts: 2,
     });
   });
+});
+
+describe("what the host says of its slots", () => {
+  test("is said again when the Hub refused it while the grant changed", async () => {
+    const said: number[] = [];
+    let isPaused = true;
+    const ending = new AbortController();
+    const status = statusReport(
+      {
+        hub: {
+          status: async ({ availableSlots }: { availableSlots: number }) => {
+            said.push(availableSlots);
+            if (said.length === 2) throw new HubRefusal("grant-stale", "");
+          },
+        } as unknown as HostHub,
+        clock: { now: () => 0 } as HostClock,
+        config: { isPaused: () => isPaused } as HostConfig,
+        log: () => undefined,
+      },
+      () => ({ totalSlots: 1, availableSlots: 1, activeAttempts: 0 }),
+      ending.signal,
+    );
+    status.say([]);
+    await status.ended();
+    isPaused = false;
+    status.checkPause();
+    await eventually("the resumed host's slots, again", () => said[2] === 1);
+    ending.abort();
+    expect(said).toEqual([0, 1, 1]);
+  }, 15_000);
 });
 
 describe("a runner that cannot work", () => {

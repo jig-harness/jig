@@ -3670,16 +3670,16 @@ make, use the entry's term instead.
   encryption scheme that also detects changed ciphertext. Each encryption
   under a key needs a fresh nonce, a value used only once.
   See [the unlock design](design/priorities-and-overview.md#phone-unlock-and-browser-evidence).
-- **Hub** — Jig's *shared control plane*: one service that enrolled hosts
-  call, a *portable core* run by an *adapter*. Today a team can dispatch without one. See
-  [the control plane](design/control-plane.md) and
-  [the proposed hosted application](design/hosted-hub.md).
+- **Hub** — Jig's *shared control plane*. It reconciles source facts,
+  schedules managed work and records authority for launches and writes.
+  Outside managed scope the local harness runs independently. See
+  [Hub architecture and access](docs/architecture/hub.md).
 - <a id="hub-instance"></a>**Hub instance** — one independently trusted
   *hub* with a stable identity, its own keys, permissions and data.
   A **deployment** is the infrastructure running it. Moving a hub to
   another machine can preserve the instance. See the [proposed
   boundary](design/hub-data.md#instance-boundaries).
-- <a id="managed-mode"></a>**Managed mode** — the proposed way to automate
+- <a id="managed-mode"></a>**Managed mode** — the Hub's way to automate
   dispatch. One *hub* schedules the work. The host decides whether
   it can run each task. The host needs current authority to admit a new
   launch or write. See [the hosted hub](design/hosted-hub.md).
@@ -3734,6 +3734,11 @@ make, use the entry's term instead.
   the last verified revocation check against its operator-configured bound
   in the [rolling upgrade proposal](design/hub-rolling-upgrades.md). When
   it runs out, managed authorization expires until a fresh check succeeds.
+- <a id="relay"></a>**Relay** — the hosted Hub dashboard. It shows work,
+  decisions, merge evidence and fleet health within the viewer's grant.
+- <a id="effect-admission"></a>**Effect admission** — the Hub's durable
+  decision to permit a specific launch or write. See [admission and
+  handoff](docs/architecture/hub.md#admission-for-each-launch-or-write).
 - <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one
@@ -3752,6 +3757,13 @@ make, use the entry's term instead.
   a standard for issuing and verifying short-lived credentials for these names.
   **SPIRE** (SPIFFE Runtime Environment) is one implementation that checks
   machines and processes before issuing credentials.
+- <a id="usable-slots"></a>**Usable slots** — how many agents a host can
+  run at once under its current local limits, including agents already
+  running. See [host scheduling](design/hub-hosts-as-capacity.md#scheduling).
+- <a id="execution-place"></a>**Execution place** — what an enrolled host
+  starts one agent in, such as an isolated process. Future candidates include a container,
+  a virtual machine and a task on a cluster. The host holds the lease and
+  the right to publish. Access for the run follows the host's policy. See [hosts as capacity](design/hub-hosts-as-capacity.md#where-work-runs).
 - <a id="agent-executor"></a>**Agent Executor (AX)** — a system that prepares
   workspaces and runs isolated tasks on a cluster. The [identity study](design/hub-workload-identity-research.md)
   considers it for future use.

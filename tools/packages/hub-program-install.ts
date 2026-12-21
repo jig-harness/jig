@@ -17,6 +17,7 @@ import { signInInside } from "./hub-program-sign-in.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { within } from "./hub-server-inbox.ts";
+import { disposableDatabase } from "./postgres-test-database.ts";
 
 const root = join(import.meta.dirname, "../..");
 const loopback = { hostname: "127.0.0.1", port: 0 };
@@ -31,64 +32,36 @@ const freeListeners = {
 };
 
 const ROLES = ["hub_writer", "recovery_operator"];
+const SQL_FILES = [
+  "design/hub-storage/anchor.sql",
+  "packages/hub/src/recovery-log/payload.sql",
+  "packages/hub/src/recovery-log/postgres.sql",
+];
 
-/** Another walkthrough may have provisioned the disposable database before.
- * Roles belong to the whole server, so one that holds another database is not
- * disposable and is left as it is. */
-async function clearAnchor(owner: SQL) {
-  const others = await owner`SELECT 1 FROM pg_database
-    WHERE NOT datistemplate AND datname NOT IN ('postgres', current_database())`;
-  if (others.length > 0)
-    throw new HubFixtureError(
-      "The walkthrough requires a server with no other database",
-    );
-  await owner
-    .unsafe("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
-    .simple();
-  for (const role of ROLES) {
-    const [known] = await owner`SELECT 1 FROM pg_roles WHERE rolname=${role}`;
-    if (known)
-      await owner.unsafe(`DROP OWNED BY ${role}; DROP ROLE ${role}`).simple();
-  }
-}
-
+/** Provision a private recovery anchor on the disposable local server. */
 export async function provisionAnchor(address: string) {
-  const url = new URL(address);
-  if (
-    url.hostname !== "127.0.0.1" ||
-    url.pathname !== "/jig_hub_test" ||
-    url.search
-  )
-    throw new HubFixtureError(
-      "The walkthrough requires a disposable local jig_hub_test database",
-    );
-  const owner = new SQL(url, { max: 1 });
+  const database = await disposableDatabase(address, "walk", ROLES);
   try {
-    await clearAnchor(owner);
-    for (const file of [
-      "design/hub-storage/anchor.sql",
-      "packages/hub/src/recovery-log/payload.sql",
-      "packages/hub/src/recovery-log/postgres.sql",
-    ])
+    const { owner } = database;
+    for (const file of SQL_FILES)
       await owner.unsafe(await Bun.file(join(root, file)).text()).simple();
     const readme = await Bun.file(join(root, "packages/hub/README.md")).text();
     const grants = readme.match(/```sql\n([\s\S]*?)\n```/)?.[1];
     if (!grants)
       throw new HubFixtureError("Missing documented PostgreSQL grants");
-    await owner
-      .unsafe(ROLES.map((role) => `CREATE ROLE ${role} LOGIN`).join(";"))
-      .simple();
     await owner.unsafe(grants).simple();
     await owner`INSERT INTO public.coordinator VALUES ('hub', 1, 0)`;
     for (const partition of ["directory", "work"])
       await owner`INSERT INTO public.anchor_head VALUES ('hub', ${partition}, 0, ${EMPTY_RECOVERY_CHECKPOINT.digest})`;
-    url.password = "";
-    url.username = "hub_writer";
-    const writer = url.href;
-    url.username = "recovery_operator";
-    return { writer, operator: url.href };
-  } finally {
-    await owner.close();
+    return {
+      writer: database.login("hub_writer").href,
+      operator: database.login("recovery_operator").href,
+      owner: database.url.href,
+      [Symbol.asyncDispose]: database[Symbol.asyncDispose],
+    };
+  } catch (error) {
+    await database[Symbol.asyncDispose]();
+    throw error;
   }
 }
 
