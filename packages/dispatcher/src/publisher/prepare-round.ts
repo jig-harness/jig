@@ -195,6 +195,32 @@ async function roundProtection(
   };
 }
 
+/** What the dashboard shows of a round that waits for the owner. */
+function roundPreview(
+  prepared: Omit<Prepared, "id" | "version"> & { round: PreparedRound },
+  { files, conflict }: Awaited<ReturnType<typeof previewFiles>>,
+  own: readonly ChangedFile[],
+  config: string | undefined,
+  comparisonBaseSha: string,
+) {
+  const { baseSha, baseBranch, patchDigest, round } = prepared;
+  return previewOf(
+    { ...prepared, files },
+    config,
+    undefined,
+    {
+      prNumber: round.prNumber,
+      headSha: baseSha,
+      baseSha: comparisonBaseSha,
+      baseBranch,
+      ...(patchDigest ? { patchDigest } : {}),
+      replies: round.replies.map(({ mark: _mark, ...reply }) => reply),
+      ...(conflict ? { conflict } : {}),
+    },
+    own,
+  );
+}
+
 export async function prepareRound(
   { claim, proposal, files }: PublishRequest,
   round: Round,
@@ -288,20 +314,12 @@ export async function prepareRound(
   );
   if (!dashboard || guarded.protectedFiles.length === 0)
     return publication.prepare(guarded);
-  const preview = previewOf(
-    { ...guarded, files: fileReview.files },
-    config,
-    undefined,
-    {
-      prNumber,
-      headSha: baseSha,
-      baseSha: comparisonBaseSha,
-      baseBranch,
-      ...(content.patchDigest ? { patchDigest: content.patchDigest } : {}),
-      replies: content.round.replies.map(({ mark: _mark, ...reply }) => reply),
-      ...(fileReview.conflict ? { conflict: fileReview.conflict } : {}),
-    },
+  const preview = roundPreview(
+    guarded,
+    fileReview,
     own,
+    config,
+    comparisonBaseSha,
   );
   return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
 }
