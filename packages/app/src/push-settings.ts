@@ -60,7 +60,7 @@ export class PushSettings {
   readonly #kindInputs = new Map<PushEventKind, HTMLInputElement>();
   readonly #term = h("p", "muted push-term");
   readonly #status = h("div", "push-status");
-  readonly #retry = h("button", "ghost", "Try again");
+  readonly #retry = h("button", "button", "Try again");
   readonly #task = new OneTask(
     () => this.#paint(),
     (error) => this.#describeError(error),

@@ -75,7 +75,7 @@ const whoIn = ({ authority }: LiveState) =>
  * the last step is said rather than taken. */
 class SignOut {
   readonly root = h("div", "sign-out");
-  readonly #button = h("button", "ghost", "Sign out");
+  readonly #button = h("button", "button", "Sign out");
   readonly #said = h("p", "");
 
   constructor(endDevice: () => Promise<boolean>) {
