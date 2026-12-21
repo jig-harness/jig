@@ -36,7 +36,6 @@ import {
   prepareRound,
   requireRoundComparison,
   RoundProtectionChanged,
-  roundWriteRefusal,
 } from "./prepare-round.ts";
 import { PublicationProblem } from "./problem.ts";
 import {
@@ -532,7 +531,16 @@ export function createPublisher(options: PublisherOptions) {
       bindingAuthorityGeneration: work.request.claim.authorityGeneration,
     };
     const seen = () => answered(prepared, target);
-    const recheck = recheckOf(prepared, prepared.commit);
+    const compare =
+      prepared.round?.comparisonBaseSha || publicationDecisionId
+        ? async () => {
+            await requireRoundComparison(
+              prepared,
+              prepared.commit,
+              places(repo),
+            );
+          }
+        : undefined;
     try {
       await carryOut(
         work,
@@ -541,12 +549,7 @@ export function createPublisher(options: PublisherOptions) {
         async () => {
           const applied = await seen();
           if (applied) return;
-          if (prepared.round?.comparisonBaseSha || publicationDecisionId)
-            await requireRoundComparison(
-              prepared,
-              prepared.commit,
-              places(repo),
-            );
+          if (compare) await compare();
           else
             await checkRoundBase(
               work.request.claim,
@@ -557,12 +560,7 @@ export function createPublisher(options: PublisherOptions) {
         async () => {
           const before = await seen();
           if (before) return { applied: before };
-          const reason =
-            !recheck &&
-            (prepared.round?.comparisonBaseSha || publicationDecisionId)
-              ? await roundWriteRefusal(prepared, prepared.commit, places(repo))
-              : undefined;
-          const written = reason ? { refused: reason } : await write();
+          const written = await write();
           return "id" in written
             ? { applied: wroteAs(written.id) }
             : {
@@ -573,7 +571,7 @@ export function createPublisher(options: PublisherOptions) {
                 },
               };
         },
-        recheck,
+        recheckOf(prepared, prepared.commit) ?? compare,
       );
       return true;
     } catch (error) {

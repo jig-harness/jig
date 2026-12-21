@@ -311,6 +311,51 @@ test("an unasked round reads the policy again before each reply", async () => {
   expect(host.forge.threadReplies).toEqual([]);
 });
 
+test.each([true, false])(
+  "a round answers its review once GitHub shows the round's own push (approval %p)",
+  async (approval) => {
+    await using host = publisherScratch();
+    const pull = openPull(host, protecting(approval ? "docs/**" : ""));
+    const request = roundRequest(host, {
+      ...pull,
+      patch: patchFor(host, "README.md", "updated\n"),
+      reply: true,
+    });
+    const [shown] = host.forge.pulls;
+    Object.assign(shown ?? {}, { recordedHeadSha: pull.headSha });
+    host.onWait((count) => {
+      expect(host.forge.threadReplies).toEqual([]);
+      if (count === 2)
+        Object.assign(shown ?? {}, { recordedHeadSha: undefined });
+    });
+    expect(
+      await host.start({ settings: { approval } }).publish(request),
+    ).toEqual(published);
+    expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+    expect(host.forge.threadReplies).toHaveLength(1);
+  },
+);
+
+test("a round without approval asks GitHub again when it does not answer right before a reply", async () => {
+  await using host = publisherScratch();
+  const pull = openPull(host, protecting(""));
+  const request = roundRequest(host, {
+    ...pull,
+    patch: patchFor(host, "README.md", "updated\n"),
+    reply: true,
+  });
+  let writes = 0;
+  host.effects.beforeHandOver = () => {
+    writes += 1;
+    if (writes === 2) host.forge.unreadPull.push(502);
+  };
+  expect(
+    await host.start({ settings: { approval: false } }).publish(request),
+  ).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+  expect(host.forge.threadReplies).toHaveLength(1);
+});
+
 test("an unasked round outlives a GitHub that does not answer right before a write", async () => {
   await using host = publisherScratch();
   const pull = openPull(host, protecting(""));
