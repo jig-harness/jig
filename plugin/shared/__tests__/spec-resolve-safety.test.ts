@@ -2,7 +2,7 @@
  * What the spec resolver will not read or trust: a folder's files one by
  * one, code in the body, an adapter that hangs, and lists that share an id.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -774,8 +774,7 @@ test("an adapter that does not answer by the deadline is given up on, its signal
 test("a call without an expiry of its own ends once deadlineMs have passed", async () => {
   const { root } = scratchRepo("spec-safety-");
   let wasAborted = false;
-  // Nothing but the hanging call is under the deadline, so a busy machine can
-  // only make the real timer late.
+  const called = Promise.withResolvers<void>();
   const slow: SpecAdapter = {
     ...stub("slow", "slow"),
     detect: (_root, signal) =>
@@ -783,17 +782,29 @@ test("a call without an expiry of its own ends once deadlineMs have passed", asy
         signal.addEventListener("abort", () => {
           wasAborted = true;
         });
+        called.resolve();
       }),
   };
-  const started = performance.now();
-  const result = await resolveSpec(issue(""), root, {
+  // The test holds the deadline's timer and lets it end by hand, since a pause
+  // of the machine distorts any measured span.
+  let end = () => {};
+  using timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+    callback: () => void,
+  ) => {
+    end = callback;
+    return 0;
+  }) as unknown as typeof setTimeout);
+  const resolving = resolveSpec(issue(""), root, {
     registry: [slow],
     config: only("slow"),
     deadlineMs: 50,
   });
-  // A timer may fire a fraction of a millisecond early.
-  expect(performance.now() - started).toBeGreaterThan(45);
-  expect(result.unresolved).toEqual([
+  await called.promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(timers.mock.calls.map(([, ms]) => ms)).toEqual([50]);
+  expect(wasAborted).toBe(false);
+  end();
+  expect((await resolving).unresolved).toEqual([
     "slow adapter (could not tell whether its layout is present: no answer within 0.05 seconds)",
   ]);
   expect(wasAborted).toBe(true);

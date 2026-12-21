@@ -47,6 +47,8 @@ export interface HttpRequest {
   /** A GraphQL query and its variables, sent as JSON by a POST. Without it the
    * request is a GET. */
   readonly graphql?: Fields;
+  /** The body of a REST write, sent as JSON by a POST. */
+  readonly write?: Fields;
   /** An asynchronous REST action that answers with an empty 202. */
   readonly acceptedPost?: true;
   /** Keep a whole number that JavaScript would round as its text. */
@@ -275,13 +277,30 @@ export async function sendOnce(
     : await sendAs(authorization, options, request);
 }
 
+/** What a request sends. JSON makes it a POST. */
+function sending({
+  graphql,
+  write,
+  acceptedPost,
+}: Pick<HttpRequest, "graphql" | "write" | "acceptedPost">) {
+  const json = graphql ?? write;
+  return json === undefined
+    ? { method: acceptedPost ? "POST" : "GET", contentType: {}, content: {} }
+    : {
+        method: "POST",
+        contentType: { "Content-Type": "application/json" },
+        content: { body: JSON.stringify(json) },
+      };
+}
+
 async function sendAs(
   authorization: string,
   options: SendOptions,
   request: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
   const { fetch, clock, stopping, githubBudget, onGithubWait } = options;
-  const { url, headers, graphql, acceptedPost, deadline } = request;
+  const { url, headers, graphql, deadline } = request;
+  const { method, contentType, content } = sending(request);
   const resource = graphql === undefined ? "core" : "graphql";
   // The eight-pull batch uses about nine points. Keep room for ten for a
   // background GraphQL operation until GitHub reports the actual balance.
@@ -302,16 +321,14 @@ async function sendAs(
   const finish = githubBudget?.begin(resource, cost);
   try {
     const response = await fetch(url, {
-      method: graphql === undefined && !acceptedPost ? "GET" : "POST",
+      method,
       headers: {
         "User-Agent": "jig-hub",
         Authorization: authorization,
         ...headers,
-        ...(graphql === undefined
-          ? {}
-          : { "Content-Type": "application/json" }),
+        ...contentType,
       },
-      ...(graphql === undefined ? {} : { body: JSON.stringify(graphql) }),
+      ...content,
       redirect: "manual",
       tls: { rejectUnauthorized: true },
       signal: AbortSignal.any(
@@ -319,7 +336,7 @@ async function sendAs(
           (signal) => signal !== undefined,
         ),
       ),
-    } as RequestInit);
+    } as BunFetchRequestInit);
     return githubBudget
       ? await githubAnswer(options, request, response, resource)
       : await readAnswer(response, request, clock.wallMs());

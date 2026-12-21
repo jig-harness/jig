@@ -13,6 +13,7 @@ import {
   isRefusal,
   type SourceBindings,
 } from "@jig/hub/source-bindings";
+import { hubOfPull } from "@jig/protocol/hub-mark";
 import { Defect } from "../../../../plugin/shared/errors.ts";
 import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
 import {
@@ -130,6 +131,41 @@ async function recordProblem(
     : undefined;
 }
 
+/** Why a repository whose owner has no registry is a hub's all the same, or
+ * nothing when no open pull request says so. A hub keeps such a binding in its
+ * own store, which nobody else can read, so finding no mark proves nothing. */
+async function hubProblem(
+  { owner, name, id }: Repository,
+  where: string,
+  github: GitHub,
+  deadlineAt: number,
+): Promise<Refusal | undefined> {
+  const answer = await github.get(
+    `repos/${owner}/${name}/pulls?state=open&per_page=100`,
+    deadlineAt,
+  );
+  if (!answer.ok || !Array.isArray(answer.body))
+    return unverified(
+      where,
+      `its open pull requests, which may show a hub at work, could not be read${answer.ok ? "" : ` (${answer.reason})`}`,
+    );
+  const part = (value: unknown) => {
+    const read = fields(value, "answer");
+    return read.ok ? read.value : {};
+  };
+  for (const pull of answer.body) {
+    const { body, head } = part(pull);
+    const { ref, repo } = part(head);
+    const hub = part(repo).id === id ? hubOfPull(ref, body) : undefined;
+    if (hub !== undefined)
+      return unverified(
+        where,
+        `the hub ${hub} opened a pull request in it, so its work is the dispatcher's and not a local run's`,
+      );
+  }
+  return undefined;
+}
+
 /** A repository proven unmanaged, with the registry that proved it: a second proof must find the same one. */
 export type Proof = Repository & {
   readonly registry: string;
@@ -226,7 +262,7 @@ async function proven(
   if (!registry.ok) return unverified(where, registry.reason);
   const problem =
     registry.value === undefined
-      ? undefined
+      ? await hubProblem(found, where, github, deadlineAt)
       : await verifiers.recordProblem(registry.value, found, where);
   const at = registry.value;
   return (

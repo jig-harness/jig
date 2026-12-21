@@ -16,37 +16,6 @@ together. Every run the dispatcher starts says what it concluded. Last, a
 host can run the line on its own model-provider accounts and on a choice of
 agent programs.
 
-### 33. The dispatcher: a tick that starts the execution line's stages
-
-A small program on the machine that runs the agent sessions starts each
-stage of the execution line that should be running and is not: a session
-that picks up an item assigned to the team's
-[factory identity](GLOSSARY.md), a restart of a review drive stopped by a
-usage limit (on another account) or by a question a person has answered,
-a review drive restarted on a converged pull request that has since come
-to conflict with its base or been pushed to, and the follow-up after a
-merge. Pull requests that touch an area the repository marks as contended
-(a migrations folder, a schema) are driven one at a time, the one closest
-to merge first. It runs every few minutes, reports what it
-would start and why before it is allowed to start anything, caps the
-sessions per subscription account (Claude Code's or Codex's, the account
-choosing the agent a session runs in), and reaches a person on their phone for
-the decisions that are theirs. It never merges unless the repository opted
-into [delegated merge](#9-delegated-merge-pull_requestsmerge-auto-on-converged).
-Every finished session
-leaves a row in an [outcome log](GLOSSARY.md) that one dashboard filters
-by time, repository, stage, account and outcome; a session that falls
-behind what its stage should achieve is reported as
-[drifting](GLOSSARY.md), never corrected on its own; and the one prompt
-it sends a session by itself is "continue", once a usage limit has reset.
-Orca is its first session runtime
-([ADR-0011](docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)),
-with others through the same interface.
-
-The [hosted hub proposal](design/hosted-hub.md) would replace the timer.
-The dispatcher would wait for work from the hub and decide what its
-machine can run.
-
 ### 56. The epic planner: every epic planned, and its plan kept current
 
 `/jig:plan-epic` reads an epic and its children on GitHub Issues, Linear or
@@ -106,10 +75,9 @@ ceilings, and checking the spending on a running dispatch host.
 
 ### 57. Verifying overlap-aware admission on a live host
 
-Jig orders pickups by the files they share with work already in flight and
-can limit starts by the machine's validation capacity. The remaining work
-is to measure whether those rules reduce conflict resolution without test
-lock timeouts, and verify the reasons Jig shows for waiting items.
+Jig orders pickups by the files they share with work already in flight. The
+remaining work measures whether those Hub eligibility rules reduce conflict
+resolution and verifies the reasons Jig shows for waiting items.
 
 ### 36. The dispatch board: what is driven and what is ready to merge
 
@@ -186,24 +154,17 @@ every dispatcher offline.
 ### 34. Jig in the Orca ecosystem
 
 [Orca](https://www.onorca.dev) is one of the workspace runtimes Jig's
-tooling supports, beside Herdr, the runtime it targets first. A small
-plugin Orca loads runs a dispatcher tick the moment an agent stops or
-waits. On an Orca host it refuses to start an agent in a worktree
-`jig gc` is removing, for every launch Orca makes through its launchers.
-A launch that slips past gc's last check is turned away. The protection
-is best-effort: a restored session, a hook that fails and a plugin that
-is down are not covered. Orca's status bar shows how many questions wait on a
-person, and how many pull requests are ready to merge once the plugin's
-line carries them. A panel lists
-what waits on that person, who answers a parked question there. The guard
-tells apart repositories that share a worktree folder, and worktrees
-recreated at the same path. Next, a person will pick a parked
-decision's answer in the panel as on the dashboard, and merge a pull
-request that is ready to merge with one click. A command will open the
-dashboard in Orca's own browser for the board and each piece of work.
-The dispatcher will read each account's usage from Orca's command line
-once Orca offers it. Once Orca lets a launch name its account, the
-dispatcher will start pickups through Orca on the account it chose. The
+tooling supports, beside Herdr, the runtime it targets first. On an Orca
+host the plugin refuses to start an agent in a worktree `jig gc` removes,
+for every launch Orca makes through its launchers. A launch that slips past
+gc's last check is turned away. The protection is best-effort: a restored
+session, a hook that fails and a plugin that is down are not covered. The
+guard tells apart repositories that share a worktree folder, and worktrees
+recreated at the same path. Next, a person picks a parked decision's answer
+in the Orca panel, and a command opens Relay in Orca's browser. Hosted Hub
+runner limits and Relay's Merge view replace the retired local dispatcher's
+Orca quota reader and panel merge button. Once Orca lets a launch name its
+account, a host can bind Orca launches directly to a chosen account. The
 plugin is Orca-bound.
 
 ### 59. Provider accounts and an agent-harness interface

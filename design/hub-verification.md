@@ -170,11 +170,14 @@ Comparing revisions prevented that failure through eight steps in this
 model. It covered neither crashes nor message delivery. The hub
 admission model above now covers the same stale-revision race, crashes
 and message delivery, and its examples record the refusal. What remains
-is implementation replay: the joined gate already runs the refused
-launch against the real partition transaction and expects refusal and
-zero launches. That case ends at the refusal, so it does not show that a
-fresh request under revision 2 succeeds. A replay through the server's
-request handlers is also due.
+is implementation replay: the [joined gate](../GLOSSARY.md#joined-gate)
+already runs the refused launch against the real partition transaction and
+expects refusal and zero launches. The storage replay of that case stops
+after the refusal. The recorded case marks the next claim as owed, so
+storage replay has no evidence that a fresh request under revision 2
+succeeds. The [contract subject](../GLOSSARY.md#contract-subject)
+replays the whole case, which is no evidence for a real handler. A
+replay through the server's request handlers is also due.
 
 <details>
 <summary>Reproduce the grant experiment</summary>
@@ -398,15 +401,19 @@ bounds and counterexample traces ([how to run it](../formal/README.md)).
 
 `bun tools/formal/check-hub-replay.ts` replays the same recorded Lean and
 Quint cases through the test-only contract subject and the real SQLite
-storage. At each step it compares the decision, the served state, what
-survives a crash and the step's effects, and it proves that each seeded
-fault is caught, including by the storage with one guard broken. A restore
-in a case is a real recovery of a copied database, and admissions open by
-storage's own rule. Two boundaries are declared, where storage must refuse
-what the model accepts: it does not sign a receipt after a revocation or lease expiry, and it does not
+storage. At each step a layer replays, it compares the decision, the served
+state, what survives a crash and the step's effects, except what that layer
+declares it cannot observe, and it proves that each seeded fault is caught,
+including by the storage with one guard broken. A restore in a case is a
+real recovery of a copied database, and admissions open by storage's own
+rule. Where storage must refuse what the model accepts, the gate
+[declares a boundary](../GLOSSARY.md#declared-boundary) and stops the case
+there: storage does not sign a receipt once the reservation's grant
+revision is no longer the host's enabled one or its lease is no longer the
+current lease, and it does not
 settle or escalate an effect for a host whose grant is revoked, which is an
 open disagreement with the model
-([both in full](../formal/README.md#replaying-the-same-cases-through-every-layer)).
+([every boundary in full](../formal/README.md#replaying-the-same-cases-through-every-layer)).
 A case that reaches an operation without an adapter is reported as partial,
 with the issue that owes it. A pass covers the contract stand-in and storage,
 not the server's handlers.

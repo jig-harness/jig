@@ -28,6 +28,7 @@ function markName(directory: string, scope: readonly (string | number)[]) {
       .slice(0, 32);
 }
 
+/** The mark in a pull request that finds it again. */
 export const pullMark = (directory: string, publicationId: string) =>
   `<!-- jig:publication ${markName(directory, ["pr-open", publicationId])()} -->`;
 

@@ -752,10 +752,12 @@ a local run; it would stop managed work.
 **What is proven.** The run starts only when every repository it can name
 beforehand is proven not to be managed by a hub. The proof reads the owner's
 [registry](../GLOSSARY.md#binding-registry). A hub that keeps its
-[bindings in its own store](hub/README.md#binding-a-source) cannot be seen from
-here: in the repository of a personal account the run then starts, so do not run
-one on an issue that hub may pick up. In an organization's repository without a
-registry the run is refused. What is proven:
+[bindings in its own store](hub/README.md#binding-a-source) is noticed only by
+an open pull request it made, which names it in a hidden comment: the run is then
+refused. Before its first one it cannot be seen from here, and in the repository
+of a personal account the run starts, so do not run one on an issue that hub may
+pick up. In an organization's repository without a registry the run is always
+refused. What is proven:
 
 - every remote of the checkout, for fetching and for publishing, as git
   rewrites its address, and every remote a branch names by address;
@@ -844,9 +846,10 @@ these holds:
 - the repository's record says `unmanaged`;
 - no record of the repository ever existed there, and the owner declared no
   default;
-- no registry was found, the owner is a person's own account, and the token is
+- no registry was found, the owner is a person's own account, the token is
   that account's own with the whole `repo` scope (a fine-grained or unreadable
-  scope does not do). An organization's missing registry proves nothing,
+  scope does not do), and none of the 100 newest open pull requests carries a
+  hub's mark. An organization's missing registry proves nothing,
   because an organization may restrict what a token sees; nor does an App
   installation's, which cannot show it. There the owner's registry needs an
   explicit `unmanaged` record.

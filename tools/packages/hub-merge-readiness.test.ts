@@ -7,6 +7,7 @@ import {
 } from "../../packages/hub/src/core/__tests__/harness.ts";
 import { createGraphqlTransport } from "../../packages/hub/src/adapters/sources/graphql-transport.ts";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
+import { readReadiness } from "../../packages/hub/src/intake/github-readiness.ts";
 import {
   createGithubReader,
   createPullLister,
@@ -97,6 +98,30 @@ function check(conclusion = "SUCCESS", databaseId = 12) {
     checkSuite: { app: { slug: "github-actions" } },
   };
 }
+
+test.each([
+  [
+    "enabled: true\n    prefix: 'ops:'",
+    ["jig:hold", "ops:hold", "checks:held"],
+  ],
+  ["enabled: false\n    prefix: 'ops:'", ["jig:hold", "checks:held"]],
+  ["prefix: 'ops:'", ["jig:hold", "checks:held"]],
+  ["enabled: 'true'\n    prefix: 'ops:'", null],
+  ["enabled: 1\n    prefix: 'ops:'", null],
+  ["enabled:\n    prefix: 'ops:'", ["jig:hold", "checks:held"]],
+  ["enabled: true\n    prefix: 'ops,team:'", null],
+  ["enabled: true\n    prefix: ' ops:'", null],
+  ["enabled: true\n    prefix: 'ops: '", null],
+])("reads the merge policy hold labels for %j", (labels, expected) => {
+  const { policy } = readReadiness(pull(), {
+    __typename: "Blob",
+    oid: "c".repeat(40),
+    text: `ci:\n  hold_label: 'checks:held'\ndispatch:\n  labels:\n    ${labels}\n`,
+    isTruncated: false,
+  });
+  if (expected === null) expect(policy).toBeNull();
+  else expect(policy?.holdLabels).toEqual(expected);
+});
 
 function answer(
   pullRequest: ReturnType<typeof pull> | null,
@@ -566,7 +591,7 @@ test.skipIf(!postgresAddress)(
     await using run = await setup();
     const configured =
       policy +
-      "review:\n  reviewer_app: reviewer\ndispatch:\n  labels:\n    prefix: 'ops:'\n";
+      "review:\n  reviewer_app: reviewer\ndispatch:\n  labels:\n    enabled: true\n    prefix: 'ops:'\n";
     const config = (head: string, hold = false) =>
       answer(
         pull({
