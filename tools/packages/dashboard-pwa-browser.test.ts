@@ -326,6 +326,13 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         await Bun.sleep(100);
       }
       expect(state).toEqual({ regs: 0, caches: 0 });
+      // The old worker serves this page until it closes: an icon it fetches
+      // now must not bring the deleted cache back.
+      const after = await page.evaluate(async () => {
+        await (await fetch("/favicon.svg")).text();
+        return (await caches.keys()).length;
+      });
+      expect(after).toBe(0);
     } finally {
       await context.close();
       assetsFront.close();

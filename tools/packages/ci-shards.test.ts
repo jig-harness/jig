@@ -2,8 +2,8 @@
 // - every PostgreSQL test file under `tools/packages/` (new files and alternate
 //   Bun test extensions included) appears in exactly one shard;
 // - `.github/workflows/gates.yml` runs the exact single-axis shard matrix,
-//   starts PostgreSQL only for PostgreSQL shards, runs walkthrough/retry/checkpoint
-//   in separate steps, and fails `gates` if any shard fails or is skipped;
+//   starts PostgreSQL only for PostgreSQL shards, runs their phases in one step,
+//   and fails `gates` if any selected shard fails or is skipped;
 // - JUnit verification rejects missing, skipped, failed, wrong-file or malformed reports.
 import { afterAll, expect, test } from "bun:test";
 import {
@@ -30,6 +30,11 @@ import {
   validateWorkflowShards,
   verifyPhaseJunit,
 } from "./ci-shards.ts";
+import {
+  planPackageHalves,
+  validatePackageHalves,
+  withDiscoveredPackageTests,
+} from "./ci-shard-halves.ts";
 import { requiredRetryCases } from "./hub-retry-cases.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -78,7 +83,7 @@ function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
     overrides.walkRun ??
     [
       `          ${URL_GUARD}`,
-      '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase walkthrough',
+      '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD"',
     ].join("\n");
   const walkExtra = overrides.walkExtra ?? "";
   const extraStep = overrides.extraStep ?? "";
@@ -108,7 +113,7 @@ function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
     matrix,
     "    steps:",
     "      - id: install",
-    "        run: bun install",
+    "        run: bun install --frozen-lockfile --ignore-scripts",
     "      - name: Run package boundary checks",
     `        if: ${overrides.boundaryIf ?? `${EXPR} matrix.shard == 'boundary' }}`}`,
     "        env:",
@@ -126,7 +131,8 @@ function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
     "        run: |",
     "          url=$(tools/packages/start-hub-postgres.sh)",
     '          echo "url=$url" >> "$GITHUB_OUTPUT"',
-    "      - name: Run walkthroughs",
+    "      - name: Run walkthroughs, retry and checkpoint tests",
+    "        id: package-tests",
     `        if: ${EXPR} !cancelled() && steps.hub-postgres.outcome == 'success' }}`,
     ...(walkExtra ? [walkExtra] : []),
     "        env:",
@@ -183,7 +189,9 @@ test("gates.yml shards packages across the measured matrix and gates needs every
 
 test("every PostgreSQL test file under tools/packages runs in exactly one shard", () => {
   const discovered = discoverPostgresPackageTests(ROOT);
-  const assigned = shardTestFiles();
+  const assigned = shardTestFiles(
+    withDiscoveredPackageTests(PACKAGE_SHARDS, discovered),
+  );
   expect(discovered.length).toBeGreaterThanOrEqual(13);
   expect(new Set(assigned).size).toBe(assigned.length);
   expect([...assigned].sort((a, b) => a.localeCompare(b))).toEqual(discovered);
@@ -423,14 +431,14 @@ test("workflow validation rejects matrix exclusions, bad timeouts, commented or 
       "commented shard command",
       {
         walkRun:
-          '          # bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase walkthrough\n          echo noop',
+          '          # bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD"\n          echo noop',
       },
-      "must have exactly one step executing",
+      "must guard JIG_HUB_POSTGRES_TEST_URL and run only",
     ],
     [
       "literal shard argument",
       {
-        walkRun: `          ${URL_GUARD}\n          bun tools/packages/ci-shards.ts --run one --phase walkthrough`,
+        walkRun: `          ${URL_GUARD}\n          bun tools/packages/ci-shards.ts --run one`,
       },
       "must guard JIG_HUB_POSTGRES_TEST_URL and run only",
     ],
@@ -439,10 +447,11 @@ test("workflow validation rejects matrix exclusions, bad timeouts, commented or 
       {
         extraStep: [
           "      - name: Duplicate walkthroughs",
+          "        id: package-tests",
           `        if: ${EXPR} !cancelled() && steps.hub-postgres.outcome == 'success' }}`,
           "        run: |",
           `          ${URL_GUARD}`,
-          '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase "walkthrough"',
+          '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD"',
         ].join("\n"),
       },
       "must have exactly one step executing",
@@ -457,7 +466,19 @@ test("workflow validation rejects matrix exclusions, bad timeouts, commented or 
           '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase retry',
         ].join("\n"),
       },
-      "invokes unowned phase 'retry'",
+      "unexpected executable step",
+    ],
+    [
+      "runner hidden in known bootstrap",
+      {
+        extraStep: [
+          "      - id: hub-agents",
+          "        run: |",
+          "          bash .github/scripts/allow-bubblewrap-userns.sh",
+          '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD"',
+        ].join("\n"),
+      },
+      "bootstrap step must only prepare",
     ],
     [
       "custom workflow default shell",
@@ -791,4 +812,77 @@ test("ci-shards --check and scripts/check-package-shards.ts pass as standalone C
     });
     expectSpawnExit(result, 0, args.join(" "));
   }
+});
+
+test("a newly discovered PostgreSQL file runs whole in one half and omissions fail", () => {
+  const added = "tools/packages/new-walkthrough.test.ts";
+  const program = withDiscoveredPackageTests(PACKAGE_SHARDS, [added]).find(
+    (shard) => shard.name === "program",
+  );
+  if (!program) throw new Error("program shard is missing");
+  const halves = planPackageHalves(program.phases);
+  const matches = halves.flat().filter((batch) => batch.files.includes(added));
+  expect(matches).toHaveLength(1);
+  expect(matches[0]?.selection).toBeUndefined();
+  expect(validatePackageHalves(program.phases, halves)).toEqual([]);
+  const duplicated = halves.map((half) =>
+    half.map((batch) =>
+      batch.files.includes(added)
+        ? { ...batch, files: [...batch.files, added] }
+        : batch,
+    ),
+  );
+  expect(validatePackageHalves(program.phases, duplicated)).toContain(
+    `${added}: package halves do not cover the file exactly once`,
+  );
+  expect(
+    validatePackageHalves(
+      program.phases,
+      halves.map((half) =>
+        half.filter((batch) => !batch.files.includes(added)),
+      ),
+    ),
+  ).toContain(`${added}: is in no package half`);
+});
+
+test("JUnit checks every case owned by the half and refuses a case run in the wrong half", () => {
+  const file = "tools/packages/first-run.test.ts";
+  const name = "case (with punctuation)";
+  const report = (cases: string) =>
+    `<testsuite name="${file}" file="${file}">${cases}</testsuite>`;
+  const selected = `<testcase name="${name}" />`;
+  const other = '<testcase name="different case"><skipped /></testcase>';
+  const batch = {
+    kind: "walkthrough" as const,
+    files: [file],
+    selection: { names: [name], include: true },
+    requiredCases: { [file]: [name] },
+  };
+  expect(verifyPhaseJunit(batch, report(selected + other), ROOT)).toEqual([]);
+  const qualified = `group ${name}`;
+  expect(
+    verifyPhaseJunit(
+      {
+        ...batch,
+        selection: { names: [qualified], include: true },
+        requiredCases: { [file]: [qualified] },
+      },
+      report(`<testsuite name="group" file="${file}">${selected}</testsuite>`),
+      ROOT,
+    ),
+  ).toEqual([]);
+  expect(
+    verifyPhaseJunit(
+      batch,
+      report(`${selected}<testcase name="different case" />`),
+      ROOT,
+    ),
+  ).toContain(`${file}: unselected case 'different case' passed`);
+  expect(
+    verifyPhaseJunit(
+      batch,
+      report(`<testcase name="${name}"><skipped /></testcase>${other}`),
+      ROOT,
+    ),
+  ).toContain(`${file}: case '${name}' skipped (expected passed)`);
 });

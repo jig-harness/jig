@@ -41,6 +41,13 @@ function fakeCaches(initial: Record<string, Map<string, Response>> = {}) {
           },
         };
       },
+      async match(request: Request, { cacheName }: { cacheName: string }) {
+        const map = buckets.get(cacheName);
+        return map?.get(request.url) ?? map?.get(new URL(request.url).pathname);
+      },
+      async has(name: string) {
+        return buckets.has(name);
+      },
       async keys() {
         return [...buckets.keys()];
       },
@@ -441,6 +448,14 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
     // Purge message removes only Relay's buckets, leaving other apps' caches intact.
     await harness.dispatch("message", { data: { type: CLEAR_CACHE_MESSAGE } });
     expect([...harness.caches.buckets.keys()]).toEqual(["other-app-v1"]);
+
+    // The worker still serves the open page: an icon it fetches after the
+    // purge comes from the network and does not bring the bucket back.
+    const purgedReply = await harness.dispatch("fetch", {
+      request: new Request(`${ORIGIN}/icon-192.png`),
+    });
+    expect(await purgedReply?.text()).toBe("icon-bytes");
+    expect([...harness.caches.buckets.keys()]).toEqual(["other-app-v1"]);
   });
 
   test("falls back to network response when Cache Storage throws", async () => {
@@ -450,6 +465,12 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
       caches: {
         async open() {
           throw new Error("QuotaExceededError");
+        },
+        async match() {
+          throw new Error("QuotaExceededError");
+        },
+        async has() {
+          throw new Error("CacheStorageDisabled");
         },
         async keys() {
           throw new Error("CacheStorageDisabled");
