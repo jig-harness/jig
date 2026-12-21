@@ -58,6 +58,23 @@ export function savedApproval(
     : undefined;
 }
 
+/** A pickup whose result the Hub has and whose push was never asked for. A
+ * later process of this host may still wait for its approval and push it. */
+export function neverPushed(
+  claim: PublicationClaim,
+  publication: Publication,
+  history: readonly EffectTry[],
+) {
+  if (claim.round || claim.followup || publication.ended()) return undefined;
+  const prepared = publication.prepared();
+  return prepared?.patchDigest &&
+    !prepared.round &&
+    !prepared.followup &&
+    history.every(({ request }) => request.effectKind !== "git.push")
+    ? { prepared, patchDigest: prepared.patchDigest }
+    : undefined;
+}
+
 export function pushEffect(
   claim: PublicationClaim,
   { repo, branch, commit, baseSha, round }: Prepared,

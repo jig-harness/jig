@@ -508,6 +508,12 @@ globalThis.setTimeout = Object.assign(
           .values(workIdOf(issue)),
       ),
     restartUnit: () => systemctl("restart", unit),
+    /** Stop the dispatcher in order, and start it after `action`. */
+    async whileStopped(action: () => unknown) {
+      systemctl("stop", unit);
+      await action();
+      systemctl("start", unit);
+    },
     /** The patches of attempts that ended before they were published. */
     unpublished: () =>
       [...new Bun.Glob("unpublished/*/a.patch").scanSync(state)].map((file) =>

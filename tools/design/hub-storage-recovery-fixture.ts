@@ -60,6 +60,7 @@ export async function offerToRunner(
   hub: storage.RecoveredHubStorage,
   runner = host,
   lifetimeMs?: number,
+  workId = "work-order",
 ) {
   const accepted = { ok: true, changed: true } as const;
   expect(
@@ -92,7 +93,7 @@ export async function offerToRunner(
   expect(
     await hub.recordWorkOffer({
       ...runner,
-      workId: "work-order",
+      workId,
       offerId: "offer",
       target: "target",
       evidenceRevision: 1,
@@ -105,7 +106,7 @@ export async function offerToRunner(
   ).toEqual(accepted);
   return {
     ...runner,
-    workId: "work-order",
+    workId,
     expectedEvidenceRevision: 1,
     evaluationGeneration: 1,
     authorityGeneration: 1,
