@@ -16,16 +16,16 @@ import {
   rmSync,
   statSync,
   writeFileSync,
-  writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { antigravityVersionProblem } from "../antigravity.ts";
 import { hexOf } from "../digest.ts";
 import { programDigest } from "../installed.ts";
-import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
+import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
 import { type Fields, fields, parseJson } from "../shape.ts";
 import { now } from "../time.ts";
 import type { ToolId } from "../tools.ts";
+import { fetchBytes, streamDownload } from "./http.ts";
 import {
   CLIENT_METADATA_SCHEMA,
   CLIENT_VERSION_RE,
@@ -57,10 +57,24 @@ const DEFAULT_SOURCES = {
   antigravityAllowedDownloadHost: "storage.googleapis.com",
 } as const;
 
-const MAX_TEXT_BYTES = 4 * 1024 * 1024;
-const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 300_000;
-const LOOPBACK = /^(?:127\.0\.0\.1|localhost|\[::1\])$/;
+const CODEX_ALLOWED_HOSTS = [
+  "api.github.com",
+  "github.com",
+  ".githubusercontent.com",
+] as const;
+
+type FetchCandidateOutcome =
+  | { readonly ok: true; readonly value: FetchedCandidate }
+  | (Refusal & { readonly version?: string | undefined });
+
+const withVersion = <T>(
+  outcome: Outcome<T>,
+  version: string,
+):
+  | { readonly ok: true; readonly value: T }
+  | (Refusal & { readonly version: string }) =>
+  outcome.ok ? outcome : { ...outcome, version };
 
 export interface PublisherSources {
   readonly claudeBaseUrl?: string;
@@ -81,7 +95,7 @@ export interface FetchCandidateRequest {
   readonly timeoutMs?: number | undefined;
 }
 
-export interface FetchedCandidate {
+interface FetchedCandidate {
   readonly tool: ToolId;
   readonly version: string;
   readonly dir: string;
@@ -89,164 +103,6 @@ export interface FetchedCandidate {
   readonly programDigest: string;
   readonly verification: VerificationRecord;
   readonly installedAtMs: number;
-}
-
-/** Validates a download URL is HTTPS (or loopback only when tests explicitly allow it). */
-function validateUrl(
-  raw: string,
-  allowLoopback: boolean,
-  requiredHost?: string,
-): Outcome<URL> {
-  if (!URL.canParse(raw))
-    return refuse("authority-unverified", `invalid publisher URL: ${raw}`);
-  const parsed = new URL(raw);
-  const isLoopback =
-    allowLoopback &&
-    parsed.protocol === "http:" &&
-    LOOPBACK.test(parsed.hostname);
-  if (parsed.protocol !== "https:" && !isLoopback)
-    return refuse(
-      "authority-unverified",
-      `refusing non-HTTPS publisher URL: ${raw}`,
-    );
-  if (
-    requiredHost !== undefined &&
-    !isLoopback &&
-    parsed.hostname !== requiredHost
-  )
-    return refuse(
-      "authority-unverified",
-      `unexpected download host ${parsed.hostname}; expected ${requiredHost}`,
-    );
-  return ok(parsed);
-}
-
-/** Fetches a small metadata or signature payload into memory with size and time bounds. */
-async function fetchBytes(
-  rawUrl: string,
-  allowLoopback: boolean,
-  timeoutMs: number,
-  what: string,
-): Promise<Outcome<Buffer>> {
-  const url = validateUrl(rawUrl, allowLoopback);
-  if (!url.ok) return url;
-  try {
-    const response = await fetch(url.value, {
-      headers: { "user-agent": "jig-harness-client-updater" },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok)
-      return refuse(
-        "dependency-unavailable",
-        `failed to fetch ${what} (HTTP ${response.status})`,
-      );
-    const reader = response.body?.getReader();
-    if (reader === undefined)
-      return refuse("dependency-unavailable", `${what} response had no body`);
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_TEXT_BYTES) {
-        await reader.cancel();
-        return refuse(
-          "authority-unverified",
-          `${what} exceeded ${MAX_TEXT_BYTES} bytes`,
-        );
-      }
-      chunks.push(value);
-    }
-    return ok(Buffer.concat(chunks));
-  } catch (error) {
-    return refuse(
-      "dependency-unavailable",
-      `failed to fetch ${what} (${errorName(error)})`,
-    );
-  }
-}
-
-/** Copies a fetch response body stream into an already-opened file descriptor. */
-async function writeResponseStream(
-  reader: {
-    read(): Promise<{ done: boolean; value?: Uint8Array }>;
-    cancel(): Promise<unknown>;
-  },
-  fd: number,
-  what: string,
-): Promise<Outcome<number>> {
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done || value === undefined) return ok(total);
-    total += value.byteLength;
-    if (total > MAX_DOWNLOAD_BYTES) {
-      await reader.cancel();
-      return refuse(
-        "authority-unverified",
-        `${what} exceeded maximum download size`,
-      );
-    }
-    let written = 0;
-    while (written < value.byteLength)
-      written += writeSync(fd, value, written, value.byteLength - written);
-  }
-}
-
-/** Streams a binary or archive directly to `destPath`, verifying declared content-length when sent. */
-async function streamDownload(
-  rawUrl: string,
-  destPath: string,
-  allowLoopback: boolean,
-  timeoutMs: number,
-  what: string,
-  requiredHost?: string,
-): Promise<Outcome<number>> {
-  const url = validateUrl(rawUrl, allowLoopback, requiredHost);
-  if (!url.ok) return url;
-  let fd: number | undefined;
-  try {
-    const response = await fetch(url.value, {
-      headers: { "user-agent": "jig-harness-client-updater" },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok)
-      return refuse(
-        "dependency-unavailable",
-        `failed to download ${what} (HTTP ${response.status})`,
-      );
-    const declared = response.headers.get("content-length");
-    const expectedLen =
-      declared !== null && /^\d+$/.test(declared)
-        ? Number(declared)
-        : undefined;
-    if (expectedLen !== undefined && expectedLen > MAX_DOWNLOAD_BYTES)
-      return refuse(
-        "authority-unverified",
-        `${what} exceeds maximum size (${expectedLen} bytes)`,
-      );
-    const reader = response.body?.getReader();
-    if (reader === undefined)
-      return refuse("dependency-unavailable", `${what} download had no body`);
-    fd = openSync(destPath, "wx", 0o600);
-    const written = await writeResponseStream(reader, fd, what);
-    if (!written.ok) return written;
-    if (expectedLen !== undefined && written.value !== expectedLen)
-      return refuse(
-        "dependency-unavailable",
-        `truncated download for ${what} (${written.value} of ${expectedLen} bytes)`,
-      );
-    fsyncSync(fd);
-    return ok(written.value);
-  } catch (error) {
-    return refuse(
-      "dependency-unavailable",
-      `interrupted download for ${what} (${errorName(error)})`,
-    );
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
 }
 
 function syncPath(path: string): void {
@@ -279,11 +135,26 @@ function publishVersionDir(
   const versionsRoot = toolVersionsDir(home, tool);
   mkdirSync(versionsRoot, { recursive: true, mode: 0o755 });
   const canonical = join(versionsRoot, version);
+  const installedAtMs = now();
+  if (existsSync(canonical)) {
+    const canonicalProgram = join(canonical, relativeProgram);
+    const existingCanonical = programDigest(canonicalProgram, tool);
+    if (existingCanonical.ok && existingCanonical.value === digest.value) {
+      return ok({
+        tool,
+        version,
+        dir: canonical,
+        program: canonicalProgram,
+        programDigest: digest.value,
+        verification,
+        installedAtMs,
+      });
+    }
+  }
   const shortHex = hexOf(digest.value).slice(0, 12);
   const targetDir = existsSync(canonical)
     ? `${canonical}-${shortHex}`
     : canonical;
-  const installedAtMs = now();
   const finalProgram = join(targetDir, relativeProgram);
   if (existsSync(targetDir)) {
     const existingDigest = programDigest(finalProgram, tool);
@@ -390,7 +261,10 @@ async function resolveClaudeManifest(
   staged: string,
   allowLoopback: boolean,
   timeoutMs: number,
-): Promise<Outcome<ClaudeManifestInfo>> {
+): Promise<
+  | { readonly ok: true; readonly value: ClaudeManifestInfo }
+  | (Refusal & { readonly version?: string | undefined })
+> {
   let version = requestedVersion;
   if (version === undefined) {
     const latest = await fetchBytes(
@@ -413,7 +287,7 @@ async function resolveClaudeManifest(
     timeoutMs,
     "Claude Code manifest.json",
   );
-  if (!manifestBytes.ok) return manifestBytes;
+  if (!manifestBytes.ok) return withVersion(manifestBytes, version);
   const sigBytes = await fetchBytes(
     `${base}/${version}/manifest.json.sig`,
     allowLoopback,
@@ -421,9 +295,12 @@ async function resolveClaudeManifest(
     "Claude Code manifest.json.sig signature",
   );
   if (!sigBytes.ok)
-    return refuse(
-      "authority-unverified",
-      `Claude Code release ${version} lacks a publisher OpenPGP signature (${sigBytes.reason})`,
+    return withVersion(
+      refuse(
+        "authority-unverified",
+        `Claude Code release ${version} lacks a publisher OpenPGP signature (${sigBytes.reason})`,
+      ),
+      version,
     );
   const keyBytes = await fetchBytes(
     keyUrl,
@@ -431,7 +308,7 @@ async function resolveClaudeManifest(
     timeoutMs,
     "Claude Code OpenPGP signing key",
   );
-  if (!keyBytes.ok) return keyBytes;
+  if (!keyBytes.ok) return withVersion(keyBytes, version);
 
   const manifestFile = join(staged, "manifest.json");
   const sigFile = join(staged, "manifest.json.sig");
@@ -443,9 +320,12 @@ async function resolveClaudeManifest(
     keyBytes.value,
     keyFpr,
   );
-  if (!gpgOk.ok) return gpgOk;
+  if (!gpgOk.ok) return withVersion(gpgOk, version);
 
-  return parseClaudeManifestEntry(manifestBytes.value, version, plat);
+  return withVersion(
+    parseClaudeManifestEntry(manifestBytes.value, version, plat),
+    version,
+  );
 }
 
 /** Fetches and verifies a Claude Code release (GPG-signed manifest.json + SHA-256 binary). */
@@ -455,7 +335,7 @@ async function fetchClaudeCode(
   platform: string,
   allowLoopback: boolean,
   timeoutMs: number,
-): Promise<Outcome<FetchedCandidate>> {
+): Promise<FetchCandidateOutcome> {
   const plat = claudePlatformKey(platform);
   if (!plat.ok) return plat;
   const base = (
@@ -484,28 +364,34 @@ async function fetchClaudeCode(
     timeoutMs,
     `Claude Code ${version}`,
   );
-  if (!dl.ok) return dl;
+  if (!dl.ok) return withVersion(dl, version);
   const checked = verifyChecksum(binPath, "sha256", checksum);
-  if (!checked.ok) return checked;
+  if (!checked.ok) return withVersion(checked, version);
   if (expectedSize !== undefined && statSync(binPath).size !== expectedSize)
-    return refuse(
-      "authority-unverified",
-      `Claude Code binary size mismatch (expected ${expectedSize})`,
+    return withVersion(
+      refuse(
+        "authority-unverified",
+        `Claude Code binary size mismatch (expected ${expectedSize})`,
+      ),
+      version,
     );
 
-  return publishVersionDir(
-    req.home,
-    "claude-code",
+  return withVersion(
+    publishVersionDir(
+      req.home,
+      "claude-code",
+      version,
+      contentDir,
+      binaryName,
+      {
+        algorithm: "sha256",
+        checksum: checked.value,
+        source: `${base}/${version}/manifest.json`,
+        signatureVerified: true,
+        signatureKind: "gpg",
+      },
+    ),
     version,
-    contentDir,
-    binaryName,
-    {
-      algorithm: "sha256",
-      checksum: checked.value,
-      source: `${base}/${version}/manifest.json`,
-      signatureVerified: true,
-      signatureKind: "gpg",
-    },
   );
 }
 
@@ -599,7 +485,10 @@ async function resolveCodexRelease(
   triple: string,
   allowLoopback: boolean,
   timeoutMs: number,
-): Promise<Outcome<ResolvedCodexRelease>> {
+): Promise<
+  | { readonly ok: true; readonly value: ResolvedCodexRelease }
+  | (Refusal & { readonly version?: string | undefined })
+> {
   const apiBase = (
     req.sources?.codexApiBaseUrl ?? DEFAULT_SOURCES.codexApiBaseUrl
   ).replace(/\/$/, "");
@@ -612,6 +501,7 @@ async function resolveCodexRelease(
     allowLoopback,
     timeoutMs,
     "Codex release metadata",
+    CODEX_ALLOWED_HOSTS,
   );
   if (!metaBytes.ok) return metaBytes;
   const parsed = parseJson(metaBytes.value.toString("utf8"), fields, "release");
@@ -626,45 +516,58 @@ async function resolveCodexRelease(
       `unexpected Codex release tag: ${tag}`,
     );
   const assets = readGithubAssets(parsed.value.assets);
-  if (!assets.ok) return assets;
+  if (!assets.ok) return withVersion(assets, version);
   const archiveName = `codex-package-${triple}.tar.gz`;
   const archiveAsset = assets.value.find((a) => a.name === archiveName);
   const sumsAsset = assets.value.find(
     (a) => a.name === "codex-package_SHA256SUMS",
   );
   if (archiveAsset === undefined)
-    return refuse(
-      "dependency-unavailable",
-      `Codex release ${version} has no ${archiveName} asset`,
+    return withVersion(
+      refuse(
+        "dependency-unavailable",
+        `Codex release ${version} has no ${archiveName} asset`,
+      ),
+      version,
     );
   if (sumsAsset === undefined)
-    return refuse(
-      "authority-unverified",
-      `Codex release ${version} lacks codex-package_SHA256SUMS; refusing unverified download`,
+    return withVersion(
+      refuse(
+        "authority-unverified",
+        `Codex release ${version} lacks codex-package_SHA256SUMS; refusing unverified download`,
+      ),
+      version,
     );
   const sumsBytes = await fetchBytes(
     sumsAsset.browserDownloadUrl,
     allowLoopback,
     timeoutMs,
     "codex-package_SHA256SUMS",
+    CODEX_ALLOWED_HOSTS,
   );
-  if (!sumsBytes.ok) return sumsBytes;
+  if (!sumsBytes.ok) return withVersion(sumsBytes, version);
   const expectedHex = parseSha256Sums(
     sumsBytes.value.toString("utf8"),
     archiveName,
   );
   if (expectedHex === undefined)
-    return refuse(
-      "authority-unverified",
-      `codex-package_SHA256SUMS has no entry for ${archiveName}`,
+    return withVersion(
+      refuse(
+        "authority-unverified",
+        `codex-package_SHA256SUMS has no entry for ${archiveName}`,
+      ),
+      version,
     );
   if (
     archiveAsset.digest !== undefined &&
     archiveAsset.digest.toLowerCase() !== `sha256:${expectedHex}`
   )
-    return refuse(
-      "authority-unverified",
-      "Codex release asset digest disagrees with codex-package_SHA256SUMS",
+    return withVersion(
+      refuse(
+        "authority-unverified",
+        "Codex release asset digest disagrees with codex-package_SHA256SUMS",
+      ),
+      version,
     );
   const sigAsset = assets.value.find(
     (a) => a.name === `${archiveName}.sigstore`,
@@ -695,6 +598,7 @@ async function maybeVerifyCodexSigstore(
     allowLoopback,
     timeoutMs,
     `${archiveName}.sigstore`,
+    CODEX_ALLOWED_HOSTS,
   );
   if (!bundleBytes.ok) return bundleBytes;
   const bundlePath = join(staged, `${archiveName}.sigstore`);
@@ -716,7 +620,7 @@ async function fetchCodex(
   platform: string,
   allowLoopback: boolean,
   timeoutMs: number,
-): Promise<Outcome<FetchedCandidate>> {
+): Promise<FetchCandidateOutcome> {
   const triple = codexTargetTriple(platform);
   if (!triple.ok) return triple;
   const resolved = await resolveCodexRelease(
@@ -742,10 +646,11 @@ async function fetchCodex(
     allowLoopback,
     timeoutMs,
     `Codex ${version}`,
+    CODEX_ALLOWED_HOSTS,
   );
-  if (!dl.ok) return dl;
+  if (!dl.ok) return withVersion(dl, version);
   const checked = verifyChecksum(archivePath, "sha256", expectedHex);
-  if (!checked.ok) return checked;
+  if (!checked.ok) return withVersion(checked, version);
 
   const sig = await maybeVerifyCodexSigstore(
     sigAsset,
@@ -756,21 +661,24 @@ async function fetchCodex(
     timeoutMs,
     req.sources?.cosignBin,
   );
-  if (!sig.ok) return sig;
+  if (!sig.ok) return withVersion(sig, version);
 
   const contentDir = join(staged, "content");
   const extracted = safeExtractTarGz(archivePath, contentDir);
-  if (!extracted.ok) return extracted;
+  if (!extracted.ok) return withVersion(extracted, version);
   const rel = finalizeCodexLayout(contentDir);
-  if (!rel.ok) return rel;
+  if (!rel.ok) return withVersion(rel, version);
 
-  return publishVersionDir(req.home, "codex", version, contentDir, rel.value, {
-    algorithm: "sha256",
-    checksum: checked.value,
-    source: sumsAsset.browserDownloadUrl,
-    signatureVerified: sig.value,
-    signatureKind: sig.value ? "sigstore" : "none",
-  });
+  return withVersion(
+    publishVersionDir(req.home, "codex", version, contentDir, rel.value, {
+      algorithm: "sha256",
+      checksum: checked.value,
+      source: sumsAsset.browserDownloadUrl,
+      signatureVerified: sig.value,
+      signatureKind: sig.value ? "sigstore" : "none",
+    }),
+    version,
+  );
 }
 
 function antigravityPlatformKey(platform: string): Outcome<string> {
@@ -822,11 +730,15 @@ async function resolveAntigravityManifest(
   allowLoopback: boolean,
   timeoutMs: number,
 ): Promise<
-  Outcome<{
-    readonly version: string;
-    readonly url: string;
-    readonly sha512: string | undefined;
-  }>
+  | {
+      readonly ok: true;
+      readonly value: {
+        readonly version: string;
+        readonly url: string;
+        readonly sha512: string | undefined;
+      };
+    }
+  | (Refusal & { readonly version?: string | undefined })
 > {
   const manifestBytes = await fetchBytes(
     manifestUrl,
@@ -854,11 +766,14 @@ async function resolveAntigravityManifest(
     );
   const verProblem = antigravityVersionProblem(version);
   if (verProblem !== undefined)
-    return refuse("version-incompatible", verProblem);
+    return withVersion(refuse("version-incompatible", verProblem), version);
   if (requestedVersion !== undefined && requestedVersion !== version)
-    return refuse(
-      "dependency-unavailable",
-      `Antigravity publisher advertises ${version}, not requested ${requestedVersion}`,
+    return withVersion(
+      refuse(
+        "dependency-unavailable",
+        `Antigravity publisher advertises ${version}, not requested ${requestedVersion}`,
+      ),
+      version,
     );
   return ok({ version, url, sha512 });
 }
@@ -870,7 +785,7 @@ async function fetchAntigravity(
   platform: string,
   allowLoopback: boolean,
   timeoutMs: number,
-): Promise<Outcome<FetchedCandidate>> {
+): Promise<FetchCandidateOutcome> {
   const plat = antigravityPlatformKey(platform);
   if (!plat.ok) return plat;
   const base = (
@@ -894,11 +809,11 @@ async function fetchAntigravity(
     allowLoopback,
     timeoutMs,
     `Antigravity ${version}`,
-    DEFAULT_SOURCES.antigravityAllowedDownloadHost,
+    [DEFAULT_SOURCES.antigravityAllowedDownloadHost],
   );
-  if (!dl.ok) return dl;
+  if (!dl.ok) return withVersion(dl, version);
   const checked = verifyChecksum(payloadPath, "sha512", sha512);
-  if (!checked.ok) return checked;
+  if (!checked.ok) return withVersion(checked, version);
 
   const contentDir = join(staged, "content");
   const unpacked = unpackAntigravityPayload(
@@ -907,21 +822,17 @@ async function fetchAntigravity(
     staged,
     contentDir,
   );
-  if (!unpacked.ok) return unpacked;
+  if (!unpacked.ok) return withVersion(unpacked, version);
 
-  return publishVersionDir(
-    req.home,
-    "antigravity",
-    version,
-    contentDir,
-    "agy",
-    {
+  return withVersion(
+    publishVersionDir(req.home, "antigravity", version, contentDir, "agy", {
       algorithm: "sha512",
       checksum: checked.value,
       source: manifestUrl,
       signatureVerified: false,
       signatureKind: "none",
-    },
+    }),
+    version,
   );
 }
 
@@ -931,7 +842,7 @@ async function fetchAntigravity(
  */
 export async function fetchClientCandidate(
   req: FetchCandidateRequest,
-): Promise<Outcome<FetchedCandidate>> {
+): Promise<FetchCandidateOutcome> {
   const platform = req.platform ?? `${process.platform}-${process.arch}`;
   const allowLoopback = req.allowLoopbackSource === true;
   const timeoutMs = req.timeoutMs ?? FETCH_TIMEOUT_MS;

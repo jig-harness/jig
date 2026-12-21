@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
+import { hexOf } from "../digest.ts";
 import { programDigest, readRecord, type Place } from "../installed.ts";
 import {
   type InstallationRecord,
@@ -24,6 +25,7 @@ import {
 } from "../record.ts";
 import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
 import { parseJson } from "../shape.ts";
+import { exclusiveInstallLock } from "../shared/gc-lock.ts";
 import { now } from "../time.ts";
 import type { ToolId } from "../tools.ts";
 import {
@@ -40,6 +42,7 @@ import {
   STAGING_PREFIX,
   statePath,
   type ToolClientState,
+  type VersionMetadata,
   versionMetadataRecord,
 } from "./types.ts";
 
@@ -101,21 +104,28 @@ export function readClientState(home: string): Outcome<ClientState> {
   }
 }
 
-/** Atomically persists `<home>/harness/clients/state.json`. */
-export function writeClientState(
-  home: string,
-  state: ClientState,
-): Outcome<void> {
+/** Validates `state` against the closed `ClientState` schema before persisting or switching. */
+export function validateClientState(state: ClientState): Outcome<ClientState> {
   const checked = parseJson(
     JSON.stringify(state),
     clientStateRecord,
     "client state",
   );
-  if (!checked.ok)
-    return refuse(
-      "internal-defect",
-      `refusing to write invalid client state at ${checked.at}`,
-    );
+  return checked.ok
+    ? ok(checked.value)
+    : refuse(
+        "internal-defect",
+        `refusing to write invalid client state at ${checked.at}`,
+      );
+}
+
+/** Atomically persists `<home>/harness/clients/state.json`. */
+export function writeClientState(
+  home: string,
+  state: ClientState,
+): Outcome<void> {
+  const checked = validateClientState(state);
+  if (!checked.ok) return checked;
   try {
     writeAtomic(statePath(home), `${JSON.stringify(state, null, 2)}\n`, 0o600);
     return ok(undefined);
@@ -128,7 +138,9 @@ export function writeClientState(
 }
 
 /** Reads `metadata.json` beside `program` (or its parent `bin/..`) when present. */
-function readVersionMetadataForProgram(program: string): string | undefined {
+function readVersionMetadataForProgram(
+  program: string,
+): VersionMetadata | undefined {
   const candidates = [
     join(dirname(program), "metadata.json"),
     join(dirname(dirname(program)), "metadata.json"),
@@ -141,8 +153,7 @@ function readVersionMetadataForProgram(program: string): string | undefined {
         versionMetadataRecord,
         "client metadata",
       );
-      if (parsed.ok && parsed.value.program === program)
-        return parsed.value.version;
+      if (parsed.ok && parsed.value.program === program) return parsed.value;
     } catch (error) {
       swallow(error, "unreadable client metadata falls back to unversioned");
     }
@@ -154,62 +165,103 @@ function readVersionMetadataForProgram(program: string): string | undefined {
 export function resolveToolClientVersion(
   tool: InstalledTool,
 ): string | undefined {
-  return tool.clientVersion ?? readVersionMetadataForProgram(tool.program);
+  return (
+    tool.clientVersion ?? readVersionMetadataForProgram(tool.program)?.version
+  );
 }
 
 /**
- * Atomically switches `toolId` in `installation.json` to `next`, preserving all
- * other installation fields and keeping the previously active folder untouched.
+ * Atomically switches `toolId` in `installation.json` to `next` under the
+ * shared installation lock (`exclusiveInstallLock`), preserving all other
+ * installation fields and keeping the previously active folder untouched.
  */
-export function switchInstallationTool(
+export async function switchInstallationTool(
   place: Place,
   toolId: ToolId,
   next: Pick<KeptVersion, "program" | "programDigest" | "version">,
-): Outcome<{
-  readonly previous: InstalledTool;
-  readonly updated: InstallationRecord;
-}> {
-  const liveDigest = programDigest(next.program, toolId);
-  if (!liveDigest.ok) return liveDigest;
-  if (liveDigest.value !== next.programDigest)
-    return refuse(
-      "authority-unverified",
-      `candidate ${toolId} at ${next.program} changed before switch`,
-    );
-  const current = readRecord(place.recordPath, place.caller);
-  if (!current.ok) return current;
-  const previous = current.value.tools.find((t) => t.id === toolId);
-  if (previous === undefined)
-    return refuse(
-      "invalid-request",
-      `${toolId} is not configured in ${place.recordPath}`,
-    );
-  const updatedTools = current.value.tools.map((entry) =>
-    entry.id === toolId
-      ? {
-          id: entry.id,
-          pluginRoot: entry.pluginRoot,
-          program: next.program,
-          programDigest: next.programDigest,
-          clientVersion: next.version,
-        }
-      : entry,
-  );
-  const candidateRecord: InstallationRecord = {
-    ...current.value,
-    tools: updatedTools,
-  };
-  const verified = parseRecord(recordText(candidateRecord));
-  if (!verified.ok) return verified;
+  installLockRoot?: string,
+): Promise<
+  Outcome<{
+    readonly previous: InstalledTool;
+    readonly updated: InstallationRecord;
+  }>
+> {
   try {
-    writeAtomic(place.recordPath, recordText(verified.value), 0o600);
-    return ok({ previous, updated: verified.value });
+    return await exclusiveInstallLock(async () => {
+      const liveDigest = programDigest(next.program, toolId);
+      if (!liveDigest.ok) return liveDigest;
+      if (liveDigest.value !== next.programDigest)
+        return refuse(
+          "authority-unverified",
+          `candidate ${toolId} at ${next.program} changed before switch`,
+        );
+      const current = readRecord(place.recordPath, place.caller);
+      if (!current.ok) return current;
+      const previous = current.value.tools.find((t) => t.id === toolId);
+      if (previous === undefined)
+        return refuse(
+          "invalid-request",
+          `${toolId} is not configured in ${place.recordPath}`,
+        );
+      const updatedTools = current.value.tools.map((entry) =>
+        entry.id === toolId
+          ? {
+              id: entry.id,
+              pluginRoot: entry.pluginRoot,
+              program: next.program,
+              programDigest: next.programDigest,
+              clientVersion: next.version,
+            }
+          : entry,
+      );
+      const candidateRecord: InstallationRecord = {
+        ...current.value,
+        tools: updatedTools,
+      };
+      const verified = parseRecord(recordText(candidateRecord));
+      if (!verified.ok) return verified;
+      try {
+        writeAtomic(place.recordPath, recordText(verified.value), 0o600);
+        return ok({ previous, updated: verified.value });
+      } catch (error) {
+        return refuse(
+          "dependency-unavailable",
+          `cannot update ${place.recordPath} (${errorName(error)})`,
+        );
+      }
+    }, installLockRoot);
   } catch (error) {
     return refuse(
       "dependency-unavailable",
-      `cannot update ${place.recordPath} (${errorName(error)})`,
+      `cannot lock installation record for ${toolId} switch (${errorName(error)})`,
     );
   }
+}
+
+/** Builds a `KeptVersion` entry for an installed tool from `metadata.json` or its pinned digest. */
+function inferToolVersion(installedTool: InstalledTool): KeptVersion {
+  const meta = readVersionMetadataForProgram(installedTool.program);
+  const digestHex = hexOf(installedTool.programDigest);
+  const version =
+    installedTool.clientVersion ??
+    meta?.version ??
+    `unmanaged-${digestHex.slice(0, 12)}`;
+  const at = now();
+  return {
+    version,
+    dir: meta?.dir ?? dirname(installedTool.program),
+    program: installedTool.program,
+    programDigest: installedTool.programDigest,
+    installedAtMs: meta?.installedAtMs ?? at,
+    lastActiveAtMs: at,
+    verification: meta?.verification ?? {
+      algorithm: "sha256",
+      checksum: digestHex,
+      source: "installation.json",
+      signatureVerified: false,
+      signatureKind: "none",
+    },
+  };
 }
 
 /** Reconciles a tool's `state.json` entry with what `installation.json` currently pins. */
@@ -218,7 +270,6 @@ export function reconcileToolState(
   installedTool: InstalledTool,
 ): ToolClientState {
   const base: ToolClientState = existing ?? { kept: [] };
-  const activeVersion = resolveToolClientVersion(installedTool);
   if (
     base.active !== undefined &&
     base.active.program === installedTool.program &&
@@ -241,26 +292,21 @@ export function reconcileToolState(
       ...(prev === undefined ? {} : { previous: prev }),
     };
   }
-  if (activeVersion === undefined) return base;
-  const inferred: KeptVersion = {
-    version: activeVersion,
-    dir: dirname(installedTool.program),
-    program: installedTool.program,
-    programDigest: installedTool.programDigest,
-    installedAtMs: now(),
-    lastActiveAtMs: now(),
-    verification: {
-      algorithm: "sha256",
-      checksum: installedTool.programDigest.replace(/^sha256:/, ""),
-      source: "installation.json",
-      signatureVerified: false,
-      signatureKind: "none",
-    },
-  };
+  const inferred = inferToolVersion(installedTool);
+  const prev =
+    base.active !== undefined && base.active.dir !== inferred.dir
+      ? base.active
+      : base.previous;
+  const keptBase =
+    base.active !== undefined &&
+    !base.kept.some((k) => k.dir === base.active?.dir)
+      ? [...base.kept, base.active]
+      : base.kept;
   return {
     ...base,
     active: inferred,
-    kept: [...base.kept.filter((k) => k.dir !== inferred.dir), inferred],
+    ...(prev === undefined ? {} : { previous: prev }),
+    kept: [...keptBase.filter((k) => k.dir !== inferred.dir), inferred],
   };
 }
 

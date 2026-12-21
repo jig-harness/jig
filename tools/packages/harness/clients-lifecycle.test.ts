@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import { directoryDigest } from "../../../packages/harness/src/clients/check.ts";
+import { directoryDigest } from "../../../packages/harness/src/clients/check-sandbox.ts";
 import {
   readAttemptClientVersions,
   readClientState,
@@ -443,8 +443,8 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
         tools: ["claude-code", "codex"],
       });
       expectSpawnExit(installed.ran, 0, "jig install");
-      const home = installed.home;
-      const recPath = recordPath(home);
+      const home = join(installed.home, ".jig");
+      const recPath = installed.recordFile;
       const rec = installed.record();
       const firstTool = rec.tools[0];
       if (!firstTool) throw new Error("expected tool");
@@ -601,35 +601,45 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       expect(readFileSync(recPath, "utf8")).toBe(recBeforeCheckKill);
 
       // Crash between installation.json update and state.json update:
-      // revert state.json to think 1.6.0 is active while installation.json points to 1.6.6;
-      // prune must reconcile from live installation.json and NEVER prune 1.6.6!
+      // revert state.json to think 1.6.0 is active AND omit 1.6.6 from kept;
+      // reconcile must preserve previous=1.6.0 for rollback and NEVER prune 1.6.6!
       const staleState = readClientState(home);
       if (staleState.ok && staleState.value.tools.antigravity?.previous) {
         const prev = staleState.value.tools.antigravity.previous;
-        const curr = staleState.value.tools.antigravity.active;
-        if (curr !== undefined) {
-          writeClientState(home, {
-            ...staleState.value,
-            tools: {
-              ...staleState.value.tools,
-              antigravity: {
-                active: prev,
-                kept: [prev, curr],
-              },
+        writeClientState(home, {
+          ...staleState.value,
+          tools: {
+            ...staleState.value.tools,
+            antigravity: {
+              active: prev,
+              kept: [prev],
             },
-          });
-          const prunedAfterCrash = await pruneClientVersions(
-            home,
-            {
-              recordPath: recPath,
-              caller: { cwd: process.cwd(), uid: process.getuid?.() },
-              running: { platform: "linux-x64", executable: rec.harness.path },
-            },
-            { pruneDays: 0, nowMs: now() + 10 * MS_PER_DAY },
+          },
+        });
+        const crashReport = readClientReport(home, {
+          recordPath: recPath,
+          caller: { cwd: process.cwd(), uid: process.getuid?.() },
+          running: { platform: "linux-x64", executable: rec.harness.path },
+        });
+        expect(crashReport.ok).toBe(true);
+        if (crashReport.ok) {
+          const agyRep = crashReport.value.tools.find(
+            (t) => t.tool === "antigravity",
           );
-          expect(prunedAfterCrash.ok).toBe(true);
-          expect(existsSync(v166Dir)).toBe(true);
+          expect(agyRep?.activeVersion).toBe("1.6.6");
+          expect(agyRep?.rollbackVersion).toBe("1.6.0");
         }
+        const prunedAfterCrash = await pruneClientVersions(
+          home,
+          {
+            recordPath: recPath,
+            caller: { cwd: process.cwd(), uid: process.getuid?.() },
+            running: { platform: "linux-x64", executable: rec.harness.path },
+          },
+          { pruneDays: 0, nowMs: now() + 10 * MS_PER_DAY },
+        );
+        expect(prunedAfterCrash.ok).toBe(true);
+        expect(existsSync(v166Dir)).toBe(true);
       }
 
       // CLI smoke: `jig clients status --json`, `install-timer` preview, and managed-worker refusal
@@ -800,7 +810,7 @@ exit 0
       const { switchInstallationTool } = await import(
         "../../../packages/harness/src/clients/state.ts"
       );
-      const switched = switchInstallationTool(
+      const switched = await switchInstallationTool(
         {
           recordPath: recPath,
           caller: { cwd: process.cwd(), uid: process.getuid?.() },

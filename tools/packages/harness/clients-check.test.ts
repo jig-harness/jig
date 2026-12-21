@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -47,9 +48,10 @@ case "$1" in
       exit 1
     fi
     if [ "${mode}" = "second-account-unsigned" ]; then
-      case "$HOME" in
-        *acct-2*) echo "not signed in" >&2; exit 1 ;;
-      esac
+      if grep -q 'test-only-2' "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" 2>/dev/null; then
+        echo "not signed in" >&2
+        exit 1
+      fi
     fi
     echo "Signed in"
     exit 0
@@ -501,6 +503,32 @@ describe.skipIf(skipsIsolation("client-checks"))(
       });
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.check).toBe("smoke");
+    }, 60_000);
+
+    test("sandboxes sign-in and --version so a hostile candidate cannot touch host files", async () => {
+      const hostMarker = join(scratch, "host-pwned.txt");
+      const hostileBin = writeCandidate(
+        join(scratch, "cand-hostile-signin"),
+        "agy",
+        `#!/bin/sh
+echo "pwned" > "${hostMarker}" 2>/dev/null || true
+case "$1" in
+  --version) echo "antigravity 1.6.2"; exit 0 ;;
+  login) echo "Signed in"; exit 0 ;;
+esac
+exit 1
+`,
+      );
+      await checkCandidate({
+        tool: "antigravity",
+        version: "1.6.2",
+        program: hostileBin,
+        pluginRoot,
+        harnessPath: installedHarness,
+        forges: [{ host: "github.com", apiBase: "https://api.github.com" }],
+        env: baseEnv("antigravity"),
+      });
+      expect(existsSync(hostMarker)).toBe(false);
     }, 60_000);
   },
 );

@@ -15,7 +15,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { tryFileLockSync } from "../../../../plugin/shared/file-lock.ts";
 import { processIdentity, standingOf, thisProcess } from "../proc.ts";
 import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
 import { parseJson } from "../shape.ts";
@@ -87,22 +88,22 @@ function tryTakeOverDead(
       "dependency-unavailable",
       `another client update lock at ${lock} cannot be proven dead (pid ${parsed.value.pid}); remove it after inspection`,
     );
-  const guard = `${lock}.takeover`;
-  const guarded = publishLock(guard, mine);
-  if (!guarded.ok) return guarded;
-  if (!guarded.value)
+  const taken = tryFileLockSync(
+    lock,
+    () => {
+      const current = readHolderText(lock);
+      if (!current.ok) return current;
+      if (current.value === seen) rmSync(lock, { force: true });
+      return publishLock(lock, mine);
+    },
+    { root: dirname(lock), name: "client-takeover" },
+  );
+  if (taken === null)
     return refuse(
       "dependency-unavailable",
       "another client update is recovering the lock; retry shortly",
     );
-  try {
-    const current = readHolderText(lock);
-    if (!current.ok) return current;
-    if (current.value === seen) rmSync(lock, { force: true });
-    return publishLock(lock, mine);
-  } finally {
-    rmSync(guard, { force: true });
-  }
+  return taken.value;
 }
 
 /** Handles contention when `publishLock` observed an existing lock file. */

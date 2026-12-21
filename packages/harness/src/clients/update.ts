@@ -4,8 +4,15 @@
 // appears or --force is given), one-command rollback, and age-based pruning
 // that never removes the active version, rollback target or any in-flight
 // attempt's version.
-import { existsSync, readdirSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
+import { dirname, join, sep } from "node:path";
+import { swallow } from "../../../../plugin/shared/errors.ts";
 import type { Environment } from "../agent-env.ts";
 import { attemptsDir, idOfFile, readAttempt } from "../attempts.ts";
 import { type Place, programDigest, readInstalled } from "../installed.ts";
@@ -22,17 +29,20 @@ import {
   reconcileToolState,
   resolveToolClientVersion,
   switchInstallationTool,
+  validateClientState,
   writeClientState,
 } from "./state.ts";
 import {
   type AttemptClientVersion,
   type ClientCheckName,
   type ClientState,
+  CLIENT_VERSION_RE,
   DEFAULT_PRUNE_DAYS,
   type KeptVersion,
   MS_PER_DAY,
   type RefusedUpdate,
   type ToolClientState,
+  toolVersionsDir,
 } from "./types.ts";
 
 export interface UpdateClientsOptions {
@@ -117,19 +127,58 @@ export interface ClientReport {
   readonly recentAttempts: readonly AttemptClientVersion[];
 }
 
-/** Collects program digests and versions referenced by any active attempt record on disk. */
-function activeAttemptPins(recordPath: string): {
+/** Confirms `candidateDir` is a real, non-symlink direct child of `<home>/harness/clients/<tool>/versions`. */
+function isManagedVersionDir(
+  home: string,
+  toolId: ToolId,
+  candidateDir: string,
+): boolean {
+  const root = toolVersionsDir(home, toolId);
+  if (!existsSync(root) || !existsSync(candidateDir)) return false;
+  try {
+    if (lstatSync(candidateDir).isSymbolicLink()) return false;
+    const realRoot = realpathSync.native(root);
+    const realCandidate = realpathSync.native(candidateDir);
+    return (
+      realCandidate.startsWith(`${realRoot}${sep}`) &&
+      dirname(realCandidate) === realRoot
+    );
+  } catch (error) {
+    swallow(
+      error,
+      "unresolvable candidate path is treated as unmanaged and never pruned",
+    );
+    return false;
+  }
+}
+
+/** Collects program digests and versions referenced by any active attempt record on disk; fails closed on unreadable records. */
+function activeAttemptPins(recordPath: string): Outcome<{
   readonly digests: Set<string>;
   readonly versions: Set<string>;
-} {
+}> {
   const digests = new Set<string>();
   const versions = new Set<string>();
   const dir = attemptsDir(recordPath);
-  if (!existsSync(dir)) return { digests, versions };
-  for (const name of readdirSync(dir)) {
+  if (!existsSync(dir)) return ok({ digests, versions });
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `cannot inspect active attempts directory ${dir} (${errorName(error)}); refusing to prune client versions`,
+    );
+  }
+  for (const name of names) {
     if (idOfFile(name) === undefined) continue;
     const read = readAttempt(join(dir, name));
-    if (!read.ok || read.value === undefined) continue;
+    if (!read.ok)
+      return refuse(
+        read.code,
+        `cannot inspect active attempt ${name} (${read.reason}); refusing to prune client versions`,
+      );
+    if (read.value === undefined) continue;
     if (read.value.programDigest !== undefined)
       digests.add(read.value.programDigest);
     if (
@@ -138,7 +187,7 @@ function activeAttemptPins(recordPath: string): {
     )
       versions.add(`${read.value.clientTool}:${read.value.clientVersion}`);
   }
-  return { digests, versions };
+  return ok({ digests, versions });
 }
 
 function updateStateEntry(
@@ -161,29 +210,39 @@ function keptWith(
   return [...kept.filter((item) => item.dir !== entry.dir), entry];
 }
 
-/** Removes a freshly fetched candidate directory unless it is active or kept. */
+/** Removes a freshly fetched managed candidate directory unless it is active or kept. */
 function discardUnkeptCandidate(
+  home: string,
+  toolId: ToolId,
   dir: string,
   activeDir: string | undefined,
   kept: readonly KeptVersion[],
 ): void {
-  if (dir !== activeDir && !kept.some((k) => k.dir === dir))
+  if (
+    dir !== activeDir &&
+    !kept.some((k) => k.dir === dir) &&
+    isManagedVersionDir(home, toolId, dir)
+  )
     rmSync(dir, { recursive: true, force: true });
 }
 
-/** Records a failed candidate check in `state.json` and discards its directory. */
+/** Records a failed candidate check in `state.json` and discards its managed directory. */
 function recordFailedCandidate(
   home: string,
   toolId: ToolId,
   candVersion: string,
-  candDir: string,
+  candDir: string | undefined,
   activeDir: string,
   reconciled: ToolClientState,
   state: ClientState,
-  check: ClientCheckName,
+  check: ClientCheckName | "fetch" | "verify",
   reason: string,
-): { readonly result: ToolUpdateResult; readonly nextState: ClientState } {
-  discardUnkeptCandidate(candDir, activeDir, reconciled.kept);
+): Outcome<{
+  readonly result: ToolUpdateResult;
+  readonly nextState: ClientState;
+}> {
+  if (candDir !== undefined)
+    discardUnkeptCandidate(home, toolId, candDir, activeDir, reconciled.kept);
   const refused: RefusedUpdate = {
     version: candVersion,
     check,
@@ -191,8 +250,9 @@ function recordFailedCandidate(
     atMs: now(),
   };
   const nextState = updateStateEntry(state, toolId, { ...reconciled, refused });
-  writeClientState(home, nextState);
-  return {
+  const saved = writeClientState(home, nextState);
+  if (!saved.ok) return saved;
+  return ok({
     result: {
       tool: toolId,
       status: "refused",
@@ -201,11 +261,11 @@ function recordFailedCandidate(
       reason,
     },
     nextState,
-  };
+  });
 }
 
-/** Commits a verified candidate switch to `installation.json` and `state.json`. */
-function commitVerifiedCandidate(
+/** Commits a verified candidate switch to `installation.json` and `state.json`, propagating persistence errors. */
+async function commitVerifiedCandidate(
   options: UpdateClientsOptions,
   toolId: ToolId,
   cand: {
@@ -218,24 +278,12 @@ function commitVerifiedCandidate(
   },
   reconciled: ToolClientState,
   state: ClientState,
-): { readonly result: ToolUpdateResult; readonly nextState: ClientState } {
-  const switched = switchInstallationTool(options.place, toolId, {
-    program: cand.program,
-    programDigest: cand.programDigest,
-    version: cand.version,
-  });
-  if (!switched.ok) {
-    return {
-      result: {
-        tool: toolId,
-        status: "refused",
-        version: cand.version,
-        check: "switch",
-        reason: switched.reason,
-      },
-      nextState: state,
-    };
-  }
+): Promise<
+  Outcome<{
+    readonly result: ToolUpdateResult;
+    readonly nextState: ClientState;
+  }>
+> {
   const activatedAt = now();
   const nextActive: KeptVersion = {
     version: cand.version,
@@ -258,8 +306,38 @@ function commitVerifiedCandidate(
     kept,
   };
   const nextState = updateStateEntry(state, toolId, updatedToolState);
-  writeClientState(options.home, nextState);
-  return {
+  const validState = validateClientState(nextState);
+  if (!validState.ok) return validState;
+
+  const switched = await switchInstallationTool(options.place, toolId, {
+    program: cand.program,
+    programDigest: cand.programDigest,
+    version: cand.version,
+  });
+  if (!switched.ok) {
+    return ok({
+      result: {
+        tool: toolId,
+        status: "refused",
+        version: cand.version,
+        check: "switch",
+        reason: switched.reason,
+      },
+      nextState: state,
+    });
+  }
+  const saved = writeClientState(options.home, nextState);
+  if (!saved.ok) {
+    if (previous !== undefined) {
+      await switchInstallationTool(options.place, toolId, {
+        program: previous.program,
+        programDigest: previous.programDigest,
+        version: previous.version,
+      });
+    }
+    return saved;
+  }
+  return ok({
     result: {
       tool: toolId,
       status: "updated",
@@ -268,7 +346,74 @@ function commitVerifiedCandidate(
       reason: `switched ${toolId} to ${cand.version}`,
     },
     nextState,
-  };
+  });
+}
+
+/** Handles a failed publisher fetch or verification, persisting refusal memory when version is known. */
+function handleFetchFailure(
+  home: string,
+  toolId: ToolId,
+  activeDir: string,
+  reconciled: ToolClientState,
+  nextState: ClientState,
+  failed: {
+    readonly code: string;
+    readonly reason: string;
+    readonly version?: string | undefined;
+  },
+  force: boolean | undefined,
+): Outcome<{
+  readonly result: ToolUpdateResult;
+  readonly nextState: ClientState;
+}> {
+  const check =
+    failed.code === "authority-unverified" ||
+    failed.code === "version-incompatible"
+      ? "verify"
+      : "fetch";
+  const version =
+    failed.version !== undefined && CLIENT_VERSION_RE.test(failed.version)
+      ? failed.version
+      : undefined;
+  if (
+    !force &&
+    version !== undefined &&
+    reconciled.refused?.version === version &&
+    reconciled.refused.check !== "fetch"
+  ) {
+    return ok({
+      result: {
+        tool: toolId,
+        status: "skipped-refused",
+        version,
+        check: reconciled.refused.check,
+        reason: `version ${version} was previously refused (${reconciled.refused.check}: ${reconciled.refused.reason}); pass --force to retry`,
+      },
+      nextState,
+    });
+  }
+  if (version !== undefined) {
+    return recordFailedCandidate(
+      home,
+      toolId,
+      version,
+      undefined,
+      activeDir,
+      reconciled,
+      nextState,
+      check,
+      failed.reason,
+    );
+  }
+  return ok({
+    result: {
+      tool: toolId,
+      status: "refused",
+      check,
+      reason: failed.reason,
+    },
+    nextState,
+  });
 }
 
 /** Updates one installed tool: fetch, verify, check, and switch atomically on pass. */
@@ -277,10 +422,12 @@ async function updateOneTool(
   record: InstallationRecord,
   state: ClientState,
   options: UpdateClientsOptions,
-): Promise<{
-  readonly result: ToolUpdateResult;
-  readonly nextState: ClientState;
-}> {
+): Promise<
+  Outcome<{
+    readonly result: ToolUpdateResult;
+    readonly nextState: ClientState;
+  }>
+> {
   const reconciled = reconcileToolState(state.tools[tool.id], tool);
   const nextState = updateStateEntry(
     state,
@@ -288,6 +435,7 @@ async function updateOneTool(
     reconciled,
     options.pruneDays,
   );
+  const activeDir = reconciled.active?.dir ?? dirname(tool.program);
 
   const fetched = await fetchClientCandidate({
     tool: tool.id,
@@ -299,16 +447,15 @@ async function updateOneTool(
     timeoutMs: options.timeoutMs,
   });
   if (!fetched.ok) {
-    const check = fetched.code === "authority-unverified" ? "verify" : "fetch";
-    return {
-      result: {
-        tool: tool.id,
-        status: "refused",
-        check,
-        reason: fetched.reason,
-      },
+    return handleFetchFailure(
+      options.home,
+      tool.id,
+      activeDir,
+      reconciled,
       nextState,
-    };
+      fetched,
+      options.force,
+    );
   }
   const cand = fetched.value;
   const currentVersion =
@@ -317,7 +464,7 @@ async function updateOneTool(
     cand.programDigest === tool.programDigest &&
     currentVersion === cand.version
   ) {
-    return {
+    return ok({
       result: {
         tool: tool.id,
         status: "up-to-date",
@@ -325,11 +472,21 @@ async function updateOneTool(
         reason: `${tool.id} is already on ${cand.version}`,
       },
       nextState,
-    };
+    });
   }
-  if (!options.force && reconciled.refused?.version === cand.version) {
-    discardUnkeptCandidate(cand.dir, reconciled.active?.dir, reconciled.kept);
-    return {
+  if (
+    !options.force &&
+    reconciled.refused?.version === cand.version &&
+    reconciled.refused.check !== "fetch"
+  ) {
+    discardUnkeptCandidate(
+      options.home,
+      tool.id,
+      cand.dir,
+      reconciled.active?.dir,
+      reconciled.kept,
+    );
+    return ok({
       result: {
         tool: tool.id,
         status: "skipped-refused",
@@ -338,10 +495,9 @@ async function updateOneTool(
         reason: `version ${cand.version} was previously refused (${reconciled.refused.check}: ${reconciled.refused.reason}); pass --force to retry`,
       },
       nextState,
-    };
+    });
   }
 
-  const activeDir = reconciled.active?.dir ?? dirname(tool.program);
   const checked = await checkCandidate({
     tool: tool.id,
     version: cand.version,
@@ -370,8 +526,9 @@ async function updateOneTool(
   return commitVerifiedCandidate(options, tool.id, cand, reconciled, nextState);
 }
 
-/** Prunes one tool's expired kept versions while protecting active, rollback and in-flight versions. */
+/** Prunes one tool's expired kept versions while protecting active, rollback, unmanaged and in-flight versions. */
 function pruneToolEntries(
+  home: string,
   toolId: ToolId,
   installedTool: InstalledTool | undefined,
   entry: ToolClientState,
@@ -406,7 +563,7 @@ function pruneToolEntries(
       remaining.push(kept);
       continue;
     }
-    if (existsSync(kept.dir)) {
+    if (isManagedVersionDir(home, toolId, kept.dir)) {
       try {
         rmSync(kept.dir, { recursive: true, force: true });
       } catch (error) {
@@ -415,13 +572,13 @@ function pruneToolEntries(
           `cannot prune ${kept.dir} (${errorName(error)})`,
         );
       }
+      pruned.push({ tool: toolId, version: kept.version, dir: kept.dir });
     }
-    pruned.push({ tool: toolId, version: kept.version, dir: kept.dir });
   }
   return ok({ pruned, nextEntry: { ...reconciled, kept: remaining } });
 }
 
-/** Prunes kept versions older than `pruneDays`, never touching active, rollback, or in-flight attempts. */
+/** Prunes kept versions older than `pruneDays`, never touching active, rollback, unmanaged or in-flight attempts. */
 function pruneUnderLock(
   home: string,
   place: Place,
@@ -435,6 +592,7 @@ function pruneUnderLock(
   const days = options.pruneDays ?? state.pruneDays ?? DEFAULT_PRUNE_DAYS;
   const cutoffMs = (options.nowMs ?? now()) - days * MS_PER_DAY;
   const inFlight = activeAttemptPins(place.recordPath);
+  if (!inFlight.ok) return inFlight;
   const pruned: PrunedEntry[] = [];
   let nextState: ClientState = { ...state, pruneDays: days };
 
@@ -447,10 +605,11 @@ function pruneUnderLock(
     const entry = state.tools[toolId];
     if (entry === undefined) continue;
     const step = pruneToolEntries(
+      home,
       toolId,
       record.tools.find((t) => t.id === toolId),
       entry,
-      inFlight,
+      inFlight.value,
       cutoffMs,
     );
     if (!step.ok) return step;
@@ -497,8 +656,9 @@ export async function updateClients(
         state,
         options,
       );
-      results.push(step.result);
-      state = step.nextState;
+      if (!step.ok) return step;
+      results.push(step.value.result);
+      state = step.value.nextState;
     }
 
     const latestInstalled = readInstalled(options.place);
@@ -573,7 +733,7 @@ export async function rollbackClient(
     const verified = verifyRollbackTarget(reconciled, options);
     if (!verified.ok) return verified;
     const target = verified.value;
-    const switched = switchInstallationTool(options.place, options.tool, {
+    const switched = await switchInstallationTool(options.place, options.tool, {
       program: target.program,
       programDigest: target.programDigest,
       version: target.version,

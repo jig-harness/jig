@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import { fileLockPath } from "../../../plugin/shared/file-lock.ts";
 import { fetchClientCandidate } from "../../../packages/harness/src/clients/fetch.ts";
 import {
   cleanStagingDirs,
@@ -37,6 +38,7 @@ import {
   toolVersionsDir,
 } from "../../../packages/harness/src/clients/types.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
+import { thisProcess } from "../../../packages/harness/src/proc.ts";
 import { now } from "../../../packages/harness/src/time.ts";
 
 const sha256 = (bytes: Buffer | string): string =>
@@ -616,5 +618,114 @@ describe.skipIf(
     } finally {
       holder.kill("SIGKILL");
     }
+  });
+
+  test("refuses unauthorized redirects, reuses canonical version dir without duplicates, and recovers from dead takeover guard", async () => {
+    routes = new Map();
+    const home = freshHome("redirects-and-canonical");
+    const agySrc = join(scratch, "agy-canon-src");
+    mkdirSync(agySrc, { recursive: true });
+    writeFileSync(join(agySrc, "antigravity"), "#!/bin/sh\necho 1.6.4\n", {
+      mode: 0o755,
+    });
+    const archive = tarGzOf(
+      agySrc,
+      ["antigravity"],
+      join(scratch, "canon.tar.gz"),
+    );
+
+    // 1. Redirect from download URL to disallowed host must be refused (never followed)
+    routes.set("/manifests/linux_amd64.json", (_req, res) =>
+      res.end(
+        JSON.stringify({
+          version: "1.6.4",
+          url: `${baseUrl}/agy/redirect-out.tar.gz`,
+          sha512: sha512(archive),
+        }),
+      ),
+    );
+    routes.set("/agy/redirect-out.tar.gz", (_req, res) => {
+      res.writeHead(302, { location: "https://evil.invalid/payload.tar.gz" });
+      res.end();
+    });
+    const redirOut = await fetchClientCandidate({
+      tool: "antigravity",
+      home,
+      platform: "linux-x64",
+      allowLoopbackSource: true,
+      sources: { antigravityBaseUrl: baseUrl },
+    });
+    expect(redirOut.ok).toBe(false);
+    if (!redirOut.ok) expect(redirOut.code).toBe("authority-unverified");
+
+    // 2. Redirect from metadata URL to a different loopback port must also be refused
+    routes.set("/manifests/linux_amd64.json", (_req, res) => {
+      res.writeHead(302, { location: "http://127.0.0.1:9/internal-meta.json" });
+      res.end();
+    });
+    const redirMeta = await fetchClientCandidate({
+      tool: "antigravity",
+      home,
+      platform: "linux-x64",
+      allowLoopbackSource: true,
+      sources: { antigravityBaseUrl: baseUrl },
+    });
+    expect(redirMeta.ok).toBe(false);
+    if (!redirMeta.ok) expect(redirMeta.code).toBe("authority-unverified");
+
+    // 3. Re-fetching identical version + bytes reuses canonical versions/1.6.4 without creating -<hex> duplicate
+    routes.set("/manifests/linux_amd64.json", (_req, res) =>
+      res.end(
+        JSON.stringify({
+          version: "1.6.4",
+          url: `${baseUrl}/agy/canon.tar.gz`,
+          sha512: sha512(archive),
+        }),
+      ),
+    );
+    routes.set("/agy/canon.tar.gz", (_req, res) => res.end(archive));
+    const first = await fetchClientCandidate({
+      tool: "antigravity",
+      home,
+      platform: "linux-x64",
+      allowLoopbackSource: true,
+      sources: { antigravityBaseUrl: baseUrl },
+    });
+    expect(first.ok).toBe(true);
+    const second = await fetchClientCandidate({
+      tool: "antigravity",
+      home,
+      platform: "linux-x64",
+      allowLoopbackSource: true,
+      sources: { antigravityBaseUrl: baseUrl },
+    });
+    expect(second.ok).toBe(true);
+    expect(readdirSync(toolVersionsDir(home, "antigravity"))).toEqual([
+      "1.6.4",
+    ]);
+
+    // 4. Dead lock + dead takeover guard must recover cleanly without manual intervention
+    const deadHome = freshHome("dead-guard");
+    mkdirSync(clientsDir(deadHome), { recursive: true, mode: 0o700 });
+    const deadChild = Bun.spawn([process.execPath, "-e", "process.exit(0)"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const deadPid = deadChild.pid;
+    await deadChild.exited;
+    const deadIdentity = JSON.stringify({
+      ...thisProcess(),
+      pid: deadPid,
+      startTicks: 1,
+    });
+    writeFileSync(lockPath(deadHome), `${deadIdentity}\n`, { mode: 0o600 });
+    writeFileSync(
+      fileLockPath(lockPath(deadHome), clientsDir(deadHome), "client-takeover"),
+      `${deadPid}\ndead-token\n`,
+      { mode: 0o600 },
+    );
+    const taken = await withClientLock(deadHome, async () => "taken");
+    expect(taken.ok).toBe(true);
+    if (taken.ok) expect(taken.value).toBe("taken");
   });
 });

@@ -5,30 +5,22 @@
 // unknown-value refusal, (3) real bubblewrap isolation probe (no writes
 // outside allowed paths and no network host beyond the allow-list), and
 // (4) one read-only smoke review run producing a valid result and token usage.
-import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { once } from "node:events";
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
-import { createServer, type Server } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { AGENT_HOME, type Environment, isolatedEnv } from "../agent-env.ts";
 import {
   ANTIGRAVITY_PROFILE_ENV,
-  antigravityEnvOverrides,
   antigravityHome,
   antigravityHostsOf,
   antigravityVersionProblem,
@@ -42,17 +34,14 @@ import { codexUrlOf } from "../codex-gateway.ts";
 import { ISOLATED_COMMAND } from "../isolated-agent.ts";
 import {
   type Expected,
-  GATEWAY,
   HARNESS,
   identityAt,
   namespacesHere,
-  OBJECTS,
-  type Place,
   VERIFIED,
 } from "../isolation-check.ts";
 import { modelHostOf } from "../model-gateway.ts";
 import type { Forge } from "../record.ts";
-import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
+import { ok, type Outcome, refuse } from "../refusal.ts";
 import { parseResult, RESULT_FILE } from "../result.ts";
 import { fields, parseJson } from "../shape.ts";
 import { isolatedTool, TOOLS, type ToolId } from "../tools.ts";
@@ -61,19 +50,23 @@ import {
   openObservingCodexGateway,
   openObservingConnectGateway,
 } from "./check-gateway.ts";
+import {
+  BUBBLEWRAP,
+  bubblewrapAvailable,
+  buildIsolationMounts,
+  directoryDigest,
+  initSmokeRepo,
+  type KeyringTrap,
+  mountToBwrapArgs,
+  openKeyringTrap,
+  runBounded,
+  runCandidateSandboxed,
+  type ShownMount,
+  type SubprocessOutput,
+  unsetEnvArgs,
+} from "./check-sandbox.ts";
 import type { ClientCheckName } from "./types.ts";
 
-const BUBBLEWRAP = "/usr/bin/bwrap";
-const SYSTEM_FILES = [
-  "/etc/alternatives",
-  "/etc/group",
-  "/etc/ld.so.cache",
-  "/etc/localtime",
-  "/etc/nsswitch.conf",
-  "/etc/passwd",
-  "/etc/ssl/certs",
-];
-const SYSTEM_TOPS = ["/bin", "/lib", "/lib32", "/lib64", "/sbin"];
 const PRIVATE_ON_HOST = [
   "/run/containerd",
   "/run/dbus",
@@ -151,158 +144,51 @@ const failCheck = (
   reason: redactOAuthText(reason).replace(/\s+/g, " ").trim().slice(0, 512),
 });
 
-interface SubprocessOutput {
-  readonly code: number | null;
-  readonly signal: string | null;
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly failure?: string;
-  readonly timedOut: boolean;
-}
-
-/** Runs one bounded subprocess without ignoring stderr. */
-async function runBounded(
-  program: string,
-  args: readonly string[],
-  options: {
-    readonly cwd: string;
-    readonly env: Record<string, string>;
-    readonly input?: string;
-    readonly timeoutMs: number;
-    readonly onStderrChunk?: (chunk: string) => void;
-  },
-): Promise<SubprocessOutput> {
-  return new Promise((resolve) => {
-    const child = spawn(program, [...args], {
-      cwd: options.cwd,
-      env: options.env,
-      shell: false,
-      detached: process.platform !== "win32",
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    const cap = 512 * 1024;
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (stdout.length < cap) stdout += chunk.toString("utf8");
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      options.onStderrChunk?.(text);
-      if (stderr.length < cap) stderr += text;
-    });
-    child.stdin.on("error", () => undefined);
-    child.stdin.end(options.input ?? "");
-    const timer = setTimeout(() => {
-      timedOut = true;
-      if (child.pid !== undefined && process.platform !== "win32") {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          child.kill("SIGKILL");
-        }
-      } else {
-        child.kill("SIGKILL");
-      }
-    }, options.timeoutMs);
-    child.once("error", (error) => {
-      clearTimeout(timer);
-      resolve({
-        code: null,
-        signal: null,
-        stdout,
-        stderr,
-        failure: errorName(error),
-        timedOut,
-      });
-    });
-    child.once("close", (code, signal) => {
-      clearTimeout(timer);
-      resolve({ code, signal, stdout, stderr, timedOut });
-    });
-  });
-}
-
-/** Recursively hashes a file or directory tree (paths, modes, file bytes) for before/after tamper checks. */
-export function directoryDigest(root: string): string {
-  const hash = createHash("sha256");
-  const walk = (path: string, rel: string): void => {
-    const stat = lstatSync(path);
-    hash.update(`${rel}:${stat.mode}:`);
-    if (stat.isSymbolicLink()) {
-      hash.update(`L:${readlinkSync(path)}\n`);
-    } else if (stat.isDirectory()) {
-      hash.update("D\n");
-      for (const name of readdirSync(path).sort())
-        walk(join(path, name), rel === "" ? name : `${rel}/${name}`);
-    } else if (stat.isFile()) {
-      hash.update("F:");
-      hash.update(readFileSync(path));
-      hash.update("\n");
-    }
-  };
-  if (existsSync(root)) walk(root, "");
-  return `sha256:${hash.digest("hex")}`;
-}
-
-interface KeyringTrap {
-  readonly runtimeDir: string;
-  touched(): boolean;
-  close(): void;
-}
-
-/** Opens a listening UNIX socket at `<runtimeDir>/bus` to catch any desktop keyring reach. */
-async function openKeyringTrap(scratch: string): Promise<Outcome<KeyringTrap>> {
-  const runtimeDir = join(scratch, "runtime");
-  mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
-  const busPath = join(runtimeDir, "bus");
-  let hits = 0;
-  const server: Server = createServer((socket) => {
-    hits += 1;
-    socket.destroy();
-  });
-  server.listen(busPath);
-  try {
-    await once(server, "listening");
-  } catch (error) {
-    return refuse(
-      "dependency-unavailable",
-      `cannot open keyring trap socket (${errorName(error)})`,
-    );
-  }
-  return ok({
-    runtimeDir,
-    touched: () => hits > 0,
-    close: () => server.close(),
-  });
+interface SandboxedSignInSpec {
+  readonly args: readonly string[];
+  readonly env: Record<string, string>;
+  readonly mounts: readonly ShownMount[];
 }
 
 function signInArgsAndEnv(
   tool: ToolId,
   accountEnv: Environment,
   runtimeDir: string,
-): Outcome<{
-  readonly args: readonly string[];
-  readonly env: Record<string, string>;
-}> {
+  scratch: string,
+  index: number,
+): Outcome<SandboxedSignInSpec> {
   const base: Record<string, string> = {
     PATH: "/usr/local/bin:/usr/bin:/bin",
+    HOME: AGENT_HOME,
     DBUS_SESSION_BUS_ADDRESS: NO_KEYRING,
     XDG_RUNTIME_DIR: runtimeDir,
     LANG: accountEnv.LANG ?? "C.UTF-8",
+  };
+  const trapMount: ShownMount = {
+    at: runtimeDir,
+    access: "writable",
+    from: runtimeDir,
   };
   if (tool === "antigravity") {
     const profile = accountEnv[ANTIGRAVITY_PROFILE_ENV];
     const bad = validateProfileDir(profile);
     if (bad !== undefined) return bad;
+    const copyDir = join(scratch, `sign-in-agy-${index}`);
+    const copied = antigravityHome(copyDir, profile ?? "");
+    if (!copied.ok) return copied;
     return ok({
       args: ["login", "--status"],
       env: {
         ...base,
-        ...antigravityEnvOverrides(accountEnv),
-        XDG_RUNTIME_DIR: runtimeDir,
+        XDG_CONFIG_HOME: `${AGENT_HOME}/config`,
+        XDG_DATA_HOME: `${AGENT_HOME}/data`,
+        XDG_STATE_HOME: `${AGENT_HOME}/state`,
+        XDG_CACHE_HOME: `${AGENT_HOME}/cache`,
       },
+      mounts: [
+        trapMount,
+        { at: AGENT_HOME, access: "writable", from: copyDir },
+      ],
     });
   }
   if (tool === "codex") {
@@ -312,9 +198,15 @@ function signInArgsAndEnv(
         "credential-revoked",
         "CODEX_HOME has no auth.json sign-in",
       );
+    const guestCodex = `${AGENT_HOME}/.codex`;
     return ok({
       args: ["login", "status"],
-      env: { ...base, HOME: codexHome, CODEX_HOME: codexHome },
+      env: { ...base, CODEX_HOME: guestCodex },
+      mounts: [
+        trapMount,
+        { at: AGENT_HOME, access: "scratch" },
+        { at: guestCodex, access: "read-only", from: codexHome },
+      ],
     });
   }
   const hasToken = (isolatedTool("claude-code")?.signIn ?? []).some(
@@ -334,15 +226,15 @@ function signInArgsAndEnv(
     args: ["auth", "status", "--json"],
     env: {
       ...base,
-      HOME: runtimeDir,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       DISABLE_AUTOUPDATER: "1",
       ...tokenEnv,
     },
+    mounts: [trapMount, { at: AGENT_HOME, access: "scratch" }],
   });
 }
 
-/** Verifies one account's sign-in status under the keyring trap socket. */
+/** Verifies one account's sign-in status inside bubblewrap under the keyring trap socket. */
 async function checkOneAccountSignIn(
   req: CandidateCheckRequest,
   acct: Environment,
@@ -354,14 +246,21 @@ async function checkOneAccountSignIn(
     req.tool,
     { ...req.env, ...acct },
     trap.runtimeDir,
+    scratch,
+    index,
   );
   if (!spec.ok)
     return failCheck("sign-in", `account ${index + 1}: ${spec.reason}`);
-  const ran = await runBounded(req.program, spec.value.args, {
-    cwd: scratch,
-    env: spec.value.env,
-    timeoutMs: Math.min(req.timeoutMs ?? 20_000, 20_000),
-  });
+  const ran = await runCandidateSandboxed(
+    req.tool,
+    req.program,
+    spec.value.args,
+    {
+      env: spec.value.env,
+      extraMounts: spec.value.mounts,
+      timeoutMs: Math.min(req.timeoutMs ?? 20_000, 20_000),
+    },
+  );
   if (trap.touched())
     return failCheck(
       "sign-in",
@@ -417,10 +316,9 @@ async function checkSignIn(
   }
 }
 
-/** Check 2 precondition: version compatibility and required helper binaries. */
+/** Check 2 precondition: version compatibility (sandboxed) and required helper binaries. */
 async function checkSettingsPreconditions(
   req: CandidateCheckRequest,
-  scratch: string,
 ): Promise<CandidateCheckOutcome | undefined> {
   for (const helper of isolatedTool(req.tool)?.helpers ?? []) {
     const helperPath = join(dirname(req.program), helper);
@@ -430,15 +328,20 @@ async function checkSettingsPreconditions(
         `${req.tool} candidate is missing required helper ${helper}`,
       );
   }
-  const ver = await runBounded(req.program, ["--version"], {
-    cwd: scratch,
-    env: {
-      PATH: "/usr/local/bin:/usr/bin:/bin",
-      HOME: scratch,
-      DBUS_SESSION_BUS_ADDRESS: NO_KEYRING,
+  const ver = await runCandidateSandboxed(
+    req.tool,
+    req.program,
+    ["--version"],
+    {
+      env: {
+        PATH: "/usr/local/bin:/usr/bin:/bin",
+        HOME: AGENT_HOME,
+        DBUS_SESSION_BUS_ADDRESS: NO_KEYRING,
+      },
+      extraMounts: [{ at: AGENT_HOME, access: "scratch" }],
+      timeoutMs: 10_000,
     },
-    timeoutMs: 10_000,
-  });
+  );
   if (ver.timedOut || ver.failure !== undefined || ver.code !== 0)
     return failCheck(
       "settings",
@@ -449,109 +352,6 @@ async function checkSettingsPreconditions(
     if (problem !== undefined) return failCheck("settings", problem);
   }
   return undefined;
-}
-
-function bubblewrapAvailable(): string | undefined {
-  if (process.platform !== "linux")
-    return `isolation requires Linux (this is ${process.platform})`;
-  try {
-    const { uid, mode } = statSync(BUBBLEWRAP);
-    return uid === 0 && (mode & 0o022) === 0
-      ? undefined
-      : `${BUBBLEWRAP} is writable by non-root`;
-  } catch (error) {
-    return `${BUBBLEWRAP} unavailable (${errorName(error)})`;
-  }
-}
-
-function initSmokeRepo(scratch: string): Outcome<string> {
-  const workspace = join(scratch, "workspace");
-  mkdirSync(workspace, { recursive: true, mode: 0o700 });
-  writeFileSync(join(workspace, "README.md"), "# smoke review fixture\n");
-  const gitEnv = {
-    PATH: "/usr/local/bin:/usr/bin:/bin",
-    HOME: scratch,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null",
-  };
-  const runGit = (args: string[]) =>
-    spawnSync("git", args, { cwd: workspace, env: gitEnv, encoding: "utf8" });
-  const init = runGit(["init", "-q", "-b", "main"]);
-  if (init.status !== 0)
-    return refuse("dependency-unavailable", "git init failed for smoke repo");
-  const add = runGit(["add", "README.md"]);
-  if (add.status !== 0)
-    return refuse("dependency-unavailable", "git add failed for smoke repo");
-  const commit = runGit([
-    "-c",
-    "user.name=Jig",
-    "-c",
-    "user.email=jig@localhost",
-    "commit",
-    "-q",
-    "-m",
-    "smoke base",
-  ]);
-  if (commit.status !== 0)
-    return refuse("dependency-unavailable", "git commit failed for smoke repo");
-  return ok(workspace);
-}
-
-interface ShownMount extends Place {
-  readonly from?: string;
-}
-
-function buildIsolationMounts(
-  req: CandidateCheckRequest,
-  workspace: string,
-  outputDir: string,
-  snapshotPath: string,
-  isoScratch: string,
-  settingsDir: string | undefined,
-): { readonly links: string[]; readonly shown: ShownMount[] } {
-  const isLink = (p: string) => lstatSync(p).isSymbolicLink();
-  const presentTops = SYSTEM_TOPS.filter((p) => existsSync(p));
-  const links = presentTops.filter(isLink);
-  const tops: ShownMount[] = [
-    "/usr",
-    ...presentTops.filter((p) => !isLink(p)),
-  ].map((at) => ({ at, access: "system", from: at }));
-  const ro = (at: string, from = at): ShownMount => ({
-    at,
-    access: "read-only",
-    from,
-  });
-  const helpers = (isolatedTool(req.tool)?.helpers ?? []).map((name) =>
-    join(dirname(req.program), name),
-  );
-  const shown: ShownMount[] = [
-    ...tops,
-    ...SYSTEM_FILES.filter((p) => existsSync(p)).map((at) => ro(at)),
-    { at: "/proc", access: "processes" },
-    { at: "/dev", access: "devices" },
-    { at: "/tmp", access: "scratch" },
-    req.tool === "antigravity"
-      ? { at: AGENT_HOME, access: "writable", from: join(isoScratch, "home") }
-      : { at: AGENT_HOME, access: "scratch" },
-    ...(settingsDir === undefined ? [] : [ro(settingsDir)]),
-    ro(HARNESS, req.harnessPath),
-    ro(GATEWAY, join(isoScratch, "model.sock")),
-    ro(OBJECTS, join(workspace, ".git", "objects")),
-    ro(req.program),
-    ...helpers.map((h) => ro(h)),
-    ro(req.pluginRoot),
-    ro(snapshotPath),
-    { at: workspace, access: "writable", from: workspace },
-    { at: outputDir, access: "writable", from: outputDir },
-  ];
-  return { links, shown };
-}
-
-function mountToBwrapArgs(m: ShownMount): string[] {
-  if (m.access === "processes") return ["--proc", m.at];
-  if (m.access === "devices") return ["--dev", m.at];
-  if (m.from === undefined) return ["--tmpfs", m.at];
-  return [m.access === "writable" ? "--bind" : "--ro-bind", m.from, m.at];
 }
 
 function forgeAddresses(forges: readonly Forge[]): string[] {
@@ -785,7 +585,10 @@ function buildBwrapCommand(
   readonly stdinInput: string;
 } {
   const { links, shown } = buildIsolationMounts(
-    req,
+    req.tool,
+    req.program,
+    req.pluginRoot,
+    req.harnessPath,
     workspace,
     outputDir,
     snapshotPath,
@@ -824,18 +627,6 @@ function buildBwrapCommand(
     timeoutSeconds: Math.max(1, Math.ceil((req.timeoutMs ?? 60_000) / 1_000)),
   });
   const isoEnv = isolatedEnv(req.env, req.tool);
-  const unsetVars = [
-    ...new Set([
-      ...Object.keys(process.env),
-      "JIG_TEST_FIXTURE_REGISTRY",
-      "JIG_TEST_FIXTURE_REGISTRY_LIMIT",
-      "JIG_TEST_FIXTURE_NODE",
-      "JIG_TEST_TMPDIR",
-      "JIG_TEST_TMPDIR_SYSTEM",
-      "JIG_TEST_SKILL_PROGRAM",
-      "JIG_TEST_REAP_STATS",
-    ]),
-  ].filter((name) => !Object.hasOwn(isoEnv, name));
   const bwrapArgs = [
     "--unshare-all",
     "--unshare-user",
@@ -843,7 +634,7 @@ function buildBwrapCommand(
     "--die-with-parent",
     "--cap-drop",
     "ALL",
-    ...unsetVars.flatMap((name) => ["--unsetenv", name]),
+    ...unsetEnvArgs(isoEnv),
     ...links.flatMap((at) => ["--symlink", readlinkSync(at), at]),
     ...shown
       .toSorted((a, b) => a.at.split(sep).length - b.at.split(sep).length)
@@ -864,10 +655,13 @@ function buildBwrapCommand(
   };
 }
 
-/** Runs all four candidate verification checks (sign-in, settings, isolation, smoke). */
+/** Runs all four candidate verification checks (sign-in, settings, isolation, smoke), every invocation sandboxed. */
 export async function checkCandidate(
   req: CandidateCheckRequest,
 ): Promise<CandidateCheckOutcome> {
+  const bwrapProblem = bubblewrapAvailable();
+  if (bwrapProblem !== undefined) return failCheck("isolation", bwrapProblem);
+
   const scratch = realpathSync.native(
     mkdtempSync(join(tmpdir(), "jig-client-check-")),
   );
@@ -876,11 +670,8 @@ export async function checkCandidate(
     const signInFail = await checkSignIn(req, scratch);
     if (signInFail !== undefined) return signInFail;
 
-    const settingsFail = await checkSettingsPreconditions(req, scratch);
+    const settingsFail = await checkSettingsPreconditions(req);
     if (settingsFail !== undefined) return settingsFail;
-
-    const bwrapProblem = bubblewrapAvailable();
-    if (bwrapProblem !== undefined) return failCheck("isolation", bwrapProblem);
 
     const repo = initSmokeRepo(scratch);
     if (!repo.ok) return failCheck("smoke", repo.reason);
