@@ -478,7 +478,7 @@ test("a page too large to read is asked for again in smaller ones", async () => 
     expect(asked).toEqual([
       [200, undefined],
       [200, "page-two"],
-      [50, "page-two"],
+      [100, "page-two"],
     ]);
   } finally {
     viewer.dispose();
@@ -890,3 +890,113 @@ test("a Hub without feeds shows its plain list until the feeds are there", async
   expect(followed.view?.rows.get(ready.workId)?.title).toBe(ready.title);
   viewer.dispose();
 });
+
+test("a load refused in its middle waits and goes on from the refused page", async () => {
+  const pages = 6;
+  const asked: (string | undefined)[] = [];
+  let hellos = 0;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello") {
+        hellos += 1;
+        return respond(message, "viewer.hello", hello);
+      }
+      if (message.kind === "viewer.snapshot") {
+        const { pageCursor } = message.payload;
+        asked.push(pageCursor);
+        // The fourth page is refused once, as by the Hub's minute budget.
+        if (pageCursor === "4" && asked.filter((c) => c === "4").length === 1)
+          return respond(
+            message,
+            "error",
+            { code: "rate-limited", reason: "Too many reads", retryMs: 20 },
+            429,
+          );
+        const page = Number(pageCursor ?? 1);
+        const hasMore = page < pages;
+        return respond(message, "viewer.snapshot", {
+          ...snapshot,
+          rows: [{ ...checking, workId: `w${page}` }],
+          page: {
+            ...snapshot.page,
+            hasMore,
+            nextCursor: hasMore ? String(page + 1) : null,
+          },
+        });
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (message.payload.waitMs) return pending(signal);
+      return respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  const phases: string[] = [];
+  viewer.subscribe(({ phase }) => phases.push(phase));
+  try {
+    viewer.setActive(true);
+    const state = await until(viewer, ({ phase }) => phase === "live");
+    expect(state.view?.rows.size).toBe(pages);
+    expect(asked).toEqual([undefined, "2", "3", "4", "4", "5", "6"]);
+    expect(hellos).toBe(1);
+    expect(phases).toContain("busy");
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a page too large or too slow for the link is asked for again in smaller parts", async () => {
+  const asked: [string | undefined, number | undefined][] = [];
+  const total = 7;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot") {
+        const { pageCursor, limit = 50 } = message.payload;
+        asked.push([pageCursor, limit]);
+        const from = Number(pageCursor ?? 0);
+        // More than six rows are over the page's byte limit, and more than
+        // three on a later page are slower than its deadline.
+        if (limit > 6)
+          return respond(message, "viewer.snapshot", {
+            ...snapshot,
+            rows: [{ ...checking, title: "x".repeat(4_194_304) }],
+          });
+        if (from > 0 && limit > 3) return pending(signal);
+        const to = Math.min(total, from + limit);
+        return respond(message, "viewer.snapshot", {
+          ...snapshot,
+          rows: Array.from({ length: to - from }, (_, i) => ({
+            ...checking,
+            workId: `w${from + i}`,
+          })),
+          page: {
+            ...snapshot.page,
+            hasMore: to < total,
+            nextCursor: to < total ? String(to) : null,
+          },
+        });
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (message.payload.waitMs) return pending(signal);
+      return respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  try {
+    viewer.setActive(true);
+    const state = await until(viewer, ({ phase }) => phase === "live", 12_000);
+    expect(state.view?.rows.size).toBe(total);
+    // Each smaller ask goes on from the same page, never from the start.
+    expect(asked).toEqual([
+      [undefined, 200],
+      [undefined, 100],
+      [undefined, 50],
+      [undefined, 25],
+      [undefined, 12],
+      [undefined, 6],
+      ["6", 6],
+      ["6", 3],
+    ]);
+  } finally {
+    viewer.dispose();
+  }
+}, 20_000);
