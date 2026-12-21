@@ -262,7 +262,7 @@ jobs:
       # (scripts/trace-reads.ts), and a tests leg runs that audit's live test;
       # both need strace.
       - name: Install strace for the generated-file read audit
-        run: command -v strace || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends strace; }
+        run: command -v strace || bash .github/scripts/apt-install-ubuntu.sh strace
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
