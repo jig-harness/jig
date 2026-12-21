@@ -101,6 +101,9 @@ function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
     "    steps:",
     "      - id: install",
     "        run: bun install",
+    "      - name: Run package boundary checks",
+    `        if: ${overrides.boundaryIf ?? `${EXPR} matrix.shard == 'boundary' }}`}`,
+    "        run: bun run packages",
     "      - id: hub-postgres",
     `        if: ${pgIf}`,
     "        env:",
@@ -358,6 +361,15 @@ test("partition check rejects unassigned, duplicated, or empty-requiredCases sha
   ).toBe(true);
 });
 
+test("workflow validation rejects a skipped package boundary shard", () => {
+  const { dir, shards } = makeFixtureRepo(
+    minimalValidWorkflow({ boundaryIf: `${EXPR} false }}` }),
+  );
+  expect(validateWorkflowShards(dir, shards)).toContain(
+    "packages boundary step must run on the boundary shard",
+  );
+});
+
 test("workflow validation rejects matrix exclusions, bad timeouts, commented or literal shard runs, and missing gates dependency", () => {
   const baseline = makeFixtureRepo(minimalValidWorkflow());
   expect(validateWorkflowShards(baseline.dir, baseline.shards)).toEqual([]);
@@ -500,6 +512,7 @@ posixOnly(
       ["true", "failure", 1],
       ["true", "cancelled", 1],
       ["true", "skipped", 1],
+      ["true", "timed_out", 1],
       ["false", "skipped", 0],
       ["false", "failure", 1],
     ] as const) {
@@ -614,6 +627,10 @@ test("verifyPhaseJunit enforces per-file identity, zero skips, zero failures, an
       ROOT,
     ),
   ).toEqual([]);
+
+  expect(verifyPhaseJunit(phase, xml(""), ROOT)).toContain(
+    "tools/packages/a.test.ts: executed no passing test cases",
+  );
 
   // Same case name in the WRONG file must fail (no cross-file spoofing).
   expect(
