@@ -9,6 +9,7 @@ import { readPrivate, removePrivate, writePrivate } from "../private-file.ts";
 import type { Claim, Grant, ReleaseReason } from "./hub.ts";
 import type { ClaimRecord } from "./linear-claim.ts";
 import type { ProcessName } from "./process.ts";
+import type { Measured } from "./usage.ts";
 
 export type Offer = WorkOfferedEvent["payload"];
 
@@ -40,6 +41,8 @@ export type Held =
       readonly offer: Offer;
       readonly grant: Grant;
       readonly reason: ReleaseReason;
+      /** What the attempt used, if no report of it was made. */
+      readonly measured?: Measured | undefined;
     };
 
 /** What is held as a launch starts: a claim stays until a worker started. */

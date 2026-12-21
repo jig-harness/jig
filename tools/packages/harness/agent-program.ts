@@ -42,6 +42,8 @@ export interface Plan {
   readonly reads?: readonly string[];
   readonly tries?: readonly Try[];
   readonly stdout?: string;
+  /** Printed before the program stays or asks its model. */
+  readonly saysFirst?: string;
   readonly stderr?: string;
   readonly exitCode?: number;
   /** End as agy does when it cannot reach Google to sign in: at the first start in this home, or at each. */
@@ -351,6 +353,7 @@ for (const [name, body] of Object.entries(files ?? {})) {
 }
 if (plan.leaves !== undefined)
   await leave(plan.leaves === "a marked process" ? process.env : {});
+if (plan.saysFirst !== undefined) process.stdout.write(plan.saysFirst);
 if (stays !== undefined) await stay(stays === "until killed");
 if (plan.asksLast) await askModel("/answer", "");
 if (plan.asksLast === "and waits") await Bun.sleep(60_000);
