@@ -282,6 +282,9 @@ export function createRecoveredFeed({
   function build(access: ViewerAccess, query: Query) {
     const nowMs = now();
     const position = storage.feedPosition(nowMs);
+    // Health and the Inbox have no rows, and Health is asked for often.
+    if (!query.views.some((view) => view === "work" || view === "merge"))
+      return { position, rows: [] };
     const found = storage.openWorkItems(within(access, query), MAX_ROWS);
     if (found.total > MAX_ROWS) return undefined;
     const rows = found.items
@@ -431,6 +434,13 @@ export function createRecoveredFeed({
         true,
         allowIcons,
       );
+    // `keep` reads every row itself. Work shows all that is counted here, so
+    // more than a page of it needs no reading first.
+    if (query.views.includes("work")) {
+      const { total } = storage.openWorkItems(within(access, query), 0);
+      if (total > MAX_ROWS) return tooMany();
+      if (total > limit) return undefined;
+    }
     const built = build(access, query);
     if (!built) return tooMany();
     const { rows, position } = built;

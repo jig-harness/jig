@@ -27,7 +27,7 @@ const fixturePull = () => ({
   mergeStateStatus: "CLEAN",
   headRefOid: target.headSha,
   baseRefName: target.baseRef,
-  baseRef: { target: { oid: target.baseSha } },
+  baseRef: { target: { oid: target.baseSha, file: null } },
   headRef: { target: { oid: target.headSha, statusCheckRollup: null } },
   labels: empty,
   reviewThreads: { ...empty, totalCount: 0 },
@@ -38,11 +38,14 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
   let permission = "write";
   const request = async (url: string) => {
     if (url.endsWith("/permission")) return Response.json({ permission });
+    if (url.includes("/rules/branches/")) return Response.json([]);
     return Response.json({
       data: {
         repository: {
           databaseId: 1001,
           nameWithOwner: "Sample/Widgets",
+          mergeCommitAllowed: true,
+          squashMergeAllowed: true,
           pullRequest: pull,
         },
       },
@@ -57,6 +60,8 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
   expect(await forge.inspect(target)).toEqual({
     kind: "ready",
     evidence: mergeReadFingerprint(pull),
+    method: "merge",
+    allowed: { merge: true, squash: true },
   });
   for (const patch of [
     { mergeStateStatus: "HAS_HOOKS" },
@@ -101,6 +106,8 @@ test("the dedicated App requires evidence of installation and enforceable branch
         repository: {
           databaseId: 1001,
           nameWithOwner: target.repo,
+          mergeCommitAllowed: true,
+          squashMergeAllowed: true,
           pullRequest: fixturePull(),
         },
       },
@@ -152,6 +159,8 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
         repository: {
           databaseId: 1001,
           nameWithOwner: target.repo,
+          mergeCommitAllowed: true,
+          squashMergeAllowed: true,
           pullRequest: fixturePull(),
         },
       },
@@ -268,4 +277,137 @@ test("the HTTP write pins the head and read-back proves the attributed merge com
   expect(await forge.observe(target)).toEqual({ kind: "contradicted" });
   status = 405;
   expect(await forge.send(target)).toEqual({ kind: "refused" });
+});
+
+test("linear history, malformed rules, unresolved policy objects, and in-process verify stay safe", async () => {
+  let rules: unknown[] = [];
+  let linearClassic = false;
+  let fileField: unknown = null;
+  let parents = [{ sha: target.baseSha }, { sha: target.headSha }];
+  const request = async (url: string, init?: RequestInit) => {
+    if (url.includes("/installation/repositories"))
+      return Response.json({ total_count: 1, repositories: [{ id: 1001 }] });
+    if (url.endsWith("/permission"))
+      return Response.json({ permission: "write" });
+    if (url.includes("/rules/branches/")) return Response.json(rules);
+    if (/\/rulesets\/\d+$/.test(url))
+      return Response.json({
+        id: Number(url.split("/").at(-1)),
+        enforcement: "active",
+        current_user_can_bypass: "never",
+      });
+    if (url.endsWith("/branches/main"))
+      return Response.json({
+        protection: { required_status_checks: { checks: [] } },
+      });
+    if (url.endsWith("/protection"))
+      return Response.json({
+        enforce_admins: { enabled: true },
+        required_linear_history: { enabled: linearClassic },
+        required_pull_request_reviews: {
+          bypass_pull_request_allowances: { users: [], teams: [], apps: [] },
+        },
+      });
+    if (init?.method === "PUT") return Response.json({ merged: true });
+    if (url.includes("/commits/"))
+      return Response.json({
+        commit: {
+          message: `Ship (#7)\n\nMerge-requested-by: ${target.forgeLogin}\nMerge-request-id: ${target.requestId}`,
+        },
+        parents,
+      });
+    if (url.endsWith("/pulls/7"))
+      return Response.json({
+        merged: true,
+        merge_commit_sha: appCommit,
+        head: { sha: target.headSha },
+        base: { ref: target.baseRef, repo: { id: 1001 } },
+      });
+    return Response.json({
+      data: {
+        repository: {
+          databaseId: 1001,
+          nameWithOwner: target.repo,
+          mergeCommitAllowed: true,
+          squashMergeAllowed: true,
+          pullRequest: {
+            ...fixturePull(),
+            baseRef: { target: { oid: target.baseSha, file: fileField } },
+          },
+        },
+      },
+    });
+  };
+  const appForge = mergeGithub({
+    api: origin,
+    token: () => "fake",
+    identity: "app",
+    fetch: request as typeof fetch,
+  });
+  const pubForge = mergeGithub({
+    api: origin,
+    token: () => "fake",
+    identity: "publisher",
+    fetch: request as typeof fetch,
+  });
+
+  // Classic branch protection with required_linear_history selects squash.
+  linearClassic = true;
+  expect(await appForge.inspect(target)).toMatchObject({
+    kind: "ready",
+    method: "squash",
+    allowed: { merge: false, squash: true },
+  });
+  linearClassic = false;
+
+  // Ruleset with required_linear_history selects squash in both app and publisher modes.
+  rules = [
+    { type: "pull_request", ruleset_id: 5 },
+    { type: "required_linear_history", ruleset_id: 5 },
+  ];
+  expect(await appForge.inspect(target)).toMatchObject({
+    kind: "ready",
+    method: "squash",
+    allowed: { merge: false, squash: true },
+  });
+  expect(await pubForge.inspect(target)).toMatchObject({
+    kind: "ready",
+    method: "squash",
+    allowed: { merge: false, squash: true },
+  });
+
+  // Malformed rule entry without a string type fails closed.
+  rules = [{ ruleset_id: 5 }];
+  expect(await pubForge.inspect(target)).toEqual({ kind: "waiting" });
+  rules = [];
+
+  // Present file entry with unresolved object: null fails closed.
+  fileField = { object: null };
+  expect(await pubForge.inspect(target)).toMatchObject({ kind: "waiting" });
+  fileField = null;
+
+  // Cross-tick verify (a fresh mergeGithub sharing sentMethods, as in
+  // publisherMergeCycle) still rejects a two-parent commit after a squash send.
+  const sentMethods = new Map<string, "merge" | "squash">();
+  const tick1 = mergeGithub({
+    api: origin,
+    token: () => "fake",
+    identity: "publisher",
+    sentMethods,
+    fetch: request as typeof fetch,
+  });
+  const tick2 = mergeGithub({
+    api: origin,
+    token: () => "fake",
+    identity: "publisher",
+    sentMethods,
+    fetch: request as typeof fetch,
+  });
+  await tick1.send(target, { method: "squash", title: "Ship" });
+  expect(await tick2.observe(target)).toEqual({ kind: "contradicted" });
+  parents = [{ sha: target.baseSha }];
+  expect(await tick2.observe(target)).toEqual({
+    kind: "merged",
+    mergeCommitSha: appCommit,
+  });
 });
