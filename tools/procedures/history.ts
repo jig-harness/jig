@@ -354,7 +354,6 @@ async function listedAt(
   source: Source,
   revision: "base" | "head",
   paths: readonly string[],
-  includeTrees = false,
 ): Promise<Outcome<string, "unreadable">> {
   const { git, unreadable, gitFailed } = source;
   const listed = await git([
@@ -362,7 +361,6 @@ async function listedAt(
     "ls-tree",
     "-z",
     "-l",
-    ...(includeTrees ? ["-t"] : []),
     treeOf(source, revision),
     "--",
     ...paths,
@@ -422,6 +420,46 @@ async function entryOrSubmodule(
 /** How many paths one targeted `ls-tree` lookup carries in its arguments. */
 const LOOKUP_BATCH = 64;
 
+/** How many bytes of paths one lookup carries; a longer path still goes alone. */
+const LOOKUP_BYTES = 16 * 1024;
+
+/** How many names a path has, its own included. */
+const depthOf = (path: string): number => path.split("/").length;
+
+/**
+ * Lookups for `paths` that git answers exactly. Two paths of one depth never
+ * contain each other: a path and one inside it in the same lookup would make
+ * git list other entries of that directory, or omit the directory itself.
+ */
+function lookupBatches(paths: readonly string[]): string[][] {
+  const byDepth = new Map<number, string[]>();
+  for (const path of paths) {
+    const same = byDepth.get(depthOf(path));
+    if (same === undefined) byDepth.set(depthOf(path), [path]);
+    else same.push(path);
+  }
+  const batches: string[][] = [];
+  for (const same of byDepth.values()) {
+    let batch: string[] = [];
+    let bytes = 0;
+    for (const path of same) {
+      const size = Buffer.byteLength(path) + 1;
+      if (
+        batch.length === LOOKUP_BATCH ||
+        (batch.length > 0 && bytes + size > LOOKUP_BYTES)
+      ) {
+        batches.push(batch);
+        batch = [];
+        bytes = 0;
+      }
+      batch.push(path);
+      bytes += size;
+    }
+    if (batch.length > 0) batches.push(batch);
+  }
+  return batches;
+}
+
 /** The entries git lists at `paths`, in as few targeted lookups as arguments allow. */
 async function entriesAt(
   source: Source,
@@ -432,10 +470,8 @@ async function entriesAt(
   // could fail the whole lookup and lose the answers of valid siblings.
   const unique = [...new Set(paths)].filter(canBeInTree);
   const entries = new Map<string, Entry>();
-  for (let at = 0; at < unique.length; at += LOOKUP_BATCH) {
-    const some = unique.slice(at, at + LOOKUP_BATCH);
-    // Git can omit a requested directory when the same lookup lists a file inside it.
-    const listed = await listedAt(source, revision, some, true);
+  for (const some of lookupBatches(unique)) {
+    const listed = await listedAt(source, revision, some);
     if (!listed.ok) return listed;
     for (const record of listed.value.split("\0").slice(0, -1)) {
       const parsed = entryRecord(record);
@@ -609,6 +645,35 @@ function unknownParents(
   return [...names];
 }
 
+/**
+ * The entries of the unknown parents of absent paths, shallowest first. A
+ * parent under one that is absent, a file or a submodule is not looked up:
+ * the closest parent that is there already decides.
+ */
+async function parentEntries(
+  source: Source,
+  revision: "base" | "head",
+  missing: ReadonlySet<string>,
+  found: ReadonlyMap<string, Entry>,
+): Promise<Outcome<Map<string, Entry>, "unreadable">> {
+  const names = unknownParents(missing, found);
+  const entries = new Map<string, Entry>();
+  const depths = [...new Set(names.map(depthOf))].sort((a, b) => a - b);
+  for (const depth of depths) {
+    const some = names.filter((name) => {
+      if (depthOf(name) !== depth) return false;
+      const up = name.slice(0, name.lastIndexOf("/"));
+      return (
+        depth === 1 || (found.get(up) ?? entries.get(up))?.kind === "other"
+      );
+    });
+    const listed = await entriesAt(source, revision, some);
+    if (!listed.ok) return listed;
+    for (const [name, entry] of listed.value) entries.set(name, entry);
+  }
+  return ok(entries);
+}
+
 /** What the tree entry means for a file read. */
 function lookedAt(
   source: Source,
@@ -709,15 +774,11 @@ async function readFiles(
   const found = await entriesAt(source, revision, paths);
   if (!found.ok) return found;
   // Only an absent path needs a parent lookup to distinguish a submodule
-  // from a missing file. Deduplicate those lookups and use the same batch limit.
+  // from a missing file. Deduplicate those lookups and use the same batches.
   const missing = new Set(
     paths.filter((path) => canBeInTree(path) && !found.value.has(path)),
   );
-  const parents = await entriesAt(
-    source,
-    revision,
-    unknownParents(missing, found.value),
-  );
+  const parents = await parentEntries(source, revision, missing, found.value);
   if (!parents.ok) return parents;
   const looked = paths.map((path) =>
     lookedAt(

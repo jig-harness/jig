@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { spawnSync } from "../../plugin/shared/guarded-git-spawn.ts";
+import type { ChangedPath } from "./history.ts";
 
 const WHO = { NAME: "Example", EMAIL: "dev@example.com" };
 const WHEN = "2026-01-02T03:04:05Z";
@@ -95,6 +96,16 @@ export interface Comparison {
   base: string;
   head: string;
 }
+
+/** The changed paths `comparison` records, as the history lists them. */
+export const CHANGES: ChangedPath[] = [
+  { status: "added", path: "a-new-file.txt" },
+  { status: "renamed", path: "docs/unix.md", from: "docs/windows.md" },
+  { status: "deleted", path: "gone.txt" },
+  { status: "type-changed", path: "link.txt" },
+  { status: "modified", path: "plugin/settings.ts" },
+  { status: "renamed", path: "src/new-name.ts", from: "src/old-name.ts" },
+];
 
 /**
  * Two commits with one change of each kind: an added, a deleted, a modified
