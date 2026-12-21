@@ -1675,10 +1675,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "ef5a667f8622484323324d506612dd14d62dab9b9726f1b9138f8491e6276678",
+      "specSha256": "1bbbfeb1b350bd515c3f3afabb061c4028de51b5dfb7da545a5c45a1ca7c9de6",
       "disposition": "modeled",
       "rules": ["access"],
-      "unchangedReason": "The bounded access model checks the active grant on renewal. It has no publication state or grant history, so a successor that renews an unexpired issue proposal under unchanged grant terms, and then makes its first push or its draft, leaves the grant check unchanged. The model still fences the retired incarnation."
+      "unchangedReason": "The bounded access model checks the active grant on renewal. It has no publication state or grant history, so a successor that renews an unexpired proposal of an issue or a pull request under unchanged grant terms, and then makes the writes of that result, leaves the grant check unchanged. The model still fences the retired incarnation."
     },
     {
       "id": "OP-HOST-06",
