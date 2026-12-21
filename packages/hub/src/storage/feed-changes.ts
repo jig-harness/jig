@@ -38,8 +38,10 @@ const idOf = (partition: unknown, item: unknown) =>
 const statusMoved = ({ before, after }: RowWrite) =>
   before?.status !== after?.status;
 
-const isEscalated = (write: RowWrite) =>
-  write.after?.status === "escalated" && statusMoved(write);
+const escalatedMoved = (write: RowWrite) =>
+  (write.before?.status === "escalated" ||
+    write.after?.status === "escalated") &&
+  statusMoved(write);
 
 export function feedChangeOf(
   writes: readonly RowWrite[],
@@ -93,7 +95,8 @@ export function feedChangeOf(
       row.effect_kind === "launch" &&
       row.consumed_ms !== null &&
       statusMoved(write);
-    if (asked || launched || isEscalated(write)) work.add(String(row.work_id));
+    if (asked || launched || escalatedMoved(write))
+      work.add(String(row.work_id));
     if (row.effect_kind === "git.push" && statusMoved(write))
       items.add(String(row.work_id));
     if (opened) items.add(String(row.work_id));
