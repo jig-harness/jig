@@ -1,0 +1,227 @@
+// The subscription usage endpoint reports account-wide windows without
+// starting Claude Code or sending a model request.
+import { dirname, join } from "node:path";
+import { credentialKey } from "../../../plugin/shared/outbound/budget.ts";
+import { outboundFailure } from "../../../plugin/shared/outbound/failure.ts";
+import {
+  currentLedgerPath,
+  withCaller,
+} from "../../../plugin/shared/outbound/ledger.ts";
+import { parseMs } from "../../../plugin/shared/time.ts";
+import { readRegularSync } from "./bounded.ts";
+import type { LimitsWindow } from "./limits-command.ts";
+import {
+  closed,
+  fields,
+  listOf,
+  oneOf,
+  parseJson,
+  that,
+  whole,
+} from "./shape.ts";
+import { entryFile, writeJsonFile } from "./shared/gh-cache-storage.ts";
+import { coalesce } from "./shared/outbound/coalesce.ts";
+import {
+  answerFailure,
+  type HttpResult,
+  readHttp,
+} from "./shared/outbound/http.ts";
+import { now } from "./time.ts";
+
+const SYSTEM = "claude-subscription";
+const DESTINATION = "Claude subscription usage";
+const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
+const BODY_BYTES = 16_384;
+const REUSE_MS = 60_000;
+const WINDOWS = { short: "five_hour", weekly: "seven_day" } as const;
+
+const percent = that(
+  (value): value is number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0,
+);
+const cachedReading = closed({
+  atMs: whole(0),
+  windows: listOf(
+    closed({
+      name: oneOf(["short", "weekly"]),
+      usedPercent: percent,
+      resetsAtMs: whole(0),
+    }),
+    0,
+    2,
+  ),
+});
+
+function freshWindows(
+  file: string,
+  atMs: number,
+): readonly LimitsWindow[] | undefined {
+  const read = readRegularSync(file, "the Claude usage cache", BODY_BYTES);
+  if (!read.ok) return undefined;
+  const parsed = parseJson(
+    read.bytes.toString("utf8"),
+    cachedReading,
+    "the Claude usage cache",
+  );
+  if (!parsed.ok) return undefined;
+  const { atMs: readAt, windows } = parsed.value;
+  return readAt <= atMs &&
+    atMs < readAt + REUSE_MS &&
+    windows.every((window) => window.resetsAtMs > atMs)
+    ? windows
+    : undefined;
+}
+
+const invalid = (): HttpResult<never> => ({
+  ok: false,
+  failure: outboundFailure(
+    "invalid",
+    "Claude did not report readable usage windows",
+  ),
+});
+
+function parseWindow(
+  name: string,
+  value: unknown,
+  atMs: number,
+): LimitsWindow | undefined {
+  const window = fields(value, "usage window");
+  if (!window.ok) return undefined;
+  const used = percent(window.value.utilization, "utilization");
+  const reset = window.value.resets_at;
+  if (!used.ok || typeof reset !== "string") return undefined;
+  const resetsAtMs = parseMs(reset);
+  return resetsAtMs > atMs && resetsAtMs <= atMs + 8 * 86_400_000
+    ? { name, usedPercent: used.value, resetsAtMs }
+    : undefined;
+}
+
+function parseWindows(body: string): HttpResult<readonly LimitsWindow[]> {
+  const usage = parseJson(body, fields, "Claude usage");
+  if (!usage.ok) return invalid();
+  const windows: LimitsWindow[] = [];
+  const atMs = now();
+  for (const [name, field] of Object.entries(WINDOWS)) {
+    const value = usage.value[field];
+    if (value === null || value === undefined) continue;
+    const window = parseWindow(name, value, atMs);
+    if (window === undefined) return invalid();
+    windows.push(window);
+  }
+  return windows.length === 0 ? invalid() : { ok: true, value: windows };
+}
+
+async function readAnswer(
+  response: Response,
+  tookMs: number,
+): Promise<HttpResult<readonly LimitsWindow[]>> {
+  const failure = answerFailure({ destination: DESTINATION }, response, tookMs);
+  if (failure !== null) {
+    response.body?.cancel().catch(() => undefined);
+    return { ok: false, failure };
+  }
+  const reader = response.body?.getReader();
+  if (reader === undefined) return invalid();
+  const decoder = new TextDecoder();
+  let body = "";
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return parseWindows(body + decoder.decode());
+    size += value.byteLength;
+    if (size > BODY_BYTES) {
+      reader.cancel().catch(() => undefined);
+      return invalid();
+    }
+    body += decoder.decode(value, { stream: true });
+  }
+}
+
+async function askWindows(
+  token: string,
+  key: string,
+  fetchImpl: typeof fetch | undefined,
+): Promise<readonly LimitsWindow[]> {
+  const read = await withCaller("jig limits", () =>
+    readHttp(
+      {
+        system: SYSTEM,
+        operation: "UsageRead",
+        url: USAGE_URL,
+        destination: DESTINATION,
+        headers: {
+          authorization: `Bearer ${token}`,
+          "anthropic-beta": "oauth-2025-04-20",
+          accept: "application/json",
+        },
+        timeoutMs: 5_000,
+        fetchImpl,
+      },
+      key,
+      readAnswer,
+    ),
+  );
+  // A probe-level refusal says nothing about whether the model can run.
+  return read.ok ? read.value : [];
+}
+
+const pending = new Map<string, Promise<unknown>>();
+
+async function readWindows(
+  token: string,
+  fetchImpl: typeof fetch | undefined,
+): Promise<readonly LimitsWindow[]> {
+  const key = credentialKey(SYSTEM, token);
+  const dir = join(dirname(currentLedgerPath()), "claude-usage");
+  const file = entryFile(dir, key, DESTINATION);
+  const atMs = now();
+  const cached = freshWindows(file, atMs);
+  if (cached !== undefined) return cached;
+  return coalesce(pending, file, async () => {
+    try {
+      const windows = await askWindows(token, key, fetchImpl);
+      // Keep only the normalized windows or their absence.
+      writeJsonFile(dir, file, { atMs, windows });
+      return windows;
+    } finally {
+      pending.delete(file);
+    }
+  });
+}
+
+export async function claudeLimits(
+  env: Readonly<Record<string, string | undefined>>,
+  fetchImpl?: typeof fetch,
+) {
+  const token = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+  if (
+    !token ||
+    env.ANTHROPIC_API_KEY ||
+    env.ANTHROPIC_AUTH_TOKEN ||
+    env.ANTHROPIC_BASE_URL
+  )
+    return {
+      state: "unknown",
+      reason: "no Claude subscription sign-in was supplied",
+    } as const;
+  const windows = await readWindows(token, fetchImpl);
+  if (windows.length === 0)
+    return {
+      state: "unknown",
+      reason: "Claude did not report readable usage windows",
+    } as const;
+  const spent = windows.filter(({ usedPercent }) => usedPercent >= 100);
+  if (spent.length === 0)
+    return {
+      state: "ok",
+      reason: "Claude reports usage remaining",
+      windows,
+    } as const;
+  const resetsAtMs = Math.max(...spent.map((window) => window.resetsAtMs));
+  return {
+    state: "rate-limited",
+    reason: "Claude reports a spent usage window",
+    resetsAtMs,
+    windows,
+  } as const;
+}
