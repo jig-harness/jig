@@ -192,6 +192,21 @@ describe("orphan report", () => {
     expect(findOrphans(docs, { exclude, root: docs })).toContain("added.md");
   });
 
+  test("an entry starting with / names a folder whose name begins with two dots", () => {
+    const exclude = outputs();
+    mkdirSync(join(docs, "..notes"), { recursive: true });
+    writeFileSync(join(docs, "..notes/added.md"), "# Added\n");
+    const before = findOrphans(docs, { exclude, root });
+    expect(before).toContain("..notes/added.md");
+    writeFileSync(
+      join(docs, "guides/quick-tips.md"),
+      "---\ntitle: Tips\nrelated: [/docs/..notes/added.md]\n---\n",
+    );
+    expect(findOrphans(docs, { exclude, root })).toEqual(
+      before.filter((orphan) => orphan !== "..notes/added.md"),
+    );
+  });
+
   test("the report's frontmatter values default to the template schema's and can be set", () => {
     expect(renderOrphans([], "2026-01-01")).toContain("owner: docs\n");
     const custom = renderOrphans([], "2026-01-01", {

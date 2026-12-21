@@ -366,7 +366,8 @@ export function inventoryProblems(root: string, set: InputSet): string[] {
     if (
       isAbsolute(path) ||
       rel.length === 0 ||
-      rel.startsWith("..") ||
+      rel === ".." ||
+      rel.startsWith(`..${sep}`) ||
       isAbsolute(rel)
     )
       problems.push(`input ${path} is outside the root`);
