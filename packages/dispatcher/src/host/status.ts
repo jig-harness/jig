@@ -14,10 +14,16 @@ const MOST_UNPLACED = 32;
 type Sample = HostStatusRequest["payload"];
 
 export function statusReport(
-  { hub, clock, log }: Pick<HostPorts, "hub" | "clock" | "log">,
+  {
+    hub,
+    clock,
+    log,
+    config,
+  }: Pick<HostPorts, "hub" | "clock" | "log" | "config">,
   counts: Seats["counts"],
   ending: AbortSignal,
 ) {
+  let paused = config.isPaused();
   let skipped: readonly Skip[] = [];
   /** Why no runner takes an offer, by its work, the newest last. */
   const unplaced = new Map<string, string>();
@@ -31,7 +37,8 @@ export function statusReport(
       hostSampleSeq: seq,
       sampledAtMs: clock.now(),
       ...counts(),
-      degraded: skipped.length > 0,
+      ...(paused ? { availableSlots: 0 } : {}),
+      degraded: paused || skipped.length > 0,
       accountWalls: skipped.map(({ runner, why, untilMs }) => ({
         provider: runner,
         state: "exhausted",
@@ -78,6 +85,12 @@ export function statusReport(
 
   return {
     say,
+    checkPause() {
+      const current = config.isPaused();
+      if (current === paused) return;
+      paused = current;
+      say(skipped);
+    },
     /** Tell the Hub why no runner takes the work, or that one does now. False
      * when it heard the same before. */
     place(workId: string, reason?: string): boolean {

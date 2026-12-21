@@ -489,3 +489,83 @@ test("only a decision or a deadline starts an evaluation", async () => {
   expect(startPickups({ ...options(), onDefect })).toBeUndefined();
   expect(defects).toEqual([]);
 });
+
+test("repositories alternate as one slot frees, with priority and age within each turn", async () => {
+  await using testHub = await openPickups();
+  const options = testHub.options();
+  const [first] = options.source.repositories;
+  if (!first) throw new HubFixtureError("the repository is missing");
+  const second = { ...first, name: "Second", repositoryId: "1002" };
+  const secondName = "example-owner/second";
+  const firstName = "example-owner/sample";
+  await testHub.change(12);
+  const seed = testHub.stored(12);
+  const candidates = [
+    [first, 12, 4],
+    [first, 13, 1],
+    [first, 14, 4],
+    [second, 12, 4],
+    [second, 13, 4],
+  ] as const;
+  const offered: string[] = [];
+  let free = true;
+  const storage: typeof options.storage = {
+    ...options.storage,
+    enrollments: () =>
+      options.storage.enrollments().map((host) => ({
+        ...host,
+        scope: { ...host.scope, repositories: [firstName, secondName] },
+      })),
+    pickupWork: (query) => ({
+      ...options.storage.pickupWork(query),
+      issues: candidates.flatMap(([repo, number, priority]) => {
+        const name = `${repo.owner.toLowerCase()}/${repo.name.toLowerCase()}`;
+        if (offered.includes(`${name}#${number}`)) return [];
+        const item = issueTarget(repo.repositoryId, String(number));
+        return [
+          {
+            ...seed,
+            workId: query.workIdOf(item),
+            item: { ...seed.item, item, priority },
+          },
+        ];
+      }),
+    }),
+    offerWork: async ({ repo, offered: target }) => {
+      if (!free) return { ok: false, code: "busy", sqliteErrno: 5 };
+      if (target.targetKind !== "pickup")
+        throw new HubFixtureError("expected a pickup");
+      free = false;
+      offered.push(`${repo}#${target.itemId}`);
+      return { ok: true, changed: true };
+    },
+    keepPickups: async () => ({ ok: true, changed: false }),
+  };
+  const { evaluate } = createPickups({
+    ...options,
+    storage,
+    source: {
+      ...options.source,
+      repositories: [first, second],
+      scope: {
+        ...options.source.scope,
+        check: async () => ({ kind: "served", authorityGeneration: 1 }),
+      },
+      reader: {
+        ...options.source.reader,
+        base: () => options.source.reader.base(first),
+      },
+    },
+  });
+  for (const _candidate of candidates) {
+    free = true;
+    await evaluate(signal);
+  }
+  expect(offered).toEqual([
+    `${firstName}#13`,
+    `${secondName}#12`,
+    `${firstName}#12`,
+    `${secondName}#13`,
+    `${firstName}#14`,
+  ]);
+});

@@ -270,6 +270,7 @@ export async function runHost(
   async function follow() {
     let cursor: string | null = null;
     while (!ending.aborted) {
+      status.checkPause();
       recoverNowAndThen();
       mergeNowAndThen();
       runners.lookAgain();
@@ -298,6 +299,7 @@ export async function runHost(
     await recover();
     // It also ends what the last process said of its runners.
     runners.lookAgain();
+    status.checkPause();
     status.say(runners.skippedRunners());
     log("following", { paused: config.isPaused(), limit: config.limit });
     await follow();
