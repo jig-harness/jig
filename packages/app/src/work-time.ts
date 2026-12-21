@@ -52,6 +52,18 @@ function agentTime(
     : { kind: "no-end", time: "Unknown" };
 }
 
+/** The dispatcher link is only shown when the viewer may see the opening run. */
+function hasAttempt(row: ViewerRowUpdate): boolean {
+  return (
+    !!row.hostId ||
+    (row.hostId === null &&
+      (row.linkedIssues?.some(
+        ({ linkSource }) => linkSource === "dispatcher",
+      ) ??
+        false))
+  );
+}
+
 /** What a line of the list says, or nothing where no agent took the work. */
 export function lineTime(
   row: ViewerRowUpdate,
@@ -64,7 +76,7 @@ export function lineTime(
   if (kind === "running") return say("Running ", time);
   if (kind === "took") return say("Took ", time);
   if (kind === "no-end") return say("End unknown");
-  return row.hostId ? say("Start unknown") : undefined;
+  return hasAttempt(row) ? say("Start unknown") : undefined;
 }
 
 export interface TimeFact {
@@ -95,7 +107,7 @@ export function timeFacts(row: ViewerRowUpdate, now: number): TimeFact[] {
       time: clock(row.approvalAskedAtMs, now),
       note: "Since the host asked for approval of the result.",
     });
-  if (row.hostId || row.agentStartedAtMs !== undefined) {
+  if (hasAttempt(row) || row.agentStartedAtMs !== undefined) {
     const { kind, time } = agentTime(row, now);
     const [name, note] = NOTES[kind];
     facts.push({ name, time, note });

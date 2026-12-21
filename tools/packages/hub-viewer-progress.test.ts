@@ -406,8 +406,13 @@ test("a row says since when its agent runs, when it ended and since when it wait
   expect(times(alice.row())).toEqual([started, ended, undefined]);
   // Who may not see the host learns of no run on it.
   await bob.changed();
-  for (const row of [bob.row(), bob.row(PULL)])
+  for (const [workId, row] of [
+    [WORK, bob.row()],
+    [PULL, bob.row(PULL)],
+  ] as const) {
+    expect(row).toMatchObject({ workId });
     expect(times(row)).toEqual([undefined, undefined, undefined]);
+  }
 });
 
 test("a run that ended at once is no unknown one, and a launch that failed never started", async () => {

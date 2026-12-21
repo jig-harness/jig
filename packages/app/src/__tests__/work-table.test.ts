@@ -368,6 +368,37 @@ test("a line says how long the work runs, waits for approval or took", () => {
   expect(timeOf({ ...issue, state: "queued", hostId: null })).toBeUndefined();
 });
 
+test("the list and details show unknown for a visible older run that opened a pull request", async () => {
+  const linkedIssue = {
+    trackerInstanceId: "github.com",
+    namespace: "12345",
+    issueId: "12",
+    issueKey: "12",
+  };
+  const opening = {
+    ...ready,
+    hostId: null,
+    linkedIssues: [{ ...linkedIssue, linkSource: "dispatcher" }],
+  } satisfies ViewerRowUpdate;
+  expect(timeOf(opening)).toBe("Start unknown");
+  const { view } = await details(opening);
+  expect(view.root.querySelector(".detail-fold summary")?.textContent).toBe(
+    "Time since pickup · Unknown",
+  );
+  view.dispose();
+  expect(
+    timeOf({
+      ...opening,
+      linkedIssues: [
+        {
+          ...linkedIssue,
+          linkSource: "pr-body",
+        },
+      ],
+    }),
+  ).toBeUndefined();
+});
+
 test("the clock of a line and of the details goes on in place", async () => {
   const { fixture, list } = await openList();
   const half = { ...started, agentStartedAtMs: NOW - 72.5 * MINUTE };
