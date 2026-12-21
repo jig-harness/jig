@@ -51,8 +51,9 @@ export function savedApproval(
     push.request.target.publicationDecisionId ===
       publication.dashboardApproval(prepared.id) &&
     ["handed-over", "applied", "uncertain"].includes(push.step);
-  // A pickup that changes no protected file needs nobody's approval.
-  const unasked = prepared.protectedFiles?.length === 0;
+  // A pickup that changes no protected file needs nobody's approval. Only its
+  // push shows that the Hub had the proposal.
+  const unasked = push && prepared.protectedFiles?.length === 0;
   return publication.approved(prepared.id) || dashboard || unasked
     ? { prepared, push }
     : undefined;

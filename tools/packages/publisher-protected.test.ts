@@ -373,6 +373,17 @@ test("only a result that the Hub has heard of can wait for the next process", as
   await expect(unheard.publish(request)).rejects.toThrow(Killed);
   expect(host.start().canResume(request, [])).toBe(false);
 
+  // Nor can one that needs nobody's approval.
+  await using open = publisherScratch();
+  const free = withPolicy(open, protecting(""));
+  const silent = open.start({
+    report: () => {
+      throw new Killed();
+    },
+  });
+  await expect(silent.publish(free)).rejects.toThrow(Killed);
+  expect(open.start().canResume(free, [])).toBe(false);
+
   // The Hub hears of it, and this process ends while the owner is asked.
   host.onWait(() => {
     throw new Killed();
