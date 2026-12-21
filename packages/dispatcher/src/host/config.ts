@@ -30,11 +30,17 @@ const ANTIGRAVITY_FORBIDDEN_PROCEDURES = new Set([
   "followup.execute",
   "owner.duty",
 ]);
+/** The harness takes no other order for it, so no other work may reach it. */
+const ANTIGRAVITY_STAGES = ["pickup", "review"] as const;
 const UNSAFE_DIR = /[()*\p{Cc}]/u;
 type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
   typeof value === "string" && Object.hasOwn(KINDS, value);
 const MOST_SLOTS = 200;
+const STAGES = ["pickup", "repair", "followup", "review"] as const;
+const TIERS = ["simple", "standard", "complex"] as const;
+export type RunnerStage = (typeof STAGES)[number];
+export type RunnerTier = (typeof TIERS)[number];
 
 /** One agent this host may start: which, how, and how many at once. */
 export interface Runner {
@@ -46,6 +52,10 @@ export interface Runner {
   /** How long one attempt may take. */
   readonly minutes: number;
   readonly slots: number;
+  readonly stages?: readonly RunnerStage[];
+  readonly tiers?: readonly RunnerTier[];
+  readonly weight?: number;
+  readonly stageCaps?: Readonly<Partial<Record<RunnerStage, number>>>;
   /** Where its sign-in is: a private file for Claude Code or OpenCode, and a
    * directory for Codex and Antigravity. Without one, which only Claude Code
    * and Codex may be, or with `execution` alone, it gets the sign-in that the
@@ -192,6 +202,63 @@ function readExecution(execution: Fields) {
   };
 }
 
+function selection<T extends string>(
+  value: unknown,
+  name: string,
+  choices: readonly T[],
+): readonly T[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    new Set(value).size !== value.length ||
+    value.some((entry) => !choices.includes(entry))
+  )
+    throw invalid(
+      `"${name}" is a nonempty list without repeats from ${choices.join(", ")}`,
+    );
+  return value;
+}
+
+function routingOf(
+  runner: Fields,
+  kind: Kind,
+  slots: number,
+): Pick<Runner, "stages" | "tiers" | "weight" | "stageCaps"> {
+  const served = kind === "antigravity" ? ANTIGRAVITY_STAGES : STAGES;
+  const {
+    stages = kind === "antigravity" ? served : undefined,
+    tiers,
+    weight,
+    stageCaps,
+  } = runner;
+  const caps =
+    stageCaps === undefined
+      ? undefined
+      : fields(stageCaps, "stageCaps", [...STAGES]);
+  if (
+    weight !== undefined &&
+    (!Number.isSafeInteger(weight) || Number(weight) < 0)
+  )
+    throw invalid('"weight" is a nonnegative whole number');
+  return {
+    ...(stages === undefined
+      ? {}
+      : { stages: selection(stages, "stages", served) }),
+    ...(tiers === undefined ? {} : { tiers: selection(tiers, "tiers", TIERS) }),
+    ...(weight === undefined ? {} : { weight: Number(weight) }),
+    ...(caps === undefined
+      ? {}
+      : {
+          stageCaps: Object.fromEntries(
+            Object.keys(caps).map((stage) => [
+              stage,
+              count(caps, stage, slots),
+            ]),
+          ),
+        }),
+  };
+}
+
 function checkAntigravity(procedure: string, signIn?: string) {
   if (ANTIGRAVITY_FORBIDDEN_PROCEDURES.has(procedure))
     throw invalid(
@@ -281,7 +348,18 @@ function readBaseUrl(from: Fields): string {
 }
 
 function readRunner(value: unknown): Runner {
-  const allowed = ["name", "kind", "slots", "signIn", "baseUrl", ...EXECUTION];
+  const allowed = [
+    "name",
+    "kind",
+    "slots",
+    "signIn",
+    "baseUrl",
+    "stages",
+    "tiers",
+    "weight",
+    "stageCaps",
+    ...EXECUTION,
+  ];
   const runner = fields(value, "A runner", allowed);
   const { kind } = runner;
   if (!isKind(kind))
@@ -307,6 +385,7 @@ function readRunner(value: unknown): Runner {
       ? path(runner, "signIn")
       : undefined;
   if (kind === "antigravity") checkAntigravity(execution.procedure, signIn);
+  const slots = count(runner, "slots", MOST_SLOTS);
   return {
     name: text(
       runner,
@@ -315,7 +394,8 @@ function readRunner(value: unknown): Runner {
       "a runner's name, in lower case",
     ),
     kind,
-    slots: count(runner, "slots", MOST_SLOTS),
+    slots,
+    ...routingOf(runner, kind, slots),
     ...execution,
     ...(signIn === undefined ? {} : { signIn }),
     ...(baseUrl === undefined ? {} : { baseUrl }),
@@ -336,7 +416,9 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
       "claude";
     if (kind === "antigravity") checkAntigravity(only.procedure);
     return {
-      runners: [{ name: kind, kind, slots: 1, ...only }],
+      runners: [
+        { name: kind, kind, slots: 1, ...routingOf({}, kind, 1), ...only },
+      ],
       limit: 1,
     };
   }
@@ -347,6 +429,8 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
   const runners = listed.map(readRunner);
   if (new Set(runners.map(({ name }) => name)).size !== runners.length)
     throw invalid("Two runners have the same name");
+  if (runners.every(({ weight }) => weight === 0))
+    throw invalid('Give at least one runner a "weight" above 0');
   const sum = runners.reduce((all, { slots }) => all + slots, 0);
   if (sum > MOST_SLOTS)
     throw invalid(`The runners have more than ${MOST_SLOTS} slots together`);
