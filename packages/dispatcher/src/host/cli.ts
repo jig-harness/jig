@@ -45,7 +45,13 @@ type Effects = (
   hostId: string,
 ) => Pick<
   HostPorts,
-  "ledger" | "finish" | "refuses" | "over" | "publicationApproved"
+  | "ledger"
+  | "finish"
+  | "refuses"
+  | "over"
+  | "mergeTick"
+  | "mergePrivatePaths"
+  | "publicationApproved"
 > & { readonly resume?: ResumePublication };
 
 /** The name of the agent's sign-in in the unit's environment. */
@@ -74,10 +80,20 @@ export async function follow(
   const shutdown = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const)
     process.once(signal, () => shutdown.abort());
+  const hostEffects = effects(hub, clock, state.current().hostId);
   const isOver = await runHost(
     {
-      ...effects(hub, clock, state.current().hostId),
-      signIn,
+      ...hostEffects,
+      signIn: {
+        ...signIn,
+        ...(hostEffects.mergePrivatePaths
+          ? {
+              JIG_MERGE_PRIVATE_PATHS: JSON.stringify(
+                hostEffects.mergePrivatePaths,
+              ),
+            }
+          : {}),
+      },
       config,
       hub,
       slots: openSlots(

@@ -2,6 +2,7 @@
 // follows the feed and takes offers while a slot is free. The feed is followed
 // while attempts run, because that is how a stop arrives at once.
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import { SettingsProblem } from "../publisher/settings.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import { type CancelReason, CLEANUP_MS } from "./harness.ts";
 import { isDisowned, mayAnswerLater, type ReleaseReason } from "./hub.ts";
@@ -208,10 +209,36 @@ export async function runHost(
       });
   }
 
+  let merging: Promise<void> | undefined;
+  /** Send the dashboard's merges one step at a time beside the attempts,
+   * unless the owner paused the host. They take no slot. */
+  function mergeNowAndThen() {
+    if (!ports.mergeTick || merging || config.isPaused()) return;
+    merging = mergeOnce().finally(() => {
+      merging = undefined;
+    });
+  }
+
+  async function mergeOnce() {
+    try {
+      await ports.mergeTick?.(ending);
+    } catch (error) {
+      log("merge-publisher-waiting", {
+        reason:
+          error instanceof HubRefusal
+            ? error.code
+            : error instanceof SettingsProblem
+              ? error.message
+              : "unanswered",
+      });
+    }
+  }
+
   async function follow() {
     let cursor: string | null = null;
     while (!ending.aborted) {
       recoverNowAndThen();
+      mergeNowAndThen();
       if (hasMissed && canTake()) {
         hasMissed = false;
         cursor = null;
@@ -245,6 +272,7 @@ export async function runHost(
     await taking;
     await Promise.allSettled([...open].map(({ ended }) => ended));
     await recovering;
+    await merging;
   }
   if (!failure) return true;
   if (isDisowned(failure.error)) {

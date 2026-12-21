@@ -2,84 +2,10 @@
 // the repository's stable ID beside the item, so one answer proves both which
 // repository it describes and whether the item is in it.
 
-const ACTOR = `__typename login
-  ... on User { databaseId }
-  ... on Bot { databaseId }
-  ... on Mannequin { databaseId }
-  ... on Organization { databaseId }`;
-
-const REVIEWER = `__typename
-  ... on User { login databaseId }
-  ... on Bot { login databaseId }
-  ... on Mannequin { login databaseId }
-  ... on Team { combinedSlug }`;
-
-/** Whether somebody of the repository wrote a comment or a review. */
-const WRITER = "authorAssociation author { __typename }";
-
-/** One page of a pull request. Each page repeats the compared commits. */
-const pullQuery = (
-  operation: string,
-  extraPull = "",
-) => `query ${operation}($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
-  repository(owner: $owner, name: $name) {
-    databaseId nameWithOwner
-    owner { ... on User { databaseId } ... on Organization { databaseId } }
-    pullRequest(number: $number) {
-      ${extraPull}
-      number title url state isDraft updatedAt additions deletions changedFiles
-      headRefOid baseRefOid baseRefName mergeStateStatus reviewDecision
-      author { ${ACTOR} }
-      comments { totalCount }
-      labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
-      reviewRequests(first: 64) { nodes { requestedReviewer { ${REVIEWER} } } pageInfo { hasNextPage } }
-      closingIssuesReferences(first: 64) { nodes { number repository { databaseId } } pageInfo { hasNextPage } }
-      reviewThreads(first: 100, after: $threads) { totalCount nodes { id isResolved comments(last: 50) { totalCount nodes { ${WRITER} } } } pageInfo { hasNextPage endCursor } }
-      timelineItems(first: 100, after: $history, itemTypes: [PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT]) {
-        nodes {
-          __typename
-          ... on PullRequestReview { id fullDatabaseId state submittedAt commit { oid } author { ${ACTOR} } }
-          ... on ReviewRequestedEvent { id createdAt actor { ${ACTOR} } requestedReviewer { ${REVIEWER} } }
-          ... on ReviewRequestRemovedEvent { id createdAt actor { ${ACTOR} } requestedReviewer { ${REVIEWER} } }
-          ... on ReviewDismissedEvent { id createdAt previousReviewState actor { ${ACTOR} } review { fullDatabaseId commit { oid } author { ${ACTOR} } } }
-        }
-        pageInfo { hasNextPage endCursor }
-      }
-    }
-  }
-}`;
+import { ACTOR, pullQuery } from "@jig/protocol/merge-readiness";
 
 export const PULL_QUERY = pullQuery("JigPull");
-
-export const PULL_READINESS_QUERY = pullQuery(
-  "JigPullReadiness",
-  `mergeable mergeCommit { oid }
-    witnessComments: comments(first: 100) {
-      nodes { body updatedAt author { __typename login } }
-      pageInfo { hasNextPage }
-    }
-    latestOpinionatedReviews(first: 100) { nodes { id state body commit { oid } ${WRITER} } pageInfo { hasNextPage } }
-    baseRef { target { oid ... on Commit {
-      file(path: ".config/jig.yaml") { object { __typename ... on Blob { oid text isTruncated } } }
-    } } }
-    headRef { target { oid ... on Commit {
-      statusCheckRollup {
-        contexts(first: 100) {
-          nodes {
-            __typename
-            ... on CheckRun {
-              databaseId name title status conclusion startedAt completedAt
-              isRequired(pullRequestNumber: $number) checkSuite { app { slug } }
-            }
-            ... on StatusContext {
-              context state createdAt isRequired(pullRequestNumber: $number)
-            }
-          }
-          pageInfo { hasNextPage }
-        }
-      }
-    } } }`,
-);
+export { PULL_READINESS_QUERY } from "@jig/protocol/merge-readiness";
 
 export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
