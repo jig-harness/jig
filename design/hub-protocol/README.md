@@ -30,7 +30,7 @@ definitions and verified accepted and rejected message fixtures. It refines
 | [catalog.md](catalog.md) | Master operation index across all seven boundaries, field legend, surviving tick-duty parity mapping and explicit cutover retirements |
 | [catalog-identity-and-sources.md](catalog-identity-and-sources.md) | Detailed specifications for Boundary 1 (Identity and management, including CLI/MCP viewer tokens and unmanaged mode registry), Boundary 2 (Source systems and hub) and Boundary 3 (Dashboard, CLI and MCP) |
 | [catalog-host-and-worker.md](catalog-host-and-worker.md) | Detailed specifications for Boundary 4 (Hub and dispatcher, including resync, held-state recovery, decline and surviving owner-lease duties) and Boundary 5 (Plugin, harness and worker) |
-| [catalog-effects-and-extensions.md](catalog-effects-and-extensions.md) | Detailed specifications for Boundary 6 (Consequential actions, unified `effect.*`, abandon, escalate and admin-only resolution) and Boundary 7 (Cutover Slack and post-cutover extensions including hierarchical teams) |
+| [catalog-effects-and-extensions.md](catalog-effects-and-extensions.md) | Detailed specifications for Boundary 6 (Consequential actions, unified `effect.*`, abandon, escalate and admin-only resolution) and Boundary 7 (Post-cutover extensions including Slack chat and hierarchical teams) |
 | [ordering-and-recovery.md](ordering-and-recovery.md) | Identifier taxonomy, serialized write-ahead recovery log, canonical digests, attempt/effect state machines, incarnation restart, restore fence and writer exclusion at cutover |
 | [traces.md](traces.md) | Annotated, schema-verified end-to-end transition traces for conflict repair, lost launch/push admission replies, definite post-handoff refusal, viewer invalidation, hub restore and signed post-revocation leave |
 | [verification-matrix.md](verification-matrix.md) | Per-operation risk classification, design-time vs implementation-time obligations, cross-operation Quint/Lean obligations and unverified assumptions |
@@ -345,12 +345,13 @@ forges, trackers and third-party readers already depend on:
    `X-Hub-Signature-256`) and `POST /webhooks/linear` (Linear OAuth app,
    `Linear-Signature` + `Linear-Timestamp`) stay compatible with existing
    installations.
-4. **Human personal writes and chat bridge.** Direct browser personal writes
+4. **Human personal writes.** Direct browser personal writes
    ([ADR-0019](../../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md),
    [ADR-0023](../../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md))
-   and the Slack notification webhook / Socket Mode chat bridge
+   remain supported at cutover. Slack notifications and the Socket Mode chat
+   bridge
    ([ADR-0022](../../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md))
-   remain supported at cutover.
+   are deferred past cutover, after the features for teams.
 
 ## Cutover boundary vs deferred capabilities
 
@@ -364,7 +365,7 @@ forges, trackers and third-party readers already depend on:
 | Standalone pinned local harness (`stdin`/`stdout`), all six workflow orders/replies, `worker.cancel`, artifact handover, worker isolation (no `leaseId`), unmanaged local mode with defined registry absence proof | `cutover` | `OP-WORK-01`–`OP-WORK-10` | Retires plugin-cache `plugin/runtime/launcher.ts` |
 | Unified `effect.reserve`, `effect.consume`, `effect.abandon`, `effect.status`, `effect.reconcile` (`confirmed-applied`, `definite-refusal`, `confirmed-absent`), `effect.escalate`, admin-CLI-only `operator-resolved`, `ADR-0030` delegated merge | `cutover` | `OP-EFF-01`–`OP-EFF-09` | Every publication settles via `effect.reconcile`; post-handoff crash never auto-clears push/merge |
 | Raw analytics evidence capture with day-one actor attribution (`sourceSystem`, `externalActorId`, `principalId`), per-model `usage.tokenBreakdown[]`, `appliedContextBundles[]`, and advisory `learningSignals[]` | `cutover` | `OP-HOST-07`, `OP-SRC-05`, `OP-SRC-06` | Enables future team/individual attribution, token/cache economics, and reviewable learnings without backfill |
-| Slack notifications and `ADR-0022` Socket Mode chat bridge | `cutover` | `OP-EXT-01`–`OP-EXT-02` | Retained with its named bridge-identity exception |
+| Slack notifications and `ADR-0022` Socket Mode chat bridge | `later` | `OP-EXT-01`–`OP-EXT-02` | Deferred past cutover, after team features; retains its named bridge-identity exception |
 | Outbound workflow webhooks and signed delivery callbacks | `later` | `OP-EXT-03`–`OP-EXT-04` | Post-cutover extension |
 | Shared account slot pools (`slot-pools-v1`) | `later` | `OP-EXT-05`–`OP-EXT-07` | Managed mode supersedes offline starts (`F[h]`/`G[h]`) |
 | Enterprise IdP human sign-in (GitHub OAuth / OIDC) and host self-enrollment | `later` | `OP-EXT-08`–`OP-EXT-11` | Aligned with `RFC 9421` + `recoveryEpoch` + dual-fingerprint confirmation |
