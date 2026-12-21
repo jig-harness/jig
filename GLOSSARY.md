@@ -3646,7 +3646,7 @@ make, use the entry's term instead.
   its *act route*, where the host's owner turns that on; otherwise a front
   does not let the dashboard write. See
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md#a-front-on-a-private-network).
-- **Act route** — the *dispatch dashboard*'s guarded way to take a
+- <a id="act-route"></a>**Act route** — the *dispatch dashboard*'s guarded way to take a
   person's command through its *private-network front*: off unless the
   machine file sets `dashboard.acts`, only on the dashboard's private
   socket, only for a listed tailnet login on a device the tailnet's grant
