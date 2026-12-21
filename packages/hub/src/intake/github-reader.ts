@@ -411,6 +411,18 @@ async function withFileModes(
     : null;
 }
 
+/** Whether a later look at an open pull still shows the comparison read. */
+function stillCompares(current: ReadOutcome<Located>, found: Found): boolean {
+  if (!current.ok || current.value.kind !== "item" || current.value.partial)
+    return false;
+  const now = againstBaseTip(current.value.item);
+  return (
+    now.state === "OPEN" &&
+    !comparisonMoved(now) &&
+    comparison(now) === comparison(found.item)
+  );
+}
+
 async function withChangedFiles(
   session: Session,
   number: number,
@@ -470,14 +482,7 @@ async function withChangedFiles(
       },
       { field: "pullRequest", id: "number", value: number },
     );
-    if (
-      !current.ok ||
-      current.value.kind !== "item" ||
-      current.value.partial ||
-      current.value.item.state !== "OPEN" ||
-      comparisonMoved(againstBaseTip(current.value.item)) ||
-      comparison(againstBaseTip(current.value.item)) !== comparison(found.item)
-    )
+    if (!stillCompares(current, found))
       return pullReadFailure("source-moved", true);
     rememberComparison(session.comparisons, cacheKey, inventory);
   }
