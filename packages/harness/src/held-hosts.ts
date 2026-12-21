@@ -155,8 +155,8 @@ export function gatewayCertificate(
   return ok(made);
 }
 
-/** How long the host may take to begin its answer; a model may think long after that. */
-const BEGIN_MS = 120_000;
+/** How long the host may stay silent before its answer: as long as the clients wait for one that is not streamed. */
+const BEGIN_MS = 600_000;
 const MOST_CLIENTS = 64;
 /** What speaks of one connection alone, or names a host or address other than the one asked. */
 const NOT_PASSED_ON = new Set([
@@ -309,6 +309,23 @@ function rawHead(
   return `${lines}${extra}\r\n`;
 }
 
+/**
+ * How a request's body is marked off on the way on. Node and Bun write the
+ * body of a GET, HEAD, DELETE, OPTIONS or TRACE without a length as it is,
+ * and a host would read it as a further request, unchecked and naming
+ * whatever host it likes. The two servers hold a length the client gives.
+ */
+function framing(
+  request: IncomingMessage | Http2ServerRequest,
+): IncomingHttpHeaders | undefined {
+  if (request.headers["content-length"] !== undefined) return {};
+  const none =
+    request.httpVersionMajor === 2
+      ? (request as Http2ServerRequest).stream.endAfterHeaders
+      : request.headers["transfer-encoding"] === undefined;
+  return none ? undefined : { "transfer-encoding": "chunked" };
+}
+
 /** Passes `asked` on to `model` and its answer back on `reply`. */
 function passOn(
   model: ModelHost,
@@ -318,10 +335,11 @@ function passOn(
   trust: string | undefined,
 ): void {
   const asked = askedOf(request);
+  const framed = framing(request);
   const ask = upstreamOf(
     model,
     asked,
-    kept(request.headers, NOT_PASSED_ON),
+    { ...kept(request.headers, NOT_PASSED_ON), ...framed },
     agent,
     trust,
   );
@@ -346,7 +364,10 @@ function passOn(
     });
     answer.pipe(reply);
   });
-  request.pipe(ask);
+  if (framed === undefined) {
+    request.resume();
+    ask.end();
+  } else request.pipe(ask);
 }
 
 /** Passes an HTTP/1.1 upgrade on to `model`; what follows a switch is the host's. */
@@ -360,7 +381,9 @@ function upgradeOn(
 ): void {
   const asked = askedOf(request);
   const headers = {
-    ...kept(request.headers, NOT_PASSED_ON),
+    // No body goes along, so none is announced: the host would take the next
+    // request on this connection for it.
+    ...kept(request.headers, new Set([...NOT_PASSED_ON, "content-length"])),
     connection: "upgrade",
     upgrade: request.headers.upgrade ?? "",
   };

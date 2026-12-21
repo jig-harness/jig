@@ -11,7 +11,11 @@ import {
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect as encrypted, type TLSSocket } from "node:tls";
+import {
+  connect as encrypted,
+  createServer as createRawFront,
+  type TLSSocket,
+} from "node:tls";
 import {
   certificateFor,
   certificateIn,
@@ -321,6 +325,83 @@ test("only a WebSocket upgrade leaves, only for the admitted host, and its bytes
     { method: "UPGRADE", authority: at, name: NAME },
   ]);
   secure.destroy();
+});
+
+/** A front that keeps every byte of each connection and answers what it reads with an empty 200. */
+async function rawFront() {
+  const { key, cert } = certificateFor([NAME]);
+  const heard: string[] = [];
+  const server = createRawFront({ key, cert }, (socket) => {
+    const at = heard.push("") - 1;
+    socket.on("error", () => socket.destroy());
+    socket.on("data", (chunk: Buffer) => {
+      heard[at] += chunk.toString("latin1");
+      socket.write("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const address = server.address();
+  ends.push(() => server.close());
+  return {
+    heard,
+    cert,
+    port: typeof address === "object" && address ? address.port : 0,
+  };
+}
+
+/** A whole request for another host, sent as the body of an allowed one. */
+const HIDDEN = `PUT /hidden HTTP/1.1\r\nhost: storage.${OTHER}\r\ncontent-length: 0\r\n\r\n`;
+/** The hidden request as one chunk, which a front reads as a body. */
+const FRAMED = `${HIDDEN.length.toString(16)}\r\n${HIDDEN}\r\n0\r\n\r\n`;
+
+test.each(["GET", "HEAD", "DELETE", "OPTIONS", "POST"])(
+  "a %s request's body reaches the host as a body, never as a further request",
+  async (method) => {
+    const model = await rawFront();
+    const at = `${NAME}:${model.port}`;
+    const hosts = [{ host: NAME, port: model.port }];
+    const { dir } = await gateway(hosts, model.cert);
+    const secure = await tunnel(dir, at, NAME, ["http/1.1"], model.cert);
+    await exchange(
+      secure,
+      `${method} /one HTTP/1.1\r\nhost: ${at}\r\ntransfer-encoding: chunked\r\n\r\n${FRAMED}`,
+      /\r\n\r\n/,
+    );
+    secure.destroy();
+    const second = await tunnel(dir, at, NAME, ["h2"], model.cert);
+    const session = connectHttp2(`https://${at}`, {
+      createConnection: () => second,
+    });
+    ends.push(() => session.destroy());
+    await new Promise<void>((done) => {
+      const stream = session.request(
+        { ":method": method, ":path": "/two", ":authority": at },
+        { endStream: false },
+      );
+      stream.once("close", done);
+      stream.resume();
+      stream.end(HIDDEN);
+    });
+    const all = model.heard.join("");
+    expect(all).toContain("/one HTTP/1.1");
+    expect(all).toContain("/two HTTP/1.1");
+    expect(all.replaceAll(FRAMED, "")).not.toContain("/hidden");
+  },
+);
+
+test("an upgrade the host refuses leaves no unfinished body on a connection that is used again", async () => {
+  const model = await rawFront();
+  const at = `${NAME}:${model.port}`;
+  const { dir } = await gateway([{ host: NAME, port: model.port }], model.cert);
+  const secure = await tunnel(dir, at, NAME, ["http/1.1"], model.cert);
+  await exchange(
+    secure,
+    `POST /socket HTTP/1.1\r\nhost: ${at}\r\nconnection: upgrade\r\nupgrade: websocket\r\ncontent-length: 300\r\n\r\n`,
+    /\r\n\r\n/,
+  );
+  secure.destroy();
+  expect(model.heard.join("")).toContain("/socket HTTP/1.1");
+  expect(model.heard.join("")).not.toContain("300");
 });
 
 test("the gateway's certificate vouches for the allowed names alone", () => {
