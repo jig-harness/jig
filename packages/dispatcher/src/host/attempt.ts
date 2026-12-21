@@ -731,6 +731,7 @@ export function hostAttempts(
               rootOf(grant),
               signIn,
               group && { group, clock },
+              config.git,
             );
           } catch (error) {
             if (!(error instanceof ProgramFailed)) throw error;

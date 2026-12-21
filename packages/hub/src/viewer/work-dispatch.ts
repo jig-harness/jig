@@ -153,7 +153,7 @@ export function workDispatchActions(
     signal: AbortSignal,
   ) {
     if (hub.readUpToDate(target)) return;
-    const refreshed = await source.refresher.refresh(target, signal);
+    const refreshed = await source.refresher.refresh(target, signal, "pickup");
     if (refreshed.kind === "absent") throw new RequestRefusal("not-found");
     if (refreshed.kind === "refused") throw mapDispatchRefusal(refreshed.code);
     if (refreshed.kind === "unread") throw mapDispatchRefusal(refreshed.reason);
@@ -201,6 +201,7 @@ export function workDispatchActions(
           throw new RequestRefusal("quarantine-active");
         const bound = await source.scope.check(
           repositorySubject(source, repository),
+          true,
         );
         if (bound.kind === "outside") throw new RequestRefusal("not-found");
         if (bound.kind === "unavailable")

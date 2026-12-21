@@ -54,6 +54,7 @@ const FIXED: Readonly<Record<string, string>> = {
   [MANAGED_MARK]: "1",
   GH_CONFIG_DIR: `${devNull}/jig`,
   GIT_ALLOW_PROTOCOL: "file",
+  GIT_ATTR_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: devNull,
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_TERMINAL_PROMPT: "0",

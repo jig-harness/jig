@@ -2,7 +2,7 @@
 // commit: its index and working tree match the commit's tree, with nothing
 // staged, changed, missing or untracked except the installed dependency
 // directories (dependencies.ts). Reads the worktree's git files and the files
-// on disk, never a process, and refuses anything it cannot read.
+// on disk, and uses Git in a private directory for built-in conversions.
 // The scan captures one identity of every path it read, and its confirmation
 // rechecks that identity synchronously before the agent starts.
 import { createHash } from "node:crypto";
@@ -12,7 +12,7 @@ import {
   lstatSync,
   readSync,
   readlinkSync,
-  type Stats,
+  type BigIntStats,
 } from "node:fs";
 import { join } from "node:path";
 import { openRegularFile, readRegular, readRegularSync } from "./bounded.ts";
@@ -24,6 +24,11 @@ import {
   gitIgnore,
   type GitIgnore,
 } from "./git-ignore.ts";
+import {
+  checkoutConversions,
+  type CheckoutConversions,
+  type ConversionConfig,
+} from "./git-conversions.ts";
 import type { GitObjects } from "./git-objects.ts";
 import { type Identity, identityOf, sameIdentity } from "./identity.ts";
 import { listDirectory } from "./listing.ts";
@@ -328,6 +333,7 @@ interface FileDigest {
 async function fileSha1(
   path: string,
   what: string,
+  chunk: Buffer,
   checkpoint?: Checkpoint,
 ): Promise<FileDigest> {
   checkPoint(checkpoint);
@@ -338,7 +344,6 @@ async function fileSha1(
     const big = fstatSync(opened.fd, { bigint: true });
     const hash = createHash("sha1");
     hash.update(`blob ${stat.size}\0`);
-    const chunk = Buffer.allocUnsafe(64 * 1024);
     let total = 0;
     let reads = 0;
     for (;;) {
@@ -370,8 +375,12 @@ function stagedProblem(
 ): string | undefined {
   if (entries.length !== files.size)
     return "does not match its checked-out commit";
+  const seen = new Set<string>();
   for (const [index, entry] of entries.entries()) {
     if (index > 0 && index % 256 === 0) checkPoint(checkpoint);
+    if (seen.has(entry.path))
+      return `has duplicate index entries for ${entry.path}`;
+    seen.add(entry.path);
     const expected = files.get(entry.path);
     if (expected === undefined)
       return `has ${entry.path} staged, which its checked-out commit does not hold`;
@@ -392,7 +401,7 @@ function symlinkProblem(
   full: string,
   path: string,
   entry: IndexEntry,
-  stat: Stats,
+  stat: BigIntStats,
   checkpoint?: Checkpoint,
 ): EntryCheck {
   checkPoint(checkpoint);
@@ -414,34 +423,65 @@ async function fileEntryProblem(
   full: string,
   path: string,
   entry: IndexEntry,
-  stat: Stats,
-  identity: Identity,
+  stat: BigIntStats,
+  walk: Walk,
   checkpoint?: Checkpoint,
 ): Promise<EntryCheck> {
   if (entry.mode === SYMLINK)
     return symlinkProblem(full, path, entry, stat, checkpoint);
   if (!FILE_MODES.has(entry.mode) || !stat.isFile())
     return { problem: `has ${path} changed from its checked-out commit` };
-  if (((stat.mode & 0o100) !== 0) !== (entry.mode === 0o100755))
+  if (((stat.mode & 0o100n) !== 0n) !== (entry.mode === 0o100755))
     return { problem: `has ${path} changed from its checked-out commit` };
   // Writing to it would change the file at its other name.
-  if (stat.nlink > 1)
+  if (stat.nlink > 1n)
     return {
       problem: `shares the file ${path} with another place by a hard link`,
     };
-  const read = await fileSha1(full, `the file ${path}`, checkpoint);
+  const read = await fileSha1(full, `the file ${path}`, walk.chunk, checkpoint);
   if (read.digest === undefined)
     return {
       problem: read.problem ?? `cannot read ${path} (unknown error)`,
     };
-  if (read.identity === undefined || !sameIdentity(read.identity, identity))
+  if (
+    read.identity === undefined ||
+    !sameIdentity(read.identity, identityOf(stat))
+  )
     return { problem: `has ${path} changed from its checked-out commit` };
-  return read.digest === entry.sha
-    ? { identity: read.identity }
-    : { problem: `has ${path} changed from its checked-out commit` };
+  return compareFile(walk, entry, read.digest, read.identity, checkpoint);
+}
+
+async function compareFile(
+  { conversions, chunk }: Walk,
+  { path, sha }: IndexEntry,
+  digest: string,
+  identity: Identity,
+  checkpoint?: Checkpoint,
+): Promise<EntryCheck> {
+  const { directory, paths, filters } = conversions;
+  const expected =
+    directory !== undefined && paths.has(path)
+      ? await fileSha1(
+          join(directory, path),
+          `Git's checkout of ${path}`,
+          chunk,
+          checkpoint,
+        )
+      : { digest: sha };
+  if (digest === expected.digest) return { identity };
+  const filter = filters.get(path);
+  return {
+    problem:
+      expected.problem ??
+      (filter === undefined
+        ? `has ${path} changed from its checked-out commit`
+        : `has ${path} which uses the external Git filter ${filter}; its checkout bytes cannot be verified without running the filter`),
+  };
 }
 
 interface Walk {
+  readonly conversions: CheckoutConversions;
+  readonly chunk: Buffer;
   readonly byPath: ReadonlyMap<string, IndexEntry>;
   readonly seen: Set<string>;
   readonly identities: Map<string, Identity>;
@@ -493,14 +533,13 @@ async function visitEntry(
   const path = prefix === "" ? name : `${prefix}/${name}`;
   if (path === ".git") return undefined;
   const full = join(dir, name);
-  let stat: Stats;
-  let identity: Identity;
+  let stat: BigIntStats;
   try {
-    stat = lstatSync(full);
-    identity = identityOf(lstatSync(full, { bigint: true }));
+    stat = lstatSync(full, { bigint: true });
   } catch (error) {
     return `cannot read ${path} (${errorName(error)})`;
   }
+  const identity = identityOf(stat);
   const entry = walk.byPath.get(path);
   if (stat.isDirectory())
     return visitDirectory(walk, { path, full, name, entry, identity });
@@ -517,7 +556,7 @@ async function visitEntry(
     path,
     entry,
     stat,
-    identity,
+    walk,
     checkpoint,
   );
   if (checked.problem !== undefined) return checked.problem;
@@ -539,6 +578,7 @@ interface WalkResult {
 
 /** What a scan of the working tree is given. */
 interface WalkPlace {
+  readonly conversions: CheckoutConversions;
   readonly workspace: string;
   readonly entries: readonly IndexEntry[];
   readonly objects: GitObjects;
@@ -568,6 +608,8 @@ function newWalk(place: WalkPlace, checkpoint?: Checkpoint): Walk {
   });
   return {
     byPath,
+    conversions: place.conversions,
+    chunk: Buffer.allocUnsafe(64 * 1024),
     seen: new Set(),
     identities,
     links,
@@ -641,6 +683,7 @@ interface WorktreeIdentity {
 
 /** A verified worktree, whose identity can be rechecked synchronously. */
 export interface WorktreeVerified {
+  readonly conversionConfig: ConversionConfig;
   /** Why the worktree is no longer the one the scan verified, or `undefined`. */
   confirm(checkpoint?: Checkpoint): string | undefined;
   /** A digest of what the scan accepted below the installed dependency directories. */
@@ -826,8 +869,14 @@ export async function verifyWorktree(
   if (!index.ok) return index;
   const staged = stagedProblem(index.entries, files.files, checkpoint);
   if (staged !== undefined) return problem(staged);
+  const regular = [...files.files].flatMap(([path, entry]) =>
+    FILE_MODES.has(entry.mode) ? [{ path, ...entry }] : [],
+  );
+  const converted = await checkoutConversions(place, regular, checkpoint);
+  if ("problem" in converted) return problem(converted.problem);
+  using conversions = converted;
   const walked = await workingTreeProblem(
-    { ...place, entries: index.entries },
+    { ...place, entries: index.entries, conversions },
     checkpoint,
   );
   if (walked.problem !== undefined) return problem(walked.problem);
@@ -841,6 +890,7 @@ export async function verifyWorktree(
     ok: true,
     value: {
       dependencies: walked.dependencies,
+      conversionConfig: conversions.config,
       confirm: (at) =>
         confirmIndex(gitDir, identity, at) ??
         excludeProblem(commonDir, identity.exclude, at) ??
