@@ -145,6 +145,18 @@ function stringList(v: unknown): v is string[] {
 
 type Entry = Record<string, unknown>;
 
+/** Only integer and number value checks enforce min and max. */
+function boundsProblem(entry: Entry): string | null {
+  for (const key of ["min", "max"]) {
+    const bound = entry[key];
+    if (bound === undefined) continue;
+    if (typeof bound !== "number") return `${key} must be a number`;
+    if (entry.type !== "integer" && entry.type !== "number")
+      return `${key} applies only to integer and number`;
+  }
+  return null;
+}
+
 const SPEC_KEYS = new Set([
   "type",
   "one_of",
@@ -212,8 +224,7 @@ function validSpec(spec: unknown): boolean {
     );
   if (!isType(spec.type)) return false;
   if (Object.keys(spec).some((k) => !SPEC_KEYS.has(k))) return false;
-  if (spec.min !== undefined && typeof spec.min !== "number") return false;
-  if (spec.max !== undefined && typeof spec.max !== "number") return false;
+  if (boundsProblem(spec) !== null) return false;
   if (!validNested(spec)) return false;
   if (!validSpecPattern(spec.type, spec.pattern)) return false;
   return spec.values_type === undefined
@@ -288,14 +299,7 @@ const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
     e.values !== undefined && !stringList(e.values)
       ? "values must be a list of words"
       : null,
-  (e) =>
-    e.min !== undefined && typeof e.min !== "number"
-      ? "min must be a number"
-      : null,
-  (e) =>
-    e.max !== undefined && typeof e.max !== "number"
-      ? "max must be a number"
-      : null,
+  boundsProblem,
   (e) =>
     e.excluded !== undefined &&
     (e.type !== "integer" ||

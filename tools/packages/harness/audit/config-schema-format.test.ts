@@ -114,6 +114,43 @@ describe("the schema's own format", () => {
       ).toEqual([expect.stringContaining("must be a number ≥ 0 and ≤ 1")]);
   });
 
+  const incompatibleBounds = [
+    ["min", "string"],
+    ["max", "string"],
+    ["min", "map"],
+    ["max", "map"],
+  ] as const;
+  test.each(incompatibleBounds)("rejects %s on a %s field", (bound, type) => {
+    expect(() => parseSchema(withField({ type, [bound]: 0 }))).toThrow(
+      `config schema: a.b: ${bound} applies only to integer and number`,
+    );
+  });
+
+  test.each(incompatibleBounds)(
+    "rejects %s on a nested %s type",
+    (bound, type) => {
+      expect(() =>
+        parseSchema(
+          withField({ type: "map", values_type: { type, [bound]: 0 } }),
+        ),
+      ).toThrow("config schema: a.b: values_type must be a type");
+    },
+  );
+
+  test("a nested integer enforces its bounds", () => {
+    const bounded = parseSchema(
+      withField({
+        type: "map",
+        values_type: { type: "integer", min: 1, max: 2 },
+      }),
+    );
+    expect(checkConfig({ a: { b: { x: 1, y: 2 } } }, bounded)).toEqual([]);
+    for (const x of [0, 3])
+      expect(
+        checkConfig({ a: { b: { x } } }, bounded).map((f) => f.id),
+      ).toEqual(["type:a.b"]);
+  });
+
   test("a default is a value the field accepts", () => {
     expect(() =>
       parseSchema(withField({ type: "enum", values: ["a"], default: "b" })),
