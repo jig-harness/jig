@@ -30,9 +30,9 @@ import shipped from "./catalog.yaml" with { type: "text" };
 const USAGE = "usage: jig models [<model>] [--json]";
 const SHIPPED_PATH = "the shipped profiles";
 /** The installation's own file, in its Jig home. */
-export const OWN_FILE = "models.yaml";
+const OWN_FILE = "models.yaml";
 /** A fact older than this is marked: a vendor ships a model about monthly. */
-export const OLD_AFTER_DAYS = 30;
+const OLD_AFTER_DAYS = 30;
 /** Fewer runs than this say little about a model. */
 const FIRM_RUNS = 30;
 

@@ -1,7 +1,8 @@
 // Scope: the model profiles: which files the loader refuses, how an
 // installation's file lies over the shipped one, and what a person is shown.
-import { describe as group, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { describe as group, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   findProfile,
@@ -10,7 +11,7 @@ import {
   readProfiles,
   tierOf,
 } from "../models/catalog.ts";
-import { describe, driftOf, overview } from "../models/command.ts";
+import { describe, driftOf, overview, runModels } from "../models/command.ts";
 
 const TODAY = "2026-12-21";
 
@@ -240,4 +241,75 @@ test("the shipped profiles are accepted and found by a supplier's identifier", (
   );
   expect(findProfile(profiles, "melious/glm-5.3")?.[0]).toBe("glm-5.3");
   expect(findProfile(profiles, "no-such-model")).toBeUndefined();
+});
+
+group("jig models", () => {
+  /** What the command answers in a Jig home that has `own` as its file. */
+  function answer(args: readonly string[], own?: string) {
+    const home = mkdtempSync(join(tmpdir(), "jig-models-"));
+    const out = spyOn(console, "log").mockReturnValue(undefined);
+    const err = spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      if (own !== undefined) writeFileSync(join(home, "models.yaml"), own);
+      const code = runModels(args, home);
+      return {
+        code,
+        out: out.mock.calls.flat().join("\n"),
+        err: err.mock.calls.flat().join(""),
+      };
+    } finally {
+      out.mockRestore();
+      err.mockRestore();
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+
+  test("lists the shipped models where the installation has no file", () => {
+    const { code, out } = answer([]);
+    expect(code).toBe(0);
+    expect(out).toContain("claude-opus-5-5: strategic; default effort medium");
+  });
+
+  test("prints one model as JSON with the installation's value and layer", () => {
+    const { code, out } = answer(
+      ["gpt-6.2-sol", "--json"],
+      ownFile(
+        '    sources:\n      ours: { url: "https://example.com/ours", read_on: 2026-12-21 }\n    context_tokens: { value: 5, from: ours }\n',
+      ),
+    );
+    expect(code).toBe(0);
+    const { models } = JSON.parse(out);
+    expect(Object.keys(models)).toEqual(["gpt-6.2-sol"]);
+    expect(models["gpt-6.2-sol"].tier).toBe("strategic");
+    expect(models["gpt-6.2-sol"].facts.context_tokens).toMatchObject({
+      value: 5,
+      layer: "installation",
+    });
+  });
+
+  test.each([
+    [
+      "a model nobody described",
+      ["no-such-model"],
+      undefined,
+      "no profile for no-such-model",
+    ],
+    [
+      "an option it does not have",
+      ["--colour"],
+      undefined,
+      "usage: jig models",
+    ],
+    [
+      "an installation's file it cannot read as profiles",
+      [],
+      "version: 3",
+      "models.yaml: models: expected a value",
+    ],
+  ] as const)("refuses %s", (_, args, own, reason) => {
+    const { code, out, err } = answer(args, own);
+    expect(code).not.toBe(0);
+    expect(out).toBe("");
+    expect(err).toContain(reason);
+  });
 });

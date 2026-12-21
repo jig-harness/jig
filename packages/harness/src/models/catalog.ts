@@ -370,7 +370,7 @@ const measurement: Read<Measurement> = (value, at) => {
   return read;
 };
 
-const family: Read<Family> = (value, at) => {
+const familyIn: Read<Family> = (value, at) => {
   const read = fields<Family>(value, at, { runtime: line, alias: line }, [
     "runtime",
     "alias",
@@ -409,7 +409,7 @@ const profileOf =
     return {
       ...optional("name", line),
       ...optional("maker", line),
-      ...optional("family", family),
+      ...optional("family", familyIn),
       ...optional("scores", listOf(scoreOf(sources, layer))),
       ...optional("measured", listOf(measurement)),
       ...optional("suppliers", (each, where) =>
@@ -459,32 +459,49 @@ function refusing<T>(
   }
 }
 
+function mergedSupplier(
+  at: string,
+  base: Partial<Supplier> | undefined,
+  over: Partial<Supplier>,
+): Supplier {
+  return {
+    ids: over.ids ?? base?.ids ?? refuse(`${at}.ids`, "a value"),
+    harnesses:
+      over.harnesses ?? base?.harnesses ?? refuse(`${at}.harnesses`, "a value"),
+    facts: { ...base?.facts, ...over.facts },
+  };
+}
+
+function mergedSuppliers(at: string, base: Partly, over: Partly) {
+  const offers = { ...base.suppliers, ...over.suppliers };
+  if (Object.keys(offers).length === 0) refuse(at, "at least one supplier");
+  return Object.fromEntries(
+    Object.entries(offers).map(([key, offer]) => [
+      key,
+      mergedSupplier(`${at}.${key}`, base.suppliers?.[key], offer),
+    ]),
+  );
+}
+
 function merged(at: string, base: Partly, over: Partly): Profile {
-  const { name = base.name, maker = base.maker } = over;
-  const suppliers = { ...base.suppliers };
-  for (const [key, offer] of Object.entries(over.suppliers ?? {})) {
-    const known = suppliers[key];
-    const where = `${at}.suppliers.${key}`;
-    suppliers[key] = {
-      ids: offer.ids ?? known?.ids ?? refuse(`${where}.ids`, "a value"),
-      harnesses:
-        offer.harnesses ??
-        known?.harnesses ??
-        refuse(`${where}.harnesses`, "a value"),
-      facts: { ...known?.facts, ...offer.facts },
-    };
-  }
-  if (Object.keys(suppliers).length === 0)
-    refuse(`${at}.suppliers`, "at least one supplier");
-  const ownFamily = over.family ?? base.family;
+  const {
+    name,
+    maker,
+    family,
+    scores = [],
+    measured = [],
+  } = {
+    ...base,
+    ...over,
+  };
   return {
     name: name ?? refuse(`${at}.name`, "a value"),
     maker: maker ?? refuse(`${at}.maker`, "a value"),
-    ...(ownFamily === undefined ? {} : { family: ownFamily }),
+    ...(family === undefined ? {} : { family }),
     facts: { ...base.facts, ...over.facts },
-    scores: over.scores ?? base.scores ?? [],
-    suppliers,
-    measured: over.measured ?? base.measured ?? [],
+    scores,
+    suppliers: mergedSuppliers(`${at}.suppliers`, base, over),
+    measured,
   };
 }
 
