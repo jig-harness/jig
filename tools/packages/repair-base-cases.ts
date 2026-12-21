@@ -19,10 +19,10 @@ import {
 } from "./repair-rounds-fixture.ts";
 
 const BASE_BRANCH = "hub-1.0";
-const POLICY = "pull_requests: { merge: { protected_paths: [] } }";
+const POLICY = "pull_requests: { publish: { protected_paths: [] } }";
 
 const GUARD_README =
-  "pull_requests: { merge: { protected_paths: ['README.md'] } }";
+  "pull_requests: { publish: { protected_paths: ['README.md'] } }";
 const DASHBOARD_PREVIEW = { dashboardApproval: true };
 
 function recordBase({ forge, review }: Rounds, policy = POLICY) {

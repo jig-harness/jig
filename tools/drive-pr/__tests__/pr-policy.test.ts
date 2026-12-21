@@ -94,6 +94,15 @@ describe("parsePrPolicy", () => {
     });
   });
 
+  it("accepts pull_requests.publish alongside merge", () => {
+    expect(() =>
+      policy({
+        merge: { protected_paths: ["packages/hub/**"] },
+        publish: { protected_paths: ["scripts/ci/**"] },
+      }),
+    ).not.toThrow();
+  });
+
   it("reads a title pattern with its format", () => {
     expect(
       policy({ title_format: "pattern", title_pattern: "{key}: {summary}" }),
