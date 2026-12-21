@@ -192,3 +192,113 @@ test("only viewers of waiting work get its recovery time, without an account nam
     "capacityWaitUntilMs",
   );
 });
+
+test("the Hub stops reporting an expired account window even before the host reports again", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "budget-expiry");
+  const host = await openHost(scratch, hub).join();
+  const nowMs = scratch.clock.now();
+  const shortReset = nowMs + 60_000;
+  const weeklyReset = nowMs + 86_400_000;
+  const tell = signedBy(
+    host,
+    hub.pin,
+    scratch.clock,
+    "/v1/status",
+    frame("host.status", {
+      hostSampleSeq: 1,
+      sampledAtMs: nowMs,
+      totalSlots: 2,
+      availableSlots: 2,
+      activeAttempts: 0,
+      degraded: false,
+      accountBudgets: [
+        {
+          name: "Team Codex",
+          provider: "openai",
+          shared: false,
+          readAtMs: nowMs,
+          limitUntilMs: null,
+          windows: [
+            {
+              name: "short",
+              usedPercent: 77,
+              resetsAtMs: shortReset,
+              reservePercent: 15,
+            },
+            {
+              name: "weekly",
+              usedPercent: 25,
+              resetsAtMs: weeklyReset,
+              reservePercent: null,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  expect((await tell()).status).toBe(200);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    fleetScope: "all",
+  });
+  const read = () =>
+    ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      asAlice,
+      frame("viewer.snapshot", { views: ["health"] }),
+    );
+  scratch.advance(60_000);
+  expect(await read()).toMatchObject({
+    status: 200,
+    payload: {
+      health: {
+        accounts: [
+          {
+            name: "Team Codex",
+            readAtMs: nowMs,
+            windows: [
+              {
+                name: "short",
+                usedPercent: null,
+                resetsAtMs: null,
+                reservePercent: 15,
+              },
+              {
+                name: "weekly",
+                usedPercent: 25,
+                resetsAtMs: weeklyReset,
+                reservePercent: null,
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  scratch.advance(86_400_000);
+  expect(await read()).toMatchObject({
+    status: 200,
+    payload: {
+      health: {
+        accounts: [
+          {
+            name: "Team Codex",
+            readAtMs: null,
+            windows: [
+              {
+                name: "short",
+                usedPercent: null,
+                resetsAtMs: null,
+                reservePercent: 15,
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+});

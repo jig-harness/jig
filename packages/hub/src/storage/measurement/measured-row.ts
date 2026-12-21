@@ -67,7 +67,12 @@ const only = (names: readonly string[], value: unknown): Fields =>
     ),
   );
 
-function itemDetails({ details }: Pick<Evidence, "details">): Fields {
+function itemDetails({
+  source,
+  details,
+}: Pick<Evidence, "source" | "details">): Fields {
+  if (source === "forge-review-page")
+    return { page: fields(details.page) ?? {} };
   const observation = fields(details.observation) ?? {};
   const { approvalEvidence: approval } = observation;
   return {
