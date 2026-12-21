@@ -13,6 +13,7 @@ import {
   mayAnswerLater,
   type ReleaseReason,
   type Renewal,
+  signatureRetries,
 } from "./hub.ts";
 import { keepLease, pause, untilAnswered } from "./lease.ts";
 import type { ClaimRecord } from "./linear-claim.ts";
@@ -103,12 +104,17 @@ export async function runHost(
   const attempts = hostAttempts(ports, seats, runners, ending, status.place);
 
   async function patiently(ask: () => Promise<unknown>) {
+    const signatures = signatureRetries();
     for (;;)
       try {
         await ask();
         return;
       } catch (error) {
-        if (!mayAnswerLater(error) || ending.aborted) throw error;
+        if (
+          ending.aborted ||
+          (!mayAnswerLater(error) && !signatures.allows(error))
+        )
+          throw error;
         log("hub-unavailable", { reason: String(error) });
         await pause(RETRY_MS, ending);
       }
@@ -377,6 +383,7 @@ export async function runHost(
 
   async function follow() {
     let cursor: string | null = null;
+    const signatures = signatureRetries();
     while (!ending.aborted) {
       status.checkPause();
       recoverNowAndThen();
@@ -394,6 +401,7 @@ export async function runHost(
       const signal = AbortSignal.any([ending, poll.signal]);
       try {
         const batch = await hub.feed(cursor, signal);
+        signatures.reset();
         ({ cursor } = batch);
         wakeOpenOnReset(batch.reset);
         receive(batch.events);
@@ -401,7 +409,8 @@ export async function runHost(
         if (signal.aborted) continue;
         if (error instanceof HubRefusal && error.code === "invalid-cursor")
           cursor = null;
-        else if (!mayAnswerLater(error)) throw error;
+        else if (!mayAnswerLater(error) && !signatures.allows(error))
+          throw error;
         log("feed-failed", { reason: String(error) });
         await pause(RETRY_MS, signal);
       }

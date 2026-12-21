@@ -63,6 +63,29 @@ export const mayAnswerLater = (error: unknown): boolean =>
       error.code,
     ));
 
+/** How many consecutive signature-expired refusals a loop waits out before ending. */
+const MAX_SIGNATURE_RETRIES = 3;
+
+/** Bounded retry allowance for transient signature-expired refusals. */
+export function signatureRetries() {
+  let failures = 0;
+  return {
+    allows(error: unknown): boolean {
+      if (
+        !(error instanceof HubRefusal) ||
+        error.code !== "signature-expired" ||
+        failures >= MAX_SIGNATURE_RETRIES
+      )
+        return false;
+      failures += 1;
+      return true;
+    },
+    reset() {
+      failures = 0;
+    },
+  };
+}
+
 const ENDED = [
   "incarnation-fenced",
   "credential-revoked",

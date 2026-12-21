@@ -243,23 +243,31 @@ export function createHubClient(
   }
 
   /** One signed request and its reply, refusals included. A hub that recovered
-   * since the last one first tells its new epoch, and the request is signed
-   * again under it. */
+   * since the last one first tells its new epoch, and a signature whose window
+   * passed in flight is signed again once with a fresh clock. */
   async function exchange(
     path: string,
     body: string,
     signer: HostSigner,
     limits?: RequestLimits,
   ): Promise<string> {
-    const reply = await signedOnce(path, body, signer, limits);
-    const message = parsed(reply);
-    if (
-      !isErrorEnvelope(message) ||
-      message.payload.code !== "stale-recovery-epoch"
-    )
+    let fetchedEpoch = false;
+    let resigned = false;
+    for (;;) {
+      const reply = await signedOnce(path, body, signer, limits);
+      const message = parsed(reply);
+      if (!isErrorEnvelope(message)) return reply;
+      if (message.payload.code === "stale-recovery-epoch" && !fetchedEpoch) {
+        fetchedEpoch = true;
+        await fetchEpoch(limits);
+        continue;
+      }
+      if (message.payload.code === "signature-expired" && !resigned) {
+        resigned = true;
+        continue;
+      }
       return reply;
-    await fetchEpoch(limits);
-    return await signedOnce(path, body, signer, limits);
+    }
   }
 
   return {
