@@ -351,6 +351,18 @@ export function createSourceRefresher(
     );
   }
 
+  /** A managed pull uses the reserve, so another pull's spent share says
+   * nothing about it. */
+  function laneOf(pending: SourceTarget) {
+    const priority = readerOf(pending)?.isManaged?.(pending)
+      ? ("repair" as const)
+      : undefined;
+    return {
+      priority,
+      quota: `${quotaOf(pending)}:${priority ?? "background"}`,
+    };
+  }
+
   return {
     refresh,
     refreshBatch,
@@ -375,12 +387,7 @@ export function createSourceRefresher(
           if (signal?.aborted || results.length === limit) return results;
           passed.add(target);
           const pending = { partition, target };
-          // A managed pull uses the reserve, so another pull's spent share
-          // says nothing about it.
-          const priority = readerOf(pending)?.isManaged?.(pending)
-            ? "repair"
-            : undefined;
-          const quota = `${quotaOf(pending)}:${priority ?? "background"}`;
+          const { priority, quota } = laneOf(pending);
           // It would only meet the same spent quota as the one before it.
           if (spent.has(quota)) continue;
           const result = await refresh(pending, signal, priority);
