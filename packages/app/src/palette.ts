@@ -1,5 +1,5 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { focusTarget, h, link, words } from "./dom.ts";
+import { closesOutside, focusTarget, h, link, words } from "./dom.ts";
 import { icon } from "./icons.ts";
 import type { LetterKeys } from "./keyboard.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
@@ -56,18 +56,7 @@ export class SearchPalette {
     this.#showKeys();
     trigger.addEventListener("click", () => this.open());
     close.addEventListener("click", () => this.root.close());
-    this.root.addEventListener("click", (event) => {
-      if (event.target === this.root) {
-        const bounds = this.root.getBoundingClientRect();
-        if (
-          event.clientX < bounds.left ||
-          event.clientX > bounds.right ||
-          event.clientY < bounds.top ||
-          event.clientY > bounds.bottom
-        )
-          this.root.close();
-      }
-    });
+    closesOutside(this.root);
     this.root.addEventListener("close", () => {
       this.#cancel();
       this.#input.value = "";

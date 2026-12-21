@@ -1,5 +1,6 @@
 @import "./activity.css";
 @import "./queue.css";
+@import "./account.css";
 
 @font-face {
   font-family: Manrope;
@@ -200,10 +201,6 @@ small { font-size: 11.5px; font-weight: 500; }
 .app-tool:focus-within:has(:focus-visible) { outline: 2px solid var(--accent); }
 .search-button { padding-inline: 12px; }
 .search-button kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; color: inherit; }
-.theme-control { position: relative; cursor: pointer; }
-.theme-control > span { display: flex; }
-.theme-control select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
-.theme-control option { background: var(--panel); color: var(--text); }
 .connection { display: flex; align-items: center; gap: 7px; margin-inline-end: 8px; color: var(--muted); font-size: 12px; }
 .connection::before {
   width: 7px;
