@@ -10,7 +10,7 @@ import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import { answerErrors, members, nextCursor, wholeList } from "./graphql.ts";
 import { type PageReader, type ReadOutcome, unread } from "./read.ts";
-import { type Json, stableId } from "./values.ts";
+import { type Json, stableId, text } from "./values.ts";
 
 /** A pull request with more comments than these pages hold is not judged. */
 const MAX_PAGES = 20;
@@ -83,4 +83,12 @@ export async function readEarlierLine(
     cursor = next;
   }
   return ok(null);
+}
+
+/** Who opened the pull request, as GitHub writes the name in its REST answers.
+ * A person can have the login that an app shows without `[bot]`. */
+export function authorOf(pull: Json): string | undefined {
+  const author = object(pull.author);
+  const login = text(author?.login, 100);
+  return login && author?.__typename === "Bot" ? `${login}[bot]` : login;
 }
