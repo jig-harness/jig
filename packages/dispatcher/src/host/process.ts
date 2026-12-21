@@ -104,6 +104,7 @@ function applyLimits(at: string, limits: AgentLimits): void {
 }
 
 function exceeded(at: string): GroupLimit | undefined {
+  // memory.max also triggers reclaim. An oom event records allocation failure.
   if (/^oom [1-9]/m.test(readFileSync(join(at, "memory.events.local"), "utf8")))
     return "memory";
   if (/^max [1-9]/m.test(readFileSync(join(at, "pids.events"), "utf8")))

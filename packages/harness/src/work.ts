@@ -248,6 +248,7 @@ function prelaunchEnding(order: Order, session: Session): Ending | undefined {
 function resourceLimitEnding(): Refusal | undefined {
   const group = process.env.JIG_ATTEMPT_AGENT_GROUP;
   if (group === undefined) return undefined;
+  // Only an oom event distinguishes allocation failure from reclaim.
   const memory = readFileSync(join(group, "memory.events.local"), "utf8");
   if (/^oom [1-9]/m.test(memory))
     return refuse("internal-defect", "The agent ran out of memory");

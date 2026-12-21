@@ -973,10 +973,12 @@ agent and everything it starts get 8 GiB of memory by default or 125% of
 `memory.perAgentMiB` rounded up to the next MiB, zero swap, and at most 512
 processes and threads (`MemoryMax`, `MemorySwapMax` and `TasksMax`). The
 attempt's outer group allows another 512 MiB and 64 tasks so the harness can
-finish cleanup after the agent hits its ceiling. A memory allocation failure
-at the ceiling or a denied process or thread creation ends the attempt and
-reports `agent-memory-limit`
-or `agent-tasks-limit`. The dispatcher clears the group before finishing the
+finish cleanup after the agent hits its ceiling. A kernel out-of-memory event
+at the memory ceiling ends the attempt with `agent-memory-limit`. A denied
+process or thread creation ends it with `agent-tasks-limit`. At the memory
+ceiling the kernel can reclaim memory and let the agent continue. An allocation
+that the kernel rejects without an out-of-memory event surfaces through the
+agent's usual result. The dispatcher clears the group before finishing the
 attempt. A host whose unit cannot delegate these controllers refuses to start.
 The standalone harness has no dispatcher-imposed ceilings.
 
