@@ -10,6 +10,7 @@ import {
 import { claudeLimits } from "./claude-limits.ts";
 import { lookAtCodex } from "./codex-sign-in.ts";
 import { type Installed, toolSetDrift } from "./installed.ts";
+import { lookAtOpencode } from "./opencode.ts";
 import { errorName } from "./refusal.ts";
 import { now } from "./time.ts";
 
@@ -63,7 +64,7 @@ async function limitsOf(
   fetchImpl?: typeof fetch,
 ): Promise<Limits> {
   if (id === "claude") return claudeLimits(env, fetchImpl);
-  if (id !== "codex" && id !== "antigravity")
+  if (id !== "codex" && id !== "antigravity" && id !== "opencode")
     return { state: "unknown", reason: "this tool cannot be asked beforehand" };
   const tool = installed.record.tools.find((one) => one.id === id);
   if (tool === undefined)
@@ -73,6 +74,7 @@ async function limitsOf(
   if (drift !== undefined) return { state: "unknown", reason: drift.reason };
   try {
     if (id === "antigravity") return await antigravityLimits(tool.program, env);
+    if (id === "opencode") return await lookAtOpencode(env);
     const look = await lookAtCodex(tool.program, env);
     return look.state === "ok"
       ? {
@@ -84,7 +86,7 @@ async function limitsOf(
   } catch (error) {
     return {
       state: "unknown",
-      reason: `the look at codex failed (${errorName(error)})`,
+      reason: `the look at ${id} failed (${errorName(error)})`,
     };
   }
 }

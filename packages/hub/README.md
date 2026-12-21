@@ -871,15 +871,17 @@ that a dashboard merge already replaced, its pull requests keep waiting for
 fresh facts. Any new commit on the branch frees them, such as one merge on
 GitHub.
 
-A finished pickup becomes its draft pull request at once: the pull request is
-where the change is checked, reviewed and gated by its merge. The publisher
-waits for the owner of the host only when the change touches a protected path,
-and before each repair round and follow-up. Protected paths are `.github/`,
-`.config/`, any `CODEOWNERS` file and any `hooks/` directory, plus
+A finished pickup, repair round or follow-up publishes at once: the pull
+request is where the change is checked, reviewed and gated by its merge. The
+publisher waits for the owner of the host only when the change touches a
+protected path (or any symbolic link or submodule). Protected paths are
+`.github/`, `.config/`, any `CODEOWNERS` file and any `hooks/` directory, plus
 `pull_requests.merge.protected_paths` in `.config/jig.yaml` on the branch the
-pull request goes into (the claim's managed base branch, otherwise the default
-branch). When that file is missing or cannot be read, every changed file is
-protected. `"approval": false` in the settings turns every wait off.
+pull request goes into (the merge target, or the default branch when none is
+recorded). What a conflict round only takes over from the base branch counts as
+none of its changes. When that file is missing or cannot be read, every changed file is
+protected, and the policy is checked again right before an unasked write.
+`"approval": false` in the settings turns every wait off.
 
 On the host, these commands show and approve what waits:
 

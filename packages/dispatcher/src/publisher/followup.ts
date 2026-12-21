@@ -3,8 +3,10 @@
 // comment on the issue of the merge, and closing it. The rest is named to the
 // owner, who approves the exact texts. Every write carries a hidden mark of the
 // merge, so none is made twice, not even by another try.
+import { combineFiles } from "./dashboard-preview.ts";
 import { carryOut, type Work } from "./work.ts";
 import type { AppliedProof, TrackerTarget } from "./effects.ts";
+import type { ChangedFile, gitRepository } from "./git.ts";
 import { parseLinearWorkId } from "./linear.ts";
 import type { FollowupTracker } from "./linear-tracker.ts";
 import { type Marks, marksOf } from "./marks.ts";
@@ -20,7 +22,7 @@ import type {
   PreparedFollowup,
   TrackerWrite,
 } from "./publications.ts";
-import type { Written } from "./tracker.ts";
+import type { Tracker, Written } from "./tracker.ts";
 
 type Update = ReturnType<typeof readFollowup>["updates"][number];
 type Filing = Extract<Update, { action: "create-followup" }>;
@@ -219,6 +221,7 @@ export async function prepareFollowup(
 ): Promise<
   Pick<Prepared, "title" | "body" | "baseBranch" | "branch"> & {
     followup: PreparedFollowup;
+    commits?: number;
   }
 > {
   const { repo, baseSha: mergeSha } = claim;
@@ -259,6 +262,7 @@ export async function prepareFollowup(
     body: comment.text,
     baseBranch,
     branch: baseBranch,
+    ...(shown.commits !== undefined ? { commits: shown.commits } : {}),
     followup: {
       prNumber,
       issue,
@@ -366,6 +370,37 @@ function makeWrite(
   }
 }
 
+/** All files changed across the merged pull request's commits, or undefined
+ * when a multi-commit single-parent merge cannot be bounded safely. */
+export async function followupFiles(
+  {
+    git,
+    tracker,
+  }: {
+    readonly git: Pick<
+      ReturnType<typeof gitRepository>,
+      "parents" | "commitFiles" | "recentCommitFiles"
+    >;
+    readonly tracker: Pick<Tracker, "pullFiles">;
+  },
+  prNumber: number,
+  mergeSha: string,
+  commits: number | undefined,
+): Promise<ChangedFile[] | undefined> {
+  const [parents, files] = await Promise.all([
+    git.parents(mergeSha),
+    git.commitFiles(mergeSha),
+  ]);
+  if (parents.length !== 1 || commits === 1) return files;
+  if (commits === undefined || commits < 1 || commits > 20) return undefined;
+  const listed = await tracker.pullFiles(prNumber);
+  if (!listed) return undefined;
+  const recent = await git.recentCommitFiles(mergeSha, commits);
+  const seen = new Set(recent.map(({ path }) => path));
+  if (listed.some((path) => !seen.has(path))) return undefined;
+  return combineFiles(files, recent);
+}
+
 const WHAT: Readonly<Record<TrackerWrite["action"], string>> = {
   "create-followup": "Filing an issue",
   comment: "Commenting on the issue",
@@ -383,9 +418,11 @@ export async function carryFollowup(
     readonly token: Work["token"];
     readonly label: string;
     readonly now: () => number;
+    /** What must still hold right before each write. */
+    readonly recheck: (() => Promise<void>) | undefined;
   },
 ) {
-  const { isReverted, tracker, token, label, now } = deps;
+  const { isReverted, tracker, token, label, now, recheck } = deps;
   const wroteAt = (revision: number): AppliedProof => ({
     kind: "tracker-write-applied",
     trackerRevision: revision,
@@ -436,6 +473,7 @@ export async function carryFollowup(
                 },
               };
         },
+        recheck,
       );
     } catch (error) {
       // The refused write alone ends the follow-up here, and nothing else that

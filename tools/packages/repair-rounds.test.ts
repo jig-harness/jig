@@ -393,16 +393,12 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                   replyOf("PRRT_browser", "Clarified it."),
                 ]);
 
+                // A reply-only round changes no files, so it publishes without
+                // approval.
                 review.open("PRRT_reply", "What about the example?");
                 review.check("SUCCESS");
                 planAnswer(world, "PRRT_reply", "It still applies.");
                 await world.tell();
-                await world.waiting(PULL, "approval");
-                await openReview();
-                expect(await detail.textContent()).not.toContain(
-                  "protected paths",
-                );
-                await button("Publish").click();
                 await world.event("released", PULL, 2);
                 expect(forge.pushes).toBe(2);
                 expect(review.replies().at(-1)).toEqual(
@@ -459,8 +455,10 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.waiting(PULL, "approval");
                 await openReview();
                 const listed = await detail.locator("li").allTextContents();
-                for (const path of ["EXTRA.md", "SIDE.md", "BASE-NOTE.md"])
+                for (const path of ["EXTRA.md", "SIDE.md"])
                   expect(listed).toContain(path);
+                // The base branch changed this one alone, not the round.
+                expect(listed).not.toContain("BASE-NOTE.md");
                 await button("Publish").click();
                 await world.event("released", PULL, 5);
                 expect(parents(world)).toEqual([conflictHead, conflictBase]);
@@ -555,11 +553,10 @@ test.skipIf(isSkipped)(
           replyOf("PRRT_two"),
         ]);
 
-        // The second round only replies.
+        // The second round only replies, so it needs no approval.
         planAnswer(world, "PRRT_two", "It is meant so.");
         review.check("SUCCESS");
         await world.tell();
-        await world.approveRound();
         await world.event("released", PULL, 2);
         expect(forge.pushes).toBe(2);
         expect(review.replies()).toEqual([

@@ -114,3 +114,29 @@ test("a recorded Publish does not send the person to a computer", async () => {
   expect(view.root.querySelector("button")).toBeNull();
   view.dispose();
 });
+
+test("a moved round does not send the person to a computer", async () => {
+  const content = {
+    commit: "a".repeat(40),
+    title: "Repair the failed checks of #41 (round 1)",
+    body: "",
+    files: [".config/jig.yaml"],
+    protectedFiles: [".config/jig.yaml"],
+  };
+  const digest = `sha256:${createHash("sha256").update(publicationPreviewBytes(content)).digest("hex")}`;
+  const view = new PublicationReview({
+    publication: async () => ({
+      preview: { ...content, digest },
+      attempt: 1,
+      canApprove: false,
+      canWithdraw: false,
+      roundMoved: true,
+    }),
+  } as unknown as LiveViewer);
+  view.update(live, { section: "work" }, "pull:github.com:12345:41");
+  await until(() => view.root.querySelector(".publication-result") !== null);
+  expect(view.root.textContent).toContain("can no longer publish");
+  expect(view.root.textContent).not.toContain("Use a computer");
+  expect(view.root.querySelector("button")).toBeNull();
+  view.dispose();
+});

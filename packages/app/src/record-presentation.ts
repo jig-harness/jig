@@ -123,15 +123,20 @@ export function isRunning(row: ViewerRowUpdate): boolean {
   return row.state === "running" ? !names : names === "human-decision";
 }
 
-const steps = ["Offered", "Running", "Approval", "Draft PR"] as const;
+const steps = ["Offered", "Running", "Draft PR"] as const;
+const approvalSteps = ["Offered", "Running", "Approval", "Draft PR"] as const;
 
 /** Which step of the way to a pull request an issue is at, if the Hub says. */
-function stepOf(row: ViewerRowUpdate): number | undefined {
+function stepOf(
+  row: ViewerRowUpdate,
+): { readonly names: readonly string[]; readonly at: number } | undefined {
   if (row.prNumber !== undefined) return undefined;
-  if (openedPulls(row).length) return 4;
-  if (row.state === "running") return 1;
-  if (row.state === "queued") return 0;
-  return ownState(row).names === "human-decision" ? 2 : undefined;
+  if (openedPulls(row).length) return { names: steps, at: steps.length };
+  if (row.state === "running") return { names: steps, at: 1 };
+  if (row.state === "queued") return { names: steps, at: 0 };
+  return ownState(row).names === "human-decision"
+    ? { names: approvalSteps, at: 2 }
+    : undefined;
 }
 
 /** The pull requests that attempts opened, rather than ones a person linked. */
@@ -143,14 +148,14 @@ function openedPulls(row: ViewerRowUpdate) {
 
 /** The way from an offer to a draft pull request, and how far the work is. */
 export function progress(row: ViewerRowUpdate): HTMLElement | undefined {
-  const at = stepOf(row);
-  if (at === undefined) return undefined;
+  const current = stepOf(row);
+  if (!current) return undefined;
   const list = h(
     "ol",
     "steps",
-    ...steps.map((name, index) => {
-      const item = h("li", index < at ? "done" : "", name);
-      if (index === at) item.setAttribute("aria-current", "step");
+    ...current.names.map((name, index) => {
+      const item = h("li", index < current.at ? "done" : "", name);
+      if (index === current.at) item.setAttribute("aria-current", "step");
       return item;
     }),
   );
