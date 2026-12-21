@@ -27,8 +27,12 @@ function opened({ config, cwd, run }: Program) {
     trustRoots: [root.key.export({ format: "pem", type: "spki" })],
     revocationMaxAgeHours: 24,
   };
+  /** Write a value as JSON, or a text as it is. */
   const put = (name: string, value: unknown) => {
-    writeFileSync(join(cwd, name), JSON.stringify(value));
+    writeFileSync(
+      join(cwd, name),
+      typeof value === "string" ? value : JSON.stringify(value),
+    );
     return name;
   };
   writeFileSync(
@@ -90,6 +94,14 @@ test("an operator signs, brings, starts and ends a rollout from the command line
     );
     sign("release", source, "expected sign-release");
     sign("manifest", { ...source, platforms: [] }, "not valid at");
+    sign(
+      "manifest",
+      JSON.stringify(source).replace(
+        '"sequence":1',
+        '"sequence":9,"sequence":1',
+      ),
+      "has a key twice",
+    );
     chmodSync(join(cwd, "release-key"), 0o644);
     sign("manifest", source, "insecure-secret-file");
     chmodSync(join(cwd, "release-key"), 0o600);
@@ -140,6 +152,22 @@ test("an operator signs, brings, starts and ends a rollout from the command line
         );
         put("other.json", { schema: "something else" });
         expect(await refused("add", "other.json")).toContain("no signed file");
+        // The last of two equal keys would count, whatever a reader sees first.
+        const twice = join(cwd, "twice.json");
+        writeFileSync(
+          twice,
+          JSON.stringify(sign("manifest", source)).replace(
+            '"sequence":1',
+            '"sequence":9,"sequence":1',
+          ),
+        );
+        expect(await refused("add", twice)).toContain(
+          `${twice} has a key twice`,
+        );
+        writeFileSync(twice, "MC4CAQAwBQYDK2VwBCIEIA");
+        expect(await refused("add", twice)).toBe(
+          `invalid-configuration: ${twice} is not readable JSON`,
+        );
         expect(await ask("add", ...files)).toMatchObject({
           added: expect.arrayContaining([
             `transition ${transition.transitionId}`,
