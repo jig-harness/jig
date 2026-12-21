@@ -161,6 +161,13 @@ test("an icon that is slow to check or to draw is refused, and masks of ordinary
     ),
   ).toBe(true);
   expect(svg("<style>.a{fill:url( '#g' )}</style><g/>")).toBe(true);
+  // A filter's steps can keep the page from being drawn at all.
+  expect(svg('<filter id="f"><feGaussianBlur/></filter>')).toBe(false);
+  expect(svg('<g filter="blur(99px)"/>')).toBe(false);
+  expect(svg('<g style="filter: blur(99px)"/>')).toBe(false);
+  expect(svg('<g><set attributeName="filter" to="blur(9px)"/></g>')).toBe(
+    false,
+  );
   // An escape spells the same address in another way.
   expect(
     svg("<style>a{fill:u\\72l(\\68ttp:\\2f\\2f evil.example)}</style>"),
