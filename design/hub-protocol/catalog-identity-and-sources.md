@@ -787,6 +787,12 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Limits, Timeouts & Retries:** Response max 1 MiB; 5s deadline; returns `404 not-found` if work is outside scope to avoid disclosure
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `not-found`, `grant-stale`, `rate-limited`, `recovery-paused`, `internal-defect`
 
+The schema reserves optional `ranOn`, with a display `name` or null and
+an optional `place` code in the form specified by `OP-HOST-03`. When this
+field is served, a work reader may see the shared host's display name for
+that attempt. A personal host's name is null when hidden from the viewer.
+The field contains no host ID.
+
 ### `OP-VIEW-06` — `feed.watch` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -921,12 +927,13 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Hub instance / Subject:** Listener-bound `instanceId` · paged summary of hosts visible under the viewer's `fleetScope`
 - **Permission:** Viewer holds `health.read` or `fleet.read` capability; returned rows and fields are strictly filtered by the viewer's `fleetScope` tier and repository/team grant **before** computing workload-derived counts:
   - `fleetScope: "none"`: returns an empty list (`items: []`); no host existence is disclosed.
-  - `fleetScope: "owned"`: returns only hosts owned by the caller (`ownership: "mine"`) plus shared hosts eligible for the caller's authorized repositories (`hostKind: "shared"`, `ownerPrincipalId: null`). On shared hosts, host-wide posture fields (`status`, `lastSeenAtMs`, `incarnation`, `packageSetStatus`, `totalSlots`, `accountWalls[]`, `circuitBreakerStates[]`) are visible, whereas workload-derived counts (`usedSlots`, `availableSlots`, `activeAttemptCount`, `unresolvedEffectCount`, `ownerLeaseRepos[]`, `metrics24h`) are computed strictly **after** intersecting with the caller's repository/team grant so hidden work on unauthorized repositories cannot be inferred by subtraction.
+  - `fleetScope: "owned"`: returns only hosts owned by the caller (`ownership: "mine"`) plus shared hosts eligible for the caller's authorized repositories (`hostKind: "shared"`, `ownerPrincipalId: null`). On shared hosts, host-wide posture fields (`status`, `lastSeenAtMs`, `incarnation`, `packageSetStatus`, `totalSlots`, `limitedBy`, `accountWalls[]`, `circuitBreakerStates[]`) are visible, whereas workload-derived counts (`usedSlots`, `availableSlots`, `activeAttemptCount`, `unresolvedEffectCount`, `ownerLeaseRepos[]`, `metrics24h`) are computed strictly **after** intersecting with the caller's repository/team grant so hidden work on unauthorized repositories cannot be inferred by subtraction.
   - `fleetScope: "team-scoped"` (post-cutover teams extension): returns team-member hosts (`ownership: "team"`) and team shared hosts (`hostKind: "shared"`, `ownerPrincipalId: null`) with workload-derived counts computed strictly over `team subtree ∩ readRepositories`, omitting private workstation paths and host admin controls.
   - `fleetScope: "all"`: returns full fleet-wide capacity, occupancy and rolling 24-hour operational metrics across all enrolled hosts (`ownerPrincipalId: null` enforced by schema for `hostKind: "shared"`).
 - **Preconditions:** Optional `limit` (`1..200`, default `50`), optional HMAC-bound `pageCursor` (no `offset` allowed; authenticated to `(instanceId, audience, "host.capacity", principal, grantRevision, scopeDigest, watermarkRevision, seekTuple)` and rechecked against live grant before reply emission)
 - **State transition / Durable decision point:** Read-only `PagedCollection<HostCapacityEntry>` query returning `host.capacity` (with optional Layer 2 `meta`) carrying `grantRevision`, `grantExpiresAtMs`, `scopeDigest`, `serverTimeMs`, `items[]` (strict `oneOf` between `sharedHostCapacityEntry` requiring `hostKind: "shared"` and `ownerPrincipalId: null` vs `personalHostCapacityEntry` with `hostKind: "personal"`), and `page`
 - **Slot reports:** `usedSlots`, `availableSlots`, and `totalSlots` are all null before the first report. A numeric zero means the host reported zero. A last report may be stale and is kept out of current totals. `ownerLeaseRepos[]` names only repositories of the caller's grant, whatever the `fleetScope`.
+- **Limit reason:** Viewers that send `X-Jig-Host-Capacity-Reason: 1` may receive optional `limitedBy` from the present host process in a capacity entry. This applies to Health snapshots and updates as well as capacity pages and uses the code form in `OP-HOST-03`. A viewer can omit codes it does not recognize.
 - **Allowed effects:** Populates Fleet Health cards and host filter pickers without leaking cross-grant workload activity
 - **Transport / Route & Proof:** `POST /feed/fleet/hosts` (`feed`/`auth`) & `POST /mcp` (`hub_host_capacity`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; 2s deadline; safe idempotent retry; grant change between page construction and reply emission fails closed with `403 grant-changed`

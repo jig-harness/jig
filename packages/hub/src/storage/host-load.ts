@@ -3,6 +3,7 @@
 // offers it may still claim, and the capacity its process reported when
 // paused or passing over an exhausted runner. A host's feed requests are kept in memory only:
 // they say who is there now, which a restart of the Hub cannot know anyway.
+import type { HostStatusRequest } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
   first,
@@ -21,11 +22,13 @@ export interface HostLoad {
   readonly ready: boolean;
   /** Its attempts that have not ended, a proposal waiting for its owner too. */
   readonly held: number;
+  /** Its open attempts for which no proposal has been recorded. */
+  readonly running: number;
   /** The offers to it that it may still claim. */
   readonly waiting: number;
-  /** The newest degraded status, when one was reported by this process. */
+  /** The usable slots of a present host, or its legacy degraded sample. */
   readonly capacity:
-    | Pick<StatusSample, "availableSlots" | "activeAttempts">
+    | Pick<StatusSample, "availableSlots" | "activeAttempts" | "usableSlots">
     | undefined;
 }
 
@@ -34,20 +37,20 @@ type Host = Pick<
   "hostId" | "boot" | "grantRevision" | "grantExpiresAtMs"
 >;
 
-interface StatusSample {
-  readonly availableSlots: number;
-  readonly activeAttempts: number;
-  readonly degraded?: boolean;
-}
+type StatusSample = HostStatusRequest["payload"];
+
+const PRESENT_MS = 120_000;
 
 /** The newest status of the host's present process. */
 function reportedCapacity(
   db: Queries,
   { hostId, boot }: Host,
+  nowMs: number,
+  askedAtMs: number,
 ): HostLoad["capacity"] {
-  const row = first<{ details: string }>(
+  const row = first<{ details: string; observed_ms: bigint }>(
     db,
-    sql`SELECT details FROM observation WHERE p=${hostPartition(hostId)}
+    sql`SELECT details,observed_ms FROM observation WHERE p=${hostPartition(hostId)}
       AND source='host-status' AND event_id=${boot}
       ORDER BY revision DESC LIMIT 1`,
   );
@@ -55,16 +58,28 @@ function reportedCapacity(
   const { payload } = parseStoredJson(row.details) as {
     payload?: StatusSample;
   };
-  if (payload?.degraded !== true) return undefined;
-  const { availableSlots, activeAttempts } = payload;
-  return { availableSlots, activeAttempts };
+  if (!payload) return undefined;
+  const { availableSlots, activeAttempts, usableSlots, degraded } = payload;
+  const contact = Math.max(
+    askedAtMs,
+    storedInteger(row.observed_ms, "host status time"),
+  );
+  if (usableSlots !== undefined && nowMs - contact < PRESENT_MS)
+    return { availableSlots, activeAttempts, usableSlots };
+  return degraded ? { availableSlots, activeAttempts } : undefined;
 }
 
-function loadOf(db: Queries, host: Host, nowMs: number): HostLoad {
+function loadOf(
+  db: Queries,
+  host: Host,
+  nowMs: number,
+  askedAtMs: number,
+): HostLoad {
   const { hostId, boot, grantRevision } = host;
-  const held = first<{ n: bigint }>(
+  const attempts = first<{ held: bigint; running: bigint }>(
     db,
-    sql`SELECT count(*) AS n FROM attempt WHERE p='work' AND host_id=${hostId} AND terminal IS NULL`,
+    sql`SELECT count(*) AS held, count(*) FILTER (WHERE proposal IS NULL) AS running
+      FROM attempt WHERE p='work' AND host_id=${hostId} AND terminal IS NULL`,
   );
   const pending = db.all<PendingOffer>(
     sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
@@ -72,9 +87,10 @@ function loadOf(db: Queries, host: Host, nowMs: number): HostLoad {
   );
   return {
     ready: hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
-    held: storedInteger(held?.n ?? 0n, "held attempts"),
+    held: storedInteger(attempts?.held ?? 0n, "held attempts"),
+    running: storedInteger(attempts?.running ?? 0n, "running attempts"),
     waiting: pending.filter((offer) => claimable(db, offer, nowMs)).length,
-    capacity: reportedCapacity(db, host),
+    capacity: reportedCapacity(db, host, nowMs, askedAtMs),
   };
 }
 
@@ -86,7 +102,10 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       return readQuery(() => {
         const nowMs = safeInteger(now(), "Hub clock");
         return new Map(
-          hosts.map((host) => [host.hostId, loadOf(read, host, nowMs)]),
+          hosts.map((host) => [
+            host.hostId,
+            loadOf(read, host, nowMs, askedAt.get(host.hostId) ?? 0),
+          ]),
         );
       });
     },

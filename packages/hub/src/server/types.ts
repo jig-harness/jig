@@ -195,6 +195,7 @@ export interface HubAuth {
 export interface HubRequest extends HubRateLimitRequest {
   readonly computerBrowser?: boolean;
   readonly workTiming?: boolean;
+  readonly hostCapacityReason?: boolean;
   readonly query: string;
   readonly recoveryEpoch: number;
   /** The delivery ID a webhook source put in a header. No signature covers it,
@@ -214,6 +215,8 @@ export interface HubReply {
     readonly boot: string;
     readonly grantRevision: number;
   };
+  /** Result of the pickup label step after a Linear dispatch. */
+  readonly linearPickupLabel?: "confirmed" | "unconfirmed";
   /** Tell the browser to drop its session cookie. */
   readonly clearSession?: true;
 }
