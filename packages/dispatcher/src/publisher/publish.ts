@@ -58,6 +58,7 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
+import { summaryOf } from "./results.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
 import { neverPushed, savedApproval } from "./recovery.ts";
@@ -126,13 +127,6 @@ const LONGEST_MS = 300_000;
 const LOOKS = 5;
 
 /** What an attempt did to the pull request that its result names. */
-function didWhat({ attempt, round, followup }: PublicationClaim): string {
-  if (round) return `Finished round ${attempt} of`;
-  return followup
-    ? "Followed up the merge of"
-    : "Opened the draft pull request";
-}
-
 const OUTCOMES = {
   published: "completed",
   failed: "failed",
@@ -829,24 +823,6 @@ export function createPublisher(options: PublisherOptions) {
     pause: Work["pause"],
     { end, endedAtMs }: EndedAt,
   ) {
-    const outcome =
-      end.state === "published"
-        ? `${didWhat(claim)} ${claim.repo}#${end.pullRequest}${end.undone ? `. ${end.undone}` : ""}`
-        : end.reason;
-    const descriptions = {
-      "create-followup": "Filed",
-      comment: "Commented",
-      "state-transition": "Closed",
-    } as const;
-    const written =
-      end.written?.map(({ action, url }) =>
-        url ? `${descriptions[action]} ${url}` : descriptions[action],
-      ) ?? [];
-    const leftOut =
-      end.state === "published"
-        ? (end.leftOut ?? []).map((what) => `Left out: ${what.slice(0, 200)}`)
-        : [];
-    const summary = [...written, outcome, ...leftOut].join("\n");
     try {
       await pause.answered(() =>
         options.report({
@@ -862,7 +838,7 @@ export function createPublisher(options: PublisherOptions) {
             ? { roundComparisonMoved: true as const }
             : {}),
           evidenceRevision: claim.evidenceRevision,
-          summary: summary.slice(0, 1_024),
+          summary: summaryOf(claim, end),
           completedAtMs: endedAtMs,
         }),
       );
