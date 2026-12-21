@@ -455,8 +455,10 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.waiting(PULL, "approval");
                 await openReview();
                 const listed = await detail.locator("li").allTextContents();
-                for (const path of ["EXTRA.md", "SIDE.md", "BASE-NOTE.md"])
+                for (const path of ["EXTRA.md", "SIDE.md"])
                   expect(listed).toContain(path);
+                // The base branch changed this one alone, not the round.
+                expect(listed).not.toContain("BASE-NOTE.md");
                 await button("Publish").click();
                 await world.event("released", PULL, 5);
                 expect(parents(world)).toEqual([conflictHead, conflictBase]);
