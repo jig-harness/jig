@@ -89,7 +89,7 @@ test("the pickup label queues a GitHub issue until its work has begun", () => {
   expect(queued(unlabelled)).toBe(false);
   expect(queued(issue(1, { state: "running" }))).toBe(false);
   expect(queued(issue(1, { blockerKinds: ["human-decision"] }))).toBe(false);
-  const opened = (state: "open" | "closed") =>
+  const opened = (state: "open" | "draft" | "closed") =>
     issue(1, {
       linkedPulls: [
         {
@@ -103,6 +103,7 @@ test("the pickup label queues a GitHub issue until its work has begun", () => {
       ],
     } as Partial<ViewerRowUpdate>);
   expect(queued(opened("open"))).toBe(false);
+  expect(queued(opened("draft"))).toBe(false);
   expect(queued(opened("closed"))).toBe(true);
   expect(queued(ready)).toBe(false);
 });

@@ -34,7 +34,9 @@ function queuedOnGitHub(row: ViewerRowUpdate, label: string | undefined) {
     label !== undefined &&
     !!row.issueLabels?.includes(label) &&
     ["waiting", "queued", "blocked", "stopped"].includes(row.state) &&
-    !row.linkedPulls?.some(({ state }) => state === "open") &&
+    !row.linkedPulls?.some(
+      ({ state }) => state === "open" || state === "draft",
+    ) &&
     !row.blockerKinds?.includes("human-decision")
   );
 }
