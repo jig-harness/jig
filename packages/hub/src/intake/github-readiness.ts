@@ -9,6 +9,7 @@ import type {
 } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import { checkRun, commitStatus } from "./github-facts.ts";
+import type { ReviewPermission } from "./github-review-permission.ts";
 import { reviewedHead, type ReviewWitness } from "./github-review-witness.ts";
 import { members, wholeList } from "./graphql.ts";
 import { commitSha, instantMs, stableId, text, type Json } from "./values.ts";
@@ -284,10 +285,91 @@ export function reviewPoints(
     : null;
 }
 
+type ReviewPermissionEvidence = Pick<
+  PullReadinessFacts,
+  "reviewPermissionPoints" | "reviewPermissionSkipped"
+>;
+
+function permissionCandidate(node: unknown) {
+  const thread = object(node);
+  const id = text(thread?.id, 128);
+  const comments = object(thread?.comments);
+  const revision = comments?.totalCount;
+  const nodes = comments?.nodes;
+  if (
+    thread?.isResolved !== false ||
+    !id ||
+    !Array.isArray(nodes) ||
+    typeof revision !== "number" ||
+    !Number.isSafeInteger(revision) ||
+    revision < nodes.length
+  )
+    return [];
+  const newest = object(nodes.at(-1));
+  return newest &&
+    !mayAsk(newest) &&
+    object(newest.author)?.__typename === "User"
+    ? [{ id, revision, actor: object(newest.reviewActor) }]
+    : [];
+}
+
+/** Qualify only the latest comment of each open thread. The original points
+ * remain available independently of GitHub's permission answer and its age. */
+export async function reviewEvidence(
+  threads: readonly unknown[],
+  permission: ReviewPermission,
+): Promise<ReviewPermissionEvidence> {
+  const allowed: NonNullable<
+    ReviewPermissionEvidence["reviewPermissionPoints"]
+  >[number][] = [];
+  let skipped = false;
+  const candidates = threads.flatMap(permissionCandidate);
+  const start = permission.startAt(candidates.length);
+  for (const { id, revision, actor } of [
+    ...candidates.slice(start),
+    ...candidates.slice(0, start),
+  ]) {
+    const expiresAtMs = await permission.read(actor);
+    if (expiresAtMs === undefined) skipped = true;
+    else allowed.push({ id, revision, expiresAtMs });
+  }
+  return {
+    ...(allowed.length ? { reviewPermissionPoints: allowed } : {}),
+    ...(skipped ? { reviewPermissionSkipped: true } : {}),
+  };
+}
+
+/** Keep the same fingerprint as publishers that do not request the extra author. */
+function fingerprint(pull: Json) {
+  const threads = object(pull.reviewThreads);
+  if (!Array.isArray(threads?.nodes)) return mergeReadFingerprint(pull);
+  const nodes = threads.nodes.map((node: unknown) => {
+    const thread = object(node);
+    const comments = object(thread?.comments);
+    if (!Array.isArray(comments?.nodes)) return node;
+    return {
+      ...thread,
+      comments: {
+        ...comments,
+        nodes: comments.nodes.map((value: unknown) => {
+          const comment = object(value);
+          if (!comment) return value;
+          const { reviewActor: _permissionActor, ...shared } = comment;
+          return shared;
+        }),
+      },
+    };
+  });
+  return mergeReadFingerprint({
+    ...pull,
+    reviewThreads: { ...threads, nodes },
+  });
+}
+
 export function readReadiness(
   pull: Json,
   policy: unknown,
-): Omit<PullReadinessFacts, "points"> {
+): Omit<PullReadinessFacts, "points" | keyof ReviewPermissionEvidence> {
   const head = object(object(pull.headRef)?.target);
   const rollup = head?.statusCheckRollup;
   const checks = members(object(rollup)?.contexts, pullCheck, 100);
@@ -298,7 +380,7 @@ export function readReadiness(
   const name = text(pull.headRefName, 256);
   return {
     ...(repositoryId && name ? { headBranch: { name, repositoryId } } : {}),
-    fingerprint: mergeReadFingerprint(pull),
+    fingerprint: fingerprint(pull),
     threadsComplete: completeThreads(pull.reviewThreads),
     checks: rollup === null ? [] : checks.complete ? checks.values : null,
     policy: parsedPolicy,

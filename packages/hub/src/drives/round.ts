@@ -71,6 +71,29 @@ export type RoundDecision =
 
 const NONE: RoundDecision = { kind: "none" };
 
+/** An offer and its claim both check the lifetime of the permission that
+ * qualified a comment, even when the rest of the pull read is still fresh. */
+export function reviewEvidenceAt(
+  readiness: PullReadinessFacts,
+  nowMs: number,
+): PullReadinessFacts {
+  const { points, reviewPermissionPoints } = readiness;
+  if (!points || !reviewPermissionPoints?.length) return readiness;
+  const current = new Map(points.map((point) => [point.id, point]));
+  let skipped = readiness.reviewPermissionSkipped;
+  for (const { id, revision, expiresAtMs } of reviewPermissionPoints) {
+    if (expiresAtMs <= nowMs) skipped = true;
+    else current.set(id, { id, revision });
+  }
+  return {
+    ...readiness,
+    points: [...current.values()].sort((one, other) =>
+      one.id < other.id ? -1 : 1,
+    ),
+    ...(skipped ? { reviewPermissionSkipped: true } : {}),
+  };
+}
+
 /** Why the head is not finished yet. A reviewer may leave a draft alone. */
 function unfinished(
   head: NonNullable<ReturnType<typeof headChecks>>,

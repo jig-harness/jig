@@ -88,7 +88,14 @@ export function repairText({ repair }: WorkItem): string[] {
   const decision = repair?.decision;
   const text =
     decision && "reason" in decision ? ROUND_WAITS[decision.reason] : undefined;
-  return text ? [text] : [];
+  return [
+    ...(text ? [text] : []),
+    ...(repair?.reviewPermissionSkipped
+      ? [
+          "A review comment was skipped because its author’s repository write access could not be verified.",
+        ]
+      : []),
+  ];
 }
 
 export const time = (atMs: number) =>

@@ -65,6 +65,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         requiredCases: {
           "tools/packages/repair-rounds.test.ts": [
             "Chromium approves installed repair rounds and refuses a moved head",
+            "an existing private member comment starts one repair after the Hub restarts",
             "answer a review and repair the checks, one bounded round after the other",
             "repair a pull request once when the Hub or the dispatcher is killed",
             "resolve a conflict with the base in one merge commit, and never an outdated one",
