@@ -96,6 +96,9 @@
               "items": {
                 "$ref": "common.schema.json#/$defs/subjectId"
               }
+            },
+            "issueWorkId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
             }
           }
         }

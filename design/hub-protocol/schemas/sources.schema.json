@@ -210,6 +210,9 @@
         "assignee": {
           "$ref": "common.schema.json#/$defs/nullableString"
         },
+        "assigneeId": {
+          "$ref": "common.schema.json#/$defs/nullableString"
+        },
         "priority": {
           "oneOf": [
             {

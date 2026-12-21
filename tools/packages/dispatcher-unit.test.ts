@@ -500,6 +500,14 @@ describe("a runner that cannot work", () => {
     });
   });
 
+  test("is asked for before the claim with Claude Code too", async () => {
+    const claude: Runner = { ...RUNNER, name: "claude", kind: "claude" };
+    const untilMs = nowMs + 600_000;
+    const { runners, told } = open(limits("rate-limited", untilMs), claude);
+    expect(await runners.ready(claude, signal)).toBeUndefined();
+    expect(told).toEqual([[{ runner: "claude", why: "limit", untilMs }]]);
+  });
+
   test("is known by what ended its agent, and by nothing else", () => {
     const { runners } = open("exit 2");
     const refused = (code: string) =>

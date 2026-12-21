@@ -35,7 +35,7 @@ import {
   type FollowupTarget,
   readMerge,
 } from "./followup.ts";
-import { labelsOfOpenIssue, readOpenIssue } from "./issue.ts";
+import { type Issue, labelsOfOpenIssue, readOpenIssue } from "./issue.ts";
 import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
@@ -90,6 +90,8 @@ interface Assignment {
   readonly base: string;
   /** What the source says now. Throws when the work may not start on it. */
   readonly read: (signal: AbortSignal, timeoutMs: number) => Promise<Evidence>;
+  /** Optional idempotent tracker claim before taking the initial snapshot. */
+  readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
   /** Its time starts when this is called. */
   readonly order: (
     frozen: ReturnType<Workspace["freeze"]>,
@@ -161,6 +163,20 @@ export interface HostPorts {
   readonly refuses?: (offer: Offer) => string | undefined;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
+  /** Optional Linear pickup reader and idempotent claim handler. */
+  readonly linear?: {
+    readonly readIssue: (
+      workId: string,
+      repo: string,
+      limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+      options: { readonly openOnly: boolean },
+    ) => Promise<Issue>;
+    readonly claim: (
+      offer: Offer,
+      grant: Grant,
+      signal: AbortSignal,
+    ) => Promise<void>;
+  };
   /** Files of the dashboard's merges that no agent may reach. */
   readonly mergePrivatePaths?: readonly string[];
   /** The unit's sign-in for Claude Code, for the harness alone. */
@@ -195,6 +211,10 @@ async function untilAnswered<T>(
     }
 }
 
+/** Whether the work is an issue of Linear and not of GitHub. */
+const isLinear = (workId: string) =>
+  workId.startsWith("issue:") && !workId.startsWith("issue:github.com:");
+
 export function hostAttempts(
   ports: HostPorts,
   seats: Seats,
@@ -224,8 +244,8 @@ export function hostAttempts(
       return `This host does not take ${offer.actionKind} work`;
     if (
       offer.target.targetKind === "pickup" &&
-      offer.workId.startsWith("issue:") &&
-      !offer.workId.startsWith("issue:github.com:")
+      isLinear(offer.workId) &&
+      !ports.linear
     )
       return "This host reads only GitHub issues for pickup";
     if (offer.contextBundles?.length || offer.requiredConnectors?.length)
@@ -248,13 +268,15 @@ export function hostAttempts(
   }
 
   /** The runner that the issue names in a label, if it names one. */
-  async function wishOf({ offerId, repo, target }: Offer) {
+  async function wishOf({ offerId, workId, repo, target }: Offer) {
     if (wishes.has(offerId) || target.targetKind !== "pickup")
       return wishes.get(offerId);
-    const labels = await labelsOfOpenIssue(config.gh, repo, target.itemId, {
-      signal: shutdown,
-      timeoutMs: READ_MS,
-    });
+    const limits = { signal: shutdown, timeoutMs: READ_MS };
+    const linear = isLinear(workId) ? ports.linear : undefined;
+    const labels = linear
+      ? (await linear.readIssue(workId, repo, limits, { openOnly: true }))
+          .labels
+      : await labelsOfOpenIssue(config.gh, repo, target.itemId, limits);
     const named = labels
       .filter((label) => label.startsWith(NAMES_RUNNER))
       .map((label) => label.slice(NAMES_RUNNER.length));
@@ -403,14 +425,25 @@ export function hostAttempts(
     target: Extract<Offer["target"], { targetKind: "pickup" }>,
   ): Assignment {
     const { itemId, baseSha } = target;
+    const linear = isLinear(grant.workId) ? ports.linear : undefined;
     return {
       workflow: "pickup",
       commit: baseSha,
       base: baseSha,
+      ...(linear
+        ? {
+            beforeRead: (signal: AbortSignal) =>
+              linear.claim(offer, grant, signal),
+          }
+        : {}),
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
         return {
-          tracker: await readOpenIssue(config.gh, offer.repo, itemId, limits),
+          tracker: linear
+            ? await linear.readIssue(grant.workId, offer.repo, limits, {
+                openOnly: true,
+              })
+            : await readOpenIssue(config.gh, offer.repo, itemId, limits),
         };
       },
       order: ({ delivery }, runner) => ({
@@ -444,7 +477,13 @@ export function hostAttempts(
       base: mergeSha,
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
-        return await readMerge(config, offer.repo, target, limits);
+        return await readMerge(
+          config,
+          offer.repo,
+          target,
+          limits,
+          ports.linear?.readIssue,
+        );
       },
       order: ({ delivery }, runner) => ({
         kind: "followup.execute",
@@ -653,6 +692,7 @@ export function hostAttempts(
       );
     const { commit, base } = assignment;
     await workspace.create({ sha: commit, base }, signal);
+    await assignment.beforeRead?.(signal);
     let reads = 0;
     const read = (timeoutMs: number) => {
       reads += 1;

@@ -688,3 +688,5 @@ export function effectLedger(options: LedgerOptions) {
       journal.tries(workId, attempt),
   };
 }
+
+export type EffectLedger = ReturnType<typeof effectLedger>;

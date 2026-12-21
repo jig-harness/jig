@@ -182,8 +182,7 @@ export function openRunners(options: RunnersOptions) {
       if (!isUsable(runner)) return undefined;
       const signIn = envOf(runner);
       const env = signIn && { ...signIn, ...forEvery };
-      // Claude Code cannot be asked before it runs.
-      if (!env || runner.kind === "claude") return env;
+      if (!env) return undefined;
       const seen = await look(runner, env, signal);
       const why = seen && WHY[seen.state];
       if (!why) return env;
