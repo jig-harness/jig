@@ -237,13 +237,14 @@ One session carries one order:
    standard input, with the snapshot named as untrusted data and the verified
    plugin's directory as the only place to read the procedure from. The
    instructions send the agent to the repository's own `AGENTS.md` (or
-   `CLAUDE.md`) first, name the sections of the procedure that are its part,
-   and ask for tests, the repository's own quick checks and a report of what
-   ran. They say which wins when these disagree: the order's rules, then the
-   repository's instructions, then the procedure; the issue never says how to
-   work ([`working-rules.ts`](harness/src/working-rules.ts)). It runs
-   without the settings, rules and MCP (Model Context Protocol) servers of
-   the person and of the checkout. Its output never reaches the session.
+   `CLAUDE.md`) first, name the sections of the procedure that are its part, and
+   ask for tests, the repository's own quick checks, a fix for every regression
+   the change causes and a report of what ran. They say which wins when these
+   disagree: the order's rules, then the repository's instructions, then the
+   procedure; the issue never says how to work
+   ([`working-rules.ts`](harness/src/working-rules.ts)). It runs without the
+   settings, rules and MCP (Model Context Protocol) servers of the person and of
+   the checkout. Its output never reaches the session.
    Managed Claude Code, Codex, Antigravity and OpenCode run on Linux in [an isolation
    the harness builds and checks](#the-agents-isolation). Antigravity takes
    pickups and reviews; a review only reads, and one that changed the
