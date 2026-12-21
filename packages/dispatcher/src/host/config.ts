@@ -9,19 +9,30 @@ import type { HarnessRelease } from "./harness.ts";
 
 const EFFORTS = ["low", "medium", "high", "max"] as const;
 type Effort = (typeof EFFORTS)[number];
-const KINDS = ["claude"] as const;
+/** The kinds of agent, each with the models it runs. The model alone tells the
+ * harness which program to start. */
+const KINDS = {
+  claude: /^claude-[a-z0-9.-]{1,64}$/,
+  codex: /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
+} as const;
+type Kind = keyof typeof KINDS;
+const isKind = (value: unknown): value is Kind =>
+  typeof value === "string" && Object.hasOwn(KINDS, value);
 const MOST_SLOTS = 200;
 
 /** One agent this host may start: which, how, and how many at once. */
 export interface Runner {
   readonly name: string;
-  readonly kind: (typeof KINDS)[number];
+  readonly kind: Kind;
   readonly model: string;
   readonly effort?: Effort;
   readonly procedure: string;
   /** How long one attempt may take. */
   readonly minutes: number;
   readonly slots: number;
+  /** Where its sign-in is: a private file for Claude Code, and a directory for
+   * Codex. Without one, either gets the sign-in that the unit names. */
+  readonly signIn?: string;
 }
 
 export interface HostConfig {
@@ -158,10 +169,14 @@ function readExecution(execution: Fields) {
 }
 
 function readRunner(value: unknown): Runner {
-  const allowed = ["name", "kind", "slots", ...EXECUTION];
+  const allowed = ["name", "kind", "slots", "signIn", ...EXECUTION];
   const runner = fields(value, "A runner", allowed);
-  const kind = KINDS.find((name) => name === runner.kind);
-  if (!kind) throw invalid(`"kind" is ${KINDS.join(", ")}`);
+  const { kind } = runner;
+  if (!isKind(kind))
+    throw invalid(`"kind" is ${Object.keys(KINDS).join(" or ")}`);
+  const execution = readExecution(runner);
+  if (!KINDS[kind].test(execution.model))
+    throw invalid(`${execution.model} is not a model of ${kind}`);
   return {
     name: text(
       runner,
@@ -171,18 +186,21 @@ function readRunner(value: unknown): Runner {
     ),
     kind,
     slots: count(runner, "slots", MOST_SLOTS),
-    ...readExecution(runner),
+    ...execution,
+    ...(runner.signIn === undefined ? {} : { signIn: path(runner, "signIn") }),
   };
 }
 
-/** The runners and the limit. `execution` alone is one Claude slot. */
+/** The runners and the limit. `execution` alone is one slot, on Codex for a
+ * model of Codex and else on Claude Code. */
 function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
   const { execution, runners: listed, limit } = config;
   if (listed === undefined) {
     if (limit !== undefined) throw invalid('"limit" belongs to "runners"');
     const only = readExecution(fields(execution, "execution", EXECUTION));
+    const kind = KINDS.codex.test(only.model) ? "codex" : "claude";
     return {
-      runners: [{ name: "claude", kind: "claude", slots: 1, ...only }],
+      runners: [{ name: kind, kind, slots: 1, ...only }],
       limit: 1,
     };
   }
@@ -193,12 +211,12 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
   const runners = listed.map(readRunner);
   if (new Set(runners.map(({ name }) => name)).size !== runners.length)
     throw invalid("Two runners have the same name");
+  const sum = runners.reduce((all, { slots }) => all + slots, 0);
+  if (sum > MOST_SLOTS)
+    throw invalid(`The runners have more than ${MOST_SLOTS} slots together`);
   return {
     runners,
-    limit:
-      limit === undefined
-        ? runners.reduce((sum, { slots }) => sum + slots, 0)
-        : count(config, "limit", MOST_SLOTS),
+    limit: limit === undefined ? sum : count(config, "limit", MOST_SLOTS),
   };
 }
 

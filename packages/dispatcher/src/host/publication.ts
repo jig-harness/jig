@@ -23,7 +23,7 @@ import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
 import { claimLinearIssue, observeLinearClaim } from "./linear-claim.ts";
-import { ProgramFailed } from "./process.ts";
+import { ProgramFailed, ToolFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
 
 type Recovery = Omit<Finished, "answer" | "files">;
@@ -187,7 +187,7 @@ export function hostEffects(
             return read.issue;
           } catch (error) {
             if (error instanceof ProgramFailed) throw error;
-            throw new ProgramFailed(
+            throw new ToolFailed(
               error instanceof Error ? error.message : String(error),
             );
           }

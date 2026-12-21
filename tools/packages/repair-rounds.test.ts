@@ -4,7 +4,7 @@
 // person must go on. Whatever happens meanwhile, nobody's commit is
 // overwritten and no thread gets the same reply twice.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -505,9 +505,21 @@ test.skipIf(isSkipped)(
           text: "The sample, answered.\n",
           stays: true,
         });
+        // Its owner signs the host's first runner in, so the round runs on
+        // another one than the attempt that opened the pull request.
+        expect(await world.event("started", ISSUE)).toMatchObject({
+          runner: "claude",
+        });
+        copyFileSync(
+          join(world.cwd, "state", "agent.env"),
+          join(world.cwd, "no-sign-in.env"),
+        );
         review.check("FAILURE");
         await world.tell("2026-12-16T11:00:00.0Z line\n##[error]Lint is red.");
         await agentEvent(suite, "staying");
+        expect(await world.event("started", PULL)).toMatchObject({
+          runner: "unsigned",
+        });
         const [snapshot = "{}"] = world.snapshots();
         expect(JSON.parse(snapshot)).toMatchObject({
           pr: { prNumber: 41, branch: BRANCH, headSha: forge.head(BRANCH) },
@@ -522,7 +534,9 @@ test.skipIf(isSkipped)(
             { checkName: "gates", logExcerpt: "line\n##[error]Lint is red." },
           ],
         });
-        await world.says("Repairing: round 1 of 5 is running");
+        await world.says(
+          "Repairing: round 1 of 5 (Claude, claude-sonnet-5-5) is running",
+        );
         review.open("PRRT_two", "And this?");
         await world.tell();
         signalIsolatedAgent(suite);
@@ -710,7 +724,9 @@ test.skipIf(isSkipped)(
           baseSha: older,
           mergeableState: "dirty",
         });
-        await world.says("Resolving a conflict: round 1 of 5 is running");
+        await world.says(
+          "Resolving a conflict: round 1 of 5 (Claude, claude-sonnet-5-5) is running",
+        );
         const base = forge.commit("main", "And more.\n", "MORE.md");
         // The next round merges the older commit instead of the one it was
         // given, which would lose what came after it.
@@ -933,7 +949,9 @@ test.skipIf(isSkipped)(
         review.check("FAILURE");
         await world.tell();
         await agentEvent(suite, "staying");
-        await world.says("Repairing: round 1 of 5 is running");
+        await world.says(
+          "Repairing: round 1 of 5 (Claude, claude-sonnet-5-5) is running",
+        );
 
         // A person merges it as it is. The round ends and changes nothing.
         const tracker = openTracker(forge, REPO);

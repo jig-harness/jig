@@ -182,7 +182,16 @@ describe("Linear production hostAttempts integration", () => {
         clock,
         log,
       },
-      openSeats(config, () => undefined),
+      openSeats(
+        config,
+        () => true,
+        () => undefined,
+      ),
+      {
+        isUsable: () => true,
+        ready: async () => ({}),
+        learn: () => undefined,
+      } as never,
       signal,
     );
     const taken = await attempts.take(offer);
@@ -411,7 +420,16 @@ describe("Linear production hostAttempts integration", () => {
         clock,
         log,
       },
-      openSeats(config, () => undefined),
+      openSeats(
+        config,
+        () => true,
+        () => undefined,
+      ),
+      {
+        isUsable: () => true,
+        ready: async () => ({}),
+        learn: () => undefined,
+      } as never,
       new AbortController().signal,
     );
     const taken = await attempts.take(offer);
