@@ -32,6 +32,9 @@ export interface FeedReadOptions {
   readonly budgetHealth?:
     | Parameters<typeof createRecoveredFeed>[0]["budgetHealth"]
     | undefined;
+  readonly sourceHealth?:
+    | Parameters<typeof createRecoveredFeed>[0]["sourceHealth"]
+    | undefined;
   readonly repoIcons?: Pick<RepoIconStore, "iconsFor" | "onChange"> | undefined;
 }
 
@@ -47,6 +50,7 @@ export function feedReads({
   repositories,
   now,
   budgetHealth,
+  sourceHealth,
   repoIcons,
 }: FeedReadOptions): FeedReads {
   const feed = createRecoveredFeed({
@@ -56,6 +60,7 @@ export function feedReads({
     recoveryEpoch: hub.fence.recoveryEpoch,
     now,
     ...(budgetHealth ? { budgetHealth } : {}),
+    ...(sourceHealth ? { sourceHealth } : {}),
     ...(repoIcons ? { repoIcons: (shown) => repoIcons.iconsFor(shown) } : {}),
   });
   const admit = viewerLimiter(now);
