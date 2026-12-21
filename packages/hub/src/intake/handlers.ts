@@ -115,6 +115,7 @@ async function record(
   { target, identity }: DeliveredItem,
   bodyDigest: string,
   { deliveryHint, signal }: HubRequest,
+  label: string | undefined,
 ): Promise<Kept> {
   const kept = await keep(options, {
     ...target,
@@ -123,6 +124,8 @@ async function record(
     ...(deliveryHint === undefined ? {} : { providerDeliveryId: deliveryHint }),
     receivedAtMs: options.nowMs(),
   });
+  if (kept === "recorded" && label !== undefined)
+    options.onLabel?.(target, label);
   if (kept !== "unkept") await notifyWork(options, target.partition, signal);
   return kept;
 }
@@ -187,6 +190,13 @@ function eventDigest(
 const recordedFor = (source: WebhookSource): HubReply =>
   source === "linear" ? { ...REPLY.recorded, status: 200 } : REPLY.recorded;
 
+function changedGithubLabel(payload: Json): string | undefined {
+  if (payload.action !== "labeled" && payload.action !== "unlabeled")
+    return undefined;
+  const label = object(payload.label)?.name;
+  return typeof label === "string" ? label : undefined;
+}
+
 async function intake(
   options: WebhookHandlerOptions,
   source: WebhookSource,
@@ -214,19 +224,9 @@ async function intake(
   const items = configuredConcerns(options, await itemsOf(options, mapped));
   if (items.length === 0) return REPLY.ignored;
   const kept = new Set<Kept>();
-  const relabelled =
-    payload.action === "labeled" || payload.action === "unlabeled";
-  const label = relabelled ? object(payload.label)?.name : undefined;
-  for (const item of await served(options, items)) {
-    const saved = await record(options, item, bodyDigest, request);
-    kept.add(saved);
-    if (
-      saved === "recorded" &&
-      source === "github" &&
-      typeof label === "string"
-    )
-      options.onLabel?.(item.target, label);
-  }
+  const label = source === "github" ? changedGithubLabel(payload) : undefined;
+  for (const item of await served(options, items))
+    kept.add(await record(options, item, bodyDigest, request, label));
   if (kept.has("recorded")) return recordedFor(source);
   return kept.has("duplicate") ? REPLY.duplicate : REPLY.ignored;
 }

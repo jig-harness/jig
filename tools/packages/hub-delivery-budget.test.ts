@@ -52,7 +52,9 @@ async function signed(
       Number.MAX_SAFE_INTEGER,
     ),
   ).toBe(true);
-  return await intake.handlers[source](request);
+  const handle = intake.handlers[source];
+  if (!handle) throw new Error(`Missing ${source} webhook handler`);
+  return await handle(request);
 }
 
 const CALLS = 10;
@@ -234,7 +236,7 @@ test("two readers share a durable hourly cap across a restart and an hour change
     const attempts = await Promise.all(
       Array.from({ length: count }, () => read(reader, key)),
     );
-    return attempts.reduce((a, b) => a + b, 0);
+    return attempts.reduce<number>((a, b) => a + b, 0);
   };
   // Sequence 11 charged the parent directly.
   expect(await n(budget(), KEYS.linear, 2)).toBe(2);

@@ -30,9 +30,7 @@ export interface LinearReaderOptions extends GovernedSource {
   readonly forge?: LinkedForge;
   /** Target repository ID per team ID, when configured for Work and offers. */
   readonly teamRepositories?: ReadonlyMap<string, string>;
-  /** Pays for a listing and the reads it asks for. `budgetKey` pays for the
-   * issues that a delivery named, and without this for every read. */
-  readonly backgroundBudgetKey?: string;
+  /** Pays for due issue reads when the hour has a share for deliveries. */
   readonly deliveryBudgetKey?: string;
 }
 
