@@ -308,8 +308,8 @@ which said: _"The three ways to run work are the local loop (no dispatcher, no
 hub, the local harness of ADR-0016), the dispatcher with a private hub, and
 the hosted hub."_ Jig comes in two steps instead
 ([ADR-0016 § v1.17](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)):
-the local loop, in a person's session with no server, and the dispatcher
-with a hub. Whether that hub is private or hosted is a setting of the second
-step, as is whether it hears of changes through webhooks or on a schedule.
-One round implementation serves both steps, and only the scheduler that
-starts a round differs.
+the local loop, in a person's session without a hub for work outside managed
+scope, and the dispatcher with a hub. Whether that hub is private or hosted
+is a setting of the second step, as is whether each source reports changes
+through webhooks or on a schedule. One round implementation serves both
+steps, and only the scheduler that starts a round differs.

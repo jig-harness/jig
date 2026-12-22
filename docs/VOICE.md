@@ -76,21 +76,26 @@ What they share:
 
 ## Names
 
-A reader meets three names for Jig's parts
+A reader meets these names for Jig's parts
 ([ADR-0037](adr/ADR-0037-users-read-jig-the-hub-and-machine.md)):
 
 - **Jig** is the product, its dashboard and its installed app.
-- **the hub**, in lower case, is the server a team runs. Only a text for
-  whoever installs or operates it uses the word.
+- **the hub**, in lower case, is the server a team runs. Use it only where a
+  page explains installing, operating or choosing how to run Jig (such as the
+  two steps); day-to-day dashboard copy and notifications never name the hub
+  and say "Jig" instead ("Can't reach Jig").
 - **machine** is a computer where agents work.
 
 Harness, dispatcher, runner, front, station, line and Relay are the words of
-the code, the designs and the maintainers' documents.
+the code, the designs and the maintainers' documents. Existing visitor pages
+still keep the factory story ("station", "line"), "harness", and `v0.442.6`'s
+"dispatcher" until rewritten; new user-facing text avoids them.
 
 Jig comes in two steps, and a page that says how Jig runs tells both
 ([ADR-0016 § v1.17](adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)):
-Jig in your session, and Jig with a hub. Where the hub runs and how it hears
-of a change are settings of the second step, never levels.
+Jig in your session (outside managed scope), and Jig with a hub. Where the
+hub runs and how it hears of a change for each source are settings of the
+second step, never levels.
 
 ## Banned on visitor pages
 

@@ -9,8 +9,9 @@ templates and reference tools ship with their modules. A team's own values,
 such as its gate command, reviewers and issue-tracker labels, live in one
 [configuration](plugin/CONFIGURATION.md) file the skills read when they run.
 
-Jig comes in two steps. In your session, a person starts the skills, and no
-server runs. With a hub, Jig starts the work by itself, on one machine or many
+Jig comes in two steps. In your session, on a repository no hub manages, a
+person starts the skills, and no server runs. With a hub, Jig starts the
+work by itself, on one machine or many
 ([what that takes](#a-line-that-runs-with-nobody-at-the-keyboard)).
 
 Everything here keeps a person on the decisions that matter: the intent, the
@@ -108,17 +109,19 @@ drive that hit a usage limit waits for morning."
 With a [hub](GLOSSARY.md#hub), a server the team runs, Jig starts the work
 by itself. It reads the issue tracker and the pull requests, offers each task
 to a [machine](GLOSSARY.md#machine) with room for it, and shows the work in
-Jig's dashboard. On each machine, a separate program runs the agents under a
-system user of its own, because it holds that machine's accounts and
-credentials. The hub runs on your machine or on your server. It hears of a
-change through [webhooks](GLOSSARY.md) or by looking on a schedule. The hub
-on `main` has no public release.
+Jig's dashboard. On each machine, a separate program runs the agents,
+designed for a system user of its own because it holds that machine's
+accounts and credentials. Running both services under one account shares that
+account's credential access. The hub runs on a person's machine or on a
+team's server. For each source, it hears of a change through
+[webhooks](GLOSSARY.md) or by looking on a schedule. The hub on `main` that
+schedules work has no public release.
 
-The release a team installs, v0.442.6, starts the same stages from a program
-of its own, on a timer, on one machine. Without either, a person or a
-scheduler of their own runs the same stages: `do-item` picks up an item,
-`drive-pr` drives its pull request, and `followup` settles what the merge
-still owes.
+The published release, v0.442.6, starts the same stages from a timer program
+on one machine, with an optional service that only shares reports. Without
+either, on a repository no hub manages, a person or a scheduler of their own
+runs the same stages. `do-item` picks up an item, `drive-pr` drives its pull
+request, and `followup` settles what the merge owes.
 
 - **Skills:** [`do-item`](plugin/skills/do-item/SKILL.md),
   [`drive-pr`](plugin/skills/drive-pr/README.md),

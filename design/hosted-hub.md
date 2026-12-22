@@ -38,8 +38,9 @@ is a proposal of its own.
 These are two steps, not three levels
 ([ADR-0016 § v1.17](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)).
 Where the hub runs, on a person's machine or a team's server, and how it
-hears of changes, through webhooks at once or by looking on a schedule, are
-two separate settings of the second step. A private hub can take webhooks.
+hears of changes for each source, through webhooks at once or by looking on a
+schedule, are two separate settings of the second step. A private hub can take
+webhooks.
 Users read the names of [ADR-0037](../docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md).
 
 Keep the responsibilities separate inside that installation. The hub

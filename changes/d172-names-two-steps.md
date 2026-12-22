@@ -1,10 +1,11 @@
 ### Changed
 
-- The visitor pages and the glossary tell Jig in two steps: in your session,
-  where you start the skills and no server runs, and with a hub, where Jig
-  runs the work by itself on one machine or many. Where the hub runs and
-  whether it takes webhooks are settings of the second step. The pages say
-  that the release a team installs is v0.442.6 and that the hub on `main` has
-  no public release, and they call a computer where agents work a machine
+- Updated the visitor pages and the glossary to describe Jig in two steps: in
+  your session (for work outside managed scope, with no server) and with a
+  hub (where Jig runs work on one machine or many, with hub placement and
+  per-source webhook or scheduled intake as settings of that step). The pages
+  distinguish the `v0.442.6` release line (its timer dispatcher and optional
+  reporting service) from the scheduling hub on `main`, and adopt `machine`
+  in place of `host` for computers where agents work
   ([ADR-0037](../docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md)).
   **Consumer action:** none.

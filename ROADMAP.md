@@ -132,7 +132,7 @@ which review threads wait on a person rather than a bot. A pull request held
 back from CI on purpose reads held, never failing. A pickup shows its
 progress before its pull request exists. The dashboard reads the records the line
 keeps and stores no copy of them. On a machine, the dashboard only reads. A laptop serves the page to any browser, and shows every
-machine when the team runs the hub (item 49). Every view works without Orca. A team that uses
+machine when the team runs [the hub](#49-jig-with-a-hub-the-work-runs-by-itself). Every view works without Orca. A team that uses
 Orca opens the dashboard in Orca's own browser. A phone reaches a machine's page
 through a front on a private network. Phone access is required, with read-only
 views, visible copy controls and links to pull requests and issues. Tailscale
@@ -147,7 +147,7 @@ person made it. The first stage puts each pull request's status on the dispatch
 dashboard a team already runs. A person decides on the rest once that stage
 is in use.
 
-On `main`, the hub serves Jig's dashboard itself, so the page does not
+On `main`, the new hub serves Jig's dashboard itself, so the page does not
 depend on a machine that runs agents. That hub has no public release.
 
 ### 34. Jig in the Orca ecosystem
@@ -214,24 +214,26 @@ Done when a repository that uses Jig and has no reviewer of its own adds the pub
 
 ### 49. Jig with a hub: the work runs by itself
 
-Jig comes in two steps. In your session, a person starts the skills, and no
-server runs. With a hub, a server the team runs, Jig runs the work by itself,
-on one machine or many. The simplest setup runs the hub and one machine's
-agents together, and a team adds machines as it grows. One hub can serve
-many teams. Each machine keeps its own accounts and credentials.
+Jig comes in two steps. In your session, on a repository no hub manages, a
+person starts the skills, and no server runs. With a hub, a server the team
+runs, Jig runs the work by itself, on one machine or many. The simplest
+setup runs the hub and one machine's agents together, and a team adds
+machines as it grows. One hub can serve many teams. Each machine keeps its
+own accounts and credentials.
 
 Two settings shape that step, and neither is a level above the other. The
-hub runs on a person's machine or on a team's server. It hears of a change
-at once, through [webhooks](GLOSSARY.md), or by looking on a schedule, and
-it checks for anything it missed. A private hub can take webhooks too. The
-hub shows what needs attention and offers work to machines with room to run
-it.
+hub runs on a person's machine or on a team's server. For each source, it
+hears of a change at once, through [webhooks](GLOSSARY.md), or by looking
+on a schedule, and it checks for anything it missed. A private hub can take
+webhooks too. The hub shows what needs attention and offers work to machines
+with room to run it.
 
-The hub's code is on `main`, and it has no public release. The release a
-team installs is v0.442.6, from the version of Jig before the hub. Moving
-from it to the hub requires a planned outage. If the hub goes offline, it
-can grant no new permission to start work or publish changes. The team must
-account for writes already approved.
+The new hub that schedules work is on `main`, and it has no public release.
+The published release is v0.442.6, from the line before this hub. Its timer
+program schedules on one machine, and its optional service only shares
+reports. Moving from it to the hub requires a planned outage. If the hub
+goes offline, it can grant no new permission to start work or publish
+changes. The team must account for writes already approved.
 
 Next, the [agent plugin](design/hosted-hub.md#what-each-installation-includes)
 carries only the extensions each agent tool needs, and the tools on one
@@ -537,12 +539,12 @@ See the [distribution design](design/distribution.md).
   opens and removes worktrees and the launcher opens issues in Orca, on a
   machine or on a paired Orca server. Still open: an agent's start recorded
   on the server rather than on the launching machine, so two machines never
-  start it twice; reflection findings parked on a server's host before a
+  start it twice; reflection findings parked on a server's machine before a
   removal, which today refuses while unsent ones are there; hooks on a
-  server's host supervised as they are on a machine; the drive, pickup and
+  server's machine supervised as they are on a local machine; the drive, pickup and
   review skills checked inside Orca worktrees on a server; and the tool and
-  the launcher's Orca provider on Windows, where the tool's host steps
-  (`sh`, `test`, `mkdir`) need the host's own shell first.
+  the launcher's Orca provider on Windows, where the tool's machine steps
+  (`sh`, `test`, `mkdir`) need the machine's own shell first.
 - **The mailbox as every session's inbox.** Open the drive mailbox to every
   session the execution line starts once a second mechanical nudge needs it.
 - **Change-area consumer lint.** The

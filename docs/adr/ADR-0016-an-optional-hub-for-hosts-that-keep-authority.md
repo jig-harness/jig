@@ -461,17 +461,20 @@ States the rule of v1.11 that keeps the hub optional outside managed scope and
 requires it for automation as two steps, replacing the three ways to run work
 of [ADR-0033](ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md#amendments).
 
-- **Jig in your session.** A person starts the skills, and no server runs.
+- **Jig in your session.** For work outside managed scope, a person starts
+  the skills without a hub.
 - **Jig with a hub.** The hub runs the work by itself, on one machine or many.
 
 Where the hub runs (on a person's machine or on a team's server) and how it
-hears of changes (at once through webhooks, or by looking on a schedule) are
-two separate settings of the second step, not levels. A private hub can take
-webhooks. The integration runtime of v1.11 serves a hub that takes no
-webhooks; it is one way to look on a schedule, not the mark of a private hub.
-The dispatcher stays a separate process under its own system user, because it
-holds a machine's accounts and credentials. The names users read for these
-parts are [ADR-0037](ADR-0037-users-read-jig-the-hub-and-machine.md)'s.
+hears of changes for each source (at once through webhooks, or by looking on
+a schedule, with scheduled reconciliation for missed events) are two separate
+settings of the second step, not levels. A private hub can take webhooks. The
+integration runtime of v1.11 polls an assigned source scope on a schedule; it
+is one way to poll a source, not the mark of a private hub or of a hub with
+no webhooks. The dispatcher stays a separate process, designed to run under
+its own system user because it holds a machine's accounts and credentials.
+The names users read for these parts are
+[ADR-0037](ADR-0037-users-read-jig-the-hub-and-machine.md)'s.
 
 ### 2026-12-22 · The hub takes the answer to a hosted agent's question (v1.16)
 

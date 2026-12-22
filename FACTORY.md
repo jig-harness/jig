@@ -33,16 +33,17 @@ them, and the plugin ships the skills.
 | 3 | Open | A pull request shaped by the repository's declared policy: draft or ready, its base, its size. Several small items from one area can share one. | `do-item`; [`work-batch`](plugin/skills/work-batch/README.md) for a batch |
 | 4 | Drive | Review rounds run unattended. Each round waits for the reviewers and gives every finding one recorded outcome. Then it fixes, verifies, pushes and resolves. An arbiter rules on contested findings. | [`drive-pr`](plugin/skills/drive-pr/README.md), [`resolve-review-comments`](plugin/skills/resolve-review-comments/README.md), the [`review-arbiter`](plugin/agents/review-arbiter.md) agent |
 | 5 | Repair | Red CI or a conflict with the base gets a bounded repair round, and the drive checks again. | `drive-pr` with [`resolve-conflicts`](plugin/skills/resolve-conflicts/SKILL.md); [`fix-ci`](plugin/skills/fix-ci/SKILL.md) run on its own |
-| 6 | Merge | A person merges by default. In release v0.442.6, a repository may opt in to [delegated merge](plugin/CONFIGURATION.md#delegated-merge) at the certified head. | a person |
-| 7 | Follow up | After a merge, the repository's follow-up settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own, started by a person or a scheduler of your own; with a hub or in v0.442.6, by the [dispatcher](plugin/README.md#the-dispatcher) |
+| 6 | Merge | A person merges by default. In release v0.442.6, a repository may opt in to [delegated merge](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/CONFIGURATION.md#delegated-merge) at the certified head. | a person |
+| 7 | Follow up | After a merge, the repository's follow-up settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own. Started on unmanaged work by a person or their scheduler; with a hub on main or in v0.442.6, by the [dispatcher](plugin/README.md#the-dispatcher) |
 
 Follow-up items enter the line again at station 1, so the line is itself a
 loop. At station 4 the review rounds run unattended, as one
 [PR drive loop](GLOSSARY.md), a drive for short. A drive stops on one named
 end state, such as converged, waiting on a person, or in conflict. A drive
 never approves and never merges. With nobody at the keyboard, a
-[hub](#with-nobody-at-the-keyboard) starts stations 1, 4 and 7. Without one,
-a person starts them, by hand or from a scheduler of their own.
+[hub](#with-nobody-at-the-keyboard) on `main`, or v0.442.6's standalone
+dispatcher, starts stations 1, 4 and 7. Without either, a person starts them
+on unmanaged work, by hand or from a scheduler of their own.
 
 Every change follows the same pull-request loop, and the stations run it:
 
@@ -73,19 +74,20 @@ Also on the roadmap:
 
 The line's skills start when someone types them. At night, in a meeting or
 away from the desk, nobody does, and the work waits at the next station.
-Jig comes in two steps. In your session, a person starts the skills, and no
-server runs. With a [hub](GLOSSARY.md#hub), a server the team runs, Jig
-starts the stations by itself, on one [machine](GLOSSARY.md#machine) or many.
-The hub runs on your machine or on your server. It hears of a change through
-[webhooks](GLOSSARY.md) or by looking on a schedule. Its guide says how to
-[run work on a machine](packages/hub/README.md#run-work-on-a-host). The hub on
-`main` has no public release.
+Jig comes in two steps. In your session, on a repository no hub manages, a
+person starts the skills, and no server runs. With a
+[hub](GLOSSARY.md#hub), a server the team runs, Jig starts the stations by
+itself, on one [machine](GLOSSARY.md#machine) or many. The hub runs on a
+person's machine or on a team's server. For each source, it hears of a change
+through [webhooks](GLOSSARY.md) or by looking on a schedule. Its guide says
+how to [run work on a machine](packages/hub/README.md#run-work-on-a-host).
+The hub on `main` that schedules work has no public release.
 
-The release a team installs is v0.442.6, from the version of Jig before the
-hub. The sections below describe its [dispatcher](GLOSSARY.md), a small
-program on the machine that runs the agent sessions. A timer runs it every
-few minutes, and each run, a [tick](GLOSSARY.md), starts the stations that
-should be running and are not.
+The published release is v0.442.6, from the line before the new hub. Its
+optional service only shares reports. The sections below describe its
+[dispatcher](GLOSSARY.md), a small program on the machine that runs the agent
+sessions. A timer runs it every few minutes, and each run, a
+[tick](GLOSSARY.md), starts the stations that should be running and are not.
 
 ### What it starts
 
@@ -125,8 +127,10 @@ is the [process runtime](GLOSSARY.md), and a person follows its runs, or
 takes one over, from any shell. On either, the dispatcher starts pickups and
 follow-ups as non-interactive agent runs, or [headless passes](GLOSSARY.md),
 on the account it chose. The process runtime is the default on Linux and
-macOS, and a machine on x64 Windows can choose it. A machine that uses Orca sets `runtime: orca` in its machine dispatch
-file. Another runtime, Herdr among them, joins as a further
+macOS, and a machine on x64 Windows can choose it. A machine that uses Orca
+selects Orca in its machine dispatch file
+([v0.442.6 runtime setting](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/README.md#the-dispatcher)).
+Another runtime, Herdr among them, joins as a further
 implementation of the same interface once it can list a machine's accounts. An
 interactive pickup session on Orca waits until the runtime can bind it to an
 account. In release v0.442.6,
@@ -383,7 +387,7 @@ Jig automates the stations and keeps these decisions with people:
   a person.
 - The answer to a parked question, and what to do about a stage that drifts.
 - The merge by default. In release v0.442.6, a repository may opt in to
-  [delegated merge](plugin/CONFIGURATION.md#delegated-merge) at the
+  [delegated merge](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/CONFIGURATION.md#delegated-merge) at the
   certified head;
   [hardening that opt-in](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged)
   is on the roadmap.
