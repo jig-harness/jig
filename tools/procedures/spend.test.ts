@@ -415,6 +415,35 @@ describe("a store that fails", () => {
     expect(ledgerRows()).toMatchObject([{ requests: 1, cost: 10_000 }]);
   });
 
+  test("counts a known charge once when its marker could not be cleared after both shared writes", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    // Both shared writes land; only the attempt store's marker stays set.
+    store.db.run(
+      "CREATE TRIGGER kept BEFORE UPDATE OF held ON attempt WHEN NEW.held = 0 BEGIN SELECT RAISE(ABORT, 'locked'); END",
+    );
+    here(() =>
+      settleJudge(store, launch, { inputTokens: 1_000, outputTokens: 300 }),
+    );
+    store.db.run("DROP TRIGGER kept");
+    expect(held(launch)).toBe(1);
+    // An earlier release recorded a settlement under its count key alone.
+    const ledger = new Database(host.ledger);
+    ledger.run("DELETE FROM outbound_cost_once WHERE key <> ?", [
+      `pass:${launch}`,
+    ]);
+    ledger.close();
+    expect(ledgerRows()).toMatchObject([
+      { requests: 1, cost: 10_000, unknownCost: 0, estimated: 1 },
+    ]);
+    expect(here(() => recover(store))).toEqual({ ended: 0, unclosed: 0 });
+    expect(held(launch)).toBe(0);
+    expect(shared()).toMatchObject({ spentMicros: 10_000, unknown: 0 });
+    expect(ledgerRows()).toMatchObject([
+      { requests: 1, cost: 10_000, unknownCost: 0, estimated: 1 },
+    ]);
+  });
+
   test("keeps the closure marker when a reconciliation lands while a stale closure runs", () => {
     const launch = reserved();
     markSending(store, launch);

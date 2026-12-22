@@ -226,9 +226,14 @@ function writeRepository(
   );
 }
 function hasOnce(db: Database, key: string): boolean {
-  return (
-    db.query("SELECT 1 FROM outbound_cost_once WHERE key = ?").get(key) !== null
-  );
+  return onceAt(db, key) !== null;
+}
+/** When the record that claimed `key` happened; `null` when none did. */
+function onceAt(db: Database, key: string): number | null {
+  const row = db
+    .query("SELECT at FROM outbound_cost_once WHERE key = ?")
+    .get(key) as { at: number } | null;
+  return row?.at ?? null;
 }
 /**
  * Claim `key` in the transaction that adds its record, so the two are written
@@ -448,6 +453,23 @@ function storeCall(
   }
 }
 
+/** Turn one unknown charge of the repository's row that outlived its aggregate into `deltaCost` more; whether the row held one to correct. */
+function correctRepository(
+  db: Database,
+  keys: (string | number)[],
+  repository: string,
+  deltaCost: number,
+): boolean {
+  if (repository === "") return false;
+  return (
+    db
+      .query(
+        "UPDATE outbound_cost_repository SET cost = MAX(0, cost + ?), unknown_cost = unknown_cost - 1 WHERE hour=? AND system=? AND credential=? AND operation=? AND caller=? AND unit=? AND repository=? AND unknown_cost > 0",
+      )
+      .run(deltaCost, ...keys, repository).changes > 0
+  );
+}
+
 function storeReconciliation(
   db: Database,
   input: CallReconciliation,
@@ -484,12 +506,20 @@ function storeReconciliation(
         return false;
       }
       const prior = rowAt(db, keys);
-      const claimed = hasOnce(db, input.initialOnce);
-      if (!claimed || prior === null) {
+      const initialAt = onceAt(db, input.initialOnce);
+      const claimed = initialAt !== null;
+      // The initial record counted in this row only when it fell in this
+      // hour; one claimed in another hour is another row's, and this row's
+      // unknown charges are other launches'.
+      const here =
+        initialAt !== null && Math.floor(initialAt / HOUR) * HOUR === hour;
+      if (!here || prior === null) {
         // The initial key and its row are written together, so a claimed key
         // whose row is gone means the row was pruned or recorded under another
         // identity. There is nothing to correct: past retention write nothing,
-        // else write the correction whole, so the cost is not lost.
+        // else write the correction whole, so the cost is not lost. A
+        // repository row that outlived its aggregate still holds the initial
+        // record, and is corrected rather than counted twice.
         if (expired) {
           claimOnce(db, input.reconcileOnce, at);
           applied = true;
@@ -507,12 +537,13 @@ function storeReconciliation(
         });
         writeQuota(db, keys, input);
         writeNotModified(db, keys, input);
-        writeRepository(db, keys, input, {
-          requests: positive(input.requests, 1),
-          cost: newCost,
-          unknownCost: 0,
-          notModified: positive(input.notModified),
-        });
+        if (!here || !correctRepository(db, keys, repository, deltaCost))
+          writeRepository(db, keys, input, {
+            requests: positive(input.requests, 1),
+            cost: newCost,
+            unknownCost: 0,
+            notModified: positive(input.notModified),
+          });
         applied = true;
         return true;
       }

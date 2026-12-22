@@ -487,6 +487,65 @@ test("reconcileCall corrects an unknown-cost row and repository breakdown idempo
       cost: 7_000,
       unknownCost: 0,
       estimated: 1,
+      // The repository row outlived its aggregate and is corrected, not added to.
+      repositories: [
+        {
+          repository: "example-org/alpha",
+          requests: 1,
+          cost: 7_000,
+          unknownCost: 0,
+        },
+      ],
+    },
+  ]);
+});
+
+test("reconcileCall leaves another launch's unknown charge when the initial record fell in another hour", () => {
+  const p = path();
+  const at = Math.floor(currentMs() / hour) * hour - hour + 60_000;
+  const base = {
+    path: p,
+    system: "model-provider:example",
+    credential: "model-provider:example:abc",
+    operation: "Procedure",
+    caller: "procedure",
+    unit: "micro-dollars",
+    repository: "example-org/alpha",
+    durationMs: 500,
+    requests: 1,
+    cost: null,
+    unknownCost: true,
+    estimated: false,
+  };
+  recordCall({ ...base, at: at - 2 * hour, once: "pass:earlier" });
+  recordCall({ ...base, at, once: "pass:other" });
+  expect(
+    reconcileCall({
+      ...base,
+      at,
+      cost: 3_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:earlier",
+      reconcileOnce: "pass-reconcile:earlier",
+    }),
+  ).toBe(true);
+  expect(
+    ledgerReport({ path: p, since: at - hour + 1, until: at + hour }).rows,
+  ).toMatchObject([
+    {
+      requests: 2,
+      cost: 3_000,
+      unknownCost: 1,
+      estimated: 1,
+      repositories: [
+        {
+          repository: "example-org/alpha",
+          requests: 2,
+          cost: 3_000,
+          unknownCost: 1,
+        },
+      ],
     },
   ]);
 });

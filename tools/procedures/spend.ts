@@ -215,6 +215,12 @@ DROP INDEX attempt_once;
 CREATE UNIQUE INDEX attempt_once ON attempt (study, instance, case_id, arm, selection)
   WHERE state <> 'released';`,
   },
+  {
+    // Set by `reconcile` alone: the shared writes still owed correct an
+    // unknown charge rather than count a settled one.
+    additive: true,
+    sql: "ALTER TABLE attempt ADD COLUMN reconciled INTEGER NOT NULL DEFAULT 0;",
+  },
 ];
 
 interface Row {
@@ -245,6 +251,8 @@ interface Row {
   redactions: number | null;
   started_at: number;
   ended_at: number | null;
+  /** 1 once `reconcile` replaced an unknown charge with a known one. */
+  reconciled: number;
 }
 
 const LIVE = "state IN ('prepared', 'reserved', 'sending')";
@@ -655,7 +663,9 @@ function givenBack(row: Row): boolean {
 function closed(row: Row): boolean {
   if (row.state === "released") return givenBack(row);
   const at = row.ended_at ?? row.started_at;
-  if (row.charged !== null) {
+  // Only a reconciled attempt corrects what an unknown charge left behind; a
+  // charge known from the start is counted once, however often it is retried.
+  if (row.charged !== null && row.reconciled === 1) {
     const settled = reconcilePass(
       {
         launch: row.launch,
@@ -685,6 +695,8 @@ function closed(row: Row): boolean {
       })
     );
   }
+  const known = row.charged !== null;
+  const source = known ? "priced" : "unknown";
   const settled =
     row.reason === INTERRUPTED
       ? // What a dead process may have spent counts on the day it reserved it.
@@ -692,8 +704,8 @@ function closed(row: Row): boolean {
       : settlePass(
           {
             launch: row.launch,
-            costMicros: null,
-            source: "unknown",
+            costMicros: row.charged,
+            source,
             model: row.model,
             inputTokens: row.input_tokens,
             outputTokens: row.output_tokens,
@@ -710,7 +722,7 @@ function closed(row: Row): boolean {
       identity: row.account,
       action: STAGE,
       repository: row.repository,
-      cost: { costMicros: null, source: "unknown", estimated: false },
+      cost: { costMicros: row.charged, source, estimated: known },
       durationMs: Math.max(0, at - row.started_at),
       at,
       caller: STAGE,
@@ -942,7 +954,8 @@ export function reconcile(
     charged !== null &&
     changed(
       store,
-      `UPDATE attempt SET state = 'settled', charged = ?, input_tokens = ?, output_tokens = ?, held = 1
+      `UPDATE attempt SET state = 'settled', charged = ?, input_tokens = ?, output_tokens = ?, held = 1,
+         reconciled = 1
        WHERE launch = ? AND arm = 'judge' AND state = 'unknown'`,
       charged,
       usage.inputTokens,

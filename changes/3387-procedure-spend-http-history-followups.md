@@ -8,7 +8,10 @@ release: patch
   provider budget and hourly outbound cost ledger idempotently, keeping the
   attempt marked for recovery if either shared write fails, so an account's
   daily spend and cost totals reflect the verified charge whether it is below
-  or above the reservation. **Consumer action:** none.
+  or above the reservation. A charge known at settlement is counted once when
+  recovery retries it, and a correction made after its hourly row was removed
+  adjusts the surviving repository breakdown instead of counting the request
+  twice. **Consumer action:** none.
 - The governed HTTP transport now accepts a pre-send refusal hook (`beforeSend`)
   so a request refused after admission never enters `fetch`, records zero
   requests in the shared outbound ledger, and does not place the destination on
