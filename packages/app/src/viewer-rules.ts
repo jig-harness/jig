@@ -39,6 +39,17 @@ export interface LiveState {
   readonly dataVersion: number;
 }
 
+/** A compact feed cannot report changes to an item outside its roster.
+ * Refresh a view that requested those items on an ordinary live heartbeat. */
+export function onDemandReadDue(state: LiveState, askedAt: number): boolean {
+  return (
+    state.view?.activeWork === true &&
+    state.phase === "live" &&
+    state.current &&
+    state.now - askedAt >= 15_000
+  );
+}
+
 /** The longest wait between two tries of a feed that failed. A page has one
  * feed, so this is little to ask of a Hub that comes back. */
 const RETRY_MAX_MS = 4_000;
