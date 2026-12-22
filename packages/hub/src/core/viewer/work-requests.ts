@@ -16,6 +16,8 @@ import {
   type ViewerResult,
 } from "./ports.ts";
 
+import { type NameableHold, unnamedTarget } from "./shown-target.ts";
+
 export type WorkRequest =
   | WorkRetryRequest
   | WorkHoldRequest
@@ -41,6 +43,10 @@ export interface ScopedWork {
   repoId: string;
   evidenceRevision: number;
   activeAttempt: number | null;
+  /** The latest attempt, whether it still runs or has ended. */
+  newestAttempt: number | null;
+  /** What a release of this work can name. */
+  holds: readonly NameableHold[];
   held: boolean;
   humanStopped: boolean;
 }
@@ -167,7 +173,7 @@ function precondition(request: WorkRequest, work: ScopedWork, now: number) {
       "stale-revision",
       "The requested attempt is no longer active.",
     );
-  return undefined;
+  return unnamedTarget(request, work);
 }
 
 export function createWorkRequests(store: ViewerWorkStore) {

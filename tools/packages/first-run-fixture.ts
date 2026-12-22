@@ -24,6 +24,7 @@ import {
   SIGN_IN,
   type Suite,
 } from "./harness/suite.ts";
+import type { WorkShowReply } from "../../packages/protocol/src/contract/entry.ts";
 import type { Program } from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import { list } from "./hub-read-fixture.ts";
@@ -325,6 +326,10 @@ globalThis.setTimeout = Object.assign(
         .query("SELECT evidence_rev FROM work_order WHERE work_id=?")
         .values(workId),
     ).flat()[0];
+    const shown = await ask("/feed/work/show", "work.show", { workId });
+    assert.equal(shown.status, 200, JSON.stringify(shown.answer));
+    const { attempt, holds = [] } = (shown.answer as WorkShowReply).payload.row;
+    if (route === "release") assert.equal(holds.length, 1);
     const { status, answer } = await ask(
       `/feed/requests/${route}`,
       `work.${route}`,
@@ -335,6 +340,8 @@ globalThis.setTimeout = Object.assign(
           ? { scope: "attempt", reason: "Not now" }
           : { expectedEvidenceRevision: Number(revision) }),
         ...(route === "hold" ? { reason: "Not now" } : {}),
+        ...(route === "release" ? { holdId: holds[0]?.holdId } : {}),
+        ...(route === "stop" || route === "retry" ? { attempt } : {}),
       },
     );
     assert.equal(status, 200, JSON.stringify(answer));
@@ -346,6 +353,7 @@ globalThis.setTimeout = Object.assign(
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
+        "X-Jig-Shown-Occurrence": "1",
       },
       body: JSON.stringify({ kind, v: 1, id: crypto.randomUUID(), payload }),
     });

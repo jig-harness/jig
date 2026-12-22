@@ -25,7 +25,14 @@ import {
   type Scratch,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
-import { asAlice, ask, browser, frame, terms } from "./hub-viewer-requests.ts";
+import {
+  holdNamed,
+  asAlice,
+  ask,
+  browser,
+  frame,
+  terms,
+} from "./hub-viewer-requests.ts";
 import { FORGE, keepPull, storeWork } from "./hub-work-fixture.ts";
 import {
   claimedWork,
@@ -609,9 +616,12 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
         ...payload,
       }),
     );
-  expect((await send("hold", { expectedEvidenceRevision: 1 })).status).toBe(
-    200,
-  );
+  const requestOf = async (answer: ReturnType<typeof send>) => {
+    const { status, payload } = await answer;
+    expect(status).toBe(200);
+    return (payload as unknown as { requestId: string }).requestId;
+  };
+  const held = await requestOf(send("hold", { expectedEvidenceRevision: 1 }));
   expect(await alice.changed()).toMatchObject({
     state: "running",
     blockerKinds: ["hold"],
@@ -619,7 +629,9 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
       "Asked to hold. The host has not confirmed it yet.",
     ),
   });
-  expect((await send("stop", { scope: "attempt" })).status).toBe(200);
+  const stopped = await requestOf(
+    send("stop", { scope: "attempt", attempt: 1 }),
+  );
   const asked = {
     state: "running",
     blockerKinds: ["stopped", "hold"],
@@ -640,9 +652,14 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
     reason:
       "Stopped until a person releases it. On hold. Attempt 1 ended: aborted. No attempts remain.",
   });
-  expect((await send("release", { expectedEvidenceRevision: 1 })).status).toBe(
-    200,
-  );
+  for (const holdId of [stopped, held].map(holdNamed))
+    await requestOf(
+      send("release", {
+        expectedEvidenceRevision: 1,
+        idempotencyKey: holdId,
+        holdId,
+      }),
+    );
   expect(await alice.changed()).not.toHaveProperty("blockerKinds");
 });
 
@@ -659,6 +676,7 @@ test("a lease that ends stops the work, whether or not its host answers", async 
       workId: WORK,
       idempotencyKey: "stop",
       scope: "attempt",
+      attempt: 1,
       reason: "Checking",
     }),
   );

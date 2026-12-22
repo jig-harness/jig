@@ -33,6 +33,7 @@ import {
   replayIdentity,
   saveReplay,
 } from "./replay.ts";
+import { publicationOccurrence } from "./work-id.ts";
 import { blockingControls } from "./work.ts";
 
 type Intent = PublicationDecideRequest["payload"];
@@ -71,6 +72,32 @@ interface DecisionInput {
   readonly verify: () => boolean;
 }
 
+type Proposal = NonNullable<ReturnType<typeof proposalRecord>>;
+
+const occurrenceOf = (
+  approvalId: string,
+  attempt: number,
+  { publicationPreview, decision }: Proposal,
+): string =>
+  publicationOccurrence({
+    approvalId,
+    attempt,
+    digest: publicationPreview?.digest,
+    decisionId: decision?.id,
+  });
+
+/** The approval that a decision answers. Undefined when it names another
+ * result, or this one before somebody else decided. */
+function answered(proposal: Proposal, intent: Intent): string | undefined {
+  const { approvalId } = proposal;
+  const { expectedOccurrenceId, attempt } = intent;
+  return approvalId !== undefined &&
+    (expectedOccurrenceId === undefined ||
+      expectedOccurrenceId === occurrenceOf(approvalId, attempt, proposal))
+    ? approvalId
+    : undefined;
+}
+
 function currentProposal(tx: Queries, input: DecisionInput) {
   const {
     intent: { workId, attempt, digest, action },
@@ -86,9 +113,11 @@ function currentProposal(tx: Queries, input: DecisionInput) {
     held.terminal !== null ||
     Number(held.generation) !== generation ||
     preview?.digest !== digest ||
-    !proposal?.approvalId
+    !proposal
   )
     return conflict("stale-revision");
+  const approvalId = answered(proposal, input.intent);
+  if (!approvalId) return conflict("stale-revision");
   if (publicationStarted(tx, workId, attempt))
     return conflict("already-consumed");
   if (
@@ -107,7 +136,7 @@ function currentProposal(tx: Queries, input: DecisionInput) {
     held,
     proposal,
     preview,
-    approvalId: proposal.approvalId,
+    approvalId,
   } as const;
 }
 
@@ -327,7 +356,15 @@ export function publicationDecisionOperations(
         );
         return {
           ...(mayShowPreview(waiting, verified, live)
-            ? { preview, attempt }
+            ? {
+                preview,
+                attempt,
+                occurrenceId: occurrenceOf(
+                  proposal.approvalId,
+                  attempt,
+                  proposal,
+                ),
+              }
             : {}),
           ...comparison,
           canApprove:

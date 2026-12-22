@@ -4,6 +4,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
+import { holdIdOf } from "../../packages/hub/src/storage/work-id.ts";
 import { deliver, stop } from "./hub-offers-fixture.ts";
 import {
   asked,
@@ -273,6 +274,7 @@ test.each(["hold", "person"] as const)(
       await browser(on.hub),
       frame("work.release", {
         workId: WORK_ID,
+        holdId: holdIdOf(requestId, ALICE),
         expectedEvidenceRevision: on.work().order?.evidenceRevision,
         idempotencyKey: "release-1",
       }),
@@ -284,6 +286,45 @@ test.each(["hold", "person"] as const)(
     ]);
   },
 );
+
+test("a release named by the question's card lifts its hold and no other", async () => {
+  await using on = await openQuestions();
+  await askOnce(on);
+  await stop(on, WORK_ID, "hold");
+  const { occurrenceId } = await on.waiting();
+  const who = {
+    ...(await browser(on.hub)),
+    "x-jig-shown-occurrence": "1",
+  };
+  const release = (idempotencyKey: string, extra: object = {}) =>
+    ask(
+      on.hub,
+      "feed",
+      "/feed/requests/release",
+      who,
+      frame("work.release", {
+        workId: WORK_ID,
+        expectedEvidenceRevision: on.work().order?.evidenceRevision,
+        idempotencyKey,
+        ...extra,
+      }),
+    );
+  expect(on.work().holds).toContainEqual(
+    expect.objectContaining({ holdId: occurrenceId, placedBy: "hub" }),
+  );
+  expect(await release("unnamed")).toEqual(refused(409, "work-stopped"));
+  const lifted = await release("card", { holdId: occurrenceId });
+  expect(lifted).toEqual(recorded);
+  expect(await release("card", { holdId: occurrenceId })).toEqual(lifted);
+  expect(await release("again", { holdId: occurrenceId })).toEqual(
+    refused(409, "stale-revision"),
+  );
+  expect(on.work().holds).toHaveLength(1);
+  expect(on.work().holds).not.toContainEqual(
+    expect.objectContaining({ holdId: occurrenceId }),
+  );
+  expect(await on.inbox()).toEqual([]);
+});
 
 test("a refused question keeps all of its words with the attempt", async () => {
   await using on = await openQuestions({ prove: false });

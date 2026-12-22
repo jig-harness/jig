@@ -225,7 +225,7 @@ past cutover.
 - **Hub instance / Subject:** One interactive click on a posted decision or work action (`ADR-0022`)
 - **Permission:** Outbound Socket Mode connection; verifies Slack workspace ID, linked forge login and live repository rights; named bridge-identity exception applies strictly to this bridge
 - **Preconditions:** Valid interactive payload matching an open occurrence
-- **State transition / Durable decision point:** Submits one checked durable request (`work.retry`/`work.hold`/`work.stop`) or named bridge comment under `ADR-0022`, deduplicated by Slack trigger/interaction ID
+- **State transition / Durable decision point:** Submits one checked durable request (`work.retry`/`work.hold`/`work.release`/`work.stop`) or named bridge comment under `ADR-0022`, deduplicated by Slack trigger/interaction ID. `/jig release <repo> <work> <revision> <name>` names one hold, `/jig retry … attempt:<number>` and `/jig stop <repo> <work> attempt:<number> <reason>` one attempt. Without the name nothing changes, and the private reply lists what there is to name
 - **Allowed effects:** Translates verified person click into one checked request; never impersonates a person directly
 - **Transport / Route & Proof:** Outbound Slack Socket Mode WebSocket + internal hub request submission
 - **Limits, Timeouts & Retries:** 3s Slack ack budget; idempotent by interaction ID

@@ -3,7 +3,7 @@
 import { Type } from "typebox";
 import { OneOf, OpaqueMap } from "../portable.ts";
 import { capacityEntry } from "./viewer-capacity.ts";
-import { viewerRowRounds } from "./viewer-rounds.ts";
+import { viewerRowParts } from "./viewer-holds.ts";
 
 export const viewerPart1 = {
   viewerMergeTarget: Type.Object(
@@ -209,7 +209,7 @@ export const viewerPart1 = {
         Type.Ref("common.schema.json#/$defs/epochMs"),
       ),
       agentModel: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
-      ...viewerRowRounds,
+      ...viewerRowParts,
       priority: Type.Optional(
         OneOf([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]),
       ),

@@ -68,6 +68,7 @@ const PASSED = [
   "x-jig-instance-id",
   "x-jig-token-renewals",
   "x-jig-merge-wait-reason",
+  "x-jig-shown-occurrence",
   "x-jig-round-reads",
   "x-jig-work-ran-on",
   "x-jig-work-rounds",

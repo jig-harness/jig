@@ -32,6 +32,7 @@ import type { WorkItem } from "./work-items.ts";
 import { decidedNow, quarantined } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
+import { mergeReadyOccurrence } from "./work-id.ts";
 import { repositoryPaused } from "./source-bindings.ts";
 
 export type MergeCommand = MergeWishRequest | MergeWithdrawRequest;
@@ -94,6 +95,21 @@ function standingTerms(pull: WorkItem, mode: StoredMergeWish["wish"]["mode"]) {
   };
 }
 
+/** Whether the pull request is not any more what the request was made on. */
+function movedOn(
+  { item, workId }: WorkItem,
+  payload: MergeWishRequest["payload"],
+) {
+  const { expectedOccurrenceId } = payload;
+  return (
+    item.headSha !== payload.expectedHeadSha ||
+    item.approval?.baseRef !== payload.expectedBaseRef ||
+    item.evidenceRevision !== payload.expectedEvidenceRevision ||
+    (expectedOccurrenceId !== undefined &&
+      expectedOccurrenceId !== mergeReadyOccurrence(workId, item))
+  );
+}
+
 function recordWish(
   db: Queries,
   payload: MergeWishRequest["payload"],
@@ -110,12 +126,7 @@ function recordWish(
   const { item, workId: pullId } = target.pull;
   const { baseSha, headSha, approval, evidenceRevision } = item;
   const baseRef = approval?.baseRef;
-  if (
-    !baseSha ||
-    headSha !== payload.expectedHeadSha ||
-    baseRef !== payload.expectedBaseRef ||
-    evidenceRevision !== payload.expectedEvidenceRevision
-  )
+  if (!baseSha || !headSha || !baseRef || movedOn(target.pull, payload))
     return refuse("stale-revision");
   const askedBy = forgeLoginFor(caller.access, target.repoId);
   if (!askedBy) return refuse("outside-scope");

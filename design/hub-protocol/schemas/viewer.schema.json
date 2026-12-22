@@ -388,6 +388,30 @@
       },
       "additionalProperties": false
     },
+    "workHold": {
+      "type": "object",
+      "required": ["holdId", "kind", "placedBy"],
+      "properties": {
+        "holdId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "kind": {
+          "enum": ["hold", "stop"],
+          "type": "string"
+        },
+        "placedBy": {
+          "enum": ["hub", "administrator", "viewer"],
+          "type": "string"
+        },
+        "placedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "untilAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        }
+      },
+      "additionalProperties": false
+    },
     "viewerRowUpdate": {
       "type": "object",
       "required": [
@@ -473,6 +497,16 @@
         },
         "reviewRounds": {
           "$ref": "#/$defs/rowReviewRounds"
+        },
+        "holds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/workHold"
+          },
+          "maxItems": 20
+        },
+        "attempt": {
+          "$ref": "common.schema.json#/$defs/posSeq"
         },
         "priority": {
           "oneOf": [
@@ -2778,6 +2812,9 @@
             "expectedInboxId": {
               "$ref": "common.schema.json#/$defs/subjectId"
             },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
             "reason": {
               "type": "string",
               "minLength": 1,
@@ -2862,6 +2899,9 @@
               "$ref": "common.schema.json#/$defs/posSeq"
             },
             "idempotencyKey": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "holdId": {
               "$ref": "common.schema.json#/$defs/subjectId"
             },
             "reason": {
@@ -3501,6 +3541,9 @@
           "minimum": 1,
           "maximum": 99999999
         },
+        "occurrenceId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
         "evidenceRevision": {
           "$ref": "common.schema.json#/$defs/posSeq"
         },
@@ -3693,6 +3736,13 @@
               },
               "evidenceRevision": {
                 "$ref": "common.schema.json#/$defs/posSeq"
+              },
+              "holds": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/workHold"
+                },
+                "maxItems": 20
               }
             },
             "additionalProperties": false
@@ -3756,6 +3806,9 @@
             },
             "expectedEvidenceRevision": {
               "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "expectedOccurrenceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
             },
             "protectedPathsDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
@@ -3967,6 +4020,9 @@
             "attempt": {
               "$ref": "common.schema.json#/$defs/posSeq"
             },
+            "occurrenceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
             "canApprove": {
               "type": "boolean"
             },
@@ -4043,6 +4099,9 @@
             },
             "digest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "expectedOccurrenceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
             },
             "idempotencyKey": {
               "$ref": "common.schema.json#/$defs/subjectId"
