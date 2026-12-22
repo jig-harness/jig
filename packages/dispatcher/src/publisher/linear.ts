@@ -17,6 +17,7 @@ import type {
   LinearTeamSettings,
 } from "./linear-settings.ts";
 import { LinearRateLimited, person, Unanswered } from "./problem.ts";
+import { linearFollowupOperations } from "./linear-followup.ts";
 import type { Written } from "./tracker.ts";
 
 type SnapshotTracker = NonNullable<WorkerSnapshotFile["tracker"]>;
@@ -725,8 +726,16 @@ export function linearClient(
     return { revision: epochMs(record.updatedAt) };
   }
 
+  const followup = linearFollowupOperations({
+    organizationId,
+    graphql,
+    readIssue,
+  });
+
   return {
     readIssue,
+    filed: followup.filed,
+    createFollowup: followup.createFollowup,
 
     async canPark(teamId: string, itemId: string, state: string) {
       const read = await readIssue(teamId, itemId, { openOnly: false });

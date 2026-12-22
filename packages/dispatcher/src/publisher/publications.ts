@@ -60,6 +60,13 @@ export type TrackerWrite =
       readonly body: string;
       readonly mark: string;
       readonly operatorSteps?: true;
+      /** On Linear, the left-over block in `body` that becomes a link to the
+       * filed issue, or stays when filing is refused. The link is known
+       * only after the issue is filed. */
+      readonly filedLink?: {
+        readonly block: string;
+        readonly title: string;
+      };
     }
   | {
       readonly action: "state-transition";

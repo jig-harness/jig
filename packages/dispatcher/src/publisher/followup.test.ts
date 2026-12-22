@@ -394,19 +394,27 @@ test("what a retry leaves for later is kept when an earlier try filed the issue"
   expect(said.leftOut).toContainEqual(expect.stringContaining('"Second"'));
 });
 
-test("what a Linear merge leaves for later stands in its comment", async () => {
+test("what a Linear merge leaves for later is filed and linked in its comment", async () => {
   const item = { sourceInstanceId: "org", itemId: "12" };
-  const { actions, body, leftOut } = await prepare(
+  const { actions, body, leftOut, writes } = await prepare(
     [
       { ...item, action: "create-followup", title: "Retry", comment: "Later." },
       { ...item, action: "comment", comment: "Merged." },
     ],
     { issueWorkId: "issue:org:team:12" },
   );
-  expect(actions).toEqual(["comment"]);
+  expect(actions).toEqual(["create-followup", "comment"]);
+  expect(leftOut).toEqual([]);
   expect(body).toContain("Merged.");
   expect(body).toContain("### Retry\n\nLater.");
-  expect(leftOut).toEqual([expect.stringContaining('"Retry"')]);
+  expect(writes[1]).toMatchObject({
+    action: "comment",
+    filedLink: {
+      block:
+        "Left for later, and not filed as an issue:\n\n### Retry\n\nLater.",
+      title: "Retry",
+    },
+  });
 });
 
 const PARKING = `issue_tracker:

@@ -109,12 +109,14 @@ function linearFollowupTracker(
     commented: (number: string, mark: string, _sinceMs: number) =>
       client.commented(teamId, number, mark),
 
-    filed: async () => undefined,
+    filed: (mark: string, sinceMs: number, signal?: AbortSignal) =>
+      client.filed(teamId, mark, sinceMs, signal),
 
     comment: (number: string, body: string, mark: string): Promise<Written> =>
       client.comment(teamId, number, body, mark),
 
-    file: async (): Promise<Written> => ({ refused: 400 }),
+    file: (title: string, body: string): Promise<Written> =>
+      client.createFollowup(teamId, itemId, title, body),
 
     canPark: (number: string, state: string) =>
       client.canPark(teamId, number, state),
