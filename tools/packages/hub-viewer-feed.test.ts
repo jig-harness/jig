@@ -341,6 +341,11 @@ test("a snapshot that needs pages reads its rows once, to keep them", async () =
         read += found.items.length;
         return found;
       },
+      snapshotWork: (ids, linked, now, max, project) =>
+        hub.hub.snapshotWork(ids, linked, now, max, (items, links) => {
+          read += items.length;
+          project(items, links);
+        }),
     },
     repositories: [WIDGETS],
     cursorKey: new Uint8Array(32),
@@ -662,6 +667,28 @@ test("a held poll answers a visible change at once, and a lease that ran out", a
   expect((await changes(hub, running.cursor)).updates).toMatchObject([
     { workId: ISSUE, state: "checking" },
   ]);
+});
+
+test("a held poll builds the Inbox once when a visible decision wakes it", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { cursor } = await snapshot(hub);
+  const original = hub.hub.inboxCandidateWorkIds;
+  const held = Promise.withResolvers<void>();
+  let builds = 0;
+  hub.hub.inboxCandidateWorkIds = (...args) => {
+    builds++;
+    held.resolve();
+    return original(...args);
+  };
+  const poll = changes(hub, cursor, { waitMs: 30_000 });
+  await held.promise;
+  expect(builds).toBe(1);
+  await keepIssue(hub, ISSUE, scratch.clock.now(), { title: "Renamed" });
+  expect((await poll).updates).toMatchObject([
+    { workId: ISSUE, title: "Renamed" },
+  ]);
+  expect(builds).toBe(2);
 });
 
 test("a Hub that stops refuses held polls instead of confirming old rows", async () => {

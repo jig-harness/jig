@@ -30,11 +30,9 @@ import type {
   RecoveredHubStorage,
   SnapshotKey,
   SnapshotRow,
-  WorkItem,
 } from "../../storage/index.ts";
 import { accountHealth } from "./account-budgets.ts";
 import { createHostCapacity, type FleetOptions } from "./host-capacity.ts";
-import { inConflict, isOpenPull } from "./merge-facts.ts";
 import {
   boundRepoIcons,
   iconHeadroom,
@@ -52,6 +50,12 @@ import {
 } from "./inbox-items.ts";
 import { createSeenInbox, type InboxDiff } from "./seen-inbox.ts";
 import { type BoundRepository, storedRow, workRows } from "./work-rows.ts";
+import {
+  keepWorkSnapshot,
+  queueWorkSnapshots,
+  shownIn,
+  snapshotRows,
+} from "./work-snapshot.ts";
 
 type FeedAccess = ViewerAccess & {
   readonly workRounds?: boolean | undefined;
@@ -77,6 +81,7 @@ export interface RecoveredFeedOptions {
     | "feedChanges"
     | "workLeftSince"
     | "keepSnapshot"
+    | "snapshotWork"
     | "snapshotPage"
     | "escalatedWork"
     | "quarantine"
@@ -159,17 +164,11 @@ interface HeldBatch {
 }
 
 type Delta = { readonly row: ViewerRowUpdate } | { readonly gone: string };
-
-/** The newest change first, then the work ID, so that no two rows tie. */
-const sortOf = ({ updatedAtMs }: ViewerRowUpdate) =>
-  String(Number.MAX_SAFE_INTEGER - updatedAtMs).padStart(16, "0");
-
-/** Whether a snapshot of these views has a row for this work. Merge leaves out
- * a confirmed conflict, which a person settles from Work. */
-const shownIn = ({ views }: Query, { item, open }: WorkItem) =>
-  open &&
-  (views.includes("work") ||
-    (views.includes("merge") && isOpenPull(item) && !inConflict(item)));
+type ReadInbox = (
+  access: ViewerAccess,
+  query: Query,
+  nowMs: number,
+) => InboxSnapshot;
 
 /** Whether a snapshot of these views may ever have had a row for this work. */
 const couldShow = ({ views }: Query, workId: string) =>
@@ -191,6 +190,7 @@ export function createRecoveredFeed({
   const cursors = viewerCursors(cursorKey);
   const held = new Map<string, HeldBatch>();
   const seenInbox = createSeenInbox();
+  const copySnapshot = queueWorkSnapshots();
   const fleet = createHostCapacity({
     storage,
     repositories,
@@ -333,8 +333,7 @@ export function createRecoveredFeed({
 
   /** Every row of a query, at one position. Nothing is decided in between,
    * because the read does not wait for anything. */
-  function build(access: ViewerAccess, query: Query) {
-    const nowMs = now();
+  function snapshotContext(access: ViewerAccess, query: Query, nowMs: number) {
     const position = storage.feedPosition(nowMs, visible(access));
     const inbox = inboxFor(access, query, nowMs);
     const inboxStamp = watchesInbox(query.views)
@@ -349,21 +348,30 @@ export function createRecoveredFeed({
             inboxTruncated: inbox.truncated,
           }
         : {};
+    return { position, ...inboxMeta };
+  }
+
+  function build(access: ViewerAccess, query: Query) {
+    const nowMs = now();
+    const context = snapshotContext(access, query, nowMs);
     // Health and the Inbox have no rows, and Health is asked for often.
     if (!query.views.some((view) => view === "work" || view === "merge"))
-      return { position, rows: [], ...inboxMeta };
-    const found = storage.openWorkItems(within(access, query), MAX_ROWS);
+      return { ...context, rows: [] };
+    const found = storage.openWorkItems(
+      within(access, query),
+      MAX_ROWS,
+      undefined,
+      undefined,
+      {
+        linkedRepositories: visible(access),
+        rejectOverflow: true,
+      },
+    );
     if (found.total > MAX_ROWS) return undefined;
-    const rows = found.items
-      .filter((work) => shownIn(query, work))
-      .map((work) => rowOf(work, access, nowMs))
-      .filter((row) => row !== undefined)
-      .map((row) => ({
-        sort: sortOf(row),
-        workId: row.workId,
-        body: JSON.stringify(row),
-      }));
-    return { position, rows, ...inboxMeta };
+    return {
+      ...context,
+      rows: snapshotRows(found, access, query, nowMs, rowOf),
+    };
   }
 
   function resolvePageInbox(
@@ -766,10 +774,11 @@ export function createRecoveredFeed({
     cursor: FeedCursor,
     access: FeedAccess,
     nowMs: number,
+    readInbox: ReadInbox,
   ): (InboxDiff & { readonly truncated: boolean }) | undefined {
     if (!watchesInbox(cursor.query.views))
       return { stamp: undefined, truncated: false, updates: [], removals: [] };
-    const { items, truncated } = inboxFor(access, cursor.query, nowMs);
+    const { items, truncated } = readInbox(access, cursor.query, nowMs);
     const found = seenInbox.diff(
       cursor.inboxStamp,
       items,
@@ -783,12 +792,13 @@ export function createRecoveredFeed({
     sent: string,
     access: FeedAccess,
     allowIcons: boolean,
+    readInbox: ReadInbox,
   ) {
     const { owner, query, streamSeq } = cursor;
     const found = read(query, cursor.position, access);
     if (!found) return reset("cursor-expired", streamSeq);
     const { nowMs, position, deltas } = found;
-    const inbox = inboxDiff(cursor, access, nowMs);
+    const inbox = inboxDiff(cursor, access, nowMs, readInbox);
     if (!inbox) return reset("cursor-expired", streamSeq);
     const summary = health(access, query, inbox.truncated);
     const healthStamp = healthStampOf(summary);
@@ -860,9 +870,10 @@ export function createRecoveredFeed({
     cursor: FeedCursor,
     access: ViewerAccess,
     allowIcons: boolean,
+    readInbox: ReadInbox,
   ): boolean {
     const inbox = watchesInbox(cursor.query.views)
-      ? inboxFor(access, cursor.query, now())
+      ? readInbox(access, cursor.query, now())
       : undefined;
     if (inbox && cursor.inboxStamp !== inboxStampOf(inbox.items)) return true;
     if (
@@ -878,6 +889,21 @@ export function createRecoveredFeed({
   }
 
   return {
+    /** A wait check and its reply can reuse Inbox at the same scope and
+     * position, including the time at which leases and approvals are judged. */
+    inboxForWake(): ReadInbox {
+      let found: { key: string; inbox: InboxSnapshot } | undefined;
+      return (access, query, nowMs) => {
+        const key = JSON.stringify([
+          ownerOf(access),
+          query,
+          storage.feedPosition(nowMs, visible(access)),
+        ]);
+        if (found?.key !== key)
+          found = { key, inbox: inboxFor(access, query, nowMs) };
+        return found.inbox;
+      };
+    },
     hostCapacity: fleet.page,
     /** One page of a snapshot, read without waiting. Undefined asks the caller
      * to `keep` the rows first and to come back with the watermark. */
@@ -895,29 +921,33 @@ export function createRecoveredFeed({
     },
 
     /** Copy the rows of a snapshot that has more than one page. */
-    async keep(
+    keep(
       payload: ViewerSnapshotRequest["payload"],
       access: ViewerAccess,
     ): Promise<ViewerResult<number>> {
       const query = queryOf(payload);
-      let complete = true;
-      const kept = await storage.keepSnapshot(
-        snapshotKey(access, query),
-        now(),
-        () => {
-          const built = build(access, query);
-          complete = built !== undefined;
-          return {
+      return copySnapshot(() => {
+        const nowMs = now();
+        return keepWorkSnapshot({
+          storage,
+          key: snapshotKey(access, query),
+          content: {
+            ...snapshotContext(access, query, nowMs),
             repositoryIds: visible(access),
-            ...(built ?? { position: storage.feedPosition(now()), rows: [] }),
-          };
-        },
-      );
-      if (!kept.ok)
-        return kept.code === "busy"
-          ? refuse("hub-busy", "The Hub database is locked.")
-          : refuse("recovery-paused", "The Hub could not keep the snapshot.");
-      return complete ? succeed(kept.value) : tooMany();
+          },
+          within: within(access, query),
+          maxRows: MAX_ROWS,
+          now,
+          rowsOf: (items, links) =>
+            snapshotRows(
+              { items, ...(links ? { links } : {}) },
+              access,
+              query,
+              nowMs,
+              rowOf,
+            ),
+        });
+      });
     },
 
     /** Where a held poll looks on from while there is nothing to tell after
@@ -927,14 +957,16 @@ export function createRecoveredFeed({
       access: FeedAccess,
       since?: FeedPosition,
       allowIcons = true,
+      readInbox = inboxFor,
     ): FeedPosition | "can-wait" | undefined {
       const cursor = opened<FeedCursor>("viewer.changes", sent);
       if (!cursor || batchId !== undefined || !follows(cursor.owner, access))
         return undefined;
       if (storage.feedPurgeChanged(cursor.position, visible(access)))
         return undefined;
-      if (metaChanged(cursor, access, allowIcons)) return undefined;
       const found = read(cursor.query, since ?? cursor.position, access);
+      if (found?.deltas.length && !found.canWait) return undefined;
+      if (metaChanged(cursor, access, allowIcons, readInbox)) return undefined;
       if (found?.deltas.length === 0) return found.position;
       return found?.canWait ? "can-wait" : undefined;
     },
@@ -945,6 +977,7 @@ export function createRecoveredFeed({
       payload: ViewerChangesRequest["payload"],
       access: FeedAccess,
       allowIcons = true,
+      readInbox = inboxFor,
     ): ViewerResult<Batch> {
       const { cursor: sent, batchId, partIndex } = payload;
       if ((batchId === undefined) !== (partIndex === undefined))
@@ -960,7 +993,7 @@ export function createRecoveredFeed({
       if (storage.feedPurgeChanged(cursor.position, visible(access)))
         return succeed(reset("scope-changed", cursor.streamSeq));
       return batchId === undefined
-        ? succeed(changesFrom(cursor, sent, access, allowIcons))
+        ? succeed(changesFrom(cursor, sent, access, allowIcons, readInbox))
         : heldPart(payload, access);
     },
   };

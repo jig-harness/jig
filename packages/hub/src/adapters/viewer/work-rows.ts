@@ -308,21 +308,23 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       )
       .map(({ repositoryId }) => repositoryId);
 
+  const canSeeFleet = ({ fleetScope, visibleHostIds }: ViewerAccess) =>
+    fleetScope === undefined
+      ? visibleHostIds.length > 0
+      : fleetScope !== "none";
+
   /** The row of work that the caller found within the viewer's repositories. */
   function rowOf(
     work: WorkItem,
     access: ViewerAccess,
     nowMs: number,
     lastSentence = "",
+    loadedLinks?: LinkedItems,
   ): Row | undefined {
     const { item, order, attempt } = work;
     const repoId = nameOf(item);
     if (!repoId) return undefined;
     const { visibleHostIds } = access;
-    const hasFleet =
-      access.fleetScope !== undefined
-        ? access.fleetScope !== "none"
-        : visibleHostIds.length > 0;
     const hostVisible =
       attempt !== undefined && visibleHostIds.includes(attempt.hostId);
     const blockerKinds = [
@@ -333,12 +335,12 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...blockersOf(work, nowMs),
     ];
     const reason = fitted(
-      reasonOf(work, nowMs, visibleHostIds, hostVisible, hasFleet),
+      reasonOf(work, nowMs, visibleHostIds, hostVisible, canSeeFleet(access)),
       lastSentence,
     );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
-    const linked = storage.linkedItems(item, visible(access));
+    const linked = loadedLinks ?? storage.linkedItems(item, visible(access));
     return {
       workId: work.workId,
       repoId,

@@ -175,7 +175,10 @@ export function orderOf(
 }
 
 export const sortKey = (
-  row: Row,
+  row: Partial<
+    Record<Exclude<WorkListSortSpec["field"], "driveState">, SortKey[number]>
+  > &
+    Pick<Partial<Row>, "driveState">,
   order: readonly WorkListSortSpec[],
 ): SortKey =>
   order.map(({ field }) =>

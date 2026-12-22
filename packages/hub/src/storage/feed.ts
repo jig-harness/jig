@@ -371,9 +371,11 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     keepSnapshot(
       key: SnapshotKey,
       nowMs: number,
-      build: () => SnapshotContent,
+      build: () => SnapshotContent | undefined,
     ) {
       return keepDerived((tx) => {
+        const content = build();
+        if (!content) return undefined;
         const {
           position,
           repositoryIds,
@@ -381,7 +383,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           inboxStamp,
           inbox,
           inboxTruncated,
-        } = build();
+        } = content;
         tx.run(
           sql`DELETE FROM query_snapshot WHERE p='work' AND valid_until<=${nowMs}`,
         );
@@ -407,9 +409,10 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             operation,query_digest,watermark,stream_heads,valid_until)
           VALUES ('work',${key.principalId},${key.grantRevision},${key.scopeDigest},${key.audience},
             'viewer.snapshot',${key.queryDigest},${watermark},${headerBody},${nowMs + SNAPSHOT_LIFETIME_MS})`);
-        for (const { sort, workId, body } of rows)
-          tx.run(sql`INSERT INTO query_row (p,watermark,sort_tuple,stable_id,body)
-            VALUES ('work',${watermark},${sort},${workId},${body})`);
+        tx.run(sql`INSERT INTO query_row (p,watermark,sort_tuple,stable_id,body)
+          SELECT 'work',${watermark},json_extract(value,'$.sort'),
+            json_extract(value,'$.workId'),json_extract(value,'$.body')
+          FROM json_each(${JSON.stringify(rows)})`);
         return watermark;
       });
     },

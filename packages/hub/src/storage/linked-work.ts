@@ -1,0 +1,89 @@
+import { sql } from "drizzle-orm/sql";
+import type { Queries } from "./connection.ts";
+import type { publicationLinks } from "./publication-links.ts";
+import {
+  decodeItem,
+  type FacetedRow,
+  sourceItemFields,
+} from "./source-items.ts";
+import { type AssertedEdge, collapseItemLinks } from "./source-links.ts";
+import type { SourceItemRef, SourceItemView } from "./source-model.ts";
+import type { LinkedItems, PublishedLink } from "./work-items.ts";
+
+type Ref = SourceItemRef & { readonly workId: string };
+const key = ({ partition, item }: SourceItemRef) =>
+  JSON.stringify([partition, item]);
+
+interface PeerRow {
+  readonly work_id: string | null;
+  readonly relation: string;
+  readonly incoming: bigint;
+  readonly partition: string;
+  readonly peer_item: string;
+  readonly assertion_source: string;
+  readonly source_rev: string;
+}
+
+/** Read both ends of each asserted edge and the authorized facts of all peers.
+ * A missing or unreadable blocker still suppresses the complete blocker list. */
+export function linkedWork(
+  db: Queries,
+  refs: readonly Ref[],
+  managed: ReturnType<typeof publicationLinks>,
+  repositoryIds: readonly string[],
+): ReadonlyMap<string, LinkedItems> {
+  const rows = db.all<PeerRow & FacetedRow>(sql`WITH requested AS MATERIALIZED (
+      SELECT json_extract(value,'$[0]') AS work_id,json_extract(value,'$[1]') AS p,
+        json_extract(value,'$[2]') AS item FROM json_each(
+          ${JSON.stringify(refs.map(({ workId, partition, item }) => [workId, partition, item]))})
+    ), edges AS (
+      SELECT r.work_id,e.relation,0 AS incoming,e.peer_p AS partition,e.peer AS peer_item,
+        e.assertion_source,e.source_rev
+      FROM requested AS r CROSS JOIN item_edge AS e WHERE e.p=r.p AND e.item=r.item
+      UNION ALL
+      SELECT r.work_id,e.relation,1,e.p,e.item,e.assertion_source,e.source_rev
+      FROM requested AS r CROSS JOIN item_edge AS e WHERE e.peer_p=r.p AND e.peer=r.item
+      UNION ALL
+      SELECT NULL,'',0,json_extract(value,'$[0]'),json_extract(value,'$[1]'),'',''
+      FROM json_each(${`[${[...new Set([...managed.values()].flatMap((links) => links.map(({ peer }) => key(peer))))].join(",")}]`})
+    )
+    SELECT edges.*,${sourceItemFields} FROM edges LEFT JOIN source_item AS i
+      ON i.p=edges.partition AND i.item=edges.peer_item
+      AND i.repo IN (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))
+    ORDER BY work_id,relation,incoming,partition,peer_item,assertion_source`);
+  const peers = new Map<string, SourceItemView>();
+  const asserted = new Map<string, AssertedEdge[]>();
+  for (const { work_id, peer_item, ...row } of rows) {
+    const ref = { partition: row.partition, item: peer_item };
+    const peerKey = key(ref);
+    if (row.p !== null && !peers.has(peerKey))
+      peers.set(peerKey, decodeItem(row));
+    if (work_id !== null) {
+      const edges = asserted.get(work_id) ?? [];
+      edges.push({ ...row, item: peer_item });
+      asserted.set(work_id, edges);
+    }
+  }
+  return new Map(
+    refs.map(({ workId }) => {
+      const links = [];
+      let unseenBlocker = false;
+      for (const link of collapseItemLinks(asserted.get(workId) ?? [])) {
+        const peer = peers.get(key(link.peer));
+        if (peer) links.push({ ...link, peer });
+        else if (
+          link.relation === "blocked-by" &&
+          link.direction !== "incoming"
+        )
+          unseenBlocker = true;
+      }
+      const published = (managed.get(workId) ?? []).flatMap(
+        ({ peer: ref, pullId: _pullId, ...publication }): PublishedLink[] => {
+          const peer = peers.get(key(ref));
+          return peer ? [{ ...publication, peer }] : [];
+        },
+      );
+      return [workId, { links, unseenBlocker, published }];
+    }),
+  );
+}

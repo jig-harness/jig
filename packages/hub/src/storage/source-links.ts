@@ -167,7 +167,7 @@ function assertionSource(source: string) {
   return { producer, scope, factFamily };
 }
 
-interface AssertedEdge {
+export interface AssertedEdge {
   readonly relation: string;
   readonly incoming: bigint;
   readonly partition: string;
@@ -209,6 +209,12 @@ export function itemLinks(
         FROM item_edge WHERE peer_p=${partition} AND peer=${item}
       ORDER BY 1,2,3,4,5`,
   );
+  return collapseItemLinks(rows);
+}
+
+export function collapseItemLinks(
+  rows: readonly AssertedEdge[],
+): readonly SourceLink[] {
   const links = new Map<
     string,
     Omit<SourceLink, "producers"> & { readonly producers: LinkProducer[] }
