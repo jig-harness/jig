@@ -2089,7 +2089,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e4dbaca3bd1eba79c0e8aa7d59457e5b8570dd9d7f7dead8a99b353b3649322f",
+      "specSha256": "910607f0ddfcf6b6a15761ad80cae121cb74f63e9a14af691c850a43bbdfcd8e",
       "disposition": "modeled",
       "rules": ["source-intake"],
       "unchangedReason": "Viewer row timing, model, repair rounds, review rounds, newest attempt and named holds are optional and their HTTP opt-ins leave source-binding models unchanged. The Inbox opt-in for agent questions is viewer presentation and leaves source intake unchanged."
