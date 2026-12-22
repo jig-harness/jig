@@ -12,6 +12,12 @@ import { ViewerError } from "./protocol.ts";
 type SnapshotPage = ViewerSnapshotReply["payload"];
 export type BatchPart = ViewerBatchReply["payload"];
 
+interface RowChanges {
+  readonly from: string;
+  readonly updated: ReadonlySet<string>;
+  readonly removed: ReadonlySet<string>;
+}
+
 export interface CommittedView {
   readonly cursor: string;
   readonly streamSeq: number;
@@ -21,6 +27,7 @@ export interface CommittedView {
    * clock. Kept rows have none. */
   readonly madeAtMs?: number;
   readonly rows: ReadonlyMap<string, ViewerRowUpdate>;
+  readonly rowChanges?: RowChanges;
   readonly inbox: ReadonlyMap<string, ViewerInboxItem>;
   readonly health: ViewerHealthSummary;
   /** Validated base64 `data:` icon URIs keyed by lowercased `owner/name`. */
@@ -28,6 +35,15 @@ export interface CommittedView {
   /** Set when the Hub serves no feed yet and these rows are its plain list of
    * the newest work: how much work that list counts in all. */
   readonly listed?: number;
+}
+
+/** Changes can be applied only to the view they followed. */
+export function rowChangesSince(
+  before: CommittedView | undefined,
+  after: CommittedView | undefined,
+): RowChanges | undefined {
+  const change = after?.rowChanges;
+  return change?.from === before?.cursor ? change : undefined;
 }
 
 function parseRepoIcons(
@@ -182,15 +198,10 @@ export class BatchAssembly {
   }
 
   #commit(cursor: string, streamSeq: number): CommittedView {
-    let rows: Map<string, ViewerRowUpdate> | undefined;
     let inbox: Map<string, ViewerInboxItem> | undefined;
     let health = this.#base.health;
     let repoIcons = this.#base.repoIcons;
     for (const part of this.#parts) {
-      if (part.updates.length || part.removals.length) {
-        rows ??= new Map(this.#base.rows);
-        applyRows(rows, part);
-      }
       if (changesInbox(part)) {
         inbox ??= new Map(this.#base.inbox);
         applyInbox(inbox, part);
@@ -203,7 +214,7 @@ export class BatchAssembly {
       cursor,
       streamSeq,
       ...this.#made,
-      rows: rows ?? this.#base.rows,
+      ...mergeRows(this.#base, this.#parts),
       inbox: inbox ?? this.#base.inbox,
       health,
       ...(repoIcons !== undefined ? { repoIcons } : {}),
@@ -229,13 +240,32 @@ function hasChanges(part: BatchPart): boolean {
   );
 }
 
-function applyRows(rows: Map<string, ViewerRowUpdate>, part: BatchPart): void {
-  for (const id of part.removals) rows.delete(id);
-  for (const row of part.updates) {
-    const prior = rows.get(row.workId);
-    if (!prior || row.evidenceRevision >= prior.evidenceRevision)
+function mergeRows(
+  base: CommittedView,
+  parts: readonly BatchPart[],
+): Pick<CommittedView, "rows" | "rowChanges"> {
+  const changes = parts.filter(
+    ({ updates, removals }) => updates.length || removals.length,
+  );
+  if (!changes.length) return { rows: base.rows };
+  const rows = new Map(base.rows);
+  const updated = new Set<string>();
+  const removed = new Set<string>();
+  for (const part of changes) {
+    for (const id of part.removals) {
+      rows.delete(id);
+      updated.delete(id);
+      removed.add(id);
+    }
+    for (const row of part.updates) {
+      const prior = rows.get(row.workId);
+      if (prior && row.evidenceRevision < prior.evidenceRevision) continue;
       rows.set(row.workId, row);
+      removed.delete(row.workId);
+      updated.add(row.workId);
+    }
   }
+  return { rows, rowChanges: { from: base.cursor, updated, removed } };
 }
 
 function applyInbox(

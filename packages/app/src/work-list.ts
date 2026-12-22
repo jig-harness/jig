@@ -25,7 +25,8 @@ import { icon } from "./icons.ts";
 import { age } from "./health-model.ts";
 import { priorityName } from "./record-presentation.ts";
 import { hasRoundFacts } from "./round-spark.ts";
-import { tableHead, tableRow } from "./work-table.ts";
+import { applyWorkPageChanges, keepWorkOrder } from "./work-page-changes.ts";
+import { paintWorkTable, tableHead, tableRow } from "./work-table.ts";
 import { tick } from "./work-time.ts";
 
 type ListPage = WorkListReply["payload"];
@@ -51,6 +52,9 @@ export class WorkList {
   readonly #start: ListQuery;
   #query: ListQuery;
   #page: ListPage | undefined;
+  #pageQuery: ListQuery | undefined;
+  #boundary: ViewerRowUpdate | undefined;
+  #workOrder: string[] = [];
   #state: LiveState;
   #signal: AbortController | undefined;
   #message: string | undefined;
@@ -123,8 +127,9 @@ export class WorkList {
       this.#pages.reset();
       this.#message = undefined;
       this.#needsRefresh = true;
+      this.#workOrder = [];
     }
-    this.#needsRefresh ||= rowsChanged;
+    if (rowsChanged) this.#rowsChanged(state);
     this.#state = state;
     this.#selection = selection;
     if (state.phase !== "live") {
@@ -135,6 +140,23 @@ export class WorkList {
     }
     this.#render();
   };
+
+  #rowsChanged(state: LiveState): void {
+    if (this.#section !== "work" || !this.#page || !this.#pageQuery) {
+      this.#needsRefresh = true;
+      return;
+    }
+    const patched = applyWorkPageChanges(
+      this.#page,
+      this.#pageQuery,
+      this.#state.view,
+      state.view,
+      this.#pages.index === 1,
+      this.#boundary,
+    );
+    this.#page = patched.page;
+    this.#needsRefresh ||= patched.refresh || !!this.#signal;
+  }
 
   dispose(): void {
     this.#signal?.abort();
@@ -169,7 +191,11 @@ export class WorkList {
           }
         : baseFilter;
     const cursor = this.#pages.cursor;
-    if (!preserve) this.#page = undefined;
+    if (!preserve) {
+      this.#page = undefined;
+      this.#workOrder = [];
+    }
+    const query = { ...this.#query, filter };
     this.#render();
     void this.#viewer
       .list(
@@ -191,8 +217,20 @@ export class WorkList {
           return;
         }
         // An answer to another question starts another order.
-        if (this.#outdated) this.#suggestions.forget();
-        this.#page = page;
+        if (this.#outdated) {
+          this.#suggestions.forget();
+          this.#workOrder = [];
+        }
+        this.#pageQuery = query;
+        this.#boundary = page.page.hasMore ? page.items.at(-1) : undefined;
+        this.#page =
+          this.#section === "work"
+            ? keepWorkOrder(page, this.#workOrder)
+            : page;
+        this.#workOrder =
+          this.#section === "work"
+            ? this.#page.items.map(({ workId }) => workId)
+            : [];
         this.#outdated = false;
         this.#render();
       })
@@ -223,16 +261,14 @@ export class WorkList {
     const current = roster.get(result.workId);
     const recentlyClosed =
       result.closedAtMs != null ||
-      result.state === "closed" ||
-      result.state === "merged" ||
-      result.workflowState === "done" ||
-      result.workflowState === "cancelled";
+      ["closed", "merged"].includes(result.state) ||
+      ["done", "cancelled"].includes(result.workflowState ?? "");
     // The scoped list decides membership; the committed roster only supplies
     // the row whose evidence an action can use. A closed result outside the
     // roster stays hidden until the query asks for recently done work.
     if (!current && recentlyClosed && !this.#query.filter.includeRecentlyDone)
       return undefined;
-    const row = current ?? result;
+    const row = this.#section === "work" ? result : (current ?? result);
     const status = mergeStatus(row, this.#state.now);
     if (this.#section === "merge" && status === undefined) {
       return undefined;
@@ -363,7 +399,11 @@ export class WorkList {
       const table = h(
         "ul",
         "work-rows work-table",
-        ...rows.map(({ row }) => tableRow(row, context)),
+        ...rows.map(({ row }) => {
+          const line = tableRow(row, context);
+          line.dataset.workId = row.workId;
+          return line;
+        }),
       );
       table.setAttribute("aria-label", "Work");
       // A column that no line has something for is left out.
@@ -371,7 +411,7 @@ export class WorkList {
       this.#list.classList.toggle("unranked", !ranked);
       this.#facets.nameOrder(ranked);
       const hasRounds = rows.some(({ row }) => hasRoundFacts(row.reviewRounds));
-      replaceWithFocus(this.#list, ...groups, tableHead(hasRounds), table);
+      paintWorkTable(this.#list, table, [...groups, tableHead(hasRounds)]);
       return;
     }
     if (merging) groups.push(...mergeList(merging, this.#state.now));

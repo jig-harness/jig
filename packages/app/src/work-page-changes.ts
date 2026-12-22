@@ -1,0 +1,145 @@
+import type {
+  ViewerRowUpdate,
+  WorkListFilter,
+  WorkListReply,
+  WorkListSortSpec,
+} from "@jig/protocol/contract";
+import type { ListQuery } from "./facets.ts";
+import { type CommittedView, rowChangesSince } from "./viewer-state.ts";
+
+type Page = WorkListReply["payload"];
+type Row = ViewerRowUpdate;
+
+/** Which visible facts can change the Hub's answer to an active filter.
+ * Unclaimed work also depends on the Hub's attempt record. */
+const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
+  repoIds: ["repoId"],
+  hostIds: ["hostId"],
+  unclaimedOnly: null,
+  issueKeys: ["issueKey", "linkedIssues"],
+  pullRefs: ["repoId", "prNumber", "linkedPulls"],
+  epicIds: ["epicId", "linkedIssues"],
+  workflowStates: ["workflowState"],
+  driveStates: ["driveState"],
+  blockerKinds: ["blockerKinds"],
+  mergeReadiness: ["mergeReadiness"],
+  includeRecentlyDone: null,
+  assignees: ["assignee"],
+  unassigned: ["assignee"],
+  authors: ["author"],
+  requestedReviewers: ["requestedReviewers"],
+  isDraft: ["isDraft"],
+  issueLabels: ["issueLabels"],
+  pullLabels: ["pullLabels"],
+  titleContains: ["title"],
+  query: ["repoId", "title", "issueKey", "prNumber"],
+  updatedAfterMs: ["updatedAtMs"],
+  updatedBeforeMs: ["updatedAtMs"],
+  closedAfterMs: ["closedAtMs"],
+};
+
+function sameFilter(filter: WorkListFilter, before: Row, after: Row): boolean {
+  return (Object.keys(filter) as (keyof WorkListFilter)[]).every((key) => {
+    if (filter[key] === undefined || filter[key] === false) return true;
+    return (
+      inputs[key]?.every(
+        (field) =>
+          JSON.stringify(before[field]) === JSON.stringify(after[field]),
+      ) === true
+    );
+  });
+}
+
+/** Compare with the last row in the Hub's order. Missing values come last.
+ * A drive-state order whose values differ goes back to the Hub. */
+function beforeBoundary(
+  row: Row,
+  boundary: Row,
+  sort: readonly WorkListSortSpec[],
+): boolean | undefined {
+  for (const { field, direction } of sort) {
+    const a = row[field] ?? null;
+    const b = boundary[field] ?? null;
+    if (a === b) continue;
+    if (a === null) return false;
+    if (b === null) return true;
+    if (field === "driveState") return undefined;
+    return direction === "asc" ? a < b : a > b;
+  }
+  return false;
+}
+
+function remainsOnPage(
+  before: Row,
+  after: Row,
+  sort: readonly WorkListSortSpec[],
+  firstPage: boolean,
+  boundary: Row | undefined,
+): boolean {
+  if (sort.every(({ field }) => before[field] === after[field])) return true;
+  // A later page has an opaque lower bound, and moving the last item of a
+  // page would leave its Next cursor pointing at the old key.
+  if (!firstPage || boundary?.workId === before.workId) return false;
+  return !boundary || beforeBoundary(after, boundary, sort) === true;
+}
+
+export function applyWorkPageChanges(
+  page: Page,
+  query: ListQuery,
+  before: CommittedView | undefined,
+  after: CommittedView | undefined,
+  firstPage: boolean,
+  boundary: Row | undefined,
+): { page: Page; refresh: boolean } {
+  const change = rowChangesSince(before, after);
+  if (!change) {
+    // A replacement snapshot gives no change history for this page.
+    const items = page.items.filter(
+      ({ workId }) => !before?.rows.has(workId) || after?.rows.has(workId),
+    );
+    return { page: { ...page, items }, refresh: true };
+  }
+  const visible = new Set(page.items.map(({ workId }) => workId));
+  let refresh = change.removed.size > 0;
+  const items = page.items.flatMap((item) => {
+    if (change.removed.has(item.workId)) return [];
+    if (!change.updated.has(item.workId)) return [item];
+    const row = after?.rows.get(item.workId);
+    if (
+      !row ||
+      row.evidenceRevision < item.evidenceRevision ||
+      !sameFilter(query.filter, item, row)
+    ) {
+      // Membership needs a fresh scoped list. Clear the old entry meanwhile.
+      refresh = true;
+      return [];
+    }
+    refresh ||= !remainsOnPage(item, row, query.sort, firstPage, boundary);
+    return [row];
+  });
+  for (const id of change.updated) {
+    if (visible.has(id)) continue;
+    const old = before?.rows.get(id);
+    const row = after?.rows.get(id);
+    if (!old || !row || !sameFilter(query.filter, old, row)) {
+      refresh = true;
+    } else if (query.sort.some(({ field }) => old[field] !== row[field])) {
+      refresh ||=
+        !firstPage ||
+        !boundary ||
+        beforeBoundary(row, boundary, query.sort) !== false;
+    }
+  }
+  return { page: { ...page, items }, refresh };
+}
+
+/** Keep the order the reader already sees and put new results after survivors. */
+export function keepWorkOrder(page: Page, order: readonly string[]): Page {
+  const items = new Map(page.items.map((row) => [row.workId, row]));
+  const known = order.flatMap((id) => {
+    const row = items.get(id);
+    items.delete(id);
+    return row ? [row] : [];
+  });
+  return { ...page, items: [...known, ...items.values()] };
+}

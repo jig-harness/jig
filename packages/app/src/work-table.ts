@@ -1,7 +1,7 @@
 // Scope: one line of the Work table: what an item is, where it stands and how
 // big its change is. Everything else it has to say is in its details.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { h, words } from "./dom.ts";
+import { h, replaceWithFocus, words } from "./dom.ts";
 import { age } from "./health-model.ts";
 import {
   priorityMark,
@@ -124,4 +124,36 @@ export function tableRow(
     ),
     report(row, (row.hostId && hosts.get(row.hostId)) || undefined, now),
   );
+}
+
+/** A changed line can wrap differently on a phone. Keep a surviving visible
+ * line at the same place in the viewport when the table is painted again. */
+export function paintWorkTable(
+  panel: HTMLElement,
+  table: HTMLUListElement,
+  preceding: HTMLElement[],
+): void {
+  const scroller = document.scrollingElement;
+  const anchor = scroller?.scrollTop ? workAnchor(panel, table) : undefined;
+  replaceWithFocus(panel, ...preceding, table);
+  if (anchor && scroller) {
+    scroller.scrollTop += anchor.next.getBoundingClientRect().top - anchor.top;
+  }
+}
+
+function workAnchor(panel: HTMLElement, table: HTMLUListElement) {
+  const rows = new Map(
+    [...table.querySelectorAll<HTMLElement>("[data-work-id]")].map((row) => [
+      row.dataset.workId,
+      row,
+    ]),
+  );
+  for (const row of panel.querySelectorAll<HTMLElement>("[data-work-id]")) {
+    const next = rows.get(row.dataset.workId);
+    if (!next) continue;
+    const { top, bottom } = row.getBoundingClientRect();
+    if (bottom > 0 && top < (document.defaultView?.innerHeight ?? 0))
+      return { next, top };
+  }
+  return undefined;
 }
