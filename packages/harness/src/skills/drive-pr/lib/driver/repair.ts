@@ -3,6 +3,7 @@ import { stopOnPermission } from "./permission-stop.ts";
 import {
   type RepairTask,
   type RepairDispatch,
+  passExitDisposition,
   passTimeoutSeconds,
   SINGLE_INSTANCE_LOCK_EXIT,
 } from "./settings.ts";
@@ -304,6 +305,17 @@ export async function runRepairPass(
     const stop = stopBeforeSpawn?.();
     if (stop != null)
       return { dispatched: false, resumed: false, code: await stop };
+    if (!passPrepared.ok) {
+      // Preparation refused before anything could spawn: report not
+      // dispatched so callers charge no repair budget and release any
+      // reservation. The refusal was already written to stderr during
+      // preparation.
+      return {
+        dispatched: false,
+        resumed: false,
+        code: passExitDisposition(passPrepared.result.code).exit,
+      };
+    }
     const resolvedDeadlineSec =
       typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;
     // The before half of reading a refused sign-in, taken last before the

@@ -476,12 +476,73 @@ function inspectShellCommand(
   return inspectShellStdin(depth, input, parsed.hasS);
 }
 
-function gitSubcommand(args: string[]): string[] {
-  let index = 0;
-  while (args[index]?.startsWith("-")) {
-    index += GIT_OPTIONS_WITH_VALUE.has(args[index] ?? "") ? 2 : 1;
+const GIT_CONFIG_OPTIONS_WITH_VALUE = new Set([
+  "-f",
+  "--file",
+  "--blob",
+  "--type",
+  "--default",
+  "--comment",
+  "--value",
+]);
+
+const GIT_CONFIG_SUBCOMMANDS = new Set([
+  "list",
+  "get",
+  "set",
+  "unset",
+  "rename-section",
+  "remove-section",
+  "edit",
+]);
+
+/** Whether a `git config` invocation names an `alias.*` configuration key. */
+function configTargetsAlias(parameters: string[]): boolean {
+  let index = GIT_CONFIG_SUBCOMMANDS.has(parameters[0] ?? "") ? 1 : 0;
+  while (index < parameters.length) {
+    const arg = parameters[index] ?? "";
+    if (arg === "--") {
+      index++;
+      break;
+    }
+    if (!arg.startsWith("-")) break;
+    const takesNext =
+      GIT_CONFIG_OPTIONS_WITH_VALUE.has(arg) ||
+      shortOptionConsumesNext(arg, GIT_CONFIG_OPTIONS_WITH_VALUE);
+    index += takesNext ? 2 : 1;
   }
-  return args.slice(index);
+  return GIT_ALIAS_ARG.test(parameters[index] ?? "");
+}
+
+function inspectGitArgs(args: string[]): {
+  hasAliasConfig: boolean;
+  subcommand: string;
+  parameters: string[];
+} {
+  let index = 0;
+  let hasAliasConfig = false;
+  while (index < args.length && (args[index] ?? "").startsWith("-")) {
+    const arg = args[index] ?? "";
+    if (GIT_ATTACHED_ALIAS_ARG.test(arg)) {
+      hasAliasConfig = true;
+      index++;
+      continue;
+    }
+    if (arg === "-c" || arg === "--config-env") {
+      if (GIT_ALIAS_ARG.test(args[index + 1] ?? "")) {
+        hasAliasConfig = true;
+      }
+      index += 2;
+      continue;
+    }
+    index += GIT_OPTIONS_WITH_VALUE.has(arg) ? 2 : 1;
+  }
+  const subcommand = args[index] ?? "";
+  const parameters = args.slice(index + 1);
+  if (!hasAliasConfig && subcommand === "config") {
+    hasAliasConfig = configTargetsAlias(parameters);
+  }
+  return { hasAliasConfig, subcommand, parameters };
 }
 
 const METHOD_OPTION = /^(?:-i*X=?|--method(?:=|$))(.*)$/s;
@@ -549,14 +610,10 @@ const GIT_ALIAS_ARG = /^alias\./i;
 const GIT_ATTACHED_ALIAS_ARG = /^(?:-c|--config-env=)alias\./i;
 
 function refuseGit(args: string[]): string | null {
-  if (
-    args.some(
-      (arg) => GIT_ALIAS_ARG.test(arg) || GIT_ATTACHED_ALIAS_ARG.test(arg),
-    )
-  ) {
+  const { hasAliasConfig, subcommand, parameters } = inspectGitArgs(args);
+  if (hasAliasConfig) {
     return "drive pass guard: refusing a git alias.* configuration; run the literal subcommand instead";
   }
-  const [subcommand, ...parameters] = gitSubcommand(args);
   if (subcommand === "push")
     return "drive pass guard: refusing direct git push; push only through guarded-push.ts";
   if (subcommand === "pull")

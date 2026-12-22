@@ -593,39 +593,75 @@ function mergeWithBase(
       });
 }
 
+/**
+ * Run every read-only authorization and worktree-state check before any
+ * branch mutation (`convertBeforeMerge` or `git merge`): callers that commit
+ * pre-merge preparation call this first so a forge or pass-guard identity
+ * refusal leaves the branch untouched.
+ */
+export async function preflightStartMerge(input: StartMergeInput): Promise<
+  | { ok: false; report: StartMergeReport }
+  | {
+      ok: true;
+      verified: string | null;
+      head: string;
+      theirs: string;
+    }
+> {
+  const { root, remote, base } = input;
+  const { refusal, verified } = await refusedAuthorizedBase(input);
+  if (refusal !== null)
+    return {
+      ok: false,
+      report: report({ outcome: "refused", reason: refusal }),
+    };
+  const ref = `${remote}/${base}`;
+  const open = openOperation(root);
+  if (open !== null)
+    return {
+      ok: false,
+      report: report({
+        outcome: "refused",
+        reason: `a git operation is already open (${open}); finish or abort it first`,
+      }),
+    };
+  const head = resolveCommit(root, "HEAD");
+  const theirs = resolveCommit(root, `refs/remotes/${ref}`);
+  if (head === null || theirs === null)
+    return {
+      ok: false,
+      report: report({
+        outcome: "failed",
+        head,
+        theirs,
+        reason:
+          head === null
+            ? "HEAD does not name a commit"
+            : `${ref} does not name a commit; fetch it first`,
+      }),
+    };
+  if (verified !== null && verified !== theirs)
+    return {
+      ok: false,
+      report: report({
+        outcome: "refused",
+        head,
+        theirs,
+        reason: `the verified base head moved under ${ref} since the forge named it; fetch the verified base and run again`,
+      }),
+    };
+  return { ok: true, verified, head, theirs };
+}
+
 /** Merge `<remote>/<base>` into the checked-out branch, choosing the merge base. */
 export async function startMerge(
   input: StartMergeInput,
 ): Promise<StartMergeReport> {
+  const preflight = await preflightStartMerge(input);
+  if (!preflight.ok) return preflight.report;
   const { root, remote, base } = input;
-  const { refusal, verified } = await refusedAuthorizedBase(input);
-  if (refusal !== null) return report({ outcome: "refused", reason: refusal });
+  const { verified, head, theirs } = preflight;
   const ref = `${remote}/${base}`;
-  const open = openOperation(root);
-  if (open !== null)
-    return report({
-      outcome: "refused",
-      reason: `a git operation is already open (${open}); finish or abort it first`,
-    });
-  const head = resolveCommit(root, "HEAD");
-  const theirs = resolveCommit(root, `refs/remotes/${ref}`);
-  if (head === null || theirs === null)
-    return report({
-      outcome: "failed",
-      head,
-      theirs,
-      reason:
-        head === null
-          ? "HEAD does not name a commit"
-          : `${ref} does not name a commit; fetch it first`,
-    });
-  if (verified !== null && verified !== theirs)
-    return report({
-      outcome: "refused",
-      head,
-      theirs,
-      reason: `the verified base head moved under ${ref} since the forge named it; fetch the verified base and run again`,
-    });
   // The merge carries the verified commit itself — never the name, which a
   // local branch named `<remote>/<base>` can shadow between verification
   // and use (verified inside a pass) or which the remote-tracking ref can

@@ -333,6 +333,16 @@ test.each([
   "gh api repos/example/project/issues -f query=resolveReviewThread",
   'gh api graphql -f query=\'mutation { addComment(input:{subjectId:"x",body:"use resolveReviewThread only after replying"}){ clientMutationId } }\'',
   "gh api graphql -f query='query { viewer { login } } # resolveReviewThread'",
+  "gh api graphql -f 'query=query resolveReviewThread { viewer { login } }'",
+  "gh api graphql -f 'query=query mergePullRequest { viewer { login } }'",
+  'gh api graphql -f \'query=mutation resolveReviewThread { addComment(input:{subjectId:"x",body:"ok"}) { clientMutationId } }\'',
+  'gh api graphql -f \'query=mutation { resolveReviewThread: addComment(input:{subjectId:"x",body:"ok"}) { clientMutationId } }\'',
+  "gh api graphql -f 'query=mutation($body:String!){ addComment(input:{subjectId:\"x\",body:$body}){ clientMutationId } }' -f body='mentions mergePullRequest'",
+  "git commit -m 'alias.example is documented'",
+  "git checkout alias.example",
+  "git -C alias.dir status",
+  "git config user.name alias.example",
+  "git config -f alias.cfg user.name Example",
   "bun packages/harness/src/skills/resolve-review-comments/resolve-thread.ts PRRT_123",
 ])(
   "literal data, comments, non-command keywords, and read-only queries are allowed (%s)",
@@ -366,6 +376,8 @@ test.each([
 test.each([
   "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { pullRequest { merged } } }'",
   "gh api /graphql -F query='mutation { enablePullRequestAutoMerge(input:{pullRequestId:\"x\"}) { clientMutationId } }'",
+  "gh api graphql -f 'query=mutation { ...F } fragment F on Mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { pullRequest { merged } } }'",
+  "gh api graphql -f 'query=mutation { ... { enablePullRequestAutoMerge(input:{pullRequestId:\"x\"}) { clientMutationId } } }'",
 ])("GraphQL merge mutations are refused (%s)", (command) => {
   expect(refusalFor(command, pass)).toContain("refusing direct forge merge");
 });
@@ -627,6 +639,8 @@ test.each([
   `gh api graphql -f query='# """\n${RESOLVE_MUTATION}\n# """'`,
   `gh api graphql -f $'query=# comment\\r${ESCAPED_MUTATION}'`,
   "gh api graphql -f 'query=mutation{a:resolveReviewThread(input:{threadId:\"t\"}){thread{isResolved}}}'",
+  `gh api graphql -f 'query=mutation { ... on Mutation { resolveReviewThread(input:{threadId:"t"}) { thread { isResolved } } } }'`,
+  `gh api graphql -f 'query=mutation { ...F } fragment F on Mutation { resolveReviewThread(input:{threadId:"t"}) { thread { isResolved } } }'`,
   `sh -c 'gh api graphql -f query="${ESCAPED_MUTATION}"'`,
   `env gh api graphql -f query='${RESOLVE_MUTATION}'`,
   `bun shared/command.ts -- gh api graphql -f query='${RESOLVE_MUTATION}'`,
@@ -808,9 +822,44 @@ test("refusalForArgv refuses git pull, inline git aliases, and hub's git-forward
   expect(refusalForArgv(["git", "config", "Alias.p", "push"], pass)).toContain(
     "refusing a git alias.* configuration",
   );
+  expect(
+    refusalForArgv(
+      ["git", "config", "set", "--global", "alias.p", "push"],
+      pass,
+    ),
+  ).toContain("refusing a git alias.* configuration");
+  expect(
+    refusalForArgv(
+      ["git", "config", "-f", "/tmp/cfg", "alias.p", "push"],
+      pass,
+    ),
+  ).toContain("refusing a git alias.* configuration");
+  expect(
+    refusalForArgv(
+      ["git", "config", "--global", "--", "alias.p", "push"],
+      pass,
+    ),
+  ).toContain("refusing a git alias.* configuration");
   expect(refusalForArgv(["hub", "-cAlias.p=push", "p"], pass)).toContain(
     "refusing a git alias.* configuration",
   );
+  // Arguments that merely start with `alias.` outside a config key position stay allowed.
+  expect(
+    refusalForArgv(
+      ["git", "commit", "-m", "alias.example is documented"],
+      pass,
+    ),
+  ).toBeNull();
+  expect(refusalForArgv(["git", "checkout", "alias.example"], pass)).toBeNull();
+  expect(
+    refusalForArgv(["git", "config", "user.name", "alias.example"], pass),
+  ).toBeNull();
+  expect(
+    refusalForArgv(
+      ["git", "config", "-f", "alias.cfg", "user.name", "x"],
+      pass,
+    ),
+  ).toBeNull();
   // `hub` forwards unknown subcommands to git, so the git rules apply to it.
   expect(refusalForArgv(["hub", "push", "origin", "HEAD"], pass)).toContain(
     "refusing direct git push",

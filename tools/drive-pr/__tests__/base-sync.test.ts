@@ -12,9 +12,17 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
+import { pathToFileURL } from "node:url";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   alreadyPushing,
@@ -591,5 +599,134 @@ describe("unmerged-path detection distinguishes a hook block from a real conflic
 
     run(dir, ["merge", "--abort"]);
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("prepareAndMergeBase ordering", () => {
+  it("refuses an unverified guarded merge before converting or committing changelog edits", () => {
+    const dir = mkdtempSync(join(tmpdir(), "base-sync-order-"));
+    try {
+      const remote = join(dir, "remote.git");
+      const tree = join(dir, "tree");
+      mkdirSync(remote, { recursive: true });
+      mkdirSync(tree, { recursive: true });
+      const gitIn = (cwd: string, args: string[]) => {
+        const r = Bun.spawnSync(["git", ...args], {
+          cwd,
+          env: scrubbedGitEnv(),
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expectSpawnExit(r, 0, `git ${args.join(" ")}`);
+        return r.stdout.toString("utf8").trim();
+      };
+      gitIn(remote, ["init", "--bare", "-q", "-b", "main"]);
+      gitIn(tree, ["init", "-q", "-b", "main"]);
+      gitIn(tree, ["config", "user.email", "test@example.com"]);
+      gitIn(tree, ["config", "user.name", "Test"]);
+      mkdirSync(join(tree, ".config"), { recursive: true });
+      writeFileSync(
+        join(tree, ".config", "jig.yaml"),
+        "changelog:\n  file: CHANGELOG.md\n  format: keep-a-changelog\n",
+      );
+      writeFileSync(
+        join(tree, "package.json"),
+        '{\n  "name": "p",\n  "version": "1.2.0"\n}\n',
+      );
+      writeFileSync(
+        join(tree, "CHANGELOG.md"),
+        [
+          "# Changelog",
+          "",
+          "## [Unreleased]",
+          "",
+          "### Changed",
+          "",
+          "- an earlier docs change",
+          "",
+          "## [1.2.0] - 2026-01-02",
+          "",
+          "### Added",
+          "",
+          "- initial release",
+          "",
+          "[Unreleased]: https://example.com/r/compare/v1.2.0...HEAD",
+          "[1.2.0]: https://example.com/r/compare/v1.1.0...v1.2.0",
+          "",
+        ].join("\n"),
+      );
+      gitIn(tree, ["add", "."]);
+      gitIn(tree, ["commit", "-q", "-m", "base"]);
+      gitIn(tree, ["remote", "add", "origin", remote]);
+      gitIn(tree, ["push", "-q", "-u", "origin", "main"]);
+      gitIn(tree, ["checkout", "-q", "-b", "feature"]);
+      writeFileSync(
+        join(tree, "CHANGELOG.md"),
+        [
+          "# Changelog",
+          "",
+          "## [Unreleased]",
+          "",
+          "### Changed",
+          "",
+          "- an earlier docs change",
+          "- Feature entry.",
+          "",
+          "## [1.2.0] - 2026-01-02",
+          "",
+          "### Added",
+          "",
+          "- initial release",
+          "",
+          "[Unreleased]: https://example.com/r/compare/v1.2.0...HEAD",
+          "[1.2.0]: https://example.com/r/compare/v1.1.0...v1.2.0",
+          "",
+        ].join("\n"),
+      );
+      gitIn(tree, ["add", "CHANGELOG.md"]);
+      gitIn(tree, ["commit", "-q", "-m", "edit changelog directly"]);
+      const headBefore = gitIn(tree, ["rev-parse", "HEAD"]);
+
+      const preparedMergeUrl = pathToFileURL(
+        join(
+          import.meta.dir,
+          "../../../packages/harness/src/skills/drive-pr/lib/prepared-merge.ts",
+        ),
+      ).href;
+      const probe = `
+const { prepareAndMergeBase } = await import(${JSON.stringify(preparedMergeUrl)});
+const result = await prepareAndMergeBase({
+  root: ${JSON.stringify(tree)},
+  remote: "origin",
+  baseBranch: "main",
+  baseRef: "origin/main",
+  pr: 42,
+  identityEnv: process.env,
+});
+console.log(JSON.stringify(result));
+`;
+      const r = Bun.spawnSync([process.execPath, "-e", probe], {
+        cwd: tree,
+        env: scrubbedGitEnv({
+          JIG_DRIVE_PASS_GUARD: "1",
+          JIG_DRIVE_PASS_SHIM_DIR: join(dir, "missing-shim-dir"),
+        }),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(r, 0, "prepareAndMergeBase refusal probe");
+      const result = JSON.parse(r.stdout.toString("utf8").trim()) as {
+        kind: string;
+        reason?: string;
+      };
+      expect(result.kind).toBe("refused");
+      expect(gitIn(tree, ["rev-parse", "HEAD"])).toBe(headBefore);
+      expect(existsSync(join(tree, "changes"))).toBe(false);
+      expect(readFileSync(join(tree, "CHANGELOG.md"), "utf8")).toContain(
+        "Feature entry.",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

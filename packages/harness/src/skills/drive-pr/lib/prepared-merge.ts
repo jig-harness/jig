@@ -17,8 +17,14 @@
  */
 import { convert } from "../../../shared/changelog/convert.ts";
 import { attempt } from "../../../../../../plugin/shared/outcome.ts";
-import { askForge } from "../../../shared/conflicts/earlier-base.ts";
-import { startMerge } from "../../../shared/conflicts/start-merge.ts";
+import {
+  askForge,
+  type AskForge,
+} from "../../../shared/conflicts/earlier-base.ts";
+import {
+  preflightStartMerge,
+  startMerge,
+} from "../../../shared/conflicts/start-merge.ts";
 import { git } from "../../../../../../plugin/shared/drive/proc.ts";
 
 /**
@@ -70,30 +76,37 @@ async function convertBeforeMerge(
   root: string,
   baseRef: string,
   identityEnv: Record<string, string | undefined>,
-): Promise<{ code: number; lines: string[] } | null> {
+): Promise<
+  | { refused: { code: number; lines: string[] } }
+  | { refused: null; converted: boolean }
+> {
   const what = `cannot convert the branch's changelog edits against ${baseRef}`;
   const preview = attempt("unreadable", what, () =>
     convert(root, baseRef, true),
   );
-  if (!preview.ok) return { code: 3, lines: [preview.failure.reason] };
+  if (!preview.ok)
+    return { refused: { code: 3, lines: [preview.failure.reason] } };
   const conversion = preview.value;
   if (conversion.problems.length > 0)
     return {
-      code: 3,
-      lines: [
-        `the branch's changelog edits need a person before ${baseRef} can be merged.`,
-        "Converting them reported:",
-        ...conversion.problems.map((problem) => `  attention: ${problem}`),
-        "Nothing was merged. Fix them as /jig:resolve-conflicts Step 1 says, then re-run.",
-      ],
+      refused: {
+        code: 3,
+        lines: [
+          `the branch's changelog edits need a person before ${baseRef} can be merged.`,
+          "Converting them reported:",
+          ...conversion.problems.map((problem) => `  attention: ${problem}`),
+          "Nothing was merged. Fix them as /jig:resolve-conflicts Step 1 says, then re-run.",
+        ],
+      },
     };
   const needed =
     conversion.note !== null ||
     conversion.restored.length > 0 ||
     conversion.reverted.length > 0;
-  if (!needed) return null;
+  if (!needed) return { refused: null, converted: false };
   const converted = attempt("unreadable", what, () => convert(root, baseRef));
-  if (!converted.ok) return { code: 3, lines: [converted.failure.reason] };
+  if (!converted.ok)
+    return { refused: { code: 3, lines: [converted.failure.reason] } };
   // Committed exactly as Step 1 documents it, before the merge.
   const staged = await git(["-C", root, "add", "-A"], {
     stderr: "inherit",
@@ -102,46 +115,77 @@ async function convertBeforeMerge(
   });
   if (staged.code !== 0)
     return {
-      code: 1,
-      lines: [
-        `could not stage the branch's converted changelog edits (git add exited ${staged.code}).`,
-      ],
+      refused: {
+        code: 1,
+        lines: [
+          `could not stage the branch's converted changelog edits (git add exited ${staged.code}).`,
+        ],
+      },
     };
   const committed = await git(
     ["-C", root, "commit", "-m", CONVERSION_COMMIT_MESSAGE],
     { stderr: "inherit", timeoutSec: HOOK_TIMEOUT_SEC, env: identityEnv },
   );
-  if (committed.code === 0) return null;
+  if (committed.code === 0) return { refused: null, converted: true };
   return {
-    code: 3,
-    lines: [
-      `the branch's changelog edits were converted but the commit failed (git commit exited ${committed.code}).`,
-      "Nothing was merged. Fix or bypass the hook and commit them yourself, then re-run.",
-    ],
+    refused: {
+      code: 3,
+      lines: [
+        `the branch's changelog edits were converted but the commit failed (git commit exited ${committed.code}).`,
+        "Nothing was merged. Fix or bypass the hook and commit them yourself, then re-run.",
+      ],
+    },
+  };
+}
+
+/** Reuse one forge query answer across preflight and `startMerge`. */
+function memoizeAsk(ask: AskForge): AskForge {
+  const cache = new Map<string, ReturnType<AskForge>>();
+  return (query, fields) => {
+    const key = `${query}:${JSON.stringify(fields)}`;
+    const existing = cache.get(key);
+    if (existing !== undefined) return existing;
+    const pending = ask(query, fields);
+    cache.set(key, pending);
+    return pending;
   };
 }
 
 /**
- * Prepare the base merge and make it: the conversion first, then
- * `start-merge.ts`, whose merge base is where this branch left an earlier
- * base that has since landed and whose prepared message records it.
+ * Prepare the base merge and make it: verify the merge's authorization and
+ * preflight checks before touching the branch, convert any unconverted
+ * changelog edits next, then run `start-merge.ts`, whose merge base is where
+ * this branch left an earlier base that has since landed and whose prepared
+ * message records it.
  */
 export async function prepareAndMergeBase(
   input: PreparedMergeInput,
 ): Promise<PreparedMerge> {
+  const ask = memoizeAsk(askForge(input.root));
+  const mergeInput = {
+    root: input.root,
+    remote: input.remote,
+    base: input.baseBranch,
+    pr: input.pr,
+    ask,
+  };
+  // Verify pass-guard identity, forge base authorization, and clean git state
+  // BEFORE `convertBeforeMerge` writes or commits anything on the branch.
+  const preflight = await preflightStartMerge(mergeInput);
+  if (!preflight.ok) {
+    return {
+      kind: preflight.report.outcome === "failed" ? "failed" : "refused",
+      reason: preflight.report.reason,
+    };
+  }
   const conversion = await convertBeforeMerge(
     input.root,
     input.baseRef,
     input.identityEnv,
   );
-  if (conversion !== null) return { kind: "conversion-refused", ...conversion };
-  const merge = await startMerge({
-    root: input.root,
-    remote: input.remote,
-    base: input.baseBranch,
-    pr: input.pr,
-    ask: askForge(input.root),
-  });
+  if (conversion.refused !== null)
+    return { kind: "conversion-refused", ...conversion.refused };
+  const merge = await startMerge(mergeInput);
   if (merge.outcome === "merged") {
     const head = await git(["-C", input.root, "rev-parse", "HEAD"], {
       stderr: "ignore",
@@ -152,6 +196,12 @@ export async function prepareAndMergeBase(
       kind: "merged",
       mergeCommit: head.code === 0 ? head.stdout.trim() : null,
     };
+  }
+  // If a late refusal landed after the conversion commit already moved HEAD,
+  // classify it as `failed` so `base-sync.ts` resets back to pre-merge HEAD
+  // rather than leaving an unmerged conversion commit behind.
+  if (merge.outcome === "refused" && conversion.converted) {
+    return { kind: "failed", reason: merge.reason };
   }
   return { kind: merge.outcome, reason: merge.reason };
 }

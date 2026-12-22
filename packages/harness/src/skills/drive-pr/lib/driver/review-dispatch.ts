@@ -4,7 +4,11 @@ import type { DriveRoundContext } from "./round-context.ts";
 
 import type { PreparedSpawn, QuotaSnapshot } from "../quota/index.ts";
 
-import { passTimeoutSeconds, SINGLE_INSTANCE_LOCK_EXIT } from "./settings.ts";
+import {
+  passExitDisposition,
+  passTimeoutSeconds,
+  SINGLE_INSTANCE_LOCK_EXIT,
+} from "./settings.ts";
 
 import {
   refreshAccountIdentityBeforeSpawn,
@@ -335,6 +339,13 @@ export async function dispatchReviewPass(
     });
     if (typeof mailboxAtSpawn === "number") return mailboxAtSpawn;
     if (mailboxAtSpawn === "resumed") return "continue";
+    if (!passPrepared.ok) {
+      // Preparation refused before anything could spawn (for example, the
+      // pass-guard shims could not be installed): do not charge the local or
+      // durable attempt for a pass that never started. The refusal was
+      // already written to stderr during preparation.
+      return passExitDisposition(passPrepared.result.code).exit;
+    }
     const charged = await chargeReviewPass(context, apiHead, round);
     if (charged !== null) return charged;
     context.passIdentity = resolveAccountIdentity(context.agent);
