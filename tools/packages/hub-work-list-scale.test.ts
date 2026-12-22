@@ -3,10 +3,7 @@ import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { createRecoveredWorkList } from "../../packages/hub/src/adapters/viewer/recovered-work-list.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
-import type {
-  LinkedItems,
-  WorkItems,
-} from "../../packages/hub/src/storage/index.ts";
+import type { LinkedItems } from "../../packages/hub/src/storage/index.ts";
 import { workItemOperations } from "../../packages/hub/src/storage/work-items.ts";
 import type { WorkListRequest } from "../../packages/protocol/src/contract/entry.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
@@ -214,9 +211,8 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
   for (const viewer of viewers) {
     const links = new Map<string, LinkedItems>();
     for (const query of queries) {
-      // The fixture stands still. Reuse the base reader's unpaged input and
-      // single-row links so the reference can walk every cursor economically.
-      const candidates = new Map<number, WorkItems>();
+      // The fixture stands still, so the reference reads every row once, in one
+      // page as long as the list may read, and each public page is its next part.
       const singleRowList = createRecoveredWorkList({
         ...settings,
         storage: {
@@ -226,23 +222,33 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
             links.set(key, found);
             return found;
           },
-          openWorkItems: (ids, limit, since, search) => {
-            const found =
-              candidates.get(limit) ??
-              hub.hub.openWorkItems(ids, limit, since, search);
-            candidates.set(limit, found);
-            return found;
-          },
+          openWorkItems: (ids, limit, since, search) =>
+            hub.hub.openWorkItems(ids, limit, since, search),
         },
       });
+      const whole = singleRowList({ ...query, limit: 10_000 }, viewer);
+      if (!whole.ok) throw new Error(whole.code);
+      const { items, page } = whole.value;
+      expect(page).toMatchObject({
+        hasMore: false,
+        totalEstimate: items.length,
+      });
+      const limit = query.limit ?? 50;
       let payload = query;
+      let shown = 0;
       const seen = new Set<string>();
       for (;;) {
-        const before = singleRowList(payload, viewer);
         const after = publicList(payload, viewer);
-        expect(after).toEqual(before);
         if (!after.ok) throw new Error(after.code);
         const { nextCursor } = after.value.page;
+        const end = shown + limit;
+        const hasMore = end < items.length;
+        expect(after.value).toEqual({
+          items: items.slice(shown, end),
+          page: { ...page, limit, hasMore, nextCursor },
+        });
+        expect(nextCursor !== null).toBe(hasMore);
+        shown = end;
         if (!nextCursor) break;
         expect(seen.has(nextCursor)).toBe(false);
         seen.add(nextCursor);

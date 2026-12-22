@@ -250,14 +250,6 @@ export function carriedLabel(
   return (labels ?? []).find((l) => l.toLowerCase() === wanted);
 }
 
-export function hasCommand(
-  config: LabelConfig,
-  labels: readonly string[] | undefined,
-  command: CommandName,
-): boolean {
-  return carriedLabel(labels, labelName(config, command)) !== undefined;
-}
-
 /**
  * How a drive ledger reads, as the dispatcher classifies it: the input of
  * the projection.
