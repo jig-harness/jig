@@ -439,3 +439,137 @@ describe("the fetch transport, beyond the shared contract", () => {
     expect(seen).toEqual([undefined, undefined, `"${BASE}/repos/o/r/a"`]);
   });
 });
+
+describe("GraphQL cursor paging over fetch", () => {
+  const request = {
+    query: `query Issues($owner: String!, $endCursor: String) {
+      repository(owner: $owner, name: "r") {
+        issues(first: 1, after: $endCursor) {
+          nodes { id }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+      rateLimit { cost }
+    }`,
+    variables: { owner: "o", endCursor: "start" },
+    connectionPath: ["repository", "issues"],
+  };
+
+  function data(
+    id: number,
+    endCursor: string | null,
+    hasNextPage = endCursor !== null,
+  ) {
+    return {
+      repository: {
+        issues: { nodes: [{ id }], pageInfo: { hasNextPage, endCursor } },
+      },
+      rateLimit: { cost: 2 },
+    };
+  }
+
+  test("reads every page in order and admits and records each request", async () => {
+    const pages = [data(1, "next"), data(2, "last"), data(3, "final", false)];
+    const asked: RequestInit[] = [];
+    const budget = budgetGovernorWith(memoryBudgetStore());
+    let admissions = 0;
+    const { transport, records } = build(() => ({ status: 200 }), {
+      governor: {
+        ...budget,
+        admit(...args) {
+          admissions += 1;
+          return budget.admit(...args);
+        },
+      },
+      fetch: fakeFetch(
+        () => ({
+          status: 200,
+          body: JSON.stringify({ data: pages[asked.length - 1] }),
+        }),
+        asked,
+      ),
+    });
+
+    expect(await transport.graphqlPages({ ...call(), ...request })).toEqual({
+      ok: true,
+      value: pages,
+    });
+    expect(asked.map((init) => JSON.parse(String(init.body)))).toEqual(
+      ["start", "next", "last"].map((endCursor) => ({
+        query: request.query,
+        variables: { owner: "o", endCursor },
+      })),
+    );
+    expect(request.variables.endCursor).toBe("start");
+    expect(admissions).toBe(3);
+    expect(records).toHaveLength(3);
+    for (const record of records)
+      expect(record).toMatchObject({
+        operation: "Issues",
+        window: "complexity",
+        requests: 1,
+        unit: "points",
+        cost: 2,
+        estimated: false,
+        failure: null,
+      });
+  });
+
+  test("fails at the page cap while the connection still has a next page", async () => {
+    let sent = 0;
+    const { transport, records } = build(() => {
+      sent += 1;
+      return {
+        status: 200,
+        body: JSON.stringify({ data: data(sent, String(sent)) }),
+      };
+    });
+    const got = await transport.graphqlPages({ ...call(), ...request });
+    expect(got.ok ? null : got.failure.code).toBe("too-costly");
+    expect(sent).toBe(100);
+    expect(records).toHaveLength(100);
+  });
+
+  test("keeps the original deadline between pages", async () => {
+    let now = currentMs();
+    const deadlineAt = now + 10_000;
+    const { transport, records } = build(
+      () => {
+        now = deadlineAt;
+        return { status: 200, body: JSON.stringify({ data: data(1, "next") }) };
+      },
+      { now: () => now },
+    );
+    const got = await transport.graphqlPages({
+      ...call(),
+      ...request,
+      deadlineAt,
+    });
+    expect(got.ok ? null : got.failure.code).toBe("unreachable");
+    expect(records.filter((record) => record.requests === 1)).toHaveLength(1);
+  });
+
+  test("fails if a next page has no usable new cursor", async () => {
+    for (const cursor of [null, "", "start"]) {
+      const { transport, records } = build(() => ({
+        status: 200,
+        body: JSON.stringify({ data: data(1, cursor, true) }),
+      }));
+      const got = await transport.graphqlPages({ ...call(), ...request });
+      expect(got.ok ? null : got.failure.code).toBe("invalid");
+      expect(records).toHaveLength(1);
+    }
+  });
+
+  test("refuses a mutation before sending any page", async () => {
+    const { transport, records } = build(() => ({ status: 200 }));
+    const got = await transport.graphqlPages({
+      ...call(),
+      ...request,
+      query:
+        'mutation Close { closeIssue(input: {issueId: "I_1"}) { issue { id } } }',
+    });
+    expect(got.ok ? null : got.failure.code).toBe("invalid");
+    expect(records).toHaveLength(0);
+  });
+});
