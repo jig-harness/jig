@@ -979,7 +979,7 @@ export function hostAttempts(
         if (problem) return refuse(offer, "tool-mismatch", problem);
         if (shutdown.aborted) return "refused";
         if (config.isPaused())
-          return refuse(offer, "draining", "The host is paused", "no-runner");
+          return refuse(offer, "draining", "The host is paused", "interrupted");
         const slot = slots.open();
         const grant = await claim(slot, offer);
         if (typeof grant === "string") return grant;

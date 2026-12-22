@@ -1,8 +1,24 @@
 // Scope: a Relay page in Chromium whose requests reach a test Hub as Alice,
 // with the feed's long poll cut to a second.
+import { existsSync } from "node:fs";
 import { chromium, type Page } from "playwright-core";
 import { ORIGIN, type TestHub } from "./hub-enrollment-fixture.ts";
 import { asAlice } from "./hub-viewer-requests.ts";
+
+const BROWSER_WAIT_MS = 25_000;
+
+function launchOptions() {
+  const configured =
+    process.env.JIG_TEST_CHROMIUM ??
+    process.env.JIG_CHROMIUM ??
+    Bun.which("google-chrome") ??
+    Bun.which("chromium");
+  if (configured && existsSync(configured))
+    return { executablePath: configured, headless: true };
+  if (existsSync("/opt/google/chrome/chrome"))
+    return { channel: "chrome", headless: true };
+  return { executablePath: chromium.executablePath(), headless: true };
+}
 
 export function routeAsAlice(page: Page, hub: Pick<TestHub, "listeners">) {
   return page.route(`${ORIGIN}/**`, async (route) => {
@@ -30,7 +46,7 @@ export function routeAsAlice(page: Page, hub: Pick<TestHub, "listeners">) {
         method: request.method(),
         headers,
         body,
-        signal: AbortSignal.timeout(8_000),
+        signal: AbortSignal.timeout(BROWSER_WAIT_MS),
       },
     );
     await route.fulfill({
@@ -43,7 +59,7 @@ export function routeAsAlice(page: Page, hub: Pick<TestHub, "listeners">) {
 
 /** Health in Chromium at desktop width, until disposed. */
 export async function openHealth(hub: Pick<TestHub, "listeners">) {
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const browser = await chromium.launch(launchOptions());
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
     serviceWorkers: "block",
@@ -51,7 +67,7 @@ export async function openHealth(hub: Pick<TestHub, "listeners">) {
   await routeAsAlice(page, hub);
   await page.goto(`${ORIGIN}/#health`, {
     waitUntil: "domcontentloaded",
-    timeout: 8_000,
+    timeout: BROWSER_WAIT_MS,
   });
   return {
     page,

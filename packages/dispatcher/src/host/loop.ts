@@ -279,6 +279,11 @@ export async function runHost(
     const free = seats.open();
     const refusal =
       typeof answer === "object" && "reason" in answer ? answer : undefined;
+    if (refusal?.legacy === "interrupted") {
+      // Look at the open offers again after `resume`.
+      missed = {};
+      return false;
+    }
     const taken = refusal ? await decline(offer, refusal) : answer;
     if (taken === "refused-for-now") return true;
     if (taken === "no-runner") {
