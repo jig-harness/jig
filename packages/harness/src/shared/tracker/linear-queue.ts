@@ -10,6 +10,8 @@
  * - `queueIssues`: the issues assigned to a user, each with its relations
  *   (both directions, the other issue's state with each) and its parent
  *   (its pool form, description and own parent's key), in one paged request.
+ * - `epicOutlines`: the description and child keys of several epics in one
+ *   paged request; an epic with more children than a page holds is left out.
  * - `changedSince`: the tracker change probe, one request: how many of the
  *   issues assigned to the user, of the issues named, and of their children
  *   were updated after a time.
@@ -57,6 +59,7 @@ import type {
   StateNames,
   DispatchRawIssue,
 } from "../../../../../plugin/shared/tracker/port.ts";
+import type { EpicOutline } from "../../../../../plugin/shared/tracker/epic-port.ts";
 import {
   readSignal,
   refuseStopped,
@@ -209,6 +212,20 @@ query TrackerPoolIssues($filter: IssueFilter!, $after: String) {
   }
 }`;
 }
+
+/** The children an outline reads of each epic, so a page of epics stays near 3,000 points of Linear's 10,000. */
+const OUTLINE_CHILDREN = 50;
+
+const OUTLINES_QUERY = `
+query TrackerEpicOutlines($filter: IssueFilter!, $after: String) {
+  issues(first: ${BATCH_PAGE}, after: $after, includeArchived: true, filter: $filter) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      identifier description
+      children(first: ${OUTLINE_CHILDREN}) { pageInfo { hasNextPage } nodes { identifier } }
+    }
+  }
+}`;
 
 /** Every team the key sees, by id, in pages of 50. */
 const TEAMS_QUERY = `
@@ -404,6 +421,27 @@ async function readByKey<T extends { identifier: string }>(
   return found;
 }
 
+/** One node of `OUTLINES_QUERY`; `children` is `null` when it has a further page. */
+function parseOutline(raw: unknown) {
+  const node = record(raw, "epic outline");
+  const identifier = str(node.identifier, "epic outline.identifier");
+  const where = `epic ${identifier}.children`;
+  const conn = record(node.children, where);
+  if (
+    !Array.isArray(conn.nodes) ||
+    !isRecord(conn.pageInfo) ||
+    typeof conn.pageInfo.hasNextPage !== "boolean"
+  )
+    throw new ShapeError(`${where}: unreadable`);
+  return {
+    identifier,
+    description: typeof node.description === "string" ? node.description : "",
+    children: conn.pageInfo.hasNextPage
+      ? null
+      : conn.nodes.map((child) => str(record(child, where).identifier, where)),
+  };
+}
+
 /** The ids of every team the key sees, sorted. */
 async function readTeamIds(
   transport: LinearTransport,
@@ -459,6 +497,7 @@ type QueueOperations = Required<
     | "poolIssues"
     | "changedSince"
     | "changeProbe"
+    | "epicOutlines"
   >
 >;
 
@@ -679,6 +718,23 @@ export function queueOperations(opts: QueueOptions): QueueOperations {
         const hit = found.get(key.toUpperCase());
         out.set(key, hit ?? (await opts.poolIssue(key, signal)));
       }
+      return out;
+    },
+
+    async epicOutlines(keys: ReadonlyArray<string>) {
+      const found = await readByKey(
+        opts,
+        {
+          query: OUTLINES_QUERY,
+          size: BATCH_PAGE,
+          what: "with their children",
+        },
+        [...new Set(keys)],
+        parseOutline,
+      );
+      const out = new Map<string, EpicOutline>();
+      for (const { identifier, description, children } of found.values())
+        if (children !== null) out.set(identifier, { description, children });
       return out;
     },
 

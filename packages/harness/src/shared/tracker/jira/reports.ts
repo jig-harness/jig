@@ -28,7 +28,11 @@ import type {
 } from "../../../../../../plugin/shared/tracker/port.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";
 import { epicTypesOfLabel } from "../../../../../../plugin/shared/tracker-labels.ts";
-import type { CorePoolIssue, CoreTracker } from "../facets/tracker.ts";
+import type {
+  CorePoolIssue,
+  CoreRelatedIssue,
+  CoreTracker,
+} from "../facets/tracker.ts";
 import {
   CLOSED_STATE_TYPES,
   TrackerRequestError,
@@ -58,6 +62,7 @@ import {
   widened,
 } from "./jql.ts";
 import { offsetPages } from "./offset-pages.ts";
+import { relationsOf } from "./relations.ts";
 import { abortedError, JiraApiError, searchPages } from "./transport.ts";
 
 /** The issue's type by name, as `Issue.nativeType`. */
@@ -82,6 +87,8 @@ type ReportOps = Pick<
   | "openPopulation"
   | "poolScopeCounts"
   | "dispatchSource"
+  | "epicOutlines"
+  | "relatedIssues"
 >;
 
 /** The ancestors the attribution walk reads; a further one fails the read. */
@@ -753,6 +760,48 @@ export function reportOperations(
       return issue === null
         ? null
         : ((await pools([issue], signal))[0] ?? null);
+    },
+
+    async epicOutlines(keys) {
+      const epics = await byKeys(keys, false);
+      const out = new Map(
+        [...epics].map(([key, epic]) => [
+          key,
+          { description: epic.description, children: [] as string[] },
+        ]),
+      );
+      const found = [...epics.keys()];
+      for (let i = 0; i < found.length; i += BATCH) {
+        const parents = found.slice(i, i + BATCH);
+        const where = `children of ${parents.join(", ")}`;
+        // No project clause: an Epic's children may live in other projects.
+        for (const child of await searchPages(
+          client.transport,
+          `parent in ${keyList(parents)}${ORDER}`,
+          ["parent"],
+          where,
+        )) {
+          const parent = record(record(child.fields, where).parent, where).key;
+          const epic = out.get(String(parent));
+          if (epic === undefined)
+            throw new JiraApiError(
+              `${where}: ${String(child.key)} is a child of ${String(parent)}`,
+            );
+          epic.children.push(String(child.key));
+        }
+      }
+      return out;
+    },
+
+    async relatedIssues(keys) {
+      const types = await client.linkTypes();
+      const issues = await byKeys(keys, false);
+      const out = new Map<string, CoreRelatedIssue>();
+      for (const read of await pools([...issues.values()])) {
+        const issue = issues.get(read.identifier) as JiraIssue;
+        out.set(issue.key, { ...read, relations: relationsOf(issue, types) });
+      }
+      return out;
     },
 
     async assignedIssues(identity, states, signal) {

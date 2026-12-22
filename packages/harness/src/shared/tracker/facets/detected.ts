@@ -256,6 +256,12 @@ export function defaultedTracker(inputs: DefaultInputs): Tracker {
     openChildren: (key) => on((t) => t.openChildren(key)),
     poolIssue: (key, signal) =>
       on((t) => t.poolIssue(key, signal), undefined, signal),
+    ...(base.relatedIssues === undefined
+      ? {}
+      : {
+          relatedIssues: (keys) =>
+            on(async (t) => (await t.relatedIssues?.(keys)) ?? new Map()),
+        }),
     async assignedIssues(identity, states, options) {
       const s = await settle(readSignal(options));
       refuseBlocked(s);
