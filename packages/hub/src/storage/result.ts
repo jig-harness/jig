@@ -88,7 +88,7 @@ function replayedReceipt(value: unknown): WorkResultReceipt {
 
 function recordProposal(
   tx: Queries,
-  result: WorkResult,
+  result: Extract<WorkResult, { resultKind: "proposal" }>,
   nowMs: number,
   prior: string | null,
 ) {
@@ -115,7 +115,7 @@ function recordProposal(
     ...(validPreview && approvalId ? { publicationPreview: preview } : {}),
     ...(approvalId ? { approvalId } : {}),
   });
-  tx.run(sql`UPDATE attempt SET patch_digest=${("patchDigest" in result && result.patchDigest) || null},proposal=${proposal}
+  tx.run(sql`UPDATE attempt SET patch_digest=${result.patchDigest ?? null},proposal=${proposal}
     WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}`);
 }
 
@@ -312,7 +312,7 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
           });
           if (
             open &&
-            resultKind === "proposal" &&
+            result.resultKind === "proposal" &&
             !publicationStarted(tx, workId, attempt)
           )
             recordProposal(tx, result, nowMs, stored.proposal);

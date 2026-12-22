@@ -151,6 +151,10 @@ function rolloutStart(rollout?: Rollout) {
   };
 }
 
+const verifiedHostsOf = (options: {
+  dashboardApprovalHosts?: readonly string[];
+}) => options.dashboardApprovalHosts ?? [];
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -350,7 +354,7 @@ export async function openHub(
         ...views,
         repositoryOf,
         generation: config.instance.generation,
-        verifiedHosts: options.dashboardApprovalHosts ?? [],
+        verifiedHosts: verifiedHostsOf(options),
       }),
       ...(options.dispatchSource
         ? workDispatchActions({
