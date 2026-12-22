@@ -487,6 +487,18 @@ test("the order over all repositories counts the starts each repository waited",
   expect(hub.overall()?.startsWaited).toEqual({ [REPO]: 0 });
 });
 
+test("a repository without any records still has a stored turn", async () => {
+  await using hub = await openPriorities(null);
+  await hub.put(31, {});
+  await hub.offered();
+  await claim(hub, await hub.feed.poll(null));
+  await hub.restart();
+  expect(hub.overall()).toMatchObject({
+    enforce: false,
+    startsWaited: { [REPO]: 0 },
+  });
+});
+
 test("the order over all repositories knows every objective", async () => {
   await using hub = await openPriorities(file(REPOSITORY_RECORD));
   await putBacklog(hub);
