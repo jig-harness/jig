@@ -11,6 +11,7 @@ import {
   readQuery,
   storedInteger,
 } from "./connection.ts";
+import { refusalHold } from "./controls-in-force.ts";
 import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
 import { liveMergeWish } from "./merge-pulls.ts";
 import {
@@ -564,6 +565,14 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             .map(({ work_id }) => work_id),
           true,
         );
+        const refused = inRepos(
+          db
+            .all<{ work_id: string }>(
+              sql`SELECT DISTINCT target AS work_id FROM control_request
+                  WHERE p='work' AND ${refusalHold} AND ${controlInForce(nowMs)}`,
+            )
+            .map(({ work_id }) => work_id),
+        );
         const takenMerged = db
           .all<{ partition: string; item: string }>(
             sql`SELECT DISTINCT e.p AS partition, e.entity AS item
@@ -603,6 +612,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             ...waiting,
             ...failedFollowups,
             ...exhausted,
+            ...refused,
             ...takenPending,
           ]),
         ];

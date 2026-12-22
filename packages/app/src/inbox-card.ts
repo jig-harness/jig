@@ -43,9 +43,7 @@ export function inboxRank({ category, inboxId }: ViewerInboxItem): number {
     case "review-ready":
       return inboxId.startsWith("pull-review:") ? 4 : 1;
     case "budget-exhausted":
-      return inboxId.startsWith("round:") || inboxId.startsWith("followup")
-        ? 2
-        : 5;
+      return /^(round|refused):|^followup/.test(inboxId) ? 2 : 5;
     case "merge-ready":
       return 3;
     case "needs-decision":
@@ -142,6 +140,16 @@ function actionLink(item: ViewerInboxItem): HTMLAnchorElement {
 }
 
 /** Where the item comes from, with a direct link to act on it when confirmed. */
+/** What the Hub reports about work that Jig gave up on, which says why. */
+export function reported(
+  { category }: ViewerInboxItem,
+  { row }: Origin,
+): HTMLElement[] {
+  return category === "budget-exhausted" && row?.reason
+    ? [h("div", "inbox-reported", prose(row.reason))]
+    : [];
+}
+
 export function originOf(
   item: ViewerInboxItem,
   origin: Origin,

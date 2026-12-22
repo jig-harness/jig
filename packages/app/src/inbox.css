@@ -31,6 +31,11 @@
   font-size: 15px;
   line-height: 1.6;
 }
+.inbox-reported {
+  margin-block-start: 6px;
+  color: var(--text);
+  font-size: 13px;
+}
 .inbox-since {
   margin: 6px 0 0;
   font-size: 13px;

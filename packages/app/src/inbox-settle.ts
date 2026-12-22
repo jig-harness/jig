@@ -8,9 +8,9 @@ import { MergeActions } from "./merge-actions.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { relayHref } from "./routes.ts";
 
-export type Press = "Publish" | "Retry" | "Merge";
+export type Press = "Publish" | "Retry" | "Release" | "Merge";
 
-type RetryRead = {
+type RowRead = {
   key: string;
   controller: AbortController;
   row?: ViewerRowUpdate;
@@ -26,6 +26,8 @@ export function pressOf(item: ViewerInboxItem | undefined): Press | undefined {
       return item && /^(exhausted|followup):/.test(item.inboxId)
         ? "Retry"
         : undefined;
+    case "refused":
+      return "Release";
     case "merge-ready":
       return "Merge";
     default:
@@ -49,7 +51,7 @@ export class InboxSettlement {
   readonly #publication: PublicationReview;
   readonly #actions: HubActions;
   readonly #merge: MergeActions;
-  #retryRead: RetryRead | undefined;
+  #rowRead: RowRead | undefined;
 
   /** `recorded` hears of each press the Hub has recorded. */
   constructor(
@@ -60,8 +62,8 @@ export class InboxSettlement {
     this.#publication = new PublicationReview(viewer, (workId) =>
       recorded(workId, "Publish"),
     );
-    this.#actions = new HubActions(viewer, (workId) =>
-      recorded(workId, "Retry"),
+    this.#actions = new HubActions(viewer, (workId, verb) =>
+      recorded(workId, verb === "release" ? "Release" : "Retry"),
     );
     this.#merge = new MergeActions(viewer, (workId) =>
       recorded(workId, "Merge"),
@@ -73,6 +75,7 @@ export class InboxSettlement {
       case "Publish":
         return [this.#publication.root];
       case "Retry":
+      case "Release":
         return [this.#actions.root];
       case "Merge":
         return [this.#merge.root, this.#merge.dialog];
@@ -90,7 +93,12 @@ export class InboxSettlement {
       publish,
     );
     const retry = on("Retry");
-    this.#actions.update(state, this.#retryRow(state, retry), retry?.inboxId);
+    const asked = retry ?? on("Release");
+    this.#actions.update(
+      state,
+      this.#rowOf(state, asked),
+      asked && { verb: retry ? "retry" : "release", inboxId: asked.inboxId },
+    );
     const merge = on("Merge");
     const row = merge && state.view?.rows.get(merge.workId);
     this.#merge.update(
@@ -111,11 +119,11 @@ export class InboxSettlement {
     this.#publication.dispose();
     this.#actions.dispose();
     this.#merge.dispose();
-    this.#retryRead?.controller.abort();
+    this.#rowRead?.controller.abort();
   }
 
   /** A closed follow-up can have an Inbox card without an open Work row. */
-  #retryRow(
+  #rowOf(
     state: LiveState,
     item: ViewerInboxItem | undefined,
   ): ViewerRowUpdate | undefined {
@@ -125,19 +133,22 @@ export class InboxSettlement {
       item && !row && phase === "live" && mayPress(state, "Retry")
         ? JSON.stringify([scopeEpoch, item.inboxId, item.createdAtMs])
         : undefined;
-    if (this.#retryRead?.key === key) return row ?? this.#retryRead?.row;
-    this.#retryRead?.controller.abort();
-    this.#retryRead = undefined;
+    if (this.#rowRead?.key === key) return row ?? this.#rowRead?.row;
+    this.#rowRead?.controller.abort();
+    this.#rowRead = undefined;
     if (key && item) {
-      const read: RetryRead = { key, controller: new AbortController() };
-      this.#retryRead = read;
+      const read: RowRead = { key, controller: new AbortController() };
+      this.#rowRead = read;
       const { signal } = read.controller;
       void this.#viewer
         .show(item.workId, signal)
         .then(({ row: current }) => {
           if (signal.aborted) return;
           read.row = current;
-          this.#actions.update(this.#viewer.state, current, item.inboxId);
+          this.#actions.update(this.#viewer.state, current, {
+            verb: pressOf(item) === "Release" ? "release" : "retry",
+            inboxId: item.inboxId,
+          });
         })
         .catch(() => undefined);
     }

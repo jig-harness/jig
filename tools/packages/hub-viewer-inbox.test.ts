@@ -6,6 +6,7 @@ import { Database } from "bun:sqlite";
 import { createPrivateKey } from "node:crypto";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
+import { publicationRefusals } from "../../packages/protocol/src/publication-preview.ts";
 import { EnrollmentFailure } from "../../packages/protocol/src/enrollment-failure.ts";
 import { createHubClient } from "../../packages/protocol/src/hub-client.ts";
 import {
@@ -27,7 +28,14 @@ import {
   scope,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
-import { ALICE, asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
+import {
+  ALICE,
+  asAlice,
+  ask,
+  frame,
+  terms,
+  signIn,
+} from "./hub-viewer-requests.ts";
 import {
   FORGE,
   HIDDEN,
@@ -462,6 +470,77 @@ test("publication waiting for approval appears for visible host, hides from non-
   expect(expired.inboxRemovals).toContain(pubInboxId);
   const after = await snapshot(hub, { views: ["inbox"] });
   expect(after.inbox).toEqual([]);
+});
+
+test("work the Hub holds after a refused result appears until a person releases it, and a person's own hold does not", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const enrolled = await enrollHost(hub, scratch);
+  const { hostId, boot } = enrolled;
+  const before = await snapshot(hub, { views: ["inbox"] });
+  expect(before.inbox).toEqual([]);
+
+  const leaseId = "2".repeat(32);
+  const claimed = await claimItem(
+    hub,
+    scratch,
+    { hostId, boot },
+    ISSUE,
+    "offer-refused",
+    leaseId,
+  );
+  await enrolled.report({
+    idempotencyKey: "end-1",
+    workId: ISSUE,
+    attempt: claimed.attempt,
+    leaseId,
+    resultKind: "terminal",
+    outcome: "refused",
+    evidenceRevision: 1,
+    completedAtMs: scratch.clock.now(),
+    summary: publicationRefusals["branch-moved"],
+  });
+  const added = await changes(hub, before.cursor);
+  expect(added.inboxUpdates).toEqual([
+    expect.objectContaining({
+      inboxId: expect.stringMatching(/^refused:/),
+      workId: ISSUE,
+      category: "budget-exhausted",
+      summary: expect.stringMatching(/^Publishing stopped: .*Fix the widget/),
+    }),
+  ]);
+  const heldId = added.inboxUpdates?.[0]?.inboxId;
+  assert(heldId);
+
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read", "work.operate"],
+  });
+  const { write } = await signIn(hub);
+  const act = (kind: "work.release" | "work.hold", key: string) =>
+    ask(
+      hub,
+      "auth",
+      kind === "work.release"
+        ? "/feed/requests/release"
+        : "/feed/requests/hold",
+      write,
+      frame(kind, {
+        workId: ISSUE,
+        idempotencyKey: key,
+        expectedEvidenceRevision: 1,
+        reason: "Checked",
+      }),
+    );
+  // Releasing would lift the person's hold too, so the card steps back.
+  expect((await act("work.hold", "hold-1")).status).toBe(200);
+  expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
+  expect((await act("work.release", "release-1")).status).toBe(200);
+  expect(
+    (await snapshot(hub, { views: ["inbox"] })).inbox.map(
+      ({ inboxId }) => inboxId,
+    ),
+  ).not.toContain(heldId);
 });
 
 test("merge-ready pull request appears in inbox and leaves when readiness expires or held", async () => {

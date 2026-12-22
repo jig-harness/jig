@@ -19,6 +19,7 @@ import {
   type Origin,
   originOf,
   receipt,
+  reported,
   stageOf,
   stageText,
 } from "./inbox-card.ts";
@@ -426,12 +427,13 @@ export class InboxView {
   }
 
   #paintOrigin({ item, stage }: Entry, kept: boolean): void {
-    const about = originOf(item, this.#originOf(item), kept);
+    const origin = this.#originOf(item);
+    const about = originOf(item, origin, kept);
     paint(
       this.#origin,
       item.category === "needs-decision" || stage === "Recorded"
         ? about
-        : [...about, evidence(item)],
+        : [...about, ...reported(item, origin), evidence(item)],
     );
   }
 

@@ -16,6 +16,11 @@ import { isRunning } from "./record-presentation.ts";
 
 type Verb = "retry" | "hold" | "release" | "stop";
 type StopScope = "drive" | "attempt" | "pickup" | "followup" | "steward";
+/** The one request that settles an Inbox item. */
+interface Settles {
+  readonly verb: "retry" | "release";
+  readonly inboxId: string;
+}
 interface Intent {
   readonly workId: string;
   readonly verb: Verb;
@@ -131,7 +136,7 @@ export class HubActions {
   readonly #more: HTMLElement;
   readonly #intents = new Map<string, Intent>();
   #row: ViewerRowUpdate | undefined;
-  #retryInboxId: string | undefined;
+  #settles: Settles | undefined;
   readonly #task = new OneTask(
     () => this.#paint(),
     (error) =>
@@ -148,10 +153,13 @@ export class HubActions {
   #epoch = 0;
   #painted = "";
 
-  readonly #recorded: ((workId: string) => void) | undefined;
+  readonly #recorded: ((workId: string, verb: Verb) => void) | undefined;
 
   /** `recorded` hears of each request the Hub has recorded. */
-  constructor(viewer: LiveViewer, recorded?: (workId: string) => void) {
+  constructor(
+    viewer: LiveViewer,
+    recorded?: (workId: string, verb: Verb) => void,
+  ) {
     this.#viewer = viewer;
     this.#recorded = recorded;
     for (const [verb, label] of Object.entries(labels))
@@ -198,7 +206,7 @@ export class HubActions {
   update(
     state: LiveState,
     row: ViewerRowUpdate | undefined,
-    retryInboxId?: string,
+    settles?: Settles,
   ): void {
     if (state.scopeEpoch !== this.#epoch) {
       this.#epoch = state.scopeEpoch;
@@ -206,7 +214,7 @@ export class HubActions {
     }
     if (
       row?.workId !== this.#row?.workId ||
-      retryInboxId !== this.#retryInboxId
+      settles?.inboxId !== this.#settles?.inboxId
     ) {
       this.dispose();
       this.#reason.value = "";
@@ -217,8 +225,8 @@ export class HubActions {
     if (asked && asked.state !== "sending" && isShown(asked, row))
       this.#intents.delete(row.workId);
     this.#row = row;
-    this.#retryInboxId = retryInboxId;
-    this.#more.hidden = retryInboxId !== undefined;
+    this.#settles = settles;
+    this.#more.hidden = settles !== undefined;
     this.root.hidden =
       !row || !state.authority?.capabilities.includes("work.operate");
     const recorded = this.#intent?.state === "recorded";
@@ -261,7 +269,7 @@ export class HubActions {
 
   #start(): void {
     const reason = this.#reason.value.trim();
-    if (this.#retryInboxId || (this.#reason.required && !reason)) return;
+    if (this.#settles || (this.#reason.required && !reason)) return;
     this.#ask(this.#selected(), reason, this.#scope.value as StopScope);
   }
 
@@ -276,7 +284,7 @@ export class HubActions {
       expectedEvidenceRevision: row.evidenceRevision,
     };
     const note = reason ? { reason } : {};
-    const expectedInboxId = this.#retryInboxId;
+    const expectedInboxId = this.#settles?.inboxId;
     const viewer = this.#viewer;
     const send: Intent["send"] = {
       retry: (signal: AbortSignal) =>
@@ -315,7 +323,7 @@ export class HubActions {
         const reply = await intent.send(signal);
         intent.requestId = reply.requestId;
         intent.state = reply.state;
-        this.#recorded?.(intent.workId);
+        this.#recorded?.(intent.workId, intent.verb);
         this.#reason.value = "";
         this.#quickReason.value = "";
         if (this.#row && isShown(intent, this.#row))
@@ -372,13 +380,13 @@ export class HubActions {
 
   /** The buttons, or the question one of them asks before it sends. */
   #paintQuick(ready: boolean): void {
-    const retryInboxId = this.#retryInboxId;
-    const verbs: readonly Quick[] = retryInboxId
-      ? ["retry"]
+    const settles = this.#settles;
+    const verbs: readonly Quick[] = settles
+      ? [settles.verb]
       : this.#row
         ? quickVerbs(this.#row)
         : [];
-    const issueRetry = retryInboxId?.startsWith("exhausted:");
+    const issueRetry = settles?.inboxId.startsWith("exhausted:");
     if (this.#asking && !verbs.includes(this.#asking)) this.#asking = undefined;
     const asking = this.#asking;
     const key = JSON.stringify([verbs, asking, ready, issueRetry]);
@@ -424,7 +432,7 @@ export class HubActions {
       ),
       h("label", "facet-field", "Reason", this.#quickReason),
       act(quick[asking].send, "button primary", () => {
-        if (retryInboxId !== this.#retryInboxId) return;
+        if (settles?.inboxId !== this.#settles?.inboxId) return;
         const reason = this.#quickReason.value.trim() || NO_REASON;
         this.#asking = undefined;
         this.#ask(asking, reason, "attempt");

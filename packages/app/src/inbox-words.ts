@@ -15,6 +15,7 @@ type Kind =
   | "approval"
   | "merge-decision"
   | "merge-ready"
+  | "refused"
   | "round"
   | "followup"
   | "followup-manual"
@@ -43,6 +44,7 @@ export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
     case "merge-ready":
       return "merge-ready";
     case "budget-exhausted":
+      if (inboxId.startsWith("refused:")) return "refused";
       if (inboxId.startsWith("round:")) return "round";
       if (inboxId.startsWith("followup-manual:")) return "followup-manual";
       return inboxId.startsWith("followup") ? "followup" : "exhausted";
@@ -114,6 +116,12 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
     ask: (name) => `Merge ${name}?`,
     why: "Its checks and review requirements are met for this commit.",
     next: "After you press Merge, you see the commit and confirm it. The Hub then asks a host to merge it on GitHub.",
+  },
+  refused: {
+    label: "Publishing stopped",
+    ask: (name) => `Release ${name}?`,
+    why: "Its host could not publish the result and a person has to decide. The Hub holds this work until then.",
+    next: "Read why in Work first. After you press Release, the Hub may offer this work to a host again. It may not start at once.",
   },
   round: {
     label: "Repair handed off",

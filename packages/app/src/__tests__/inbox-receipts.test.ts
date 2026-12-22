@@ -183,3 +183,34 @@ test("a ready pull request can be merged on its card, by those who may", async (
   expect(reads.asked).toEqual([]);
   reads.view.dispose();
 });
+
+test("work held after a refused result says why and is released on its card", async () => {
+  const held: ViewerInboxItem = {
+    ...publication,
+    inboxId: "refused:abc",
+    category: "budget-exhausted",
+    summary: "Publishing stopped: #22 · Export report",
+  };
+  const { view, set, press, asked } = await inbox(
+    ["work.read", "work.operate"],
+    held,
+    {
+      ...row,
+      blockerKinds: ["hold"],
+      reason: "On hold. The approved branch is missing.",
+    },
+  );
+  expect(view.detail.querySelector("h2")?.textContent).toBe(
+    "Release “Export report”?",
+  );
+  expect(view.detail.textContent).toContain("The approved branch is missing.");
+  expect(view.detail.querySelector("form")?.closest("[hidden]")).not.toBeNull();
+  await press("Release");
+  expect(asked).toEqual([]);
+  await press("Release it");
+  await until(() => asked.length > 0);
+  expect(asked).toEqual(["work.release"]);
+  set([]);
+  expect(view.detail.textContent).toContain("You · Release");
+  view.dispose();
+});
