@@ -259,8 +259,13 @@ export function defaultedTracker(inputs: DefaultInputs): Tracker {
     ...(base.relatedIssues === undefined
       ? {}
       : {
-          relatedIssues: (keys) =>
-            on(async (t) => (await t.relatedIssues?.(keys)) ?? new Map()),
+          relatedIssues: (keys, options) =>
+            on(
+              async (t) =>
+                (await t.relatedIssues?.(keys, options)) ?? new Map(),
+              undefined,
+              readSignal(options),
+            ),
         }),
     async assignedIssues(identity, states, options) {
       const s = await settle(readSignal(options));

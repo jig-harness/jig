@@ -5,6 +5,11 @@
  */
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import type { TrackerEpicReads } from "../../../../../../plugin/shared/tracker/epic-port.ts";
+import type { FacetReadOptions } from "../../../../../../plugin/shared/tracker/port.ts";
+import {
+  readSignal,
+  refuseStopped,
+} from "../../../../../../plugin/shared/tracker/facets/bounds.ts";
 import {
   keyOf,
   repoOf,
@@ -26,8 +31,10 @@ export async function issueNodes(
   client: Client,
   keys: ReadonlyArray<string>,
   read: { name: string; selection: string; cap: number },
+  signal?: AbortSignal,
 ): Promise<Map<string, Record<string, unknown>>> {
   const found = await batch(keys, read.cap, async (chunk) => {
+    refuseStopped(signal);
     const variables: Record<string, unknown> = {};
     const declared: string[] = [];
     const selected = chunk.map((key, i) => {
@@ -45,7 +52,7 @@ export async function issueNodes(
       answer = await client.transport(
         `query ${read.name}(${declared.join(", ")}) {\n${selected.join("\n")}\n}`,
         variables,
-        undefined,
+        signal,
         true,
       );
     } catch (err) {
@@ -79,12 +86,19 @@ export function whole(conn: unknown): boolean {
 export function epicOutlines(
   client: Client,
 ): NonNullable<TrackerEpicReads["epicOutlines"]> {
-  return async (keys) => {
-    const nodes = await issueNodes(client, keys, {
-      name: "TrackerEpicOutlines",
-      selection: OUTLINE,
-      cap: OUTLINE_BATCH,
-    });
+  return async (keys, options?: FacetReadOptions) => {
+    const signal = readSignal(options);
+    refuseStopped(signal);
+    const nodes = await issueNodes(
+      client,
+      keys,
+      {
+        name: "TrackerEpicOutlines",
+        selection: OUTLINE,
+        cap: OUTLINE_BATCH,
+      },
+      signal,
+    );
     return new Map(
       [...nodes]
         .filter(([, raw]) => whole(raw.subIssues))

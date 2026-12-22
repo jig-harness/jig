@@ -57,17 +57,21 @@ export async function main(
 
   const epics = await listOpenEpics(tracker, ctx.settings, ctx.epicTypes);
   // Each request has its own deadline; this one stops the sweep from
-  // starting another read once their sum has gone on too long.
+  // starting another read once their sum has gone on too long, and the
+  // batched reads are given it so no page of theirs starts past it either.
   const deadline = currentMs() + SWEEP_FETCH_DEADLINE_MS;
-  const tick = (): void => {
-    if (currentMs() > deadline)
-      throw new ShapeError(
-        `sweep: reading ${epics.length} epic(s) took longer than ${SWEEP_FETCH_DEADLINE_MS / 1000}s; refusing to keep reading an unbounded sequence`,
-      );
+  const bound = {
+    deadline,
+    tick: (): void => {
+      if (currentMs() > deadline)
+        throw new ShapeError(
+          `sweep: reading ${epics.length} epic(s) took longer than ${SWEEP_FETCH_DEADLINE_MS / 1000}s; refusing to keep reading an unbounded sequence`,
+        );
+    },
   };
   const { scope } = runtime.settings();
   const healths = (
-    await fetchSnapshots(tracker, epics, { ...ctx, nowMs }, tick)
+    await fetchSnapshots(tracker, epics, { ...ctx, nowMs }, bound)
   ).map((snap) => computeEpicHealth(snap, { nowMs, maxAgeDays: age, scope }));
   const ranked = rankEpics(healths);
   out(json ? formatJson(ranked) : formatSweepTable(ranked));

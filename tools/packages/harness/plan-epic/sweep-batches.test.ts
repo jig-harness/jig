@@ -3,7 +3,7 @@
  * their children and their relations are batched, and the ranking is the one
  * a snapshot of each epic on its own gives.
  */
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import {
   facetInputs,
   parseTrackerConfig,
@@ -34,6 +34,8 @@ import { FakeLinear, fakeIssue } from "./adapter-linear-fixtures.ts";
 import { SETTINGS } from "./fixtures.ts";
 import { MemoryTracker, memoryIssue, memoryState } from "./memory-tracker.ts";
 import { fakeRuntime, NOW_MS } from "./runtime-fixtures.ts";
+import { currentMs } from "../../../../plugin/shared/time.ts";
+import type { RelatedIssue } from "../../../../plugin/shared/tracker/epic-port.ts";
 
 const LABELS = { epic: "epic", hitl: "hitl", manualOps: "manual-ops" };
 const EPICS = 50;
@@ -259,6 +261,68 @@ describe("a batch that leaves keys out", () => {
   });
 });
 
+/** The sweep's own bound, as `sweep.ts` states it. */
+const SWEEP_FETCH_DEADLINE_MS = 15 * 60_000;
+
+/** Two epics, each with one child. */
+function twoEpics(): MemoryTracker {
+  const t = new MemoryTracker();
+  for (const epic of ["ENG-1", "ENG-2"]) {
+    t.add(memoryIssue(epic, { isEpic: true, labels: ["epic"] }));
+    t.add(memoryIssue(`${epic}1`, { parent: epic }));
+  }
+  return t;
+}
+
+describe("the sweep's deadline", () => {
+  afterEach(() => setSystemTime());
+
+  it("hands the batched reads the deadline it enforces", async () => {
+    const t = twoEpics();
+    const seen: Array<number | undefined> = [];
+    t.epicOutlines = async (keys, options) => {
+      seen.push(options?.deadline);
+      return new Map(
+        keys.map((key) => [key, { description: "", children: [`${key}1`] }]),
+      );
+    };
+    t.relatedIssues = async (keys, options) => {
+      seen.push(options?.deadline);
+      const out = new Map<string, RelatedIssue>();
+      for (const key of keys) {
+        const issue = await t.poolIssue(key);
+        if (issue !== null) out.set(key, { ...issue, relations: [] });
+      }
+      return out;
+    };
+    const before = currentMs();
+    await sweepMain([], () => undefined, fakeRuntime(t));
+    const after = currentMs();
+    expect(seen).toHaveLength(2);
+    for (const deadline of seen) {
+      expect(deadline).toBeGreaterThanOrEqual(before + SWEEP_FETCH_DEADLINE_MS);
+      expect(deadline).toBeLessThanOrEqual(after + SWEEP_FETCH_DEADLINE_MS);
+    }
+  });
+
+  it("refuses the ranking when a batched read finishes past it", async () => {
+    setSystemTime(new Date(currentMs()));
+    const t = twoEpics();
+    t.epicOutlines = async (keys, options) => {
+      // The read spends the whole deadline, and returns successfully.
+      setSystemTime(new Date((options?.deadline ?? 0) + 1_000));
+      return new Map(
+        keys.map((key) => [key, { description: "", children: [] }]),
+      );
+    };
+    const lines: string[] = [];
+    await expect(
+      sweepMain([], (line) => lines.push(line), fakeRuntime(t)),
+    ).rejects.toThrow(/took longer than 900s/);
+    expect(lines).toEqual([]);
+  });
+});
+
 describe("what the adapters leave out of a batch", () => {
   it("GitHub: a missing issue, and one whose comments hold a legacy related link", async () => {
     const legacy = "<!-- jig:related acme/app#4 -->";
@@ -321,5 +385,76 @@ describe("what the adapters leave out of a batch", () => {
     });
     const outlines = await tracker.epicOutlines?.(["ENG-1", "ENG-2"]);
     expect([...(outlines?.keys() ?? [])]).toEqual(["ENG-2"]);
+  });
+});
+
+describe("a batched read's deadline", () => {
+  const past = () => ({ deadline: currentMs() - 1 });
+  const stopped = /deadline has passed/;
+
+  it("GitHub sends no request for either read once it has passed", async () => {
+    const { tracker, calls } = githubOverRepo(
+      new GitHubRepo([repoIssue(1, { labels: ["epic"] })]),
+    );
+    await expect(tracker.epicOutlines?.(["#1"], past())).rejects.toThrow(
+      stopped,
+    );
+    await expect(tracker.relatedIssues?.(["#1"], past())).rejects.toThrow(
+      stopped,
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("GitHub stops before its next batch when the caller cancels", async () => {
+    const keys = Array.from({ length: 25 }, (_, i) => `#${i + 1}`);
+    const repo = new GitHubRepo(
+      keys.map((_, i) => repoIssue(i + 1, { labels: ["epic"] })),
+    );
+    const answer = repo.answer;
+    let answered = 0;
+    const controller = new AbortController();
+    repo.answer = (call) => {
+      const out = answer(call);
+      if (++answered === 1) controller.abort();
+      return out;
+    };
+    const { tracker } = githubOverRepo(repo);
+    await expect(
+      tracker.epicOutlines?.(keys, { signal: controller.signal }),
+    ).rejects.toThrow(/aborted|stopped/);
+    expect(answered).toBe(1);
+  });
+
+  it("Linear sends no request for either read once it has passed", async () => {
+    const team = new FakeLinear([fakeIssue("ENG-1", { labels: ["epic"] })]);
+    const tracker = linearTracker({
+      team: "ENG",
+      states: parseTrackerConfig({
+        issue_tracker: { adapter: "linear", team: "ENG" },
+      }).states,
+      transport: team.transport,
+    });
+    await expect(tracker.epicOutlines?.(["ENG-1"], past())).rejects.toThrow(
+      stopped,
+    );
+    await expect(tracker.relatedIssues?.(["ENG-1"], past())).rejects.toThrow(
+      stopped,
+    );
+    expect(team.seen).toEqual([]);
+  });
+
+  it("Jira sends no request for either read once it has passed", async () => {
+    const site = new JiraSite().add("ENG-1", {
+      type: "Epic",
+      labels: ["epic"],
+    });
+    const { tracker } = jiraOver(site);
+    await expect(tracker.epicOutlines?.(["ENG-1"], past())).rejects.toThrow(
+      stopped,
+    );
+    await expect(tracker.relatedIssues?.(["ENG-1"], past())).rejects.toThrow(
+      stopped,
+    );
+    expect(site.calls).toEqual([]);
   });
 });

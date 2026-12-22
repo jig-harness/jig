@@ -33,6 +33,10 @@ import type {
   CoreTracker,
 } from "../facets/tracker.ts";
 import { TrackerRequestError } from "../../../../../../plugin/shared/tracker/port.ts";
+import {
+  readSignal,
+  refuseStopped,
+} from "../../../../../../plugin/shared/tracker/facets/bounds.ts";
 import { checkPoolQuery, inWindow } from "../requests.ts";
 import { epicTypesOfLabel } from "../../../../../../plugin/shared/tracker-labels.ts";
 import type { Client, IssueListing } from "./client.ts";
@@ -635,18 +639,25 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
         : pool(found.issue, found.raw, signal, verifySize);
     },
 
-    async relatedIssues(keys) {
-      const nodes = await issueNodes(client, keys, {
-        name: "TrackerRelatedIssues",
-        selection: `${client.fields} ${OPEN_CHILDREN} ${readers.relations.fields}`,
-        cap: RELATED_BATCH,
-      });
+    async relatedIssues(keys, options) {
+      const signal = readSignal(options);
+      refuseStopped(signal);
+      const nodes = await issueNodes(
+        client,
+        keys,
+        {
+          name: "TrackerRelatedIssues",
+          selection: `${client.fields} ${OPEN_CHILDREN} ${readers.relations.fields}`,
+          cap: RELATED_BATCH,
+        },
+        signal,
+      );
       const out = new Map<string, CoreRelatedIssue>();
       for (const [key, raw] of nodes) {
         const issue = parseIssue(raw, ctx);
         const relations = readers.relations.of(raw, issue);
         if (relations !== null)
-          out.set(key, { ...(await pool(issue, raw)), relations });
+          out.set(key, { ...(await pool(issue, raw, signal)), relations });
       }
       return out;
     },

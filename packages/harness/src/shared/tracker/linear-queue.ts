@@ -404,16 +404,17 @@ async function readByKey<T extends { identifier: string }>(
 ): Promise<Map<string, T>> {
   const found = new Map<string, T>();
   const keys = wanted.filter((key) => KEY.test(key));
-  const nodes = await readBatches(keys, read.size, (chunk) =>
-    opts.pageAll(
+  const nodes = await readBatches(keys, read.size, (chunk) => {
+    refuseStopped(signal);
+    return opts.pageAll(
       boundedBatch(opts.transport, chunk.length, read.size),
       read.query,
       { filter: { or: keyGroups(chunk) } },
       (d) => d.issues,
       `${chunk.length} issue(s) by key ${read.what}`.trim(),
       signal,
-    ),
-  );
+    );
+  });
   for (const node of nodes) {
     const issue = parse(node);
     found.set(issue.identifier.toUpperCase(), issue);
@@ -721,7 +722,9 @@ export function queueOperations(opts: QueueOptions): QueueOperations {
       return out;
     },
 
-    async epicOutlines(keys: ReadonlyArray<string>) {
+    async epicOutlines(keys: ReadonlyArray<string>, options) {
+      const signal = readSignal(options);
+      refuseStopped(signal);
       const found = await readByKey(
         opts,
         {
@@ -731,6 +734,7 @@ export function queueOperations(opts: QueueOptions): QueueOperations {
         },
         [...new Set(keys)],
         parseOutline,
+        signal,
       );
       const out = new Map<string, EpicOutline>();
       for (const { identifier, description, children } of found.values())

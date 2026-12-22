@@ -19,6 +19,7 @@
 import { childrenUnless } from "../graphql.ts";
 import type {
   CanonicalState,
+  FacetReadOptions,
   FoundComment,
   IssueFact,
   LabelledIssueState,
@@ -28,6 +29,10 @@ import type {
 } from "../../../../../../plugin/shared/tracker/port.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";
 import { epicTypesOfLabel } from "../../../../../../plugin/shared/tracker-labels.ts";
+import {
+  readSignal,
+  refuseStopped,
+} from "../../../../../../plugin/shared/tracker/facets/bounds.ts";
 import type {
   CorePoolIssue,
   CoreRelatedIssue,
@@ -150,17 +155,25 @@ export function reportOperations(
 
   /**
    * The issues of `keys`, by key, through `key in (...)` in batches. A key
-   * JQL refuses as unknown is dropped and the batch asked again.
+   * JQL refuses as unknown is dropped and the batch asked again. An aborted
+   * `signal` starts no further batch.
    */
   async function byKeys(
     keys: ReadonlyArray<string>,
     bound: boolean,
+    signal?: AbortSignal,
   ): Promise<Map<string, JiraIssue>> {
     const out = new Map<string, JiraIssue>();
     const unique = [...new Set(keys)];
-    for (let i = 0; i < unique.length; i += BATCH)
-      for (const issue of await batchByKeys(unique.slice(i, i + BATCH), bound))
+    for (let i = 0; i < unique.length; i += BATCH) {
+      refuseStopped(signal);
+      for (const issue of await batchByKeys(
+        unique.slice(i, i + BATCH),
+        bound,
+        signal,
+      ))
         out.set(issue.key, issue);
+    }
     return out;
   }
 
@@ -168,13 +181,15 @@ export function reportOperations(
   async function batchByKeys(
     keys: string[],
     bound: boolean,
+    signal?: AbortSignal,
   ): Promise<JiraIssue[]> {
     let batch = keys;
     while (batch.length > 0) {
+      refuseStopped(signal);
       const clause = `key in ${keyList(batch)}`;
       const jql = bound ? inProject(project, clause) : `${clause}${ORDER}`;
       const read = await client
-        .search(jql, `issues ${batch.join(", ")}`)
+        .search(jql, `issues ${batch.join(", ")}`, signal)
         .catch((err: unknown) => err);
       if (Array.isArray(read)) return read;
       const missing = missingKeys(read, batch);
@@ -762,8 +777,10 @@ export function reportOperations(
         : ((await pools([issue], signal))[0] ?? null);
     },
 
-    async epicOutlines(keys) {
-      const epics = await byKeys(keys, false);
+    async epicOutlines(keys, options?: FacetReadOptions) {
+      const signal = readSignal(options);
+      refuseStopped(signal);
+      const epics = await byKeys(keys, false, signal);
       const out = new Map(
         [...epics].map(([key, epic]) => [
           key,
@@ -772,6 +789,7 @@ export function reportOperations(
       );
       const found = [...epics.keys()];
       for (let i = 0; i < found.length; i += BATCH) {
+        refuseStopped(signal);
         const parents = found.slice(i, i + BATCH);
         const where = `children of ${parents.join(", ")}`;
         // No project clause: an Epic's children may live in other projects.
@@ -780,6 +798,7 @@ export function reportOperations(
           `parent in ${keyList(parents)}${ORDER}`,
           ["parent"],
           where,
+          signal,
         )) {
           const parent = record(record(child.fields, where).parent, where).key;
           const epic = out.get(String(parent));
@@ -793,11 +812,13 @@ export function reportOperations(
       return out;
     },
 
-    async relatedIssues(keys) {
-      const types = await client.linkTypes();
-      const issues = await byKeys(keys, false);
+    async relatedIssues(keys, options?: FacetReadOptions) {
+      const signal = readSignal(options);
+      refuseStopped(signal);
+      const types = await client.linkTypes(signal);
+      const issues = await byKeys(keys, false, signal);
       const out = new Map<string, CoreRelatedIssue>();
-      for (const read of await pools([...issues.values()])) {
+      for (const read of await pools([...issues.values()], signal)) {
         const issue = issues.get(read.identifier) as JiraIssue;
         out.set(issue.key, { ...read, relations: relationsOf(issue, types) });
       }

@@ -11,6 +11,7 @@ import type {
   RelatedIssue,
 } from "../../../../../../plugin/shared/tracker/epic-port.ts";
 import type {
+  FacetReadOptions,
   IssueRelation,
   PoolIssue,
 } from "../../../../../../plugin/shared/tracker/port.ts";
@@ -33,6 +34,18 @@ const CONCURRENT = 4;
 
 /** An issue with its relations, or `null` when the tracker does not have it. */
 type Read = { issue: PoolIssue; relations: IssueRelation[] } | null;
+
+/**
+ * The sweep's bound on all its reads: the moment they must end by, and the
+ * check run before each. The bound reaches the adapter's batched reads too,
+ * which page on inside one call.
+ */
+export interface SweepBound {
+  /** Epoch milliseconds after which no read may start and no ranking is returned. */
+  deadline: number;
+  /** Throws once the sweep has taken too long. */
+  tick: () => void;
+}
 
 /**
  * `read` over `items`, at most `CONCURRENT` at once. After a failure nothing
@@ -63,8 +76,13 @@ async function bounded<T>(
 /** Every key of `keys`: in batches through `many`, and each key those leave out through `one`. */
 async function readAll<Batched, Value>(
   keys: readonly string[],
-  tick: () => void,
-  many: ((keys: string[]) => Promise<Map<string, Batched>>) | undefined,
+  bound: SweepBound,
+  many:
+    | ((
+        keys: ReadonlyArray<string>,
+        options?: FacetReadOptions,
+      ) => Promise<Map<string, Batched>>)
+    | undefined,
   whole: (value: Batched) => Value,
   one: (key: string) => Promise<Value>,
 ): Promise<Map<string, Value>> {
@@ -73,16 +91,18 @@ async function readAll<Batched, Value>(
     const batches: string[][] = [];
     for (let i = 0; i < keys.length; i += BATCH)
       batches.push(keys.slice(i, i + BATCH));
-    await bounded(batches, tick, async (chunk) => {
-      const answer = await many(chunk);
+    await bounded(batches, bound.tick, async (chunk) => {
+      const answer = await many(chunk, { deadline: bound.deadline });
+      bound.tick();
       for (const key of chunk) {
         const value = answer.get(key);
         if (value !== undefined) out.set(key, whole(value));
       }
     });
+    bound.tick();
   }
   const left = keys.filter((key) => !out.has(key));
-  await bounded(left, tick, async (key) => {
+  await bounded(left, bound.tick, async (key) => {
     out.set(key, await one(key));
   });
   return out;
@@ -91,11 +111,11 @@ async function readAll<Batched, Value>(
 function readOutlines(
   tracker: PlanTracker,
   keys: readonly string[],
-  tick: () => void,
+  bound: SweepBound,
 ): Promise<Map<string, EpicOutline>> {
   return readAll(
     keys,
-    tick,
+    bound,
     tracker.epicOutlines?.bind(tracker),
     (outline: EpicOutline) => outline,
     async (key) => {
@@ -113,12 +133,12 @@ function readOutlines(
 function readRelated(
   tracker: PlanTracker,
   keys: readonly string[],
-  tick: () => void,
+  bound: SweepBound,
   relationsToo: boolean,
 ): Promise<Map<string, Read>> {
   return readAll<RelatedIssue, Read>(
     keys,
-    tick,
+    bound,
     tracker.relatedIssues?.bind(tracker),
     ({ relations, ...issue }) => ({ issue, relations }),
     async (key) => {
@@ -151,17 +171,18 @@ function childrenOf(
 }
 
 /**
- * A snapshot of each of `epics`, in their order. `tick` runs before each
- * read and throws once the sweep has taken too long.
+ * A snapshot of each of `epics`, in their order. No read starts after the
+ * bound's deadline, the batched reads are given it too, and the ranking is
+ * refused when they finish past it.
  */
 export async function fetchSnapshots(
   tracker: PlanTracker,
   epics: readonly PoolIssue[],
   ctx: ReadContext,
-  tick: () => void,
+  bound: SweepBound,
 ): Promise<Snapshot[]> {
   const keys = epics.map((epic) => epic.identifier);
-  const outlines = await readOutlines(tracker, keys, tick);
+  const outlines = await readOutlines(tracker, keys, bound);
   const outlined = epics.map((epic) => ({
     epic,
     outline: outlines.get(epic.identifier) as EpicOutline,
@@ -170,7 +191,7 @@ export async function fetchSnapshots(
   const childKeys = [
     ...new Set(outlined.flatMap(({ outline }) => outline.children)),
   ];
-  const read = await readRelated(tracker, childKeys, tick, true);
+  const read = await readRelated(tracker, childKeys, bound, true);
   const relationsOf = new Map<string, IssueRelation[]>();
   // What a relation names may be another epic of the sweep, or its child.
   const refs = new Map<string, IssueRef>(
@@ -184,7 +205,7 @@ export async function fetchSnapshots(
   const outside = [
     ...new Set([...relationsOf.values()].flat().map((r) => r.issue)),
   ].filter((key) => !refs.has(key));
-  for (const [key, found] of await readRelated(tracker, outside, tick, false))
+  for (const [key, found] of await readRelated(tracker, outside, bound, false))
     refs.set(
       key,
       found === null ? unreadable(key) : refOf(complete(found.issue)),
@@ -202,7 +223,7 @@ export async function fetchSnapshots(
       },
       ctx,
     );
-    await readOpsChecks(snap, ctx, tick);
+    await readOpsChecks(snap, ctx, bound.tick);
     snapshots.push(snap);
   }
   return snapshots;

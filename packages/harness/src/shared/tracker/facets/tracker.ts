@@ -177,6 +177,7 @@ export interface CoreTracker
   /** Absent where `queueIssuesByKey` already reads every relation. */
   relatedIssues?(
     keys: ReadonlyArray<string>,
+    options?: FacetReadOptions,
   ): Promise<Map<string, CoreRelatedIssue>>;
   assignedIssues(
     identity: string,
@@ -852,12 +853,14 @@ export function withFacets(
 function relatedFromQueue(core: CoreTracker): CoreTracker["relatedIssues"] {
   const { queueIssuesByKey } = core;
   if (queueIssuesByKey === undefined) return undefined;
-  return async (keys) => {
+  return async (keys, options) => {
+    const signal = readSignal(options);
+    refuseStopped(signal);
     const out = new Map<string, CoreRelatedIssue>();
     for (const [
       key,
       { parent: _, relations, ...issue },
-    ] of await queueIssuesByKey(keys))
+    ] of await queueIssuesByKey(keys, signal))
       if (relations !== null) out.set(key, { ...issue, relations });
     return out;
   };
@@ -915,8 +918,8 @@ function batchedReads(
     ...(relatedIssues === undefined
       ? {}
       : {
-          async relatedIssues(keys) {
-            const read = await relatedIssues(keys);
+          async relatedIssues(keys, options) {
+            const read = await relatedIssues(keys, options);
             return new Map([...read].map(([k, v]) => [k, withValues(v)]));
           },
         }),
