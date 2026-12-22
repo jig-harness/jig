@@ -4,8 +4,9 @@
 // that calls Linear directly is code a second tracker's adapter cannot reach.
 //
 // "Directly" means a token only a direct call uses: Linear's API host, its
-// SDK package, the name prefix of a Linear MCP server's tools, or a run of
-// the `linear` command-line client. A run is one of: an argument list whose
+// SDK package, the Linear deferral client (`LinearClient`, or its module
+// name), the name prefix of a Linear MCP server's tools, or a run of the
+// `linear` command-line client. A run is one of: an argument list whose
 // first element is the literal `linear`; a call whose first argument is
 // `linear` and whose second is an argument list written out; a call to a
 // process launcher (`LAUNCHERS`, `QUALIFIED` and `PYTHON_LAUNCHERS` below)
@@ -91,6 +92,10 @@ const CODE = /\.(?:[cm]?ts|[cm]?js|sh|bash|py)$/;
 export const TOKENS: { what: string; pattern: RegExp }[] = [
   { what: "Linear's API host", pattern: /api\.linear\.app/i },
   { what: "Linear's SDK package", pattern: /@linear\/sdk/ },
+  {
+    what: "the Linear deferral client",
+    pattern: /\bLinearClient\b|linear-deferral/,
+  },
   // An MCP tool's name is `mcp__<server>__<tool>`, and the server's name is
   // whatever the harness or the plugin that registered it chose
   // (`mcp__linear__…`, `mcp__claude_ai_Linear__…`), so any server segment

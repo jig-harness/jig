@@ -71,7 +71,10 @@ describe("scope", () => {
 describe("tokens", () => {
   test.each([
     ['const API = "https://api.linear.app/graphql";'],
-    ['import { LinearClient } from "@linear/sdk";'],
+    ['import { LinearError } from "@linear/sdk";'],
+    ['export type { LinearClient } from "./client.ts";'],
+    ["const client: LinearClient = handedTo();"],
+    ['import { deferralClient } from "./shared/tracker/linear-deferral.ts";'],
     ["call `mcp__linear__save_issue` with the id"],
     ["call `mcp__claude_ai_Linear__save_issue` with the id"],
     ["call `mcp__plugin_linear_linear__list_issues`"],
@@ -267,6 +270,7 @@ describe("tokens", () => {
   });
   test.each([
     ['type Linear = ResolutionJson["linear"];'],
+    ["type LinearClientLike = string;"],
     ['export const DEFAULT_ADAPTER = "linear";'],
     ['sides.add("linear");'],
     ['Object.hasOwn(area, "linear");'],
