@@ -78,9 +78,36 @@ describe("verdictOf", () => {
   });
 
   it("reads inconclusive when the outcome stays within tolerance of the baseline", () => {
-    const verdict = verdictOf(goal, admission, [live(0.61)], 4500);
-    expect(verdict.status).toBe("inconclusive");
-    expect(verdict.reason).toContain("within tolerance of baseline");
+    const slightlyWorse = verdictOf(goal, admission, [live(0.61)], 4500);
+    expect(slightlyWorse.status).toBe("inconclusive");
+    expect(slightlyWorse.reason).toContain("within tolerance of baseline");
+    const slightlyBetter = verdictOf(goal, admission, [live(0.621)], 4500);
+    expect(slightlyBetter.status).toBe("inconclusive");
+    expect(slightlyBetter.reason).toContain("within tolerance of baseline");
+    expect(verdictOf(goal, admission, [live(0.6324)], 4500).status).toBe(
+      "inconclusive",
+    );
+    expect(verdictOf(goal, admission, [live(0.6076)], 4500).status).toBe(
+      "inconclusive",
+    );
+  });
+
+  it("requires a decrease goal to move beyond tolerance before reading improved", () => {
+    const decrease: Goal = {
+      ...goal,
+      direction: "decrease",
+      baseline: { ...goal.baseline, value: 400 },
+      regressionTolerance: 0.05,
+    };
+    expect(verdictOf(decrease, admission, [live(390)], 4500).status).toBe(
+      "inconclusive",
+    );
+    expect(verdictOf(decrease, admission, [live(380)], 4500).status).toBe(
+      "inconclusive",
+    );
+    expect(verdictOf(decrease, admission, [live(379)], 4500).status).toBe(
+      "improved",
+    );
   });
 });
 
@@ -205,8 +232,12 @@ describe("compareOutcome", () => {
     expect(compareOutcome(goal, 0.7).status).toBe("improved");
     expect(compareOutcome(goal, 0.4).status).toBe("regressed");
     expect(compareOutcome(goal, 0.61).status).toBe("inconclusive");
+    expect(compareOutcome(goal, 0.621).status).toBe("inconclusive");
     expect(compareOutcome({ ...goal, direction: "decrease" }, 0.4).status).toBe(
       "improved",
     );
+    expect(
+      compareOutcome({ ...goal, regressionTolerance: 0 }, 0.621).status,
+    ).toBe("improved");
   });
 });

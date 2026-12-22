@@ -4,9 +4,9 @@
  * by the signal's own rule; a repeat observation is not a window value, and
  * more than one window value prevents a verdict. Nothing observed after the
  * moment asked about is read. The value is compared with the baseline once
- * the window has ended: movement
- * in the expected direction is improved, movement the wrong way beyond the
- * regression tolerance is regressed, and anything else is inconclusive.
+ * the window has ended: movement in the expected direction beyond the
+ * tolerance is improved, movement the wrong way beyond the tolerance is
+ * regressed, and anything within tolerance is inconclusive.
  * Before a live observation exists the check is pending until its due
  * date and overdue after it. A historical replay is reported beside a
  * live obligation and never settles one, and an incomparable admission
@@ -90,11 +90,15 @@ export interface Comparison {
   reason: string;
 }
 
+/** Absorbs floating-point representation error at the edge of a non-zero tolerance. */
+const EPSILON = 1e-12;
+
 /**
  * One outcome value against the goal's baseline: movement in the expected
- * direction is improved, movement the wrong way beyond the regression
- * tolerance is regressed, and anything else is inconclusive. The same rule
- * serves every reader of a recheck's measurement.
+ * direction beyond the tolerance is improved, movement the wrong way beyond
+ * the tolerance is regressed, and anything within tolerance of the baseline
+ * is inconclusive. The same rule serves every reader of a recheck's
+ * measurement.
  */
 export function compareOutcome(
   goal: Pick<Goal, "baseline" | "direction" | "regressionTolerance">,
@@ -107,12 +111,17 @@ export function compareOutcome(
       ? outcomeValue - baseline
       : baseline - outcomeValue;
   const tolerance = Math.abs(baseline) * goal.regressionTolerance;
-  if (movement > 0)
+  const edge =
+    tolerance > 0
+      ? tolerance +
+        Math.max(Math.abs(baseline), Math.abs(outcomeValue)) * EPSILON
+      : 0;
+  if (movement > edge)
     return {
       status: "improved",
-      reason: `outcome ${shown(outcomeValue)} ${unit} improved on baseline ${shown(baseline)} ${unit}`,
+      reason: `outcome ${shown(outcomeValue)} ${unit} improved on baseline ${shown(baseline)} ${unit} beyond tolerance ${shown(tolerance)} ${unit}`,
     };
-  if (-movement > tolerance)
+  if (-movement > edge)
     return {
       status: "regressed",
       reason: `outcome ${shown(outcomeValue)} ${unit} regressed beyond tolerance ${shown(tolerance)} ${unit} from baseline ${shown(baseline)} ${unit}`,

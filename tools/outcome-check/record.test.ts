@@ -62,6 +62,7 @@ const raw = {
   findings: [{ id: "f-1", status: "closed" }],
   review: {
     reviewer: "independent-reviewer",
+    teams: ["example/product-review"],
     evidence: ["outcome record", "comparison window"],
   },
 };
@@ -77,6 +78,7 @@ describe("parseHandoff", () => {
     expect(handoff.observations?.[0]?.recurrence).toBe(true);
     expect(handoff.findings?.[0]?.status).toBe("closed");
     expect(handoff.review?.reviewer).toBe("independent-reviewer");
+    expect(handoff.review?.teams).toEqual(["example/product-review"]);
   });
 
   it("parses a record that states no outcome check is owed", () => {
@@ -121,6 +123,12 @@ describe("parseHandoff refusals", () => {
         findings: [{ ...raw.findings[0], status: "maybe" }],
       }),
     ).toThrow("findings[0].status must be open or closed");
+    expect(() =>
+      parseHandoff({
+        ...raw,
+        review: { ...raw.review, teams: [123] },
+      }),
+    ).toThrow("review.teams[0] must be a string");
   });
 
   it("refuses a numeric instant that no date can render", () => {

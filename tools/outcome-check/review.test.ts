@@ -21,7 +21,7 @@ describe("suggestedFor", () => {
 });
 
 describe("reviewChange", () => {
-  it("recommends independently with evidence and never reverses automatically", () => {
+  it("records a recommendation with evidence, leaves independence unverified and never reverses automatically", () => {
     const result = reviewChange(
       goal,
       {
@@ -31,7 +31,7 @@ describe("reviewChange", () => {
       },
       "regressed",
     );
-    expect(result.independent).toBe(true);
+    expect(result.independence).toBe("unverified");
     expect(result.recommendation).toBe("revisit");
     expect(result.suggested).toBe("revert");
     expect(result.automaticReversal).toBe(false);
@@ -43,7 +43,7 @@ describe("reviewChange", () => {
       { reviewer: goal.owner, evidence: ["outcome record"] },
       "improved",
     );
-    expect(owner.independent).toBe(false);
+    expect(owner.independence).toBe("not-independent");
     expect(owner.recommendation).toBeNull();
     expect(owner.problems).toContain(
       "the reviewer owns the goal and is not independent",
@@ -55,6 +55,31 @@ describe("reviewChange", () => {
     );
     expect(noEvidence.recommendation).toBeNull();
     expect(noEvidence.problems).toContain("the reviewer gave no evidence");
+    const blankTeam = reviewChange(
+      goal,
+      {
+        reviewer: "alice",
+        teams: [" "],
+        evidence: ["outcome record"],
+        recommendation: "retain",
+      },
+      "improved",
+    );
+    expect(blankTeam.recommendation).toBeNull();
+    expect(blankTeam.problems).toContain("a reviewer team is empty");
+    const bareAt = reviewChange(
+      goal,
+      {
+        reviewer: "@",
+        evidence: ["outcome record"],
+        recommendation: "retain",
+      },
+      "improved",
+    );
+    expect(bareAt.independence).toBe("not-independent");
+    expect(bareAt.reviewer).toBeNull();
+    expect(bareAt.recommendation).toBeNull();
+    expect(bareAt.problems).toContain("the reviewer is missing");
   });
 
   it("attributes no recommendation to a reviewer who recorded none", () => {
@@ -69,8 +94,77 @@ describe("reviewChange", () => {
     );
   });
 
+  it("refuses a reviewer matching the owner under case or @ normalization", () => {
+    for (const reviewer of [
+      "Example/Checkout-Team",
+      "@example/checkout-team",
+      "  @Example/Checkout-Team ",
+    ]) {
+      const result = reviewChange(
+        goal,
+        {
+          reviewer,
+          evidence: ["outcome record"],
+          recommendation: "retain",
+        },
+        "improved",
+      );
+      expect(result.recommendation).toBeNull();
+      expect(result.problems).toContain(
+        "the reviewer owns the goal and is not independent",
+      );
+    }
+  });
+
+  it("refuses a reviewer whose declared team matches the goal owner", () => {
+    const result = reviewChange(
+      goal,
+      {
+        reviewer: "alice",
+        teams: ["example/other-team", "@Example/Checkout-Team"],
+        evidence: ["outcome record"],
+        recommendation: "retain",
+      },
+      "improved",
+    );
+    expect(result.independence).toBe("not-independent");
+    expect(result.recommendation).toBeNull();
+    expect(result.problems).toContain(
+      "the reviewer belongs to the goal's owning team and is not independent",
+    );
+  });
+
+  it("reports independence as unverified when no conflict is detected", () => {
+    const withTeams = reviewChange(
+      goal,
+      {
+        reviewer: "alice",
+        teams: ["example/product-review"],
+        evidence: ["outcome record"],
+        recommendation: "retain",
+      },
+      "improved",
+    );
+    expect(withTeams.independence).toBe("unverified");
+    expect(withTeams.teams).toEqual(["example/product-review"]);
+    expect(withTeams.recommendation).toBe("retain");
+    const withoutTeams = reviewChange(
+      goal,
+      {
+        reviewer: "alice",
+        evidence: ["outcome record"],
+        recommendation: "retain",
+      },
+      "improved",
+    );
+    expect(withoutTeams.independence).toBe("unverified");
+    expect(withoutTeams.teams).toEqual([]);
+    expect(withoutTeams.recommendation).toBe("retain");
+  });
+
   it("withholds a recommendation until an independent reviewer is recorded", () => {
     const result = reviewChange(goal, undefined, "improved");
+    expect(result.independence).toBe("not-independent");
     expect(result.recommendation).toBeNull();
     expect(result.problems).toContain("no independent reviewer recorded");
     expect(result.automaticReversal).toBe(false);

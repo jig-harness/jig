@@ -220,6 +220,8 @@ function parseReview(value: unknown, path: string): ReviewRecord {
     reviewer: text(raw.reviewer, `${path}.reviewer`),
     evidence: strings(raw.evidence, `${path}.evidence`),
   };
+  if (raw.teams !== undefined)
+    review.teams = strings(raw.teams, `${path}.teams`);
   if (raw.recommendation !== undefined)
     review.recommendation = pick(
       raw.recommendation,
