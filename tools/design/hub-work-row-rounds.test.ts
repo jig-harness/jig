@@ -217,7 +217,7 @@ test("a complete page cannot establish a thread state changed after that read", 
     threadId: "thread",
     observedAtMs: 1999,
     resolved: false,
-    comments: [{ id: "c", author: "reader", createdAtMs: 1000 }],
+    comments: [{ id: "c", author: "rev", createdAtMs: 1000 }],
   };
   expect(currentlyOpenComments([page], [thread])?.size).toBe(1);
   expect(
@@ -269,19 +269,20 @@ test("a trusted read updates current open comments when only resolution changes"
   const base = scratch.clock.now();
   await using hub = await opened(scratch);
   const headSha = sha("1");
-  const thread = {
-    threadId: "thread",
-    resolved: false,
-    comments: [
-      {
-        commentId: "first",
-        author: "reader",
-        headSha,
-        createdAtMs: base + HOUR + 100,
-      },
-    ],
+  const comment = {
+    commentId: "first",
+    author: "rev",
+    headSha,
+    createdAtMs: base + HOUR + 100,
   };
+  const thread = { threadId: "thread", resolved: false, comments: [comment] };
   await commitForge(hub, WIDGETS, 7, base + HOUR, { headSha });
+  await commitReview(
+    hub,
+    WIDGETS,
+    { prNumber: 7, headSha, observedAtMs: base + HOUR + 500 },
+    [reviewThread(thread.threadId, [comment.createdAtMs])],
+  );
   const headers = { ...asking, "x-jig-review-open-comments": "1" };
   const reread = async (round: number, resolved: boolean) => {
     await commitForge(
@@ -293,11 +294,17 @@ test("a trusted read updates current open comments when only resolution changes"
       [{ ...thread, resolved }],
     );
     const [row] = (await rowsOf(hub, pullId(7), headers)).rows;
+    expect(row?.reviewRounds?.newComments).toEqual([1]);
     return row?.reviewRounds?.openComments;
   };
   expect(await reread(1, false)).toEqual([1]);
   expect(await reread(2, true)).toEqual([0]);
   expect(await reread(3, false)).toEqual([1]);
+  await commitForge(hub, WIDGETS, 7, base + HOUR + 4000, { headSha }, [
+    { ...thread, comments: [comment, { ...comment, commentId: "second" }] },
+  ]);
+  const [ambiguous] = (await rowsOf(hub, pullId(7), headers)).rows;
+  expect(ambiguous?.reviewRounds?.newComments).toEqual(["absent"]);
 });
 
 test("a burst coalesces by row and stays off a feed that did not ask for rounds", async () => {

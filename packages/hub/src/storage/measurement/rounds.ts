@@ -55,13 +55,18 @@ export interface ReviewPageFact {
   readonly threadIds: ReadonlySet<string> | null;
 }
 
-interface ThreadComment {
-  readonly id: string;
+interface ObservedComment {
+  readonly sourceId?: string;
   readonly author: string;
   readonly createdAtMs: number;
   /** The head it was written on. Null when GitHub names none, and left out by
    * a source that does not say. */
   readonly headSha?: string | null;
+}
+
+interface ThreadComment extends ObservedComment {
+  readonly id: string;
+  readonly identityUnsure?: true;
 }
 
 export interface ThreadFact {
@@ -323,36 +328,81 @@ const readThreads = (tx: Queries, ref: SourceItemRef) =>
   );
 
 export const threadsOf = (rows: readonly Evidence[]): readonly ThreadFact[] =>
-  rows
-    .filter((row) => !isDisputed(row))
-    .map((row) => {
-      const thread = fields(row.details.thread);
-      const rawComments = Array.isArray(thread?.comments)
-        ? thread.comments
-        : [];
-      const comments = rawComments.flatMap((value): ThreadComment[] => {
-        const { commentId, author, createdAtMs, headSha } = fields(value) ?? {};
-        if (typeof createdAtMs !== "number") return [];
-        const by = String(author);
-        const id = commentId ?? canonicalJson([by, createdAtMs]);
-        const isKnown = headSha === null || typeof headSha === "string";
-        return [
-          {
-            id: String(id),
-            author: by,
-            createdAtMs,
-            ...(isKnown ? { headSha } : {}),
-          },
-        ];
-      });
+  nameThreadComments(
+    rows
+      .filter((row) => !isDisputed(row))
+      .map((row) => {
+        const thread = fields(row.details.thread);
+        const rawComments = Array.isArray(thread?.comments)
+          ? thread.comments
+          : [];
+        const comments = rawComments.flatMap((value): ObservedComment[] => {
+          const { commentId, author, createdAtMs, headSha } =
+            fields(value) ?? {};
+          if (typeof createdAtMs !== "number") return [];
+          const by = String(author);
+          const isKnown = headSha === null || typeof headSha === "string";
+          return [
+            {
+              ...(typeof commentId === "string" ? { sourceId: commentId } : {}),
+              author: by,
+              createdAtMs,
+              ...(isKnown ? { headSha } : {}),
+            },
+          ];
+        });
+        return {
+          threadId:
+            typeof thread?.threadId === "string"
+              ? thread.threadId
+              : row.eventId,
+          resolved: thread?.resolved === true,
+          observedAtMs: row.observedAtMs,
+          comments,
+        };
+      }),
+  );
+
+type ThreadObservation = Omit<ThreadFact, "comments"> & {
+  readonly comments: readonly ObservedComment[];
+};
+
+const aliasOf = (threadId: string, { author, createdAtMs }: ObservedComment) =>
+  canonicalJson([threadId, author, createdAtMs]);
+
+/** Older review pages identify comments by author and time. Use a provider ID
+ * when a trusted read can name that older comment unambiguously. */
+function nameThreadComments(
+  threads: readonly ThreadObservation[],
+): readonly ThreadFact[] {
+  const aliases = new Map<string, ObservedComment | null>();
+  for (const { threadId, comments } of threads)
+    for (const comment of comments) {
+      if (!comment.sourceId) continue;
+      const key = aliasOf(threadId, comment);
+      const known = aliases.get(key);
+      aliases.set(
+        key,
+        known === undefined || known?.sourceId === comment.sourceId
+          ? comment
+          : null,
+      );
+    }
+  return threads.map((thread) => ({
+    ...thread,
+    comments: thread.comments.map((comment) => {
+      if (comment.sourceId) return { ...comment, id: comment.sourceId };
+      const key = aliasOf(thread.threadId, comment);
+      const alias = aliases.get(key);
       return {
-        threadId:
-          typeof thread?.threadId === "string" ? thread.threadId : row.eventId,
-        resolved: thread?.resolved === true,
-        observedAtMs: row.observedAtMs,
-        comments,
+        ...comment,
+        id: alias?.sourceId ?? key,
+        ...(alias?.headSha ? { headSha: alias.headSha } : {}),
+        ...(alias === null ? { identityUnsure: true } : {}),
       };
-    });
+    }),
+  }));
+}
 
 const readFindingTimes = (tx: Queries, ref: SourceItemRef) =>
   findingTimesOf(
@@ -522,8 +572,10 @@ export function commentsByRound(
     for (const comment of comments) {
       if (comment.author !== openers.get(threadId)) continue;
       const place = placeOf(comment, spans);
-      if (place.round)
-        found.get(place.round)?.add(canonicalJson([threadId, comment.id]));
+      if (place.round) {
+        if (comment.identityUnsure) unsure.add(place.round);
+        else found.get(place.round)?.add(canonicalJson([threadId, comment.id]));
+      }
       for (const span of place.unsure) unsure.add(span);
     }
   }
@@ -546,8 +598,10 @@ export function currentlyOpenComments(
     const thread = latest.get(id);
     if (!thread || thread.observedAtMs > page.observedAtMs) return undefined;
     if (thread.resolved) continue;
-    for (const comment of thread.comments)
+    for (const comment of thread.comments) {
+      if (comment.identityUnsure) return undefined;
       comments.add(canonicalJson([id, comment.id]));
+    }
   }
   return comments;
 }
