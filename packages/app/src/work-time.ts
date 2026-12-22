@@ -40,7 +40,7 @@ export function readableTime(text: string, style = ""): HTMLElement {
   return h("span", style, compact, h("span", "sr-only", spokenTime(text)));
 }
 
-function clock(sinceMs: number, now: number): HTMLElement {
+export function clock(sinceMs: number, now: number): HTMLElement {
   const text = readableTime(between(sinceMs, now), "clock");
   text.dataset.since = String(sinceMs);
   return text;

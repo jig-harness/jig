@@ -154,8 +154,6 @@ export interface Isolation {
   readonly settingsFile?: string | undefined;
   /** Secrets read outside isolation that must still be redacted from stderr and rejected in output. */
   readonly secrets?: readonly string[] | undefined;
-  /** The git directory the agent sees in place of the real one: all of the repository it can change. */
-  readonly gitView: string;
   /** Closes the way to the model. The directory it was built in is the attempt's to remove. */
   end(): void;
 }
@@ -423,7 +421,6 @@ function entered(
     refusedHosts: () => way.refusedHosts?.() ?? [],
     settingsFile: way.settingsFile,
     secrets: way.secrets,
-    gitView: join(scratch, "git"),
     end: way.close,
   });
 }
@@ -575,7 +572,6 @@ function ownFiles(
   snapshotPath: string,
   from: Environment,
   scratch: string,
-  readOnly: boolean,
   model: string,
 ): Outcome<string | undefined> {
   if (tool.id === "opencode") {
@@ -595,7 +591,7 @@ function ownFiles(
   return createAntigravitySettingsFile(
     join(scratch, "agy"),
     { workspace, outputDir, snapshotPath, pluginRoot: tool.pluginRoot },
-    readOnly,
+    false,
   );
 }
 
@@ -612,7 +608,6 @@ export async function isolate<Inputs extends IsolationInputs>(
   from: Environment,
   scratch: string,
   deadlineAtMs: number,
-  readOnly = false,
   model = "",
   onAnswer?: (answer: PassedAnswer) => void,
 ): Promise<Outcome<Isolation>> {
@@ -644,7 +639,7 @@ export async function isolate<Inputs extends IsolationInputs>(
       OBJECTS,
     );
     const own = view.ok
-      ? ownFiles(prepared, snapshotPath, from, scratch, readOnly, model)
+      ? ownFiles(prepared, snapshotPath, from, scratch, model)
       : view;
     if (!own.ok) return own;
     const way = await open.value(join(scratch, "model.sock"));

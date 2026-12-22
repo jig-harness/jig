@@ -470,8 +470,13 @@ export interface AntigravityPolicyCheck {
   readonly platform?: NodeJS.Platform;
 }
 
-/** The kinds of work an Antigravity run takes: a pickup that proposes a change, and a review that only reads. */
-const ANTIGRAVITY_KINDS = new Set(["pickup.execute", "review.respond"]);
+/** Managed pickups and pull-request rounds use the same local editing and command permissions. */
+const ANTIGRAVITY_KINDS = new Set([
+  "pickup.execute",
+  "review.respond",
+  "ci.repair",
+  "conflict.resolve",
+]);
 
 /** Fast pure/filesystem precondition check (runs before the git checkout scan). */
 export function checkAntigravityPolicy(
@@ -485,7 +490,7 @@ export function checkAntigravityPolicy(
   if (!ANTIGRAVITY_KINDS.has(check.orderKind))
     return refuse(
       "outside-scope",
-      `antigravity takes pickup.execute and review.respond orders, not ${check.orderKind}`,
+      `antigravity takes pickups and pull-request rounds, not ${check.orderKind}`,
     );
   return validateProfileDir(check.env[ANTIGRAVITY_PROFILE_ENV], [
     check.workspace,

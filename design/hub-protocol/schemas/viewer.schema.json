@@ -490,6 +490,12 @@
           "minLength": 1,
           "maxLength": 128
         },
+        "agentAccount": {
+          "$ref": "common.schema.json#/$defs/accountBudgetName"
+        },
+        "lastContactAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
         "repairRounds": {
           "type": "integer",
           "minimum": 0,

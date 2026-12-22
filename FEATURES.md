@@ -9,6 +9,11 @@ templates and reference tools ship with their modules. A team's own values,
 such as its gate command, reviewers and issue-tracker labels, live in one
 [configuration](plugin/CONFIGURATION.md) file the skills read when they run.
 
+Jig comes in two steps. In your session, on a repository no hub manages, a
+person starts the skills, and no server runs. With a hub, Jig starts the
+work by itself, on one machine or many
+([what that takes](#a-line-that-runs-with-nobody-at-the-keyboard)).
+
 Everything here keeps a person on the decisions that matter: the intent, the
 merge, promotion to production and any change agents propose to their own
 rules ([FACTORY.md](FACTORY.md#what-stays-with-a-person)).
@@ -101,13 +106,22 @@ restarts the drive.
 "At six the line stops. Assigned items wait for someone to open a session; a
 drive that hit a usage limit waits for morning."
 
-The [dispatcher](GLOSSARY.md) is a program on the machine that runs the
-agent sessions: it reads the issue tracker and the pull requests, and starts
-the stages that should be running. It runs from the release on `main` until
-the hosted hub takes its place. This line of Jig has no dispatcher. A person
-or a scheduler of their own runs the same stages: `do-item` picks up an item,
-`drive-pr` drives its pull request, and `followup` settles what the merge
-still owes.
+With a [hub](GLOSSARY.md#hub), a server the team runs, Jig starts the work
+by itself. It reads the issue tracker and the pull requests, offers each task
+to a [machine](GLOSSARY.md#machine) with room for it, and shows the work in
+Jig's dashboard. On each machine, a separate program runs the agents,
+designed for a system user of its own because it holds that machine's
+accounts and credentials. Running both services under one account shares that
+account's credential access. The hub runs on a person's machine or on a
+team's server. For each source, it hears of a change through
+[webhooks](GLOSSARY.md) or by looking on a schedule. The hub on `main` that
+schedules work has no public release.
+
+The published release, v0.442.6, starts the same stages from a timer program
+on one machine, with an optional service that does not schedule work. Without
+either, on a repository no hub manages, a person or a scheduler of their own
+runs the same stages. `do-item` picks up an item, `drive-pr` drives its pull
+request, and `followup` settles what the merge owes.
 
 - **Skills:** [`do-item`](plugin/skills/do-item/SKILL.md),
   [`drive-pr`](plugin/skills/drive-pr/README.md),
@@ -280,7 +294,7 @@ Several agents on one machine and one repository collide on ports, shared
 resources and the files every pull request edits. The module gives each
 workspace its own ports and locks, sets the worktree lifecycle, and nudges a
 reflection before a worktree is removed. Herdr is the [workspace runtime](GLOSSARY.md) the
-tooling targets first, on macOS, Linux and remote hosts. The
+tooling targets first, on macOS, Linux and remote machines. The
 [Herdr workspace tool](tools/herdr/README.md) opens an issue's branch as a
 worktree workspace, starts its agent and sends its first prompt, once. It
 reattaches rather than duplicating either, and runs the repository's
@@ -292,7 +306,7 @@ worktree as the repository names its branches, runs the create hook and
 starts the agent, once. On a machine with the plugin installed, a workspace
 needs no setup of its own. That holds in Herdr, Orca, Conductor or any tool
 that creates worktrees and starts sessions with the user's agent
-configuration. A remote host, a container or an isolated configuration
+configuration. A remote machine, a container or an isolated configuration
 directory needs its own install
 ([where it works](plugin/README.md#where-it-works)).
 

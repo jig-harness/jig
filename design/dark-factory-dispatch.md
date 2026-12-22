@@ -20,10 +20,10 @@ let the standalone dispatcher merge at the certified head.
 This is the historical design of retired plan item 33 for `main`'s release
 (`v0.442.5`); the standalone dispatcher and its `jig dispatch` subcommands
 run only on `main`'s release and are retired on the hosted-hub line
-(`hub-1.0`). Steps 1 to 12 of its [build order](#build-order) shipped on
-`main`'s release, and the remaining refresh-cadence steps (13 to 20) and
-live-host checks were retired from the plan and roadmap with the standalone
-dispatcher. The frozen [plan](https://github.com/jig-harness/jig/blob/v0.442.5/design/plan.md#33-the-dispatcher-a-tick-that-starts-the-execution-lines-stages)
+(`hub-1.0`). Steps 1 to 19 of its [build order](#build-order) shipped on
+`main`'s release; step 20's live check and the remaining live-host checks
+were retired from the plan and roadmap with the standalone dispatcher.
+The frozen [plan](https://github.com/jig-harness/jig/blob/v0.442.5/design/plan.md#33-the-dispatcher-a-tick-that-starts-the-execution-lines-stages)
 and [roadmap](https://github.com/jig-harness/jig/blob/v0.442.5/ROADMAP.md#33-the-dispatcher-a-tick-that-starts-the-execution-lines-stages)
 retain the original scope and live-host checklist. It builds on driving any
 pull request from anywhere: the
@@ -3416,9 +3416,10 @@ One pull request each, in this order; each is usable on its own.
     nothing. Waits on steps 7 and 10. Usable alone: a night of pull
     requests that all touch the migrations no longer re-drives each of them
     after every merge.
-    The steps below are the plan for the refresh cadences. They are
-    listed in the order they are built; none is filed for pickup until a person
-    has reviewed the plan.
+    The steps below were the plan for the refresh cadences. The build plan
+    was approved and its items filed; steps 13 to 19 shipped on `main`'s
+    release, and step 20's live check was retired from the plan and roadmap
+    with the standalone dispatcher.
 
 13. **Name what started a tick.** Each tick's receipt carries its cause in
     `startedBy`: `sweep` (a receipt that says `timer`, as an earlier release
