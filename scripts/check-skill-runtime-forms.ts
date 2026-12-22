@@ -3,8 +3,10 @@
  * skill-directory variable, its structured-question tool, the plugin's
  * review-arbiter agent) when it names the fallback beside it, so a harness
  * without the form can still run the skill
- * ([plugin/AGENTS.md](../plugin/AGENTS.md#rules), ADR-0026). It is a heuristic
- * over the shapes the plugin writes, not a proof of every phrasing. Its rules:
+ * ([plugin/AGENTS.md](../plugin/AGENTS.md#rules), ADR-0026). Blocks follow
+ * CommonMark's block grammar (with GFM tables), through `markdownBlocks` in
+ * `lib/files.ts`; the phrasing rules are a heuristic over the shapes the
+ * plugin writes, not a proof of every phrasing. Its rules:
  *
  * - `skill-dir-form`: a file that names `${CLAUDE_SKILL_DIR}` (or the plugin
  *   root variable) says in one paragraph that another harness fills it in by
@@ -19,7 +21,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
 import { cli } from "../lib/cli.ts";
-import { fenceAfter, walk } from "../lib/files.ts";
+import { fenceAfter, markdownBlocks, walk } from "../lib/files.ts";
 import {
   couldNotCheck,
   type Finding,
@@ -234,19 +236,19 @@ function maskLine(
  * and without HTML comments, which nobody reads.
  */
 export function withoutFrontmatter(source: string): string {
+  return withoutComments(frontmatterBody(source));
+}
+
+/** `source` with its YAML frontmatter lines kept as blanks, comments untouched. */
+function frontmatterBody(source: string): string {
   const lines = source.split(/\r?\n/);
-  let body = source;
-  if (lines[0] === "---") {
-    const end = lines.indexOf("---", 1);
-    if (end >= 0)
-      body = [...Array(end + 1).fill(""), ...lines.slice(end + 1)].join("\n");
-  }
-  return withoutComments(body);
+  if (lines[0] !== "---") return source;
+  const end = lines.indexOf("---", 1);
+  if (end < 0) return source;
+  return [...Array(end + 1).fill(""), ...lines.slice(end + 1)].join("\n");
 }
 
 const QUOTE = /^ {0,3}>[ \t]?/;
-const DELIMITER_ROW =
-  /^[ \t]*(?=[^|]*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
 /** A line's block-quote depth and the content inside the quotes. */
 function unquote(line: string): { depth: number; content: string } {
@@ -257,104 +259,6 @@ function unquote(line: string): { depth: number; content: string } {
     depth += 1;
   }
   return { depth, content };
-}
-
-/** Whether a line is a table's header row, given the line after it. */
-function startsTable(content: string, next: string | undefined): boolean {
-  return (
-    content.includes("|") &&
-    DELIMITER_ROW.test(next ? unquote(next).content : "")
-  );
-}
-
-/** The ordered number (as text) or `-` of a list item line, if it is one. */
-function listMarker(content: string): string | undefined {
-  const ordered = /^\s*(\d+)[.)]\s/.exec(content);
-  if (ordered) return ordered[1];
-  return /^\s*[-*+]\s/.test(content) ? "-" : undefined;
-}
-
-/**
- * Whether a line ends the paragraph before it: a bullet, a heading, or an
- * ordered item numbered `1`, one that opens a block or one in a list.
- */
-function interrupts(
-  content: string,
-  marker: string | undefined,
-  empty: boolean,
-  inList: boolean,
-): boolean {
-  if (marker === "-" || /^\s*#{1,6}\s/.test(content)) return true;
-  return marker !== undefined && (marker === "1" || empty || inList);
-}
-
-/**
- * Blank-line separated blocks with 1-based lines. Fenced code is kept whole
- * (the top-level grammar of `fenceAfter`, applied inside quotes), a change of
- * quote depth or a table row starts a block, and only `1.` or `1)` interrupts
- * a paragraph that is not a list.
- */
-function paragraphs(source: string): Paragraph[] {
-  const result: Paragraph[] = [];
-  let current: string[] = [];
-  let start = 0;
-  let inList = false;
-  const flush = (): void => {
-    if (current.length)
-      result.push({
-        text: current.join(" ").replace(/\s+/g, " "),
-        line: start,
-      });
-    current = [];
-    inList = false;
-  };
-  const lines = source.split(/\r?\n/);
-  let fence: string | undefined;
-  let depth = 0;
-  let table = false;
-  lines.forEach((raw, index) => {
-    const quote = unquote(raw);
-    const content = quote.content;
-    const after = fenceAfter(fence, content);
-    if (fence !== undefined || after !== undefined) {
-      // A fence is one block of its own: its blank lines and list-like
-      // lines do not split it, and its text never joins a neighbour.
-      if (fence === undefined) flush();
-      if (current.length === 0) start = index + 1;
-      current.push(content.trim());
-      fence = after;
-      depth = quote.depth;
-      if (fence === undefined) flush();
-      return;
-    }
-    if (quote.depth !== depth) flush();
-    depth = quote.depth;
-    if (content.trim() === "") {
-      table = false;
-      flush();
-      return;
-    }
-    if (!table && startsTable(content, lines[index + 1])) {
-      flush();
-      table = true;
-    }
-    if (table) {
-      flush();
-      start = index + 1;
-      current.push(content.trim());
-      flush();
-      return;
-    }
-    const list = listMarker(content);
-    if (interrupts(content, list, current.length === 0, inList)) {
-      flush();
-      inList = list !== undefined;
-    }
-    if (current.length === 0) start = index + 1;
-    current.push(content.trim());
-  });
-  flush();
-  return result;
 }
 
 const OTHER_HARNESS = /\b(?:other|another) (?:harness|runtime)\b/i;
@@ -698,7 +602,14 @@ export function formFindings(
   isEntryPage: boolean,
   skillDir?: string,
 ): Finding[] {
-  const blocks = paragraphs(withoutFrontmatter(source));
+  const blocks = markdownBlocks(frontmatterBody(source)).flatMap(
+    ({ text, line, code }) => {
+      const visible = (code ? text : withoutComments(text))
+        .replace(/\s+/g, " ")
+        .trim();
+      return visible ? [{ text: visible, line }] : [];
+    },
+  );
   return [
     ...skillDirFindings(file, blocks, isEntryPage),
     ...questionFindings(file, blocks),

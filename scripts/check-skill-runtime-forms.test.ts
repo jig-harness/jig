@@ -464,3 +464,62 @@ test("comment masking follows paragraph boundaries and escaped ticks", () => {
     ),
   ).toEqual([]);
 });
+
+test("fences inside quotes and list items are one block, and a fence does not leave its container", () => {
+  const q = "AskUserQuestion";
+  const fallback = "plain-text numbered question, marked as the default";
+  expect(rules(`> \`\`\`\n> Use ${q}.\n> ${fallback}\n> \`\`\`\n`)).toEqual([]);
+  expect(rules(`> \`\`\`\n> Use ${q}.\n> \`\`\`\n\n${fallback}\n`)).toEqual([
+    "question-form",
+  ]);
+  // A fence left open past the quote ends with it.
+  expect(rules(`> \`\`\`\n> Use ${q}.\n${fallback}\n`)).toEqual([
+    "question-form",
+  ]);
+  // Container-relative indentation: four spaces under a two-column item.
+  expect(
+    rules(`- item\n\n    \`\`\`\n    Use ${q}.\n    ${fallback}\n    \`\`\`\n`),
+  ).toEqual([]);
+});
+
+test("a quoted paragraph's lazy continuation stays in its block", () => {
+  const q = "AskUserQuestion";
+  const fallback = "plain-text numbered question, marked as the default";
+  expect(rules(`> Use ${q}.\n${fallback}\n`)).toEqual([]);
+  expect(rules(`> Use ${q}.\n\n${fallback}\n`)).toEqual(["question-form"]);
+});
+
+test("a table ends at a block that starts after it, and cells must match the header", () => {
+  const q = "AskUserQuestion";
+  const fallback = "plain-text numbered question, marked as the default";
+  const header = "a | b\n--|--\n";
+  for (const after of [
+    `# ${fallback} | y\n`,
+    `- ${fallback} | y\n`,
+    `> ${fallback} | y\n`,
+    `\`\`\`\n${fallback} | y\n\`\`\`\n`,
+  ])
+    expect(rules(`${header}Use ${q}. | x\n${after}`)).toEqual([
+      "question-form",
+    ]);
+  // A delimiter row with another cell count does not start a table.
+  expect(rules(`a | b | c\n--|--\nUse ${q}.\n${fallback}\n`)).toEqual([]);
+});
+
+test("a thematic break and an ordered item starting at one interrupt a paragraph", () => {
+  const q = "AskUserQuestion";
+  const fallback = "plain-text numbered question, marked as the default";
+  expect(rules(`Use ${q}.\n***\n${fallback}\n`)).toEqual(["question-form"]);
+  expect(rules(`Use ${q}.\n01) ${fallback}\n`)).toEqual(["question-form"]);
+});
+
+test("HTML comments inside code spans and container fences stay literal text", () => {
+  const q = "AskUserQuestion";
+  const fallback = "plain-text numbered question, marked as the default";
+  expect(rules(`Use ${q}. \`<!-- ${fallback} -->\`\n`)).toEqual([]);
+  expect(
+    rules(
+      `- item\n\n    \`\`\`\n    <!-- Use ${q}. -->\n    \`\`\`\n\n${fallback}\n`,
+    ),
+  ).toEqual(["question-form"]);
+});

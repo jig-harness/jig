@@ -339,3 +339,477 @@ export function blankCode(content: string): string {
   }
   return out + blankSpans(block);
 }
+
+/** One block of Markdown as the gate reads it: its text on one line and where it starts. */
+export interface MarkdownBlock {
+  text: string;
+  line: number;
+  /** Whether the block is code, whose text readers see literally. */
+  code: boolean;
+}
+
+interface SourceLine {
+  text: string;
+  line: number;
+}
+
+const BLANK = /^[ \t]*$/;
+const ATX_HEADING = /^#{1,6}(?:[ \t]|$)/;
+const FENCE_OPEN = /^(`{3,}|~{3,})(.*)$/;
+const SETEXT_UNDERLINE = /^(?:=+|-+)[ \t]*$/;
+const THEMATIC_BREAK = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const LIST_MARKER = /^([-+*]|(\d{1,9})[.)])(?:[ \t]+(.*)|$)/;
+const DELIMITER_CELL = /^:?-+:?$/;
+const BLOCK_QUOTE = /^ {0,3}>[ \t]?/;
+
+/** A line's first non-space content and the columns before it, up to three. */
+function shallowContent(line: string): { indent: number; rest: string } | null {
+  let indent = 0;
+  let at = 0;
+  for (; at < line.length; at++) {
+    if (line[at] === " ") indent++;
+    else if (line[at] === "\t") indent += 4 - (indent % 4);
+    else break;
+  }
+  if (indent > 3) return null;
+  return { indent, rest: line.slice(at) };
+}
+
+/** `line` with `columns` leading columns removed, or `null` if it has fewer. */
+function stripColumns(line: string, columns: number): string | null {
+  let col = 0;
+  let at = 0;
+  while (at < line.length && col < columns) {
+    if (line[at] === " ") {
+      col++;
+      at++;
+    } else if (line[at] === "\t") {
+      col += 4 - (col % 4);
+      at++;
+    } else break;
+  }
+  if (col < columns) return null;
+  return `${" ".repeat(col - columns)}${line.slice(at)}`;
+}
+
+/** The opening fence of `rest`, or `undefined`. */
+function fenceOpening(
+  rest: string,
+): { char: string; length: number } | undefined {
+  const match = FENCE_OPEN.exec(rest);
+  if (!match) return undefined;
+  const run = match[1] as string;
+  if (run[0] === "`" && (match[2] ?? "").includes("`")) return undefined;
+  return { char: run[0] as string, length: run.length };
+}
+
+/** Whether a line closes the fence opened with `char` and `length`. */
+function closesFence(rest: string, char: string, length: number): boolean {
+  const run = /^(`+|~+)[ \t]*$/.exec(rest);
+  return (
+    run !== null && run[1]?.[0] === char && (run[1]?.length ?? 0) >= length
+  );
+}
+
+/** A list item's marker on a shallow line: what it opens and its content. */
+function listOpening(rest: string): {
+  marker: string;
+  ordered: boolean;
+  number: number;
+  content: string;
+  contentIndent: number;
+} | null {
+  const match = LIST_MARKER.exec(rest);
+  if (!match) return null;
+  const marker = match[1] as string;
+  const ordered = match[2] !== undefined;
+  const number = ordered ? Number.parseInt(match[2] as string, 10) : 0;
+  // The marker must be followed by whitespace or end the line.
+  const after = rest.slice(marker.length);
+  if (after.length > 0 && !/^[ \t]/.test(after)) return null;
+  const spaces = /^[ \t]*/.exec(after)?.[0] ?? "";
+  // Five or more spaces after the marker leave four as indented content.
+  const width = spaces.length === 0 ? 1 : spaces.length > 4 ? 1 : spaces.length;
+  const content =
+    spaces.length > 4 ? after.slice(1) : after.slice(spaces.length);
+  return {
+    marker,
+    ordered,
+    number,
+    content,
+    contentIndent: marker.length + width,
+  };
+}
+
+function isThematicBreak(rest: string): boolean {
+  return THEMATIC_BREAK.test(rest);
+}
+
+/** Whether `rest` starts a block that can interrupt an open paragraph. */
+function interruptsParagraph(rest: string): boolean {
+  if (ATX_HEADING.test(rest) || fenceOpening(rest) !== undefined) return true;
+  if (rest.startsWith(">") || isThematicBreak(rest)) return true;
+  if (rest.startsWith("<!--")) return true;
+  const item = listOpening(rest);
+  if (item) {
+    if (item.content.trim() === "") return false;
+    return !item.ordered || item.number === 1;
+  }
+  return false;
+}
+
+/** Split a GFM table row into its cells, by unescaped pipes. */
+function tableCells(text: string): string[] {
+  const trimmed = text.trim().replace(/^\|/, "").replace(/\|$/, "");
+  const cells: string[] = [];
+  let cell = "";
+  for (let at = 0; at < trimmed.length; at++) {
+    const char = trimmed[at] as string;
+    if (char === "\\" && trimmed[at + 1] === "|") {
+      cell += "\\|";
+      at++;
+    } else if (char === "|") {
+      cells.push(cell);
+      cell = "";
+    } else cell += char;
+  }
+  cells.push(cell);
+  return cells;
+}
+
+/** Whether `header` and `delimiter` form a GFM table header and delimiter row. */
+function tableStart(
+  header: SourceLine | undefined,
+  delimiter: SourceLine | undefined,
+): boolean {
+  if (!header || !delimiter) return false;
+  const h = shallowContent(header.text);
+  const d = shallowContent(delimiter.text);
+  if (!h || !d || !h.rest.includes("|")) return false;
+  if (
+    !/^[ \t]*(?=[^|]*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/.test(
+      d.rest,
+    )
+  )
+    return false;
+  const headerCells = tableCells(h.rest);
+  const delimiterCells = tableCells(d.rest);
+  return (
+    headerCells.length === delimiterCells.length &&
+    delimiterCells.every((cell) => DELIMITER_CELL.test(cell.trim()))
+  );
+}
+
+/** Whether a paragraph's lines leave a code span open at their end. */
+function openCodeSpan(lines: string[]): boolean {
+  const text = lines.join("\n");
+  for (let at = 0; at < text.length; ) {
+    if (text[at] === "\\") {
+      at += 2;
+      continue;
+    }
+    if (text[at] !== "`") {
+      at++;
+      continue;
+    }
+    let run = 0;
+    while (text[at + run] === "`") run++;
+    let close = at + run;
+    let found = -1;
+    while (close < text.length) {
+      if (text[close] !== "`") {
+        close++;
+        continue;
+      }
+      let length = 0;
+      while (text[close + length] === "`") length++;
+      if (length === run) {
+        found = close + length;
+        break;
+      }
+      close += length;
+    }
+    if (found < 0) return true;
+    at = found;
+  }
+  return false;
+}
+
+/** Blocks of a Markdown document, in order: paragraphs, headings, list item
+ * contents and block-quote contents are blocks, fenced and indented code is
+ * kept whole, GFM tables are rows, and HTML comment blocks are dropped. */
+export function markdownBlocks(source: string): MarkdownBlock[] {
+  const lines: SourceLine[] = source.split(/\r?\n/).map((text, index) => ({
+    text,
+    line: index + 1,
+  }));
+  let from = 0;
+  if (lines[0]?.text === "---") {
+    const end = lines.findIndex(
+      (entry, index) => index > 0 && entry.text === "---",
+    );
+    if (end > 0) from = end + 1;
+  }
+  const out: MarkdownBlock[] = [];
+  parseBlocks(lines, from, lines.length, out, 0);
+  return out;
+}
+
+/** Parse the blocks of `lines[from, to)` into `out`. */
+function parseBlocks(
+  lines: SourceLine[],
+  from: number,
+  to: number,
+  out: MarkdownBlock[],
+  depth: number,
+): void {
+  let at = from;
+  const add = (text: string, line: number, code = false): void => {
+    const normalized = text.replace(/\s+/g, " ").trim();
+    if (normalized) out.push({ text: normalized, line, code });
+  };
+  while (at < to) {
+    const entry = lines[at] as SourceLine;
+    if (BLANK.test(entry.text)) {
+      at++;
+      continue;
+    }
+    const shallow = shallowContent(entry.text);
+    if (!shallow) {
+      // Indented code: four columns past its container.
+      const code: string[] = [];
+      const start = entry.line;
+      while (at < to) {
+        const current = lines[at] as SourceLine;
+        if (BLANK.test(current.text)) {
+          code.push("");
+          at++;
+          continue;
+        }
+        const stripped = stripColumns(current.text, 4);
+        if (stripped === null) break;
+        code.push(stripped.trim());
+        at++;
+      }
+      add(code.join(" "), start, true);
+      continue;
+    }
+    const { rest } = shallow;
+    if (depth < 64 && rest.startsWith(">")) {
+      // Block quote: marked lines, and lazy continuations of a quoted paragraph.
+      const quote: SourceLine[] = [];
+      let canLazy = false;
+      let fence: { char: string; length: number } | undefined;
+      while (at < to) {
+        const current = lines[at] as SourceLine;
+        if (BLANK.test(current.text)) break;
+        const marked = BLOCK_QUOTE.exec(current.text);
+        if (marked) {
+          const body = current.text.slice(marked[0].length);
+          quote.push({ text: body, line: current.line });
+          at++;
+          if (fence) {
+            const inner = shallowContent(body)?.rest ?? "";
+            if (closesFence(inner, fence.char, fence.length)) {
+              fence = undefined;
+              canLazy = false;
+            }
+          } else {
+            const inner = shallowContent(body);
+            if (inner) {
+              const opened = fenceOpening(inner.rest);
+              if (opened) {
+                fence = opened;
+                canLazy = false;
+              } else {
+                canLazy =
+                  !BLANK.test(inner.rest) &&
+                  !ATX_HEADING.test(inner.rest) &&
+                  !isThematicBreak(inner.rest) &&
+                  !inner.rest.startsWith("<!--");
+              }
+            }
+          }
+          continue;
+        }
+        if (canLazy && fence === undefined) {
+          const lazy = shallowContent(current.text);
+          if (!lazy || !interruptsParagraph(lazy.rest)) {
+            quote.push({ text: current.text.trim(), line: current.line });
+            at++;
+            continue;
+          }
+        }
+        break;
+      }
+      parseBlocks(quote, 0, quote.length, out, depth + 1);
+      continue;
+    }
+    const item = depth < 64 ? listOpening(rest) : null;
+    if (item) {
+      const itemLines: SourceLine[] = [];
+      const startLine = entry.line;
+      const contentIndent = shallow.indent + item.contentIndent;
+      itemLines.push({ text: item.content, line: startLine });
+      at++;
+      let fence: { char: string; length: number } | undefined;
+      let canLazy = item.content.trim() !== "";
+      let afterBlank = false;
+      const updateFence = (text: string): void => {
+        if (fence) {
+          const inner = shallowContent(text);
+          if (inner && closesFence(inner.rest, fence.char, fence.length)) {
+            fence = undefined;
+            canLazy = false;
+          }
+          return;
+        }
+        const inner = shallowContent(text);
+        if (!inner) return;
+        const opened = fenceOpening(inner.rest);
+        if (opened) {
+          fence = opened;
+          canLazy = false;
+        } else if (
+          BLANK.test(inner.rest) ||
+          ATX_HEADING.test(inner.rest) ||
+          isThematicBreak(inner.rest) ||
+          inner.rest.startsWith("<!--")
+        ) {
+          canLazy = false;
+        } else if (listOpening(inner.rest)) {
+          canLazy = false;
+        } else canLazy = true;
+      };
+      updateFence(item.content);
+      while (at < to) {
+        const current = lines[at] as SourceLine;
+        if (BLANK.test(current.text)) {
+          let next = at + 1;
+          while (next < to && BLANK.test((lines[next] as SourceLine).text))
+            next++;
+          if (next >= to) break;
+          const nextLine = lines[next] as SourceLine;
+          if (stripColumns(nextLine.text, contentIndent) !== null) {
+            while (at < next) {
+              itemLines.push({
+                text: "",
+                line: (lines[at] as SourceLine).line,
+              });
+              at++;
+            }
+            afterBlank = true;
+            continue;
+          }
+          break;
+        }
+        const stripped = stripColumns(current.text, contentIndent);
+        if (stripped !== null) {
+          itemLines.push({ text: stripped, line: current.line });
+          at++;
+          afterBlank = false;
+          updateFence(stripped);
+          continue;
+        }
+        if (fence || afterBlank || !canLazy) break;
+        const lazy = shallowContent(current.text);
+        if (!lazy || interruptsParagraph(lazy.rest) || listOpening(lazy.rest))
+          break;
+        itemLines.push({ text: current.text.trim(), line: current.line });
+        at++;
+      }
+      parseBlocks(itemLines, 0, itemLines.length, out, depth + 1);
+      continue;
+    }
+    const opened = fenceOpening(rest);
+    if (opened) {
+      const start = entry.line;
+      const parts: string[] = [entry.text.trim()];
+      at++;
+      while (at < to) {
+        const current = lines[at] as SourceLine;
+        parts.push(current.text.trim());
+        at++;
+        const inner = shallowContent(current.text);
+        if (inner && closesFence(inner.rest, opened.char, opened.length)) break;
+      }
+      add(parts.join(" "), start, true);
+      continue;
+    }
+    if (ATX_HEADING.test(rest)) {
+      add(rest, entry.line);
+      at++;
+      continue;
+    }
+    if (isThematicBreak(rest)) {
+      at++;
+      continue;
+    }
+    if (rest.startsWith("<!--")) {
+      // HTML comment block: invisible to the reader, through its closing line.
+      while (at < to) {
+        const current = lines[at] as SourceLine;
+        at++;
+        if (current.text.includes("-->")) break;
+      }
+      continue;
+    }
+    if (tableStart(entry, lines[at + 1]) && at + 1 < to) {
+      // GFM table: each row is a block, ending at a blank or another block.
+      const start = entry.line;
+      add(shallow.rest, start);
+      at += 2;
+      while (at < to) {
+        const current = lines[at] as SourceLine;
+        if (BLANK.test(current.text)) break;
+        const row = shallowContent(current.text);
+        if (!row || interruptsParagraph(row.rest) || fenceOpening(row.rest))
+          break;
+        add(row.rest, current.line);
+        at++;
+      }
+      continue;
+    }
+    // Paragraph: lines until a blank, a setext underline, a table or a block
+    // that interrupts it. A setext underline makes the paragraph a heading.
+    const paragraph: SourceLine[] = [];
+    let headingLine: number | undefined;
+    while (at < to) {
+      const current = lines[at] as SourceLine;
+      if (BLANK.test(current.text)) break;
+      const inner = shallowContent(current.text);
+      if (!inner) {
+        // Indented code cannot interrupt a paragraph: it stays text.
+        paragraph.push({ text: current.text.trim(), line: current.line });
+        at++;
+        continue;
+      }
+      if (paragraph.length > 0 && SETEXT_UNDERLINE.test(inner.rest)) {
+        headingLine = paragraph[0]?.line;
+        at++;
+        break;
+      }
+      if (
+        paragraph.length > 0 &&
+        tableStart(current, lines[at + 1]) &&
+        at + 1 < to
+      )
+        break;
+      if (paragraph.length > 0 && interruptsParagraph(inner.rest)) {
+        // A comment opener inside a code span on the paragraph's earlier lines
+        // is literal text, not an HTML comment block.
+        if (
+          !(
+            inner.rest.startsWith("<!--") &&
+            openCodeSpan(paragraph.map((part) => part.text))
+          )
+        )
+          break;
+      }
+      paragraph.push({ text: inner.rest.trim(), line: current.line });
+      at++;
+    }
+    const text = paragraph.map((part) => part.text).join(" ");
+    add(text, headingLine ?? paragraph[0]?.line ?? entry.line);
+  }
+}
