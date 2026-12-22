@@ -101,7 +101,8 @@ The questions come meanwhile.
 Repository to work on (owner/name): acme/app
 GitHub access. Create two fine-grained tokens for acme/app at
 https://github.com/settings/personal-access-tokens/new
-  1. Reading:    Contents, Issues, Pull requests, Checks, Actions: Read-only
+  1. Reading:    Contents, Issues, Pull requests, Checks, Actions,
+                 Commit statuses: Read-only
   2. Publishing: Contents, Issues, Pull requests: Read and write
 Paste token 1 (hidden):
 Paste token 2 (hidden):
