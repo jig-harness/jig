@@ -17,8 +17,10 @@ import {
 import { failed, ok } from "../../plugin/shared/outcome.ts";
 import {
   ledgerReport,
+  recordCall,
   withLedgerPath,
   withLedgerWriter,
+  withOperation,
 } from "../../plugin/shared/outbound/ledger.ts";
 import {
   daySpend,
@@ -902,6 +904,70 @@ describe("usage the provider reports later", () => {
       { requests: 2, cost: 14_000, unknownCost: 0, estimated: 2 },
     ]);
   });
+
+  test.each([
+    { label: "a current row", historical: false },
+    { label: "a historical procedure row", historical: true },
+  ])(
+    "keeps $label retryable under a mismatched withOperation scope",
+    ({ historical }) => {
+      const launch = reserved();
+      markSending(store, launch);
+      here(() => settleJudge(store, launch, null));
+      const procedureRow = ledgerRows().find(
+        (r) => r.operation === "Procedure",
+      );
+      if (procedureRow === undefined) throw new Error("expected Procedure row");
+      recordCall({
+        path: host.ledger,
+        at: procedureRow.hour + 1_000,
+        system: procedureRow.system,
+        credential: procedureRow.credential,
+        operation: "Other",
+        caller: "procedure",
+        unit: "micro-dollars",
+        repository: REPOSITORY,
+        durationMs: 100,
+        requests: 1,
+        cost: null,
+        unknownCost: true,
+        estimated: false,
+        once: `pass:unrelated-${historical ? "historical-" : ""}other`,
+      });
+      if (historical) {
+        const db = new Database(host.ledger);
+        db.run("DELETE FROM outbound_cost_once_row WHERE key = ?", [
+          `pass:${launch}`,
+        ]);
+        db.close();
+      }
+      const usage = { inputTokens: 1_000, outputTokens: 300 };
+      expect(
+        here(() =>
+          withOperation("Other", () => reconcile(store, launch, usage)),
+        ),
+      ).toBe(true);
+      // The ledger correction is refused while scoped to Other, so held stays set.
+      expect(held(launch)).toBe(1);
+      expect(ledgerRows()).toMatchObject([
+        { operation: "Other", requests: 1, cost: 0, unknownCost: 1 },
+        { operation: "Procedure", requests: 1, cost: 0, unknownCost: 1 },
+      ]);
+      // Retrying without the mismatched scope corrects Procedure and leaves Other untouched.
+      expect(here(() => recover(store))).toEqual({ ended: 0, unclosed: 0 });
+      expect(held(launch)).toBe(0);
+      expect(ledgerRows()).toMatchObject([
+        { operation: "Other", requests: 1, cost: 0, unknownCost: 1 },
+        {
+          operation: "Procedure",
+          requests: 1,
+          cost: 10_000,
+          unknownCost: 0,
+          estimated: 1,
+        },
+      ]);
+    },
+  );
 
   test("reconciles an interrupted attempt after recovery", async () => {
     const proc = child(

@@ -100,4 +100,15 @@ export const BUDGET_MIGRATIONS: readonly Migration[] = [
     additive: true,
     sql: "CREATE TABLE outbound_cost_once (key TEXT PRIMARY KEY, at INTEGER NOT NULL);",
   },
+  {
+    // Which hourly aggregate row and repository each idempotent ledger record
+    // counted in (`ledger.ts`), beside `outbound_cost_once` so a copy that
+    // writes that table's two columns by position still writes it.
+    additive: true,
+    sql: `CREATE TABLE outbound_cost_once_row (
+      key TEXT PRIMARY KEY, hour INTEGER NOT NULL, system TEXT NOT NULL,
+      credential TEXT NOT NULL, operation TEXT NOT NULL, caller TEXT NOT NULL,
+      unit TEXT NOT NULL, repository TEXT NOT NULL
+    );`,
+  },
 ];

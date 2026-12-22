@@ -9,9 +9,12 @@ release: patch
   attempt marked for recovery if either shared write fails, so an account's
   daily spend and cost totals reflect the verified charge whether it is below
   or above the reservation. A charge known at settlement is counted once when
-  recovery retries it, and a correction made after its hourly row was removed
+  recovery retries it, a correction made after its hourly row was removed
   adjusts the surviving repository breakdown instead of counting the request
-  twice. **Consumer action:** none.
+  twice, and a correction whose aggregate or repository identity does not match
+  the original record (or cannot be proved from it or a historical procedure
+  pass row) is refused as retryable without clearing another launch's unknown
+  charge. **Consumer action:** none.
 - The governed HTTP transport now accepts a pre-send refusal hook (`beforeSend`)
   so a request refused after admission never enters `fetch`, records zero
   requests in the shared outbound ledger, and does not place the destination on

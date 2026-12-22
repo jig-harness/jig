@@ -500,9 +500,10 @@ test("reconcileCall corrects an unknown-cost row and repository breakdown idempo
   ]);
 });
 
-test("reconcileCall leaves another launch's unknown charge when the initial record fell in another hour", () => {
+test("reconcileCall rejects a mismatched hour as retryable and leaves both hours untouched until retried at the original hour", () => {
   const p = path();
   const at = Math.floor(currentMs() / hour) * hour - hour + 60_000;
+  const earlier = at - 2 * hour;
   const base = {
     path: p,
     system: "model-provider:example",
@@ -517,7 +518,7 @@ test("reconcileCall leaves another launch's unknown charge when the initial reco
     unknownCost: true,
     estimated: false,
   };
-  recordCall({ ...base, at: at - 2 * hour, once: "pass:earlier" });
+  recordCall({ ...base, at: earlier, once: "pass:earlier" });
   recordCall({ ...base, at, once: "pass:other" });
   expect(
     reconcileCall({
@@ -529,25 +530,306 @@ test("reconcileCall leaves another launch's unknown charge when the initial reco
       initialOnce: "pass:earlier",
       reconcileOnce: "pass-reconcile:earlier",
     }),
-  ).toBe(true);
+  ).toBe(false);
   expect(
-    ledgerReport({ path: p, since: at - hour + 1, until: at + hour }).rows,
+    ledgerReport({ path: p, since: earlier - hour, until: at + hour }).rows,
   ).toMatchObject([
     {
-      requests: 2,
-      cost: 3_000,
+      hour: Math.floor(earlier / hour) * hour,
+      requests: 1,
+      cost: 0,
       unknownCost: 1,
-      estimated: 1,
+      estimated: 0,
       repositories: [
         {
           repository: "example-org/alpha",
-          requests: 2,
-          cost: 3_000,
+          requests: 1,
+          cost: 0,
+          unknownCost: 1,
+        },
+      ],
+    },
+    {
+      hour: Math.floor(at / hour) * hour,
+      requests: 1,
+      cost: 0,
+      unknownCost: 1,
+      estimated: 0,
+      repositories: [
+        {
+          repository: "example-org/alpha",
+          requests: 1,
+          cost: 0,
           unknownCost: 1,
         },
       ],
     },
   ]);
+  expect(
+    reconcileCall({
+      ...base,
+      at: earlier,
+      cost: 3_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:earlier",
+      reconcileOnce: "pass-reconcile:earlier",
+    }),
+  ).toBe(true);
+  expect(
+    ledgerReport({ path: p, since: earlier - hour, until: at + hour }).rows,
+  ).toMatchObject([
+    {
+      hour: Math.floor(earlier / hour) * hour,
+      requests: 1,
+      cost: 3_000,
+      unknownCost: 0,
+      estimated: 1,
+      repositories: [
+        {
+          repository: "example-org/alpha",
+          requests: 1,
+          cost: 3_000,
+          unknownCost: 0,
+        },
+      ],
+    },
+    {
+      hour: Math.floor(at / hour) * hour,
+      requests: 1,
+      cost: 0,
+      unknownCost: 1,
+      estimated: 0,
+      repositories: [
+        {
+          repository: "example-org/alpha",
+          requests: 1,
+          cost: 0,
+          unknownCost: 1,
+        },
+      ],
+    },
+  ]);
+});
+
+test("reconcileCall rejects same-hour operation, repository, and unprovable historical ownership mismatches", () => {
+  const p = path();
+  const at = Math.floor(currentMs() / hour) * hour - hour + 60_000;
+  const base = {
+    path: p,
+    at,
+    system: "model-provider:example",
+    credential: "model-provider:example:abc",
+    caller: "procedure",
+    unit: "micro-dollars",
+    durationMs: 500,
+    requests: 1,
+    cost: null,
+    unknownCost: true,
+    estimated: false,
+  };
+  recordCall({
+    ...base,
+    operation: "OpA",
+    repository: "example-org/alpha",
+    once: "pass:a",
+  });
+  recordCall({
+    ...base,
+    operation: "OpB",
+    repository: "example-org/alpha",
+    once: "pass:b",
+  });
+  // Wrong operation in the same hour must not clear OpB or claim reconcileOnce.
+  expect(
+    reconcileCall({
+      ...base,
+      operation: "OpB",
+      repository: "example-org/alpha",
+      cost: 3_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:a",
+      reconcileOnce: "pass-reconcile:a",
+    }),
+  ).toBe(false);
+  expect(
+    ledgerReport({ path: p, since: at - hour, until: at + hour }).rows,
+  ).toMatchObject([
+    {
+      operation: "OpA",
+      requests: 1,
+      cost: 0,
+      unknownCost: 1,
+      estimated: 0,
+      repositories: [
+        {
+          repository: "example-org/alpha",
+          requests: 1,
+          cost: 0,
+          unknownCost: 1,
+        },
+      ],
+    },
+    {
+      operation: "OpB",
+      requests: 1,
+      cost: 0,
+      unknownCost: 1,
+      estimated: 0,
+      repositories: [
+        {
+          repository: "example-org/alpha",
+          requests: 1,
+          cost: 0,
+          unknownCost: 1,
+        },
+      ],
+    },
+  ]);
+  // Retrying with the original operation succeeds and leaves OpB unknown.
+  expect(
+    reconcileCall({
+      ...base,
+      operation: "OpA",
+      repository: "example-org/alpha",
+      cost: 3_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:a",
+      reconcileOnce: "pass-reconcile:a",
+    }),
+  ).toBe(true);
+  expect(
+    ledgerReport({ path: p, since: at - hour, until: at + hour }).rows,
+  ).toMatchObject([
+    {
+      operation: "OpA",
+      requests: 1,
+      cost: 3_000,
+      unknownCost: 0,
+      estimated: 1,
+      repositories: [
+        {
+          repository: "example-org/alpha",
+          requests: 1,
+          cost: 3_000,
+          unknownCost: 0,
+        },
+      ],
+    },
+    {
+      operation: "OpB",
+      requests: 1,
+      cost: 0,
+      unknownCost: 1,
+      estimated: 0,
+      repositories: [
+        {
+          repository: "example-org/alpha",
+          requests: 1,
+          cost: 0,
+          unknownCost: 1,
+        },
+      ],
+    },
+  ]);
+  // Wrong repository on the same aggregate row must not clear the other repo.
+  recordCall({
+    ...base,
+    operation: "OpRepo",
+    repository: "example-org/alpha",
+    once: "pass:repo-a",
+  });
+  recordCall({
+    ...base,
+    operation: "OpRepo",
+    repository: "example-org/beta",
+    once: "pass:repo-b",
+  });
+  expect(
+    reconcileCall({
+      ...base,
+      operation: "OpRepo",
+      repository: "example-org/beta",
+      cost: 4_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:repo-a",
+      reconcileOnce: "pass-reconcile:repo-a",
+    }),
+  ).toBe(false);
+  expect(
+    ledgerReport({ path: p, since: at - hour, until: at + hour }).rows.find(
+      (r) => r.operation === "OpRepo",
+    ),
+  ).toMatchObject({
+    requests: 2,
+    cost: 0,
+    unknownCost: 2,
+    repositories: [
+      { repository: "example-org/alpha", requests: 1, cost: 0, unknownCost: 1 },
+      { repository: "example-org/beta", requests: 1, cost: 0, unknownCost: 1 },
+    ],
+  });
+  expect(
+    reconcileCall({
+      ...base,
+      operation: "OpRepo",
+      repository: "example-org/alpha",
+      cost: 4_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:repo-a",
+      reconcileOnce: "pass-reconcile:repo-a",
+    }),
+  ).toBe(true);
+  expect(
+    ledgerReport({ path: p, since: at - hour, until: at + hour }).rows.find(
+      (r) => r.operation === "OpRepo",
+    ),
+  ).toMatchObject({
+    requests: 2,
+    cost: 4_000,
+    unknownCost: 1,
+    repositories: [
+      {
+        repository: "example-org/alpha",
+        requests: 1,
+        cost: 4_000,
+        unknownCost: 0,
+      },
+      { repository: "example-org/beta", requests: 1, cost: 0, unknownCost: 1 },
+    ],
+  });
+  // Unprovable historical row (once key present, no ownership row and no provider_pass) is rejected.
+  const opened = openDatabase({ path: p, migrations: BUDGET_MIGRATIONS });
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  opened.value
+    .query("DELETE FROM outbound_cost_once_row WHERE key = ?")
+    .run("pass:b");
+  expect(
+    reconcileCall({
+      ...base,
+      operation: "OpB",
+      repository: "example-org/alpha",
+      cost: 2_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:b",
+      reconcileOnce: "pass-reconcile:b",
+    }),
+  ).toBe(false);
+  expect(
+    ledgerReport({ path: p, since: at - hour, until: at + hour }).rows.find(
+      (r) => r.operation === "OpB",
+    ),
+  ).toMatchObject({
+    requests: 1,
+    cost: 0,
+    unknownCost: 1,
+    estimated: 0,
+  });
 });
 
 test("reconcileCall's retention cutoff follows the current clock, not an idle database's newest row", () => {
