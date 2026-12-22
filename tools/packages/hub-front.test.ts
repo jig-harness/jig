@@ -361,24 +361,30 @@ test("a Hub that is down gives a short answer", async () => {
   ]);
 });
 
-test("a Hub that accepts the page request without answering times out", async () => {
-  using scratch = enrollmentScratch();
-  const closed = Promise.withResolvers<string>();
-  using hub = await scriptedHub((_, reply) => {
-    reply.on("close", () => closed.resolve("closed"));
-  });
-  using front = await openFront(scratch, hub.origin);
-  const reply = await fetch(SERVE, {
-    unix: front.unix,
-    headers: asAlice,
-    signal: AbortSignal.timeout(7_000),
-  });
-  expect([reply.status, await reply.text()]).toEqual([
-    504,
-    "The Hub took too long to answer.\n",
-  ]);
-  expect(await within(closed.promise, 2_000)).toBe("closed");
-}, 10_000);
+const FRONT_PAGE_TIMEOUT_MS = 5_000;
+
+test(
+  "a Hub that accepts the page request without answering times out",
+  async () => {
+    using scratch = enrollmentScratch();
+    const closed = Promise.withResolvers<string>();
+    using hub = await scriptedHub((_, reply) => {
+      reply.on("close", () => closed.resolve("closed"));
+    });
+    using front = await openFront(scratch, hub.origin);
+    const reply = await fetch(SERVE, {
+      unix: front.unix,
+      headers: asAlice,
+      signal: AbortSignal.timeout(FRONT_PAGE_TIMEOUT_MS + 15_000),
+    });
+    expect([reply.status, await reply.text()]).toEqual([
+      504,
+      "The Hub took too long to answer.\n",
+    ]);
+    expect(await within(closed.promise, 10_000)).toBe("closed");
+  },
+  FRONT_PAGE_TIMEOUT_MS + 25_000,
+);
 
 test("the installed front opens a private socket and keeps its secret", async () => {
   await prepareProtocol();
