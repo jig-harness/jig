@@ -7,6 +7,10 @@
  * other side's edits that git had already merged cleanly elsewhere in the
  * file; only a whole-file comparison sees those.
  *
+ * The restored-deletion check compares the other way: lines one side
+ * removed in a deletion hunk that the other side left unchanged must not
+ * reappear in the resolved file.
+ *
  * Lines are compared trimmed and exactly. Blank lines and lines with no
  * letter or digit (braces, punctuation) are ignored: they recur everywhere
  * and say nothing about whether a change survived.
@@ -24,6 +28,16 @@ interface AddedLine {
 
 export interface Dropped {
   side: SideName;
+  line: number;
+  text: string;
+}
+
+export interface Restored {
+  /** The side that deleted the line since the merge base. */
+  side: SideName;
+  /** The side that left it unchanged. */
+  other: SideName;
+  /** 1-based line number in the other side's version of the file. */
   line: number;
   text: string;
 }
@@ -82,6 +96,97 @@ function addedLines(
     }
   }
   return added;
+}
+
+/**
+ * The significant lines `sideBlob` deletes relative to `baseBlob`, with
+ * their line numbers in the base. A hunk that also adds lines replaces
+ * them rather than deleting them, so its lines are not deletions.
+ * Without a base (both sides added the file) it deleted nothing; without
+ * a side blob (the side deleted the file) every base line is deleted.
+ */
+function deletedLines(
+  root: string,
+  baseBlob: string | null,
+  sideBlob: string | null,
+): AddedLine[] {
+  if (baseBlob === null) return [];
+  if (sideBlob === null)
+    return lines(readBlob(root, baseBlob))
+      .map((text, i) => ({ line: i + 1, text: text.trim() }))
+      .filter((deleted) => significant(deleted.text));
+  const diff = git(root, [
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--text",
+    "--unified=0",
+    baseBlob,
+    sideBlob,
+  ]);
+  const deleted: AddedLine[] = [];
+  let inHunks = false;
+  let next = 0;
+  let removed: AddedLine[] = [];
+  let added = false;
+  const flush = () => {
+    if (inHunks && !added) deleted.push(...removed);
+    removed = [];
+    added = false;
+  };
+  for (const raw of diff.split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    const header = line.match(/^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@/);
+    if (header) {
+      flush();
+      inHunks = true;
+      next = Number(header[1]);
+      continue;
+    }
+    if (!inHunks) continue;
+    if (line.startsWith("-")) {
+      const text = line.slice(1).trim();
+      if (significant(text)) removed.push({ line: next, text });
+      next++;
+    } else if (line.startsWith("+")) added = true;
+    else if (line.startsWith(" ")) next++;
+  }
+  flush();
+  return deleted;
+}
+
+/**
+ * The significant lines absent from `resolved` that one side deleted
+ * relative to the base while the other side left them unchanged. Their line
+ * numbers are in the other side's version of the file.
+ */
+export function restoredLines(
+  root: string,
+  stages: {
+    base: string | null;
+    ours: string | null;
+    theirs: string | null;
+  },
+  resolved: string,
+): Restored[] {
+  const present = new Set(lines(resolved).map((line) => line.trim()));
+  const restored: Restored[] = [];
+  for (const side of ["ours", "theirs"] as const) {
+    const other: SideName = side === "ours" ? "theirs" : "ours";
+    const otherBlob = stages[other];
+    if (otherBlob === null) continue;
+    const kept = new Map<string, number>();
+    lines(readBlob(root, otherBlob)).forEach((line, i) => {
+      const text = line.trim();
+      if (significant(text) && !kept.has(text)) kept.set(text, i + 1);
+    });
+    for (const deleted of deletedLines(root, stages.base, stages[side])) {
+      const line = kept.get(deleted.text);
+      if (line === undefined || !present.has(deleted.text)) continue;
+      restored.push({ side, other, line, text: deleted.text });
+    }
+  }
+  return restored;
 }
 
 /** The added lines of each side that are absent from `resolved`. */

@@ -458,17 +458,16 @@ It fails (exit 1), listing each problem with its file and line, when:
    other path is;
 6. a staged path is outside the operation's changed-file set, or its staged
    content does not match git's automatic result and has no recorded decision;
-7. **a change is dropped.** For every text path it takes the lines each side
-   added relative to the merge base, across the whole file, and looks for each
-   in the staged result (trimmed, exact match; blank and punctuation-only
-   lines are ignored). A missing line is allowed only when the decision says
-   so: the other side's lines under `ours` or `theirs`; anything under
-   `rewritten` or `deleted` (reported, not failed; a deleted path reports
-   every line either side added); and under `combined`, only lines
-   acknowledged with `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record "<path>" combined --dropped "<why>"`, which
-   records the lines missing at that moment. An acknowledgement edited by
-   hand counts only with a nonempty `why`. A side's own lines under
-   its own decision always fail.
+7. **a change is dropped or a deletion is restored.** For every text path it takes the lines each side
+   added relative to the merge base, across the whole file, and looks for each in the staged result
+   (trimmed, exact match; blank and punctuation-only lines are ignored). A missing line is allowed only when the decision says so:
+   the other side's lines under `ours` or `theirs`; anything under `rewritten` or `deleted` (reported, not failed; a deleted path reports
+   every line either side added); and under `combined`, only lines acknowledged with `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record "<path>" combined --dropped "<why>"`, which
+   records the lines missing then. An acknowledgement edited by hand counts only with a nonempty `why`; a side's own lines under its own decision fail.
+   It also takes the lines one side deleted in a hunk that adds nothing while the other side left them unchanged, across the whole file,
+   and looks for each in the staged result. A restored line is allowed only when the decision says so: under `rewritten` or `deleted` (reported,
+   not failed) or when the other side deleted it under `ours` or `theirs` (reported, not failed); never under `combined`, and a line deleted by
+   the decision's own side fails. A replacement adds lines, so it is not a deletion.
 
 The check also verifies every sequenced migration added on either side.
 The staged SQL and file mode must match the committed input at the required
