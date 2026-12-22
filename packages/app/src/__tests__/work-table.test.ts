@@ -515,7 +515,7 @@ test("the tabs count what waits, and only Work is left without feeds", () => {
   expect(tabs()).toEqual([
     "Work",
     "Merge2 ready to merge",
-    "Inbox1 open decision",
+    "Inbox1 item waiting",
     "Queue",
     "Health",
   ]);
@@ -525,6 +525,10 @@ test("the tabs count what waits, and only Work is left without feeds", () => {
   // The other list opens at the same item.
   expect(frame.root.querySelector("nav a")?.getAttribute("href")).toBe(
     "#work/w7",
+  );
+  frame.update({ ...at, decisions: 200, decisionsPartial: true });
+  expect(tabs()).toContain(
+    "Inbox200+ items shown. Some waiting items may be missing.",
   );
   frame.update({
     ...at,

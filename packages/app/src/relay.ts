@@ -109,7 +109,7 @@ function listText({ view }: LiveState): string {
   return `${part} Updated every few seconds. Search, Merge, Inbox, Queue and Health appear once this Hub serves its live feeds.`;
 }
 
-function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
+export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const storage = browserStorage();
   const viewer =
     given ??
@@ -271,7 +271,7 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       action.append(queue.action);
       grid.replaceChildren(queue.root);
     } else if (route.section === "inbox") {
-      const view = new InboxView(state, writes);
+      const view = new InboxView(state, writes, viewer);
       refresh = () => view.update(state, route.workId, opensFirst());
       content = view;
       grid.replaceChildren(view.root, view.detail);
@@ -318,14 +318,12 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     } else mountRecords(route.section);
   }
 
-  /** What waits for a person: questions asked, and work that says it needs a
-   * decision while the Hub sends no question for it. */
+  /** What waits for a person: every unanswered Inbox item once confirmed, and
+   * work that says it needs a decision while the Hub sends no Inbox item for it. */
   function decisions() {
-    const asked = [...(state.view?.inbox.values() ?? [])].filter(
-      (item) => item.category === "needs-decision",
-    );
-    const open = asked.filter(
-      (item) => writes.outcome(writes.answerSubject(item))?.state !== "sent",
+    if (state.kept) return { open: 0, total: 0, at: relayHref("inbox") };
+    const open = [...(state.view?.inbox.values() ?? [])].filter(
+      (item) => !writes.answered(item),
     ).length;
     const others = unasked(state.view);
     return {
@@ -379,6 +377,7 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       listed,
       ready,
       decisions: waiting.open,
+      decisionsPartial: Boolean(view?.health.degradedSources.length),
       capacityWaiting:
         phase === "live" && (view?.health.capacityWaitUntilMs ?? 0) > state.now,
       hostSilent: phase === "live" && !!view?.health.hosts?.some(isSilent),
@@ -606,7 +605,8 @@ function syncWorkerAfterState(
     void updateDashboardServiceWorker();
 }
 
-const root = document.getElementById("relay");
+const root =
+  typeof document === "undefined" ? null : document.getElementById("relay");
 if (root) {
   mountRelay(root);
   registerDashboardServiceWorker();

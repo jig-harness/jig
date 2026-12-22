@@ -107,7 +107,7 @@ test("questions, what needs an act and what became of answers stand apart", asyn
   ]);
   expect(said(view.root, ".inbox-row")).toEqual([
     `Scope1m since it was askedInclude the draft?${REPO}Open`,
-    `Budget exhausted2h since it was askedThe drive used its last round${REPO}Open`,
+    `Attempts spent2h waitingThe drive used its last round${REPO}Handed off`,
   ]);
   view.dispose();
 });
@@ -124,7 +124,7 @@ test("work that waits for a person without a question is named, with the way to 
     "Recent outcomes · 0",
   ]);
   expect(said(view.root, "section:first-child p")).toEqual([
-    "Unknown. The Hub has sent no question, and does not say whether one is open.",
+    "Not covered yet. This Hub does not collect agent questions yet, so open questions are not shown here.",
     "“Draft the export guide” waits for a person, and the Hub sends no question for it. Open it in Work",
   ]);
   expect(
@@ -136,7 +136,22 @@ test("work that waits for a person without a question is named, with the way to 
     [waiting],
   );
   expect(other.root.querySelector(".inbox-unasked")).not.toBeNull();
-  expect(said(other.root, "h2")[0]).toBe("Needs your answer");
+  expect(said(other.root, "h2")).toContain("Needs your answer");
+  // An approval item for the same work covers its human-decision blocker.
+  const { view: covered } = await open(
+    [
+      {
+        inboxId: "publication:0123456789abcdef01234567",
+        workId: waiting.workId,
+        repoId: REPO,
+        category: "review-ready",
+        summary: "Draft pull request waits for approval: PR #8",
+        createdAtMs: NOW - 60_000,
+      },
+    ],
+    [waiting],
+  );
+  expect(covered.root.querySelector(".inbox-unasked")).toBeNull();
   // Each of several is named, with its own way there.
   const { view: several } = await open(
     [],
@@ -362,5 +377,273 @@ test("a choice has no competing links inside its label", async () => {
     "See the details.",
   );
   expect(view.detail.querySelector(".answer-option a")).toBeNull();
+  view.dispose();
+});
+
+test("action items appear in priority order with plain-language labels and direct links", async () => {
+  const items: ViewerInboxItem[] = [
+    {
+      inboxId: "exhausted:issue:github.com:1:9:1",
+      workId: "issue:github.com:1:9",
+      repoId: REPO,
+      category: "budget-exhausted",
+      summary: "No attempts remain: #9 · Retry loop",
+      createdAtMs: NOW - 120 * 60_000,
+    },
+    {
+      inboxId: "merge-ready:pull:github.com:1:5:abc",
+      workId: "pull:github.com:1:5",
+      repoId: REPO,
+      category: "merge-ready",
+      summary: "Ready to merge: PR #5 · Add theme",
+      createdAtMs: NOW - 90 * 60_000,
+    },
+    {
+      inboxId: "round:pull:github.com:1:4:2:no-progress",
+      workId: "pull:github.com:1:4",
+      repoId: REPO,
+      category: "budget-exhausted",
+      summary: "Two repair rounds made no progress: PR #4 · Fix cache",
+      createdAtMs: NOW - 60 * 60_000,
+    },
+    {
+      inboxId: "publication:0123456789abcdef01234567",
+      workId: "issue:github.com:1:3",
+      repoId: REPO,
+      category: "review-ready",
+      summary: "Draft pull request waits for approval: #3 · Export guide",
+      createdAtMs: NOW - 30 * 60_000,
+    },
+    {
+      inboxId: "effect:res-1",
+      workId: "issue:github.com:1:2",
+      repoId: REPO,
+      category: "escalated-effect",
+      summary: "Branch push outcome unknown for #2 · Auth fix",
+      createdAtMs: NOW - 5 * 60_000,
+    },
+  ];
+  const { view, show, said } = await open(items);
+  // Action items come first when present, in strict priority order.
+  expect(said(view.root, "h2")).toEqual([
+    "Needs your action · 5",
+    "Needs your answer",
+    "Recent outcomes · 0",
+  ]);
+  expect(said(view.root, ".inbox-row .record-title")).toEqual([
+    "Branch push outcome unknown for #2 · Auth fix",
+    "Draft pull request waits for approval: #3 · Export guide",
+    "Two repair rounds made no progress: PR #4 · Fix cache",
+    "Ready to merge: PR #5 · Add theme",
+    "No attempts remain: #9 · Retry loop",
+  ]);
+  // Plain-language category labels (no raw enum strings).
+  const firstRowText = view.root.querySelector(".inbox-row")?.textContent ?? "";
+  expect(firstRowText).toContain("Unknown write");
+  expect(firstRowText).not.toContain("Escalated effect");
+  // Uncovered category is explicitly named as not covered, never "· 0".
+  expect(view.root.textContent).toContain("Not covered yet");
+
+  // Merge-ready item links directly to Merge.
+  show(true, "merge-ready:pull:github.com:1:5:abc");
+  expect(view.detail.querySelector(".open-work")?.getAttribute("href")).toBe(
+    relayHref("merge", "pull:github.com:1:5"),
+  );
+  view.dispose();
+});
+
+test("degraded sources are shown as partial coverage rather than zero items", async () => {
+  const fixture = await writesFixture();
+  const { view: seen } = fixture.state;
+  if (!seen) throw new Error("No view");
+  fixture.set({
+    view: {
+      ...seen,
+      inbox: new Map(),
+      health: { ...seen.health, degradedSources: ["sample/widgets"] },
+    },
+  });
+  const view = new InboxView(fixture.state, fixture.writes);
+  view.update(fixture.state, undefined, true);
+  expect(view.root.textContent).toContain("sample/widgets");
+  expect(
+    [...view.root.querySelectorAll("h2")].map((h) => h.textContent),
+  ).not.toContain("Needs your action · 0");
+  expect(
+    [...view.root.querySelectorAll("h2")].map((h) => h.textContent),
+  ).not.toContain("Needs your answer · 0");
+  view.dispose();
+});
+
+test("escalated merge, agent launch, and write each give their accurate next step", async () => {
+  const items: ViewerInboxItem[] = [
+    {
+      inboxId: "merge-escalation:req-1",
+      workId: "pull:github.com:1:12",
+      repoId: REPO,
+      category: "escalated-effect",
+      summary: "Merge outcome unknown for PR #12 · Ship export",
+      createdAtMs: NOW - 10 * 60_000,
+    },
+    {
+      inboxId: "effect:launch-1",
+      workId: "issue:github.com:1:13",
+      repoId: REPO,
+      category: "escalated-effect",
+      summary: "Agent launch outcome unknown for #13 · Fix queue",
+      createdAtMs: NOW - 8 * 60_000,
+    },
+    {
+      inboxId: "effect:push-1",
+      workId: "issue:github.com:1:14",
+      repoId: REPO,
+      category: "escalated-effect",
+      summary: "Branch push outcome unknown for #14 · Auth fix",
+      createdAtMs: NOW - 5 * 60_000,
+    },
+  ];
+  const { view, show } = await open(items);
+
+  // Merge escalation points to Merge and does not tell the owner to run resolve-effect.
+  show(true, "merge-escalation:req-1");
+  expect(view.detail.querySelector(".open-work")?.getAttribute("href")).toBe(
+    relayHref("merge", "pull:github.com:1:12"),
+  );
+  expect(view.detail.querySelector(".open-work")?.textContent).toContain(
+    "Open in Merge",
+  );
+  const mergeGuidance =
+    view.detail.querySelector(".inbox-guidance")?.textContent ?? "";
+  expect(mergeGuidance).toContain("Merge");
+  expect(mergeGuidance).not.toContain("resolve-effect");
+
+  // Agent launch names its host-reconnect / revoke path rather than a plain write check.
+  show(true, "effect:launch-1");
+  expect(view.detail.querySelector(".eyebrow")?.textContent).toBe(
+    "Unknown launch",
+  );
+  expect(view.detail.querySelector(".inbox-guidance")?.textContent).toContain(
+    "reconnect",
+  );
+
+  // Ordinary write still points to destination check + resolve-effect.
+  show(true, "effect:push-1");
+  expect(view.detail.querySelector(".inbox-guidance")?.textContent).toContain(
+    "resolve-effect",
+  );
+  view.dispose();
+});
+
+test("truncated Inbox warns clearly and does not display a misleading complete count", async () => {
+  const fixture = await writesFixture();
+  const { view: seen } = fixture.state;
+  if (!seen) throw new Error("No view");
+  const item: ViewerInboxItem = {
+    inboxId: "effect:res-1",
+    workId: "issue:github.com:1:2",
+    repoId: REPO,
+    category: "escalated-effect",
+    summary: "Branch push outcome unknown for #2 · Auth fix",
+    createdAtMs: NOW - 5 * 60_000,
+  };
+  fixture.set({
+    view: {
+      ...seen,
+      inbox: new Map([[item.inboxId, item]]),
+      health: { ...seen.health, degradedSources: ["inbox:truncated"] },
+    },
+  });
+  const view = new InboxView(fixture.state, fixture.writes);
+  view.update(fixture.state, undefined, true);
+  expect(view.root.textContent).toContain("first 200");
+  expect(
+    [...view.root.querySelectorAll("h2")].map((h) => h.textContent),
+  ).toContain("Needs your action");
+  expect(
+    [...view.root.querySelectorAll("h2")].map((h) => h.textContent),
+  ).not.toContain("Needs your action · 1");
+  view.dispose();
+});
+
+test("switching scope resets question-coverage latch so empty inbox does not claim zero", async () => {
+  const { fixture, view, show, said } = await open([question]);
+  const { view: seen } = fixture.state;
+  if (!seen) throw new Error("No view");
+  fixture.set({
+    scopeEpoch: fixture.state.scopeEpoch + 1,
+    view: { ...seen, inbox: new Map() },
+  });
+  show();
+  expect(said(view.root, "h2")[0]).toBe("Needs your answer");
+  expect(said(view.root, "section:first-child p")).toEqual([
+    "Not covered yet. This Hub does not collect agent questions yet, so open questions are not shown here.",
+  ]);
+  view.dispose();
+});
+
+test("kept unconfirmed Inbox cards show Unconfirmed stage and offer no action link or form", async () => {
+  const pub: ViewerInboxItem = {
+    inboxId: "publication:0123456789abcdef01234567",
+    workId: pull.workId,
+    repoId: REPO,
+    category: "review-ready",
+    summary: "Draft pull request waits for approval: PR #8",
+    createdAtMs: NOW - 60_000,
+  };
+  const fixture = await writesFixture();
+  fixture.rows(pull);
+  const { view: seen } = fixture.state;
+  if (!seen) throw new Error("No view");
+  fixture.set({
+    kept: true,
+    current: false,
+    phase: "connecting",
+    view: { ...seen, inbox: new Map([[pub.inboxId, pub]]) },
+  });
+  const view = new InboxView(fixture.state, fixture.writes);
+  view.update(fixture.state, pub.inboxId, true);
+
+  // Kept card must say Unconfirmed (never Waiting) and omit the navigable action link.
+  expect(view.root.querySelector(".inbox-stage")?.textContent).toBe(
+    "Unconfirmed",
+  );
+  expect(view.detail.querySelector(".inbox-stage")?.textContent).toBe(
+    "Unconfirmed",
+  );
+  expect(view.detail.querySelector(".open-work")).toBeNull();
+  expect(view.detail.querySelector("button")).toBeNull();
+  expect(view.detail.textContent).toContain("Saved on this device");
+
+  // Once the Hub confirms the view, the real stage and action link appear.
+  fixture.set({ kept: false, current: true, phase: "live" });
+  view.update(fixture.state, pub.inboxId, true);
+  expect(view.detail.querySelector(".inbox-stage")?.textContent).toBe(
+    "Waiting",
+  );
+  expect(view.detail.querySelector(".open-work")?.getAttribute("href")).toBe(
+    relayHref("work", pull.workId),
+  );
+  view.dispose();
+});
+
+test("human-blocked pull review item renders plain-language kind and links to Merge", async () => {
+  const item: ViewerInboxItem = {
+    inboxId: "pull-review:pull:github.com:1:8:head:changes-requested",
+    workId: "pull:github.com:1:8",
+    repoId: REPO,
+    category: "review-ready",
+    summary: "Changes requested: PR #8 · Fix parser",
+    createdAtMs: NOW - 20 * 60_000,
+  };
+  const { view } = await open([item]);
+  expect(view.root.querySelector(".inbox-row")?.textContent).toContain(
+    "Changes requested",
+  );
+  expect(view.detail.querySelector(".open-work")?.getAttribute("href")).toBe(
+    relayHref("merge", "pull:github.com:1:8"),
+  );
+  expect(view.detail.querySelector(".open-work")?.textContent).toContain(
+    "Open in Merge",
+  );
   view.dispose();
 });

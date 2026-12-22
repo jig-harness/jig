@@ -32,6 +32,7 @@ export interface FrameState {
   readonly listed: boolean;
   readonly ready: number;
   readonly decisions: number;
+  readonly decisionsPartial?: boolean;
   readonly capacityWaiting?: boolean;
   /** A host the viewer may see stopped calling the Hub. */
   readonly hostSilent?: boolean;
@@ -57,6 +58,25 @@ function showHealthSign(count: HTMLElement, says: readonly string[]): void {
   count.replaceChildren(
     ...(text ? ["!", h("span", "sr-only", ` ${text}`)] : []),
   );
+}
+
+function showCount(
+  count: HTMLElement,
+  number: number,
+  words: string,
+  partial?: boolean,
+): void {
+  count.hidden = number === 0;
+  if (number === 0) {
+    if (count.hasChildNodes()) count.replaceChildren();
+    return;
+  }
+  const label = partial ? `${number}+` : String(number);
+  const description = partial
+    ? " items shown. Some waiting items may be missing."
+    : words;
+  if (count.textContent !== label + description)
+    count.replaceChildren(label, h("span", "sr-only", description));
 }
 
 export class Frame {
@@ -110,7 +130,7 @@ export class Frame {
       merge: [state.ready, " ready to merge"],
       inbox: [
         state.decisions,
-        state.decisions === 1 ? " open decision" : " open decisions",
+        state.decisions === 1 ? " item waiting" : " items waiting",
       ],
     };
     for (const [name, { node, count }] of this.#tabs) {
@@ -121,11 +141,12 @@ export class Frame {
         continue;
       }
       const [number, words] = waiting[name] ?? [0, ""];
-      const said = number ? `${number}${words}` : "";
-      count.hidden = !said;
-      if (count.textContent !== said)
-        // The words are for those who do not see where the number stands.
-        count.replaceChildren(String(number), h("span", "sr-only", words));
+      showCount(
+        count,
+        number,
+        words,
+        name === "inbox" && state.decisionsPartial,
+      );
     }
     this.#linkLists(shown, workId);
     this.find.hidden = listed;
