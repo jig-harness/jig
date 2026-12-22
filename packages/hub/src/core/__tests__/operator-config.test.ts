@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { isHubCircuitBreakers } from "@jig/protocol/contract";
+import type { BreakerStore } from "../breaker-store.ts";
 import { startDeadline } from "../clock.ts";
 import {
   type ProbeSend,
@@ -10,6 +11,7 @@ import {
 } from "../governed-call.ts";
 import { projectHolds } from "../health-holds.ts";
 import { applyOperatorConfiguration } from "../operator-config.ts";
+import { failed } from "../outcome.ts";
 import {
   DELIVERY,
   TRACKER,
@@ -114,7 +116,11 @@ describe("the operator path out of an operator hold", () => {
       configured,
       probeRequest({
         key: DELIVERY,
-        send: () => Promise.resolve(unreachableExhausted),
+        send: () =>
+          Promise.resolve<ProbeSend>({
+            kind: "remote-failure",
+            cause: "unreachable",
+          }),
       }),
     );
     expect(result.ok && result.value).toMatchObject({ state: "open" });
@@ -268,6 +274,107 @@ describe("an operator configuration that changes no record", () => {
   });
 });
 
+describe("an operator configuration whose store fails or stalls", () => {
+  const code = (outcome: { ok: boolean; failure?: { code: string } }) =>
+    outcome.ok ? "ok" : outcome.failure?.code;
+
+  test("a repair that fails part way keeps the configured registry and the repairs already made", async () => {
+    const harness = createHarness();
+    await holdForOperator(harness);
+    const store: BreakerStore = {
+      ...harness.store,
+      transact: (key, decide, signal) =>
+        key === TRACKER
+          ? Promise.resolve(failed("store-unavailable"))
+          : harness.store.transact(key, decide, signal),
+    };
+    const applied = await applyOperatorConfiguration({ ...harness, store }, [
+      { key: DELIVERY, safeCheck: true, repair: true },
+      { key: TRACKER, safeCheck: true, repair: true },
+    ]);
+    if (applied.ok) throw new Error("the second repair must fail");
+    expect(applied.failure).toMatchObject({
+      code: "store-unavailable",
+      repaired: [DELIVERY],
+      unsettled: TRACKER,
+    });
+    expect(applied.failure.registry?.get(DELIVERY)?.safeCheck).toBe(true);
+    expect(await recordOf(harness)).toMatchObject({ state: "open" });
+    // The same configuration applied again repairs nothing twice.
+    const again = await applyOperatorConfiguration(harness, [
+      { key: DELIVERY, safeCheck: true, repair: true },
+      { key: TRACKER, safeCheck: true, repair: true },
+    ]);
+    expect(again.ok && again.value.repaired).toEqual([]);
+  });
+
+  test("a never-answering store is bounded by the key's lease, a deadline and cancellation", async () => {
+    const harness = createHarness();
+    await holdForOperator(harness);
+    const signals: (AbortSignal | undefined)[] = [];
+    const store: BreakerStore = {
+      ...harness.store,
+      transact(_key, _decide, signal) {
+        signals.push(signal);
+        return new Promise(() => undefined);
+      },
+    };
+    const deps = { ...harness, store };
+    const entries = [{ key: DELIVERY, safeCheck: true, repair: true }];
+
+    const leased = applyOperatorConfiguration(deps, entries);
+    await harness.clock.advance(15_000);
+    expect(code(await leased)).toBe("deadline-passed");
+    expect(signals[0]?.aborted).toBe(true);
+
+    const bounded = applyOperatorConfiguration(
+      deps,
+      entries,
+      startDeadline(harness.clock, { allowancesMs: [2_000] }),
+    );
+    await harness.clock.advance(2_000);
+    expect(code(await bounded)).toBe("deadline-passed");
+    expect(signals[1]?.aborted).toBe(true);
+
+    const controller = new AbortController();
+    const cancelled = applyOperatorConfiguration(
+      deps,
+      entries,
+      startDeadline(harness.clock, {
+        allowancesMs: [10_000],
+        signal: controller.signal,
+      }),
+    );
+    await harness.clock.advance(0);
+    controller.abort();
+    expect(code(await cancelled)).toBe("cancelled");
+    expect(signals[2]?.aborted).toBe(true);
+    expect(harness.clock.pendingSleeps()).toBe(0);
+    expect((await recordOf(harness)).state).toBe("operator");
+  });
+
+  test("a repair decided after its wait ended writes nothing", async () => {
+    const harness = createHarness();
+    await holdForOperator(harness);
+    let decideLate: (() => unknown) | undefined;
+    const store: BreakerStore = {
+      ...harness.store,
+      transact(key, decide) {
+        decideLate = () => harness.store.transact(key, decide);
+        return new Promise(() => undefined);
+      },
+    };
+    const applying = applyOperatorConfiguration({ ...harness, store }, [
+      { key: DELIVERY, safeCheck: true, repair: true },
+    ]);
+    await harness.clock.advance(15_000);
+    expect(code(await applying)).toBe("deadline-passed");
+    if (decideLate === undefined) throw new Error("no transaction was started");
+    await decideLate();
+    expect((await recordOf(harness)).state).toBe("operator");
+  });
+});
+
 describe("the Health holds projection on the operator path", () => {
   test("validates and names no destination, owner, fence, generation or reason", async () => {
     const harness = createHarness();
@@ -279,7 +386,7 @@ describe("the Health holds projection on the operator path", () => {
       probeRequest({ key: DELIVERY, owner: "owner-secret", send: check.send }),
     );
     await harness.clock.advance(0);
-    for (const state of ["half-open", "closed"]) {
+    for (const state of ["half-open", "closed"] as const) {
       const record = await recordOf(harness);
       expect(record.state).toBe(state);
       const projection = projectHolds(

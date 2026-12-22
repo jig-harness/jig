@@ -12,11 +12,12 @@ import {
   MAX_REGISTERED_KEYS,
 } from "./breaker-registry.ts";
 import type { BreakerStore } from "./breaker-store.ts";
-import type { HubClock } from "./clock.ts";
+import type { Deadline, HubClock } from "./clock.ts";
+import { transactKey } from "./governed-call.ts";
 import { failed, ok, type Outcome } from "./outcome.ts";
 
 /** One entry of controlled configuration for a registered key. */
-export interface OperatorEntry {
+interface OperatorEntry {
   readonly key: string;
   /** Declares the key's cheap, authenticated, read-only recovery check, or that none exists. */
   readonly safeCheck: boolean;
@@ -26,12 +27,28 @@ export interface OperatorEntry {
 
 export type OperatorConfigFailureCode =
   | "configuration-invalid"
+  | "cancelled"
+  | "deadline-passed"
   | "store-unavailable";
 
 /** The registry the entries configure and the keys whose holds they repair. */
 export interface OperatorConfiguration {
   readonly registry: BreakerRegistry;
   readonly repairs: readonly string[];
+}
+
+/** A configuration applied: the holds its repairs changed. */
+export interface AppliedConfiguration extends OperatorConfiguration {
+  readonly repaired: readonly string[];
+}
+
+/**
+ * What a repair that failed part way leaves: the configured registry, the keys
+ * already repaired and the key whose repair has an unknown outcome. Nothing
+ * after that key was attempted.
+ */
+export interface PartialApplication extends Partial<AppliedConfiguration> {
+  readonly unsettled?: string;
 }
 
 const ENTRY_FIELDS = ["key", "repair", "safeCheck"].join();
@@ -54,7 +71,7 @@ function isEntry(value: unknown): value is OperatorEntry {
  * a key whose safe check is declared, since nothing else may close its hold.
  * Returns the registry with the declared safe checks; one invalid entry refuses all.
  */
-export function configureRegistry(
+function configureRegistry(
   registry: BreakerRegistry,
   entries: readonly unknown[],
 ): Outcome<OperatorConfiguration, "configuration-invalid"> {
@@ -91,7 +108,7 @@ export function configureRegistry(
  * with the probe due now, keeping its cause, hold age and generation. Null for any
  * other record, for a key without a safe check and when no generation is left.
  */
-export function repairHold(
+function repairHold(
   record: BreakerRecord,
   safeCheck: boolean,
   moment: Moment,
@@ -115,9 +132,12 @@ export function repairHold(
 
 /**
  * Apply controlled configuration at a start: validate it whole, then repair each
- * named hold in its own serialized decision. An invalid configuration writes no
- * record. The caller runs with the returned registry, so the repaired key's probe
- * uses the declared safe check.
+ * named hold in its own serialized decision, bounded by the deadline (else each
+ * key's probe lease). An invalid configuration writes no record. The caller runs
+ * with the returned registry, so the repaired key's probe uses the declared safe
+ * check. Each repair commits on its own, so a failure part way still carries the
+ * configured registry and the keys already repaired; applying the same
+ * configuration again repairs only the holds still in `operator`.
  */
 export async function applyOperatorConfiguration(
   deps: {
@@ -126,26 +146,35 @@ export async function applyOperatorConfiguration(
     readonly registry: BreakerRegistry;
   },
   entries: readonly unknown[],
+  deadline?: Deadline,
 ): Promise<
-  Outcome<
-    OperatorConfiguration & { readonly repaired: readonly string[] },
-    OperatorConfigFailureCode
-  >
+  Outcome<AppliedConfiguration, OperatorConfigFailureCode, PartialApplication>
 > {
   const configured = configureRegistry(deps.registry, entries);
   if (!configured.ok) return configured;
+  const { registry } = configured.value;
   const repaired: string[] = [];
   for (const key of configured.value.repairs) {
-    const safeCheck = configured.value.registry.get(key)?.safeCheck === true;
-    const decided = await deps.store.transact(key, (current) => {
-      const moment = {
-        nowMs: deps.clock.wallMs(),
-        sample: () => deps.clock.sample(),
-      };
-      const next = repairHold(current, safeCheck, moment);
-      return { next, answer: next !== null };
-    });
-    if (!decided.ok) return failed("store-unavailable");
+    const decided = await transactKey(
+      { clock: deps.clock, store: deps.store, registry },
+      key,
+      deadline,
+      (current, registration) => {
+        const moment = {
+          nowMs: deps.clock.wallMs(),
+          sample: () => deps.clock.sample(),
+        };
+        const next = repairHold(current, registration.safeCheck, moment);
+        return { next, answer: next !== null };
+      },
+    );
+    if (!decided.ok) {
+      const code = decided.failure.code;
+      return failed(
+        code === "key-unregistered" ? "configuration-invalid" : code,
+        { ...configured.value, repaired, unsettled: key },
+      );
+    }
     if (decided.value) repaired.push(key);
   }
   return ok({ ...configured.value, repaired });
