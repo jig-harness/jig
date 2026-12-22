@@ -14,6 +14,7 @@ import { object } from "../server/wire.ts";
 import { trackerPartition } from "../storage/records.ts";
 import type { LinkAssertion, TrustedRead } from "../storage/source-model.ts";
 import { approvalEvidence } from "./github-approval.ts";
+import { reviewThreadsOf } from "./github-review-threads.ts";
 import { members, named, wholeList } from "./graphql.ts";
 import type { TargetAnswer } from "./read.ts";
 import { issueTarget } from "./targets.ts";
@@ -215,6 +216,10 @@ export function pullFacts(
     coverage: whole ? "complete" : "partial",
     reads: [{ kind: "forge", repositoryId, observation }],
     links: closing.links,
+    reviewThreads: reviewThreadsOf(
+      threads,
+      object(pull.reviewThreads)?.totalCount,
+    ),
   };
 }
 

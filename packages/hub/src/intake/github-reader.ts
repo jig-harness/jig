@@ -75,7 +75,6 @@ import {
   reviewEvidence,
   reviewPoints,
 } from "./github-readiness.ts";
-import { reviewThreadsOf } from "./github-review-threads.ts";
 import { createReviewPermissionCache } from "./github-review-permission.ts";
 import type {
   GithubReader,
@@ -271,7 +270,6 @@ class PullRead {
   readonly threads = new Gathered();
   readonly timeline = new Gathered();
   #compared: string | undefined;
-  #threadCount: unknown;
   #partial = false;
   #multiplePages = false;
   #readiness: ReturnType<typeof readReadiness> | undefined;
@@ -318,7 +316,6 @@ class PullRead {
     if (this.#managed && !this.#compareReadiness(pull, policy))
       return "source-moved";
     this.#partial ||= partial;
-    this.#threadCount = object(pull.reviewThreads)?.totalCount;
     return this.threads.add(pull.reviewThreads) &&
       this.timeline.add(pull.timelineItems)
       ? undefined
@@ -326,7 +323,7 @@ class PullRead {
   }
 
   finish(session: Session, found: Found): ReadOutcome<TargetAnswer> {
-    const read = pullFacts(
+    const facts = pullFacts(
       {
         pull: found.item,
         threads: this.threads.nodes,
@@ -334,11 +331,7 @@ class PullRead {
       },
       factContext(session, { ...found, partial: this.#partial }),
     );
-    if (!read) return unread("invalid-reply");
-    const facts = {
-      ...read,
-      reviewThreads: reviewThreadsOf(this.threads.nodes, this.#threadCount),
-    };
+    if (!facts) return unread("invalid-reply");
     return ok(
       this.#readiness
         ? {

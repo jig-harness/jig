@@ -709,17 +709,15 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       },
     });
 
-  const reviews =
-    githubReader &&
-    createReviewFill({
-      onDefect,
-      refresher,
-      targets: (repositoryId) =>
-        storage.unreadReviews(
-          repoPartition(GITHUB_FORGE, repositoryId),
-          nowMs() - REVIEW_FILL_MS,
-        ),
-    });
+  const reviews = createReviewFill({
+    onDefect,
+    refresher,
+    targets: (repositoryId) =>
+      storage.unreadReviews(
+        repoPartition(GITHUB_FORGE, repositoryId),
+        nowMs() - REVIEW_FILL_MS,
+      ),
+  });
 
   const repoIcons = optionalRepoIconStore(github, githubReader, nowMs);
 
@@ -890,7 +888,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ...(lister ? { lister } : {}),
         ...(linearLister ? { linearLister } : {}),
         ...(pulls ? { pulls } : {}),
-        ...(reviews ? { reviews } : {}),
+        reviews,
         icons: repoIcons?.lister,
         recover,
       });

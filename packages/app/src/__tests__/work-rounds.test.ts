@@ -215,7 +215,7 @@ test("WorkRoundsSection says which counts were read after their round", async ()
     await until(
       () =>
         section.root.querySelector("svg.wr-svg") !== null &&
-        !section.root.textContent!.includes(note),
+        !section.root.textContent?.includes(note),
     );
   } finally {
     section.dispose();
