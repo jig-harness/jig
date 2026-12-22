@@ -800,6 +800,10 @@ export function createPublisher(options: PublisherOptions) {
           const token = tokenOf(claim.repo);
           const work = { request, publication, pause, effects, token };
           if (unsent) {
+            if (unsent.untold) {
+              await propose({ ...request, ...unsent.untold }, pause, prepared);
+              publication.propose(prepared.id);
+            }
             const pushed = await pushWithRecheck(
               prepared,
               (current) =>

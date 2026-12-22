@@ -326,3 +326,58 @@ test("after a host restart without kept proposal metadata, an expanded protected
   expect(host.remote.branches()).not.toContain(BRANCH);
   expect(host.forge.pulls).toEqual([]);
 });
+
+test.each(["before the Hub has the new question", "after the Hub has it"])(
+  "a host that dies while it asks again goes on with the new question: %s",
+  async (when) => {
+    await using host = publisherScratch();
+    const baseSha = host.remote.commit(POLICY, protecting("a.md"));
+    host.remote.git("push", "--quiet", "origin", "main");
+    const patch = patchFiles(
+      host,
+      { "a.md": "alpha\n", "b.md": "beta\n" },
+      baseSha,
+    );
+    const request = host.request(host.propose(patch), { baseSha });
+    let approved: WorkPublicationApprovedEvent | undefined;
+    let firstId = "";
+    host.onWait((_count, nowMs) => {
+      const { approvalId, preview } = latestProposal(host);
+      firstId = approvalId;
+      host.remote.commit(POLICY, protecting("a.md, b.md"));
+      host.remote.git("push", "--quiet", "origin", "main");
+      approved = decisionFor(nowMs, "dec-1", approvalId, preview.digest);
+    });
+    const settings = { dashboardApproval: true };
+    const dying = host.start({
+      settings,
+      dashboardDecision: () => approved,
+      report: async (result) => {
+        const again = firstId && result.resultKind === "proposal";
+        if (!again || when.startsWith("after")) host.reports.push(result);
+        if (again) throw new Killed();
+      },
+    });
+    await expect(dying.publish(request)).rejects.toThrow(Killed);
+
+    let asked = 0;
+    host.onWait((_count, nowMs) => {
+      const { approvalId, preview } = latestProposal(host);
+      asked += 1;
+      expect(host.remote.branches()).not.toContain(BRANCH);
+      expect(approvalId).not.toBe(firstId);
+      expect(preview.protectedFiles).toEqual(["a.md", "b.md"]);
+      approved = decisionFor(nowMs, "dec-2", approvalId, preview.digest);
+    });
+    const next = host.start({ settings, dashboardDecision: () => approved });
+    expect(next.canResume(request, [])).toBe(true);
+    expect(
+      await next.resume(
+        request,
+        () => [],
+        async () => undefined,
+      ),
+    ).toEqual({ state: "published", pullRequest: 41 });
+    expect(asked).toBe(1);
+  },
+);
