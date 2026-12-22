@@ -848,7 +848,8 @@ export function createRecoveredFeed({
       !cursor ||
       payload.batchId !== undefined ||
       !follows(cursor.owner, access) ||
-      Boolean(cursor.query.activeWork) !== Boolean(access.activeWork)
+      Boolean(cursor.query.activeWork) !==
+        Boolean(access.activeWork && cursor.query.views.includes("work"))
     )
       return undefined;
     const previous = cursor.roster && rosters.get(cursor.roster);
@@ -973,7 +974,8 @@ export function createRecoveredFeed({
         return succeed(reset("grant-narrowed", cursor.streamSeq));
       if (
         cursor.owner.epoch !== owner.epoch ||
-        Boolean(cursor.query.activeWork) !== Boolean(access.activeWork)
+        Boolean(cursor.query.activeWork) !==
+          Boolean(access.activeWork && cursor.query.views.includes("work"))
       )
         return succeed(reset("cursor-expired", cursor.streamSeq));
       if (storage.feedPurgeChanged(cursor.position, visible(access)))

@@ -336,7 +336,7 @@ export function frameReply(
     }),
     bytes,
   };
-  if (reply.currentActiveWork) frame.headers.set(ACTIVE_WORK_HEADER, "current");
+  if (reply.activeWork) frame.headers.set(ACTIVE_WORK_HEADER, reply.activeWork);
   if (replyKind(reply.message).kind === "viewer.hello")
     frame.headers.set(ACTIVE_WORK_HEADER, "1");
   if (reply.linearPickupLabel)

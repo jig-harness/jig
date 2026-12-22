@@ -226,7 +226,7 @@ export interface HubRequest extends HubRateLimitRequest {
 export interface HubReply {
   readonly status: number;
   readonly message: unknown;
-  readonly currentActiveWork?: true;
+  readonly activeWork?: "1" | "current";
   /** The grant a host's reply rests on. The reply is signed only while it
    * holds. */
   readonly grant?: {

@@ -138,8 +138,11 @@ for (const supported of [true, false]) {
           if (supported) reply.headers.set("x-jig-active-work", "1");
           return reply;
         }
-        if (message.kind === "viewer.snapshot")
-          return respond(message, "viewer.snapshot", snapshot);
+        if (message.kind === "viewer.snapshot") {
+          const reply = respond(message, "viewer.snapshot", snapshot);
+          if (supported) reply.headers.set("x-jig-active-work", "1");
+          return reply;
+        }
         if (message.kind !== "viewer.changes")
           throw new Error("Unexpected read");
         return message.payload.waitMs
@@ -162,6 +165,29 @@ for (const supported of [true, false]) {
     }
   });
 }
+
+test("a hub reply without an active-work acknowledgement stays in the full-roster mode", async () => {
+  const { viewer, keptViews } = viewerWith(undefined, (message, signal) => {
+    if (message.kind === "viewer.hello") {
+      const reply = respond(message, "viewer.hello", hello);
+      reply.headers.set("x-jig-active-work", "1");
+      return reply;
+    }
+    if (message.kind === "viewer.snapshot")
+      return respond(message, "viewer.snapshot", snapshot);
+    if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+    return message.payload.waitMs
+      ? pending(signal)
+      : respond(message, "viewer.batch", heartbeat);
+  });
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    expect(keptViews.at(-1)?.view.activeWork).toBeUndefined();
+  } finally {
+    viewer.dispose();
+  }
+});
 
 test("a current single-page active snapshot becomes live while the watch is waiting", async () => {
   const { viewer } = viewerWith(undefined, (message, signal) => {

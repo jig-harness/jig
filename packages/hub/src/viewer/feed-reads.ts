@@ -245,7 +245,13 @@ export function feedReads({
           const rows = rounds(request, reader, page.rows);
           return {
             ...answer("viewer.snapshot", message, { ...page, rows }, reader),
-            ...(currentActiveWork ? { currentActiveWork } : {}),
+            ...(request.activeWork && payload.views.includes("work")
+              ? {
+                  activeWork: currentActiveWork
+                    ? ("current" as const)
+                    : ("1" as const),
+                }
+              : {}),
           };
         } finally {
           leave();

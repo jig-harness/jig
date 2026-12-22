@@ -330,8 +330,10 @@ export class ViewerProtocol {
       signal,
       undefined,
       (headers) => {
-        current =
-          this.#activeWork && headers.get(ACTIVE_WORK_HEADER) === "current";
+        if (!payload.views.includes("work")) return;
+        const offered = headers.get(ACTIVE_WORK_HEADER);
+        this.#activeWork = offered === "1" || offered === "current";
+        current = offered === "current";
       },
     );
     return { reply, current };
