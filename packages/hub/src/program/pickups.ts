@@ -336,6 +336,7 @@ export function createPickups(options: PickupOptions) {
     { issue, names }: PickupCandidate,
     base: ManagedBase,
     wait: EligibilityResult["nextWaits"][string] | undefined,
+    pickupPosition: number | undefined,
   ) {
     const { repository, number, ...own } = names.resolve(issue.item.item);
     const repo = repoName(repository);
@@ -354,6 +355,7 @@ export function createPickups(options: PickupOptions) {
           lifetimeMs,
           evaluated: {
             generation: issue.evaluation,
+            ...(pickupPosition === undefined ? {} : { pickupPosition }),
             ...(wait ? { wait } : {}),
           },
         }),
@@ -372,6 +374,9 @@ export function createPickups(options: PickupOptions) {
       order: priorities?.order(),
     });
     const { result } = decision;
+    const positions = new Map(
+      result.pickupOrder.map((id, position) => [id, position]),
+    );
     const byWorkId = new Map(
       looked.candidates.map((candidate) => [candidate.issue.workId, candidate]),
     );
@@ -391,7 +396,12 @@ export function createPickups(options: PickupOptions) {
         failed = true;
         continue;
       }
-      const ok = await offerIssue(candidate, base, result.nextWaits[workId]);
+      const ok = await offerIssue(
+        candidate,
+        base,
+        result.nextWaits[workId],
+        positions.get(workId),
+      );
       // A slot frees without a decision of the Hub, so this looks again.
       if (typeof ok === "string") {
         hostRefusals.set(workId, ok);
@@ -402,13 +412,20 @@ export function createPickups(options: PickupOptions) {
     }
     const kept = waiting.flatMap((item) => {
       const candidate = byWorkId.get(item.workId);
-      return keptOf(
+      const kept = keptOf(
         candidate,
         item,
         result.nextWaits[item.workId],
         candidate && baseOf(candidate),
         hostRefusals.get(item.workId),
       );
+      const pickupPosition = positions.get(item.workId);
+      return pickupPosition === undefined
+        ? kept
+        : kept.map((entry) => ({
+            ...entry,
+            record: { ...entry.record, pickupPosition },
+          }));
     });
     const stored = await storage.keepPickups(kept, offered);
     const { active, endsAtMs } = looked.meta.quarantine;

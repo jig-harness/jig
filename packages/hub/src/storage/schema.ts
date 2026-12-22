@@ -69,6 +69,12 @@ export function withoutRollouts(db: Database): string | undefined {
   );
   if (used) return used;
   db.exec("DROP INDEX IF EXISTS open_work_groups");
+  db.exec("DROP INDEX IF EXISTS work_tracker_assignee");
+  db.exec("DROP INDEX IF EXISTS work_forge_assignee");
+  db.exec("DROP INDEX IF EXISTS work_pickup_labels");
+  db.exec("DROP INDEX IF EXISTS work_legacy_assignee");
+  if (Number(db.query("PRAGMA user_version").values()[0]?.[0]) >= 9)
+    db.exec("ALTER TABLE source_item DROP COLUMN assignee_id");
   for (const table of ROLLOUT_TABLES) db.exec(`DROP TABLE ${table}`);
   assert(
     schema(db) === expectedSchemas()[BEFORE_ROLLOUTS - 1],

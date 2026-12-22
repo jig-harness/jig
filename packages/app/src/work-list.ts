@@ -36,6 +36,9 @@ import {
   hasWorkSearch,
   makeWorkGroups,
   rememberWorkGroup,
+  rememberWorkScope,
+  savedWorkScope,
+  type WorkScope,
   workGroupAtAddress,
   workGroups,
 } from "./work-groups.ts";
@@ -52,6 +55,35 @@ type OnPick = (first: string | undefined, label: string | undefined) => void;
 /** Something open over or beside the list that a re-sort would move under. */
 const OPEN_LAYER =
   'dialog[open], .filter-toggle[aria-expanded="true"], [role="combobox"][aria-expanded="true"]';
+
+const emptyGroup: Record<WorkGroup, string> = {
+  active: "No work in progress.",
+  pulls: "No open pull requests.",
+  queue: "Nothing in the queue.",
+  outside: "No matches outside your work.",
+};
+
+function pageSummary(
+  section: "work" | "merge",
+  page: number,
+  single: boolean,
+  updating: boolean,
+  estimate: number | null | undefined,
+  count: number,
+): string {
+  if (section === "merge" && !single) {
+    const suffix = updating
+      ? " · Updating"
+      : estimate == null
+        ? ""
+        : ` · About ${estimate} matches`;
+    return `Page ${page}${suffix}`;
+  }
+  if (updating) return "Updating…";
+  const total = estimate ?? count;
+  const items = `${total.toLocaleString()} ${total === 1 ? "item" : "items"}`;
+  return single ? items : `${items} · Page ${page}`;
+}
 
 export class WorkList {
   readonly root: HTMLElement;
@@ -71,6 +103,8 @@ export class WorkList {
   readonly #groups: ReturnType<typeof makeWorkGroups> | undefined;
   readonly #onGroup: (() => void) | undefined;
   #group: WorkGroup = "active";
+  #scope: WorkScope = savedWorkScope();
+  readonly #outside = button("More outside your work");
   #groupSupported: boolean | undefined;
   #groupCounts: ListPage["groupCounts"];
   #page: ListPage | undefined;
@@ -107,11 +141,24 @@ export class WorkList {
     if (section === "work") {
       this.#group = workGroupAtAddress();
       rememberWorkGroup(this.#group, false);
-      this.#groups = makeWorkGroups((group) => this.#pickGroup(group));
+      this.#groups = makeWorkGroups(
+        (group) => this.#pickGroup(group),
+        (scope) => {
+          this.#scope = scope;
+          rememberWorkScope(scope);
+          this.#groupCounts = undefined;
+          this.#resetGroup(workGroupAtAddress());
+          this.#request();
+        },
+      );
+      this.#outside.addEventListener("click", () => this.#pickGroup("outside"));
     }
     this.#facets = makeFacets((query) => {
       this.keepCurrentOrder();
       this.#query = query;
+      if (this.#group === "outside" && !hasWorkSearch(query.filter)) {
+        this.#resetGroup(workGroupAtAddress());
+      }
       this.#outdated = true;
       this.#needsRefresh = true;
       this.#pages.reset();
@@ -135,6 +182,7 @@ export class WorkList {
       this.#facets.form,
       this.#groups?.root,
       this.#list,
+      section === "work" && h("div", "work-outside", this.#outside),
       this.#navigation,
     );
     this.#back.addEventListener("click", () => {
@@ -159,13 +207,6 @@ export class WorkList {
     opensFirst = false,
   ): void => {
     this.#opensFirst = opensFirst;
-    if (this.#groups) {
-      const group = workGroupAtAddress();
-      if (group !== this.#group) {
-        rememberWorkGroup(group, false);
-        this.#resetGroup(group);
-      }
-    }
     const rowsChanged = state.view?.rows !== this.#state.view?.rows;
     if (state.scopeEpoch !== this.#state.scopeEpoch) {
       this.#page = undefined;
@@ -189,14 +230,23 @@ export class WorkList {
     this.#render();
   };
 
+  restoreGroupFromAddress(): void {
+    if (!this.#groups) return;
+    const group = workGroupAtAddress();
+    if (group === this.#group) return;
+    rememberWorkGroup(group, false);
+    this.#resetGroup(group);
+  }
+
   #pickGroup(group: WorkGroup): void {
     if (group === this.#group) return;
-    rememberWorkGroup(group, true);
+    if (group !== "outside") rememberWorkGroup(group, true);
     this.#selection = undefined;
     this.#resetGroup(group);
     this.#request();
     this.#onGroup?.();
-    this.#groups?.focus(group);
+    if (group === "outside") this.#list.focus();
+    else this.#groups?.focus(group);
   }
 
   #resetGroup(group: WorkGroup): void {
@@ -222,6 +272,7 @@ export class WorkList {
   #orderDiffers(): boolean {
     return (
       this.#section === "work" &&
+      this.#group !== "queue" &&
       !this.#outdated &&
       !!this.#page &&
       !!this.#pageQuery &&
@@ -311,7 +362,7 @@ export class WorkList {
           }
         : group === undefined
           ? baseFilter
-          : { ...baseFilter, group };
+          : { ...baseFilter, group, workScope: this.#scope };
     const cursor = this.#pages.cursor;
     if (!preserve) {
       this.#page = undefined;
@@ -462,15 +513,14 @@ export class WorkList {
     const single = index === 1 && !this.#page?.page.hasMore;
     this.#back.hidden = single;
     this.#next.hidden = single;
-    const estimate = this.#page?.page.totalEstimate;
-    const total = estimate ?? count;
-    const items = `${total.toLocaleString()} ${total === 1 ? "item" : "items"}`;
-    const summary =
-      this.#section === "merge" && !single
-        ? `Page ${index}${estimating ? " · Updating" : estimate == null ? "" : ` · About ${estimate} matches`}`
-        : estimating
-          ? "Updating…"
-          : items;
+    const summary = pageSummary(
+      this.#section,
+      index,
+      single,
+      estimating,
+      this.#page?.page.totalEstimate,
+      count,
+    );
     if (this.#summary.textContent !== summary)
       this.#summary.textContent = summary;
   }
@@ -483,11 +533,7 @@ export class WorkList {
     if (this.#message) return this.#message;
     if (this.#signal) return "Loading work…";
     const plain = this.#section === "work" && this.#page && this.#defaultPage();
-    if (this.#groupSupported && plain) {
-      if (this.#group === "active") return "No work in progress.";
-      if (this.#group === "pulls") return "No open pull requests.";
-      return "No backlog items.";
-    }
+    if (this.#groupSupported && plain) return emptyGroup[this.#group];
     if (this.#listed || plain) return "No open work in your repositories.";
     if (this.#page) {
       if (this.#section === "work") return "No matching work.";
@@ -612,6 +658,9 @@ export class WorkList {
       this.#group,
       this.#groupCounts,
       this.#listed || !!state.kept || this.#groupSupported === false,
+      this.#scope,
+      (state.authority?.workIdentities?.length ?? 0) > 0,
+      live && this.#groupSupported === true,
     );
     this.#navigation.hidden = this.#listed;
     this.#facets.update(availableHosts, visibleRepositories(state), live);
@@ -619,6 +668,12 @@ export class WorkList {
     this.#default = rows[0]?.row.workId;
     const merging = this.#section === "merge" ? this.#merging(rows) : undefined;
     this.#onPick(this.#default, merging && pickLabel(merging));
+    const outside = this.#page?.groupCounts?.outside ?? 0;
+    this.#outside.hidden =
+      outside === 0 || this.#group === "outside" || !!this.#signal;
+    const outsideText = `${outside.toLocaleString()} more outside your work`;
+    if (this.#outside.textContent !== outsideText)
+      this.#outside.textContent = outsideText;
     this.#renderPager(live, rows.length);
     const orderDiffers = this.#orderDiffers();
     const key = JSON.stringify([

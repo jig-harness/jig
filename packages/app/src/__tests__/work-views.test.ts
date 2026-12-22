@@ -130,7 +130,7 @@ test("Work keeps the active keyset page across health updates and rereads unknow
     await until(() => !!work.root.textContent?.includes(second.title));
     work.update(fixture.batch(), undefined);
     expect(work.root.querySelector(".list-summary")?.textContent).toContain(
-      "1 item",
+      "1 item · Page 2",
     );
     expect(fixture.starts).toEqual([undefined, "page-two"]);
     pageTwo = {
@@ -729,14 +729,19 @@ test("Work starts with active work and search can jump to another group", async 
     const group = Reflect.get(filter ?? {}, "group");
     return {
       ...scope,
-      items: group === "backlog" ? [second] : [],
+      items: group === "outside" ? [second] : [],
       page: {
         ...snapshot.page,
         hasMore: false,
         nextCursor: null,
         totalEstimate: 0,
       },
-      groupCounts: { active: 0, pulls: 0, backlog: 1 },
+      groupCounts: {
+        active: 0,
+        pulls: 0,
+        queue: 0,
+        outside: filter?.query ? 1 : 0,
+      },
     };
   });
   const list = new WorkList(viewer, "work", () => undefined);
@@ -748,7 +753,7 @@ test("Work starts with active work and search can jump to another group", async 
           'input[type="radio"][value="active"]:checked',
         ),
     );
-    expect(calls).toEqual([{ group: "active" }]);
+    expect(calls).toEqual([{ group: "active", workScope: "mine" }]);
     const search = list.root.querySelector<HTMLInputElement>(
       'input[type="search"]',
     );
@@ -756,14 +761,22 @@ test("Work starts with active work and search can jump to another group", async 
     search.value = "second";
     search.dispatchEvent(new Event("input"));
     await until(
-      () => !!list.root.querySelector(".work-group-matches button"),
+      () =>
+        [...list.root.querySelectorAll("button")].some(
+          (item) =>
+            item.textContent === "1 more outside your work" && !item.hidden,
+        ),
       1500,
     );
-    control(list.root, "Backlog (1)").click();
+    control(list.root, "1 more outside your work").click();
     await until(() => workTitles(list).includes(second.title));
-    expect(calls.at(-1)).toEqual({ query: "second", group: "backlog" });
-    expect(new URL(location.href).searchParams.get("work")).toBe("backlog");
-    expect(window.localStorage.getItem("jig-work-group")).toBe("backlog");
+    expect(calls.at(-1)).toEqual({
+      query: "second",
+      group: "outside",
+      workScope: "mine",
+    });
+    expect(new URL(location.href).searchParams.get("work")).toBe("active");
+    expect(window.localStorage.getItem("jig-work-group")).toBe("active");
   } finally {
     list.dispose();
   }
@@ -780,11 +793,47 @@ test("Work retries an older hub with the original list filter", async () => {
   const list = new WorkList(viewer, "work", () => undefined);
   try {
     await until(() => workTitles(list).includes(first.title));
-    expect(calls).toEqual([{ group: "active" }, {}]);
+    expect(calls).toEqual([{ group: "active", workScope: "mine" }, {}]);
     expect(list.root.querySelector<HTMLElement>(".work-groups")?.hidden).toBe(
       true,
     );
   } finally {
+    list.dispose();
+  }
+});
+
+test("Work keeps the selected group when history updates are refused", async () => {
+  const { viewer, state } = setup();
+  spyOn(viewer, "list").mockResolvedValue({
+    ...scope,
+    items: [],
+    page: {
+      ...snapshot.page,
+      hasMore: false,
+      nextCursor: null,
+      totalEstimate: 0,
+    },
+    groupCounts: { active: 0, pulls: 0, queue: 0 },
+  });
+  const list = new WorkList(viewer, "work", () => undefined);
+  const push = spyOn(window.history, "pushState").mockImplementation(() => {
+    throw new Error("Address changes are unavailable");
+  });
+  try {
+    await until(
+      () => !!list.root.querySelector('input[value="active"]:checked'),
+    );
+    const queue = list.root.querySelector<HTMLInputElement>(
+      'input[value="queue"]',
+    );
+    if (!queue) throw new Error("Missing Queue control");
+    queue.checked = true;
+    queue.dispatchEvent(new Event("change"));
+    list.update(state, undefined);
+    expect(queue.checked).toBe(true);
+    expect(window.localStorage.getItem("jig-work-group")).toBe("queue");
+  } finally {
+    push.mockRestore();
     list.dispose();
   }
 });

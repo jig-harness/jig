@@ -23,6 +23,7 @@ import { FAILURE_EVENT } from "./failure-fields.ts";
 import {
   githubCloseLabelsFor,
   githubParkingFor,
+  type IssueSource,
   takeTurns,
 } from "./issue-offers.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
@@ -60,6 +61,12 @@ import {
   pushRuntimeConfig,
   startOptionalPushDelivery,
 } from "../push/runtime.ts";
+
+function viewerPickupLabels(source: IssueSource | undefined): string[] {
+  return [source?.pickupLabel, source?.linear?.pickupLabel].filter(
+    (label) => label !== undefined,
+  );
+}
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -293,7 +300,10 @@ async function serve(
     repoIcons,
   });
   const viewReads = {
-    ...workReadHandlers(views),
+    ...workReadHandlers({
+      ...views,
+      pickupLabels: viewerPickupLabels(issueSource),
+    }),
     ...rolloutStatusHandler({ ...views, rollout }),
     ...healthTotalsHandler(views),
     ...deliveredUsageHandler(views),

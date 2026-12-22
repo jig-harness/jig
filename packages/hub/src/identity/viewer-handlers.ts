@@ -66,6 +66,9 @@ export function viewerHandlers(
       manifestDigest: `sha256:${instance.manifestDigest}`,
       serverTimeMs: now(),
       ...(csrfToken ? { csrfToken } : {}),
+      ...(request.workIdentity && access.workIdentities
+        ? { workIdentities: [...access.workIdentities] }
+        : {}),
       ...(githubPickupLabel &&
       access.audience === "browser" &&
       access.principalKind === "human" &&

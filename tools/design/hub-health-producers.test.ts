@@ -18,7 +18,6 @@ import {
   PULL_READINESS_QUERY as HUB_PULL_READINESS_QUERY,
 } from "../../packages/hub/src/intake/github-queries.ts";
 import { pullFacts } from "../../packages/hub/src/intake/github-facts.ts";
-import { HUB_SCHEMA_VERSION } from "../../packages/hub/src/storage/version.ts";
 import {
   ALPHA,
   BETA,
@@ -304,7 +303,6 @@ test("cycle-time-ms measures from first launch to merge, and leaves person-merge
   const m = await startedHub(f);
   using _hub = m.hub;
   const reader = await m.grantReader(["owner/repository", "owner/other"]);
-  expect(HUB_SCHEMA_VERSION).toBe(8);
 
   // Issue opened PR #7 on ALPHA after launching at NOON - 3h.
   await m.report(ALPHA, { resultKind: "terminal", outcome: "completed" });

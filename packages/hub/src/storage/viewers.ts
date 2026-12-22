@@ -6,6 +6,7 @@
 import { sql } from "drizzle-orm/sql";
 import {
   forgeLoginFor,
+  isWorkIdentities,
   type LiveViewerGrant,
   repositoryOwner,
   type ViewerProof,
@@ -286,6 +287,11 @@ const isLogin = (value: unknown) =>
 function validViewerTerms(terms: ViewerTerms) {
   const { forgeLogin, forgeLogins, principalKind, capabilities } = terms;
   const owners = new Set(terms.repositories.map(repositoryOwner));
+  if (
+    terms.workIdentities !== undefined &&
+    (principalKind !== "human" || !isWorkIdentities(terms.workIdentities))
+  )
+    return false;
   if (forgeLogin !== undefined && (forgeLogins || !isLogin(forgeLogin)))
     return false;
   if (

@@ -60,7 +60,11 @@ const tables = [
 
 /** How many columns a later schema version added at the end of a table. An entry
  * from before it has rows without them, which read as null. */
-const added: Readonly<Record<string, number>> = { observation: 1, charge: 1 };
+const added: Readonly<Record<string, number>> = {
+  observation: 1,
+  charge: 1,
+  source_item: 1,
+};
 
 type Cell = string | number | null;
 

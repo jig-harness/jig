@@ -552,6 +552,15 @@
           "minLength": 1,
           "maxLength": 128
         },
+        "assignees": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 64
+        },
         "approval": {
           "$ref": "#/$defs/viewerApproval"
         },
@@ -1681,6 +1690,24 @@
       },
       "additionalProperties": false
     },
+    "workIdentities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "id"],
+        "properties": {
+          "source": {
+            "$ref": "common.schema.json#/$defs/subjectId"
+          },
+          "id": {
+            "$ref": "common.schema.json#/$defs/subjectId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "maxItems": 32,
+      "uniqueItems": true
+    },
     "viewerHelloReply": {
       "type": "object",
       "required": ["kind", "v", "id", "replyTo", "payload"],
@@ -1755,6 +1782,9 @@
             },
             "csrfToken": {
               "$ref": "common.schema.json#/$defs/base64UrlToken"
+            },
+            "workIdentities": {
+              "$ref": "#/$defs/workIdentities"
             },
             "githubPickupLabel": {
               "type": "string",
@@ -2074,9 +2104,20 @@
       },
       "additionalProperties": false
     },
+    "workGroup": {
+      "enum": ["active", "pulls", "queue", "outside"],
+      "type": "string"
+    },
     "workListFilter": {
       "type": "object",
       "properties": {
+        "group": {
+          "$ref": "#/$defs/workGroup"
+        },
+        "workScope": {
+          "enum": ["mine", "everyone"],
+          "type": "string"
+        },
         "repoIds": {
           "type": "array",
           "items": {
@@ -2411,6 +2452,25 @@
             },
             "page": {
               "$ref": "common.schema.json#/$defs/pageInfo"
+            },
+            "groupCounts": {
+              "type": "object",
+              "required": ["active", "pulls", "queue"],
+              "properties": {
+                "active": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "pulls": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "queue": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "outside": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false

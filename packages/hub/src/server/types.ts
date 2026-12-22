@@ -199,6 +199,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workAttemptContact?: boolean;
   readonly roundReads?: boolean;
   readonly workRounds?: boolean;
+  readonly workIdentity?: boolean;
   /** The client takes a whole Inbox in place of the one it has. */
   readonly inboxReplaced?: boolean;
   readonly repoIcons?: boolean;

@@ -53,6 +53,7 @@ import {
   type WorkGroup,
   type WorkGroupCounts,
   type WorkGroupScope,
+  type WorkGroups,
 } from "./work-groups.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -71,6 +72,7 @@ export interface WorkItem {
     readonly baseRefusal?: string;
     /** The stage no serving host had room for when it was last considered. */
     readonly waitingStage?: string;
+    readonly pickupPosition?: number;
     readonly evidenceRevision: number;
     readonly remaining: number;
   };
@@ -221,6 +223,40 @@ const changedMs = sql`(SELECT MAX(COALESCE(NULLIF(json_extract(e.body,'$.sourceU
   FROM event_record AS e WHERE e.p=i.p AND e.entity=i.item
     AND e.family IN ('trusted-confirmation','connector-hint'))`;
 
+function candidateWindow(
+  running: readonly SourceItemRef[],
+  closedSinceMs: number | undefined,
+  selection: WorkListRead | undefined,
+  groups: WorkGroups | undefined,
+) {
+  const scope = selection?.groups;
+  const selected = scope?.selected;
+  const narrowed = groups && !scope?.searchAll;
+  const groupRefs =
+    selected && selected !== "outside" ? groups?.[selected] : undefined;
+  const open = selection?.endedOnly
+    ? sql`0`
+    : narrowed
+      ? sql`${isOpen} AND ${refsIn(groupRefs?.values() ?? [])}`
+      : isOpen;
+  const includeEnded = !scope || selected === "active";
+  const source =
+    narrowed && closedSinceMs === undefined
+      ? workFromRefs(
+          new Map([
+            ...(groupRefs ?? []),
+            ...(includeEnded ? running : []).map(
+              (ref) => [workIdOf(ref) ?? "", ref] as const,
+            ),
+          ]).values(),
+        )
+      : sql`source_item AS i`;
+  const ended = includeEnded
+    ? sql`NOT ${isOpen} AND (i.closed_ms>=${closedSinceMs ?? null} OR ${refsIn(running)})`
+    : sql`0`;
+  return { source, allowed: sql`((${open}) OR (${ended}))` };
+}
+
 export function workItemOperations(
   db: Queries,
   now: () => number,
@@ -265,11 +301,13 @@ export function workItemOperations(
       remaining: bigint;
       base_refusal: string | null;
       waiting_stage: string | null;
+      pickup_position: bigint | null;
     }>(
       db,
       sql`SELECT target,evidence_rev,remaining,
         coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal,
-        json_extract(eligibility,'$.waitingStage') AS waiting_stage FROM work_order WHERE p='work' AND work_id=${workId}`,
+        json_extract(eligibility,'$.waitingStage') AS waiting_stage,
+        json_extract(eligibility,'$.pickupPosition') AS pickup_position FROM work_order WHERE p='work' AND work_id=${workId}`,
     );
     if (!row) return undefined;
     return {
@@ -277,6 +315,14 @@ export function workItemOperations(
       order: {
         ...(row.base_refusal ? { baseRefusal: row.base_refusal } : {}),
         ...(row.waiting_stage ? { waitingStage: row.waiting_stage } : {}),
+        ...(row.pickup_position === null
+          ? {}
+          : {
+              pickupPosition: storedInteger(
+                row.pickup_position,
+                "pickup position",
+              ),
+            }),
         evidenceRevision: storedInteger(
           row.evidence_rev,
           "work_order.evidence_rev",
@@ -551,20 +597,10 @@ export function workItemOperations(
     repositoryIds: readonly string[],
     closedSinceMs: number | undefined,
     search: CandidateFilter | undefined,
-    selection?: WorkListRead,
+    selection: WorkListRead | undefined,
+    groups: WorkGroups | undefined,
   ) {
-    const scope = selection?.groups;
-    const groups =
-      scope &&
-      readWorkGroups(
-        db,
-        readRows,
-        now(),
-        repositoryIds,
-        selection.linkedRepositories,
-        scope,
-      );
-    if (!repositoryIds.length) return { matching: [], revision: 0, groups };
+    if (!repositoryIds.length) return { matching: [], revision: 0 };
     const started = new Map(
       db
         .all<{ work_id: string; granted_ms: bigint; open: bigint }>(
@@ -576,28 +612,12 @@ export function workItemOperations(
     const running = [...started.values()]
       .filter(({ open }) => open === 1n)
       .flatMap(({ work_id }) => sourceItemOf(work_id) ?? []);
-    const selected = scope?.selected;
-    const narrowed = groups && !scope?.searchAll;
-    const groupRefs = selected === "pulls" ? groups?.pulls : groups?.active;
-    const open = selection?.endedOnly
-      ? sql`0`
-      : narrowed
-        ? selected === "backlog"
-          ? sql`${isOpen} AND NOT ${refsIn([...groups.active.values(), ...groups.pulls.values()])}`
-          : sql`${isOpen} AND ${refsIn(groupRefs?.values() ?? [])}`
-        : isOpen;
-    const includeEnded = !narrowed || selected === "active";
-    const source =
-      narrowed && selected !== "backlog" && closedSinceMs === undefined
-        ? workFromRefs(
-            new Map([
-              ...(groupRefs ?? []),
-              ...(includeEnded ? running : []).map(
-                (ref) => [workIdOf(ref) ?? "", ref] as const,
-              ),
-            ]).values(),
-          )
-        : sql`source_item AS i`;
+    const { source, allowed } = candidateWindow(
+      running,
+      closedSinceMs,
+      selection,
+      groups,
+    );
     let revision = 0;
     const matching = db
       .all<{
@@ -619,13 +639,7 @@ export function workItemOperations(
         sql`SELECT i.p,i.item,i.evidence_rev,${search ? sql`NULL` : changedMs} AS changed,
           ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number,i.epic_id,i.priority,i.closed_ms,i.readiness_expires,
           ${search?.linkedIssueRepositories ? mayLinkIssues(search.linkedIssueRepositories) : sql`0`} AS may_link FROM ${source}
-          WHERE ${within(repositoryIds)} AND ((${open}) OR
-            ${
-              includeEnded
-                ? sql`(NOT ${isOpen} AND (i.closed_ms>=${closedSinceMs ?? null}
-              OR ${refsIn(running)}))`
-                : sql`0`
-            })`,
+          WHERE ${within(repositoryIds)} AND ${allowed}`,
       )
       .flatMap(
         ({
@@ -646,7 +660,11 @@ export function workItemOperations(
         }) => {
           const ref = { partition: p, item };
           const workId = workIdOf(ref);
-          if (workId === undefined) return [];
+          if (
+            workId === undefined ||
+            (open === 1n && groups?.representedByPull.has(workId))
+          )
+            return [];
           revision = Math.max(
             revision,
             storedInteger(evidence_rev, "source_item.evidence_rev", 1),
@@ -691,7 +709,7 @@ export function workItemOperations(
         (a, b) =>
           b.changedAtMs - a.changedAtMs || (a.workId < b.workId ? -1 : 1),
       );
-    return { matching, revision, groups };
+    return { matching, revision };
   }
 
   function sourceChange({ partition, item }: SourceItemRef) {
@@ -747,18 +765,30 @@ export function workItemOperations(
     };
   }
 
-  function prepareWorkItems(
+  function* prepareWorkItems(
     repositoryIds: readonly string[],
     limit: number,
     closedSinceMs?: number,
     search?: CandidateFilter,
     options?: WorkListRead,
   ) {
-    const { matching, revision, groups } = candidates(
+    const scope = options?.groups;
+    const groups =
+      scope &&
+      (yield* readWorkGroups(
+        db,
+        readRows,
+        now(),
+        repositoryIds,
+        options.linkedRepositories,
+        scope,
+      ));
+    const { matching, revision } = candidates(
       repositoryIds,
       closedSinceMs,
       search,
       options,
+      groups,
     );
     const overflow = options?.rejectOverflow && matching.length > limit;
     const selected =
@@ -773,7 +803,7 @@ export function workItemOperations(
         total: matching.length,
         revision,
         ...(groups && !options?.groups?.searchAll
-          ? { groupCounts: groups.counts() }
+          ? { groupCounts: groups.counts }
           : {}),
         ...(selected ? { remaining: selected.remaining } : {}),
       },
@@ -853,12 +883,14 @@ export function workItemOperations(
       options?: WorkListRead,
     ): WorkItems {
       return readQuery(() => {
-        const found = prepareWorkItems(
-          repositoryIds,
-          limit,
-          closedSinceMs,
-          search,
-          options,
+        const found = completeWorkRead(
+          prepareWorkItems(
+            repositoryIds,
+            limit,
+            closedSinceMs,
+            search,
+            options,
+          ),
         );
         const managed = completeWorkRead(found.publications());
         const links = completeWorkRead(found.links(managed));

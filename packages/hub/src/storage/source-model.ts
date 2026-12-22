@@ -217,6 +217,8 @@ export interface SourceItemView extends SourceItemRef {
   readonly epicId: string | null;
   readonly parentId: string | null;
   readonly assignee: string | null;
+  readonly assigneeId: string | null;
+  readonly assignees: readonly string[];
   readonly author: string | null;
   readonly isDraft: boolean | null;
   readonly commentCount: number | null;

@@ -1,12 +1,14 @@
 // The Work choices keep one classification for counts, search and pagination.
 import type { WorkListFilter, WorkListReply } from "@jig/protocol/contract";
-import { sql } from "drizzle-orm/sql";
-import { type Queries, first } from "./connection.ts";
+import { type SQL, sql } from "drizzle-orm/sql";
+import type { WorkIdentities } from "../core/viewer/ports.ts";
+import { HubStorageError, type Queries } from "./connection.ts";
 import { linkedWork } from "./linked-work.ts";
 import { publicationLinks } from "./publication-links.ts";
-import type { SourceItemRef } from "./source-model.ts";
+import type { LinkedItems } from "./work-items.ts";
+import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
-import { completeWorkRead, type WorkReadRows } from "./work-read-rows.ts";
+import type { WorkReadRows } from "./work-read-rows.ts";
 
 export type WorkGroup = NonNullable<WorkListFilter["group"]>;
 export type WorkGroupCounts = NonNullable<
@@ -34,121 +36,413 @@ export const workFromRefs = (refs: Iterable<SourceItemRef>) =>
     ON i.p=json_extract(k.value,'$[0]') AND i.item=json_extract(k.value,'$[1]')`;
 
 export interface WorkGroupScope {
-  readonly visibleHostIds: readonly string[];
+  readonly principalId: string;
+  readonly identities: WorkIdentities;
+  readonly everyone: boolean;
   readonly repositoryNames: ReadonlyMap<string, string>;
+  readonly pickupLabels?: readonly string[];
 }
 
-type Ref = SourceItemRef & { workId: string; repo: string };
+type Ref = SourceItemRef & {
+  readonly workId: string;
+  readonly repo: string;
+  readonly workflow: string | null;
+  readonly assignee: string | null;
+  readonly assignee_id: string | null;
+  readonly people: string;
+  readonly author: string | null;
+};
 
-function withId(ref: SourceItemRef & { repo: string }): Ref[] {
+function readPeople(value: string): string[] {
+  const people: unknown = JSON.parse(value);
+  if (
+    !Array.isArray(people) ||
+    !people.every((id): id is string => typeof id === "string")
+  )
+    throw new HubStorageError("invalid-database", "Invalid work assignees");
+  return people;
+}
+
+function withId(ref: Omit<Ref, "workId">): Ref[] {
   const workId = workIdOf(ref);
   return workId ? [{ ...ref, workId }] : [];
 }
 
-/** Assemble the small set of work with signs of activity. The backlog is the
- * rest of the open issues in the requested repositories. */
-export function readWorkGroups(
+export interface WorkGroups {
+  readonly active: ReadonlyMap<string, SourceItemRef>;
+  readonly pulls: ReadonlyMap<string, SourceItemRef>;
+  readonly queue: ReadonlyMap<string, SourceItemRef>;
+  readonly representedByPull: ReadonlySet<string>;
+  readonly counts: WorkGroupCounts;
+  groupOf(workId: string): WorkGroup;
+}
+
+type Recorded = {
+  readonly id: string;
+  readonly started: bigint;
+  readonly handed: bigint;
+};
+
+function workRecords(db: Queries, nowMs: number, labels: readonly string[]) {
+  return db.all<Recorded>(sql`SELECT id,MAX(started) AS started,MAX(handed) AS handed FROM (
+      SELECT a.work_id AS id,1 AS started,0 AS handed FROM attempt AS a
+      WHERE a.p='work' AND (a.terminal IS NULL OR EXISTS (
+        SELECT 1 FROM work_order w WHERE w.p=a.p AND w.work_id=a.work_id
+        AND (w.next_due IS NOT NULL OR json_extract(w.eligibility,'$.waitingStage')='pickup')
+      ))
+      UNION ALL SELECT c.target,1,0 FROM control_request c WHERE c.p='work'
+        AND c.disposition IS NULL AND c.action IN ('hold','stop')
+        AND (c.request_id LIKE 'question:%' OR c.request_id LIKE 'refused:%'
+          OR EXISTS (SELECT 1 FROM attempt a WHERE a.p=c.p AND a.work_id=c.target))
+      UNION ALL SELECT work_id,0,1 FROM offer WHERE p='work' AND status='pending' AND expires_ms>${nowMs}
+      UNION ALL SELECT work_id,0,1 FROM work_order WHERE p='work'
+        AND (json_extract(eligibility,'$.waitingStage')='pickup'
+          OR json_type(eligibility,'$.pickupPosition')='integer')
+      UNION ALL SELECT 'issue:'||substr(p,9)||':'||coalesce(json_extract(item,'$[0]'),'')||':'||
+        json_extract(item,'$[1]'),0,1 FROM item_facet
+      WHERE p>='tracker:' AND p<'tracker;' AND facet='issue-label'
+        AND value_text IN (SELECT value FROM json_each(${JSON.stringify(labels)}))
+    ) GROUP BY id`);
+}
+
+function dispatchOwners(db: Queries) {
+  const rows = db.all<{ id: string; caller: string }>(sql`
+    SELECT o.work_id AS id,r.caller FROM replay AS r JOIN offer AS o
+      ON o.p=r.p AND o.offer_id=json_extract(r.outcome,'$.receipt.requestId')
+    WHERE r.p='work' AND r.operation='OP-VIEW-21' ORDER BY r.received_ms,r.op_id`);
+  return new Map(rows.map(({ id, caller }) => [id, caller]));
+}
+
+const issue = sql`i.source_kind='issue'`;
+const workStates = sql`i.workflow IN ('in-progress','blocked','queued')`;
+
+function sourceRefs(
+  db: Queries,
+  ids: readonly string[],
+  condition: SQL,
+  from = sql`source_item AS i`,
+) {
+  return db
+    .all<Omit<Ref, "workId">>(sql`
+      SELECT i.p AS partition,i.item,i.repo,i.workflow,i.assignee,i.assignee_id,i.author,
+        (SELECT coalesce(json_group_array(value_text),'[]') FROM item_facet
+          WHERE p=i.p AND item=i.item AND facet='assignee') AS people
+      FROM ${from} WHERE ${within(ids)} AND ${isOpen} AND ${condition}`)
+    .flatMap(withId);
+}
+
+function workOwnership(
+  scope: WorkGroupScope,
+  mine: boolean,
+  forgeSources: ReadonlySet<string>,
+  owners: ReadonlyMap<string, string>,
+  legacyMine: ReadonlySet<string>,
+) {
+  const isMine = (source: string, id: string | null, forge: boolean) =>
+    id !== null &&
+    scope.identities.some(
+      (identity) =>
+        identity.source === source &&
+        (forge
+          ? identity.id.toLowerCase() === id.toLowerCase()
+          : identity.id === id),
+    );
+  function assignedToMe(
+    source: string,
+    assignee: string | null,
+    assigneeId: string | null,
+    people: readonly string[],
+  ) {
+    return assigneeId !== null
+      ? isMine(source, assigneeId, false)
+      : (forgeSources.has(source) || people.length > 0) &&
+          [assignee, ...people].some((id) => isMine(source, id, true));
+  }
+  const relatedToMe = (
+    id: string,
+    source: string,
+    assignee: string | null,
+    assigneeId: string | null,
+    people: readonly string[],
+  ) => {
+    const owner = owners.get(id);
+    return (
+      !mine ||
+      legacyMine.has(id) ||
+      assignedToMe(source, assignee, assigneeId, people) ||
+      owner === scope.principalId ||
+      (owner === undefined &&
+        assignee === null &&
+        assigneeId === null &&
+        people.length === 0)
+    );
+  };
+  return {
+    isMine,
+    relatedToMe,
+    assignedToMe,
+    dispatchedByMe: (id: string) => owners.get(id) === scope.principalId,
+    legacyMine,
+  };
+}
+
+function openedForViewer(
+  peer: SourceItemView,
+  unassigned: boolean,
+  ownership: ReturnType<typeof workOwnership>,
+) {
+  const id = workIdOf(peer);
+  if (!id) return false;
+  const tracker = peer.partition.slice("tracker:".length);
+  const named =
+    ownership.legacyMine.has(id) ||
+    ownership.dispatchedByMe(id) ||
+    ownership.assignedToMe(
+      tracker,
+      peer.assignee,
+      peer.assigneeId,
+      peer.assignees,
+    );
+  return (
+    named ||
+    (unassigned &&
+      ownership.relatedToMe(
+        id,
+        tracker,
+        peer.assignee,
+        peer.assigneeId,
+        peer.assignees,
+      ))
+  );
+}
+
+function* pullIssues(
+  peers: LinkedItems | undefined,
+  name: string | undefined,
+  unassigned: boolean,
+  ownership: ReturnType<typeof workOwnership>,
+) {
+  const issues = new Set<string>();
+  const addIssue = (peer: SourceItemView) => {
+    const id = peer.kind === "issue" && workIdOf(peer);
+    if (id) issues.add(id);
+  };
+  for (const { relation, peer } of peers?.links ?? []) {
+    yield;
+    if (relation !== "blocked-by") addIssue(peer);
+  }
+  let raisedForMe = false;
+  for (const { peer, hostId, repoId } of peers?.published ?? []) {
+    yield;
+    if (hostId !== undefined && name !== repoId) continue;
+    addIssue(peer);
+    if (hostId !== undefined && peer.kind === "issue") {
+      raisedForMe ||= openedForViewer(peer, unassigned, ownership);
+    }
+  }
+  return { issues, raisedForMe };
+}
+
+function* putPulls(
+  pullRefs: readonly Ref[],
+  linked: ReadonlyMap<string, LinkedItems>,
+  repositories: readonly string[],
+  names: WorkGroupScope["repositoryNames"],
+  mine: boolean,
+  ownership: ReturnType<typeof workOwnership>,
+  pulls: Map<string, Ref>,
+  hasOpenPull: Set<string>,
+  representedByPull: Set<string>,
+) {
+  for (const pull of pullRefs) {
+    yield;
+    const { workId, repo, author } = pull;
+    const [, source = ""] = workId.split(":");
+    const peers = linked.get(workId);
+    const assignees = readPeople(pull.people);
+    const { issues, raisedForMe } = yield* pullIssues(
+      peers,
+      names.get(repo),
+      assignees.length === 0,
+      ownership,
+    );
+    const selected =
+      !mine ||
+      raisedForMe ||
+      ownership.isMine(source, author, true) ||
+      assignees.some((login) => ownership.isMine(source, login, true));
+    if (selected && repositories.includes(repo)) pulls.set(workId, pull);
+    for (const id of issues.keys()) {
+      hasOpenPull.add(id);
+      if (selected) representedByPull.add(id);
+    }
+  }
+}
+
+function putIssue(
+  ref: Ref,
+  mine: boolean,
+  ownership: ReturnType<typeof workOwnership>,
+  byId: ReadonlyMap<string, Recorded>,
+  hasOpenPull: ReadonlySet<string>,
+  active: Map<string, Ref>,
+  queue: Map<string, Ref>,
+): void {
+  const { workId, workflow, assignee, assignee_id } = ref;
+  if (hasOpenPull.has(workId)) return;
+  const source = ref.partition.slice("tracker:".length);
+  const people = readPeople(ref.people);
+  const ownAssignee = mine
+    ? ownership.legacyMine.has(workId) ||
+      ownership.assignedToMe(source, assignee, assignee_id, people)
+    : assignee !== null || assignee_id !== null || people.length !== 0;
+  const ours = ownership.relatedToMe(
+    workId,
+    source,
+    assignee,
+    assignee_id,
+    people,
+  );
+  const facts = byId.get(workId);
+  if (
+    (ours && facts?.started === 1n) ||
+    (ownAssignee && (workflow === "in-progress" || workflow === "blocked"))
+  ) {
+    active.set(workId, ref);
+  } else if (
+    (ours && facts?.handed === 1n) ||
+    (ownAssignee && workflow === "queued")
+  ) {
+    queue.set(workId, ref);
+  }
+}
+
+/** The list and the scoped feed share the same ownership and grouping rules.
+ * The complement is only enumerated for a search. */
+export function* readWorkGroups(
   db: Queries,
   readRows: WorkReadRows,
   nowMs: number,
   repositories: readonly string[],
   linkedRepositories: readonly string[],
   scope: WorkGroupScope,
-) {
-  function sourceRefs(
-    ids: readonly string[],
-    condition: ReturnType<typeof sql>,
-    from = sql`source_item AS i`,
-  ) {
-    return db
-      .all<
-        Omit<Ref, "workId">
-      >(sql`SELECT i.p AS partition,i.item,i.repo FROM ${from}
-        WHERE ${within(ids)} AND ${isOpen} AND ${condition}`)
-      .flatMap(withId);
-  }
-  const openPulls = sourceRefs(linkedRepositories, sql`i.source_kind='pull'`);
-  const managed = completeWorkRead(
-    publicationLinks(
-      readRows,
-      openPulls.map(({ workId }) => workId),
-    ),
-  );
-  const linked = completeWorkRead(
-    linkedWork(readRows, openPulls, managed, repositories),
-  );
-  const pulledIssues = new Map<string, SourceItemRef>();
-  const pullRepos = new Map(
-    openPulls.map(({ workId, repo }) => [workId, repo]),
-  );
-  for (const [id, { links, published }] of linked) {
-    for (const { relation, peer } of links) {
-      const workId =
-        relation !== "blocked-by" && peer.kind === "issue" && workIdOf(peer);
-      if (workId) pulledIssues.set(workId, peer);
-    }
-    const repositoryId = pullRepos.get(id);
-    for (const { hostId, repoId, peer } of published) {
-      if (
-        hostId !== undefined &&
-        (!scope.visibleHostIds.includes(hostId) ||
-          scope.repositoryNames.get(repositoryId ?? "") !== repoId)
-      )
-        continue;
-      const workId = peer.kind === "issue" && workIdOf(peer);
-      if (workId) pulledIssues.set(workId, peer);
-    }
-  }
+): Generator<void, WorkGroups> {
+  const mine = !scope.everyone && scope.identities.length > 0;
+  const active = new Map<string, Ref>();
+  const pulls = new Map<string, Ref>();
+  const queue = new Map<string, Ref>();
+  const representedByPull = new Set<string>();
+  const hasOpenPull = new Set<string>();
+  const groupOf = (workId: string): WorkGroup =>
+    pulls.has(workId)
+      ? "pulls"
+      : active.has(workId)
+        ? "active"
+        : queue.has(workId)
+          ? "queue"
+          : "outside";
+  const result = () => ({
+    active,
+    pulls,
+    queue,
+    representedByPull,
+    groupOf,
+    counts: { active: active.size, pulls: pulls.size, queue: queue.size },
+  });
+  if (!repositories.length) return result();
 
-  const started = db
-    .all<{ id: string }>(sql`
-      SELECT work_id AS id FROM attempt WHERE p='work'
-      UNION SELECT work_id FROM offer WHERE p='work' AND status='pending' AND expires_ms>${nowMs}
-      UNION SELECT work_id FROM work_order WHERE p='work'
-        AND json_extract(eligibility,'$.waitingStage') IS NOT NULL
-      UNION SELECT target FROM control_request WHERE p='work' AND disposition IS NULL
-        AND action IN ('hold','stop')
-    `)
-    .flatMap(({ id }) => sourceItemOf(id) ?? []);
-  const issues = sql`i.source_kind='issue'`;
-  const withPull = sourceRefs(
+  const pullRefs = sourceRefs(
+    db,
+    linkedRepositories,
+    sql`i.source_kind='pull'`,
+  );
+  const forgeSources = new Set([
+    "github.com",
+    ...pullRefs.map(({ workId }) => workId.split(":")[1] ?? ""),
+  ]);
+  const legacy = mine
+    ? scope.identities
+        .filter(({ source }) => !forgeSources.has(source))
+        .flatMap(({ source, id }) =>
+          sourceRefs(
+            db,
+            linkedRepositories,
+            sql`${issue} AND i.assignee_id IS NULL AND i.assignee IS NOT NULL
+        AND o.event_id='trusted:'||i.item
+        AND o.revision=json_extract(i.family_revision,'$.assignee.revision')`,
+            sql`observation AS o CROSS JOIN source_item AS i
+        ON i.p=o.p AND i.item=o.binding AND o.p=${`tracker:${source}`} AND o.source='tracker'
+        AND o.event_id LIKE 'trusted:%' AND json_extract(o.details,'$.observation.assigneeId')=${id}`,
+          ),
+        )
+    : [];
+  const legacyMine = new Set(legacy.map(({ workId }) => workId));
+  const ownership = workOwnership(
+    scope,
+    mine,
+    forgeSources,
+    dispatchOwners(db),
+    legacyMine,
+  );
+  yield;
+  const pullIds = pullRefs.map(({ workId }) => workId);
+  const managed = yield* publicationLinks(readRows, pullIds);
+  const linked = yield* linkedWork(
+    readRows,
+    pullRefs,
+    managed,
+    linkedRepositories,
+  );
+  yield* putPulls(
+    pullRefs,
+    linked,
     repositories,
-    issues,
-    workFromRefs(pulledIssues.values()),
+    scope.repositoryNames,
+    mine,
+    ownership,
+    pulls,
+    hasOpenPull,
+    representedByPull,
   );
-  const pulls = new Map(
-    [
-      ...openPulls.filter(({ repo }) => repositories.includes(repo)),
-      ...withPull,
-    ].map((ref) => [ref.workId, ref]),
-  );
-  const recorded = sourceRefs(repositories, issues, workFromRefs(started));
-  const inProgress = sourceRefs(
+
+  yield;
+  const records = workRecords(db, nowMs, scope.pickupLabels ?? []);
+  const byId = new Map(records.map((record) => [record.id, record]));
+  const recorded = sourceRefs(
+    db,
     repositories,
-    sql`${issues} AND i.workflow IN ('in-progress','blocked')`,
+    issue,
+    workFromRefs(records.flatMap(({ id }) => sourceItemOf(id) ?? [])),
   );
-  const active = new Map(
-    [...recorded, ...inProgress]
-      .filter(({ workId }) => !pulls.has(workId))
-      .map((ref) => [ref.workId, ref]),
-  );
-  // Pull rows and linked open issues both belong to Pull requests, but only
-  // the issues subtract from the count of open issues.
-  function counts(): WorkGroupCounts {
-    const row = first<{ count: bigint }>(
-      db,
-      sql`SELECT count(*) AS count
-      FROM source_item i WHERE ${within(repositories)} AND ${isOpen} AND i.source_kind='issue'`,
-    );
-    return {
-      active: active.size,
-      pulls: pulls.size,
-      backlog: Number(row?.count ?? 0n) - active.size - withPull.length,
-    };
+  const named = mine
+    ? scope.identities.flatMap(({ source, id }) => {
+        const identity = forgeSources.has(source)
+          ? sql`(lower(i.assignee)=${id.toLowerCase()} OR EXISTS (
+            SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item AND f.facet='assignee'
+              AND lower(f.value_text)=${id.toLowerCase()}
+          )) AND i.assignee_id IS NULL`
+          : sql`i.assignee_id=${id}`;
+        return sourceRefs(
+          db,
+          repositories,
+          sql`${issue} AND ${workStates}
+          AND i.p=${`tracker:${source}`} AND ${identity}`,
+        );
+      })
+    : sourceRefs(
+        db,
+        repositories,
+        sql`${issue} AND ${workStates} AND (i.assignee IS NOT NULL OR i.assignee_id IS NOT NULL OR EXISTS (
+          SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item AND f.facet='assignee'
+        ))`,
+      );
+  for (const ref of [
+    ...recorded,
+    ...named,
+    ...legacy.filter(({ repo }) => repositories.includes(repo)),
+  ]) {
+    yield;
+    putIssue(ref, mine, ownership, byId, hasOpenPull, active, queue);
   }
-  function groupOf(workId: string): WorkGroup {
-    if (pulls.has(workId)) return "pulls";
-    return active.has(workId) ? "active" : "backlog";
-  }
-  return { counts, groupOf, active, pulls };
+  return result();
 }

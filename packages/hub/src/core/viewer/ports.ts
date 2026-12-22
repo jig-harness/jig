@@ -53,7 +53,33 @@ export function forgeLoginFor(
 }
 
 /** Current Directory grant. The digest covers scoped membership beyond repository IDs. */
+export type WorkIdentities = Readonly<
+  NonNullable<ViewerHelloReply["payload"]["workIdentities"]>
+>;
+
+export const isWorkIdentities = (value: unknown): value is WorkIdentities => {
+  const part = (text: unknown) =>
+    typeof text === "string" && /^[A-Za-z0-9._:/-]{1,128}$/.test(text);
+  return (
+    Array.isArray(value) &&
+    value.length <= 32 &&
+    value.every(
+      (entry: unknown) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        Object.keys(entry).length === 2 &&
+        "source" in entry &&
+        "id" in entry &&
+        part(entry.source) &&
+        part(entry.id),
+    ) &&
+    new Set(value.map(({ source, id }) => JSON.stringify([source, id])))
+      .size === value.length
+  );
+};
+
 export interface LiveViewerGrant extends ForgeLogins {
+  workIdentities?: WorkIdentities;
   principalId: string;
   principalKind: "human" | "service";
   grantRevision: number;
@@ -162,6 +188,7 @@ export interface ViewerTokenDirectory {
 /** The logins are the forge attribution of a browser session, from its current
  * grant. */
 export interface ViewerAccess extends ForgeLogins {
+  workIdentities?: WorkIdentities;
   instanceId: string;
   principalId: string;
   principalKind: "human" | "service";

@@ -62,14 +62,17 @@ export const viewerPart2 = {
             maxItems: 200,
           }),
           page: Type.Ref("common.schema.json#/$defs/pageInfo"),
-          // Counts open items in scope. Search applies the other filters to all
-          // three counts. Older readers omit group and receive the original shape.
+          // Counts open work in the three choices. A search also counts
+          // matching rows outside those choices.
           groupCounts: Type.Optional(
             Type.Object(
               {
                 active: Type.Ref("common.schema.json#/$defs/nonNegSeq"),
                 pulls: Type.Ref("common.schema.json#/$defs/nonNegSeq"),
-                backlog: Type.Ref("common.schema.json#/$defs/nonNegSeq"),
+                queue: Type.Ref("common.schema.json#/$defs/nonNegSeq"),
+                outside: Type.Optional(
+                  Type.Ref("common.schema.json#/$defs/nonNegSeq"),
+                ),
               },
               { additionalProperties: false },
             ),

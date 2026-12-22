@@ -188,6 +188,16 @@ export function pullFacts(
     ...stated("title", text(pull.title, 256)),
     ...stated("url", text(pull.url, 512)),
     ...stated("author", text(object(pull.author)?.login, 128)),
+    ...stated(
+      "assignees",
+      wholeList(
+        members(
+          pull.assignees,
+          (person) => text(person.login, 128),
+          MAX_MEMBERS,
+        ),
+      ),
+    ),
     ...(typeof pull.isDraft === "boolean" ? { isDraft: pull.isDraft } : {}),
     ...stated(
       "commentCount",
@@ -315,6 +325,16 @@ export function issueFacts(
     ...stated("issueLabels", wholeList(labels)),
     ...stated("blockedBy", wholeList(blockers)),
     ...assignee,
+    ...stated(
+      "assignees",
+      wholeList(
+        members(
+          issue.assignees,
+          (person) => text(person.login, 128),
+          MAX_MEMBERS,
+        ),
+      ),
+    ),
     ...parent,
     ...stated("title", text(issue.title, 256)),
     ...stated("url", text(issue.url, 512)),

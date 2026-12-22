@@ -124,7 +124,7 @@ export async function scanWork(
   args: Parameters<ReadStorage["prepareWorkItems"]>,
   visit: (items: WorkItems["items"], links: WorkItems["links"]) => void,
 ) {
-  const found = storage.prepareWorkItems(...args);
+  const found = await sliceWorkRead(storage.prepareWorkItems(...args), turn);
   if (!found.count) return found.fields;
   await turn(true);
   const records = found.records();

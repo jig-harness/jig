@@ -7,10 +7,30 @@ type Counts = NonNullable<WorkListReply["payload"]["groupCounts"]>;
 export const workGroups = [
   ["active", "Being worked on"],
   ["pulls", "Pull requests"],
-  ["backlog", "Backlog"],
+  ["queue", "Queue"],
 ] as const satisfies readonly (readonly [WorkGroup, string])[];
 
 const storageKey = "jig-work-group";
+const scopeKey = "jig-work-scope";
+
+export type WorkScope = NonNullable<WorkListFilter["workScope"]>;
+
+export function savedWorkScope(): WorkScope {
+  try {
+    if (window.localStorage.getItem(scopeKey) === "everyone") return "everyone";
+  } catch {
+    // The preference can still be changed for the open page.
+  }
+  return "mine";
+}
+
+export function rememberWorkScope(scope: WorkScope): void {
+  try {
+    window.localStorage.setItem(scopeKey, scope);
+  } catch {
+    // The preference can still be changed for the open page.
+  }
+}
 
 function valid(value: string | null): value is WorkGroup {
   return workGroups.some(([group]) => group === value);
@@ -38,13 +58,36 @@ export function rememberWorkGroup(group: WorkGroup, push: boolean): void {
   try {
     if (push) window.history.pushState(window.history.state, "", url);
     else window.history.replaceState(window.history.state, "", url);
+  } catch {
+    // The device preference still works when address changes are disabled.
+  }
+  try {
     window.localStorage.setItem(storageKey, group);
   } catch {
-    // The choice can still be used with storage or history disabled.
+    // The address still works when storage is disabled.
   }
 }
 
-export function makeWorkGroups(pick: (group: WorkGroup) => void) {
+export function makeWorkGroups(
+  pick: (group: WorkGroup) => void,
+  chooseScope: (scope: WorkScope) => void,
+) {
+  const selector = h(
+    "select",
+    "work-scope",
+    h("option", "", "Mine"),
+    h("option", "", "Everyone"),
+  );
+  selector.setAttribute("aria-label", "Whose work");
+  selector.addEventListener("change", () => {
+    chooseScope(selector.value === "Everyone" ? "everyone" : "mine");
+  });
+  const note = h(
+    "p",
+    "work-scope-note",
+    "No accounts are linked. Showing everyone’s work.",
+  );
+
   const root = h(
     "fieldset",
     "work-groups",
@@ -62,10 +105,28 @@ export function makeWorkGroups(pick: (group: WorkGroup) => void) {
     root.append(h("label", "work-group", radio, h("span", "", label), count));
     return { group, radio, count };
   });
-  return {
+  const panel = h(
+    "div",
+    "work-choices",
+    h("div", "work-scope-line", note, selector),
     root,
-    update(group: WorkGroup, counts: Counts | undefined, hidden: boolean) {
+  );
+  return {
+    root: panel,
+    update(
+      group: WorkGroup,
+      counts: Counts | undefined,
+      hidden: boolean,
+      scope: WorkScope,
+      identified: boolean,
+      live: boolean,
+    ) {
+      panel.hidden = hidden;
       root.hidden = hidden;
+      note.hidden = !live || identified;
+      selector.value =
+        !identified || scope === "everyone" ? "Everyone" : "Mine";
+      selector.disabled = !identified;
       for (const control of controls) {
         control.radio.checked = control.group === group;
         const text = counts?.[control.group].toLocaleString() ?? "";

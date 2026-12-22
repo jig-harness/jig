@@ -65,3 +65,34 @@
     flex-wrap: nowrap;
   }
 }
+
+.work-scope-line {
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 8px;
+  margin-block-end: 4px;
+}
+
+.work-scope-note {
+  margin-inline-end: auto;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.work-scope {
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 4px;
+  border-radius: 4px;
+  font: inherit;
+}
+
+.work-outside {
+  margin-block: 4px;
+}
+
+.work-outside:has([hidden]) {
+  display: none;
+}

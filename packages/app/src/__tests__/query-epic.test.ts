@@ -26,6 +26,8 @@ test("lookup distinguishes typed shortcuts from title queries", () => {
 
 test("a person can filter and sort by all that the Hub's list knows", async () => {
   const contract: Record<keyof WorkListFilter, boolean> = {
+    group: true,
+    workScope: true,
     repoIds: true,
     hostIds: true,
     unclaimedOnly: true,

@@ -546,7 +546,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   window.addEventListener(
     "popstate",
     () => {
-      if (relayRoute(location.hash).section === route.section) paint();
+      if (relayRoute(location.hash).section !== route.section) return;
+      workList?.restoreGroupFromAddress();
+      paint();
     },
     { signal },
   );

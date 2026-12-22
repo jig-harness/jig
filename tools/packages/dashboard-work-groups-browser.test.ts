@@ -6,6 +6,7 @@ import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { buildPackage } from "./build-package.ts";
 import { forwardAsAlice, launchOptions } from "./dashboard-browser-fixture.ts";
 import { enrollmentScratch, ORIGIN } from "./hub-enrollment-fixture.ts";
+import { terms } from "./hub-viewer-requests.ts";
 import { FORGE, keepIssue, openWork, storeWork } from "./hub-work-fixture.ts";
 
 const timeout = 20_000;
@@ -29,6 +30,13 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
     dir,
   );
   await using hub = await openWork(scratch, { relay: loadRelay(dir, digest) });
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [
+      { source: FORGE, id: "alice" },
+      { source: FORGE, id: "person-1" },
+    ],
+  });
   const titles = [
     "Write the import summary",
     "Check the status report",
@@ -42,9 +50,20 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
       {
         title,
         workflowState: "in-progress",
+        assignee: "alice",
       },
     );
   }
+  await keepIssue(hub, `issue:${FORGE}:1001:89`, scratch.clock.now(), {
+    title: "Check the queue item",
+    workflowState: "queued",
+    assignee: "alice",
+  });
+  await keepIssue(hub, `issue:${FORGE}:1001:91`, scratch.clock.now(), {
+    title: "A teammate’s work",
+    workflowState: "in-progress",
+    assignee: "teammate",
+  });
   await keepIssue(hub, `issue:${FORGE}:1001:90`, scratch.clock.now(), {
     title: "Add a keyboard shortcut",
     workflowState: "backlogged",
@@ -131,19 +150,37 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
         expect(await active.isChecked()).toBe(true);
         const search = page.getByRole("searchbox", { name: "Find work" });
         await search.fill("keyboard shortcut");
-        const match = page.getByRole("button", { name: "Backlog (1)" });
+        const match = page.getByRole("button", {
+          name: "1 more outside your work",
+        });
         await match.waitFor({ timeout });
         await match.click();
         await page
           .getByRole("link", { name: "Add a keyboard shortcut" })
           .first()
           .waitFor({ timeout });
-        expect(await radio(page, "Backlog 1").isChecked()).toBe(true);
+        expect(new URL(page.url()).searchParams.get("work")).toBe("active");
+        await search.fill("");
+        await active.waitFor({ timeout });
+        const scope = page.getByRole("combobox", { name: "Whose work" });
+        await scope.selectOption("Everyone");
+        await page
+          .getByRole("link", { name: "A teammate’s work" })
+          .first()
+          .waitFor({ timeout });
+        await scope.selectOption("Mine");
+        const queue = radio(page, "Queue 1");
+        await queue.focus();
+        await page.keyboard.press("Space");
+        await page.waitForURL(/work=queue/, { timeout });
+        await page
+          .getByRole("link", { name: "Check the queue item" })
+          .first()
+          .waitFor({ timeout });
         await page.goto(`${ORIGIN}/#work`);
-        await page.waitForURL(/work=backlog/, { timeout });
-        expect(await radio(page, "Backlog 4,482").isChecked({ timeout })).toBe(
-          true,
-        );
+        await page.waitForURL(/work=queue/, { timeout });
+        await queue.waitFor({ timeout });
+        expect(await queue.isChecked()).toBe(true);
       } finally {
         await page.unrouteAll({ behavior: "ignoreErrors" });
         await page.close();
