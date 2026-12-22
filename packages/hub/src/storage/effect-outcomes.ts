@@ -229,8 +229,8 @@ export function effectOutcomeOperations(
         "work",
         ["directory"],
         (tx, opId) => {
-          if (!checkedGenerationAndGrant(tx, decidedNow(input, now)))
-            return grantStale;
+          const decided = decidedNow(input, now);
+          if (!checkedGenerationAndGrant(tx, decided)) return grantStale;
           const effect = matchingEffect(tx, input);
           if (!effect) return conflict("not-found");
           const replay = checkReplay(tx, identity, "work");
@@ -255,7 +255,7 @@ export function effectOutcomeOperations(
           else releaseSettledEffect(tx, input, state, evidence);
           if (effect.effect_kind === "launch")
             reconcileLaunchRuns(tx, input.workId, input.attempt, input.nowMs);
-          recordAttemptContact(tx, input.workId, input.attempt, input.nowMs);
+          recordAttemptContact(tx, input.workId, input.attempt, decided.nowMs);
           saveReplay(tx, identity, "work", opId, { state });
           return { ...changed, state };
         },
