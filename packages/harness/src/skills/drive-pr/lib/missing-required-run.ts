@@ -17,6 +17,7 @@ import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";
 import type { CheckRunLite, StatusLite } from "./ci-hold.ts";
+import { SKIPPED_RUN_PARK_KEY } from "./skipped-required-run.ts";
 import type { WorkflowRun } from "./status/workflow-runs.ts";
 
 /** How long after the head's push a required check may still have no run. */
@@ -377,7 +378,9 @@ export function isUnheldOutcome(stdout: string): boolean {
 
 /** Why `finish-round.ts` stops on a park `ensure` made, by what `ensure` printed. */
 export function holdParkReason(stdout: string): string {
-  return stdout.trim() === MISSING_RUN_PARK_KEY
-    ? `a required check has no run on the PR head past the grace after its push; see the ${MISSING_RUN_PARK_KEY} parked finding for the check and its workflow`
-    : "cancelled CI needs a person; see the cancelled-ci parked finding for the run and recovery";
+  if (stdout.trim() === MISSING_RUN_PARK_KEY)
+    return `a required check has no run on the PR head past the grace after its push; see the ${MISSING_RUN_PARK_KEY} parked finding for the check and its workflow`;
+  if (stdout.trim() === SKIPPED_RUN_PARK_KEY)
+    return `a required check's runs on the PR head are all skips and no real run will come; see the ${SKIPPED_RUN_PARK_KEY} parked finding for the check, its skipped run and the event`;
+  return "cancelled CI needs a person; see the cancelled-ci parked finding for the run and recovery";
 }
