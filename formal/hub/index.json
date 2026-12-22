@@ -1402,34 +1402,36 @@
       "kind": "merge.send",
       "version": 1,
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "c89a93d8c1f192f4c35a7c53353b59fceb0f5517ad5ec3dc6ffd7fa004ea60e1",
+      "specSha256": "2e58420c1204df9d79d420e63c907268f2e806fecd9ce1e201f8c86c5cab777b",
       "risk": "D",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "The dashboard publisher has signed delivery and single-writer interleaving tests.",
-      "unchangedReason": "The waiting step only records a reason on a waiting request and the next reservation drops it; a press stays valid when its base moves, but a reservation for the old base sends nothing and the press passes the same signed single-writer reserve and consume checks on the new base before any send."
+      "unchangedReason": "Only the Boundary 7 introductory sentence after OP-EFF-10 changed; merge.send specification is unchanged."
     },
     {
       "id": "OP-EXT-01",
       "kind": "chat.slack.notify",
       "version": 1,
-      "risk": "B",
+      "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "abf23a1d40406f416d95238a275092ef44a087571f6c3f46a9ca3e69116acd6a",
+      "specSha256": "fbc9a2f2ce475f99bcaa59de3ab58d8c7b143ee812b9bbe174ca388736f3cbe3",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3690"
+      "issue": "#3690",
+      "unchangedReason": "Scope moved from cutover to later; notification delivery semantics unchanged."
     },
     {
       "id": "OP-EXT-02",
       "kind": "chat.slack.action",
       "version": 1,
-      "risk": "B",
+      "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "22d83bba8ee3e4434b491f416fb814f846bae3d616bb81c61edd30f671d88ce8",
+      "specSha256": "9fa30b137bf031711b54b6cbeef7716fc854b3a948e7bd0bed1d296ae6c4ba9f",
       "disposition": "modeled",
-      "rules": ["decisions"]
+      "rules": ["decisions"],
+      "unchangedReason": "Scope moved from cutover to later; decision reception transitions in the decisions model are unchanged."
     },
     {
       "id": "OP-EXT-03",
