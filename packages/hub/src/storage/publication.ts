@@ -54,6 +54,7 @@ export const openedPullNumber = sql`CASE e.status
   WHEN 'confirmed-applied' THEN json_extract(e.evidence,'$.appliedProof.forgeRecordId')
   WHEN 'operator-resolved' THEN json_extract(e.evidence,'$.operatorDecision.appliedEvidence.targetRef') END`;
 export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
+  AND e.status IN ('confirmed-applied','operator-resolved')
   AND json_extract(e.target_body,'$.action')='pr-open' AND ${openedPullNumber} IS NOT NULL`;
 
 /** Matches `pr-open` effects whose offer targets `forge`/`repository`, whether
@@ -273,13 +274,14 @@ export type ManagedPull = Pick<OpenedPull, "workId" | "pullId" | "repoId"> &
 export function managedPulls(
   db: Queries,
   ref: SourceItemRef,
+  opened?: readonly OpenedPull[],
 ): readonly ManagedPull[] {
   const id = workIdOf(ref);
   if (id === undefined) return [];
   const own = takeoverOf(db, ref);
   const taken = own ? [{ ...own, pullId: id }] : takenFor(db, id);
   return [
-    ...readOpenedPulls(db, id),
+    ...(opened ?? readOpenedPulls(db, id)),
     ...taken.map(({ pullId, issue: workId, repo: repoId }) => ({
       workId,
       pullId,
@@ -337,18 +339,40 @@ export function managedPullsOf(
 export const allOpenedPulls = (db: Queries): readonly OpenedPull[] =>
   readOpenedPulls(db);
 
+/** Group one repository's opening effects using the same scope as a lookup
+ * by pull ID, including attempts on issues from an external tracker. */
+export function openedPullsIn(db: Queries, forge: string, repository: string) {
+  const found = new Map<string, OpenedPull[]>();
+  for (const pull of readOpenedPulls(db, undefined, sql`1`, [
+    forge,
+    repository,
+  ])) {
+    const previous = found.get(pull.pullId);
+    if (previous) previous.push(pull);
+    else found.set(pull.pullId, [pull]);
+  }
+  return found;
+}
+
 function readOpenedPulls(
   db: Queries,
   id?: string,
   among = sql`1`,
+  scope?: readonly [string, string],
 ): readonly OpenedPull[] {
-  const [kind, forge = "", repository = "", number = ""] = id?.split(":") ?? [];
+  const [kind, forge = "", repository = "", number = ""] =
+    id?.split(":") ?? (scope ? ["pull", ...scope] : []);
   const sought =
     kind === "pull"
-      ? sql`${openedPullNumber}=${number} AND ${opensPullInRepo(forge, repository)}`
+      ? sql`${id === undefined ? sql`1` : sql`${openedPullNumber}=${number}`}
+          AND ${opensPullInRepo(forge, repository)}`
       : id === undefined
         ? among
         : sql`e.work_id=${id}`;
+  const found =
+    kind === "pull" && id !== undefined
+      ? (pullId: string) => pullId === id
+      : sourceItemOf;
   return db
     .all<{
       work_id: string;
@@ -392,8 +416,7 @@ function readOpenedPulls(
               : workScope;
         const opened = pullNumber(recordId);
         const pullId = `pull:${source}:${scope}:${opened}`;
-        const found = kind === "pull" ? pullId === id : sourceItemOf(pullId);
-        return opened !== undefined && repo && found
+        return opened !== undefined && repo && found(pullId)
           ? [{ workId, attempt, pullId, repoId: repo, hostId: host_id }]
           : [];
       },

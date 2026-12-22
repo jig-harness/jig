@@ -30,14 +30,19 @@ export function blockingControls(
 ): readonly ("hold" | "stop")[] {
   const behind = takeoverOfWork(tx, workId)?.issue ?? workId;
   const ref = sourceItemOf(behind);
+  const opens = opensPull(workId);
+  // There are few active controls. Look up the effects of their targets by
+  // work ID instead of finding every opening effect before filtering controls.
   return tx
     .all<{ action: "hold" | "stop" }>(
-      sql`SELECT DISTINCT action FROM control_request WHERE p='work' AND ${controlInForce(nowMs)}
-      AND target IN (SELECT ${workId} UNION SELECT ${target} UNION SELECT ${behind}
-        UNION SELECT ${ref ? canonicalJson([ref.partition, ref.item]) : behind}
-        UNION SELECT e.work_id FROM effect AS e WHERE ${opensPull(workId)}
-        UNION SELECT o.target FROM effect AS e JOIN work_order AS o
-          ON o.p=e.p AND o.work_id=e.work_id WHERE ${opensPull(workId)})`,
+      sql`SELECT DISTINCT action FROM control_request AS c
+      WHERE c.p='work' AND ${controlInForce(nowMs)} AND (
+        c.target IN (${workId},${target},${behind},${ref ? canonicalJson([ref.partition, ref.item]) : behind})
+        OR EXISTS (SELECT 1 FROM effect AS e WHERE e.work_id=c.target AND ${opens})
+        OR EXISTS (SELECT 1 FROM work_order AS o CROSS JOIN effect AS e
+          ON e.p=o.p AND e.work_id=o.work_id
+          WHERE o.p=c.p AND o.target=c.target AND ${opens})
+      )`,
     )
     .map((row) => row.action);
 }
