@@ -11,10 +11,11 @@ import {
   UNCONFIRMED,
 } from "../intake/index.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
-import type {
-  OfferedWork,
-  RecoveredHubStorage,
-  RepoHoldLabels,
+import {
+  type OfferedWork,
+  type RecoveredHubStorage,
+  type RepoHoldLabels,
+  trackerPartition,
 } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
 import { hostChoice, type NoHost, offerToHost } from "./host-choice.ts";
@@ -35,6 +36,15 @@ import {
   anotherHubHint,
   registryHint,
 } from "./source-binding-commands.ts";
+import {
+  boundTarget,
+  dispatchTarget,
+  ensureFresh,
+  labelLinear,
+  mapDispatchRefusal,
+  requireStartable,
+  resolveBase,
+} from "../viewer/work-dispatch.ts";
 
 export interface DispatchOptions {
   readonly storage: RecoveredHubStorage;
@@ -50,6 +60,12 @@ export interface IssueName {
   /** `owner/name` in lower case. */
   readonly repo: string;
   readonly number: string;
+}
+
+/** A Linear issue by the key that Linear shows, such as `ENG-42`. */
+export interface LinearKey {
+  /** In upper case. */
+  readonly key: string;
 }
 
 /** The command line stops waiting after 30 s. */
@@ -301,7 +317,84 @@ export function createDispatch(options: DispatchOptions) {
     }
   }
 
-  return (issue: IssueName) => inTurn(() => offer(issue));
+  /** A Linear issue goes through the checks that Work makes. */
+  async function offerLinear(key: string) {
+    const source = options.source;
+    const linear = source?.linear;
+    const items = linear
+      ? storage.issuesKeyed(trackerPartition(linear.organizationId), key)
+      : [];
+    const targets = items.flatMap(({ namespace, itemId }) => {
+      const workId = `issue:${linear?.organizationId}:${namespace}:${itemId}`;
+      const target = source && dispatchTarget(workId, source);
+      return target ? [target] : [];
+    });
+    const [target, other] = targets;
+    if (!source || !target)
+      throw new RefusedCommand(
+        "not-found",
+        "no Linear team that maps to a repository of this Hub has an issue with this key",
+      );
+    if (other)
+      throw new RefusedCommand(
+        "several-issues",
+        "the Hub has read several Linear issues with this key; dispatch one from Work",
+      );
+    const { repository, number, issue, label } = target;
+    const repo = repoName(repository);
+    await boundTarget(source, target);
+    const free = storage.offerObstacle(issue.work);
+    if (!free.ok) throw mapDispatchRefusal(free.code);
+    const host = chosenHost(storage, repo, clock.wallMs(), issue.work.workId);
+    const signal = AbortSignal.timeout(READ_MS);
+    await ensureFresh(storage, source, issue.source, signal);
+    await requireStartable(target, signal);
+    const { watermark } = storage.captureSourceTarget(issue.source);
+    if (watermark < 1) throw mapDispatchRefusal("not-found");
+    const base = await resolveBase(
+      storage,
+      source,
+      repository,
+      signal,
+      clock.wallMs(),
+    );
+    if (base.holdLabels !== undefined)
+      await storage.recordRepoHoldLabels(
+        repository.repositoryId,
+        base.holdLabels,
+        base.holdLabelsObservedAtMs ?? clock.wallMs(),
+      );
+    const { baseBranch, baseSha } = base;
+    const offerId = random(16).toString("hex");
+    const offered = await storage.offerWork({
+      ...pickupTerms(issue, host, {
+        offerId,
+        watermark,
+        repo,
+        number,
+        baseBranch,
+        baseSha,
+      }),
+      checkTrackerQueue: true,
+      ...(label ? { addedLabel: label } : {}),
+    });
+    if (!offered.ok) throw mapDispatchRefusal(offered.code);
+    return {
+      workId: issue.work.workId,
+      offerId,
+      hostId: host.hostId,
+      title: storage.sourceItem(issue.source.partition, issue.source.target)
+        ?.title,
+      baseBranch,
+      baseSha,
+      linearPickupLabel: await labelLinear(target, true, signal),
+    };
+  }
+
+  return (issue: IssueName | LinearKey) =>
+    "key" in issue
+      ? inTurn(() => offerLinear(issue.key))
+      : inTurn(() => offer(issue));
 }
 
 export type Dispatch = ReturnType<typeof createDispatch>;

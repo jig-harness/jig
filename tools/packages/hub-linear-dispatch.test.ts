@@ -1,7 +1,11 @@
-// Scope: direct dispatch of a Linear issue: its states, a key without write
-// permission, races with the own pickup and a restart, and forged identities.
+// Scope: direct dispatch of a Linear issue, from Work and by the administrator's
+// command: its states, a key without write permission, races with the own
+// pickup and a restart, and forged identities.
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   createHarness,
   TRACKER,
@@ -13,8 +17,17 @@ import {
 } from "../../packages/hub/src/intake/linear-pickup-label.ts";
 import type { SourceRequest } from "../../packages/hub/src/intake/index.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
-import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
+import {
+  administrationSocket,
+  openAdministration,
+} from "../../packages/hub/src/program/administration-channel.ts";
+import { RefusedCommand } from "../../packages/hub/src/program/administration-input.ts";
+import {
+  createDispatch,
+  reofferDispatches,
+} from "../../packages/hub/src/program/dispatch.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
+import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { ORIGIN } from "./hub-enrollment-fixture.ts";
 import {
@@ -478,4 +491,119 @@ test("an explicit Linear dispatch can be rebuilt after a decline and an issue ch
     workId,
     evaluationGeneration: 2,
   });
+});
+
+/** The administrator's `dispatch` command on the same Hub. */
+function command(env: Awaited<ReturnType<typeof openLinearDispatch>>["env"]) {
+  return createDispatch({
+    storage: env.storage,
+    clock: { wallMs: env.scratch.clock.now },
+    random: randomBytes,
+    source: env.source,
+    inTurn: env.inTurn,
+  });
+}
+
+/** The code that the command refused with. */
+async function refusalOf(answer: Promise<unknown>) {
+  try {
+    await answer;
+  } catch (error) {
+    if (error instanceof RequestRefusal) return error.failure.code;
+    if (error instanceof RefusedCommand) return error.code;
+    throw error;
+  }
+  throw new Error("the command was not refused");
+}
+
+test("the dispatch command offers a Linear issue by its key once for two requests", async () => {
+  const { env, state, workId, seed } = await openLinearDispatch();
+  await using _env = env;
+  await seed("backlog");
+  const dispatch = command(env);
+  const [first, second] = await Promise.allSettled([
+    dispatch({ key: "ENG-42" }),
+    dispatch({ key: "ENG-42" }),
+  ]);
+  expect(first).toMatchObject({
+    status: "fulfilled",
+    value: { workId, title: "Sample issue", linearPickupLabel: "confirmed" },
+  });
+  expect(second.status).toBe("rejected");
+  expect(await refusalOf(dispatch({ key: "ENG-42" }))).toBe("exclusivity-held");
+  expect(state.labelWrites).toBe(1);
+  const served = await env.feed.poll(null);
+  expect(served.events).toMatchObject([
+    { kind: "work.offered", payload: { workId } },
+  ]);
+  expect(
+    await claim(
+      { hub: env.hub, host: env.host, scratch: env.scratch } as never,
+      served,
+    ),
+  ).toMatchObject({ ok: true });
+});
+
+test("the dispatch command refuses a key of an unknown team as Work does", async () => {
+  const { env, state, workId, seed } = await openLinearDispatch();
+  await using _env = env;
+  const expectedEvidenceRevision = await seed("backlog");
+  const dispatch = command(env);
+  expect(await refusalOf(dispatch({ key: "OPS-7" }))).toBe("not-found");
+  // The Hub read the issue, but its team no longer maps to a repository.
+  const { linear } = env.source;
+  Object.assign(env.source, {
+    linear: { ...linear, teams: linear?.teams.slice(1) },
+  });
+  const work = await env.dispatchRequest({
+    workId,
+    expectedEvidenceRevision,
+    idempotencyKey: "unknown-team",
+  });
+  expect(await codeOf(work)).toBe("not-found");
+  expect(await refusalOf(dispatch({ key: "ENG-42" }))).toBe("not-found");
+  // A team bound to another repository than its mapped one.
+  Object.assign(env.source, { linear });
+  state.boundRepo = OTHER_REPO.repositoryId;
+  expect(await refusalOf(dispatch({ key: "ENG-42" }))).toBe("not-found");
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  expect(state.labelWrites).toBe(0);
+});
+
+test("the administration channel passes a Linear key or a GitHub issue to the dispatch", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "jig-dispatch-name-"));
+  const databasePath = join(directory, "hub.db");
+  const named: unknown[] = [];
+  const channel = await openAdministration(
+    { databasePath, instanceId: "hub", fenceToken: 1 },
+    {
+      quarantine: () => ({ active: false }),
+      dispatch: async (name: unknown) => named.push(name),
+    } as never,
+    console.error,
+  );
+  try {
+    const send = async (issue: string) =>
+      (await (
+        await fetch("http://localhost/", {
+          unix: administrationSocket(databasePath),
+          method: "POST",
+          body: JSON.stringify({
+            command: "dispatch",
+            instanceId: "hub",
+            issue,
+          }),
+        })
+      ).json()) as { ok: boolean; code?: string };
+    expect(await send("eng-42")).toMatchObject({ ok: true });
+    expect(await send("Example-Owner/Sample#12")).toMatchObject({ ok: true });
+    expect(await send("ENG-0")).toMatchObject({ code: "invalid-request" });
+    expect(named).toEqual([
+      { key: "ENG-42" },
+      { repo: "example-owner/sample", number: "12" },
+    ]);
+  } finally {
+    await channel[Symbol.asyncDispose]();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

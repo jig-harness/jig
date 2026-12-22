@@ -488,6 +488,22 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or was not read since it changed. |
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
 
+A Linear issue is named by the key that Linear shows:
+
+```sh
+bun main.js dispatch hub.json ENG-42
+```
+
+The Hub finds the key among the issues it has read of the mapped Linear teams
+(`teamRepositories`), so an issue that its listing has not reached yet is
+`not-found`. It then makes the checks of a dispatch from Work: the
+organization, the team and its binding to the mapped repository, and Linear's
+own answer whether the issue may start. It refuses with Work's codes, such as
+`not-found` for a team that maps to no repository here, `effect-forbidden` for
+an issue in Triage, `exclusivity-held` for one already offered, started or
+assigned, and `attempt-closed` for one that is done. Like Work, it then adds
+the pickup label and prints whether Linear confirmed it.
+
 `host.feed` returns the host's open offers after the position in its cursor,
 oldest first, and waits up to 30 seconds for one. An offer keeps its position
 when the Hub restarts. It leaves the feed once it is claimed, held or stopped,
