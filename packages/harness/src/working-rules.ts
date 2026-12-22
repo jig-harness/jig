@@ -5,6 +5,8 @@
 import { formatPrGuidance } from "./pr-guidance.ts";
 import type { PromptPlaces } from "./prompt.ts";
 import type { Order, OrderName } from "./protocol.ts";
+import { durationWords } from "./shared/session-deadline.ts";
+import { now } from "./time.ts";
 
 const numbered = (lines: readonly string[]): string =>
   lines.map((line, index) => `${index + 1}. ${line}`).join("\n");
@@ -142,10 +144,17 @@ function workSteps(
   }
 }
 
-/** An agent sees no clock of its own accord, and one that only hears of a limit leaves checks out for it. */
+/**
+ * An agent sees no clock of its own accord, and one that only hears of a limit
+ * leaves checks out for it. No clock time is named: a tool may tell its agent
+ * the host's local date, which must not be compared with an end in UTC. The
+ * check needs only a POSIX shell, since a managed worker runs no skill script.
+ */
 function timeRule({ execution }: Order["payload"]): string {
-  const end = Temporal.Instant.fromEpochMilliseconds(execution.deadlineAtMs);
-  return `You are stopped at ${end.toString({ smallestUnit: "second" })} (UTC), and then nothing you did is used. \`date -u\` tells you the time: look at it before you leave a check out for lack of time, and write the files of your proposal well before the end. Give a long command a time limit of its own, and leave nothing running in the background.`;
+  const { deadlineAtMs } = execution;
+  const left = Math.max(1, Math.floor((deadlineAtMs - now()) / 1_000));
+  const check = `echo $(( ${Math.floor(deadlineAtMs / 1_000)} - $(date -u +%s) ))`;
+  return `You are stopped ${durationWords(left)} after your start, and then nothing you did is used. \`${check}\` prints the seconds you have left, zero or less once the time is up: run it before you leave a check out for lack of time, go by its answer and not by a date or time you were given, and write the files of your proposal well before the end. Give a long command a time limit of its own, and leave nothing running in the background.`;
 }
 
 function pickupIssueKey(order: Order, explicit?: string): string | undefined {

@@ -133,7 +133,8 @@ export function passCommand(
  * spawned now under `deadlineSec` added, on a line of its own, to the end of
  * the argument that holds a documented pass's prompt (the one carrying the
  * pass role), after the skill's invocation. The deadline is the one the
- * driver enforces on this spawn, after the wall-clock cap's cut. A command
+ * driver enforces on this spawn, after the wall-clock cap's cut, and the
+ * line's time-left check is this skill's `time-left`. A command
  * with no documented prompt (a person's own) and a spawn without a deadline
  * are returned unchanged.
  */
@@ -143,7 +144,7 @@ export function withPassDeadline(
   nowMs?: number,
 ): string[] {
   const out = [...argv];
-  const line = deadlineLine(deadlineSec, nowMs);
+  const line = deadlineLine(deadlineSec, script("time-left"), nowMs);
   if (line === null) return out;
   for (let i = out.length - 1; i >= 0; i--) {
     const word = out[i] as string;
