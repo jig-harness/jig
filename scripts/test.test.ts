@@ -293,7 +293,7 @@ test("the suite tripwire refuses an entirely skipped full suite and preserves te
   }
 });
 
-test("a targeted run whose selected tests all skip themselves passes and names them as left to CI", () => {
+test("only a local targeted run can leave all its self-skipped tests to CI", () => {
   const root = mkdtempSync(join(tmpdir(), "jig-test-targeted-"));
   try {
     writeFileSync(
@@ -302,19 +302,43 @@ test("a targeted run whose selected tests all skip themselves passes and names t
 test.skip("skipped", () => {});
 `,
     );
-    const result = Bun.spawnSync(
-      [process.execPath, SCRIPT, "./suite.test.ts"],
-      {
+    writeFileSync(
+      join(root, "nested.test.ts"),
+      `import { describe, test } from "bun:test";\ndescribe("nested", () => {
+  test.skip("nested skip", () => {});
+});\n`,
+    );
+    const selected = ["./suite.test.ts", "./nested.test.ts"];
+    for (const [label, args, ci, status] of [
+      ["local targeted", selected, "", 0],
+      ["CI targeted", selected, "true", 1],
+      ["full suite", [], "", 1],
+      ["explicit full suite", ["./"], "", 1],
+      ["sharded suite", ["--shard=1/1", ...selected], "", 1],
+      ["name-filtered suite", [...selected, "-t", "^skipped$"], "", 1],
+      ["unmatched tests", [...selected, "-t", "missing name"], "", 1],
+    ] as const) {
+      const result = Bun.spawnSync([process.execPath, SCRIPT, ...args], {
         cwd: root,
-        env: { ...process.env, RESOURCE_LOCK_BYPASS: "1" },
+        env: {
+          ...process.env,
+          CI: ci,
+          JIG_TEST_DURATION_CHECK: "0",
+          RESOURCE_LOCK_BYPASS: "1",
+        },
         stdout: "pipe",
         stderr: "pipe",
-      },
-    );
-    expectSpawnExit(result, 0, "self-skipping targeted run");
-    expect(result.stdout.toString()).toContain(
-      "0 of 1 test case(s) executed (1 skipped); left to CI: suite.test.ts",
-    );
+      });
+      expectSpawnExit(result, status, label);
+      const stdout = result.stdout.toString();
+      if (status === 0) {
+        expect(stdout).toMatch(
+          /0 of 2 test case\(s\) executed \(2 skipped\); left to CI: (nested\.test\.ts suite\.test\.ts|suite\.test\.ts nested\.test\.ts)$/m,
+        );
+      } else {
+        expect(stdout).not.toContain("left to CI:");
+      }
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

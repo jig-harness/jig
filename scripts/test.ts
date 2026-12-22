@@ -359,9 +359,12 @@ export function runCost(
   );
 }
 
+const inCi = (env: Record<string, string | undefined>): boolean =>
+  env.CI === "1" || env.CI === "true";
+
 /** Whether the lock bypasses admission, as it does in CI or when told to. */
 const lockBypassed = (env: Record<string, string | undefined>): boolean =>
-  env.CI === "1" || env.CI === "true" || env.RESOURCE_LOCK_BYPASS === "1";
+  inCi(env) || env.RESOURCE_LOCK_BYPASS === "1";
 
 /** The lock's environment: the caller's, with this suite's default wait and run cost. */
 export function lockEnv(
@@ -423,6 +426,23 @@ function allSkipped(
     .filter((suite) => suite.depth === 0 && suite.skipped > 0)
     .map((suite) => suite.name);
   return suites.length ? { skipped: parsed.skipped, suites } : null;
+}
+
+/** Only explicit test files; name filters also report unselected cases as skipped. */
+function localFileSelection(
+  extra: readonly string[],
+  nightly: boolean,
+): boolean {
+  const { options, paths } = parseTestArgs(extra);
+  return (
+    !nightly &&
+    !inCi(process.env) &&
+    paths.length > 0 &&
+    paths.every((path) => TEST_FILE.test(path)) &&
+    !["--shard", "--test-name-pattern", "-t"].some((name) =>
+      optionGiven(options, name),
+    )
+  );
 }
 
 /**
@@ -514,7 +534,7 @@ if (import.meta.main)
         status,
         report,
         nightly,
-        parseTestArgs(extra).paths.length > 0,
+        localFileSelection(extra, nightly),
       );
     } finally {
       const copyTo = process.env[JUNIT_COPY_ENV]?.trim();
