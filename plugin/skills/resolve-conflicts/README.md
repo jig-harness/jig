@@ -17,7 +17,7 @@ a merge commit with `-m` requires manual resolution and validation; Git does
 not reliably retain the selected parent, so the mapper refuses to certify it.
 Merge commits recreated by a rebase using `--rebase-merges` are supported. It names
 the role of each side, maps the conflicts, regenerates derived files, records
-decisions, and checks for dropped changes. The
+decisions, and checks for dropped changes and restored deletions. The
 [agent procedure](SKILL.md) gives the commands and exit codes.
 
 ## A base that was squash-merged beneath the branch
