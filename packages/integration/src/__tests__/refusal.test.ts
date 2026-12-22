@@ -245,7 +245,7 @@ describe("a refused batch", () => {
               id: string;
             };
             starts += 1;
-            const now = Date.now();
+            const now = options.clock?.wallMs() ?? Date.now();
             return body("intake.inventory.start", {
               kind: "intake.inventory.boundary",
               v: 1,

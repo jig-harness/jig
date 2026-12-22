@@ -91,7 +91,7 @@ describe("a recorded gap", () => {
 
       reads.length = 0;
       sent.length = 0;
-      const before = Date.now();
+      const before = options.clock?.wallMs() ?? Date.now();
       const repaired = await poll({ ...run, repair: true });
       expect(reads).toEqual([{ cursor: "2", until: "3" }]);
       expect(sent).toEqual(["item-2"]);
@@ -446,7 +446,9 @@ describe("an unfinished inventory scan", () => {
         }
         const { id } = read(wire, "intake.inventory.start") as { id: string };
         state.starts += 1;
-        const issuedAtMs = Date.now() - (state.expired ? 900_001 : 0);
+        const issuedAtMs =
+          (options.clock?.wallMs() ?? Date.now()) -
+          (state.expired ? 900_001 : 0);
         return body("intake.inventory.start", {
           kind: "intake.inventory.boundary",
           v: 1,
