@@ -73,6 +73,7 @@ import {
   createLinearStartCheck,
 } from "../intake/linear-pickup-label.ts";
 import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
+import { createLinearIssueLister } from "../intake/linear-listing.ts";
 import { startDeliveryRepair } from "../intake/delivery-repair.ts";
 import { targetNamespace } from "../intake/targets.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
@@ -159,12 +160,28 @@ export const KEYS = {
   linear: "linear-reads",
   linearBackground: "linear-reads.background",
   linearDelivery: "linear-reads.delivery",
+  linearPolling: "linear-reads.polling",
 } as const;
 
-const linearDelivery = (linear: SourcesConfig["linear"]) =>
-  linear && linear.webhookSecretFiles.length > 0 && linear.callsPerHour >= 3
-    ? Math.max(1, Math.floor(linear.callsPerHour / 10))
-    : 0;
+function linearShares(linear: SourcesConfig["linear"]) {
+  const limit = linear?.callsPerHour ?? 0;
+  if (limit < 3)
+    return { limit, background: limit, delivery: 0, polling: 0, offers: 0 };
+  const tenth = Math.max(1, Math.floor(limit / 10));
+  const delivery = linear?.webhookSecretFiles.length ? tenth : 0;
+  const offers = linear?.pickupLabel ? tenth : 0;
+  const polling = Math.min(
+    limit - delivery - offers - 1,
+    Math.max(1, Math.floor(limit / 5)),
+  );
+  return {
+    limit,
+    background: limit - delivery - offers - polling,
+    delivery,
+    polling,
+    offers,
+  };
+}
 
 const HOUR_MS = 3_600_000;
 /** GitHub takes 5,000 requests an hour from one token. */
@@ -217,16 +234,18 @@ export function governance({
   const trust = createTimeTrust(clock, TIME_TRUST);
   const outbound = kept && { ...kept, clock, registry: registry.value };
   const github = githubBudgetLimits(config);
-  const linear = config.linear?.callsPerHour ?? 0;
-  const delivery = linearDelivery(config.linear);
-  const reserve = delivery ? Math.max(2, Math.floor(linear / 5)) : 0;
-  const parent = { key: KEYS.linear, limit: linear };
+  const { limit, background, delivery, polling, offers } = linearShares(
+    config.linear,
+  );
+  const parent = { key: KEYS.linear, limit };
+  const reserved = delivery + offers;
+  const shared = reserved
+    ? { ...parent, reserve: { key: KEYS.linearDelivery, limit: reserved } }
+    : parent;
   const parents = new Map(github.parents)
-    .set(KEYS.linearBackground, {
-      ...parent,
-      reserve: { key: KEYS.linearDelivery, limit: reserve },
-    })
-    .set(KEYS.linearDelivery, parent);
+    .set(KEYS.linearBackground, shared)
+    .set(KEYS.linearDelivery, parent)
+    .set(KEYS.linearPolling, shared);
   return {
     clock,
     trust,
@@ -248,9 +267,10 @@ export function governance({
         ),
         ...github.limits,
         [KEYS.deliveries]: 600,
-        [KEYS.linear]: linear,
-        [KEYS.linearBackground]: linear - reserve,
+        [KEYS.linear]: limit,
+        [KEYS.linearBackground]: background,
         [KEYS.linearDelivery]: delivery,
+        [KEYS.linearPolling]: polling,
       },
     }),
   };
@@ -394,14 +414,14 @@ function buildLinearSource(
   const teamRepositories = new Map(
     Object.entries(linear.teamRepositories ?? {}),
   );
+  const { limit, background, delivery, polling } = linearShares(linear);
   const reader = createLinearReader({
     ...source,
-    ...(linearDelivery(linear)
-      ? {
-          backgroundBudgetKey: KEYS.linearBackground,
-          deliveryBudgetKey: KEYS.linearDelivery,
-        }
+    ...(background < limit
+      ? { backgroundBudgetKey: KEYS.linearBackground }
       : {}),
+    ...(polling > 0 ? { pollingBudgetKey: KEYS.linearPolling } : {}),
+    ...(delivery > 0 ? { deliveryBudgetKey: KEYS.linearDelivery } : {}),
     organizationId: linear.organizationId,
     ...(teamRepositories.size > 0 ? { teamRepositories } : {}),
     ...(github
@@ -657,12 +677,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const linearLister =
     linear &&
     linearReader &&
-    createIssueLister({
+    createLinearIssueLister({
       ...notice,
-      sourceInstanceId: linear.organizationId,
+      organizationId: linear.organizationId,
       reader: linearReader,
       refresher,
-      maxPages: 20,
+      pickupLabel: linear.pickupLabel,
       repositoryFor: (teamId) => linear.teamRepositories?.[teamId] ?? null,
     });
 

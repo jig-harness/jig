@@ -86,7 +86,7 @@ test("an issue that a delivery names is read while the first listing has used it
     },
   });
   const { linearServer, clock, intake, hub } = env;
-  for (let index = 1; index <= 40; index += 1)
+  for (let index = 1; index <= 600; index += 1)
     linearServer.issues.set(
       `iss-${index}`,
       makeIssue(`iss-${index}`, { labels: [] }),
@@ -303,6 +303,7 @@ test("two readers share a durable hourly cap across a restart and an hour change
   await using env = await openLinearHub({
     callsPerHour: 10,
     linearWebhooks: true,
+    linearPickupLabel: PICKUP_LABEL,
   });
   const { hub, clock, parsed } = env;
   const budget = () =>
@@ -350,19 +351,12 @@ test("two readers share a durable hourly cap across a restart and an hour change
       n(c, KEYS.linearBackground, 12),
       n(d, KEYS.linearDelivery, 12),
     ]),
-  ).toEqual([8, 1]);
+  ).toEqual([6, 1]);
+  expect(await n(budget(), KEYS.linearPolling, 12)).toBe(2);
   await hub.restart();
   // Returning to the parent-only path reads the combined grant count.
   expect(await n(budget(), KEYS.linear, 10)).toBe(1);
   expect(await n(budget(), KEYS.linearBackground, 10)).toBe(0);
-}, 60_000);
-
-test("polling-only Linear keeps the whole allowance", async () => {
-  await using env = await openLinearHub({ callsPerHour: 10, pageSize: 50 });
-  for (let index = 1; index <= 40; index += 1)
-    env.linearServer.issues.set(`iss-${index}`, makeIssue(`iss-${index}`));
-  await using _running = env.intake.start();
-  await env.pass(() => env.linearServer.requests.length === 10, 30_000);
 }, 60_000);
 
 test("the cap applies when a reader pauses after admission across the hour", async () => {
@@ -413,10 +407,11 @@ test("the cap applies when a reader pauses after admission across the hour", asy
   await admitted.promise;
   await clock.advance(5);
   try {
-    for (let i = 0; i < 8; i++)
+    for (let i = 0; i < 7; i++)
       expect((await read(governed, KEYS.linearBackground)).ok).toBe(true);
     expect((await read(governed, KEYS.linearDelivery)).ok).toBe(true);
-    expect((await read(governed, KEYS.linear)).ok).toBe(true);
+    for (let i = 0; i < 2; i++)
+      expect((await read(governed, KEYS.linearPolling)).ok).toBe(true);
   } finally {
     resume.resolve();
   }

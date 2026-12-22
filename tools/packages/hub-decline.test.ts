@@ -11,8 +11,12 @@ import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
 import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
+import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
+import {
+  createPickups,
+  startPickups,
+} from "../../packages/hub/src/program/pickups.ts";
 import { PASSING_DECLINE_MS } from "../../packages/hub/src/storage/offer-declines.ts";
-import { startPickups } from "../../packages/hub/src/program/pickups.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
 import {
@@ -423,6 +427,144 @@ test("an explicit dispatch is offered again when its issue changes", async () =>
     workId: WORK_ID,
     offerId: expect.not.stringMatching(offerId),
   });
+});
+
+const LABEL = "ready";
+
+/** The issue is read closed, then read open again. */
+async function closeAndReopen(
+  { reads }: Offers,
+  reopened: Record<string, unknown> = {},
+  closed: Record<string, unknown> = {
+    stateReason: "COMPLETED",
+    closedAt: "2026-12-16T11:00:00Z",
+  },
+) {
+  reads.answer("JigIssue", () =>
+    issueAnswer({
+      state: "CLOSED",
+      updatedAt: "2026-12-16T11:00:00Z",
+      ...closed,
+    }),
+  );
+  await reads.refresher.refresh({ partition: PARTITION, target: TARGET });
+  reads.answer("JigIssue", () =>
+    issueAnswer({ updatedAt: "2026-12-16T12:00:00Z", ...reopened }),
+  );
+  await reads.refresher.refresh({ partition: PARTITION, target: TARGET });
+}
+
+test("a dispatch whose issue was closed is not offered again after a reopen", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await closeAndReopen(offers);
+  await offers.host.restart();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  expect((await offers.feed.poll(null)).events).toEqual([]);
+  await reofferDispatches(
+    {
+      storage: offers.hub.hub,
+      inTurn: offers.inTurn,
+      random: randomBytes,
+      clock: { wallMs: offers.scratch.clock.now },
+    },
+    offers.source,
+    new AbortController().signal,
+  );
+  expect((await offers.feed.poll(null)).events).toEqual([]);
+});
+
+test("a read that states the issue closed only by its state ends the dispatch", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await closeAndReopen(offers, {}, { stateReason: null, closedAt: null });
+  expect(offers.hub.hub.declinedDispatches()).toEqual([]);
+});
+
+test("a dispatch whose issue closes after it was listed is not renewed", async () => {
+  await using offers = await openOffers();
+  const { hub, scratch } = offers;
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await offers.host.restart();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  const [waiting] = hub.hub.declinedDispatches();
+  const { host } = hostChoice(hub.hub, scratch.clock.now()).pick(
+    ISSUE.repo,
+    undefined,
+    WORK_ID,
+  );
+  if (!waiting || !host) throw new Error("No waiting dispatch to offer");
+  await closeAndReopen(offers);
+  // Stale evidence would rebuild the offer from the reopened issue.
+  expect(
+    await hub.hub.reofferDispatch({
+      ...host,
+      previous: waiting.offer,
+      offerId: randomBytes(16).toString("hex"),
+      lifetimeMs: 60_000,
+    }),
+  ).toMatchObject({ ok: false, code: "work-unavailable" });
+});
+
+test("a declined dispatch whose issue stays open is offered again", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await offers.host.restart();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  await reofferDispatches(
+    {
+      storage: offers.hub.hub,
+      inTurn: offers.inTurn,
+      random: randomBytes,
+      clock: { wallMs: offers.scratch.clock.now },
+    },
+    offers.source,
+    new AbortController().signal,
+  );
+  const next = await eventually(
+    "a re-offer for the open issue",
+    async () => (await offers.feed.poll(null)).events[0],
+  );
+  expect(next.payload).toMatchObject({
+    workId: WORK_ID,
+    offerId: expect.not.stringMatching(offerId),
+  });
+});
+
+test("a pickup label offers an issue again after it was closed and reopened", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await closeAndReopen(offers, { labels: list([{ name: LABEL }]) });
+  const pickups = createPickups({
+    storage: offers.hub.hub,
+    clock: {
+      wallMs: offers.scratch.clock.now,
+      async sleep() {
+        await Bun.sleep(10);
+        return "elapsed";
+      },
+    },
+    random: randomBytes,
+    source: offers.source,
+    label: LABEL,
+    inTurn: offers.inTurn,
+  });
+  await pickups.evaluate(new AbortController().signal);
+  const next = await eventually(
+    "a pickup offer for the reopened issue",
+    async () => (await offers.feed.poll(null)).events[0],
+  );
+  expect(next.payload).toMatchObject({ workId: WORK_ID });
 });
 
 test("a dispatcher speaking to a Hub without the route can leave work to expire", async () => {

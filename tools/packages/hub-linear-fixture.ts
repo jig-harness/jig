@@ -9,13 +9,13 @@ import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
 import type { SourceSubject } from "../../packages/hub/src/core/source-bindings/subjects.ts";
 import type { IntakeDefect } from "../../packages/hub/src/intake/index.ts";
+import { object } from "../../packages/hub/src/server/wire.ts";
 import { connectSources } from "../../packages/hub/src/program/sources.ts";
 import {
   readSources,
   readSourceSecrets,
 } from "../../packages/hub/src/program/sources-config.ts";
 import {
-  type RecoveredHubStorage,
   repoPartition,
   trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
@@ -86,33 +86,73 @@ export function makeIssue(
   };
 }
 
+type OverrideLinear = (
+  request: LinearRequest,
+  answer: () => Response,
+) => Response | undefined | Promise<Response | undefined>;
+
 export interface LinearRequest {
   readonly authorization: string | null;
   readonly operation: string;
   readonly variables: Record<string, unknown>;
 }
 
+/** The stand-in's interpretation of the listing filters sent to Linear. */
+export function linearListingFilter(
+  operation: string,
+  variables: Record<string, unknown>,
+) {
+  type Issue = Pick<StandInIssue, "trashed" | "updatedAt" | "state" | "labels">;
+  const filter = object(variables.filter);
+  if (operation === "JigLinearChangedIssues") {
+    const updated = object(filter?.updatedAt);
+    if (typeof updated?.gte !== "string" || typeof updated?.lte !== "string")
+      return undefined;
+    const since = Temporal.Instant.from(updated.gte).epochMilliseconds;
+    const through = Temporal.Instant.from(updated.lte).epochMilliseconds;
+    return (issue: Issue) => {
+      const updatedMs = Temporal.Instant.from(
+        issue.updatedAt,
+      ).epochMilliseconds;
+      return !issue.trashed && updatedMs >= since && updatedMs <= through;
+    };
+  }
+  const label = object(object(object(filter?.labels)?.some)?.name)?.eq;
+  if (operation === "JigLinearMarkedIssues" && typeof label !== "string")
+    return undefined;
+  return (issue: Issue) =>
+    !issue.trashed &&
+    !CLOSED_TYPES.has(issue.state.type) &&
+    (typeof label !== "string" || issue.labels.includes(label));
+}
+
 function openIssuesReply(
   issues: ReadonlyMap<string, StandInIssue>,
   variables: Record<string, unknown>,
   pageSize: number,
+  operation: string,
+  newestFirst: boolean,
 ): Response {
   if (variables.team !== TEAM)
     return Response.json({
       data: { organization: { id: WORKSPACE }, team: null },
     });
-  const open = [...issues.values()]
-    .filter((issue) => !issue.trashed && !CLOSED_TYPES.has(issue.state.type))
+  const matches = linearListingFilter(operation, variables);
+  if (!matches)
+    return Response.json({ errors: [{ message: "Invalid issue filter" }] });
+  const eligible = [...issues.values()]
+    .filter(matches)
     .sort(
       (a, b) =>
-        b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id),
+        (newestFirst ? b.updatedAt.localeCompare(a.updatedAt) : 0) ||
+        a.id.localeCompare(b.id),
     );
   const start =
     typeof variables.cursor === "string"
       ? Number(variables.cursor.replace(/^page-/, ""))
       : 0;
-  const slice = open.slice(start, start + pageSize);
-  const hasNextPage = start + pageSize < open.length;
+  const slice = eligible.slice(start, start + pageSize);
+  const hasNextPage = start + pageSize < eligible.length;
   const endCursor = hasNextPage ? `page-${start + pageSize}` : null;
   return Response.json({
     data: {
@@ -120,15 +160,7 @@ function openIssuesReply(
       team: {
         id: TEAM,
         issues: {
-          nodes: slice.map((issue) => ({
-            id: issue.id,
-            trashed: issue.trashed ?? false,
-            updatedAt: issue.updatedAt,
-            labels: {
-              nodes: issue.labels.map((name) => ({ name })),
-              pageInfo: { hasNextPage: false },
-            },
-          })),
+          nodes: slice.map((issue) => issueNode(issue, 8)),
           pageInfo: { hasNextPage, endCursor },
         },
       },
@@ -136,23 +168,68 @@ function openIssuesReply(
   });
 }
 
-function allIssuesReply(issues: ReadonlyMap<string, StandInIssue>): Response {
+function allIssuesReply(
+  issues: ReadonlyMap<string, StandInIssue>,
+  variables: Record<string, unknown>,
+): Response {
   const all = [...issues.values()].filter((issue) => !issue.trashed);
+  const start =
+    typeof variables.cursor === "string" ? Number(variables.cursor) : 0;
+  const end = start + 100;
+  const hasNextPage = end < all.length;
   return Response.json({
     data: {
       organization: { id: WORKSPACE },
       team: {
         id: TEAM,
         issues: {
-          nodes: all.map((issue) => ({
+          nodes: all.slice(start, end).map((issue) => ({
             id: issue.id,
             trashed: issue.trashed ?? false,
           })),
-          pageInfo: { hasNextPage: false, endCursor: null },
+          pageInfo: {
+            hasNextPage,
+            endCursor: hasNextPage ? String(end) : null,
+          },
         },
       },
     },
   });
+}
+
+function issueNode(found: StandInIssue, limit: number) {
+  return {
+    id: found.id,
+    team: { id: TEAM },
+    identifier: found.identifier,
+    title: found.title,
+    url: found.url,
+    priority: found.priority,
+    trashed: found.trashed ?? false,
+    updatedAt: found.updatedAt,
+    completedAt: found.completedAt,
+    canceledAt: found.canceledAt,
+    state: found.state,
+    creator: found.creator,
+    assignee: found.assignee,
+    parent: found.parent,
+    labels: {
+      nodes: found.labels.slice(0, limit).map((name) => ({ name })),
+      pageInfo: { hasNextPage: found.labels.length > limit },
+    },
+    inverseRelations: {
+      nodes: found.blockedBy.slice(0, limit).map((b) => ({
+        type: "blocks",
+        issue: {
+          id: b.id,
+          identifier: b.identifier,
+          team: { id: b.teamId ?? TEAM },
+        },
+      })),
+      pageInfo: { hasNextPage: found.blockedBy.length > limit },
+    },
+    attachments: { nodes: [], pageInfo: { hasNextPage: false } },
+  };
 }
 
 function issueReply(
@@ -160,39 +237,7 @@ function issueReply(
   variables: Record<string, unknown>,
 ): Response {
   const found = issues.get(String(variables.issue ?? ""));
-  const node = found
-    ? {
-        id: found.id,
-        identifier: found.identifier,
-        title: found.title,
-        url: found.url,
-        priority: found.priority,
-        trashed: found.trashed ?? false,
-        updatedAt: found.updatedAt,
-        completedAt: found.completedAt,
-        canceledAt: found.canceledAt,
-        state: found.state,
-        creator: found.creator,
-        assignee: found.assignee,
-        parent: found.parent,
-        labels: {
-          nodes: found.labels.map((name) => ({ name })),
-          pageInfo: { hasNextPage: false },
-        },
-        inverseRelations: {
-          nodes: found.blockedBy.map((b) => ({
-            type: "blocks",
-            issue: {
-              id: b.id,
-              identifier: b.identifier,
-              team: { id: b.teamId ?? TEAM },
-            },
-          })),
-          pageInfo: { hasNextPage: false },
-        },
-        attachments: { nodes: [], pageInfo: { hasNextPage: false } },
-      }
-    : null;
+  const node = found ? issueNode(found, 64) : null;
   return Response.json({
     data: {
       organization: { id: WORKSPACE },
@@ -207,7 +252,7 @@ export function startStandInLinear(
   options: {
     pageSize?: number;
     expectedAuth?: () => string;
-    override?: ((request: LinearRequest) => Response | undefined) | undefined;
+    override?: OverrideLinear | undefined;
   } = {},
 ) {
   const issues = new Map<string, StandInIssue>();
@@ -218,12 +263,26 @@ export function startStandInLinear(
   function answerOperation(
     operation: string,
     variables: Record<string, unknown>,
+    query: string,
   ): Response {
     if (operation === "JigProbe")
       return Response.json({ data: { organization: { id: WORKSPACE } } });
-    if (operation === "JigLinearOpenIssues")
-      return openIssuesReply(issues, variables, pageSize);
-    if (operation === "JigLinearIssues") return allIssuesReply(issues);
+    if (
+      [
+        "JigLinearOpenIssues",
+        "JigLinearMarkedIssues",
+        "JigLinearChangedIssues",
+      ].includes(operation)
+    )
+      return openIssuesReply(
+        issues,
+        variables,
+        pageSize,
+        operation,
+        query.includes("orderBy: updatedAt"),
+      );
+    if (operation === "JigLinearIssues")
+      return allIssuesReply(issues, variables);
     if (operation === "JigLinearIssue") return issueReply(issues, variables);
     return Response.json({ data: null });
   }
@@ -247,9 +306,6 @@ export function startStandInLinear(
       };
       requests.push(recorded);
 
-      const custom = options.override?.(recorded);
-      if (custom) return custom;
-
       if (auth !== expectedAuth()) {
         return Response.json(
           {
@@ -264,7 +320,8 @@ export function startStandInLinear(
         );
       }
 
-      return answerOperation(operation, variables);
+      const answer = () => answerOperation(operation, variables, query);
+      return (await options.override?.(recorded, answer)) ?? answer();
     },
   });
 
@@ -289,7 +346,7 @@ export async function openLinearHub(
     pageSize?: number;
     githubPickupLabel?: string;
     linearPickupLabel?: string;
-    overrideLinear?: (request: LinearRequest) => Response | undefined;
+    overrideLinear?: OverrideLinear;
     bindTeam?: boolean;
   } = {},
 ) {
@@ -351,7 +408,6 @@ export async function openLinearHub(
   });
   const clock = createScriptedClock({ wallMs: scratch.clock.now() });
   const defects: IntakeDefect[] = [];
-  const storage = hub.hub as unknown as RecoveredHubStorage;
 
   let inFlight = 0;
   let requestsDone = 0;
@@ -390,15 +446,17 @@ export async function openLinearHub(
     }
   }
 
-  const intake = connectSources({
-    config: parsed,
-    secrets,
-    instanceId: INSTANCE,
-    storage,
-    clock,
-    fetch: routedFetch,
-    onDefect: (defect) => defects.push(defect),
-  });
+  const connectIntake = () =>
+    connectSources({
+      config: parsed,
+      secrets,
+      instanceId: INSTANCE,
+      storage: hub.hub,
+      clock,
+      fetch: routedFetch,
+      onDefect: (defect) => defects.push(defect),
+    });
+  const intake = connectIntake();
 
   const host = openHost(scratch, hub);
   await host.join({ ...request, scope: SCOPE });
@@ -417,6 +475,7 @@ export async function openLinearHub(
     clock,
     defects,
     intake,
+    connectIntake,
     parsed,
     feed,
     tokenFile: rawSources.linear.tokenFile,

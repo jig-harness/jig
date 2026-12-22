@@ -24,9 +24,11 @@ export type SourceEventFamily =
   | "pull-readiness"
   | "pull-settlement"
   | "pull-takeover"
+  | "owner-priorities"
   | "link"
   | "inventory-scan"
   | "inventory-page"
+  | "linear-listing"
   | "inventory-deletion"
   | "breaker"
   | "outbound-budget";

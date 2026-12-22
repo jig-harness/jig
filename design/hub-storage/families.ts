@@ -104,6 +104,16 @@ export const EVENT_FAMILIES = {
     writers: [],
     readers: ["OP-HOST-01", "OP-HOST-04", "OP-VIEW-02", "OP-VIEW-03"],
   },
+  "owner-priorities": {
+    name: "owner-priorities",
+    entity:
+      "The one individual setting, in the directory partition, with one revision for each change",
+    binding: "The setting itself",
+    body: "The individual priorities record with its revision, the lane weights and who handed them over, or no record once it was removed",
+    bodyFields: ["revision", "record", "weights", "actor"],
+    writers: [],
+    readers: [],
+  },
   "offered-scope": {
     name: "offered-scope",
     entity: "Acceptance work, in the work partition",
@@ -257,6 +267,15 @@ export const EVENT_FAMILIES = {
     ],
     writers: ["OP-SRC-03", "OP-SRC-04", "OP-SRC-05", "OP-SRC-08"],
     readers: [],
+  },
+  "linear-listing": {
+    name: "linear-listing",
+    entity: "Team, in the tracker workspace partition",
+    binding: "The team",
+    body: "The position in the open-issue listing and the window of changes the Hub has checked",
+    bodyFields: ["backfill", "changes"],
+    writers: ["OP-SRC-04"],
+    readers: ["OP-SRC-04"],
   },
   "inventory-scan": {
     name: "inventory-scan",

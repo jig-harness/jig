@@ -1,5 +1,6 @@
 // Scope: stand-in Linear GraphQL server (reads + claim/settlement writes +
 // mutation hooks for kill tests) for end-to-end Hub host Linear tests.
+import { linearListingFilter } from "./hub-linear-fixture.ts";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
 
@@ -429,19 +430,19 @@ export function startStandInLinearServer(
     org: OrgConfig,
     teamId: string,
     states: readonly StandInLinearState[] | undefined,
+    variables: Record<string, unknown>,
+    operation: string,
   ): Response {
     if (!states)
       return Response.json({
         data: { organization: { id: org.orgId }, team: null },
       });
-    const open = [...issues.values()].filter(
-      (i) =>
-        i.orgId === org.orgId &&
-        i.teamId === teamId &&
-        !i.trashed &&
-        i.state.type !== "completed" &&
-        i.state.type !== "canceled",
-    );
+    const matches = linearListingFilter(operation, variables);
+    if (!matches)
+      return Response.json({ errors: [{ message: "Invalid issue filter" }] });
+    const open = [...issues.values()]
+      .filter((i) => i.orgId === org.orgId && i.teamId === teamId && matches(i))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     return Response.json({
       data: {
         organization: { id: org.orgId },
@@ -449,13 +450,8 @@ export function startStandInLinearServer(
           id: teamId,
           issues: {
             nodes: open.map((i) => ({
-              id: i.id,
-              trashed: i.trashed,
-              updatedAt: i.updatedAt,
-              labels: {
-                nodes: i.labels.map((name) => ({ name })),
-                pageInfo: { hasNextPage: false },
-              },
+              ...issueNode(i),
+              team: { id: i.teamId },
             })),
             pageInfo: { hasNextPage: false, endCursor: null },
           },
@@ -549,8 +545,11 @@ export function startStandInLinearServer(
         org,
         typeof variables.id === "string" ? variables.id : "",
       );
-    if (query.includes("JigLinearOpenIssues"))
-      return openIssuesReply(org, teamId, states);
+    const listing = /^query (JigLinear(?:Open|Marked|Changed)Issues)\(/.exec(
+      query,
+    )?.[1];
+    if (listing)
+      return openIssuesReply(org, teamId, states, variables, listing);
     if (query.includes("JigLinearIssues"))
       return allIssuesReply(org, teamId, states);
     const issueId = typeof variables.issue === "string" ? variables.issue : "";

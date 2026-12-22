@@ -31,6 +31,7 @@ import {
   trackerBindingMatchesRepository,
   trackerSubject,
 } from "./issue-offers.ts";
+import type { Priorities, PriorityOrder } from "./priorities.ts";
 import {
   type Answers,
   eligibilityInput,
@@ -53,6 +54,8 @@ export interface PickupOptions {
   /** The label a person puts on a GitHub issue that the Hub may start. */
   readonly label?: string | undefined;
   readonly inTurn: InTurn;
+  /** The declared priorities. Without them the tracker's priority decides. */
+  readonly priorities?: Priorities | undefined;
 }
 
 /** How soon a decision is noticed. A look reads one number. */
@@ -122,11 +125,14 @@ export function decidePickups(
   candidates: readonly PickupCandidate[],
   meta: Pick<PickupWork, "nowMs" | "quarantine" | "hostReady">,
   answers: Answers,
-  afterRepo?: string,
+  {
+    afterRepo,
+    order,
+  }: { afterRepo?: string | undefined; order?: PriorityOrder | undefined } = {},
 ): PickupDecision {
   const servedTeams = answers.servedTeams ?? new Set<string>();
   const { evaluable, unbound } = partitionByTeam(candidates, servedTeams);
-  const input = eligibilityInput(evaluable, meta, answers);
+  const input = eligibilityInput(evaluable, meta, answers, order);
   const repos = new Set(input.repos.map(({ repo }) => repo));
   const next =
     afterRepo === undefined
@@ -147,7 +153,7 @@ export function decidePickups(
 }
 
 export function createPickups(options: PickupOptions) {
-  const { storage, clock, random, source } = options;
+  const { storage, clock, random, source, priorities } = options;
   const { repositories, linear } = source;
   const githubLabel = options.label;
   let lastOfferedRepo: string | undefined;
@@ -396,12 +402,10 @@ export function createPickups(options: PickupOptions) {
     answers: Answers,
   ): Promise<{ dueAtMs: number | null; failed: boolean }> {
     const looked = look(choice);
-    const decision = decidePickups(
-      looked.candidates,
-      looked.meta,
-      answers,
-      lastOfferedRepo,
-    );
+    const decision = decidePickups(looked.candidates, looked.meta, answers, {
+      afterRepo: lastOfferedRepo,
+      order: priorities?.order(),
+    });
     const { result } = decision;
     const byWorkId = new Map(
       looked.candidates.map((candidate) => [candidate.issue.workId, candidate]),
@@ -449,6 +453,23 @@ export function createPickups(options: PickupOptions) {
     };
   }
 
+  /** What could be offered once the bases are read. The answer with a base also
+   * tells the record of its repository, so no order counts until each is known. */
+  function offersBeforeBases({ candidates, meta }: Looked, before: Answers) {
+    const known = priorities?.knows(
+      candidates.map(
+        ({ names, issue }) => names.resolve(issue.item.item).repository,
+      ),
+    );
+    const {
+      result: { offers },
+    } = decidePickups(candidates, meta, before, {
+      order: known ? priorities?.order() : undefined,
+    });
+    if (known) priorities?.noteReady(offers.map(({ lane }) => lane));
+    return offers;
+  }
+
   /** Evaluate every marked issue once. Answers when to do it again if nothing
    * is decided until then. */
   async function evaluate(signal: AbortSignal): Promise<number | null> {
@@ -480,9 +501,7 @@ export function createPickups(options: PickupOptions) {
       bases: new Map(),
       holdLabels: initialHoldLabels,
     };
-    const {
-      result: { offers },
-    } = decidePickups(looked.candidates, looked.meta, before);
+    const offers = offersBeforeBases(looked, before);
     const wanted = policyRefreshRepos(
       offers.map(({ repo }) => repo),
       looked.candidates,

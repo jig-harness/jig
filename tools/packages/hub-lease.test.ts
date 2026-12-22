@@ -2,6 +2,7 @@
 // a Hub's real storage. The offers are written to storage by the test.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import type { OfferedTarget } from "../../packages/hub/src/work/leases.ts";
 import { reserveLaunch } from "./hub-enrollment-effects.ts";
 import {
@@ -159,6 +160,35 @@ test("one offer has one winner, and a lost reply gets the first answer again", a
       evaluationGeneration: 2,
     }),
   ).toMatchObject({ status: 409, payload: { code: "key-reused" } });
+});
+
+test("a clock set back between two signatures never makes a lease look longer than the Hub's", async () => {
+  using scratch = enrollmentScratch();
+  const w = await world(scratch);
+  await using _hub = w.hub;
+  await w.offer(w.host);
+  // Two minutes ahead when the host asks and first signs, right from then on.
+  let reads = 0;
+  const host = hostHub(w.host.state, {
+    now: () => scratch.clock.now() + (++reads <= 2 ? 2 * MINUTE : 0),
+    sleep: scratch.clock.sleep,
+  });
+  const claim = {
+    idempotencyKey: "claim-1",
+    offerId: OFFER,
+    workId: "work",
+    expectedEvidenceRevision: 1,
+    evaluationGeneration: 1,
+    grantRevision: 1,
+  };
+  const endsAtMs = scratch.clock.now() + 5 * MINUTE;
+  const grant = await host.claim(claim);
+  expect(grant.endsAtMs).toBe(endsAtMs);
+  reads = 0;
+  expect(await host.renew(grant)).toMatchObject({
+    status: "renewed",
+    endsAtMs,
+  });
 });
 
 test("another host can neither claim an offer nor renew or release its lease", async () => {

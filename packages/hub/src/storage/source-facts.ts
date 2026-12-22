@@ -4,6 +4,7 @@ import type {
   ForgeObservation,
   TrackerObservation,
 } from "@jig/protocol/contract";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { canonicalJson, trackerPartition } from "./records.ts";
 import type {
   FieldPresence,
@@ -148,6 +149,13 @@ function reported(families: readonly FactFamily[]): readonly FactFamily[] {
     fields.some(({ value }) => value !== undefined),
   );
 }
+
+/** Whether the stored tracker read in `details` states the issue closed: by
+ * its state, its close time or a finished workflow. */
+export const readsClosed = (details: SQL) =>
+  sql`(json_extract(${details},'$.observation.state')='closed'
+    OR json_extract(${details},'$.observation.closedAtMs') IS NOT NULL
+    OR json_extract(${details},'$.observation.workflowState') IN ('done','cancelled'))`;
 
 export function trackerFacts(
   o: TrackerObservation,

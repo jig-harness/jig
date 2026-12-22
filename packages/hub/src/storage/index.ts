@@ -12,6 +12,7 @@ import { inventoryOperations } from "./inventory.ts";
 import { outboundOperations } from "./outbound.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceGapOperations } from "./source-gaps.ts";
+import { linearListingOperations } from "./linear-listing-progress.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceBindingReads } from "./source-bindings.ts";
@@ -65,6 +66,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceItemOperations(db),
     ...sourceGapOperations(db),
     ...sourceListingOperations(db),
+    ...linearListingOperations(db, mutate),
     ...pullReadinessOperations(db),
     ...inventoryOperations(db, mutate),
     ...hostOperations(mutate),
@@ -98,7 +100,16 @@ export type {
   OfferTerms,
   PickupRecord,
 } from "./offers.ts";
+export type {
+  OwnerPriorities,
+  OwnerPrioritiesTerms,
+} from "./owner-priorities.ts";
 export type { KeptPickup, PickupIssue, PickupWork } from "./pickups.ts";
+export type {
+  IssueStart,
+  NamedIssue,
+  PriorityFacts,
+} from "./priority-facts.ts";
 export type { KeyedWorkClaim, WorkClaimReceipt } from "./claim.ts";
 export type {
   AdmissionReceipt,

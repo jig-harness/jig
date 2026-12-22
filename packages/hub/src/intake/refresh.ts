@@ -69,7 +69,7 @@ export interface SourceRefresher {
   refreshUnmoved(
     captured: CapturedTarget,
     signal?: AbortSignal,
-    priority?: "pickup",
+    priority?: "pickup" | "poll",
   ): Promise<RefreshResult | undefined>;
   /** Commit an answer read since `captured`, or the gap it leaves. Undefined
    * when a newer delivery overtook it. */
@@ -280,7 +280,7 @@ export function createSourceRefresher(
   async function readUnmoved(
     captured: CapturedTarget,
     signal: AbortSignal | undefined,
-    priority?: "pickup",
+    priority?: "pickup" | "poll",
   ): Promise<RefreshResult | undefined> {
     const reader = readerOf(captured);
     if (!reader) return await leaveGap(captured, "outside-scope", null);

@@ -5,6 +5,10 @@ import {
 } from "@jig/protocol/hold-labels";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
+import {
+  type KeepPriorities,
+  prioritiesRef,
+} from "./github-priorities-record.ts";
 import type { GithubRepository, ManagedBase } from "./github-reader-types.ts";
 import { priorityPolicyError } from "./github-priority.ts";
 import { BASE_QUERY } from "./github-queries.ts";
@@ -164,12 +168,14 @@ export function createHoldLabelCache() {
   };
 }
 
-/** Read a repository's managed base branch and `.config/jig.yaml` hold policy. */
+/** Read a repository's managed base branch, its `.config/jig.yaml` hold policy
+ * and its priorities record. */
 export async function readBase(
   {
     pages,
     repository,
     rememberHoldLabels,
+    keepPriorities,
   }: {
     readonly pages: PageReader;
     readonly repository: GithubRepository;
@@ -177,6 +183,7 @@ export async function readBase(
       labels: readonly string[] | null,
       observedAtMs: number,
     ) => void;
+    readonly keepPriorities: KeepPriorities;
   },
   visible: (
     answer: SourceAnswer,
@@ -195,13 +202,16 @@ export async function readBase(
       name: repository.name,
       ref: `refs/heads/${configured ?? "HEAD"}`,
       policy: issuePolicyRef(repository),
+      priorities: prioritiesRef(configured),
     },
   });
   if (!answer.ok) return answer;
+  const found = visible(answer.value, repository);
+  const errors = answerErrors(answer.value);
   const checked = validateBaseAnswer(
-    visible(answer.value, repository),
+    found,
     configured,
-    answerErrors(answer.value),
+    found ? keepPriorities(found, errors, pages) : errors,
   );
   if (!checked.ok) {
     if (checked.invalidPolicy) rememberHoldLabels(null, pages.startedAtMs);

@@ -141,7 +141,19 @@ export interface ObjectiveSpec {
   readonly share?: number;
 }
 
-export type UnallocatedPolicy = "start" | "hold" | "hold-unless-urgent";
+/** Which work outside every objective starts without a command: all, none,
+ * the urgent only, or what carries one of the labels and has at least the
+ * priority (1 Urgent to 4 Low). */
+export type UnallocatedPolicy =
+  | "start"
+  | "hold"
+  | "hold-unless-urgent"
+  | UnallocatedFilter;
+
+export interface UnallocatedFilter {
+  readonly labels?: readonly string[];
+  readonly priority?: number;
+}
 
 export interface RankingPolicy {
   readonly enforce: boolean;
@@ -150,6 +162,9 @@ export interface RankingPolicy {
   readonly epochs: LaneEpochs;
   readonly objectives?: readonly ObjectiveSpec[];
   readonly unallocatedPolicy?: UnallocatedPolicy;
+  /** The order over all repositories only: for each repository, how many
+   * starts the Hub made since its last one. */
+  readonly startsWaited?: Readonly<Record<string, number>>;
 }
 
 /** Repository-level enrollment, pause, red-base, serialization and limits state. */
@@ -258,6 +273,8 @@ export interface WorkItemState {
   readonly stall?: PickupStallState;
   /** Tracker priority (1 urgent, 2 high, 3 medium, 4 low, 0/undefined none). */
   readonly priority?: number;
+  /** The key a person knows it by, when the tracker's item ID says nothing of its age. */
+  readonly issueKey?: string;
   readonly size?: string;
   readonly labels?: readonly string[];
   /** Configured change-area key(s) matching this item's labels. */

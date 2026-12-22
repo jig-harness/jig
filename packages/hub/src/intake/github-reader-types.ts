@@ -1,5 +1,7 @@
+import type { ListedIssue } from "../storage/source-listing.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
 import type { FollowupThreads } from "./github-followup-threads.ts";
+import type { PrioritiesFile } from "./github-priorities-record.ts";
 import type { HubMark } from "./github-hub-mark.ts";
 import type { RepoIconResult } from "./github-repo-icon.ts";
 import type {
@@ -39,13 +41,7 @@ export interface GithubReaderOptions extends GovernedSource {
 
 /** One page of the open issues of a repository, newest change first. */
 export interface ListedIssues {
-  readonly issues: readonly {
-    readonly itemId: string;
-    readonly updatedAtMs: number;
-    /** All its labels, or null when the source did not list them all. */
-    readonly labels: readonly string[] | null;
-    readonly priority?: number | null;
-  }[];
+  readonly issues: readonly ListedIssue[];
   readonly next: string | null;
   /** Hold labels parsed from `.config/jig.yaml` on the base branch, or `null` when invalid. */
   readonly holdLabels?: readonly string[] | null;
@@ -86,6 +82,8 @@ export interface GithubReader extends SourceReader {
   ): Promise<ReadOutcome<ManagedBase>>;
   /** The last verified managed or default branch observed for `repository`. */
   knownBase?(repository: GithubRepository): ManagedBase | undefined;
+  /** The priorities record in the last answer that carried the base. */
+  knownPriorities?(repository: GithubRepository): PrioritiesFile | undefined;
   /** The last verified hold labels observed for `repositoryId`, or `null` when invalid. */
   holdLabels?(repositoryId: string): readonly string[] | null | undefined;
   /** Start time of the read that populated `holdLabels(repositoryId)`. */
