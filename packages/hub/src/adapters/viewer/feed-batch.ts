@@ -153,7 +153,7 @@ export function heldFeedBatches(
       !left(batch.serial, access)
       ? succeed(part)
       : // The client starts over from the cursor it saved.
-        refuse("hub-busy", "The Hub does not hold this batch any more.");
+        refuse("hub-busy", "This update is no longer available.");
   }
 
   return { hold, part: heldPart, lifetimeMs: BATCH_LIFETIME_MS };

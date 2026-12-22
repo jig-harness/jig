@@ -128,8 +128,29 @@ export function diffDashboardRoster(
   return { deltas, ...(changed ? { roster: next.members } : {}) };
 }
 
+const rosterKeys = (ids: Iterable<string>) =>
+  [...ids].sort((a, b) => a.localeCompare(b, "en"));
+
+const rosterStamp = (keys: readonly string[]) =>
+  createHash("sha256").update(JSON.stringify(keys)).digest("base64url");
+
+/** Rebuild a compact roster lost on restart or eviction. A matching stamp
+ * lets the viewer resume from its own position, including changed rows. */
+export function resumeDashboardRoster(
+  expected: string,
+  next: Awaited<ReturnType<DashboardReader>>,
+  changed: ReadonlyMap<string, unknown>,
+) {
+  if (rosterStamp(rosterKeys(next.members)) !== expected) return undefined;
+  const deltas: Delta[] = [];
+  for (const [id, row] of next.rows) {
+    if (changed.has(id)) deltas.push({ row });
+  }
+  return { deltas, roster: next.members };
+}
+
 /** A signed cursor names its small roster. If the hub no longer has the
- * roster, it asks the browser for a fresh snapshot. */
+ * roster, it can recover it when the same members are still active. */
 export function dashboardRosters() {
   const saved = new Map<string, ReadonlySet<string>>();
   const maxRosters = 512;
@@ -151,10 +172,8 @@ export function dashboardRosters() {
       return ids ? this.remember(ids) : previous;
     },
     remember(ids: Iterable<string>): string {
-      const keys = [...ids].sort((a, b) => a.localeCompare(b, "en"));
-      const stamp = createHash("sha256")
-        .update(JSON.stringify(keys))
-        .digest("base64url");
+      const keys = rosterKeys(ids);
+      const stamp = rosterStamp(keys);
       size -= saved.get(stamp)?.size ?? 0;
       saved.delete(stamp);
       saved.set(stamp, new Set(keys));

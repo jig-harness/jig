@@ -10,6 +10,7 @@ import { type CursorOwner, sameGrant, sameViewer } from "./cursor.ts";
 import {
   type DashboardReader,
   diffDashboardRoster,
+  resumeDashboardRoster,
 } from "./dashboard-roster.ts";
 import type { Delta } from "./feed-batch.ts";
 import { createInboxItems, type InboxSnapshot } from "./inbox-items.ts";
@@ -21,7 +22,8 @@ type ReadStore = Parameters<
 >[0];
 interface DashboardRead {
   readonly read: DashboardReader;
-  readonly previous: ReadonlySet<string>;
+  readonly stamp: string;
+  readonly previous: ReadonlySet<string> | undefined;
 }
 
 export type FeedAccess = ViewerAccess & {
@@ -132,10 +134,14 @@ async function readDashboardChanges(
     query.views.includes("merge"),
     query.views.includes("health"),
     moment,
-    { ids: dashboard.previous, changed: changed.work },
+    dashboard.previous
+      ? { ids: dashboard.previous, changed: changed.work }
+      : undefined,
   );
-  const delta = diffDashboardRoster(dashboard.previous, next);
-  if (delta.deltas.length > MAX_CHANGES) return empty;
+  const delta = dashboard.previous
+    ? diffDashboardRoster(dashboard.previous, next)
+    : resumeDashboardRoster(dashboard.stamp, next, changed.work);
+  if (!delta || delta.deltas.length > MAX_CHANGES) return empty;
   return { ...empty, found: { ...changed, nowMs: moment, ...delta }, inbox };
 }
 

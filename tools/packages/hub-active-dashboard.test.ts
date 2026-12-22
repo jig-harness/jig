@@ -10,6 +10,7 @@ import {
   FORGE,
   ISSUE,
   keepIssue,
+  keepPull,
   openWork,
   PULL,
   storeWork,
@@ -145,6 +146,43 @@ test("active pages keep the same compact watch cursor over a large backlog", asy
   const watch = await askChanges(hub, { cursor: lastPage.cursor }, active);
   expect(watch.status).toBe(200);
   expect(watch.payload).toMatchObject({ updates: [], removals: [] });
+});
+
+test("a restart keeps an active cursor only when the roster still matches", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const active = { ...asAlice, "x-jig-active-work": "1" };
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: FORGE, id: "alice" }],
+  });
+  const first = await askSnapshot(hub, {}, active);
+  expect(first.status).toBe(200);
+  const { cursor } = first.payload as unknown as Snapshot;
+
+  scratch.advance(1);
+  await keepPull(hub, scratch.clock.now(), undefined, {
+    facts: { title: "Revised pull request" },
+  });
+  await hub.restart();
+  const resumed = await askChanges(hub, { cursor }, active);
+  expect(resumed.status).toBe(200);
+  const batch = resumed.payload as unknown as Batch;
+  expect(batch.updates).toMatchObject([
+    { workId: PULL, title: "Revised pull request" },
+  ]);
+  expect(batch.removals).toEqual([]);
+
+  scratch.advance(1);
+  await keepIssue(hub, ISSUE, scratch.clock.now(), {
+    assignee: "alice",
+    workflowState: "in-progress",
+  });
+  await hub.restart();
+  const reset = await askChanges(hub, { cursor: batch.cursor }, active);
+  expect(reset.payload).toMatchObject({ reset: true, updates: [] });
+  const refreshed = await askSnapshot(hub, {}, active);
+  expect(ids((refreshed.payload as unknown as Snapshot).rows)).toContain(ISSUE);
 });
 
 test("the roster uses the viewer's configured forge login for its repository owner", async () => {

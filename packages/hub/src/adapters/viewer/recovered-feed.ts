@@ -849,8 +849,6 @@ export function createRecoveredFeed({
         Boolean(access.activeWork && cursor.query.views.includes("work"))
     )
       return undefined;
-    const previous = cursor.roster && rosters.get(cursor.roster);
-    if (cursor.query.activeWork && !previous) return undefined;
     return readChangesInSlices({
       storage,
       now,
@@ -858,7 +856,15 @@ export function createRecoveredFeed({
       repositoryIds: visible(access),
       scoped: within(access, cursor.query),
       query: cursor.query,
-      ...(previous ? { dashboard: { read: dashboard, previous } } : {}),
+      ...(cursor.roster
+        ? {
+            dashboard: {
+              read: dashboard,
+              stamp: cursor.roster,
+              previous: rosters.get(cursor.roster),
+            },
+          }
+        : {}),
       access,
       owner: ownerOf(access),
       cursorPosition: cursor.position,
