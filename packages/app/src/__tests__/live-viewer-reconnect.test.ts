@@ -197,6 +197,30 @@ test("a Hub that always has something new is live with its first whole answer", 
   viewer.dispose();
 });
 
+test("an old answer without a change does not make the page live", async () => {
+  let asked = 0;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (message.payload.waitMs) return pending(signal);
+      asked += 1;
+      const lateMs = asked < 3 ? 60_000 : 0;
+      return respond(message, "viewer.batch", {
+        ...heartbeat,
+        serverTimeMs: hello.serverTimeMs - lateMs,
+      });
+    }),
+  );
+  viewer.setActive(true);
+  await until(viewer, (state) => state.phase === "live");
+  viewer.dispose();
+  expect(asked).toBe(3);
+});
+
 test("a page the person comes back to does not sit out the wait after a failure", async () => {
   let down = true;
   let hellos = 0;
