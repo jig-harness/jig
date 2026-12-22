@@ -329,6 +329,29 @@ function attemptMark({ input }: PreparedRun, attempts: Attempts): string {
   );
 }
 
+/** The key that stays beside the packet `made` describes: an unchanged stamped key as is, an unstamped legacy key stamped with its recovered creation time, and otherwise `made` stamped now; any key not kept as is is written first. */
+function keepKey(
+  directory: string,
+  made: PacketKey,
+  nowMs: number,
+): Outcome<PacketKey, "write-failed"> {
+  const existing = readOwn<PacketKey>(directory, KEY_FILE);
+  if (!existing.ok) return failed("write-failed", existing.failure.reason);
+  const same = existing.value?.packet === made.packet ? existing.value : null;
+  if (same?.created_at !== undefined) return ok(same);
+  let stamped: PacketKey;
+  if (same === null) {
+    stamped = { ...made, created_at: isoFromMs(nowMs) };
+  } else {
+    const createdAt = legacyCreatedAt(directory, made.packet);
+    if (!createdAt.ok) return createdAt;
+    stamped = { ...same, created_at: createdAt.value };
+  }
+  const kept = writeOwn(directory, KEY_FILE, stamped);
+  if (!kept.ok) return kept;
+  return ok(stamped);
+}
+
 /** Make the packet from the store again and write it, with the key that stays. The key is written first and under the same lock, so a packet never lies beside an older key; an unchanged stamped key is kept as is, and an unstamped legacy key is migrated before its packet can be rewritten. */
 export function writeStudyPacket(
   { store, sealed, record, directory }: SealedStudy,
@@ -342,28 +365,9 @@ export function writeStudyPacket(
     const pairs = completePairs(facts, sealed.id, record);
     if (!pairs.ok) return pairs;
     const made = buildPacket(sealed.id, pairs.value);
-    const existing = readOwn<PacketKey>(directory, KEY_FILE);
-    if (!existing.ok) return failed("write-failed", existing.failure.reason);
-    if (existing.value?.packet === made.key.packet) {
-      if (existing.value.created_at !== undefined) {
-        key = existing.value;
-      } else {
-        const createdAt = legacyCreatedAt(directory, made.key.packet);
-        if (!createdAt.ok) return createdAt;
-        const stamped: PacketKey = {
-          ...existing.value,
-          created_at: createdAt.value,
-        };
-        const kept = writeOwn(directory, KEY_FILE, stamped);
-        if (!kept.ok) return kept;
-        key = stamped;
-      }
-    } else {
-      const stamped: PacketKey = { ...made.key, created_at: isoFromMs(nowMs) };
-      const kept = writeOwn(directory, KEY_FILE, stamped);
-      if (!kept.ok) return kept;
-      key = stamped;
-    }
+    const kept = keepKey(directory, made.key, nowMs);
+    if (!kept.ok) return kept;
+    key = kept.value;
     return ok(`${JSON.stringify(made.packet, null, 2)}\n`);
   });
   if (!path.ok) return path;
