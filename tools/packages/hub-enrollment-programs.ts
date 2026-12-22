@@ -71,9 +71,12 @@ export function enrollmentPrograms(
     expectSpawnExit({ exitCode, stdout, stderr }, code, args.join(" "));
     expect(stdout + stderr).not.toMatch(/PRIVATE KEY|credentialSecret/);
     // What another machine named must not steer the administrator's terminal.
-    expect((stdout + stderr).trimEnd()).not.toMatch(
-      /[\p{Cc}\p{Cf}\u2028\u2029]/u,
-    );
+    // Only a give-back that waits says more than one line.
+    const linesOf = (shown: string) =>
+      args[0] === "give-back" ? shown.split("\n") : [shown];
+    for (const shown of [stdout, stderr])
+      for (const line of linesOf(shown.trimEnd()))
+        expect(line).not.toMatch(/[\p{Cc}\p{Cf}\u2028\u2029]/u);
     return code === 0 ? JSON.parse(stdout.trim()) : stderr.trim();
   }
 

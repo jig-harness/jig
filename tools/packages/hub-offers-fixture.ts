@@ -96,9 +96,12 @@ export async function openOffers({
   teamRepositories,
   takeOverAuthors,
   dashboardApprovalHosts,
+  forgeId = FORGE,
 }: {
   /** The hosts whose agents are known not to reach the dashboard. */
   dashboardApprovalHosts?: readonly string[];
+  /** The forge of the repository, where a test needs GitHub's own name. */
+  forgeId?: string;
   /** The authors whose pull requests the Hub takes over. */
   takeOverAuthors?: readonly string[];
   teamRepositories?: ReadonlyMap<string, string>;
@@ -127,7 +130,10 @@ export async function openOffers({
     ...(wrapLog ? { wrapLog } : {}),
     repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
   });
-  if (partition) expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
+  if (partition)
+    expect((await hub.hub.addPartition(trackerPartition(forgeId))).ok).toBe(
+      true,
+    );
   const host = openHost(scratch, hub);
   const asked = { ...request, scope: SCOPE };
   const reads = await openReads({
@@ -136,6 +142,7 @@ export async function openOffers({
       get: (_, key) => Reflect.get(hub.hub, key, hub.hub),
     }),
     nowMs: scratch.clock.now,
+    forgeId,
     ...(teamRepositories ? { teamRepositories } : {}),
     ...(takeOverAuthors ? { takeOverAuthors } : {}),
   });
@@ -143,7 +150,7 @@ export async function openOffers({
   reads.answer("JigIssue", () => issueAnswer());
   const inTurn = takeTurns();
   const source: IssueSource = {
-    forgeId: FORGE,
+    forgeId,
     repositories: [
       { ...REPOSITORY, ...(takeOverAuthors ? { takeOverAuthors } : {}) },
     ],

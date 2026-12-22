@@ -29,7 +29,9 @@ export type Action =
   | "confirm"
   | "to-registry"
   | "from-registry"
-  | "other-hub";
+  | "other-hub"
+  | "give-back"
+  | "call-off";
 
 /** What a registry holds in which the one binding was ended and made again
  * after the store's last version. */
@@ -109,6 +111,8 @@ async function live(
         instanceId: "hub-b",
         openedAtMs: Number.MAX_SAFE_INTEGER,
       }),
+    "give-back": () => hub.markGiveBack(change, true),
+    "call-off": () => hub.markGiveBack(change, false),
     "to-registry": () => hub.moveToRegistry(SUBJECT, change.actor),
     "from-registry": async () =>
       hub.moveFromRegistry(

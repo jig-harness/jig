@@ -167,7 +167,10 @@ Detailed specifications for Boundaries 1, 2 and 3. See
   hub read another hub's mark on a pull request (`jig:hub <instanceId>`) is
   stopped until the operator confirms its owner again. An owner whose named
   registry answered with a version that the store does not hold is marked as in a
-  registry too. Other callers cannot read a hub's store
+  registry too. While an operator gives a repository back to another dispatcher,
+  the binding still holds, so that a running attempt can publish, but the hub
+  offers, claims and merges nothing new there; the binding ends once nothing is
+  open. Other callers cannot read a hub's store
   ([ADR-0035](../../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)).
 - **Registry location, format and unambiguous proof of unmanaged status:**
   - **Discovery (never from repository checkout):** Each forge organization or

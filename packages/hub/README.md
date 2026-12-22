@@ -478,6 +478,7 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `another-hub` | Another Hub [opened a pull request there](#binding-a-source), so the two may be working on the same issues. |
 | `registry-required` | The owner's bindings are [in a registry](#tighten-security-later) that the configuration no longer names. |
 | `binding-unverified` | The registry of the owner could not be read, or cannot be trusted now. |
+| `recovery-paused` | The repository is [being given back](#give-a-repository-back), or its binding ended meanwhile. |
 | `no-host`, `outside-scope` | No host is enrolled, or no host's grant names the repository. |
 | `grant-unavailable` | No host whose grant names the repository has connected with its current grant, or, with several hosts, asked for its feed in the last two minutes. |
 | `hosts-busy` | With several hosts, each host that may serve the repository has no free slot; or each one reported that none of its runners can start an agent. |
@@ -2207,8 +2208,9 @@ The Hub reads the source within half a minute, without a restart. A second
 `bind` changes nothing. A team that `teamRepositories` maps to a repository is
 bound for that repository. When you map it to another one, the Hub stops working
 the team until you `remove` the binding and `bind` it again. `list` shows each
-configured source: `served`, `not-bound`, `restore-unconfirmed`, `another-hub`,
-`registry-required` or why a registry gave no answer, and whether
+configured source: `served`, `not-bound`, `giving-back` or `given-back`
+([to another dispatcher](#give-a-repository-back)), `restore-unconfirmed`,
+`another-hub`, `registry-required` or why a registry gave no answer, and whether
 the binding is in the `hub` or in a `registry`.
 
 `bind-source hub.json remove example-owner/sample` ends a binding. It is refused
@@ -2244,6 +2246,57 @@ clear answer, `bind` is refused and changes nothing. GitHub also says "not found
 about a private repository that the token may not see, so the first `bind` says so
 in its `note`. If the owner has a registry, name it in `registries`: it then
 decides instead of the binding you made.
+
+### Give a repository back
+
+One command hands a repository to another dispatcher, such as the one that worked
+it before:
+
+```sh
+bun main.js give-back hub.json example-owner/sample
+```
+
+From that moment the Hub offers nothing of the repository, refuses a claim of an
+offer made before, takes over no pull request and sends no merge that it has not
+sent already. An attempt that runs goes on and may still publish. The command says
+on standard error what it waits for, and returns once every lease is released,
+every effect is settled and the binding has ended. Start the other dispatcher
+only when it prints the state `given-back`, never while it waits.
+
+- **`--stop`** does not let running attempts end by themselves but stops them. A
+  write that is already on its way still has to settle, and one that nothing
+  settles waits for [your decision](#decide-an-effect-that-nothing-settles).
+- **Interrupted?** The repository stays `giving-back` and gets no new work. Run
+  the command again to go on. A Hub of the release before does not know this
+  state and offers work again, so finish first. Once it is given back, another
+  run changes nothing and prints the same.
+- **`leftOpen`** lists what stays open on GitHub, as the Hub last read it: the pull
+  requests it opened or took over, and the issues that it worked on or that have
+  the [pickup label](#offers-without-the-command). The Hub changes none of them.
+  The pull requests that it opened keep the hidden comment that names it.
+  While one is open, a local run of Jig without a registry takes the repository
+  for a Hub's and refuses to work it, so merge or close them, or remove that
+  comment.
+
+Stop the other dispatcher and let its work end before you take the repository
+again. The Hub cannot see whether it still runs, so you say so:
+
+```sh
+bun main.js take-back hub.json example-owner/sample --other-stopped
+```
+
+The Hub offers the repository's items again. An issue whose attempt `--stop` ended
+has spent that attempt: the stop is lifted, and `jig hub work retry` grants one
+more. `bind-source … bind` is refused as `giving-back` or `given-back`, because it asks
+nothing about the other dispatcher. `take-back` during a give-back that still
+waits calls it off, and needs no `--other-stopped`. The `give-back` command that
+waited then ends with `called-off`, and never prints `given-back`.
+
+A Linear team has a binding of its own. While its repository is given back, the
+Hub starts none of the team's issues there; end the team's binding with
+`bind-source hub.json remove`. An owner with a [registry](#tighten-security-later)
+keeps its bindings there, so both commands are refused as `registry-in-use`:
+let the work end and change the binding in the registry.
 
 ### Tighten security later
 

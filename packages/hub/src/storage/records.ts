@@ -22,6 +22,11 @@ export function canonicalJson(value: unknown): string {
   }
 }
 
+/** Whether a key starts with `prefix`, as the range that the key's index can
+ * search. A function of the key would read every row. */
+export const startsWith = (column: string, prefix: string) =>
+  sql`(${sql.raw(column)}>=${prefix} AND ${sql.raw(column)}<${`${prefix}\u{10ffff}`})`;
+
 export function parseStoredJson(body: string | undefined): unknown {
   if (body === undefined) return undefined;
   try {
