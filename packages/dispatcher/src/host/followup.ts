@@ -8,6 +8,7 @@ import {
   DEFAULT_HOLD_LABELS,
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
+import { FOLLOWUP_COMMENTS } from "@jig/protocol/snapshot-comments";
 import type { HostHub } from "./hub.ts";
 import { parseLinearWorkId } from "../publisher/linear.ts";
 import { marksOf } from "../publisher/marks.ts";
@@ -31,8 +32,6 @@ export const FOLLOWUP_PROCEDURE = "followup";
 const TITLE_LIMIT = 256;
 const BODY_LIMIT = 32_768;
 const COMMENT_LIMIT = 8_192;
-/** The latest comments that a snapshot holds, one of them for what was filed. */
-const COMMENTS = 49;
 
 const object = (value: unknown): Json =>
   typeof value === "object" && value !== null ? (value as Json) : {};
@@ -150,17 +149,17 @@ async function read(
   requireUnheld(labels, holdLabels, itself);
   const mergedAt = Temporal.Instant.from(text(pull.merged_at));
   // The last page may hold only a few of them, so the one before it counts too.
-  const last = Math.max(1, Math.ceil(counted / COMMENTS));
+  const last = Math.max(1, Math.ceil(counted / FOLLOWUP_COMMENTS));
   const written: Json[] = [];
   for (const page of last > 1 ? [last - 1, last] : [last])
     written.push(
       ...list(
         await ask(
-          `issues/${itemId}/comments?per_page=${COMMENTS}&page=${page}`,
+          `issues/${itemId}/comments?per_page=${FOLLOWUP_COMMENTS}&page=${page}`,
         ),
       ),
     );
-  const comments = written.slice(-COMMENTS).map(commentOf);
+  const comments = written.slice(-FOLLOWUP_COMMENTS).map(commentOf);
   const directory = publisherDirectory(state);
   const { key } = marksOf(directory, repo, prNumber, mergeSha);
   const filed = list(

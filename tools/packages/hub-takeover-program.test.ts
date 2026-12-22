@@ -366,16 +366,15 @@ test.skipIf(isSkipped)(
         await agentEvent(suite, "staying");
         tracker.comment(NUMBER, FOLLOWUP);
         const { writes } = tracker;
-        // The comment changed what this run read, so it hands over nothing. The
-        // next one starts before the Hub heard of it, and the host asks first.
-        followsUp(mergeSha);
+        // A new comment alone does not end the run, and the Hub has not heard of
+        // it. The host asks first who took the follow-up, and writes nothing.
         signalIsolatedAgent(suite);
-        await world.event("released", PULL, 3);
+        await world.event("released", PULL, 2);
         expect(tracker.writes).toBe(writes);
         await world.says("Its follow-up is done");
         await world.tell();
         await world.says("Its follow-up is done");
-        expect(world.attempts(PULL)).toHaveLength(3);
+        expect(world.attempts(PULL)).toHaveLength(2);
       });
     });
   },
