@@ -22,7 +22,7 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
     "bun run --cwd packages/protocol generate",
     "bun scripts/check-context-budget.ts",
     "bun run format:check",
-    "bun run lint",
+    "bun scripts/gates-lint.ts --changed",
     "bun run typecheck",
     "bun run pins",
     ...CHECKS.map((stage) => stage.name),
@@ -38,7 +38,12 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
     "bun run build",
     "bun run packages",
   ]);
-  expect(full).toEqual([...fast, ...heavy]);
+  expect(full).toEqual([
+    ...fast.map((name) =>
+      name.replace("gates-lint.ts --changed", "gates-lint.ts"),
+    ),
+    ...heavy,
+  ]);
   // The repository checks, stated here rather than read back from CHECKS:
   // the lockstep gate first, judging install scripts before anything else.
   expect(CHECKS.map((stage) => stage.name)).toEqual([
