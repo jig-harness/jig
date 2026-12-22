@@ -596,6 +596,12 @@ frame; diagnostics go exclusively to `stderr`).
 - **Limits, Timeouts & Retries:** Frame max 16 KiB; 2s deadline; no retry on digest mismatch
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `internal-defect`
 
+A dispatcher can add `questions: true` to its request to learn whether the
+harness lets an agent ask a person. A harness that does answers with
+`questions: true`, and only to a request that has it. A harness of an older
+release refuses the request with `invalid-request`. The dispatcher then says
+nothing of questions in `OP-HOST-01`.
+
 ### `OP-WORK-02` — `pickup.execute` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -610,6 +616,18 @@ frame; diagnostics go exclusively to `stderr`).
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
+
+The dispatcher copies `mayAsk` and `answers` from the offer (`OP-HOST-01`) and
+adds nothing of its own. Only an order with `mayAsk: true` can end with
+`pickup.asked`, which carries `question`, one `parked-decision/v1` record, and
+no artifact. The harness applies the Hub's strict check of that record first: an
+invalid one gets the one correction pass of any malformed result, and then
+`worker.refused` with the question's words. The dispatcher keeps the question on
+disk before it ends the session, publishes nothing of the attempt, and reports
+the question in `OP-HOST-07`. It repeats that report in the same words after a
+restart. To a Hub that refuses the question with `invalid-request` it reports a
+failed attempt with the words. `answers` changes what the agent reads and nothing
+that it may do.
 
 ### `OP-WORK-03` — `conflict.resolve` (`v: 1`)
 

@@ -2137,6 +2137,44 @@
         "required"
       ],
       "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "accepted/harness-handshake-questions.json",
+      "schemaRef": "worker.schema.json#/$defs/harnessHandshakeRequest",
+      "expect": "accept",
+      "description": "A dispatcher asks whether the harness lets an agent ask a person"
+    },
+    {
+      "path": "accepted/pickup-order-answered.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupExecuteOrder",
+      "expect": "accept",
+      "description": "A pickup order carries a person's answer and lets the agent ask again"
+    },
+    {
+      "path": "accepted/pickup-asked.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupAskedReply",
+      "expect": "accept",
+      "description": "A pickup ends with a question for a person"
+    },
+    {
+      "path": "rejected/pickup-order-answered-by-agent.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupExecuteOrder",
+      "expect": "reject",
+      "description": "Rejects an answer that no person gave",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/answers/0/decidedBy"
+    },
+    {
+      "path": "rejected/pickup-asked-with-patch.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupAskedReply",
+      "expect": "reject",
+      "description": "Rejects a question that comes with a patch",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload"
     }
   ]
 }

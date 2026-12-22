@@ -279,11 +279,18 @@ function validHandInExtra(
   );
 }
 
+/** Ends the arguments of `check-handin` when the order lets its agent ask. */
+const MAY_ASK = "--may-ask";
+
 const COMMANDS: Readonly<
   Record<string, (args: readonly string[]) => number | Promise<number>>
 > = {
   stdio: () => stdio(place()),
-  "check-handin": ([kind, directory, commitOrMerge, ...owedArms]) => {
+  "check-handin": (args) => {
+    const asks = args.at(-1) === MAY_ASK;
+    const [kind, directory, commitOrMerge, ...owedArms] = asks
+      ? args.slice(0, -1)
+      : args;
     if (
       !kind ||
       !directory ||
@@ -293,12 +300,16 @@ const COMMANDS: Readonly<
       return refused(
         refuse(
           "invalid-request",
-          "usage: jig check-handin <order-kind> <output-directory> [<commit> | <merge-sha> <owed-arm>...]",
+          "usage: jig check-handin <order-kind> <output-directory> [<commit> | <merge-sha> <owed-arm>...] [--may-ask]",
         ),
       );
     const orderKind = kind as OrderName;
-    const checked = readHandIn(orderKind, directory);
+    const checked = readHandIn(orderKind, directory, [], asks);
     if (!checked.ok) return refused(checked);
+    if ("question" in checked.value) {
+      print("The question's format is valid.");
+      return EXIT.done;
+    }
     const problem = checkHandInExtra(
       orderKind,
       directory,
