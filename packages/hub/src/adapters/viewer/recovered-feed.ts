@@ -61,11 +61,13 @@ import {
 import { createSeenInbox, type InboxDiff } from "./seen-inbox.ts";
 import { type BoundRepository, storedRow, workRows } from "./work-rows.ts";
 import {
+  confirmActiveSnapshot,
   keepWorkSnapshot,
   persistWorkSnapshot,
   queueWorkSnapshots,
   readWorkSnapshot,
   snapshotRows,
+  workSnapshotChanged,
 } from "./work-snapshot.ts";
 
 type View = ViewerSnapshotRequest["payload"]["views"][number];
@@ -602,10 +604,7 @@ export function createRecoveredFeed({
           "grant-changed",
           "The grant changed while the Hub read it.",
         );
-      if (
-        storage.feedPurgeChanged(built.position, built.repositoryIds) ||
-        storage.workLeftSince(built.position.serial, built.repositoryIds)
-      )
+      if (workSnapshotChanged(storage, built))
         return refuse("hub-busy", "The work changed while the Hub read it.");
       const snapshot = page(
         reader,
@@ -617,14 +616,13 @@ export function createRecoveredFeed({
         allowIcons,
         initialHealth,
       );
-      // A single, still-current compact reply can confirm the whole view.
-      const current =
-        query.activeWork &&
-        storage.feedPosition(now(), built.repositoryIds).serial ===
-          built.position.serial;
-      return current && snapshot.ok
-        ? succeed({ ...snapshot.value, currentActiveWork: true })
-        : snapshot;
+      return confirmActiveSnapshot(
+        snapshot,
+        query.activeWork,
+        () =>
+          storage.feedPosition(now(), built.repositoryIds).serial ===
+          built.position.serial,
+      );
     }
     const kept = await copySnapshot(() =>
       persistWorkSnapshot(storage, snapshotKey(access, query), built, now()),

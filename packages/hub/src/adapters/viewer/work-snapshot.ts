@@ -1,6 +1,6 @@
 import type { ViewerSnapshotRequest } from "@jig/protocol/contract";
 import { refuse, succeed } from "../../core/viewer/ports.ts";
-import type { ViewerAccess } from "../../core/viewer/ports.ts";
+import type { ViewerAccess, ViewerResult } from "../../core/viewer/ports.ts";
 import type {
   LinkedItems,
   RecoveredHubStorage,
@@ -104,14 +104,8 @@ export async function persistWorkSnapshot(
   content: SnapshotContent,
   nowMs: number,
 ) {
-  const { position, repositoryIds } = content;
   const kept = await storage.keepSnapshot(key, nowMs, () => {
-    if (
-      storage.feedPurgeChanged(position, repositoryIds) ||
-      storage.workLeftSince(position.serial, repositoryIds)
-    )
-      return undefined;
-    return content;
+    return workSnapshotChanged(storage, content) ? undefined : content;
   });
   if (!kept.ok)
     return kept.code === "busy"
@@ -120,6 +114,30 @@ export async function persistWorkSnapshot(
   return kept.value === undefined
     ? refuse("hub-busy", "The work changed while the Hub copied the snapshot.")
     : succeed(kept.value);
+}
+
+export function workSnapshotChanged(
+  storage: Pick<Storage, "feedPurgeChanged" | "workLeftSince">,
+  {
+    position,
+    repositoryIds,
+  }: Pick<SnapshotContent, "position" | "repositoryIds">,
+) {
+  return (
+    storage.feedPurgeChanged(position, repositoryIds) ||
+    storage.workLeftSince(position.serial, repositoryIds)
+  );
+}
+
+/** A single compact reply can confirm the whole view at its read position. */
+export function confirmActiveSnapshot<T extends object>(
+  snapshot: ViewerResult<T>,
+  active: boolean | undefined,
+  current: () => boolean,
+) {
+  return active && current() && snapshot.ok
+    ? succeed({ ...snapshot.value, currentActiveWork: true as const })
+    : snapshot;
 }
 
 export function readWorkSnapshot(

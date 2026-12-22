@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
-import type { RecoveredHubStorage } from "../../storage/index.ts";
+import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
+import type { WorkGroups } from "../../storage/work-groups.ts";
 import type { Delta } from "./feed-batch.ts";
 import type { InboxSnapshot } from "./inbox-items.ts";
 import { inConflict } from "./merge-facts.ts";
@@ -10,6 +11,40 @@ import { type BoundRepository, workRows } from "./work-rows.ts";
 
 type Storage = Parameters<Parameters<RecoveredHubStorage["readViewer"]>[1]>[0];
 export type DashboardReader = ReturnType<typeof dashboardRoster>;
+
+function rosterTargets(
+  { active, pulls, queue, openPulls }: WorkGroups,
+  inbox: InboxSnapshot | undefined,
+  includeMerge: boolean,
+  healthIds: () => readonly string[],
+) {
+  const grouped = new Set([...active.keys(), ...pulls.keys(), ...queue.keys()]);
+  const merge = new Set(includeMerge ? openPulls : []);
+  const waiting = new Set(inbox?.items.map(({ workId }) => workId));
+  const candidates = new Set([
+    ...grouped,
+    ...merge,
+    ...waiting,
+    ...(inbox?.candidates?.keys() ?? healthIds()),
+  ]);
+  return { grouped, merge, waiting, candidates };
+}
+
+function visibleInDashboard(
+  { grouped, merge, waiting }: ReturnType<typeof rosterTargets>,
+  { workId, item }: WorkItem,
+  row: ViewerRowUpdate,
+  includesInbox: boolean,
+  includesHealth: boolean,
+) {
+  return (
+    grouped.has(workId) ||
+    waiting.has(workId) ||
+    (merge.has(workId) && !inConflict(item)) ||
+    (includesInbox && row.blockerKinds?.includes("human-decision")) ||
+    (includesHealth && row.approvalAskedAtMs !== undefined)
+  );
+}
 
 /** Read the same groups as Work. Merge and the Inbox also stand on their own
  * facts, so an item can be needed there even when Work does not count it. */
@@ -46,22 +81,15 @@ export function dashboardRoster(
       await turn();
       groups = read.next();
     }
-    const { active, pulls, queue, openPulls } = groups.value;
-    const ids = new Set([...active.keys(), ...pulls.keys(), ...queue.keys()]);
-    const inboxIds = new Set(inbox?.items.map(({ workId }) => workId));
+    const targets = rosterTargets(groups.value, inbox, includeMerge, () =>
+      includeHealth ? storage.inboxCandidateWorkIds(within, nowMs) : [],
+    );
     const members = new Set<string>();
     const rows = new Map<string, ViewerRowUpdate>();
-    const check = new Set([
-      ...ids,
-      ...(includeMerge ? openPulls : []),
-      ...inboxIds,
-      ...(inbox?.candidates?.keys() ??
-        (includeHealth ? storage.inboxCandidateWorkIds(within, nowMs) : [])),
-    ]);
-    const mergeIds = new Set(includeMerge ? openPulls : []);
-    for (const id of check) {
+    for (const id of targets.candidates) {
       await turn();
-      if (ids.has(id) && prior?.ids.has(id) && !prior.changed.has(id)) {
+      const needsUpdate = !prior?.ids.has(id) || prior.changed.has(id);
+      if (targets.grouped.has(id) && !needsUpdate) {
         members.add(id);
         continue;
       }
@@ -69,16 +97,18 @@ export function dashboardRoster(
       if (!work) continue;
       const row = rowOf(work, access, nowMs);
       if (
-        row &&
-        (ids.has(id) ||
-          inboxIds.has(id) ||
-          (mergeIds.has(id) && !inConflict(work.item)) ||
-          (inbox && row.blockerKinds?.includes("human-decision")) ||
-          (includeHealth && row.approvalAskedAtMs !== undefined))
-      ) {
-        members.add(id);
-        if (!prior?.ids.has(id) || prior.changed.has(id)) rows.set(id, row);
-      }
+        !row ||
+        !visibleInDashboard(
+          targets,
+          work,
+          row,
+          inbox !== undefined,
+          includeHealth,
+        )
+      )
+        continue;
+      members.add(id);
+      if (needsUpdate) rows.set(id, row);
     }
     return { members, rows };
   };
