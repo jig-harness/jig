@@ -839,3 +839,15 @@ test("Work keeps the selected group when history updates are refused", async () 
     list.dispose();
   }
 });
+
+test("Work keeps an existing direct item link intact", () => {
+  const path = "#work/issue%3Agithub.com%3A1001%3A123";
+  window.history.replaceState(null, "", path);
+  const { viewer } = setup();
+  const list = new WorkList(viewer, "work", () => undefined);
+  try {
+    expect(location.hash).toBe(path);
+  } finally {
+    list.dispose();
+  }
+});

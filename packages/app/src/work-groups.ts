@@ -65,7 +65,8 @@ export function rememberWorkGroup(group: WorkGroup, push: boolean): void {
   url.hash = `${push ? "work" : path || "work"}?${params}`;
   try {
     if (push) window.history.pushState(window.history.state, "", url);
-    else window.history.replaceState(window.history.state, "", url);
+    else if (!path || path === "work")
+      window.history.replaceState(window.history.state, "", url);
   } catch {
     // The device preference still works when address changes are disabled.
   }
