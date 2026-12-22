@@ -16,6 +16,7 @@ import {
   createPickups,
   startPickups,
 } from "../../packages/hub/src/program/pickups.ts";
+import { PASSING_DECLINE_MS } from "../../packages/hub/src/storage/offer-declines.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
 import {
@@ -311,6 +312,54 @@ test("a new host process with room releases an earlier capacity decline", async 
   await offers.host.restart();
   expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
   expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: id });
+});
+
+test("a harness that missed its handshake gets the issue again from the same host process", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const id = offers.host.state.current().hostId;
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  const first = await offers.dispatch(ISSUE);
+  expect(await decline(offers, first.offerId, "tool-mismatch")).toMatchObject({
+    status: 200,
+  });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  expect(await status(offers, 2, 1)).toMatchObject({ status: 200 });
+  const second = await offers.dispatch(ISSUE);
+  expect(second).toMatchObject({ hostId: id });
+
+  // A second decline in a row waits out the bound, whatever the host reports.
+  expect(await decline(offers, second.offerId, "tool-mismatch")).toMatchObject({
+    status: 200,
+  });
+  expect(await status(offers, 3, 1)).toMatchObject({ status: 200 });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  expect(PASSING_DECLINE_MS).toBe(300_000);
+  offers.scratch.advance(PASSING_DECLINE_MS - 1);
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  offers.scratch.advance(1);
+  expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: id });
+});
+
+test("a lasting decline outlives the passing bound and later samples", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId, "workspace-unavailable")).toMatchObject(
+    { status: 200 },
+  );
+  offers.scratch.advance(PASSING_DECLINE_MS);
+  expect(await status(offers, 2, 1)).toMatchObject({ status: 200 });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("workspace-unavailable"),
+  );
 });
 
 test("one eligible account can clear the wall while another remains exhausted", async () => {

@@ -27,6 +27,9 @@ export type DeclineInput = CheckedHost &
   };
 type Host = Pick<CheckedHost, "hostId" | "boot">;
 
+/** How long a host that may only have been slow keeps an issue away. */
+export const PASSING_DECLINE_MS = 5 * 60_000;
+
 function attempts(db: Queries, hostId: string): number {
   const count = first<{ n: bigint }>(
     db,
@@ -155,8 +158,9 @@ function declines(db: Queries, workId: string, limit = -1) {
     boot: string;
     payload: string;
     body: string;
+    occurred_ms: bigint;
   }>(
-    sql`SELECT o.host_id,o.boot,o.payload,d.body FROM event_record d
+    sql`SELECT o.host_id,o.boot,o.payload,d.body,d.occurred_ms FROM event_record d
       JOIN offer o ON o.p=d.p AND o.offer_id=d.entity
       WHERE d.p='work' AND d.family='offer-decline' AND d.binding=${workId}
         AND o.evaluation > COALESCE((SELECT max(evaluation) FROM offer
@@ -189,11 +193,37 @@ function accountCleared(
   );
 }
 
+/** A harness that did not answer its handshake in time arrives as a tool
+ * mismatch, so this reason holds only for a while. The first such decline of
+ * a host process gives way to a later sample with a free slot; a repeated one
+ * waits out the whole bound, so the offer comes back no faster than that. */
+function passingLifted(
+  sample: ReturnType<typeof latestHostSample>,
+  decline: Decline,
+  { declinedMs, repeated }: Timing,
+  nowMs: number,
+) {
+  return (
+    nowMs - declinedMs >= PASSING_DECLINE_MS ||
+    (!repeated &&
+      sample !== undefined &&
+      sample.hostSampleSeq > decline.sampleSeq &&
+      sample.availableSlots > 0)
+  );
+}
+
+interface Timing {
+  readonly declinedMs: number;
+  /** The same host process declined this work for the same reason before. */
+  readonly repeated: boolean;
+}
+
 function lifted(
   db: Queries,
   host: Host,
   priorBoot: string,
   decline: Decline,
+  timing: Timing,
   nowMs: number,
 ) {
   const sample = latestHostSample(db, host);
@@ -221,6 +251,10 @@ function lifted(
           : { ...sample, hostSampleSeq: decline.sampleSeq + 1 },
         nowMs,
       );
+    case "tool-mismatch":
+      return (
+        host.boot !== priorBoot || passingLifted(sample, decline, timing, nowMs)
+      );
     default:
       return host.boot !== priorBoot;
   }
@@ -233,16 +267,30 @@ export function declinedHosts(
   hosts: readonly Host[],
   nowMs: number,
 ) {
-  const seen = new Set<string>();
-  const blocked = new Map<string, DeclineReason>();
+  const last = new Map<string, ReturnType<typeof declines>[number]>();
+  const repeated = new Set<string>();
   const byId = new Map(hosts.map((host) => [host.hostId, host]));
   for (const row of declines(db, workId)) {
-    const host = byId.get(row.host_id);
-    if (!host || seen.has(host.hostId)) continue;
-    seen.add(host.hostId);
+    const latest = last.get(row.host_id);
+    if (!latest) last.set(row.host_id, row);
+    else if (
+      latest.boot === row.boot &&
+      (parseStoredJson(row.body) as Decline).reason ===
+        (parseStoredJson(latest.body) as Decline).reason
+    )
+      repeated.add(row.host_id);
+  }
+  const blocked = new Map<string, DeclineReason>();
+  for (const [hostId, row] of last) {
+    const host = byId.get(hostId);
+    if (!host) continue;
     if (!offerStands(db, workId, decodeOffer(row.payload), nowMs)) continue;
     const decline = parseStoredJson(row.body) as Decline;
-    if (!lifted(db, host, row.boot, decline, nowMs))
+    const timing = {
+      declinedMs: storedInteger(row.occurred_ms, "decline time"),
+      repeated: repeated.has(hostId),
+    };
+    if (!lifted(db, host, row.boot, decline, timing, nowMs))
       blocked.set(host.hostId, decline.reason);
   }
   return blocked;
