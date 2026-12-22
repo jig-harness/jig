@@ -465,7 +465,9 @@ export const workerPart1 = {
           attempt: Type.Ref("common.schema.json#/$defs/posSeq"),
           evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
           expectedHeadSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
-          patchDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
+          patchDigest: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/sha256Digest"),
+          ),
           artifacts: Type.Array(Type.Ref("#/$defs/artifactRef"), {
             minItems: 1,
             maxItems: 32,

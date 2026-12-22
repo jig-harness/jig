@@ -5,11 +5,13 @@ import {
 import { mergeReadFingerprint } from "@jig/protocol/merge-readiness";
 // The extra fields of the governed pull read. Head checks, mergeability and
 // base-branch policy are selected in the same response as the pull.
-import type {
-  MergePolicy,
-  PullCheck,
-  PullReadinessFacts,
-  ReviewPoint,
+import {
+  type BaseCheck,
+  isSameCheck,
+  type MergePolicy,
+  type PullCheck,
+  type PullReadinessFacts,
+  type ReviewPoint,
 } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import { checkRun, commitStatus } from "./github-facts.ts";
@@ -204,6 +206,42 @@ function pullCheck(check: Json): PullCheck | undefined {
   };
 }
 
+function baseCheck(check: Json): BaseCheck | undefined {
+  if (check.__typename !== "CheckRun" && check.__typename !== "StatusContext")
+    return undefined;
+  const { checkName, status } =
+    check.__typename === "CheckRun" ? checkRun(check) : commitStatus(check);
+  const name = text(checkName, 256);
+  if (!name || !status) return undefined;
+  const app = object(object(check.checkSuite)?.app)?.slug;
+  return {
+    kind: check.__typename,
+    name,
+    app: typeof app === "string" ? app : null,
+    status: status === "queued" || status === "running" ? "pending" : status,
+    startedAtMs: instantMs(check.startedAt ?? check.createdAt) ?? null,
+  };
+}
+
+/** Only the checks that failed on the head are compared with the base. */
+function baseChecksOf(
+  pull: Json,
+  checks: PullReadinessFacts["checks"],
+): Pick<PullReadinessFacts, "baseChecks"> {
+  const failed = checks?.filter(({ status }) => status === "failed") ?? [];
+  if (!failed.length) return {};
+  const rollup = object(object(pull.baseChecksRef)?.target)?.statusCheckRollup;
+  if (rollup === null) return { baseChecks: [] };
+  const found = members(object(rollup)?.contexts, baseCheck, 100);
+  return {
+    baseChecks: found.complete
+      ? found.values.filter((base) =>
+          failed.some((check) => isSameCheck(base, check)),
+        )
+      : null,
+  };
+}
+
 function completeThreads(connection: unknown): boolean {
   const threads = wholeList(
     members(connection, (thread) => text(thread.id, 128), 100),
@@ -370,7 +408,8 @@ export function readReadiness(
 ): Omit<PullReadinessFacts, "points" | keyof ReviewPermissionEvidence> {
   const head = object(object(pull.headRef)?.target);
   const rollup = head?.statusCheckRollup;
-  const checks = members(object(rollup)?.contexts, pullCheck, 100);
+  const read = members(object(rollup)?.contexts, pullCheck, 100);
+  const checks = rollup === null ? [] : read.complete ? read.values : null;
   const mergeable = pull.mergeable;
   const parsedPolicy = readPolicy(policy);
   const mergeSha = commitSha(object(pull.mergeCommit)?.oid);
@@ -380,7 +419,8 @@ export function readReadiness(
     ...(repositoryId && name ? { headBranch: { name, repositoryId } } : {}),
     fingerprint: fingerprint(pull),
     threadsComplete: completeThreads(pull.reviewThreads),
-    checks: rollup === null ? [] : checks.complete ? checks.values : null,
+    checks,
+    ...baseChecksOf(pull, checks),
     policy: parsedPolicy,
     reviewedHead: reviewedHead(pull, parsedPolicy?.reviewWitness ?? null),
     mergeable:
@@ -393,6 +433,17 @@ export function readReadiness(
       typeof pull.mergeStateStatus === "string" ? pull.mergeStateStatus : null,
     ...(pull.state === "MERGED" && mergeSha ? { mergeSha } : {}),
   };
+}
+
+/** The part of a page that every page of one read must agree on. The base's
+ * checks may go on while the pull stays as it is. */
+export function sameAcrossPages({
+  threadsComplete: _threadsComplete,
+  fingerprint: _fingerprint,
+  baseChecks: _baseChecks,
+  ...same
+}: ReturnType<typeof readReadiness>) {
+  return same;
 }
 
 /** The pull against the tip of its base branch, which a merge would meet.

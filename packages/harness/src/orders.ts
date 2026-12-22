@@ -65,7 +65,7 @@ export const ORDER_KINDS: Readonly<Record<OrderName, OrderKind>> = {
   "ci.repair": {
     workflow: "ci.repair",
     reply: "ci.proposed",
-    artifacts: { ...NOTES, patch: "one" },
+    artifacts: { ...NOTES, patch: "at most one" },
     fields: {
       checksPassed: CHECKS_PASSED,
       unrelatedChecks:
@@ -178,6 +178,35 @@ function followupFields(
   });
 }
 
+/** Why a repair without a patch does not answer its order: it leaves a failed
+ * check that it does not name as outside the change. `failed` holds the order's
+ * checks, where they are known. */
+export function repairProblem(
+  { unrelatedChecks = [] }: Proposal,
+  made: Collected,
+  failed: readonly string[] = [],
+): string | undefined {
+  if (made.refs.some(({ kind }) => kind === "patch")) return undefined;
+  return unrelatedChecks.length > 0 &&
+    failed.every((name) => unrelatedChecks.includes(name))
+    ? undefined
+    : "it has no patch, and unrelatedChecks does not name every failed check";
+}
+
+function repairFields(
+  { headSha, failedChecks }: Payload<"ci.repair">,
+  proposal: Proposal,
+  made: Collected,
+): Own {
+  const problem = repairProblem(proposal, made, failedChecks);
+  if (problem !== undefined) return unusable(problem);
+  return ok({
+    expectedHeadSha: headSha,
+    localChecksPassed: proposal.checksPassed,
+    unrelatedChecks: proposal.unrelatedChecks ?? [],
+  });
+}
+
 /** The fields only this kind of work has. */
 function ownFields(
   order: Order,
@@ -196,11 +225,7 @@ function ownFields(
     case "review.respond":
       return reviewFields(order.payload, targets, proposal, made);
     case "ci.repair":
-      return ok({
-        expectedHeadSha: order.payload.headSha,
-        localChecksPassed: proposal.checksPassed,
-        unrelatedChecks: proposal.unrelatedChecks ?? [],
-      });
+      return repairFields(order.payload, proposal, made);
     case "followup.execute":
       return followupFields(order.payload, made);
     case "owner.duty":

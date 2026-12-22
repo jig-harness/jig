@@ -129,7 +129,7 @@ function workSteps(
       ];
     case "ci.repair":
       return [
-        "A failing check outside the pull request's change is to be answered, not repaired: name it in unrelatedChecks in your result and change no file the pull request did not already change for that purpose.",
+        "A failing check outside the pull request's change is to be answered, not repaired: name it in unrelatedChecks in your result and change no file the pull request did not already change for that purpose. Hand over a patch unless you name every failed check there; then hand over no patch, and give your evidence in a log-summary artifact.",
         "Find the cause before you change anything, and change only what this order asks for.",
         TESTS,
         "Keep the pull request's change note true where the repository asks for one.",

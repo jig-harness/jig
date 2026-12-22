@@ -4,9 +4,11 @@
 import { checkProvider } from "../core/check-provider.ts";
 import {
   headChecks,
+  isSameCheck,
   type PullCheck,
   type PullReadinessFacts,
   type ReviewPoint,
+  supersedes,
 } from "../core/pull-readiness.ts";
 
 /** After this many rounds that resolve a conflict, or this many that answer a
@@ -29,7 +31,11 @@ export interface DriveRound {
   readonly baseSha: string;
   readonly baseBranch?: string;
   readonly points: readonly ReviewPoint[];
-  readonly checks: readonly Pick<PullCheck, "id" | "name" | "app">[];
+  /** With when each began: a retried commit status keeps its ID. */
+  readonly checks: readonly Pick<
+    PullCheck,
+    "id" | "name" | "app" | "startedAtMs"
+  >[];
 }
 
 export interface RoundFacts {
@@ -51,8 +57,9 @@ export interface RoundFacts {
   readonly readiness?: PullReadinessFacts;
   /** The highest revision of each point that a reply of Jig's answers. */
   readonly answered: ReadonlyMap<string, number>;
-  /** The failed checks of the base branch's newest completed run, each with
-   * the provider that ran it. */
+  /** The failed checks of the base commit's newest completed run that the Hub
+   * observed, each with the provider that ran it. They count only where the
+   * read of the pull request shows no completed run on the base. */
   readonly baseFailedChecks?: readonly {
     readonly provider: string;
     readonly name: string;
@@ -134,16 +141,46 @@ const failedChecks = ({
     (check) => check.status === "failed" && !reviewers.includes(check),
   );
 
-/** The check runs on the head that an earlier round's agent found outside the
- * change. A retry is a new run, so it is judged again. */
-function declaredRuns({ pull, rounds }: RoundFacts): ReadonlySet<string> {
-  return new Set(
-    rounds
-      .filter(({ headSha }) => headSha === pull.headSha)
-      .flatMap(({ checks = [], unrelatedChecks = [] }) =>
-        checks.filter(({ name }) => unrelatedChecks.includes(name)),
-      )
-      .map(({ id }) => id),
+/** Whether an earlier round's agent found this very run on the head outside the
+ * change. A retry is judged again: a check run then has a new ID, and a commit
+ * status, which keeps its ID, a new time. */
+const isDeclared = (
+  { pull, rounds }: RoundFacts,
+  { id, startedAtMs }: PullCheck,
+): boolean =>
+  rounds.some(
+    ({ headSha, checks = [], unrelatedChecks = [] }) =>
+      headSha === pull.headSha &&
+      checks.some(
+        (check) =>
+          check.id === id &&
+          check.startedAtMs === startedAtMs &&
+          unrelatedChecks.includes(check.name),
+      ),
+  );
+
+/** Whether the check also fails on the base. Only the same name from the same
+ * app counts, so a check that may be another one stays for a round. */
+function isRedOnBase(
+  { readiness, baseFailedChecks = [] }: RoundFacts,
+  check: PullCheck,
+): boolean {
+  const runs = readiness?.baseChecks?.filter((base) =>
+    isSameCheck(base, check),
+  );
+  const completed = runs?.filter(({ status }) => status !== "pending") ?? [];
+  if (completed.length)
+    return completed
+      .filter((run) => !completed.some((other) => supersedes(other, run)))
+      .every(({ status }) => status === "failed");
+  if (runs?.length === 0) return false;
+  // An observation names no app for a custom provider.
+  const provider = checkProvider(check.app);
+  return (
+    provider !== "custom" &&
+    baseFailedChecks.some(
+      (base) => base.name === check.name && base.provider === provider,
+    )
   );
 }
 
@@ -217,16 +254,17 @@ function repairableChecks(
   facts: RoundFacts,
   failed: readonly PullCheck[],
 ): { readonly checks: DriveRound["checks"]; readonly excluded: RoundWait } {
-  const baseRed = ({ name, app }: PullCheck) =>
-    (facts.baseFailedChecks ?? []).some(
-      (base) => base.name === name && base.provider === checkProvider(app),
-    );
-  const declared = declaredRuns(facts);
+  const baseRed = (check: PullCheck) => isRedOnBase(facts, check);
   return {
     checks: failed
-      .filter((check) => !baseRed(check) && !declared.has(check.id))
+      .filter((check) => !baseRed(check) && !isDeclared(facts, check))
       .slice(0, MAX_CHECKS)
-      .map(({ id, name, app }) => ({ id, name, app })),
+      .map(({ id, name, app, startedAtMs }) => ({
+        id,
+        name,
+        app,
+        startedAtMs,
+      })),
     excluded: failed.some(baseRed) ? "base-red" : "unrelated-check",
   };
 }

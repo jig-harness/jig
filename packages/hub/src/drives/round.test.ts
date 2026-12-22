@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import type { PullCheck, PullReadinessFacts } from "../core/pull-readiness.ts";
+import type {
+  BaseCheck,
+  PullCheck,
+  PullReadinessFacts,
+} from "../core/pull-readiness.ts";
 import { nextRound, repairedItself, type RoundFacts } from "./round.ts";
 
 const head = "a".repeat(40);
@@ -20,7 +24,20 @@ const check = (
   ...more,
 });
 const baseGates = [{ provider: "github-actions", name: "gates" }];
-const gatesRun = [{ id: "12", name: "gates", app: "github-actions" }];
+const gatesRun = [
+  { id: "12", name: "gates", app: "github-actions", startedAtMs: 1 },
+];
+const baseRun = (
+  status: BaseCheck["status"],
+  more: Partial<BaseCheck> = {},
+): BaseCheck => ({
+  kind: "CheckRun",
+  name: "gates",
+  app: "github-actions",
+  status,
+  startedAtMs: 1,
+  ...more,
+});
 const reviewer = (status: PullCheck["status"]) =>
   check(status, {
     id: "13",
@@ -116,6 +133,39 @@ const cases: [string, Partial<RoundFacts>, object][] = [
   [
     "a green base run afterwards asks for a round",
     { baseFailedChecks: [] },
+    { kind: "round", round: { task: "ci.repair", headSha: head } },
+  ],
+  [
+    "a green run read on the base outweighs an earlier observation",
+    {
+      readiness: readiness([check("failed")], {
+        baseChecks: [baseRun("failed"), baseRun("passed", { startedAtMs: 2 })],
+      }),
+      baseFailedChecks: baseGates,
+    },
+    { kind: "round", round: { task: "ci.repair", headSha: head } },
+  ],
+  [
+    "a base run still going leaves the newest completed one to decide",
+    {
+      readiness: readiness([check("failed")], {
+        baseChecks: [baseRun("pending", { startedAtMs: 2 })],
+      }),
+      baseFailedChecks: baseGates,
+    },
+    { kind: "wait", reason: "base-red" },
+  ],
+  [
+    "an observation that names no app does not stand for a custom app's check",
+    {
+      readiness: readiness([check("failed", { app: "sample-app" })], {
+        baseChecks: [
+          baseRun("failed", { app: "other-app" }),
+          baseRun("pending", { app: "sample-app" }),
+        ],
+      }),
+      baseFailedChecks: [{ provider: "custom", name: "gates" }],
+    },
     { kind: "round", round: { task: "ci.repair", headSha: head } },
   ],
   [

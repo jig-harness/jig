@@ -21,7 +21,26 @@ export const PULL_QUERY = pullQuery(
   "createdAt headRefName headRepository { databaseId } body",
   THREAD_COMMENT,
 );
-export const PULL_READINESS_QUERY = pullReadinessQuery(THREAD_COMMENT);
+
+/** The checks of the base branch's tip, read with the pull so that they need no
+ * delivery of their own. Its alias keeps them out of the shared fingerprint. */
+const BASE_CHECKS = `baseChecksRef: baseRef { target { ... on Commit {
+      statusCheckRollup {
+        contexts(first: 100) {
+          nodes {
+            __typename
+            ... on CheckRun { name status conclusion startedAt completedAt checkSuite { app { slug } } }
+            ... on StatusContext { context state createdAt }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+    } } }
+    `;
+export const PULL_READINESS_QUERY = pullReadinessQuery(
+  THREAD_COMMENT,
+  BASE_CHECKS,
+);
 
 export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {

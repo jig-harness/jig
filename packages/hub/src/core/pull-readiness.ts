@@ -65,6 +65,13 @@ export interface PullCheck {
   readonly reviewSkipped: boolean;
 }
 
+/** One run of a check on the base branch's tip. A cancelled run says nothing
+ * about the base, so it is no failure there. */
+export interface BaseCheck
+  extends Pick<PullCheck, "kind" | "name" | "app" | "startedAtMs"> {
+  readonly status: PullCheck["status"] | "cancelled";
+}
+
 /** Something a reviewer asks for: an unresolved thread, or the text of a change
  * request at the head. The revision is the number of a thread's comments up to
  * the last one of somebody who may ask. */
@@ -100,6 +107,9 @@ export interface PullReadinessFacts {
   readonly reviewPermissionSkipped?: true;
   readonly policy: MergePolicy | null;
   readonly checks: readonly PullCheck[] | null;
+  /** The runs on the base branch's tip of the checks that failed on the head.
+   * Null when the read could not see all of them. */
+  readonly baseChecks?: readonly BaseCheck[] | null;
   readonly mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
   readonly mergeState: string | null;
   readonly threadsComplete: boolean;
@@ -168,12 +178,20 @@ function reviewsAtHead(pull: Pull): MergeReason[] {
     : ["evidence"];
 }
 
+/** Whether two runs are of one check: the same name from the same app. */
+export const isSameCheck = (
+  one: Pick<PullCheck, "kind" | "name" | "app">,
+  other: Pick<PullCheck, "kind" | "name" | "app">,
+): boolean =>
+  one.kind === other.kind && one.app === other.app && one.name === other.name;
+
 /** When order is unknown, both attempts are possible and either can block. */
-function supersedes(newer: PullCheck, older: PullCheck) {
+export function supersedes(
+  newer: Omit<BaseCheck, "status">,
+  older: Omit<BaseCheck, "status">,
+) {
   return (
-    newer.kind === older.kind &&
-    newer.app === older.app &&
-    newer.name === older.name &&
+    isSameCheck(newer, older) &&
     newer.startedAtMs !== null &&
     older.startedAtMs !== null &&
     newer.startedAtMs > older.startedAtMs

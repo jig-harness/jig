@@ -132,6 +132,18 @@ const WORK = {
       patchDigest: digestOf(PATCH),
     },
   },
+  unrelated: {
+    kind: "ci.repair",
+    own: { ...PULL, branch: "jig/feat-7", failedChecks: ["test"] },
+    files: { "why.txt": ["log-summary", "The base fails too."] },
+    reports: { checksPassed: false, unrelatedChecks: ["test"] },
+    reply: "ci.proposed",
+    payload: {
+      expectedHeadSha: HEAD,
+      localChecksPassed: false,
+      unrelatedChecks: ["test"],
+    },
+  },
   followup: {
     kind: "followup.execute",
     own: { prNumber: 7, mergeSha: MERGE, owedArms: ["tracker", "release"] },

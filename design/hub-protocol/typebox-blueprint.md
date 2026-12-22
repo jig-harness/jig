@@ -3905,7 +3905,7 @@ export const CiProposedReply = ReplyEnvelope(
       attempt: PosSeq,
       evidenceRevision: PosSeq,
       expectedHeadSha: GitSha40,
-      patchDigest: Sha256Digest,
+      patchDigest: Type.Optional(Sha256Digest),
       artifacts: Type.Array(ArtifactRef, { minItems: 1, maxItems: 32 }),
       localChecksPassed: Type.Boolean(),
       unrelatedChecks: Type.Optional(
