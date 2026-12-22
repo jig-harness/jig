@@ -40,6 +40,7 @@ function makeRecoveryHarness(
     readonly wasReload?: boolean;
     readonly isOnline?: () => boolean;
     readonly retryCooldownMs?: number;
+    readonly retryScheduleMs?: readonly number[];
   } = {},
 ) {
   const win = new Window({ url: `${ORIGIN}/` });
@@ -58,13 +59,25 @@ function makeRecoveryHarness(
     page.body.append(area);
   }
   const listeners = new Map<string, (() => void)[]>();
+  const regListeners = new Map<string, (() => void)[]>();
   let controller: { state?: string; postMessage?: () => void } | null = {
     state: "activated",
   };
   let reloads = 0;
   let updates = 0;
   let syncs = 0;
-  const registration = {
+  const registration: {
+    active: typeof controller;
+    waiting: { state?: string } | null;
+    installing: {
+      state?: string;
+      addEventListener?(type: "statechange", fn: () => void): void;
+      removeEventListener?(type: "statechange", fn: () => void): void;
+    } | null;
+    unregister(): Promise<boolean>;
+    update(): Promise<undefined>;
+    addEventListener(type: string, fn: () => void): void;
+  } = {
     active: controller,
     waiting: null,
     installing: null,
@@ -73,6 +86,11 @@ function makeRecoveryHarness(
     },
     async update() {
       return undefined;
+    },
+    addEventListener(type, fn) {
+      const list = regListeners.get(type) ?? [];
+      list.push(fn);
+      regListeners.set(type, list);
     },
   };
   const storage = options.storage ?? memorySessionStorage();
@@ -108,10 +126,17 @@ function makeRecoveryHarness(
     ...(options.retryCooldownMs === undefined
       ? {}
       : { retryCooldownMs: options.retryCooldownMs }),
+    ...(options.retryScheduleMs === undefined
+      ? {}
+      : { retryScheduleMs: options.retryScheduleMs }),
   });
   const fireControllerChange = () => {
     controller = { state: "activated" };
+    registration.active = controller;
     for (const fn of listeners.get("controllerchange") ?? []) fn();
+  };
+  const fireUpdateFound = () => {
+    for (const fn of regListeners.get("updatefound") ?? []) fn();
   };
   return {
     win,
@@ -120,6 +145,7 @@ function makeRecoveryHarness(
     adopter,
     storage,
     fireControllerChange,
+    fireUpdateFound,
     reloads: () => reloads,
     updates: () => updates,
     syncs: () => syncs,
@@ -280,8 +306,9 @@ describe("post-outage feed recovery and loop guards", () => {
       await flushMicrotasks();
       expect(flapping.updates()).toBe(1);
 
-      // After cooldown, one retry succeeds; further flaps for the same build make zero requests.
+      // After cooldown, one retry installs a new worker; further flaps make zero requests.
       ok = true;
+      flapping.registration.installing = { state: "installing" };
       setSystemTime(new Date(t0 + 35_000));
       flapping.adopter.onFeedState(
         { phase: "live", relayBuild: BUILD_NEW },
@@ -629,6 +656,179 @@ describe("post-outage feed recovery and loop guards", () => {
     expect(h.updates()).toBe(2);
     h.fireControllerChange();
     expect(h.reloads()).toBe(1);
+  });
+
+  test("staggered release retries at growing delays and stops after exhausting the budget when front never catches up", async () => {
+    const timestamps: number[] = [];
+    const h = makeRecoveryHarness({
+      retryCooldownMs: 10,
+      retryScheduleMs: [25, 55, 110],
+      updateOk: () => {
+        timestamps.push(Date.now());
+        return true;
+      },
+    });
+    h.adopter.onFeedState(
+      { phase: "live" },
+      { phase: "offline", problem: "Can’t reach Jig." },
+    );
+    h.adopter.onFeedState(
+      { phase: "offline", problem: "Can’t reach Jig." },
+      { phase: "live", relayBuild: BUILD_NEW },
+    );
+    const deadline = Date.now() + 2_000;
+    while (h.updates() < 4 && Date.now() < deadline) {
+      await Bun.sleep(10);
+    }
+    expect(h.updates()).toBe(4);
+    expect(h.reloads()).toBe(0);
+    // Distances grow across the retries.
+    const d1 = (timestamps[1] ?? 0) - (timestamps[0] ?? 0);
+    const d2 = (timestamps[2] ?? 0) - (timestamps[1] ?? 0);
+    const d3 = (timestamps[3] ?? 0) - (timestamps[2] ?? 0);
+    expect(d1).toBeGreaterThanOrEqual(15);
+    expect(d2).toBeGreaterThan(d1);
+    expect(d3).toBeGreaterThan(d2);
+
+    // After budget is exhausted, staying Live and reconnecting make zero further requests.
+    await Bun.sleep(160);
+    h.adopter.onFeedState(
+      { phase: "live", relayBuild: BUILD_NEW },
+      { phase: "offline", problem: "Can’t reach Jig." },
+    );
+    h.adopter.onFeedState(
+      { phase: "offline", problem: "Can’t reach Jig." },
+      { phase: "live", relayBuild: BUILD_NEW },
+    );
+    await flushMicrotasks();
+    await Bun.sleep(50);
+    expect(h.updates()).toBe(4);
+    expect(h.reloads()).toBe(0);
+  });
+
+  test("staggered release adopts once front catches up on timed retry or later Live return, and respects busy pages", async () => {
+    let frontUpdated = false;
+    const idle = makeRecoveryHarness({
+      retryCooldownMs: 10,
+      retryScheduleMs: [35, 120, 300],
+      updateOk: () => {
+        if (frontUpdated)
+          idle.registration.installing = { state: "installing" };
+        return true;
+      },
+    });
+    idle.adopter.onFeedState(
+      { phase: "live" },
+      { phase: "offline", problem: "Can’t reach Jig." },
+    );
+    idle.adopter.onFeedState(
+      { phase: "offline", problem: "Can’t reach Jig." },
+      { phase: "live", relayBuild: BUILD_NEW },
+    );
+    await flushMicrotasks();
+    expect(idle.updates()).toBe(1);
+    expect(idle.reloads()).toBe(0);
+
+    frontUpdated = true;
+    const deadline = Date.now() + 1_500;
+    while (idle.updates() < 2 && Date.now() < deadline) {
+      await Bun.sleep(10);
+    }
+    expect(idle.updates()).toBe(2);
+    idle.fireControllerChange();
+    expect(idle.reloads()).toBe(1);
+
+    // Busy tab adopts worker without reloading and cancels further staggered checks.
+    const busy = makeRecoveryHarness({
+      busy: "dialog",
+      retryCooldownMs: 10,
+      retryScheduleMs: [35, 120, 300],
+    });
+    busy.adopter.onFeedState(
+      { phase: "live" },
+      { phase: "offline", problem: "Can’t reach Jig." },
+    );
+    busy.adopter.onFeedState(
+      { phase: "offline", problem: "Can’t reach Jig." },
+      { phase: "live", relayBuild: BUILD_NEW },
+    );
+    await flushMicrotasks();
+    expect(busy.updates()).toBe(1);
+    busy.fireControllerChange();
+    expect(busy.reloads()).toBe(0);
+    await Bun.sleep(80);
+    expect(busy.updates()).toBe(1);
+  });
+
+  test("split worker-off retries while staying Live until front switches off, or stops at cap", async () => {
+    let frontOff = false;
+    const split = makeRecoveryHarness({
+      retryCooldownMs: 10,
+      retryScheduleMs: [30, 80, 160],
+      syncOutcome: () => (frontOff ? "off" : "registered"),
+    });
+    split.adopter.onFeedState(
+      { phase: "live" },
+      { phase: "offline", problem: "Can’t reach Jig." },
+    );
+    split.adopter.onFeedState(
+      { phase: "offline", problem: "Can’t reach Jig." },
+      { phase: "live", relayBuild: "off" },
+    );
+    await flushMicrotasks();
+    expect(split.syncs()).toBe(1);
+    expect(split.reloads()).toBe(0);
+
+    frontOff = true;
+    const deadline = Date.now() + 1_500;
+    while (split.reloads() < 1 && Date.now() < deadline) {
+      await Bun.sleep(10);
+    }
+    expect(split.syncs()).toBe(2);
+    expect(split.reloads()).toBe(1);
+
+    // If front never switches off, stops after 4 syncs.
+    const stuck = makeRecoveryHarness({
+      retryCooldownMs: 10,
+      retryScheduleMs: [20, 40, 80],
+      syncOutcome: () => "registered",
+    });
+    stuck.adopter.onFeedState(
+      { phase: "live" },
+      { phase: "offline", problem: "Can’t reach Jig." },
+    );
+    stuck.adopter.onFeedState(
+      { phase: "offline", problem: "Can’t reach Jig." },
+      { phase: "live", relayBuild: "off" },
+    );
+    const stuckDeadline = Date.now() + 1_500;
+    while (stuck.syncs() < 4 && Date.now() < stuckDeadline) {
+      await Bun.sleep(10);
+    }
+    await Bun.sleep(120);
+    expect(stuck.syncs()).toBe(4);
+    expect(stuck.reloads()).toBe(0);
+  });
+
+  test("startup sync seeing old build during staggered release schedules follow-up without immediate duplicate check", async () => {
+    const h = makeRecoveryHarness({
+      retryCooldownMs: 10,
+      retryScheduleMs: [35, 100, 200],
+    });
+    h.adopter.noteSync("registered");
+    h.adopter.onFeedState(
+      { phase: "connecting" },
+      { phase: "live", relayBuild: BUILD_NEW },
+    );
+    await flushMicrotasks();
+    // Startup sync counts as Look 1; no immediate duplicate check.
+    expect(h.updates()).toBe(0);
+
+    const deadline = Date.now() + 1_500;
+    while (h.updates() < 1 && Date.now() < deadline) {
+      await Bun.sleep(10);
+    }
+    expect(h.updates()).toBe(1);
   });
 
   test("syncServiceWorker bounds fetch with an AbortSignal and returns unavailable when off cleanup fails", async () => {

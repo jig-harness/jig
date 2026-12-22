@@ -52,19 +52,40 @@ export function webkitExecutable(): string | undefined {
   return candidate && existsSync(candidate) ? candidate : undefined;
 }
 
+function forwardedHeaders(
+  rawHeaders: readonly string[],
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (let i = 0; i < rawHeaders.length; i += 2) {
+    const k = rawHeaders[i]?.toLowerCase() ?? "";
+    const v = rawHeaders[i + 1] ?? "";
+    if (k && k !== "host" && k !== "connection") headers[k] = v;
+  }
+  return headers;
+}
+
 export async function openServeProxy(
   assetsSocket: () => string,
   feedSocket: () => string,
   mayUpdateWorker: () => boolean,
   onRequest?: (path: string, headers: Readonly<Record<string, string>>) => void,
 ) {
+  const feedSockets = new Set<{ destroy(): void }>();
+  const destroyFeed = () => {
+    for (const socket of [...feedSockets]) socket.destroy();
+    feedSockets.clear();
+  };
+  const trackFeed = (
+    active: boolean,
+    handle: { destroy(): void },
+    emitter: { once(event: "close", fn: () => void): unknown },
+  ) => {
+    if (!active) return;
+    feedSockets.add(handle);
+    emitter.once("close", () => feedSockets.delete(handle));
+  };
   const server = createServer((incoming, reply) => {
-    const headers: Record<string, string> = {};
-    for (let i = 0; i < incoming.rawHeaders.length; i += 2) {
-      const k = incoming.rawHeaders[i]?.toLowerCase() ?? "";
-      const v = incoming.rawHeaders[i + 1] ?? "";
-      if (k && k !== "host" && k !== "connection") headers[k] = v;
-    }
+    const headers = forwardedHeaders(incoming.rawHeaders);
     const path = incoming.url ?? "/";
     onRequest?.(path, headers);
     if (incoming.headers["service-worker"] === "script" && !mayUpdateWorker()) {
@@ -72,11 +93,19 @@ export async function openServeProxy(
       reply.end();
       return;
     }
+    const isFeed = path.startsWith("/feed/");
+    const targetSocket = isFeed ? feedSocket() : assetsSocket();
+    if (!targetSocket) {
+      reply.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+      reply.end("The Hub does not answer.\n");
+      return;
+    }
+    trackFeed(isFeed, incoming.socket, reply);
     headers["x-forwarded-host"] = incoming.headers.host ?? "";
     headers["tailscale-user-login"] = "alice@example.com";
     const out = httpRequest(
       {
-        socketPath: path.startsWith("/feed/") ? feedSocket() : assetsSocket(),
+        socketPath: targetSocket,
         path,
         method: incoming.method ?? "GET",
         headers,
@@ -86,6 +115,7 @@ export async function openServeProxy(
         res.pipe(reply);
       },
     );
+    trackFeed(isFeed, out, out);
     out.on("error", () => {
       if (!reply.headersSent) {
         reply.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
@@ -99,7 +129,9 @@ export async function openServeProxy(
   assert(addr && typeof addr !== "string");
   return {
     origin: `http://127.0.0.1:${addr.port}`,
+    closeFeed: destroyFeed,
     close() {
+      destroyFeed();
       server.closeAllConnections();
       server.close();
     },

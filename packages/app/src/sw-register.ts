@@ -174,6 +174,19 @@ const OUTAGE_MIN_MS = 5_000;
 const RECOVERY_CHECK_COOLDOWN_MS = 10_000;
 const RELOAD_COOLDOWN_MS = 10_000;
 const MAX_RECOVERY_RETRIES = 2;
+/**
+ * Growing retry delays when the Hub names a build (or `"off"`) that the asset
+ * front does not yet serve during a staggered release:
+ * - 15 s: strictly longer than the 10 s recovery cooldown; catches a front
+ *   restart or proxy switch that trails Hub startup by a few seconds.
+ * - 1 min: catches a rolling asset rollout or short cache TTL.
+ * - 5 min: final long-tail look for a slower rollout or CDN purge before
+ *   stopping so a front that never catches up never polls forever.
+ * With the initial look on Live, a page makes at most 4 looks per named build
+ * (and each later return to Live past the cooldown pulls the next look forward
+ * within that same 4-look budget).
+ */
+const STAGGERED_RETRY_MS = [15_000, 60_000, 300_000] as const;
 const WAITING_NUDGE_MS = 250;
 const MAX_WAITING_NUDGES = 20;
 const RELOAD_GUARD_KEY = "jig-dashboard-reload";
@@ -432,6 +445,7 @@ export interface AdoptReleasesEnv {
   readonly wasReload?: () => boolean;
   readonly isOnline?: () => boolean;
   readonly retryCooldownMs?: number;
+  readonly retryScheduleMs?: readonly number[];
 }
 
 /** Reloads a page whose worker was replaced by a newer release, for a short
@@ -457,6 +471,9 @@ export function adoptDashboardReleases(
   const previousGuard = reloadNav ? readReloadGuard(storage) : undefined;
 
   const retryCooldownMs = env.retryCooldownMs ?? RECOVERY_CHECK_COOLDOWN_MS;
+  const retryScheduleMs = env.retryScheduleMs ?? STAGGERED_RETRY_MS;
+  const maxTargetLooks = 1 + retryScheduleMs.length;
+  const observedRegs = new WeakSet<ServiceWorkerRegistrationLike>();
   let own = container.controller;
   let ownBuild = pageBuild;
   let adoptUntilMs = fromDevice ? deviceNow() + ADOPT_MS : 0;
@@ -469,22 +486,54 @@ export function adoptDashboardReleases(
   let syncInFlight = false;
   let lastSyncOkAtMs = 0;
   let recoveryInFlight = false;
-  let checkedTarget: string | undefined;
+  let activeTarget: string | undefined;
+  let looksForTarget = 0;
+  let completedTarget: string | undefined;
+  let legacyFailures = 0;
   let lastCheckAtMs = -retryCooldownMs;
-  let failedAttempts = 0;
-  let failedTarget: string | undefined;
   let hasDeferred = false;
   let deferredTarget: string | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryReason: "cooldown" | "staggered" | undefined;
 
   const cancelRetry = () => {
     hasDeferred = false;
     deferredTarget = undefined;
+    retryReason = undefined;
     if (retryTimer !== undefined) {
       clearTimeout(retryTimer);
       retryTimer = undefined;
     }
   };
+  const markTargetDone = (target: string | undefined) => {
+    cancelRetry();
+    if (target !== undefined) completedTarget = target;
+  };
+  const resetTarget = (target: string | undefined) => {
+    if (target === undefined || target === activeTarget) return;
+    cancelRetry();
+    activeTarget = target;
+    looksForTarget = 0;
+    if (completedTarget !== target) completedTarget = undefined;
+  };
+  const targetExhausted = (target: string | undefined) =>
+    target === undefined
+      ? legacyFailures >= MAX_RECOVERY_RETRIES
+      : looksForTarget >= maxTargetLooks;
+  const hasMovedController = () => {
+    own ??= container.controller;
+    return (
+      staleBuild ||
+      Boolean(own && container.controller && container.controller !== own)
+    );
+  };
+  const hasNewWorker = (reg?: ServiceWorkerRegistrationLike) =>
+    hasMovedController() ||
+    Boolean(
+      reg?.installing ||
+        reg?.waiting ||
+        (own && reg?.active && reg.active !== own),
+    );
   const triggerReload = (target = pendingTarget) => {
     const now = deviceNow();
     if (reloading || now > adoptUntilMs || busyHere(page)) return;
@@ -501,14 +550,60 @@ export function adoptDashboardReleases(
     own ??= container.controller;
     if (!staleBuild && container.controller === own) return;
     staleBuild = true;
+    if (activeTarget !== undefined && activeTarget !== "off") {
+      markTargetDone(activeTarget);
+    }
     triggerReload(pendingTarget);
   };
   const queryCurrentBuild = () => {
     queryWorkerBuild(container.controller, pageBuild, (activeBuild) => {
       staleBuild = true;
       pendingTarget = activeBuild;
+      if (activeTarget !== undefined && activeTarget !== "off") {
+        markTargetDone(activeTarget);
+      }
       triggerReload(activeBuild);
     });
+  };
+  const armTimer = (
+    reason: "cooldown" | "staggered",
+    target: string | undefined,
+    delayMs: number,
+  ) => {
+    cancelRetry();
+    retryReason = reason;
+    deferredTarget = target;
+    hasDeferred = true;
+    retryTimer = setTimeout(
+      () => {
+        retryTimer = undefined;
+        retryReason = undefined;
+        if (!hasDeferred) return;
+        const nextTarget = deferredTarget;
+        hasDeferred = false;
+        deferredTarget = undefined;
+        void recover(nextTarget);
+      },
+      Math.max(0, delayMs),
+    );
+    unrefTimeout(retryTimer);
+  };
+  const scheduleCooldown = (target: string | undefined, delayMs: number) => {
+    resetTarget(target);
+    if (targetExhausted(target)) return;
+    if (retryTimer !== undefined && retryReason === "cooldown") {
+      deferredTarget = target;
+      hasDeferred = true;
+      return;
+    }
+    armTimer("cooldown", target, delayMs);
+  };
+  const scheduleStaggered = (target: string | undefined) => {
+    if (reloading || target === undefined || completedTarget === target) return;
+    if (looksForTarget <= 0 || looksForTarget >= maxTargetLooks) return;
+    if (retryTimer !== undefined && retryReason === "cooldown") return;
+    const delayMs = retryScheduleMs[looksForTarget - 1];
+    if (delayMs !== undefined) armTimer("staggered", target, delayMs);
   };
   const noteSync = (outcome: SyncOutcome) => {
     if (outcome === "unavailable") {
@@ -517,6 +612,7 @@ export function adoptDashboardReleases(
     }
     initialSyncFailed = false;
     lastSyncOkAtMs = deviceNow();
+    if (outcome === "off" && !fromDevice) markTargetDone("off");
   };
   const runSync = async (): Promise<SyncOutcome> => {
     if (!env.sync) return "unavailable";
@@ -530,8 +626,7 @@ export function adoptDashboardReleases(
     }
   };
   const finishOff = () => {
-    checkedTarget = "off";
-    failedAttempts = 0;
+    markTargetDone("off");
     if (!fromDevice) return;
     staleBuild = true;
     pendingTarget = "off";
@@ -542,17 +637,29 @@ export function adoptDashboardReleases(
     target: string | undefined,
     reg?: ServiceWorkerRegistrationLike,
   ) => {
-    failedAttempts = 0;
-    if (target !== undefined) {
-      checkedTarget = target;
-      watchInstallFailure(reg?.installing, () => {
-        if (checkedTarget === target) checkedTarget = undefined;
-      });
-    }
     initialSyncFailed = false;
     adoptUntilMs = deviceNow() + ADOPT_MS;
+    if (target !== undefined) {
+      markTargetDone(target);
+      watchInstallFailure(reg?.installing, () => {
+        if (completedTarget === target && !hasMovedController() && !reloading) {
+          completedTarget = undefined;
+          scheduleStaggered(target);
+        }
+      });
+    }
     adopt();
     queryCurrentBuild();
+  };
+  const observeRegistration = (reg: ServiceWorkerRegistrationLike) => {
+    watchRegistration(reg);
+    if (observedRegs.has(reg)) return;
+    observedRegs.add(reg);
+    reg.addEventListener?.("updatefound", () => {
+      if (activeTarget === undefined || activeTarget === "off") return;
+      if (completedTarget === activeTarget || reloading) return;
+      if (reg.installing || reg.waiting) finishUpdated(activeTarget, reg);
+    });
   };
   const syncAndAdopt = async (target: string | undefined): Promise<boolean> => {
     const outcome = await runSync();
@@ -562,19 +669,32 @@ export function adoptDashboardReleases(
     }
     if (outcome !== "registered") return false;
     const ok = (await env.update()) !== false;
-    if (ok) {
-      const reg = await container.getRegistration?.("/").catch(() => undefined);
-      finishUpdated(target, reg);
+    if (!ok) return false;
+    const reg = await container.getRegistration?.("/").catch(() => undefined);
+    if (reg) observeRegistration(reg);
+    if (target === undefined) {
+      finishUpdated(undefined, reg);
+      return true;
     }
-    return ok;
+    if (hasNewWorker(reg)) {
+      finishUpdated(target, reg);
+      return true;
+    }
+    queryCurrentBuild();
+    return false;
   };
   const updateNamedBuild = async (target: string): Promise<boolean> => {
     const reg = await container.getRegistration?.("/").catch(() => undefined);
     if (!reg) return await syncAndAdopt(target);
-    watchRegistration(reg);
+    observeRegistration(reg);
     const ok = (await env.update()) !== false;
-    if (ok) finishUpdated(target, reg);
-    return ok;
+    if (!ok) return false;
+    if (hasNewWorker(reg)) {
+      finishUpdated(target, reg);
+      return true;
+    }
+    queryCurrentBuild();
+    return false;
   };
   const disableOff = async (): Promise<boolean> => {
     if (!fromDevice && ownBuild === undefined && container.getRegistration) {
@@ -584,7 +704,7 @@ export function adoptDashboardReleases(
         return undefined;
       });
       if (!lookupFailed && !reg) {
-        checkedTarget = "off";
+        markTargetDone("off");
         return true;
       }
     }
@@ -599,41 +719,40 @@ export function adoptDashboardReleases(
     if (target !== undefined) return await updateNamedBuild(target);
     return await syncAndAdopt(undefined);
   };
-  const hasMovedController = () => {
-    own ??= container.controller;
-    return (
-      staleBuild ||
-      Boolean(own && container.controller && container.controller !== own)
-    );
+  const finishRecovery = (target: string | undefined, reached: boolean) => {
+    recoveryInFlight = false;
+    if (reloading) return;
+    if (hasDeferred) {
+      const wait = retryCooldownMs - (deviceNow() - lastCheckAtMs);
+      scheduleCooldown(deferredTarget, wait);
+      return;
+    }
+    if (!reached && target !== undefined) scheduleStaggered(target);
   };
-  const resetFailuresFor = (target: string | undefined) => {
-    if (target === failedTarget) return;
-    failedTarget = target;
-    failedAttempts = 0;
-  };
-  const scheduleDeferred = (target: string | undefined, delayMs: number) => {
-    resetFailuresFor(target);
-    if (failedAttempts >= MAX_RECOVERY_RETRIES) return;
-    deferredTarget = target;
-    hasDeferred = true;
-    if (retryTimer !== undefined) return;
-    retryTimer = setTimeout(
-      () => {
-        retryTimer = undefined;
-        if (!hasDeferred) return;
-        const nextTarget = deferredTarget;
-        hasDeferred = false;
-        deferredTarget = undefined;
-        void recover(nextTarget);
-      },
-      Math.max(0, delayMs),
-    );
-    unrefTimeout(retryTimer);
+  const runRecoveryAttempt = async (
+    target: string | undefined,
+    now: number,
+  ): Promise<void> => {
+    cancelRetry();
+    recoveryInFlight = true;
+    lastCheckAtMs = now;
+    pendingTarget = target;
+    adoptUntilMs = now + ADOPT_MS;
+    if (target !== undefined) looksForTarget += 1;
+    let reached = false;
+    try {
+      reached = await performRecovery(target);
+      if (target === undefined)
+        legacyFailures = reached ? 0 : legacyFailures + 1;
+    } finally {
+      finishRecovery(target, reached);
+    }
   };
   const recover = async (target: string | undefined): Promise<void> => {
-    if (reloading) return;
-    if (target !== undefined && checkedTarget === target) return;
-    resetFailuresFor(target);
+    if (reloading || (target !== undefined && completedTarget === target))
+      return;
+    resetTarget(target);
+    if (targetExhausted(target)) return;
     if (recoveryInFlight) {
       deferredTarget = target;
       hasDeferred = true;
@@ -642,37 +761,39 @@ export function adoptDashboardReleases(
     const now = deviceNow();
     const remaining = retryCooldownMs - (now - lastCheckAtMs);
     if (remaining > 0) {
-      scheduleDeferred(target, remaining);
+      scheduleCooldown(target, remaining);
       return;
     }
     if (target !== "off" && hasMovedController()) {
       adoptUntilMs = now + ADOPT_MS;
       pendingTarget = target;
+      markTargetDone(target);
       triggerReload(target);
       return;
     }
-    recoveryInFlight = true;
-    lastCheckAtMs = now;
-    pendingTarget = target;
-    adoptUntilMs = now + ADOPT_MS;
-    try {
-      const ok = await performRecovery(target);
-      if (!ok) failedAttempts += 1;
-    } finally {
-      recoveryInFlight = false;
-      if (hasDeferred && !reloading) {
-        const wait = retryCooldownMs - (deviceNow() - lastCheckAtMs);
-        scheduleDeferred(deferredTarget, wait);
-      }
-    }
+    await runRecoveryAttempt(target, now);
   };
-  const shouldCheckMismatch = (hadOutage: boolean) =>
-    hadOutage ||
-    initialSyncFailed ||
-    (!syncInFlight && deviceNow() - lastSyncOkAtMs >= retryCooldownMs);
+  const handleMismatchedTarget = (target: string, hadOutage: boolean) => {
+    if (reloading || completedTarget === target) return;
+    resetTarget(target);
+    if (looksForTarget >= maxTargetLooks) return;
+    if (
+      !hadOutage &&
+      !initialSyncFailed &&
+      (syncInFlight || deviceNow() - lastSyncOkAtMs < retryCooldownMs)
+    ) {
+      // The startup sync on `load` just checked `/sw.js`; count it as the
+      // first look and schedule the next staggered look in case the front
+      // was still behind the Hub when the page opened.
+      if (looksForTarget === 0) looksForTarget = 1;
+      scheduleStaggered(target);
+      return;
+    }
+    void recover(target);
+  };
   const checkServedOnLive = (served: string, hadOutage: boolean) => {
     if (served === "off") {
-      if (shouldCheckMismatch(hadOutage)) void recover("off");
+      handleMismatchedTarget("off", hadOutage);
       return;
     }
     if (ownBuild === undefined) {
@@ -683,7 +804,7 @@ export function adoptDashboardReleases(
       cancelRetry();
       return;
     }
-    if (shouldCheckMismatch(hadOutage)) void recover(served);
+    handleMismatchedTarget(served, hadOutage);
   };
   const onFeedState = (prior: FeedReleaseState, next: FeedReleaseState) => {
     const realOffline =
@@ -707,7 +828,7 @@ export function adoptDashboardReleases(
   void container
     .getRegistration?.("/")
     .then((reg) => {
-      if (reg) watchRegistration(reg);
+      if (reg) observeRegistration(reg);
     })
     .catch(() => undefined);
   // If a newer worker already claimed this tab before relay.js ran, detect it.
