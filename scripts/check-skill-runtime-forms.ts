@@ -36,6 +36,7 @@ import {
   repoPath,
   reportFindings,
 } from "../lib/findings.ts";
+import { decode } from "../lib/markdown-links.ts";
 
 const SKILL_DIR = `\${CLAUDE_SKILL_DIR}`;
 const PLUGIN_ROOT = "CLAUDE_PLUGIN_ROOT";
@@ -290,6 +291,18 @@ function blockTargets(block: MarkdownBlock): string[] {
   return block.inlines ? inlineTargets(block.inlines) : [];
 }
 
+function decodeDestinationPath(target: string): string {
+  const path = target.trim().split(/[?#]/)[0] ?? "";
+  return path.split("/").map(decode).join("/");
+}
+
+function destinationSkillDirPath(target: string): string[] {
+  const decoded = decodeDestinationPath(target);
+  if (!decoded.startsWith(`${SKILL_DIR}/`)) return [];
+  const path = decoded.slice(SKILL_DIR.length);
+  return path.length > 1 ? [path] : [];
+}
+
 function skillDirFindings(
   file: string,
   blocks: MarkdownBlock[],
@@ -303,7 +316,9 @@ function skillDirFindings(
     const uses = blocks.find(
       (block) =>
         block.text.includes(variable) ||
-        blockTargets(block).some((target) => target.includes(variable)),
+        blockTargets(block).some((target) =>
+          decodeDestinationPath(target).includes(variable),
+        ),
     );
     if (!uses) continue;
     const explained = blocks.some(
@@ -440,10 +455,9 @@ function skillDirPaths(
   blocks: MarkdownBlock[],
 ): { path: string; line: number }[] {
   return blocks.flatMap((block) => {
-    const dests = blockTargets(block).map((t) => t.split(/[#?]/)[0] ?? "");
     const paths = new Set([
       ...skillDirPathsIn(block.text),
-      ...dests.flatMap(skillDirPathsIn),
+      ...blockTargets(block).flatMap(destinationSkillDirPath),
     ]);
     return [...paths].map((path) => ({ path, line: block.line }));
   });
