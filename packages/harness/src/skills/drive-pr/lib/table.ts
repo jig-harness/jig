@@ -73,6 +73,10 @@ export const DRIVE_PR: Scripts = {
   "self-inflicted": async () => (await import("../self-inflicted.ts")).main,
   "summary-findings": async () =>
     (await import("../summary-findings.ts")).executeSummaryFindings,
+  "time-left": async () => {
+    const { main } = await import("../time-left.ts");
+    return () => main(process.argv.slice(2));
+  },
   "triage-thread": async () => (await import("../triage-thread.ts")).main,
   "verification-fit": async () => (await import("../verification-fit.ts")).main,
   "workspace-pr-link": async () =>
