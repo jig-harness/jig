@@ -116,6 +116,7 @@ import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
 import { workItemOperations } from "./work-items.ts";
 import { snapshotWork } from "./snapshot-work.ts";
+import { viewerRead } from "./viewer-read.ts";
 
 interface MutationConfig {
   readonly retryKey?: string;
@@ -480,6 +481,11 @@ export async function recoverHubStorage(
   const { read, fence, anchorHeads } = connection;
   const now = options.now ?? Date.now;
   const writer = coordinatorWriter(connection, options, now);
+  const readViewer = viewerRead(
+    config.databasePath,
+    writer.mutate,
+    writer.keepDerived,
+  );
   const held = heldSources(fence.recoveryEpoch, config.registrySources);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
   // A recovered Hub claims by request key, so the unkeyed claim is left out.
@@ -578,7 +584,8 @@ export async function recoverHubStorage(
     ),
     {
       onDecision: writer.onDecision,
-      snapshotWork: snapshotWork(config.databasePath),
+      snapshotWork: snapshotWork(readViewer),
+      readViewer,
       recordNonce: writer.recordNonce,
       propagateGrant: (subject: string) =>
         propagateGrant(directory, subject, now),

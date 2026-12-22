@@ -1,0 +1,98 @@
+import { Database } from "bun:sqlite";
+import { setImmediate } from "node:timers/promises";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { storageFailure } from "./connection.ts";
+import { feedOperations } from "./feed.ts";
+import { operatorOperations } from "./operator-resolution.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import { keepStatements } from "./statements.ts";
+import { workItemOperations } from "./work-items.ts";
+
+type KeepDerived = Parameters<typeof feedOperations>[1];
+type ReadStorage = ReturnType<typeof workItemOperations> &
+  Omit<ReturnType<typeof feedOperations>, "keepSnapshot"> &
+  Omit<ReturnType<typeof operatorOperations>, "resolveEffect">;
+
+/** Leave time for listeners between groups of synchronous SQLite operations. */
+function readTurn(nextTurn: () => Promise<void>, signal?: AbortSignal) {
+  let deadline = performance.now() + 16;
+  return async (force = false) => {
+    signal?.throwIfAborted();
+    if (!force && performance.now() < deadline) return;
+    await nextTurn();
+    signal?.throwIfAborted();
+    deadline = performance.now() + 16;
+  };
+}
+export type ReadTurn = ReturnType<typeof readTurn>;
+
+/** Keep a short-lived SQLite snapshot over yields. The ordinary reader and
+ * the writer stay free to handle other requests and commit later decisions. */
+export function viewerRead(
+  databasePath: string,
+  mutate: RecoveryMutation,
+  keep: KeepDerived,
+) {
+  // One continuation per event-loop turn, even when several viewers wake
+  // together. Each reader rejoins the queue after its slice.
+  let scheduled = Promise.resolve();
+  const nextTurn = () => (scheduled = scheduled.then(() => setImmediate()));
+  return async <T>(
+    nowMs: number,
+    run: (storage: ReadStorage, turn: ReadTurn) => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> => {
+    try {
+      signal?.throwIfAborted();
+      using reader = new Database(databasePath, {
+        readonly: true,
+        strict: true,
+        safeIntegers: true,
+      });
+      keepStatements(reader);
+      reader.run("BEGIN");
+      reader
+        .query("SELECT generation FROM instance_root WHERE singleton=1")
+        .get();
+      const db = drizzle(reader);
+      const now = () => nowMs;
+      const { keepSnapshot: _keep, ...feed } = feedOperations(db, keep);
+      const { resolveEffect: _resolve, ...operator } = operatorOperations(
+        mutate,
+        db,
+        now,
+      );
+      const turn = readTurn(nextTurn, signal);
+      await turn(true);
+      return await run(
+        { ...workItemOperations(db, now), ...feed, ...operator },
+        turn,
+      );
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw storageFailure(error);
+    }
+  };
+}
+
+export async function scanWork(
+  storage: Pick<ReadStorage, "prepareWorkItems">,
+  turn: ReadTurn,
+  args: Parameters<ReadStorage["prepareWorkItems"]>,
+  visit: (
+    items: ReturnType<ReturnType<ReadStorage["prepareWorkItems"]>["items"]>,
+    links: ReturnType<ReturnType<ReadStorage["prepareWorkItems"]>["links"]>,
+  ) => void,
+) {
+  const found = storage.prepareWorkItems(...args);
+  if (!found.count) return found.fields;
+  await turn(true);
+  const managed = found.publications();
+  await turn(true);
+  const links = found.links(managed);
+  for (let start = 0; start < found.count; start += 8) {
+    await turn();
+    visit(found.items(start, start + 8, managed), links);
+  }
+  return found.fields;
+}

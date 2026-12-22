@@ -673,14 +673,26 @@ test("a held poll builds the Inbox once when a visible decision wakes it", async
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const { cursor } = await snapshot(hub);
-  const original = hub.hub.inboxCandidateWorkIds;
+  const original = hub.hub.readViewer;
   const held = Promise.withResolvers<void>();
   let builds = 0;
-  hub.hub.inboxCandidateWorkIds = (...args) => {
-    builds++;
-    held.resolve();
-    return original(...args);
-  };
+  hub.hub.readViewer = (now, run, signal) =>
+    original(
+      now,
+      (view, turn) =>
+        run(
+          {
+            ...view,
+            inboxCandidateWorkIds: (...args) => {
+              builds++;
+              held.resolve();
+              return view.inboxCandidateWorkIds(...args);
+            },
+          },
+          turn,
+        ),
+      signal,
+    );
   const poll = changes(hub, cursor, { waitMs: 30_000 });
   await held.promise;
   expect(builds).toBe(1);

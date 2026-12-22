@@ -10,8 +10,10 @@ import type {
   WorkItems,
 } from "../../storage/index.ts";
 import type { SnapshotContent } from "../../storage/feed.ts";
+import { scanWork } from "../../storage/viewer-read.ts";
+import { createInboxItems, inboxStampOf } from "./inbox-items.ts";
 import { inConflict, isOpenPull } from "./merge-facts.ts";
-import type { workRows } from "./work-rows.ts";
+import { type BoundRepository, workRows } from "./work-rows.ts";
 
 type Views = {
   readonly views: readonly ViewerSnapshotRequest["payload"]["views"][number][];
@@ -92,13 +94,23 @@ export async function keepWorkSnapshot({
     (items, links) => rows.push(...rowsOf(items, links)),
   );
   if (!complete) return refuse("hub-busy", "The snapshot has too many rows.");
-  const kept = await storage.keepSnapshot(key, now(), () => {
+  return persistWorkSnapshot(storage, key, { ...content, rows }, now());
+}
+
+export async function persistWorkSnapshot(
+  storage: Pick<Storage, "keepSnapshot" | "feedPurgeChanged" | "workLeftSince">,
+  key: SnapshotKey,
+  content: SnapshotContent,
+  nowMs: number,
+) {
+  const { position, repositoryIds } = content;
+  const kept = await storage.keepSnapshot(key, nowMs, () => {
     if (
       storage.feedPurgeChanged(position, repositoryIds) ||
       storage.workLeftSince(position.serial, repositoryIds)
     )
       return undefined;
-    return { ...content, rows };
+    return content;
   });
   if (!kept.ok)
     return kept.code === "busy"
@@ -107,5 +119,86 @@ export async function keepWorkSnapshot({
   return kept.value === undefined
     ? refuse("hub-busy", "The work changed while the Hub copied the snapshot.")
     : succeed(kept.value);
+}
+
+export function readWorkSnapshot(
+  storage: Pick<RecoveredHubStorage, "readViewer">,
+  repositories: readonly BoundRepository[],
+  view: Views,
+  access: ViewerAccess,
+  within: readonly string[],
+  repositoryIds: readonly string[],
+  maxRows: number,
+  nowMs: number,
+  signal: AbortSignal,
+) {
+  return storage.readViewer(
+    nowMs,
+    async (read, turn): Promise<SnapshotContent | undefined> => {
+      const position = read.feedPosition(nowMs, repositoryIds);
+      const inbox = view.views.includes("inbox")
+        ? await createInboxItems({ storage: read, repositories }).itemsInSlices(
+            turn,
+            access,
+            within,
+            nowMs,
+          )
+        : undefined;
+      const rows: SnapshotRow[] = [];
+      if (view.views.includes("work") || view.views.includes("merge")) {
+        await turn(true);
+        const { rowOf } = workRows({ storage: read, repositories });
+        const mergeOnly = !view.views.includes("work");
+        const { total } = await scanWork(
+          read,
+          turn,
+          [
+            within,
+            maxRows,
+            undefined,
+            undefined,
+            {
+              linkedRepositories: repositoryIds,
+              rejectOverflow: true,
+              ...(mergeOnly
+                ? {
+                    select: (candidates) => ({
+                      page: candidates.filter(({ workId }) =>
+                        workId.startsWith("pull:"),
+                      ),
+                      remaining: 0,
+                    }),
+                  }
+                : {}),
+            },
+          ],
+          (items, links) =>
+            rows.push(
+              ...snapshotRows(
+                { items, ...(links ? { links } : {}) },
+                access,
+                view,
+                nowMs,
+                rowOf,
+              ),
+            ),
+        );
+        if (total > maxRows) return undefined;
+      }
+      return {
+        position,
+        repositoryIds,
+        rows,
+        ...(inbox
+          ? {
+              inbox: inbox.items,
+              inboxStamp: inboxStampOf(inbox.items),
+              inboxTruncated: inbox.truncated,
+            }
+          : {}),
+      };
+    },
+    signal,
+  );
 }
 import { setImmediate } from "node:timers/promises";
