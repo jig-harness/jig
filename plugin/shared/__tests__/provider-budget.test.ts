@@ -256,6 +256,45 @@ describe("a pass's cost", () => {
     });
   });
 
+  test("a Codex rollout continues its counters across a repeated metadata record", () => {
+    const meta = JSON.stringify({ type: "session_meta", payload: {} });
+    const total = (input: number, last?: Record<string, number>) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: input,
+              cached_input_tokens: 0,
+              output_tokens: 0,
+            },
+            ...(last === undefined ? {} : { last_token_usage: last }),
+          },
+        },
+      });
+    const used = (...lines: string[]) => codex.usage(lines.join("\n"));
+    // The metadata record's own request differs from the total: it continues.
+    expect(
+      used(total(50), meta, total(80, { input_tokens: 30 })),
+    ).toMatchObject({
+      ok: true,
+      value: { inputTokens: 80 },
+    });
+    // Its own request is the whole total: the counter started again.
+    expect(
+      used(total(50), meta, total(80, { input_tokens: 80 })),
+    ).toMatchObject({
+      ok: true,
+      value: { inputTokens: 130 },
+    });
+    // With nothing to tell by, the difference is counted as a floor.
+    expect(used(total(50), meta, total(80))).toMatchObject({
+      ok: true,
+      value: { inputTokens: 80 },
+    });
+  });
+
   test("an invalid Claude request makes the whole transcript unavailable", () => {
     const transcript = [
       {

@@ -17,6 +17,9 @@
  *   transcript carries no cost. Its input includes the cached input, which
  *   it counts apart (`cached_input_tokens`) and which is read from the
  *   cache; it counts no cache writes, and its output includes reasoning.
+ *   A total that went down started again, as did the first one after a
+ *   `session_meta` whose own request (`last_token_usage`) is the whole of
+ *   it; a repeated `session_meta` otherwise continues the total.
  *
  * Each also reports its tokens by kind (`tokens`): the uncached input, the
  * cache-written and cache-read input, and the output; and, where more than
@@ -36,6 +39,7 @@ import type {
   NotSupplied,
   SourcedUsage,
 } from "./port.ts";
+import { codexDelta, sinceMeta } from "./session-telemetry.ts";
 
 type Line = Record<string, unknown>;
 
@@ -304,19 +308,6 @@ export function claudeCodeUsage(
   return read.ok ? ok(read.value.usage) : read;
 }
 
-/** How far a session's running total rose, which `model` used. */
-function riseOf(
-  before: CodexTotal | null,
-  total: CodexTotal,
-  model: string | null,
-): ModelUsage {
-  return {
-    model,
-    inputTokens: Math.max(0, total.input - (before?.input ?? 0)),
-    outputTokens: Math.max(0, total.output - (before?.output ?? 0)),
-  };
-}
-
 /**
  * What several Codex rollouts report together: the sum of each one's own read,
  * so no running total or model carries from one into the next. Unavailable
@@ -386,7 +377,8 @@ function codexRollout(text: string): Outcome<CodexRollout, NotSupplied> {
   let input = 0;
   let cached = 0;
   let output = 0;
-  let session: CodexTotal | null = null;
+  let before: CodexTotal | null = null;
+  let afterMeta = false;
   let model: string | null = null;
   let counted = false;
   const rises: ModelUsage[] = [];
@@ -394,28 +386,28 @@ function codexRollout(text: string): Outcome<CodexRollout, NotSupplied> {
   if (transcript === null)
     return failed("not-supplied", "the transcript is malformed or incomplete");
   for (const record of transcript) {
-    if (record.type === "session_meta" && session !== null) {
-      input += session.input;
-      cached += session.cached;
-      output += session.output;
-      counted = true;
-      session = null;
-    }
+    if (record.type === "session_meta") afterMeta = true;
     const named = turnContextModel(record);
     if (named !== null) model = named;
     const total = codexTotal(record);
     if (total === "invalid")
       return failed("not-supplied", "the transcript has invalid token counts");
-    if (total !== null) {
-      rises.push(riseOf(session, total, model));
-      session = total;
-    }
-  }
-  if (session !== null) {
-    input += session.input;
-    cached += session.cached;
-    output += session.output;
+    if (total === null) continue;
+    const info = mapping(mapping(record.payload)?.info);
+    const since =
+      afterMeta && before !== null ? sinceMeta(info, total) : "continued";
+    const delta = codexDelta(since === "restarted" ? null : before, total);
+    afterMeta = false;
+    before = total;
     counted = true;
+    input += delta.input;
+    cached += delta.cached;
+    output += delta.output;
+    rises.push({
+      model,
+      inputTokens: delta.input,
+      outputTokens: delta.output,
+    });
   }
   if (!counted)
     return failed("not-supplied", "the transcript reports no usage");
