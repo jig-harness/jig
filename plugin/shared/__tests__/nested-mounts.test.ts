@@ -7,12 +7,16 @@ import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
   copyFileSync,
+  mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExited } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   mountsArgv,
   nestedAnswer,
@@ -347,12 +351,15 @@ test("only a host with /proc is asked about processes set aside", async () => {
   expect(await setAsideHolder(never, [TOP], {}, "darwin")).toBeNull();
 });
 
-test.skipIf(process.platform !== "linux")(
-  "the mount probe reads real mounts, and passes over a process that vanished",
-  () => {
+test
+  .skipIf(process.platform !== "linux")
+  .each(Bun.which("bash") === null ? ["sh"] : ["sh", "bash"])(
+  "the mount probe in %s reads real mounts and passes over a process that vanished",
+  (shell) => {
     const own = String(process.pid);
     const pids = [own, "999999999"];
-    const read = Bun.spawnSync(mountsArgv(pids), { cwd: "/" });
+    const [, ...args] = mountsArgv(pids);
+    const read = Bun.spawnSync([shell, ...args], { cwd: "/" });
     const nested = readNestedMounts(
       pids,
       result(
@@ -365,5 +372,91 @@ test.skipIf(process.platform !== "linux")(
     expect(nested.processes.map(({ pid }) => pid)).toEqual([own]);
     // This process shares the probe's mounts, so it may be in any tree.
     expect(nestedAnswer([nested], [process.cwd()])).toHaveProperty("unknown");
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "the mount probe passes over an exited process that has not been reaped",
+  async () => {
+    const parent = Bun.spawn(
+      [
+        "sh",
+        "-c",
+        `sleep 60 >/dev/null &
+child=$!
+printf '%s\\n' "$child"
+exec 1>&-
+kill -STOP "$$"
+wait "$child" || :
+`,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    const pid = Number((await new Response(parent.stdout).text()).trim());
+    const state = (pid: number) =>
+      /^State:[ \t]*(.)/m.exec(
+        readFileSync(`/proc/${pid}/status`, "utf8"),
+      )?.[1];
+    const waitForState = async (pid: number, expected: string) => {
+      const until = performance.now() + 5_000;
+      while (state(pid) !== expected && performance.now() < until)
+        await Bun.sleep(10);
+      expect(state(pid)).toBe(expected);
+    };
+    try {
+      expect(pid).toBeGreaterThan(0);
+      await waitForState(parent.pid, "T");
+      process.kill(pid, "SIGKILL");
+      await waitForState(pid, "Z");
+      const read = Bun.spawnSync(mountsArgv([String(pid)]), { cwd: "/" });
+      const nested = readNestedMounts(
+        [String(pid)],
+        result(
+          read.exitCode ?? 1,
+          read.stdout.toString(),
+          read.stderr.toString(),
+        ),
+      );
+      expect(nested).toMatchObject({ processes: [] });
+    } finally {
+      if (pid > 0) process.kill(pid, "SIGKILL");
+      parent.kill("SIGCONT");
+      await expectSpawnExited(parent, 0, "the parent reaps its child");
+    }
+  },
+  15_000,
+);
+
+test.skipIf(process.platform !== "linux")(
+  "an unreadable mount table still blocks collection for a zombie leader with live threads",
+  () => {
+    const proc = mkdtempSync(join(tmpdir(), "mount-probe-proc-"));
+    const pid = String(process.pid);
+    try {
+      const entry = join(proc, pid);
+      mkdirSync(entry);
+      writeFileSync(join(entry, "status"), "State:\tZ (zombie)\nThreads:\t2\n");
+      // Give the probe a snapshot of the target's proc entries. The mount
+      // table cannot be opened, and the real PID still answers kill -0.
+      const argv = mountsArgv([pid]);
+      argv[2] = String(argv[2]).replaceAll('"/proc/$', '"$TEST_PROC/$');
+      const read = Bun.spawnSync(argv, {
+        cwd: "/",
+        env: { ...process.env, TEST_PROC: proc },
+      });
+      const nested = readNestedMounts(
+        [pid],
+        result(
+          read.exitCode ?? 1,
+          read.stdout.toString(),
+          read.stderr.toString(),
+        ),
+      );
+      expect("unknown" in nested && nested.unknown).toBe(
+        `process ${pid}'s working directory and mounts cannot be read`,
+      );
+    } finally {
+      rmSync(proc, { recursive: true, force: true });
+    }
   },
 );

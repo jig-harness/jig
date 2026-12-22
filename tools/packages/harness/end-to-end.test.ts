@@ -46,6 +46,7 @@ import {
   message,
   newAttempt,
   planAgent,
+  waitForAttemptExit,
 } from "./session.ts";
 import {
   declare,
@@ -672,11 +673,10 @@ describe.skipIf(
           (one) => one.event === "started",
         );
         expect(started).toHaveLength(starts);
-        const until = performance.now() + 10_000;
-        while (isolatedProcesses(suite).length > 0 && performance.now() < until)
-          await Bun.sleep(10);
+        await waitForAttemptExit(suite, 10_000);
         expectNoneLeft();
       },
+      SLOW,
     );
 
     test(
