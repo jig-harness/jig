@@ -20,12 +20,8 @@ import {
   type Signature,
 } from "../hub-controllers/signatures.ts";
 import { registerSchemas } from "../verify-hub-protocol.ts";
-import {
-  concrete,
-  type Expectation,
-  type HubState,
-  matcherIssues,
-} from "./judge.ts";
+import { expectedSchema } from "./expected-schema.ts";
+import { type Expectation, type HubState, matcherIssues } from "./judge.ts";
 
 /** The deliberate faults every case suite must catch. */
 export const FAULTS = [
@@ -283,6 +279,10 @@ export interface Protocol {
   /** The workflows each operation relies on, from its hand-written mapping. */
   readonly operationWorkflows: ReadonlyMap<string, ReadonlySet<string>>;
   readonly validate: (ref: string, body: unknown) => string[] | undefined;
+  readonly validateExpected: (
+    ref: string,
+    value: unknown,
+  ) => ReturnType<typeof expectedSchema>;
   /** The duty kinds `duty.maintenance` delivers, from the protocol. */
   readonly maintenanceDuties: readonly string[];
   /** What could not be loaded. */
@@ -341,16 +341,21 @@ function loadMapping(root: string): WorkflowMapping {
 }
 
 /** The schema a reference like `host.schema.json#/$defs/x` points to, if any. */
-function schemaAt(schemas: string, ref: string): unknown {
-  const [file = "", pointer = ""] = ref.split("#");
-  const path = join(schemas, file);
-  if (file.length === 0 || !existsSync(path)) return undefined;
-  let node: unknown = JSON.parse(readFileSync(path, "utf8"));
+function schemaPointer(document: unknown, pointer: string): unknown {
+  if (pointer !== "" && !pointer.startsWith("/")) return undefined;
+  let node = document;
   for (const token of pointer.split("/").slice(1)) {
     const key = token.replaceAll("~1", "/").replaceAll("~0", "~");
     node = isRecord(node) ? node[key] : undefined;
   }
   return node;
+}
+
+function schemaAt(schemas: string, ref: string): unknown {
+  const [file = "", pointer = ""] = ref.split("#");
+  const path = join(schemas, file);
+  if (file.length === 0 || !existsSync(path)) return undefined;
+  return schemaPointer(JSON.parse(readFileSync(path, "utf8")), pointer);
 }
 
 /**
@@ -402,7 +407,11 @@ export function loadProtocol(root: string): Protocol {
   );
   const ajv = new Ajv2020({ strict: true, allErrors: true });
   const issues: string[] = [];
-  const { schemaIdByFile } = registerSchemas(schemas, ajv, issues);
+  const { schemaIdByFile, schemaDocsByFile } = registerSchemas(
+    schemas,
+    ajv,
+    issues,
+  );
   const entries = operations.filter(isEntry);
   if (entries.length === 0 || entries.length !== operations.length)
     issues.push("registry.json: every operation needs its identity");
@@ -434,12 +443,23 @@ export function loadProtocol(root: string): Protocol {
     if (!check) return undefined;
     return check(body) ? [] : [ajv.errorsText(check.errors)];
   };
+  const docsById = new Map(
+    [...schemaIdByFile].map(([file, id]) => [id, schemaDocsByFile.get(file)]),
+  );
+  const lookup = (ref: string) => {
+    const [file = "", pointer = ""] = ref.split("#");
+    const id = schemaIdByFile.get(file) ?? file;
+    const schema = schemaPointer(docsById.get(id), pointer);
+    return isRecord(schema) ? { schema, ref: `${id}#${pointer}` } : undefined;
+  };
   return {
     registry,
     signatures,
     workflows: workflowIds,
     operationWorkflows: mapping.map,
     validate,
+    validateExpected: (ref, value) =>
+      expectedSchema(ref, value, lookup, validate),
     maintenanceDuties: maintenance.duties,
     issues,
   };
@@ -591,7 +611,92 @@ export function wireEntry(
     : entry;
 }
 
-/** The duty kinds a `duty.*` case must expect delivered and does not. */
+function expectedWireIssues(
+  c: ContractCase,
+  protocol: Protocol,
+  label: string,
+  ref: string,
+  value: unknown,
+): string[] {
+  const { matcherIssues, violations } = protocol.validateExpected(ref, value);
+  if (matcherIssues.length > 0)
+    return matcherIssues.map(
+      (issue) => `${c.id}: expected ${label} against ${ref}: ${issue}`,
+    );
+  if (violations === undefined) return [`${c.id}: no schema ${ref}`];
+  return violations.map(
+    (issue) => `${c.id}: expected ${label} breaks ${ref}: ${issue}`,
+  );
+}
+
+function expectedReplyIssues(
+  c: ContractCase,
+  protocol: Protocol,
+  entry: WireEntry | undefined,
+  kind: unknown,
+): string[] {
+  if (entry?.replySchemaRef === undefined || entry.replyKind !== kind)
+    return [
+      `${c.id}: expected reply ${String(kind)} is not a reply of ${c.operation.opId}`,
+    ];
+  return expectedWireIssues(
+    c,
+    protocol,
+    "reply",
+    entry.replySchemaRef,
+    c.expect.reply,
+  );
+}
+
+function expectedEventIssues(
+  c: ContractCase,
+  protocol: Protocol,
+  schemas: ReadonlyMap<string, string>,
+  event: unknown,
+): string[] {
+  const kind = isRecord(event) ? event.kind : undefined;
+  if (typeof kind !== "string")
+    return [`${c.id}: expected event must name its kind`];
+  const ref = schemas.get(kind);
+  if (ref === undefined)
+    return [
+      `${c.id}: expected event ${kind} is not a feed event of ${c.operation.opId}`,
+    ];
+  return expectedWireIssues(c, protocol, "event", ref, event);
+}
+
+function expectedEvents(reply: Record<string, unknown> | undefined): unknown[] {
+  const events = isRecord(reply?.payload) ? reply.payload.events : undefined;
+  return Array.isArray(events) ? events : [];
+}
+
+function deliveredKind(event: unknown): unknown[] {
+  if (
+    !isRecord(event) ||
+    event.kind !== "duty.offered" ||
+    !isRecord(event.payload)
+  )
+    return [];
+  return [event.payload.dutyKind];
+}
+
+function missingDeliveryIssues(
+  c: ContractCase,
+  kind: string,
+  maintenance: readonly string[],
+  events: readonly unknown[],
+): string[] {
+  const kinds = kind === "maintenance" ? maintenance : [kind];
+  const delivered = new Set(events.flatMap(deliveredKind));
+  const missing = kinds.filter((duty) => !delivered.has(duty));
+  return missing.length === 0
+    ? []
+    : [
+        `${c.id}: missing expected deliveries for ${c.operation.kind}: ${missing.join(", ")}`,
+      ];
+}
+
+/** Expected duty replies, feed events and coverage must agree with the protocol. */
 export function deliveryIssues(
   c: ContractCase,
   maintenance: readonly string[],
@@ -600,72 +705,18 @@ export function deliveryIssues(
   if (!c.operation.kind.startsWith("duty.")) return [];
   const kind = c.operation.kind.slice("duty.".length);
   const reply = isRecord(c.expect.reply) ? c.expect.reply : undefined;
-  const envelope = isRecord(reply) ? reply.payload : undefined;
-  const events = isRecord(envelope) ? envelope.events : undefined;
-  const issues: string[] = [];
+  const events = expectedEvents(reply);
   const entry = wireEntry(c, protocol);
-  const replyKind = reply?.kind;
-  const schemas = new Map<string, string>(
-    (entry?.events ?? []).map(
-      (event) => [event.kind, event.schemaRef] as const,
+  const schemas = new Map(
+    entry?.events?.map((event) => [event.kind, event.schemaRef] as const),
+  );
+  return [
+    ...expectedReplyIssues(c, protocol, entry, reply?.kind),
+    ...events.flatMap((event) =>
+      expectedEventIssues(c, protocol, schemas, event),
     ),
-  );
-  if (
-    entry === undefined ||
-    entry.replyKind !== replyKind ||
-    entry.replySchemaRef === undefined
-  ) {
-    issues.push(
-      `${c.id}: expected reply ${String(replyKind)} is not a reply of ${c.operation.opId}`,
-    );
-  } else {
-    const broken = protocol.validate(
-      entry.replySchemaRef,
-      concrete(c.expect.reply),
-    );
-    if (broken === undefined)
-      issues.push(`${c.id}: no schema ${entry.replySchemaRef}`);
-    else if (broken.length > 0)
-      issues.push(
-        `${c.id}: expected reply breaks ${entry.replySchemaRef}: ${broken.join("; ")}`,
-      );
-  }
-  for (const event of Array.isArray(events) ? events : []) {
-    const eventKind = isRecord(event) ? event.kind : undefined;
-    if (typeof eventKind !== "string") {
-      issues.push(`${c.id}: expected event must name its kind`);
-      continue;
-    }
-    const schemaRef = schemas.get(eventKind);
-    if (schemaRef === undefined) {
-      issues.push(
-        `${c.id}: expected event ${eventKind} is not a feed event of ${c.operation.opId}`,
-      );
-      continue;
-    }
-    const broken = protocol.validate(schemaRef, concrete(event));
-    if (broken === undefined) issues.push(`${c.id}: no schema ${schemaRef}`);
-    else if (broken.length > 0)
-      issues.push(
-        `${c.id}: expected event breaks ${schemaRef}: ${broken.join("; ")}`,
-      );
-  }
-  const kinds = kind === "maintenance" ? maintenance : [kind];
-  const delivered = new Set(
-    (Array.isArray(events) ? events : []).flatMap((event) => {
-      const payload =
-        isRecord(event) && event.kind === "duty.offered"
-          ? event.payload
-          : undefined;
-      return isRecord(payload) ? [payload.dutyKind] : [];
-    }),
-  );
-  const missing = kinds.filter((duty) => !delivered.has(duty));
-  if (missing.length > 0)
-    issues.push(
-      `${c.id}: missing expected deliveries for ${c.operation.kind}: ${missing.join(", ")}`,
-    );
-  return issues;
+    ...missingDeliveryIssues(c, kind, maintenance, events),
+  ];
 }
 
 /** How a case's mapping to the protocol and workflows fails, if it does. */
