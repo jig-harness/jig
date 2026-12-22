@@ -181,7 +181,8 @@ function span({ oldStart, oldCount }: Hunk): [number, number] {
 function overlapping(a: Hunk, b: Hunk): boolean {
   const [aFrom, aTo] = span(a);
   const [bFrom, bTo] = span(b);
-  return (aFrom < bTo && bFrom < aTo) || aFrom === bFrom;
+  const sameInsertion = aFrom === aTo && bFrom === bTo && aFrom === bFrom;
+  return sameInsertion || (aFrom < bTo && bFrom < aTo);
 }
 
 /**

@@ -660,4 +660,22 @@ describe("restoring a line the base branch deleted", () => {
     ok(record("src/config.ts", "combined"), 0);
     ok(check(), 0);
   });
+
+  it("counts an insertion before a replacement as a separate edit", () => {
+    const tail = "\nexport const limits = {\n  current: true,\n};\n";
+    const current = "  current: true,\n";
+    const fallback = "  legacyFallback: true,\n";
+    mergeRestoredDeletions(
+      RESTORED_BASE + tail,
+      RESTORED_OURS + tail.replace(current, fallback + current),
+      RESTORED_MAIN + tail.replace(current, fallback),
+    );
+    s.write(
+      "src/config.ts",
+      RESTORED_COMBINED + tail.replace(current, fallback.repeat(2)),
+    );
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    ok(check(), 0);
+  });
 });
