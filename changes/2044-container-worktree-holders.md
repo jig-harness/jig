@@ -9,4 +9,6 @@ release: patch
   the same user with its working directory hidden. Such a process now leaves
   the answer unknown for the worktrees its mounts show, whether it mounts the
   worktree, a directory holding it or one inside it, and at whatever path. A
-  container that mounts none of them still changes nothing.
+  container that mounts none of them still changes nothing. The answer is also
+  unknown when it cannot be told whether a hidden process is a container's, and
+  for a worktree that no longer exists while such a container runs.

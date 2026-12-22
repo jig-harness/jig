@@ -943,14 +943,14 @@ test.skipIf(process.platform !== "linux")(
     mkdirSync(bin);
     mkdirSync(tree);
     writeFakeProgram(join(bin, "lsof"), "#!/bin/sh\nexit 1\n");
-    // The working-directory probe finds process 4242 hidden and in a nested
-    // namespace, with `source` of the host's one file system among its mounts.
+    // The working-directory probe finds process 4242 hidden, its links not its
+    // user's, and in a nested namespace, with `source` of the host's one file system among its mounts.
     const reading = (source: string): unknown => {
       writeFakeProgram(
         join(bin, "sh"),
         `#!/bin/sh
 case "$2:$3" in
-  *"find /proc"*) printf '/proc/1\\t/\\n/proc/4242\\t\\n' ;;
+  *"exec find"*) printf '/proc/1\\t/\\nhidden /proc/4242\\n' ;;
   *:sh) printf '==self==\\nNStgid:\\t9\\n==rc:0==\\n==pid:4242==\\nNStgid:\\t4242\\t1\\n==rc:0==\\n' ;;
   *:mounts) printf '==self==\\n2 1 8:1 / /\\n==rc:0==\\n==pid:4242==\\n9 8 0:50 / /\\n10 9 8:1 %s /w\\n==rc:0==\\n' '${source}' ;;
   *) exit 9 ;;

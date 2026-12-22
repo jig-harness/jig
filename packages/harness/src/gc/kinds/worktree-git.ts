@@ -462,7 +462,8 @@ const cwdProbe: AsyncProbeRun = async (argv, cwd, timeoutSec = 30) => {
 /**
  * Whether a process holds the worktree. `lsof` passes over a process it
  * cannot read, so its "not held" stands only when no container process whose
- * working directory is hidden mounts the worktree (`setAsideHolder`).
+ * working directory is hidden mounts the worktree, and none is left that
+ * cannot be told from one (`setAsideHolder`).
  */
 export async function holderOf(
   path: string,

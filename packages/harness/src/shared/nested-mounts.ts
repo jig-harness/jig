@@ -154,6 +154,16 @@ function placesOf(
   ];
 }
 
+/** Whether any process set aside may show a tree: its mounts are unknown, or it lists some. */
+export function showsMounts(nested: SetAside): boolean {
+  return (
+    "unknown" in nested ||
+    nested.some(({ processes }) =>
+      processes.some(({ mounts }) => mounts.length > 0),
+    )
+  );
+}
+
 /**
  * Why a process set aside may work in the tree: one of its mounts shows the
  * tree, a directory holding it or one inside it. `null` when none does.

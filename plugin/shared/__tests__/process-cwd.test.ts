@@ -572,7 +572,9 @@ describe("scanCwds and holdersIn", () => {
         "linux",
       );
       for (const tree of trees)
-        expect(holdersIn(scan, tree)).toEqual(cwdHolders(run, tree, "linux"));
+        expect(holdersIn(scan, tree, tree)).toEqual(
+          cwdHolders(run, tree, "linux"),
+        );
     },
   );
 
@@ -605,7 +607,7 @@ describe("scanCwds and holdersIn", () => {
           {},
           "linux",
         );
-        expect(holdersIn(scan, TOP)).toEqual(answer);
+        expect(holdersIn(scan, TOP, TOP)).toEqual(answer);
       }
     },
   );

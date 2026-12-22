@@ -26,7 +26,19 @@
  * (`nested-mounts.ts`): one that mounts the tree, a directory holding it or
  * one inside it, at whatever path, may work there, so that tree has no
  * answer, while every other tree keeps its complete one. A process set
- * aside whose mounts cannot be read leaves every tree without an answer.
+ * aside whose mounts cannot be read leaves every tree without an answer,
+ * and so does one whose status does not say which namespace it runs in. A
+ * tree whose real name cannot be told, one that is gone included, has no
+ * answer while a process set aside shows any mounts.
+ *
+ * This user's processes are those whose `/proc/<pid>` belongs to the probe's
+ * effective user, which the kernel keeps as the process's own effective user.
+ * The links inside it belong to root instead when the process is not dumpable
+ * (it runs a program its owner cannot read, say, or asked for it), so such a
+ * process is listed as hidden: a container's is set aside like any other,
+ * and an ordinary one of the probe's own PID namespace (an SSH agent, say) is
+ * passed over.
+ *
  * A sandbox an agent starts itself (an unprivileged user namespace, as
  * bubblewrap makes) stays readable by its owner and is listed like any
  * other process. A container sharing the probe's PID namespace
@@ -49,6 +61,7 @@ import {
   mountsArgv,
   nestedAnswer,
   readNestedMounts,
+  showsMounts,
   type NestedMounts,
   type SetAside,
 } from "./nested-mounts.ts";
@@ -67,9 +80,13 @@ export type ProbeRun = (argv: string[], cwd?: string) => RunResult;
 /**
  * Lists this user's processes and their working directories:
  * `/proc/<pid>\t<cwd>` lines from `/proc` where the host has it (an empty
- * `<cwd>` when it cannot be read), else `lsof`'s `p<pid>`/`n<cwd>` fields.
+ * `<cwd>` when it cannot be read, `hidden /proc/<pid>` when the link is not
+ * the process's own user's), else `lsof`'s `p<pid>`/`n<cwd>` fields.
  */
-const CWD_PROBE = `if [ -e /proc/self/cwd ]; then exec find /proc -mindepth 2 -maxdepth 2 -name cwd -uid "$(id -u)" -printf '%h\\t%l\\n'; else exec lsof -a -d cwd -Fpn; fi`;
+const CWD_PROBE = `[ -e /proc/self/cwd ] || exec lsof -a -d cwd -Fpn
+for p in /proc/[0-9]*; do [ -O "$p" ] && set -- "$@" "$p/cwd"; done
+[ "$#" -gt 0 ] || { echo "no process of this user is listed in /proc" >&2; exit 2; }
+exec find "$@" -maxdepth 0 '(' -uid "$(id -u)" -printf '%h\\t%l\\n' -o -printf 'hidden %h\\n' ')'`;
 
 export type CwdAnswer = { pids: string[] } | { unknown: string };
 
@@ -273,21 +290,26 @@ interface ParsedStatusSection {
   rc: number | null;
 }
 
+const unreadableCwd = (pid: string): string =>
+  `process ${pid}'s working directory cannot be read`;
+
 /** What a process's status says of a working directory that cannot be read. */
-type Judged = "outside" | "nested" | { blocked: string };
+type Judged = "outside" | "nested" | "ordinary" | { unclassified: string };
 
 /**
  * Whether the process whose `/proc/<pid>/status` text was read may still be in
  * the tree: `nested` when it runs in a nested PID namespace (more than one pid
  * on `NStgid:`, a container's), so its mounts decide, `outside` when it holds
- * permitted capabilities its owner lacks (a non-zero `CapPrm`). A process of
- * the probe's own PID namespace with no permitted capabilities is the reason.
+ * permitted capabilities its owner lacks (a non-zero `CapPrm`), `ordinary`
+ * when it is a process of the probe's own PID namespace with none. A status
+ * that names no namespace is the reason it cannot be told.
  */
 function judgeStatusText(pid: string, text: string): Judged {
   if (/^NStgid:[ \t]*\d+(?:[ \t]+\d+)+[ \t]*$/m.test(text)) return "nested";
   const permitted = /^CapPrm:\s*([0-9a-f]+)$/m.exec(text)?.[1];
   if (permitted !== undefined && /[1-9a-f]/.test(permitted)) return "outside";
-  return { blocked: `process ${pid}'s working directory cannot be read` };
+  if (/^NStgid:[ \t]*\d+[ \t]*$/m.test(text)) return "ordinary";
+  return { unclassified: unreadableCwd(pid) };
 }
 
 function parseStatusSections(stdout: string): Map<string, ParsedStatusSection> {
@@ -323,24 +345,32 @@ function judgePidSection(
   if (entry?.rc === 1) return "outside";
   if (entry?.rc !== 0)
     return {
-      blocked: `process ${pid}'s working directory and status cannot be read`,
+      unclassified: `process ${pid}'s working directory and status cannot be read`,
     };
   return judgeStatusText(pid, entry.lines.join("\n"));
 }
 
-/** What the unreadable processes come to: the first reason one may be in any tree, and the pids their mounts decide on. */
+/**
+ * What the unreadable processes come to: the first reason one may be in any
+ * tree (`blocked`), the first reason it cannot be told whether one is a
+ * container's (`unclassified`, a reason to block too), and the pids their
+ * mounts decide on.
+ */
 interface StatusJudgement {
   blocked: string | null;
+  unclassified: string | null;
   nested: string[];
 }
 
 /**
  * Parse one batched `STATUS_PROBE` run. `blocked` is `null` when `/proc` is
  * the probe's own namespace and every listed pid either vanished, holds
- * capabilities, or runs in a nested PID namespace (`nested`).
+ * capabilities, runs in a nested PID namespace (`nested`) or is an ordinary
+ * process among `hidden`.
  */
 function judgeStatusBatch(
   pids: readonly string[],
+  hidden: ReadonlySet<string>,
   result: RunResult,
 ): StatusJudgement {
   const sections = parseStatusSections(result.stdout);
@@ -349,16 +379,24 @@ function judgeStatusBatch(
     result.status !== 0 ||
     own?.rc !== 0 ||
     !/^NStgid:[ \t]*\d+[ \t]*$/m.test(own.lines.join("\n"))
-  )
-    return {
-      blocked: "the /proc mounted here is not the probe's own PID namespace's",
-      nested: [],
-    };
-  const judgement: StatusJudgement = { blocked: null, nested: [] };
+  ) {
+    const why = "the /proc mounted here is not the probe's own PID namespace's";
+    return { blocked: why, unclassified: why, nested: [] };
+  }
+  const judgement: StatusJudgement = {
+    blocked: null,
+    unclassified: null,
+    nested: [],
+  };
   for (const pid of pids) {
     const judged = judgePidSection(pid, sections.get(pid));
     if (judged === "nested") judgement.nested.push(pid);
-    else if (judged !== "outside") judgement.blocked ??= judged.blocked;
+    else if (judged === "ordinary") {
+      if (!hidden.has(pid)) judgement.blocked ??= unreadableCwd(pid);
+    } else if (judged !== "outside") {
+      judgement.unclassified ??= judged.unclassified;
+      judgement.blocked ??= judged.unclassified;
+    }
   }
   return judgement;
 }
@@ -371,12 +409,16 @@ function statusChunks(unreadable: ReadonlySet<string>): string[][] {
   return chunks;
 }
 
-/** The probe's listing, or why it is no answer, with the pids and mounts its errors say it could not read. */
-function readProbe(
-  listed: RunResult,
-):
-  | { unknown: string }
-  | { listing: string; denied: string[]; mounts: string[] } {
+/** What one listing gave: its entries, every pid whose directory it could not read, those of them listed as hidden, and the mounts `lsof` could not stat. */
+interface Probed {
+  entries: CwdEntry[];
+  unreadable: Set<string>;
+  hidden: Set<string>;
+  mounts: string[];
+}
+
+/** The probe's listing, or why it is no answer. */
+function readProbe(listed: RunResult): { unknown: string } | Probed {
   // An empty listing is no answer: it always holds the probe's own process.
   if ((listed.status !== 0 && listed.status !== 1) || listed.stdout === "")
     return {
@@ -384,7 +426,19 @@ function readProbe(
     };
   const errors = sortCwdErrors(listed.stderr);
   if ("unknown" in errors) return { unknown: errors.unknown };
-  return { listing: listed.stdout, ...errors };
+  const entries = parseEntries(listed.stdout);
+  const unread = entries.filter((e) => e.unread).map((e) => e.pid);
+  const hidden = new Set(
+    [...listed.stdout.matchAll(/^hidden \/proc\/(\d+)$/gm)].map(
+      ([, pid]) => pid as string,
+    ),
+  );
+  return {
+    entries,
+    unreadable: new Set([...errors.denied, ...unread, ...hidden]),
+    hidden,
+    mounts: errors.mounts,
+  };
 }
 
 const partialAnswer = (name: string): CwdAnswer => ({
@@ -401,19 +455,18 @@ const RESOLVE_PROBE =
 
 /**
  * `top` as given and as resolved on the host the probe runs on, or why it
- * cannot be resolved (`gone` when it does not exist there): a mount is
- * listed by its real name, while `top` may reach it through a symbolic link.
+ * cannot be resolved: a mount is listed by its real name, while `top` may
+ * reach it through a symbolic link.
  */
 function treeNames(
   run: ProbeRun,
   top: string,
-): { names: string[] } | { unresolved: string; gone: boolean } {
+): { names: string[] } | { unresolved: string } {
   const resolved = run(["sh", "-c", RESOLVE_PROBE, "resolve", top], "/");
   const name = resolved.stdout.replace(/\r?\n$/, "");
   if (resolved.status !== 0 || !name.startsWith("/") || name.includes("\n"))
     return {
       unresolved: resolved.stderr.trim() || `exit ${resolved.status}`,
-      gone: resolved.stderr.includes("No such file or directory"),
     };
   return { names: name === top ? [top] : [top, name] };
 }
@@ -451,18 +504,18 @@ function cwdTreeNames(run: ProbeRun, top: string, mounts: readonly string[]) {
 }
 
 /**
- * Why a process set aside may work in `top`. A tree that is gone is compared
- * by the name given, which a container still mounting it shows.
+ * Why a process set aside may work in `top`. One that cannot be resolved is no
+ * answer, even when it is gone: a container may still mount it, by a real
+ * name the name given need not show.
  */
 function setAsideAnswer(
   run: ProbeRun,
   top: string,
   nested: NestedMounts[],
 ): { unknown: string } | null {
-  if (nested.length === 0) return null;
+  if (!showsMounts(nested)) return null;
   const tree = treeNames(run, top);
   if ("names" in tree) return nestedAnswer(nested, tree.names);
-  if (tree.gone) return nestedAnswer(nested, [top]);
   return {
     unknown: `a process of a nested PID namespace cannot be read and ${top} cannot be resolved to compare with its mounts: ${tree.unresolved}`,
   };
@@ -475,7 +528,7 @@ function setAsideAnswer(
  */
 function unreadableAnswer(
   run: ProbeRun,
-  unreadable: ReadonlySet<string>,
+  { unreadable, hidden }: Probed,
   top: string,
 ): { unknown: string } | null {
   for (const pid of unreadable) {
@@ -488,6 +541,7 @@ function unreadableAnswer(
   for (const chunk of statusChunks(unreadable)) {
     const judged = judgeStatusBatch(
       chunk,
+      hidden,
       run(["sh", "-c", STATUS_PROBE, "sh", ...chunk], "/"),
     );
     if (judged.blocked !== null) return { unknown: judged.blocked };
@@ -514,6 +568,7 @@ function windowsScan(listing: WindowsCwdListing): CwdScan {
     })),
     mounts: [],
     blocked: listing.blocked,
+    unclassified: null,
     nested: [],
     windows: true,
   };
@@ -536,16 +591,9 @@ export function cwdHolders(
   if ("unknown" in probed) return probed;
   const tree = cwdTreeNames(run, top, probed.mounts);
   if ("unknown" in tree) return tree;
-  const { pids, unread, partial } = readEntries(
-    parseEntries(probed.listing),
-    tree.names,
-  );
+  const { pids, partial } = readEntries(probed.entries, tree.names);
   if (partial.length > 0) return partialAnswer(partial[0] as string);
-  const blocked = unreadableAnswer(
-    run,
-    new Set([...probed.denied, ...unread]),
-    top,
-  );
+  const blocked = unreadableAnswer(run, probed, top);
   if (blocked !== null) return blocked;
   return { pids };
 }
@@ -620,8 +668,9 @@ export async function detachedCarriers(
  * One scan of this user's processes' working directories, read once and
  * asked about any number of trees with `holdersIn`: the parsed listing, the
  * mounts `lsof` could not stat, the first reason a process whose directory
- * could not be read may still be in any tree and the mounts of the processes
- * set aside (`nested`), or why the scan is no answer.
+ * could not be read may still be in any tree (`blocked`), the first reason it
+ * cannot be told whether one is a container's (`unclassified`) and the mounts
+ * of the processes set aside (`nested`), or why the scan is no answer.
  * `windows` marks a Windows listing, whose paths compare as Windows compares
  * them.
  */
@@ -630,6 +679,7 @@ export type CwdScan =
       entries: CwdEntry[];
       mounts: string[];
       blocked: string | null;
+      unclassified: string | null;
       nested: SetAside;
       windows?: true;
     }
@@ -637,35 +687,40 @@ export type CwdScan =
 
 /** Why an unreadable process blocks the scan, if it does, and the mounts of those set aside: `/proc/self/status` and every denied pid read in batched shell probes. */
 async function judgeUnreadable(
-  unreadable: Set<string>,
+  { unreadable, hidden }: Probed,
   read: (argv: string[], cwd: string | undefined) => Promise<RunResult | null>,
   stopped: () => string | null,
-): Promise<{ blocked: string | null; nested: SetAside } | { unknown: string }> {
+): Promise<
+  | { blocked: string | null; unclassified: string | null; nested: SetAside }
+  | { unknown: string }
+> {
   const gone = "the process scan was stopped";
   const pids = new Set([...unreadable].filter((pid) => /^\d+$/.test(pid)));
   const [odd] = [...unreadable].filter((pid) => !pids.has(pid));
-  let blocked =
+  let unclassified =
     odd === undefined
       ? null
       : `process ${odd}'s working directory and status cannot be read`;
+  let blocked = unclassified;
   const nested: NestedMounts[] = [];
   for (const chunk of statusChunks(pids)) {
     const why = stopped();
     if (why !== null) return { unknown: why };
     const result = await read(["sh", "-c", STATUS_PROBE, "sh", ...chunk], "/");
     if (result === null) return { unknown: gone };
-    const judged = judgeStatusBatch(chunk, result);
+    const judged = judgeStatusBatch(chunk, hidden, result);
     blocked ??= judged.blocked;
+    unclassified ??= judged.unclassified;
     if (judged.nested.length === 0) continue;
     const late = stopped();
     if (late !== null) return { unknown: late };
     const listed = await read(mountsArgv(judged.nested), "/");
     if (listed === null) return { unknown: gone };
     const mounts = readNestedMounts(judged.nested, listed);
-    if ("unknown" in mounts) return { blocked, nested: mounts };
+    if ("unknown" in mounts) return { blocked, unclassified, nested: mounts };
     nested.push(mounts);
   }
-  return { blocked, nested };
+  return { blocked, unclassified, nested };
 }
 
 /** Scan once, without blocking the caller; every error is judged as `cwdHolders` judges it, each denied process's status read once, all reads within one deadline and none started after `bounds.signal` fires; `platform` picks the listing. */
@@ -719,26 +774,19 @@ export async function scanCwds(
   if (listing === null) return { unknown: "the process scan was stopped" };
   const probed = readProbe(listing);
   if ("unknown" in probed) return probed;
-  const entries = parseEntries(probed.listing);
-  const unread = entries.filter((e) => e.unread).map((e) => e.pid);
-  const judged = await judgeUnreadable(
-    new Set([...probed.denied, ...unread]),
-    read,
-    stopped,
-  );
+  const judged = await judgeUnreadable(probed, read, stopped);
   if ("unknown" in judged) return judged;
   // A read that finished past the allowance is no answer inside it.
   const last = stopped();
   if (last !== null) return { unknown: last };
-  return { entries, mounts: probed.mounts, ...judged };
+  return { entries: probed.entries, mounts: probed.mounts, ...judged };
 }
 
 /**
  * What `cwdHolders` answers for `top`, from a scan made once. `resolved` is
  * `top` with its symbolic links resolved on the scanned host; without it, a
- * warning about any mount `lsof` could not stat leaves `top` without an
- * answer, and the mounts of a process set aside are compared with `top` as
- * given.
+ * warning about any mount `lsof` could not stat, or a process set aside that
+ * shows any mounts, leaves `top` without an answer.
  */
 export function holdersIn(
   scan: CwdScan,
@@ -755,6 +803,10 @@ export function holdersIn(
       : readEntries(scan.entries, names ?? [top]);
   if (partial.length > 0) return partialAnswer(partial[0] as string);
   if (scan.blocked !== null) return { unknown: scan.blocked };
+  if (names === null && showsMounts(scan.nested))
+    return {
+      unknown: `a process of a nested PID namespace cannot be read and the resolved name of ${top} is unknown`,
+    };
   return nestedAnswer(scan.nested, names ?? [top]) ?? { pids };
 }
 
@@ -762,8 +814,9 @@ export function holdersIn(
  * Why a process set aside may work in the tree `names` name (as given and as
  * resolved), or `null` when none may: for a caller whose own listing finds
  * the holders but passes over a process it cannot read. An unreadable process
- * of the probe's own PID namespace is no reason here. A host without `/proc`
- * sets no process aside.
+ * known to be of the probe's own PID namespace is no reason here; one that
+ * cannot be told from a container's is. A host without `/proc` sets no
+ * process aside.
  */
 export async function setAsideHolder(
   run: AsyncProbeRun,
@@ -774,5 +827,6 @@ export async function setAsideHolder(
   if (platform !== "linux") return null;
   const scan = await scanCwds(run, bounds, platform);
   if ("unknown" in scan) return scan.unknown;
+  if (scan.unclassified !== null) return scan.unclassified;
   return nestedAnswer(scan.nested, names)?.unknown ?? null;
 }
