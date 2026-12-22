@@ -479,8 +479,11 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     };
   }
 
-  /** The token, within the call's deadline and cancellation: the provider is handed the signal, and an acquisition that outlasts either gives no token (the caller then finds the call spent). */
-  async function acquireToken(call: GitHubCall): Promise<string | null> {
+  /** Bound a provider by the call's deadline and cancellation, even if it ignores its signal. */
+  async function acquire<T>(
+    call: GitHubCall,
+    provide: (signal: AbortSignal) => T | Promise<T>,
+  ): Promise<T | null> {
     const signal = AbortSignal.any([
       call.signal,
       AbortSignal.timeout(Math.max(1, call.deadlineAt - now())),
@@ -494,7 +497,7 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
       signal.addEventListener("abort", onAbort, { once: true });
     });
     try {
-      const asked = Promise.resolve(options.token(signal));
+      const asked = Promise.resolve(provide(signal));
       // A provider that settles after the race ended has nobody to tell.
       asked.catch(() => undefined);
       return await Promise.race([asked, ended]);
@@ -524,7 +527,9 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
   ): Promise<{ token: string } | { failure: OutboundFailure }> {
     const before = spent(sending);
     if (before !== null) return { failure: before };
-    const acquired = await acquireToken(sending.call);
+    const acquired = await acquire(sending.call, (signal) =>
+      options.token(signal),
+    );
     // Acquisition takes time of its own: the call may have ended meanwhile.
     const after = spent(sending);
     if (after !== null) return { failure: after };
@@ -537,6 +542,14 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
         ),
       };
     return { token };
+  }
+
+  /** Read the owner for this attempt with the same bound as token acquisition. */
+  async function ownerFor(sending: Sending): Promise<string | null> {
+    const provider = options.quotaOwner;
+    return typeof provider === "function"
+      ? acquire(sending.call, (signal) => provider({ ...sending.call, signal }))
+      : sending.owner;
   }
 
   function revalidationHeaders(
@@ -654,8 +667,17 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     };
     const ready = await readyToSend(sending);
     if ("failure" in ready) return local(ready.failure);
-    if (typeof options.quotaOwner === "function")
-      sending = { ...asked, owner: await options.quotaOwner(asked.call) };
+    const owner = await ownerFor(asked);
+    const ended = spent(sending);
+    if (ended !== null) return local(ended);
+    if (owner === null)
+      return local(
+        outboundFailure(
+          "unreachable",
+          "the quota lookup timed out; nothing was sent",
+        ),
+      );
+    sending = { ...asked, owner };
     const admitted = admit(sending);
     if ("refused" in admitted) return local(admitted.refused);
     const { governed, sentAt } = admitted;

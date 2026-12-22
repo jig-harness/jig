@@ -148,6 +148,38 @@ describe("the fetch transport, beyond the shared contract", () => {
     expect(write.records).toHaveLength(1);
   });
 
+  test.each(["deadline", "cancellation"])(
+    "does not send if owner lookup hangs past the %s",
+    async (stop) => {
+      const controller = new AbortController();
+      let sends = 0;
+      const read = build(
+        () => {
+          sends += 1;
+          return { status: 200, body: "{}" };
+        },
+        {
+          quotaOwner: () => {
+            if (stop === "cancellation") controller.abort();
+            return Promise.withResolvers<string>().promise;
+          },
+        },
+      );
+      const result = await read.transport.rest({
+        path: "repos/o/r",
+        signal: controller.signal,
+        deadlineAt: currentMs() + (stop === "deadline" ? 100 : 10_000),
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        failure: { code: "unreachable" },
+      });
+      expect(sends).toBe(0);
+      expect(read.records).toHaveLength(1);
+    },
+    1_000,
+  );
+
   test("a deadline that passes with no answer is unreachable, and a lost write says it may have landed", async () => {
     const hanging = (_url: string, init: RequestInit) =>
       new Promise<Response>((_resolve, reject) => {
