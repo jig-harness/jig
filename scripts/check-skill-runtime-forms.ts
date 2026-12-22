@@ -291,6 +291,13 @@ function blockTargets(block: MarkdownBlock): string[] {
   return block.inlines ? inlineTargets(block.inlines) : [];
 }
 
+function decodeDestination(target: string): string {
+  return target
+    .split(/([/?#&=])/)
+    .map(decode)
+    .join("");
+}
+
 function decodeDestinationPath(target: string): string {
   const path = target.trim().split(/[?#]/)[0] ?? "";
   return path.split("/").map(decode).join("/");
@@ -298,8 +305,10 @@ function decodeDestinationPath(target: string): string {
 
 function destinationSkillDirPath(target: string): string[] {
   const decoded = decodeDestinationPath(target);
-  if (!decoded.startsWith(`${SKILL_DIR}/`)) return [];
-  const path = decoded.slice(SKILL_DIR.length);
+  const at = decoded.indexOf(`${SKILL_DIR}/`);
+  if (at < 0) return [];
+  if (!/^(?:file:\/\/\/?)?$/i.test(decoded.slice(0, at))) return [];
+  const path = decoded.slice(at + SKILL_DIR.length);
   return path.length > 1 ? [path] : [];
 }
 
@@ -317,7 +326,7 @@ function skillDirFindings(
       (block) =>
         block.text.includes(variable) ||
         blockTargets(block).some((target) =>
-          decodeDestinationPath(target).includes(variable),
+          decodeDestination(target).includes(variable),
         ),
     );
     if (!uses) continue;

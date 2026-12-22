@@ -634,13 +634,14 @@ test("visible link and image destinations are checked for skill-directory paths 
     mkdirSync(join(dir, "scripts"));
     writeFileSync(join(dir, "scripts", "run.ts"), "");
     writeFileSync(join(dir, "scripts", "my script.ts"), "");
-    const linked = `${explained}\n\n[run](${DIR}/scripts/missing.ts) ![](${DIR}/scripts/img.png) [ok](${DIR}/scripts/my%20script.ts?v=1#top) [bad](${DIR}/scripts/my%20missing.ts#frag) [hash](${DIR}/scripts/a%23b.ts#frag)\n\n[ref][r]\n\n[r]: ${DIR}/scripts/ref-missing.ts#top\n`;
+    const linked = `${explained}\n\n[run](${DIR}/scripts/missing.ts) ![](${DIR}/scripts/img.png) [ok](${DIR}/scripts/my%20script.ts?v=1#top) [bad](${DIR}/scripts/my%20missing.ts#frag) [hash](${DIR}/scripts/a%23b.ts#frag) [file](file://${DIR}/scripts/file%20missing.ts#top)\n\n[ref][r]\n\n[r]: ${DIR}/scripts/ref-missing.ts#top\n`;
     expect(visibleSkillDirPaths(linked)).toEqual([
       "/scripts/missing.ts",
       "/scripts/img.png",
       "/scripts/my script.ts",
       "/scripts/my missing.ts",
       "/scripts/a#b.ts",
+      "/scripts/file missing.ts",
       "/scripts/ref-missing.ts",
     ]);
     expect(
@@ -652,6 +653,7 @@ test("visible link and image destinations are checked for skill-directory paths 
       expect.stringContaining("/scripts/img.png does not exist"),
       expect.stringContaining("/scripts/my missing.ts does not exist"),
       expect.stringContaining("/scripts/a#b.ts does not exist"),
+      expect.stringContaining("/scripts/file missing.ts does not exist"),
       expect.stringContaining("/scripts/ref-missing.ts does not exist"),
     ]);
     expect(rules(`See [run](${DIR}/scripts/run.ts).\n`)).toEqual([
@@ -659,6 +661,12 @@ test("visible link and image destinations are checked for skill-directory paths 
     ]);
     expect(
       rules("See [run](%24%7BCLAUDE_SKILL_DIR%7D/scripts/run.ts).\n"),
+    ).toEqual(["skill-dir-form"]);
+    expect(rules(`See [link](https://example.test/?dir=${DIR}).\n`)).toEqual([
+      "skill-dir-form",
+    ]);
+    expect(
+      rules("See [link](https://example.test/#%24%7BCLAUDE_SKILL_DIR%7D).\n"),
     ).toEqual(["skill-dir-form"]);
     expect(rules(`![](${DIR}/scripts/img.png)\n`)).toEqual(["skill-dir-form"]);
   } finally {
