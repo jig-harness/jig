@@ -25,6 +25,9 @@ import {
   permissionsFile,
   permissionsText,
   type StoredToken,
+  type TokenRenewalStatus,
+  tokenRenewalStatusText,
+  tokenStatusFile,
   type TokenPermissions,
   tokenText,
 } from "@jig/protocol/token-file";
@@ -116,10 +119,10 @@ function destination(file: string): string {
   );
 }
 
-/** Every file touched by renewing `dest`: the token, its permissions sidecar, lock and staging paths. */
+/** Every file touched by renewing `dest`: the token, its lock, its permissions and status sidecars, and their staging paths. */
 function renewalPaths(dest: string): readonly string[] {
-  const perms = permissionsFile(dest);
-  return [dest, `${dest}.next`, `${dest}.lock`, perms, `${perms}.next`];
+  const written = [dest, permissionsFile(dest), tokenStatusFile(dest)];
+  return [`${dest}.lock`, ...written.flatMap((path) => [path, `${path}.next`])];
 }
 
 /** One installation, or `installations` with one per owner. A file belongs to
@@ -279,11 +282,30 @@ function replace(file: string, text: string): void {
 }
 
 /** When the token in use ends, as far as its file says. */
-function endOf(file: string): string {
+function parsedEndOf(file: string): Temporal.Instant | undefined {
+  let endsAt: Temporal.Instant | undefined;
   try {
-    return String(parseToken(readFileSync(file, "utf8"))?.endsAt ?? "unknown");
-  } catch {
-    return "unknown";
+    endsAt = parseToken(readFileSync(file, "utf8"))?.endsAt;
+  } catch (error) {
+    void error;
+  }
+  return endsAt;
+}
+
+/** Write the non-secret renewal result beside the token file. The renewal
+ * stands without it: the Hub also sees by the token's own end that none came. */
+function recordStatus(file: string, status: TokenRenewalStatus): void {
+  try {
+    replace(tokenStatusFile(file), tokenRenewalStatusText(status));
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "github-token-status-not-written",
+        file,
+        reason: reasonOf(error),
+      }),
+    );
+    process.exitCode = 1;
   }
 }
 
@@ -327,14 +349,27 @@ export async function renewTokens(args: readonly string[]): Promise<void> {
             endsAt: String(token.endsAt),
           }),
         );
+        recordStatus(file, {
+          ok: true,
+          checkedAt: Temporal.Now.instant(),
+          endsAt: token.endsAt,
+        });
       } catch (error) {
+        const reason = reasonOf(error);
+        const currentEnd = parsedEndOf(file);
+        recordStatus(file, {
+          ok: false,
+          checkedAt: Temporal.Now.instant(),
+          ...(currentEnd ? { endsAt: currentEnd } : {}),
+          reason,
+        });
         console.error(
           JSON.stringify({
             event: "github-token-renewal-failed",
             installationId,
             file,
-            reason: reasonOf(error),
-            currentTokenEndsAt: endOf(file),
+            reason,
+            currentTokenEndsAt: String(currentEnd ?? "unknown"),
           }),
         );
         process.exitCode = 1;

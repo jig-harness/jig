@@ -34,8 +34,12 @@ export const PUSH_EVENT_KINDS = [
   "pr-ready",
   "followup-failed",
   "publication-waiting",
+  "token-renewal",
 ] as const;
 export type PushEventKind = (typeof PUSH_EVENT_KINDS)[number];
+
+export const PUSH_ALERT_STATES = ["alarm", "clear"] as const;
+export type PushAlertState = (typeof PUSH_ALERT_STATES)[number];
 
 const id = text(IDENTIFIER_PATTERN);
 const endpoint = boundedString(1, 2048);
@@ -151,6 +155,7 @@ const PUSH_NOTIFICATION_PAYLOAD = closed(
   },
   {
     readyCount: safeInt(0, MAX_PUSH_READY_COUNT),
+    alert: oneOf(PUSH_ALERT_STATES),
   },
 );
 export type PushNotificationPayload = ReadShape<

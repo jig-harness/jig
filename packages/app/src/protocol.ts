@@ -321,6 +321,7 @@ export class ViewerProtocol {
       accept: acceptOf(kind),
       "x-jig-account-reasons": "1",
       "x-jig-host-capacity-reason": "1",
+      "x-jig-token-renewals": "1",
       "x-jig-work-ran-on": "1",
       "x-jig-work-run-facts": "1",
       "x-jig-merge-wait-reason": "1",

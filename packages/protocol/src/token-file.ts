@@ -119,3 +119,104 @@ export const endsWithin = (
 ): boolean =>
   endsAt !== undefined &&
   endsAt.epochMilliseconds <= now.epochMilliseconds + ms;
+
+/** Raise the dead-timer alarm this long before a renewed token ends (at least
+ * 20 minutes before expiry, with margin for sweep intervals and retries). */
+export const TOKEN_ALARM_LEAD_MS = 25 * 60_000;
+
+/** A failed run is shown at once, but raises the alarm only when the token has
+ * this long left. With a run every ten minutes one failure stays quiet, and the
+ * second in a row raises the alarm. */
+export const TOKEN_FAILURE_LEAD_MS = 35 * 60_000;
+
+/** The result written beside a renewed token file. Holds no secret. */
+export interface TokenRenewalStatus {
+  readonly ok: boolean;
+  readonly checkedAt: Temporal.Instant;
+  readonly endsAt?: Temporal.Instant;
+  readonly reason?: string;
+}
+
+const REASON = /^[\x20-\x7e]{1,256}$/;
+
+/** Path of the non-secret renewal status file beside `file`. */
+export const tokenStatusFile = (file: string): string => `${file}.status.json`;
+
+function parseInstant(value: unknown): Temporal.Instant | undefined {
+  if (typeof value !== "string" || !END.test(value)) return undefined;
+  let instant: Temporal.Instant | undefined;
+  try {
+    instant = Temporal.Instant.from(value);
+  } catch (error) {
+    void error;
+  }
+  return instant;
+}
+
+const STATUS_KEYS = new Set(["ok", "checkedAt", "endsAt", "reason"]);
+
+function parseJsonObject(text: string): Record<string, unknown> | undefined {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    void error;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  return Object.keys(record).every((key) => STATUS_KEYS.has(key))
+    ? record
+    : undefined;
+}
+
+function parseOptionalEnd(
+  value: unknown,
+):
+  | { readonly ok: true; readonly endsAt?: Temporal.Instant }
+  | { readonly ok: false } {
+  if (value === null || value === undefined) return { ok: true };
+  const endsAt = parseInstant(value);
+  return endsAt ? { ok: true, endsAt } : { ok: false };
+}
+
+function parseOptionalReason(
+  ok: boolean,
+  value: unknown,
+): { readonly ok: true; readonly reason?: string } | { readonly ok: false } {
+  if (value === undefined) return { ok: true };
+  if (ok || typeof value !== "string" || !REASON.test(value))
+    return { ok: false };
+  return { ok: true, reason: value };
+}
+
+/** Undefined when the text is not a valid renewal status record. */
+export function parseTokenRenewalStatus(
+  text: string,
+): TokenRenewalStatus | undefined {
+  const record = parseJsonObject(text);
+  if (!record || typeof record.ok !== "boolean") return undefined;
+  const checkedAt = parseInstant(record.checkedAt);
+  const end = parseOptionalEnd(record.endsAt);
+  const why = parseOptionalReason(record.ok, record.reason);
+  if (!checkedAt || !end.ok || !why.ok) return undefined;
+  return {
+    ok: record.ok,
+    checkedAt,
+    ...(end.endsAt ? { endsAt: end.endsAt } : {}),
+    ...(why.reason ? { reason: why.reason } : {}),
+  };
+}
+
+export function tokenRenewalStatusText({
+  ok,
+  checkedAt,
+  endsAt,
+  reason,
+}: TokenRenewalStatus): string {
+  return `${JSON.stringify({
+    ok,
+    checkedAt: checkedAt.toString(),
+    endsAt: endsAt ? endsAt.toString() : null,
+    ...(!ok && reason ? { reason } : {}),
+  })}\n`;
+}

@@ -785,6 +785,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       linear: KEYS.linear,
       sources,
       short: () => schedule?.short() ?? [],
+      nowMs,
     }),
     repoIcons,
     followupThreads: githubReader?.followupThreads,

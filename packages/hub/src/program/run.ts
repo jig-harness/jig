@@ -477,6 +477,7 @@ async function serve(
     recoveryEpoch: anchor.recovery.recoveryEpoch,
     storage: authority,
     repositories,
+    sources,
     clock,
     config: pushConfig,
     store: pushStore,

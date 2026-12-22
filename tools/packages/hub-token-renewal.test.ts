@@ -115,6 +115,16 @@ test("each file gets a token of its own rights, privately, with its end", async 
     expect(held(file)?.endsAt?.epochMilliseconds).toBe(endsAtMs);
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(existsSync(`${file}.next`)).toBe(false);
+    const statusPath = `${file}.status.json`;
+    expect(existsSync(statusPath)).toBe(true);
+    expect(statSync(statusPath).mode & 0o777).toBe(0o600);
+    const statusText = readFileSync(statusPath, "utf8");
+    expectNoSecret({ stdout: statusText, stderr: "" });
+    const status = JSON.parse(statusText) as Record<string, unknown>;
+    expect(status.ok).toBe(true);
+    expect(status.endsAt).toBe(String(held(file)?.endsAt));
+    expect(typeof status.checkedAt).toBe("string");
+    expect(status.reason).toBeUndefined();
     const meta = permissionsFile(file);
     expect(statSync(meta).mode & 0o777).toBe(0o600);
     expect(existsSync(`${meta}.next`)).toBe(false);
@@ -176,7 +186,11 @@ test("sidecar and auxiliary renewal paths cannot collide across token entries", 
   const dir = join(cwd, crypto.randomUUID());
   mkdirSync(dir, { mode: 0o700 });
   const base = join(dir, "publisher");
-  for (const colliding of [`${base}.permissions`, `${base}.lock`]) {
+  for (const colliding of [
+    `${base}.permissions`,
+    `${base}.status.json`,
+    `${base}.lock`,
+  ]) {
     const bad = tokenRenewer(cwd, issuer, server.url.href, [
       {
         file: base,
@@ -272,6 +286,15 @@ test("a failed renewal leaves the token in use, and says when it ends", async ()
       reason: `GitHub answered ${refuses}`,
       currentTokenEndsAt: String(held(hubFile)?.endsAt),
     });
+    const statusText = readFileSync(`${hubFile}.status.json`, "utf8");
+    expectNoSecret({ stdout: statusText, stderr: "" });
+    const status = JSON.parse(statusText) as Record<string, unknown>;
+    expect(status).toMatchObject({
+      ok: false,
+      endsAt: String(held(hubFile)?.endsAt),
+      reason: `GitHub answered ${refuses}`,
+    });
+    expect(typeof status.checkedAt).toBe("string");
   }
 
   issuer.refuses = undefined;
