@@ -297,6 +297,28 @@ test("a host that stops while its launch waits for a read costs no attempt", asy
   expect(world.remaining()).toBe(1);
 }, 60_000);
 
+test("a host that stops while it reads the issue for its launch costs no attempt", async () => {
+  await using world = await openClaimWorld();
+  after(world, "claim-assign", () =>
+    world.linear.setOnBeforeRead(() => world.host.shutdown.abort()),
+  );
+  await world.host.takeNewest();
+  expect(world.host.agentRan()).toBe(false);
+  expect(world.issue).toMatchObject({
+    state: { name: "Todo" },
+    assignee: null,
+  });
+  expect(world.host.events).toContainEqual(
+    expect.objectContaining({
+      event: "not-started",
+      details: expect.objectContaining({ reason: "Linear did not answer" }),
+    }),
+  );
+  expect(released(world)).toMatchObject({ reason: "source-ineligible" });
+  await world.pollLinear();
+  expect(world.remaining()).toBe(1);
+}, 60_000);
+
 describe("a claim that breaks off half done", () => {
   /** The Hub cannot read the issue again after the claim's first write. */
   const breakOff = (world: ClaimWorld) =>
