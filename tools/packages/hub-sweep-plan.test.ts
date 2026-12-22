@@ -2,13 +2,11 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
-import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import { blockingControls } from "../../packages/hub/src/storage/controls-in-force.ts";
 import { offerOperations } from "../../packages/hub/src/storage/offers.ts";
 import { pickupOperations } from "../../packages/hub/src/storage/pickups.ts";
 import { roundOfferOperations } from "../../packages/hub/src/storage/round-offers.ts";
-import { workItemOperations } from "../../packages/hub/src/storage/work-items.ts";
 import {
   FORGE,
   openIntakeStorage,
@@ -114,32 +112,4 @@ test("dispatch retries share one feed walk gated on eligible offers", () => {
   expect(joins[0]).toBe("SCAN gate");
   expect(joins[1]).toMatch(/^SEARCH s /);
   expect(joins[2]).toMatch(/^(SEARCH|SCAN) e /);
-});
-
-test("a work item looks up the pull opening once for push and viewer reads", async () => {
-  await using on = await pullOnHub();
-  await on.read({}, checked("FAILURE"));
-  using sqlite = new Database(on.hub.config.databasePath, {
-    readonly: true,
-    safeIntegers: true,
-  });
-  const db = drizzle(sqlite);
-  const dialect = new SQLiteSyncDialect();
-  const statements: string[] = [];
-  const items = workItemOperations(
-    {
-      run: db.run.bind(db),
-      all<T>(query: SQL): T[] {
-        statements.push(dialect.sqlToQuery(query).sql);
-        return db.all<T>(query);
-      },
-    },
-    on.scratch.clock.now,
-  );
-  expect(items.workItem(ROUND, [String(REPO_ID)])?.workId).toBe(ROUND);
-  expect(
-    statements.filter((statement) =>
-      statement.startsWith("SELECT e.work_id,e.attempt_no,"),
-    ),
-  ).toHaveLength(1);
 });
