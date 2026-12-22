@@ -188,6 +188,7 @@ async function openPriorities(file: File | "denied") {
 
 type Opened = Awaited<ReturnType<typeof openPriorities>>;
 
+const work = (number: number) => `issue:${FORGE}:${REPO_ID}:${number}`;
 const file = (text: string): File => ({ text, isTruncated: false });
 
 /** Two epics, one issue in each, one in none and an urgent one. */
@@ -238,9 +239,15 @@ test("the owner's record goes on top, is kept over a restart and can be taken ba
         level: "individual",
         repositories: [REPO],
         objectives: [
-          { name: "mine", lane: "core", share: 1, started: 1 },
-          { name: "borrowed", lane: "tactical", share: 0.5, started: 1 },
-          { name: "elsewhere", lane: "tactical", share: 0.5, started: 0 },
+          {
+            name: "mine",
+            lane: "core",
+            share: 1,
+            started: 1,
+            work: [work(23)],
+          },
+          { name: "borrowed", lane: "tactical", share: 0.5, work: [work(22)] },
+          { name: "elsewhere", lane: "tactical", share: 0.5, work: [] },
         ],
       },
     ],
@@ -399,6 +406,17 @@ test("an issue that is only offered keeps its lane in the count", async () => {
   expect((await hub.offered()).slice(-2)).toEqual([62, 57]);
 });
 
+test("a pending offer keeps its original start time after a restart", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  await hub.put(100, { labels: [] });
+  await hub.put(61, { parent: 100 });
+  expect(await hub.offered()).toEqual([61]);
+  const offeredAtMs = hub.scratch.clock.now();
+  hub.scratch.advance(1_000);
+  await hub.restart();
+  expect(hub.overall()?.week.charges).toMatchObject([{ atMs: offeredAtMs }]);
+});
+
 test("other weights leave alone what earlier starts earned the peripheral lane", async () => {
   await using hub = await openPriorities(file(REPOSITORY_RECORD));
   await hub.put(100, { labels: [] });
@@ -478,6 +496,18 @@ test("the order over all repositories counts the starts each repository waited",
   await hub.put(31, { parent: 100 });
   await hub.offered();
   expect(hub.overall()?.startsWaited).toEqual({ [REPO]: 0 });
+});
+
+test("a repository without any records still has a stored turn", async () => {
+  await using hub = await openPriorities(null);
+  await hub.put(31, {});
+  await hub.offered();
+  await claim(hub, await hub.feed.poll(null));
+  await hub.restart();
+  expect(hub.overall()).toMatchObject({
+    enforce: false,
+    startsWaited: { [REPO]: 0 },
+  });
 });
 
 test("the order over all repositories knows every objective", async () => {

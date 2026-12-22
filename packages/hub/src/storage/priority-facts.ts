@@ -92,10 +92,14 @@ export function priorityFactOperations(read: Queries, now: () => number) {
             WHERE p='work' AND work_id>='issue:' AND work_id<'issue;' AND granted_ms>=${since}
             ORDER BY granted_ms,work_id,attempt_no`,
         );
-        const offered = read.all<{ work_id: string }>(
-          sql`SELECT work_id FROM offer
-            WHERE p='work' AND work_id>='issue:' AND work_id<'issue;'
-              AND status='pending' AND expires_ms>${nowMs} ORDER BY work_id`,
+        // Offers from older releases have no clock record. Use their expiry
+        // less the longest regular lifetime as a stable lower bound.
+        const offered = read.all<{ work_id: string; at: bigint }>(
+          sql`SELECT o.work_id, COALESCE(c.occurred_ms, max(0, o.expires_ms - 600000)) AS at
+            FROM offer o LEFT JOIN event_record c ON c.p=o.p AND c.family='issue-offer-clock'
+              AND c.entity=o.work_id AND c.revision=1 AND c.binding=o.offer_id
+            WHERE o.p='work' AND o.work_id>='issue:' AND o.work_id<'issue;'
+              AND o.status='pending' AND o.expires_ms>${nowMs} ORDER BY o.work_id`,
         );
         return [
           ...taken.map(({ work_id, at }) => ({
@@ -103,9 +107,9 @@ export function priorityFactOperations(read: Queries, now: () => number) {
             atMs: storedInteger(at, "attempt.granted_ms"),
             pending: false,
           })),
-          ...offered.map(({ work_id }) => ({
+          ...offered.map(({ work_id, at }) => ({
             workId: work_id,
-            atMs: nowMs,
+            atMs: storedInteger(at, "offer start time"),
             pending: true,
           })),
         ].flatMap(({ workId, ...start }) => {

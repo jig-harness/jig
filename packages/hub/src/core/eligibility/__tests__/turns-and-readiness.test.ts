@@ -231,6 +231,25 @@ describe("fair cross-repository turn-sharing", () => {
       expect(gap).toBeOneOf([MAX_STARTS_WAITED, MAX_STARTS_WAITED + 1]);
   });
 
+  test("tracker-priority fallback serves the repository whose turn is due", () => {
+    const { ordered } = orderAcrossRepositories({
+      offers: [
+        offer("org/a", "1", { lane: "urgent" }),
+        offer("org/b", "1", { lane: "unallocated" }),
+      ],
+      repoOrder: ["org/a", "org/b"],
+      hostRanking: {
+        enforce: false,
+        weights: DEFAULT_WEIGHTS,
+        week: { d0: 0, charges: [] },
+        epochs: { startN: {} },
+        objectives: [],
+        startsWaited: { "org/a": 0, "org/b": MAX_STARTS_WAITED },
+      },
+    });
+    expect(ordered.map((entry) => entry.repo)).toEqual(["org/b", "org/a"]);
+  });
+
   test("hostRanking gives each objective its share over all repositories", () => {
     const offers = ["1", "2", "3"].flatMap((id) => [
       offer("org/a", id, { objectiveId: "a" }),

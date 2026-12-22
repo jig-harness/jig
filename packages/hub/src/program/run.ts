@@ -41,6 +41,7 @@ import { publicationActions } from "../viewer/publication-actions.ts";
 import { deliveredUsageHandler } from "../viewer/delivered-usage.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
 import { healthUseHandler } from "../viewer/health-use.ts";
+import { prioritiesStatusHandler } from "../viewer/priorities-status.ts";
 import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
@@ -288,6 +289,7 @@ async function serve(
     ...deliveredUsageHandler(views),
     ...healthUseHandler(views),
     ...workRoundsHandler(views),
+    ...prioritiesStatusHandler({ ...views, overview: priorities.overview }),
     ...optionalPushHandlers({
       ...views,
       config: pushConfig,

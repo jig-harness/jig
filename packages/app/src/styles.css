@@ -8,10 +8,10 @@
 @import "./delivered-usage.css";
 @import "./work-rounds.css";
 @import "./inbox.css";
+@import "./priorities.css";
 @import "./repo.css";
 @import "./epic-picker.css";
 @import "./font.css";
-
 :root {
   color-scheme: dark;
   --background: #08111c;

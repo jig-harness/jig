@@ -256,8 +256,19 @@ export function nextEvaluation(
 export function announce(
   tx: Queries,
   { hostId }: Pick<OfferTerms, "hostId">,
-  event: Omit<OfferedWork, "streamSeq">,
+  {
+    offeredAtMs,
+    ...event
+  }: Omit<OfferedWork, "streamSeq"> & {
+    readonly offeredAtMs?: number;
+  },
 ) {
+  if (offeredAtMs !== undefined) {
+    tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+      VALUES ('work','issue-offer-clock',${event.workId},1,${event.offerId},${offeredAtMs},'{"version":1}')
+      ON CONFLICT(p,family,entity,revision) DO UPDATE SET
+        binding=excluded.binding, occurred_ms=excluded.occurred_ms`);
+  }
   tx.run(sql`INSERT INTO stream_delta (p,audience,stream_seq,part,revision,binding,delta)
     SELECT p,${AUDIENCE},applied_seq+1,0,${event.evaluationGeneration},${hostId},${canonicalJson(event)}
     FROM partition_head WHERE p='work'`);
@@ -326,6 +337,7 @@ function recordOffer(
     evaluationGeneration: evaluation,
     grantRevision,
     offerExpiresAtMs: expiresAtMs,
+    offeredAtMs: nowMs,
   });
   return stored;
 }
@@ -454,6 +466,7 @@ function replaceDeclined(
       evaluationGeneration: evaluation,
       grantRevision: input.grantRevision,
       offerExpiresAtMs: expiresAtMs,
+      offeredAtMs: nowMs,
     });
   return stored;
 }

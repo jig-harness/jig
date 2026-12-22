@@ -29,6 +29,7 @@
     "./delivered-usage": "./src/delivered-usage.ts",
     "./health-totals": "./src/health-totals.ts",
     "./health-use": "./src/health-use.ts",
+    "./priorities-status": "./src/priorities-status.ts",
     "./work-rounds": "./src/work-rounds.ts",
     "./web-push": "./src/web-push.ts",
     "./bindings/browser": "./src/bindings/browser.ts",

@@ -1368,6 +1368,14 @@ order over all repositories gives them, how many issues each one started since
 Monday, 00:00 UTC, the holds of each repository, and under `problems` what does
 not count.
 
+The dashboard's **Health** page shows the same in its **Priorities** card, with
+links to the started issues that your feed lists. An objective's percentage is
+its part of the lane over all repositories, a lane's its part of the starts in
+lanes. Under **Held** the card lists the holds and says that a dispatch of a
+held issue still starts it. Only a viewer of the whole fleet whose grant covers
+every repository that the Hub serves sees it, since the shares count over all
+of them.
+
 **The order.**
 
 | Goes | What | Counted in a share |

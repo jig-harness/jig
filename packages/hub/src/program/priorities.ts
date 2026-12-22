@@ -164,6 +164,7 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
     records: PriorityRecords,
     since: number,
     notedFrom = since,
+    classify = true,
   ): Charge[] {
     const past = storage.ownerWeights().map(({ fromMs, weights }) => ({
       fromMs,
@@ -178,9 +179,10 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
         .find(({ partition }) => partition === issue.partition)
         ?.find(issue.item);
       const repo = repository ? repoName(repository) : null;
-      const { lane, objectiveId = null } = repo
-        ? placeIssue(records, issue, repo, atMs >= notedFrom)
-        : { lane: "unallocated" as const };
+      const { lane, objectiveId = null } =
+        repo && classify
+          ? placeIssue(records, issue, repo, atMs >= notedFrom)
+          : { lane: "unallocated" as const };
       return {
         repo,
         claimId: workId,
@@ -206,22 +208,21 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
      * because the Hub never read one of their parents. */
     withoutParent: (): readonly string[] => [...withoutParent],
 
-    /** The order now. Without a record in force or a hold there is none, and
-     * the tracker's priority decides. */
-    order(): PriorityOrder | undefined {
+    /** The order now. Without a record or a hold, tracker priority orders
+     * each repository and the stored starts still determine due turns. */
+    order(): PriorityOrder {
       withoutParent = new Set();
       const records = recordsNow();
       const { governing, holds } = records;
-      if (governing.size === 0 && Object.keys(holds).length === 0)
-        return undefined;
+      const enforce = governing.size > 0 || Object.keys(holds).length > 0;
       const weekStartMs = weekStart(clock.wallMs());
       // Every start as the records and issues place it now, so what was read
       // late also corrects the debt the week opened with.
-      const all = chargesOf(records, 0, weekStartMs);
+      const all = chargesOf(records, 0, weekStartMs, enforce);
       const charges = all.filter(({ atMs }) => atMs >= weekStartMs);
       const { startN = {} } = turns?.week === weekStartMs ? turns : {};
       const common = {
-        enforce: true,
+        enforce,
         weights: records.lanes,
         week: { d0: openingDebt(all, weekStartMs), charges },
         epochs: { startN },

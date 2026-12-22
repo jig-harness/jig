@@ -114,6 +114,15 @@ export const EVENT_FAMILIES = {
     writers: [],
     readers: [],
   },
+  "issue-offer-clock": {
+    name: "issue-offer-clock",
+    entity: "Issue work in the work partition",
+    binding: "Latest offer ID",
+    body: "The row time is the time the Hub made the latest offer",
+    bodyFields: [],
+    writers: [],
+    readers: [],
+  },
   "offered-scope": {
     name: "offered-scope",
     entity: "Acceptance work, in the work partition",

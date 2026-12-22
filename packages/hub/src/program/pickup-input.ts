@@ -249,7 +249,7 @@ function rankOf(
     ...(priority === null ? {} : { priority }),
     ...(issueKey === null ? {} : { issueKey }),
     labels,
-    ...order?.placeOf(item, repo),
+    ...(order?.overall.enforce ? order.placeOf(item, repo) : undefined),
   };
 }
 

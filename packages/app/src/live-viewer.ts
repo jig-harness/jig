@@ -67,11 +67,13 @@ type DataRoute =
   | "host.capacity"
   | "receipt.get"
   | "thread.get";
+/** A status that Health reads as it is: the rollout's or the priorities'. */
+type Status = "rollout.status" | "priorities.status";
 type SessionRoute =
   | DataRoute
   | "viewer.snapshot"
   | "request.show"
-  | "rollout.status"
+  | Status
   | `health.${"totals" | "deliveries" | "use"}`
   | "work.rounds"
   | "viewer.token.list"
@@ -482,8 +484,8 @@ export class LiveViewer {
     return this.#call("request.show", { requestId }, signal);
   }
 
-  rollout(signal: AbortSignal) {
-    return this.#call("rollout.status", {}, signal);
+  status<N extends Status>(kind: N, signal: AbortSignal) {
+    return this.#call(kind, {}, signal);
   }
 
   healthTotals(days: 7 | 14, signal: AbortSignal) {

@@ -315,13 +315,17 @@ export function orderAcrossRepositories<T extends TurnOffer>(input: {
       ordered.push(...res.ordered);
       withheld.push(...res.withheld);
     } else {
+      const interleaved = interleaveByRepository(
+        rotatedRepos,
+        buildRepoQueues(rotatedRepos, groupOffers),
+        weights,
+        launchCounts,
+      );
+      const waited = input.hostRanking?.startsWaited;
       ordered.push(
-        ...interleaveByRepository(
-          rotatedRepos,
-          buildRepoQueues(rotatedRepos, groupOffers),
-          weights,
-          launchCounts,
-        ),
+        ...(group === "background" && waited
+          ? withDueTurns(interleaved, rotatedRepos, waited)
+          : interleaved),
       );
     }
   }

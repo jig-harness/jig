@@ -1,4 +1,4 @@
-import { spyOn } from "bun:test";
+import { mock, spyOn } from "bun:test";
 import type {
   HostCapacityEntry,
   HostCapacityReply,
@@ -9,6 +9,7 @@ import type {
 import type { HealthDeliveriesPayload } from "@jig/protocol/delivered-usage";
 import type { HealthTotalsPayload } from "@jig/protocol/health-totals";
 import type { HealthUsePayload } from "@jig/protocol/health-use";
+import type { PrioritiesStatus } from "@jig/protocol/priorities-status";
 import type { RolloutStatus } from "@jig/protocol/rolling-upgrade-viewer";
 import { FleetHealth } from "../fleet-health.ts";
 import { type LiveState, LiveViewer } from "../live-viewer.ts";
@@ -93,6 +94,8 @@ export function setup(
     capacityFrom?: number;
     /** Without it this Hub does not serve the status of a rolling upgrade. */
     rollout?: (signal: AbortSignal) => Promise<RolloutStatus>;
+    /** Without it this Hub does not serve the declared priorities. */
+    priorities?: (signal: AbortSignal) => Promise<PrioritiesStatus>;
     /** Without it this Hub does not serve daily Health totals yet. */
     healthTotals?: (
       days: 7 | 14,
@@ -158,9 +161,13 @@ export function setup(
       };
     },
   );
-  const rollout = spyOn(viewer, "rollout").mockImplementation(
-    options.rollout ?? (() => Promise.reject(new ViewerError("not-found"))),
-  );
+  const unserved = () => Promise.reject(new ViewerError("not-found"));
+  const rollout = mock(options.rollout ?? unserved);
+  const priorities = mock(options.priorities ?? unserved);
+  spyOn(viewer, "status").mockImplementation(((kind, signal) =>
+    kind === "rollout.status"
+      ? rollout(signal)
+      : priorities(signal)) as LiveViewer["status"]);
   const healthTotals = spyOn(viewer, "healthTotals").mockImplementation(
     options.healthTotals ??
       (() => Promise.reject(new ViewerError("not-found"))),
@@ -183,6 +190,7 @@ export function setup(
     viewer,
     asked,
     rollout,
+    priorities,
     healthTotals,
     healthDeliveries,
     text,
