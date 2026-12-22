@@ -75,19 +75,22 @@ export interface AgentLimits {
   readonly memoryMiB?: number;
   /** Processes and threads. */
   readonly tasks?: number;
+  /** One core is 100 ms of CPU time in each 100 ms period. */
+  readonly cpuCores?: number;
 }
 
-/** Only what is limited: the host may not pass the other one on. */
-const controllers = ({ memoryMiB, tasks }: AgentLimits) =>
-  [
-    ...(memoryMiB === undefined ? [] : ["+memory"]),
-    ...(tasks === undefined ? [] : ["+pids"]),
-  ].join(" ");
+const DISPATCHER_CPU_WEIGHT = 1_000;
+const ATTEMPT_CPU_WEIGHT = 10;
+const CPU_PERIOD_US = 100_000;
 
-/** Set once the unit's group can pass the limits on. */
-let limited:
-  | { readonly root: string; readonly limits: AgentLimits }
-  | undefined;
+type Placement = {
+  readonly root: string;
+  cpuMax?: string;
+  agentLimits?: AgentLimits;
+};
+
+/** Set once the dispatcher has moved out of the unit's group. */
+let placement: Placement | undefined;
 
 function ownGroup(): string {
   const own = /^0::(\/.+)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"));
@@ -95,35 +98,89 @@ function ownGroup(): string {
   return join(GROUPS, own[1]);
 }
 
-/** Let the unit's group pass limits on, which it can only while it holds no
- * process itself. So this one moves, before it starts any other. A host that
- * cannot do this works on without limits and says so. */
+const agentControllers = ({ memoryMiB, tasks }: AgentLimits) =>
+  [
+    ...(memoryMiB === undefined ? [] : ["+memory"]),
+    ...(tasks === undefined ? [] : ["+pids"]),
+  ].join(" ");
+
+function setCpu(at: string, maximum: string) {
+  writeFileSync(join(at, "cpu.weight"), String(ATTEMPT_CPU_WEIGHT));
+  writeFileSync(join(at, "cpu.max"), maximum);
+}
+
+function enableCpu(root: string, cores: number | undefined): string {
+  const control = join(root, "cgroup.subtree_control");
+  const maximum =
+    cores === undefined ? "max" : Math.round(cores * CPU_PERIOD_US);
+  const quota = `${maximum} ${CPU_PERIOD_US}`;
+  writeFileSync(control, "+cpu");
+  try {
+    const probe = join(root, "check-cpu");
+    mkdirSync(probe);
+    try {
+      setCpu(probe, quota);
+      writeFileSync(
+        join(root, DISPATCHER_SUBGROUP, "cpu.weight"),
+        String(DISPATCHER_CPU_WEIGHT),
+      );
+    } finally {
+      rmdirSync(probe);
+    }
+  } catch (error) {
+    writeFileSync(control, "-cpu");
+    throw error;
+  }
+  return quota;
+}
+
+/** The unit's group can pass controllers on only while it holds no process.
+ * Move the dispatcher before it starts anything and try the limits before
+ * claiming work. CPU is independent of the optional memory and task limits. */
 export function limitAgents(
   limits: AgentLimits | undefined,
   log: (event: string, details: object) => void,
 ): void {
-  if (!limits || !isInUnit()) return;
+  if (!isInUnit()) return;
+  let root: string;
   try {
-    const root = ownGroup();
+    root = ownGroup();
     const leaf = join(root, DISPATCHER_SUBGROUP);
-    const control = join(root, "cgroup.subtree_control");
     mkdirSync(leaf, { recursive: true });
     writeFileSync(join(leaf, "cgroup.procs"), String(process.pid));
-    try {
-      writeFileSync(control, controllers(limits));
-    } catch (error) {
-      writeFileSync(join(root, "cgroup.procs"), String(process.pid));
-      rmdirSync(leaf);
-      throw error;
-    }
-    limited = { root, limits };
-    // Every step of an attempt's group is tried now, before one needs it.
-    openGroup("limits")?.discard();
-    log("agent-limits", limits);
   } catch (error) {
-    limited = undefined;
     log("agent-limits-unavailable", { reason: String(error) });
+    return;
   }
+  placement = { root };
+  const unavailable: string[] = [];
+  const { cpuCores, ...agentLimits } = limits ?? {};
+  try {
+    placement.cpuMax = enableCpu(root, cpuCores);
+  } catch (error) {
+    unavailable.push(`cpu: ${error}`);
+  }
+  try {
+    const controllers = agentControllers(agentLimits);
+    if (controllers) {
+      writeFileSync(join(root, "cgroup.subtree_control"), controllers);
+      placement.agentLimits = agentLimits;
+      openGroup("check-agent")?.discard();
+    }
+  } catch (error) {
+    delete placement.agentLimits;
+    unavailable.push(`memory or tasks: ${error}`);
+  }
+  if (unavailable.length > 0)
+    log("agent-limits-unavailable", { reason: unavailable.join(", ") });
+  if (placement.cpuMax || placement.agentLimits)
+    log("agent-limits", {
+      ...placement.agentLimits,
+      ...(placement.cpuMax && {
+        cpuWeight: ATTEMPT_CPU_WEIGHT,
+        cpuCores,
+      }),
+    });
 }
 
 /** At the memory limit the kernel ends one process, most often the largest. */
@@ -133,6 +190,24 @@ function setLimits(at: string, { memoryMiB, tasks }: AgentLimits): void {
     writeFileSync(join(at, "memory.swap.max"), "0");
   }
   if (tasks !== undefined) writeFileSync(join(at, "pids.max"), String(tasks));
+}
+
+function prepareAgent(
+  at: string,
+  harness: string,
+  agent: string,
+  limits: AgentLimits,
+) {
+  const { memoryMiB, tasks } = limits;
+  // An older harness leaves its agent beside itself: this holds both.
+  setLimits(at, {
+    ...(memoryMiB === undefined ? {} : { memoryMiB: memoryMiB + 512 }),
+    ...(tasks === undefined ? {} : { tasks: tasks + 64 }),
+  });
+  writeFileSync(join(at, "cgroup.subtree_control"), agentControllers(limits));
+  mkdirSync(harness, { recursive: true });
+  mkdirSync(agent, { recursive: true });
+  setLimits(agent, limits);
 }
 
 /** The harness of one attempt with all it starts, apart from the others. */
@@ -154,28 +229,23 @@ export interface Group {
  * environment, but that process cannot leave this one. */
 export function openGroup(name: string): Group | undefined {
   if (!isInUnit()) return undefined;
-  const at = join(limited?.root ?? ownGroup(), name);
-  // With limits the harness stays beside its agent, so that it can end it.
-  const harness = limited ? join(at, "harness") : at;
-  const agent = limited && join(at, "agent");
+  const at = join(placement?.root ?? ownGroup(), name);
+  const { agentLimits, cpuMax } = placement ?? {};
+  // With memory or task limits the harness stays beside its agent, so that
+  // it can end it. CPU applies to the whole attempt, including old harnesses.
+  const harness = agentLimits ? join(at, "harness") : at;
+  const agent = agentLimits && join(at, "agent");
+  const discard = () => {
+    for (const group of [agent, harness, at])
+      if (group && existsSync(group)) rmdirSync(group);
+  };
+  let created: string | undefined;
   try {
-    mkdirSync(at, { recursive: true });
-    if (limited && agent) {
-      const { memoryMiB, tasks } = limited.limits;
-      // An older harness leaves its agent beside itself: this holds both.
-      setLimits(at, {
-        ...(memoryMiB === undefined ? {} : { memoryMiB: memoryMiB + 512 }),
-        ...(tasks === undefined ? {} : { tasks: tasks + 64 }),
-      });
-      writeFileSync(
-        join(at, "cgroup.subtree_control"),
-        controllers(limited.limits),
-      );
-      mkdirSync(harness, { recursive: true });
-      mkdirSync(agent, { recursive: true });
-      setLimits(agent, limited.limits);
-    }
+    created = mkdirSync(at, { recursive: true });
+    if (cpuMax) setCpu(at, cpuMax);
+    if (agentLimits && agent) prepareAgent(at, harness, agent, agentLimits);
   } catch (error) {
+    if (created) discard();
     throw new ProgramFailed(
       `The unit gives this process no control group of its own: ${error}`,
     );
@@ -187,10 +257,6 @@ export function openGroup(name: string): Group | undefined {
       await clock.sleep(100);
     return isEmpty();
   }
-  const discard = () => {
-    for (const group of [agent, harness, at])
-      if (group && existsSync(group)) rmdirSync(group);
-  };
   const counted = (group: string, file: string, line: RegExp) =>
     existsSync(join(group, file)) &&
     line.test(readFileSync(join(group, file), "utf8"));
