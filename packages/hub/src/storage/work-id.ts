@@ -132,14 +132,17 @@ export const mergeReadyOccurrence = (
     `${pullId}:${item.headSha ?? "none"}:${item.evidenceRevision}`,
   );
 
+/** What starts the request ID of a hold that the Hub places with an Inbox item. */
+const HUB_HOLD = /^(?:refused|question):/;
+
 /** The name a viewer reads and releases a hold or stop by. The hold of a refused
- * result keeps its request ID, which its Inbox item carries too. Any other gets
- * a digest: a person or an administrator may have written its request ID, and
+ * result or of an agent's question keeps its request ID, which its Inbox item
+ * carries too. Any other gets a digest: a person or an administrator may have written its request ID, and
  * that text is not for every viewer. The two forms never share a prefix. */
 export function holdIdOf(requestId: string, actor: string): string {
   if (
     actor === "hub" &&
-    requestId.startsWith("refused:") &&
+    HUB_HOLD.test(requestId) &&
     requestId.length <= MAX_LENGTH &&
     SUBJECT_ID.test(requestId)
   )

@@ -408,6 +408,15 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
         },
       ],
       [
+        "release sample/widgets work-9 5 question:op-1 no answer needed",
+        {
+          ...at,
+          kind: "work.release",
+          holdId: "question:op-1",
+          reason: "no answer needed",
+        },
+      ],
+      [
         "retry sample/widgets work-9 5 3 times failed",
         { ...at, kind: "work.retry", reason: "3 times failed" },
       ],

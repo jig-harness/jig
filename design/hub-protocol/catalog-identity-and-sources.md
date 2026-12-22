@@ -696,7 +696,8 @@ and disables the corresponding action. Never infer permission from a field.
   control of related work holds the row. Each entry has a `holdId`, its `kind`
   (`hold` or `stop`), whether the Hub, an administrator or a viewer placed it
   (`placedBy`), and when it was placed and ends by itself, where recorded. The
-  hold of a refused result has the ID of its Inbox item. Every other `holdId`
+  hold of a refused result or of an agent's question has the ID of its Inbox
+  item. Every other `holdId`
   is a digest, so it never says which person placed the hold or what they
   called it. `work.release` takes the `holdId`, or its short name: `hold:` and
   the first 12 digits of the digest of the request ID, which chat lists.

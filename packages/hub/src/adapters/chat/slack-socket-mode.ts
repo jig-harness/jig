@@ -146,7 +146,7 @@ function parsePositiveRevision(raw: string | undefined): number | null {
 }
 
 /** The word that names a hold or an attempt. No reason starts like this. */
-const HOLD_NAME = /^(?:hold|refused):\S+$/;
+const HOLD_NAME = /^(?:hold|refused|question):\S+$/;
 const ATTEMPT_NAME = /^attempt:([1-9]\d{0,14})$/;
 
 const attemptNamed = (word: string | undefined): number | undefined => {
