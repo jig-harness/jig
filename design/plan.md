@@ -951,8 +951,11 @@ hub are left out. It follows the features for teams (item 63, then the
 [teams](https://github.com/jig-harness/jig/issues/3586) and
 [messaging](https://github.com/jig-harness/jig/issues/3588) stage of
 expanding the hosted Hub). One pull request per step, in the design's order;
-the hub's placement waits on the hub's first stage and the cross-host
-commands on its third ([control-plane.md](control-plane.md)).
+the hub's placement waits on the hub's enrollment, credentials and
+webhook intake
+([first wave](control-plane.md#first-wave-built-with-live-acceptance-and-tails-open))
+and the cross-host commands on its owner leases
+([second wave](control-plane.md#second-wave-claims-owner-leases-and-silent-host-notice)).
 
 Done when, on a host with Slack configured, a parked drive posts its
 decision into its pull request's thread, a click on an option re-arms the

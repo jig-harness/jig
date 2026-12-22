@@ -30,7 +30,10 @@ nothing, and a host whose hub is unreachable works as it does today, bar
 the owner duties that wait for the hub's lease
 ([Owner duties](#owner-duties)).
 
-This is the design of retired plan item 49 ([#865](https://github.com/jig-harness/jig/issues/865)). The first wave is built
+This is the design of retired plan item 49 ([#865](https://github.com/jig-harness/jig/issues/865)). The
+[hosted hub](hosted-hub.md) replaces it, and its open work is
+[plan item 64](plan.md#64-the-hosted-hub-in-daily-use) and the order that
+[post-hub-operations.md](post-hub-operations.md) sets. The first wave is built
 and documented in [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md): the
 portable core (`plugin/hub/core/`), partitioned Drizzle SQLite storage
 (`plugin/hub/storage/`), the process adapter (`jig hub serve`,
@@ -51,8 +54,11 @@ and departed tracker issues
 ([#2438](https://github.com/jig-harness/jig/issues/2438)), and settling
 remaining integration permissions and scope
 ([#2460](https://github.com/jig-harness/jig/issues/2460)).
-The [build order](#build-order) covers claims, owner leases, silent-host
-notice, work offers and the chat bridge.
+The [build order](#build-order) records the waves this design planned
+after it: claims, owner leases, silent-host notice, work offers and the
+chat bridge. They are no plan item of their own; one is built only where
+the [hosted hub's build order](hosted-hub.md#build-order) or
+[post-hub-operations.md](post-hub-operations.md) takes it up.
 It answers the conditions on which
 [ADR-0013](../docs/adr/ADR-0013-records-not-a-daemon.md#when-to-reopen)
 reopens, and its decision record is
@@ -1656,6 +1662,12 @@ One pull request per step, each shippable alone. Waves after the next one
 are listed at one line each and planned in detail only once the wave before
 is in use.
 
+With plan item 49 retired, these waves record this design, not open plan
+work. The hub's open work is [plan item 64](plan.md#64-the-hosted-hub-in-daily-use),
+then the order that [post-hub-operations.md](post-hub-operations.md) sets;
+a step below is built only where that work or the
+[hosted hub's build order](hosted-hub.md#build-order) takes it up.
+
 ### First wave: built, with live acceptance and tails open
 
 The pre-wave spend measurement
@@ -1709,7 +1721,7 @@ repositories through one hub:
 
 ### Second wave: claims, owner leases, and silent-host notice
 
-Built next on the portable core (`plugin/hub/core/`) and partitioned
+Planned on the portable core (`plugin/hub/core/`) and partitioned
 Drizzle SQLite storage (`plugin/hub/storage/`), run by the process adapter
 (`jig hub serve`)
 ([ADR-0016 v1.9](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-14--reorder-claims-and-owner-leases-ahead-of-the-cloudflare-adapter-v19)).
