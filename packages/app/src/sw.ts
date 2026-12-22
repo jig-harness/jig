@@ -1,8 +1,7 @@
 // Scope: cache-safe service worker for Jig Relay (`GET /sw.js`).
 //
-// Caches only explicitly allowlisted icons and immutable content-hashed static
-// assets keyed by build digest; leaves the page, unhashed bundles, manifests,
-// API calls, feeds and credentials strictly on the network; shows a plain 503
+// Installs the public dashboard build and allowlisted static assets.
+// Leaves API calls, feeds and credentials on the network; shows a plain 503
 // offline page when the Hub is unreachable; purges all caches on
 // `JIG_SW_CLEAR_CACHE`; and handles Web Push notices and read-only click
 // navigation strictly within this dashboard's origin.
@@ -14,6 +13,7 @@ import {
 import { applyAppBadge, type AppBadgeHost } from "./ready-badge.ts";
 import {
   CLEAR_CACHE_MESSAGE,
+  HUB_UNREACHABLE_HTML,
   isRelayCacheName,
   OFFLINE_NAVIGATION_HTML,
   resolvePushClickUrl,
@@ -22,8 +22,15 @@ import {
   shouldServeOfflineNavigation,
   shouldStoreResponse,
 } from "./sw-policy.ts";
+import {
+  installShell,
+  savedShell,
+  shellAsset,
+  type ShellFiles,
+} from "./sw-shell.ts";
 
 declare const __JIG_SW_CACHE_NAME__: string | undefined;
+declare const __JIG_SW_SHELL_FILES__: ShellFiles | undefined;
 
 interface CacheLike {
   put(request: Request | string, response: Response): Promise<void>;
@@ -95,6 +102,7 @@ interface ClientsLike {
 }
 
 interface RegistrationLike {
+  update?(): Promise<unknown>;
   showNotification(
     title: string,
     options?: NotificationOptionsLike,
@@ -131,19 +139,22 @@ export interface WorkerGlobalLike {
   ): void;
 }
 
-function offlineNavigationResponse(): Response {
-  return new Response(OFFLINE_NAVIGATION_HTML, {
-    status: 503,
-    statusText: "Service Unavailable",
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy":
-        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+function offlineNavigationResponse(frontAnswered: boolean): Response {
+  return new Response(
+    frontAnswered ? HUB_UNREACHABLE_HTML : OFFLINE_NAVIGATION_HTML,
+    {
+      status: 503,
+      statusText: "Service Unavailable",
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy":
+          "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      },
     },
-  });
+  );
 }
 
 async function precacheStaticIcons(
@@ -177,13 +188,13 @@ async function precacheStaticIcons(
 
 async function deleteCaches(
   worker: WorkerGlobalLike,
-  keep?: string,
+  keep: readonly string[] = [],
 ): Promise<void> {
   try {
     const names = await worker.caches.keys();
     await Promise.all(
       names
-        .filter((name) => isRelayCacheName(name) && name !== keep)
+        .filter((name) => isRelayCacheName(name) && !keep.includes(name))
         .map((name) => worker.caches.delete(name)),
     );
   } catch {
@@ -224,10 +235,10 @@ async function navigateOnlineOrOffline(
   try {
     const response = await worker.fetch(request);
     return shouldServeOfflineNavigation(response)
-      ? offlineNavigationResponse()
+      ? offlineNavigationResponse(true)
       : response;
   } catch {
-    return offlineNavigationResponse();
+    return offlineNavigationResponse(false);
   }
 }
 
@@ -374,34 +385,47 @@ async function handleNotificationClick(
 export function attachServiceWorker(
   worker: WorkerGlobalLike,
   cacheName: string,
+  files?: ShellFiles,
 ): void {
   worker.addEventListener("install", (event) => {
     event.waitUntil(
-      precacheStaticIcons(worker, cacheName).then(() => worker.skipWaiting()),
+      (files
+        ? installShell(worker, cacheName, files)
+        : precacheStaticIcons(worker, cacheName)
+      ).then(() => worker.skipWaiting()),
     );
   });
 
   worker.addEventListener("activate", (event) => {
-    event.waitUntil(
-      deleteCaches(worker, cacheName).then(() => worker.clients.claim()),
-    );
+    event.waitUntil(activate(worker, cacheName, files !== undefined));
   });
 
   worker.addEventListener("fetch", (event) => {
-    let url: URL;
-    try {
-      url = new URL(event.request.url);
-    } catch {
+    const url = new URL(event.request.url);
+    if (url.origin !== worker.location.origin || event.request.method !== "GET")
+      return;
+    if (event.request.mode === "navigate") {
+      navigate(worker, event, url, files ? cacheName : undefined);
       return;
     }
-    if (shouldCacheAsset(url, event.request.method, worker.location.origin)) {
+    const build = files ? shellAsset(url) : undefined;
+    if (build) {
+      event.respondWith(
+        worker.caches.match(event.request, { cacheName: build }).then(
+          (response) => response ?? Response.error(),
+          () => Response.error(),
+        ),
+      );
+      return;
+    }
+    if (
+      !files &&
+      shouldCacheAsset(url, event.request.method, worker.location.origin)
+    ) {
       event.respondWith(
         serveStaticAsset(worker, cacheName, event.request, url),
       );
       return;
-    }
-    if (event.request.mode === "navigate" && event.request.method === "GET") {
-      event.respondWith(navigateOnlineOrOffline(worker, event.request));
     }
   });
 
@@ -422,6 +446,51 @@ export function attachServiceWorker(
   worker.addEventListener("notificationclick", (event) => {
     event.waitUntil(handleNotificationClick(worker, event));
   });
+}
+
+function navigate(
+  worker: WorkerGlobalLike,
+  event: FetchEventLike,
+  url: URL,
+  build?: string,
+) {
+  if (url.searchParams.has("token")) return;
+  const cached =
+    build &&
+    !url.search &&
+    (url.pathname === "/" || url.pathname === "/relay.html");
+  if (cached) {
+    const update = worker.registration?.update?.();
+    if (update !== undefined) event.waitUntil(update.catch(() => undefined));
+  }
+  event.respondWith(
+    openNavigation(worker, event.request, cached ? build : undefined),
+  );
+}
+
+async function activate(
+  worker: WorkerGlobalLike,
+  cacheName: string,
+  shell: boolean,
+) {
+  const names = shell ? await worker.caches.keys().catch(() => []) : [];
+  // A page handed out just before activation may still be loading its files.
+  const prior = names
+    .filter(
+      (name) => /^jig-relay-[a-f0-9]{24}$/.test(name) && name !== cacheName,
+    )
+    .at(-1);
+  await deleteCaches(worker, prior ? [cacheName, prior] : [cacheName]);
+  await worker.clients.claim();
+}
+
+async function openNavigation(
+  worker: WorkerGlobalLike,
+  request: Request,
+  build?: string,
+) {
+  const page = build ? await savedShell(worker, build) : undefined;
+  return page ?? navigateOnlineOrOffline(worker, request);
 }
 
 // Read members of `self` by literal name so the artifact static check never
@@ -452,5 +521,8 @@ if (
         self.addEventListener(type, listener as EventListener),
     },
     cacheName,
+    typeof __JIG_SW_SHELL_FILES__ === "undefined"
+      ? undefined
+      : __JIG_SW_SHELL_FILES__,
   );
 }

@@ -3,11 +3,11 @@
 // worker, offline fallback and server kill switch through Hub and front.
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { join } from "node:path";
 import type { BrowserWindow, HTMLElement } from "happy-dom";
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { createFront } from "../../packages/front/src/front.ts";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
@@ -20,6 +20,24 @@ import { openWork } from "./hub-work-fixture.ts";
 declare const document: BrowserWindow["document"];
 declare const window: BrowserWindow;
 declare const getComputedStyle: BrowserWindow["getComputedStyle"];
+interface ViewRead {
+  onsuccess: () => void;
+  readonly result: unknown;
+}
+declare const indexedDB: {
+  open(name: string): {
+    onsuccess: () => void;
+    onupgradeneeded: () => void;
+    onerror: () => void;
+    readonly transaction: { abort(): void } | null;
+    readonly result: {
+      close(): void;
+      transaction(name: string): {
+        objectStore(name: string): { get(key: string): ViewRead };
+      };
+    };
+  };
+};
 declare const caches: {
   keys(): Promise<string[]>;
   open(name: string): Promise<{ keys(): Promise<readonly { url: string }[]> }>;
@@ -52,6 +70,32 @@ function browserLaunchOptions() {
   return existsSync("/opt/google/chrome/chrome")
     ? { channel: "chrome" as const }
     : { executablePath: chromium.executablePath() };
+}
+
+function storedViewExists(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const open = indexedDB.open("jig-relay-view");
+    open.onupgradeneeded = () => open.transaction?.abort();
+    open.onerror = () => resolve(false);
+    open.onsuccess = () => {
+      const db = open.result;
+      const read = db.transaction("head").objectStore("head").get("view");
+      read.onsuccess = () => {
+        db.close();
+        resolve(read.result !== undefined);
+      };
+    };
+  });
+}
+
+async function phonePictures(page: Page) {
+  const dir = process.env.JIG_PWA_SCREENSHOTS;
+  if (!dir) return;
+  mkdirSync(dir, { recursive: true });
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.screenshot({ path: join(dir, `saved-${colorScheme}.png`) });
+  }
 }
 
 async function openServeProxy(
@@ -218,7 +262,12 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         for (const name of names) {
           const bucket = await caches.open(name);
           for (const req of await bucket.keys())
-            cached.push(new URL(req.url).pathname);
+            cached.push(
+              new URL(req.url).pathname.replace(
+                /^\/relay-build\/jig-relay-[a-f0-9]{24}/,
+                "",
+              ),
+            );
         }
         return {
           script: worker?.scriptURL,
@@ -234,6 +283,12 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         "/icon-192.png",
         "/icon-512.png",
         "/icon-maskable-512.png",
+        "/license.third-party.txt",
+        "/manifest.webmanifest",
+        "/manrope.ttf",
+        "/relay.html",
+        "/relay.js",
+        "/styles.css",
       ]);
 
       const portrait = await page.evaluate(() => {
@@ -311,38 +366,91 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         expect(landscape.bottom).toBeLessThanOrEqual(390 - 20);
       }
 
-      // Offline fallback when Hub stops behind the front.
-      await hub[Symbol.asyncDispose]();
-      const offline = await page.goto(`${proxy.origin}/`, {
+      // Reopen the last confirmed view with no network at all.
+      const savedBy = Date.now() + 15_000;
+      while (Date.now() < savedBy && !(await page.evaluate(storedViewExists))) {
+        await Bun.sleep(50);
+      }
+      expect(await page.evaluate(storedViewExists)).toBe(true);
+      await page.goto(`${proxy.origin}/#work`);
+      await page.getByText("Fix the widget", { exact: true }).waitFor();
+      await page.goto("about:blank");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await context.setOffline(true);
+      const saved = await page.goto(`${proxy.origin}/`, {
         waitUntil: "domcontentloaded",
       });
-      expect(offline?.status()).toBe(503);
+      expect(saved?.status()).toBe(200);
       await page
-        .getByRole("heading", { name: "Can't reach Jig" })
+        .getByText("Fix the widget", { exact: true })
         .waitFor({ timeout: 5_000 });
+      await page.getByText(/as of \d\d:\d\d/).waitFor();
+      await page.getByText(/Can’t reach the Hub/).waitFor();
+      await phonePictures(page);
+      expect(saved?.headers()["content-security-policy"]).toContain(
+        "frame-ancestors 'none'",
+      );
+      expect(
+        await page.evaluate(() => {
+          const script = document.createElement("script");
+          script.textContent = "document.body.dataset.inlineRan = 'yes'";
+          document.head.append(script);
+          document.body.setAttribute("data-offline-start", "yes");
+          return document.body.getAttribute("data-inline-ran");
+        }),
+      ).toBeNull();
+      await context.setOffline(false);
+      await page.getByText("Live", { exact: true }).waitFor();
+      expect(
+        await page.locator("body").getAttribute("data-offline-start"),
+      ).toBe("yes");
 
-      // Server kill-switch: new Hub with serviceWorker: false unregisters and clears caches.
-      assetsFront.close();
-      feedFront.close();
-      hub = await openWork(scratch2, {
-        relay,
-        dashboardOrigin: proxy.origin,
-        serviceWorker: false,
-      });
-      assert(hub.listeners.auth);
-      assetsFront = await openFrontSocket(
-        join(scratch2.directory, "assets-2.sock"),
-        hub.listeners.auth.origin,
-        proxy.origin,
+      const tokenPage = await context.newPage();
+      const tokenReply = await tokenPage.goto(
+        `${proxy.origin}/?token=browser-test`,
       );
-      feedFront = await openFrontSocket(
-        join(scratch2.directory, "feed-2.sock"),
-        hub.listeners.feed.origin,
-        proxy.origin,
-      );
-      assetsSocket = assetsFront.socketPath;
-      feedSocket = feedFront.socketPath;
-      await page.getByRole("link", { name: "Reload" }).click();
+      expect(tokenReply?.fromServiceWorker()).toBe(false);
+      await tokenPage.close();
+
+      const firstBrowser = await chromium.launch(browserLaunchOptions());
+      try {
+        const first = await firstBrowser.newPage();
+        await hub[Symbol.asyncDispose]();
+        const offline = await first.goto(`${proxy.origin}/`, {
+          waitUntil: "domcontentloaded",
+        });
+        expect(offline?.status()).toBe(502);
+        expect(offline?.headers().refresh).toBe("3");
+
+        // Server kill-switch: new Hub with serviceWorker: false unregisters and clears caches.
+        assetsFront.close();
+        feedFront.close();
+        hub = await openWork(scratch2, {
+          relay,
+          dashboardOrigin: proxy.origin,
+          serviceWorker: false,
+        });
+        assert(hub.listeners.auth);
+        assetsFront = await openFrontSocket(
+          join(scratch2.directory, "assets-2.sock"),
+          hub.listeners.auth.origin,
+          proxy.origin,
+        );
+        feedFront = await openFrontSocket(
+          join(scratch2.directory, "feed-2.sock"),
+          hub.listeners.feed.origin,
+          proxy.origin,
+        );
+        assetsSocket = assetsFront.socketPath;
+        feedSocket = feedFront.socketPath;
+        await first
+          .getByRole("heading", { name: "All work", exact: true })
+          .waitFor({ timeout: 10_000 });
+      } finally {
+        await firstBrowser.close();
+      }
+
+      await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
       await page
         .getByRole("heading", { name: "All work", exact: true })
         .waitFor({ timeout: 10_000 });

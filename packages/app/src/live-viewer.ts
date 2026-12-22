@@ -157,6 +157,8 @@ export class LiveViewer {
   /** Follows the feed, or stops. Said again of a page that already follows it,
    * it tries at once instead of after the wait that follows a failure. */
   setActive(active: boolean): void {
+    // The device view can start while the browser is still off the network.
+    if (!this.#view && !this.#authority) this.#restoring ??= this.#restore();
     if (active) {
       if (this.#loop && !this.#loop.signal.aborted) {
         this.#nudge.abort();
@@ -615,7 +617,6 @@ export class LiveViewer {
     this.#current = false;
     this.#problem = problem;
     this.#diagnostic = undefined;
-    if (!this.#view && !this.#authority) this.#restoring ??= this.#restore();
     this.#emit();
     void this.#follow(connection.signal, waitMs).catch((error: unknown) => {
       if (connection.signal.aborted) return;

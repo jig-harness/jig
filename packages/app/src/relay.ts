@@ -85,7 +85,7 @@ function hostsOnline({ view, authority }: LiveState): string {
 }
 
 const KEPT_TEXT =
-  "This is the last list this device kept. Nothing can be done here until the Hub answers.";
+  "Can’t reach the Hub yet. Showing the list this device kept. Retrying automatically.";
 
 /** How much of a first list has come, while it comes. Beside rows from before,
  * the bar's word is enough. */

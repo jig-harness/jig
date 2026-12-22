@@ -4,8 +4,8 @@
 // Invariants:
 // - Only the explicit icon allowlist and immutable content-hashed static files
 //   under `/assets/` may enter Cache Storage.
-// - Pages (`/`, `/relay.html`), unhashed bundles (`/relay.js`, `/styles.css`),
-//   manifests, `/sw.js`, feeds, API calls, credentials, query-bearing URLs,
+// - The dashboard build is installed as a unit by sw-shell.ts. Ordinary
+//   navigations, unhashed bundles, `/sw.js`, feeds, API calls, credentials, query-bearing URLs,
 //   cross-origin URLs, non-GET requests, `no-store` responses and `Set-Cookie`
 //   responses are never cached.
 // - Only responses marked with the server-controlled `X-Jig-Cacheable: static`
@@ -59,6 +59,7 @@ export const OFFLINE_NAVIGATION_HTML = [
   '<meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
   '<meta name="referrer" content="no-referrer">',
+  '<meta http-equiv="refresh" content="3">',
   "<title>Relay · Offline</title>",
   "<style>",
   ":root{color-scheme:light dark}",
@@ -71,12 +72,17 @@ export const OFFLINE_NAVIGATION_HTML = [
   "</head>",
   "<body><main>",
   "<h1>Can&#39;t reach Jig</h1>",
-  "<p>Check your network or private front connection, then reload this page.</p>",
+  "<p>No connection to the private front. This page will try again automatically.</p>",
   '<a href="">Reload</a>',
   "</main></body>",
   "</html>",
   "",
 ].join("\n");
+
+export const HUB_UNREACHABLE_HTML = OFFLINE_NAVIGATION_HTML.replace(
+  "No connection to the private front.",
+  "The private front answered, but the Hub is slow or unavailable.",
+);
 
 /** Whether `pathname` is a content-hashed immutable static asset path. */
 function isHashedStaticAsset(pathname: string): boolean {

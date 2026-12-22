@@ -114,6 +114,22 @@ export function registerDashboardServiceWorker(): void {
   ) {
     return;
   }
+  const controller = navigator.serviceWorker.controller;
+  if (
+    controller &&
+    document.documentElement.hasAttribute("data-device-build")
+  ) {
+    // Only a page just opened from the device adopts a worker finishing an
+    // update as it opens. Later releases wait for the next opening.
+    navigator.serviceWorker.addEventListener(
+      "controllerchange",
+      () => {
+        if (navigator.serviceWorker.controller !== controller)
+          location.reload();
+      },
+      { once: true, signal: AbortSignal.timeout(10_000) },
+    );
+  }
   const run = () => {
     void syncServiceWorker({
       fetch: (url, init) => fetch(url, init),

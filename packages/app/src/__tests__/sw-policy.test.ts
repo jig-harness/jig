@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   CLEAR_CACHE_MESSAGE,
+  HUB_UNREACHABLE_HTML,
   OFFLINE_NAVIGATION_HTML,
   SERVICE_WORKER_OFF_HEADER,
   STATIC_ICON_PATHS,
@@ -334,6 +335,17 @@ describe("sw-policy allowlist and response safety", () => {
 });
 
 describe("attachServiceWorker lifecycle and fetch isolation", () => {
+  test("an already installed worker bypasses a token navigation", async () => {
+    const harness = fakeWorker(async () => new Response("network"));
+    attachServiceWorker(harness.worker, "jig-relay-new");
+    const request = Object.defineProperty(
+      new Request(`${ORIGIN}/?token=private`),
+      "mode",
+      { value: "navigate" },
+    );
+    expect(await harness.dispatch("fetch", { request })).toBeUndefined();
+  });
+
   test("precaches icons, evicts older buckets, bypasses dynamic routes, and handles offline navigations", async () => {
     let networkCalls = 0;
     const harness = fakeWorker(
@@ -443,7 +455,7 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
       request: navRequest("/hub-stopped"),
     });
     expect(stoppedReply?.status).toBe(503);
-    expect(await stoppedReply?.text()).toBe(OFFLINE_NAVIGATION_HTML);
+    expect(await stoppedReply?.text()).toBe(HUB_UNREACHABLE_HTML);
 
     // Purge message removes only Relay's buckets, leaving other apps' caches intact.
     await harness.dispatch("message", { data: { type: CLEAR_CACHE_MESSAGE } });

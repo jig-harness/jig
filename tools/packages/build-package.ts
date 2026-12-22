@@ -50,23 +50,31 @@ const staticFiles = [
   "relay.html",
 ];
 
-const cachedIcons = [
-  "apple-touch-icon.png",
-  "favicon.svg",
-  "icon-192.png",
-  "icon-512.png",
-  "icon-maskable-512.png",
-];
+function relayIntegrity(out: string, file: string): string {
+  const digest = createHash("sha256").update(readFileSync(join(out, file)));
+  return `sha256-${digest.digest("base64")}`;
+}
 
-/** Deterministic cache bucket name derived from the static icons the worker caches. */
-function swCacheName(src: string): string {
-  const hash = createHash("sha256");
-  for (const file of cachedIcons) {
-    hash.update(file);
-    hash.update("\0");
-    hash.update(readFileSync(join(src, file)));
-  }
-  return `jig-relay-${hash.digest("hex").slice(0, 12)}`;
+/** Pin network entry files and give the worker the exact public build to install. */
+function relayShell(out: string): Record<string, string> {
+  const assets = [...staticFiles, "styles.css", "relay.js"];
+  const path = join(out, "relay.html");
+  const html = readFileSync(path, "utf8").replace(
+    /"(\.\/(relay\.js|styles\.css))"/g,
+    (_, href: string, file: string) =>
+      `"${href}" integrity="${relayIntegrity(out, file)}"`,
+  );
+  writeFileSync(path, html);
+  const files = Object.fromEntries(
+    assets.map((file) => [`/${file}`, relayIntegrity(out, file)]),
+  );
+  const digest = createHash("sha256")
+    .update(JSON.stringify(files))
+    .digest("hex");
+  return {
+    __JIG_SW_CACHE_NAME__: JSON.stringify(`jig-relay-${digest.slice(0, 24)}`),
+    __JIG_SW_SHELL_FILES__: JSON.stringify(files),
+  };
 }
 
 /**
@@ -82,10 +90,8 @@ function servedFiles(src: string) {
       return readFileSync(join(src, file), "utf8");
     },
   );
-  const cacheName = swCacheName(src);
   return {
     inputs,
-    cacheName,
     write(out: string) {
       for (const file of staticFiles)
         copyFileSync(join(src, file), join(out, file));
@@ -160,12 +166,8 @@ async function bundleEntry(
   dir: string,
   out: string,
   entry: "main" | "relay" | "sw",
-  cacheName: string | undefined,
+  define?: Record<string, string>,
 ): Promise<string[]> {
-  const define =
-    entry === "sw" && cacheName !== undefined
-      ? { __JIG_SW_CACHE_NAME__: JSON.stringify(cacheName) }
-      : undefined;
   const result = await Bun.build({
     entrypoints: [join(root, dir, "src", `${entry}.ts`)],
     outdir: out,
@@ -218,13 +220,11 @@ export async function buildPackage(
   const app = dir === "packages/app";
   const beside = app ? servedFiles(join(root, dir, "src")) : undefined;
   const inputs = (beside?.inputs ?? []).map((file) => realpathSync(file));
-  const entries: readonly ("main" | "relay" | "sw")[] = app
-    ? ["main", "relay", "sw"]
-    : ["main"];
-  for (const entry of entries) {
-    inputs.push(
-      ...(await bundleEntry(root, dir, out, entry, beside?.cacheName)),
-    );
+  inputs.push(...(await bundleEntry(root, dir, out, "main")));
+  if (beside) {
+    beside.write(out);
+    inputs.push(...(await bundleEntry(root, dir, out, "relay")));
+    inputs.push(...(await bundleEntry(root, dir, out, "sw", relayShell(out))));
   }
   const outside = outsideInputs(
     rootRelative(root, inputs),
@@ -238,7 +238,6 @@ export async function buildPackage(
       `${dir}: ${outsideProblem("the bundle", outside, allowed).join(" ")}`,
     );
   }
-  beside?.write(out);
   writeManifest(root, dir, out);
   return { files: artifactFiles(dir), digest: artifactDigest(out) };
 }
