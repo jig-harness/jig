@@ -1,12 +1,38 @@
 import { expect } from "bun:test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { byPlatform } from "../../../lib/test-helpers/windows-skip.ts";
 import { captureProcessTree } from "../../../plugin/shared/process-tree.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 
 const sleepMs = (ms: number) =>
   new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Positive newline-terminated pid in `path`, or `null` if absent or incomplete. */
+export function readPidFile(path: string): number | null {
+  if (!existsSync(path)) return null;
+  const contents = readFileSync(path, "utf8");
+  if (!contents.endsWith("\n")) return null;
+  const firstLine = contents.split("\n", 1)[0]?.trim() ?? "";
+  if (!/^\d+$/.test(firstLine)) return null;
+  const pid = Number(firstLine);
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+
+export async function awaitPidFile(
+  path: string,
+  timeoutMs = 10_000,
+): Promise<number> {
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    const pid = readPidFile(path);
+    if (pid !== null) return pid;
+    if (performance.now() >= deadline)
+      throw new Defect(`${path} did not receive a pid within ${timeoutMs}ms`);
+    await sleepMs(20);
+  }
+}
 
 /** Poll an observable fixture boundary instead of assuming process scheduling. */
 export async function awaitObserved(

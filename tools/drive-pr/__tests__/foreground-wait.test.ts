@@ -37,8 +37,10 @@ import {
   byPlatform,
 } from "../../../lib/test-helpers/windows-skip.ts";
 import {
+  awaitPidFile,
   capturedCommand,
   capturedRunner,
+  readPidFile,
 } from "./foreground-wait-observation.ts";
 
 const SCRIPT = resolve(
@@ -96,10 +98,8 @@ describe("foreground-wait.ts", () => {
     const gens = readdirSync(stateRoot()).filter((n) => /^gen-\d+$/.test(n));
     return join(stateRoot(), gens.sort().at(-1) as string);
   };
-  const pidOf = (name: string): number | null => {
-    const f = join(latestGen(), name);
-    return existsSync(f) ? Number.parseInt(readFileSync(f, "utf8"), 10) : null;
-  };
+  const pidOf = (name: string): number | null =>
+    readPidFile(join(latestGen(), name));
   // Children are stopped before their state directory goes, so a late runner
   // never writes into a deleted directory and a failed assertion leaks nothing.
   afterEach(async () => {
@@ -373,7 +373,7 @@ describe("foreground-wait.ts", () => {
           "--",
           ...bunCommand(
             childTree(
-              `require("node:fs").writeFileSync(${JSON.stringify(bg)},String(process.pid));${busy}`,
+              `require("node:fs").writeFileSync(${JSON.stringify(bg)},String(process.pid)+"\\n");${busy}`,
             ),
           ),
         ],
@@ -393,15 +393,9 @@ describe("foreground-wait.ts", () => {
         },
         0,
       );
-      const ready = Date.now() + 20000;
-      while (
-        (pidOf("cmd.pid") === null || !existsSync(bg)) &&
-        Date.now() < ready
-      )
-        await sleepMs(20);
+      const descendant = await awaitPidFile(bg, 20_000);
+      const command = await awaitPidFile(join(latestGen(), "cmd.pid"), 20_000);
       const runner = pidOf("runner.pid") as number;
-      const command = pidOf("cmd.pid") as number;
-      const descendant = Number(readFileSync(bg, "utf8"));
       await capturedCommand(ack, [command, descendant]);
       const targets = await capturedRunner(runner, [command, descendant]);
       const cancellation = byPlatform(
@@ -470,22 +464,16 @@ describe("foreground-wait.ts", () => {
           "--",
           ...bunCommand(
             childTree(
-              `require("node:fs").writeFileSync("stubborn.pid",String(process.pid));process.on("SIGTERM",()=>{});${busy}`,
+              `require("node:fs").writeFileSync("stubborn.pid",String(process.pid)+"\\n");process.on("SIGTERM",()=>{});${busy}`,
             ),
           ),
         ),
         0,
       );
-      const ready = Date.now() + 20000;
       const pidFile = join(cwd, "stubborn.pid");
-      while (
-        (!existsSync(pidFile) || pidOf("cmd.pid") === null) &&
-        Date.now() < ready
-      )
-        await sleepMs(20);
+      const stubborn = await awaitPidFile(pidFile, 20_000);
+      const command = await awaitPidFile(join(latestGen(), "cmd.pid"), 20_000);
       expect(existsSync(pidFile)).toBe(true);
-      const stubborn = Number(readFileSync(pidFile, "utf8"));
-      const command = pidOf("cmd.pid") as number;
       const captured = await capturedCommand(capture, [command, stubborn]);
       const identity = captured.find((target) => target.pid === stubborn);
       expect(identity?.start).toBeTruthy();
@@ -553,7 +541,7 @@ describe("foreground-wait.ts", () => {
           "launch",
           "--",
           ...bunCommand(
-            `const child=Bun.spawn([process.execPath,"-e",${JSON.stringify(busy)}],{stdout:"ignore",stderr:"ignore"}); require("node:fs").writeFileSync("bg.pid",String(child.pid)); child.unref(); ${afterCapture(capture, "process.exit(0);", "[child.pid]")}`,
+            `const child=Bun.spawn([process.execPath,"-e",${JSON.stringify(busy)}],{stdout:"ignore",stderr:"ignore"}); require("node:fs").writeFileSync("bg.pid",String(child.pid)+"\\n"); child.unref(); ${afterCapture(capture, "process.exit(0);", "[child.pid]")}`,
           ),
         ),
         0,
@@ -582,7 +570,7 @@ describe("foreground-wait.ts", () => {
           "launch",
           "--",
           ...bunCommand(
-            `const child=Bun.spawn([process.execPath,"-e",${JSON.stringify(busy)}],{stdout:"inherit",stderr:"inherit"}); require("node:fs").writeFileSync("bg.pid",String(child.pid)); child.unref(); process.exit(0)`,
+            `const child=Bun.spawn([process.execPath,"-e",${JSON.stringify(busy)}],{stdout:"inherit",stderr:"inherit"}); require("node:fs").writeFileSync("bg.pid",String(child.pid)+"\\n"); child.unref(); process.exit(0)`,
           ),
         ),
         0,
@@ -836,7 +824,7 @@ describe("foreground-wait.ts", () => {
           `#!/usr/bin/env bun\nconst fs=require("node:fs");if(!fs.existsSync(${JSON.stringify(marker)})){process.stdout.write(JSON.stringify([{ProcessId:Number(fs.readFileSync(${JSON.stringify(runnerFile)},"utf8")),ParentProcessId:0,CreationDate:"2026-10-19T00:00:00.0000000Z",CommandLine:"runner"}]));}else{if(!fs.existsSync(${JSON.stringify(snapshotFile)}))process.exit(1);process.stdout.write(fs.readFileSync(${JSON.stringify(snapshotFile)}));}\n`,
         );
         beginProcessRegistration(registry, "fixture", join(dir, "result.json"));
-        const command = `require("node:fs").writeFileSync(${JSON.stringify(marker)},String(process.pid)); setInterval(()=>{},1000); setTimeout(()=>process.exit(0),30000);`;
+        const command = `require("node:fs").writeFileSync(${JSON.stringify(marker)},String(process.pid)+"\\n"); setInterval(()=>{},1000); setTimeout(()=>process.exit(0),30000);`;
         const args = [
           process.execPath,
           SCRIPT,
@@ -852,7 +840,7 @@ describe("foreground-wait.ts", () => {
           [
             process.execPath,
             "-e",
-            `Object.defineProperty(process,"platform",{value:"win32"});require("node:fs").writeFileSync(${JSON.stringify(runnerFile)},String(process.pid));process.argv=${JSON.stringify(args)};process.exitCode=await(await import(${JSON.stringify(SCRIPT)})).main();`,
+            `Object.defineProperty(process,"platform",{value:"win32"});require("node:fs").writeFileSync(${JSON.stringify(runnerFile)},String(process.pid)+"\\n");process.argv=${JSON.stringify(args)};process.exitCode=await(await import(${JSON.stringify(SCRIPT)})).main();`,
           ],
           {
             cwd,
