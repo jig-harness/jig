@@ -164,9 +164,10 @@ function landedChange(pull: Json) {
 }
 
 export function pullFacts(
-  { pull, threads, timeline }: PullPages,
+  pages: PullPages,
   context: GithubContext,
 ): Found | undefined {
+  const { pull, threads, timeline } = pages;
   const labels = members(pull.labels, labelName, MAX_MEMBERS);
   const reviewers = members(pull.reviewRequests, reviewerName, MAX_MEMBERS);
   const closing = closingLinks(pull, context);
@@ -217,7 +218,7 @@ export function pullFacts(
     reads: [{ kind: "forge", repositoryId, observation }],
     links: closing.links,
     reviewThreads: reviewThreadsOf(
-      threads,
+      pages,
       object(pull.reviewThreads)?.totalCount,
     ),
   };

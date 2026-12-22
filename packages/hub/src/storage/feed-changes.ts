@@ -5,13 +5,16 @@
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "./connection.ts";
 import { kindOf } from "./measurement/model.ts";
-import { canonicalJson } from "./records.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { RowWrite, StoredCells } from "./row-changes.ts";
 import { workIdOf } from "./work-id.ts";
 
 export interface FeedChange {
   /** Work whose source facts or links changed. */
   readonly items: readonly string[];
+  /** Pull requests whose row changed only in what a review moves, or in how long
+   * something on it holds. Such changes are sent together. */
+  readonly waiting?: readonly string[];
   /** Work whose review measurements alone changed. */
   readonly rounds?: readonly string[];
   /** Work whose order, offer or attempt changed. */
@@ -43,6 +46,58 @@ const moved = ({ before, after }: RowWrite, columns: readonly string[]) =>
   !after ||
   columns.some((column) => before[column] !== after[column]);
 
+/** What a review moves on the row of a pull request. */
+const REVIEW_COLUMNS: ReadonlySet<string> = new Set(["unresolved", "comments"]);
+/** What each read of a pull request moves although it found nothing new. No
+ * request about a pull that the Hub does not judge rests on them, and a judgment
+ * is an event of its own. */
+const READ_COLUMNS: ReadonlySet<string> = new Set([
+  "evidence_rev",
+  "approval_rev",
+  "approval_observed_ms",
+]);
+/** An approval holds for ten minutes from its read. An open page learns of a
+ * later end once per step, and so before the end it knows. */
+const APPROVAL_STEP_MS = 300_000;
+
+/** Whether each group of facts is confirmed, without the read that did it. */
+const confirmed = (families: unknown) =>
+  canonicalJson(
+    Object.entries(
+      parseStoredJson(String(families)) as Record<
+        string,
+        { trust: string; coverage: string }
+      >,
+    ).map(([name, { trust, coverage }]) => [name, trust, coverage]),
+  );
+
+type Moved = "nothing" | "waits" | "row";
+
+function columnMoved(column: string, before: unknown, after: unknown): Moved {
+  if (before === after || READ_COLUMNS.has(column)) return "nothing";
+  if (REVIEW_COLUMNS.has(column)) return "waits";
+  if (column === "family_revision")
+    return confirmed(before) === confirmed(after) ? "nothing" : "row";
+  // Something that starts or stops to hold is a change of the row.
+  if (before === null || after === null) return "row";
+  if (column === "readiness_expires") return "waits";
+  if (column === "approval_expires") {
+    const step = (ms: unknown) => Math.floor(Number(ms) / APPROVAL_STEP_MS);
+    return step(before) === step(after) ? "nothing" : "waits";
+  }
+  return "row";
+}
+
+/** What a write of an item changes on its row. */
+function rowMoved({ before, after }: RowWrite): Moved {
+  if (!before || !after || after.source_kind !== "pull") return "row";
+  const found = Object.keys(after).map((column) =>
+    columnMoved(column, before[column], after[column]),
+  );
+  if (found.includes("row")) return "row";
+  return found.includes("waits") ? "waits" : "nothing";
+}
+
 const idOf = (partition: unknown, item: unknown) =>
   workIdOf({ partition: String(partition), item: String(item) });
 
@@ -58,6 +113,7 @@ export function feedChangeOf(
   writes: readonly RowWrite[],
 ): FeedChange | undefined {
   const items = new Set<string>();
+  const waiting = new Set<string>();
   const rounds = new Set<string>();
   const work = new Set<string>();
   const targets = new Set<string>();
@@ -70,7 +126,16 @@ export function feedChangeOf(
     return workId;
   }
 
-  function source({ before, after }: RowWrite, row: StoredCells) {
+  function add(found: Set<string>, partition: unknown, item: unknown) {
+    const workId = idOf(partition, item);
+    if (workId !== undefined) found.add(workId);
+  }
+
+  function source(write: RowWrite, row: StoredCells) {
+    const { before, after } = write;
+    const change = rowMoved(write);
+    if (change === "waits") add(waiting, row.p, row.item);
+    if (change !== "row") return;
     const workId = touch(row.p, row.item);
     if (workId === undefined || typeof before?.repo !== "string") return;
     if (before.repo !== after?.repo) left.set(workId, before.repo);
@@ -85,20 +150,25 @@ export function feedChangeOf(
     unlinked.set(workId, [...(unlinked.get(workId) ?? []), peer]);
   }
 
-  /** A pull request that was handed over links two items as well. */
+  /** A pull request that was handed over links two items as well. A judgment
+   * can change in what no column has, and a read that failed or came back
+   * decides whether the present round is known. */
   function event(row: StoredCells) {
     if (row.family === "pull-takeover") touch(row.p, row.entity);
+    if (row.family === "pull-readiness") add(waiting, row.p, row.entity);
+    if (row.family === "coverage-gap") add(rounds, row.p, row.entity);
   }
 
-  /** A row shows the review rounds of its pull request. A read of the pull
-   * changes its item as well, so of those only one that is trimmed counts. What
-   * a run rested on decides who may see the rounds it fell in. */
+  /** A row shows the review rounds of its pull request. A read that begins or
+   * ends one changes its item as well, so of those only one that is trimmed
+   * counts. What a run rested on decides who may see the rounds it fell in. The
+   * detail of a pull request lists what reviewers did. */
   function observation({ after }: RowWrite, row: StoredCells) {
     const source = String(row.source);
     if (REVIEW_SOURCES.has(source) || (source === "forge" && !after)) {
-      const workId = idOf(row.p, row.binding);
-      if (workId !== undefined) rounds.add(workId);
+      add(rounds, row.p, row.binding);
     }
+    if (source === "forge-history") add(waiting, row.p, row.binding);
     if (
       row.p === "work" &&
       row.work_id !== null &&
@@ -170,10 +240,11 @@ export function feedChangeOf(
         targets.add(String(row.target));
     }
   }
-  if (![items, rounds, work, targets].some(({ size }) => size > 0))
+  if (![items, waiting, rounds, work, targets].some(({ size }) => size > 0))
     return undefined;
   return {
     items: [...items],
+    ...(waiting.size ? { waiting: [...waiting] } : {}),
     ...(rounds.size ? { rounds: [...rounds] } : {}),
     work: [...work],
     targets: [...targets],

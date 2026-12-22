@@ -312,7 +312,7 @@ test("the conventional registry is looked for again after a while", async () => 
   }
 });
 
-test("a merged pull request whose review the Hub never read is read by itself", async () => {
+test("the start asks nothing about a pull request that merged before the update", async () => {
   await using hub = await open((sources) => ({
     ...sources,
     linear: undefined,
@@ -333,18 +333,25 @@ test("a merged pull request whose review the Hub never read is read by itself", 
     () => undefined,
     () => [],
   );
-  const pages = () =>
-    hub.db
-      .query("SELECT 1 FROM observation WHERE source='forge-review-page'")
-      .all().length;
+  const item = () =>
+    hub.db.query("SELECT * FROM source_item WHERE item=?").get(PULL);
   hub.trackScopeChecks();
   await using _running = hub.intake.start();
   await until("the source binding", () => hub.added.length >= 2);
   await hub.deliver();
-  await hub.pass(() => pages() === 1, 60_000);
+  await hub.pass(() => item() !== null, 60_000);
   // As an earlier release left it: the pull request without its review.
   hub.db.run("DELETE FROM observation WHERE source='forge-review-page'");
-  await hub.pass(() => pages() === 1, 360_000);
+  const left = item();
+  // The hourly scan reads it, as it reads every pull request.
+  const endsAtMs = hub.clock.wallMs() + 1_800_000;
+  await hub.pass(() => hub.clock.wallMs() >= endsAtMs, 1_900_000);
+  expect(item()).toEqual(left);
+  expect(
+    hub.db
+      .query("SELECT 1 FROM observation WHERE source='forge-review-page'")
+      .all(),
+  ).toEqual([]);
   expect(hub.defects).toEqual([]);
 });
 

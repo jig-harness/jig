@@ -1,7 +1,7 @@
 // Scope: how a review becomes the rounds of a pull request, from GitHub's answer
 // to what a viewer is told: whole and partial reads, comments that go away, a
-// moved head, two reads at once, a restart, a narrowed grant, and pull requests
-// that the Hub only reads once their rounds are over.
+// moved head, two reads at once, a restart, a narrowed grant, and what an open
+// page is told of a read.
 import { strict as assert } from "node:assert";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -12,13 +12,11 @@ import {
   WORK_ROUNDS_PATH,
   type WorkRoundsReply,
 } from "../../packages/protocol/src/work-rounds.ts";
+import type {
+  ViewerBatchReply,
+  ViewerSnapshotReply,
+} from "../../packages/protocol/src/contract/entry.ts";
 import { readReadiness } from "../../packages/hub/src/intake/github-readiness.ts";
-import {
-  createReviewFill,
-  REVIEW_FILL_MS,
-  REVIEW_FILL_READS,
-} from "../../packages/hub/src/intake/review-fill.ts";
-import { unread } from "../../packages/hub/src/intake/read.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { openOffers, REPO } from "./hub-offers-fixture.ts";
 import {
@@ -30,7 +28,7 @@ import {
   refused,
 } from "./hub-read-fixture.ts";
 import { INSTANCE_ID } from "./hub-server-data.ts";
-import { asAlice, ask, DAY, frame, terms } from "./hub-viewer-requests.ts";
+import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
 
 const MINUTE = 60_000;
 const A = "a".repeat(40);
@@ -42,11 +40,18 @@ const WORK = `pull:${FORGE}:${REPO_ID}:7`;
 const iso = (ms: number) =>
   Temporal.Instant.fromEpochMilliseconds(ms).toString();
 
+const asking = { ...asAlice, "x-jig-work-rounds": "1" };
+/** Told to a page that shows rounds, and to no other. */
+const REVIEW_ONLY = { withRounds: true, without: false };
+
 interface Said {
   readonly id: string;
   readonly by: string;
   readonly at: number;
-  readonly editedAt?: number;
+  /** The commit its review names. GitHub names none once that is gone. */
+  readonly on?: string | null;
+  /** A review that is being written, which GitHub shows to its author. */
+  readonly pending?: boolean;
 }
 interface Thread {
   readonly id: string;
@@ -61,13 +66,16 @@ const threadNode = ({ id, resolved = false, comments, total }: Thread) => ({
   isResolved: resolved,
   comments: {
     totalCount: total ?? comments.length,
-    nodes: comments.map(({ id: commentId, by, at, editedAt }) => ({
+    nodes: comments.map(({ id: commentId, by, at, on = A, pending }) => ({
       id: commentId,
       createdAt: iso(at),
-      updatedAt: iso(editedAt ?? at),
       authorAssociation: "MEMBER",
       author: { __typename: "User" },
       reviewActor: { __typename: "User", login: by, databaseId: 9 },
+      pullRequestReview: {
+        state: pending ? "PENDING" : "COMMENTED",
+        commit: on === null ? null : { oid: on },
+      },
     })),
   },
 });
@@ -123,6 +131,19 @@ async function openReviews(kind: Kind = "a person's") {
       { ...asAlice, ...headers },
       frame("work.rounds", { workId: WORK }),
     );
+  async function open() {
+    const { status, payload } = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      asking,
+      frame("viewer.snapshot", { views: ["work"] }),
+    );
+    expect(status).toBe(200);
+    const { rows, cursor } =
+      payload as unknown as ViewerSnapshotReply["payload"];
+    return { row: rows.find(({ workId }) => workId === WORK), cursor };
+  }
   return {
     ...on,
     allow,
@@ -148,6 +169,41 @@ async function openReviews(kind: Kind = "a person's") {
         said(round.openThreads),
       ]);
     },
+    /** The rounds that the row of the pull request shows. */
+    row: async () => (await open()).row?.reviewRounds,
+    /** What a page opened now follows the feed from. */
+    async follow() {
+      const { cursor } = await open();
+      const position = hub.hub.feedPosition(scratch.clock.now());
+      const told = async (headers: Record<string, string>) => {
+        const { status, payload } = await ask(
+          hub,
+          "feed",
+          "/feed/changes",
+          headers,
+          frame("viewer.changes", { cursor }),
+        );
+        expect(status).toBe(200);
+        const { updates } = payload as unknown as ViewerBatchReply["payload"];
+        return updates.length > 0;
+      };
+      return {
+        /** Who is told of what came since: a page that shows rounds, and one
+         * of an older app that does not. */
+        told: async () => ({
+          withRounds: await told(asking),
+          without: await told(asAlice),
+        }),
+        /** Whether what came since waits to be sent with what follows it. */
+        isBatched: () =>
+          hub.hub.feedChanges(
+            position,
+            scratch.clock.now(),
+            [String(REPO_ID)],
+            true,
+          )?.canWait,
+      };
+    },
     /** How many rows of a source the Hub's own database holds. */
     kept(source: string) {
       using db = new Database(
@@ -159,15 +215,17 @@ async function openReviews(kind: Kind = "a person's") {
     },
   };
 }
-type Reviews = Awaited<ReturnType<typeof openReviews>>;
 
+/** A thread that its reviewer opened on commit `on`. */
 const thread = (
   id: string,
   at: number,
-  more: Partial<Omit<Thread, "id">> = {},
+  { on, ...more }: Partial<Omit<Thread, "id"> & Pick<Said, "on">> = {},
 ): Thread => ({
   id,
-  comments: [{ id: `${id}-1`, by: REVIEWER, at }],
+  comments: [
+    { id: `${id}-1`, by: REVIEWER, at, ...(on === undefined ? {} : { on }) },
+  ],
   ...more,
 });
 
@@ -188,7 +246,7 @@ describe("a review is recorded with the read that shows it", () => {
         resolved: true,
         comments: [
           ...comments,
-          { id: `${id}-2`, by: AUTHOR, at: on.now() + 1_000 },
+          { id: `${id}-2`, by: AUTHOR, at: on.now() + 1_000, on: B },
         ],
       }));
       await on.at(B, answered);
@@ -196,7 +254,10 @@ describe("a review is recorded with the read that shows it", () => {
         [3, 3],
         [0, 0],
       ]);
-      await on.at(B, [...answered, thread("four", on.now() + 1_000)]);
+      await on.at(B, [
+        ...answered,
+        thread("four", on.now() + 1_000, { on: B }),
+      ]);
       expect(await on.bars()).toEqual([
         [3, 3],
         [1, 1],
@@ -291,7 +352,7 @@ describe("a read that misses a part leaves the round unread", () => {
   });
 });
 
-test("a comment counts in its round after it is deleted or edited", async () => {
+test("a comment counts in its round after it is deleted", async () => {
   await using on = await openReviews();
   await on.at(A, []);
   const at = on.now() + 1_000;
@@ -301,11 +362,8 @@ test("a comment counts in its round after it is deleted or edited", async () => 
   await on.at(A, review.slice(0, 2));
   expect(await on.bars()).toEqual([[3, 2]]);
   await on.at(B, review.slice(0, 2));
-  // Deleted and edited in the next one: the first round keeps what it saw.
-  const edited = thread("two", at, {
-    comments: [{ id: "two-1", by: REVIEWER, at, editedAt: on.now() + 1_000 }],
-  });
-  await on.at(B, [edited]);
+  // Deleted in the next one: the first round keeps what it saw.
+  await on.at(B, [thread("two", at)]);
   expect(await on.bars()).toEqual([
     [3, 2],
     [0, 1],
@@ -401,7 +459,7 @@ test("a purge ends the rounds, and later comments on an older thread stay unread
   expect(await on.bars()).toEqual([["withdrawn", "withdrawn"]]);
   const comments = [
     { id: "one-1", by: REVIEWER, at },
-    { id: "one-2", by: REVIEWER, at: on.now() + MINUTE + 1_000 },
+    { id: "one-2", by: REVIEWER, at: on.now() + MINUTE + 1_000, on: B },
   ];
   await on.at(B, [thread("one", at)]);
   await on.at(B, [thread("one", at, { comments })]);
@@ -436,157 +494,230 @@ test("the fields that only the Hub reads stay out of the merge fingerprint", () 
   );
 });
 
-describe("a pull request known before its reviews were recorded", () => {
-  const MERGE = "c".repeat(40);
-  const merged = (at: number) => ({
-    state: "MERGED",
-    mergedAt: iso(at),
-    mergeCommit: { oid: MERGE, parents: { nodes: [{ oid: B }] } },
-  });
+test("the rounds an earlier release left unread come with the next ordinary read, marked", async () => {
+  await using on = await openReviews();
+  // As that release kept a read: without the review.
+  on.scratch.advance(MINUTE);
+  on.show(A, []);
+  const captured = on.hub.hub.captureSourceTarget(PULL);
+  const answer = await on.reads.github.read(PULL);
+  assert(answer.ok && answer.value.kind === "found");
+  const { reviewThreads: _unknown, ...value } = answer.value;
+  expect(
+    await on.reads.refresher.settle(captured, { ok: true, value }),
+  ).toEqual(REFRESHED);
+  expect(await on.bars()).toEqual([["absent", "absent"]]);
+  await on.at(B, [thread("one", on.now() + 1_000)]);
+  // Nothing says when a thread was resolved, so its state then is unknown.
+  expect(await on.bars()).toEqual([
+    [1, "absent"],
+    [0, 1],
+  ]);
+  const marks = async (headers?: Record<string, string>) =>
+    (
+      (await on.rounds(headers))
+        .payload as unknown as WorkRoundsReply["payload"]
+    ).rounds.map(({ readLater }) => readLater);
+  expect(await marks({ [ROUND_READS_HEADER]: "1" })).toEqual([true, undefined]);
+  // An older client refuses a field it does not know.
+  expect(await marks()).toEqual([undefined, undefined]);
+});
 
-  /** Reads as the release before this one kept them: without the review. */
-  async function readEarlier(on: Reviews) {
-    const captured = on.hub.hub.captureSourceTarget(PULL);
-    const answer = await on.reads.github.read(PULL);
-    assert(answer.ok && answer.value.kind === "found");
-    const { reviewThreads: _unknown, ...value } = answer.value;
-    expect(
-      await on.reads.refresher.settle(captured, { ok: true, value }),
-    ).toEqual(REFRESHED);
-  }
-  const fill = (on: Reviews) =>
-    createReviewFill({
-      refresher: on.reads.refresher,
-      onDefect: ({ cause }) => {
-        throw new Error(cause);
-      },
-      targets: () =>
-        on.hub.hub.unreadReviews(
-          PULL.partition,
-          on.now() - REVIEW_FILL_MS,
-          on.now(),
-        ),
-    }).list(String(REPO_ID), new AbortController().signal);
-
-  async function mergedEarlier(on: Reviews) {
-    const started = on.now() + MINUTE;
-    const review = [
-      thread("one", started + 1_000),
-      thread("two", started + 2_000, { resolved: true }),
-      thread("three", started + MINUTE + 1_000, { resolved: true }),
-    ];
-    on.scratch.advance(MINUTE);
-    on.show(A, []);
-    await readEarlier(on);
-    on.scratch.advance(MINUTE);
-    on.show(B, []);
-    await readEarlier(on);
-    on.scratch.advance(MINUTE);
-    on.show(B, review, merged(on.now()));
-    await readEarlier(on);
-    expect(await on.bars()).toEqual([
-      ["absent", "absent"],
-      ["absent", "absent"],
-    ]);
-  }
-
-  test("gets its bars from one later read, marked as such", async () => {
+describe("no figure without a whole read behind it", () => {
+  test("a review that is being written leaves the round unread", async () => {
     await using on = await openReviews();
-    await mergedEarlier(on);
-    on.scratch.advance(DAY);
-    const before = on.reads.requests.length;
-    expect(await fill(on)).toEqual({ read: 1, holdUntilAtMs: null });
-    expect(await fill(on)).toEqual({ read: 0, holdUntilAtMs: null });
-    expect(on.reads.requests.length - before).toBe(1);
-    // Nothing says when a thread was resolved, so its state then is unknown.
-    expect(await on.bars()).toEqual([
-      [2, "absent"],
-      [1, "absent"],
-    ]);
-    const marks = async (headers?: Record<string, string>) =>
-      (
-        (await on.rounds(headers))
-          .payload as unknown as WorkRoundsReply["payload"]
-      ).rounds.map((round) => round.readLater);
-    expect(await marks({ [ROUND_READS_HEADER]: "1" })).toEqual([true, true]);
-    // An older client refuses a field it does not know.
-    expect(await marks()).toEqual([undefined, undefined]);
+    const pending = {
+      __typename: "PullRequestReview",
+      id: "review-1",
+      fullDatabaseId: "1",
+      state: "PENDING",
+      submittedAt: null,
+      commit: { oid: A },
+      author: { __typename: "User", login: REVIEWER, databaseId: 9 },
+    };
+    await on.at(A, [], { timelineItems: list([pending]) });
+    expect(await on.bars()).toEqual([["absent", "absent"]]);
+    const at = on.now() + 1_000;
+    const unsent = [{ id: "one-1", by: REVIEWER, at, pending: true }];
+    await on.at(A, [thread("one", at, { comments: unsent })]);
+    expect(await on.bars()).toEqual([["absent", "absent"]]);
+    await on.at(A, [thread("one", at)]);
+    expect(await on.bars()).toEqual([[1, 1]]);
   });
 
-  test("is read again when an earlier release saw it merged", async () => {
+  test("a page that fails after a whole read shows the gap, here and on the row", async () => {
     await using on = await openReviews();
     await on.at(A, []);
     expect(await on.bars()).toEqual([[0, 0]]);
-    // This release is back after the one before it had read the merge.
     on.scratch.advance(MINUTE);
-    const review = [thread("one", on.now() - 1_000)];
-    on.show(A, review, merged(on.now()));
-    await readEarlier(on);
-    expect(await fill(on)).toEqual({ read: 1, holdUntilAtMs: null });
-    expect(await fill(on)).toEqual({ read: 0, holdUntilAtMs: null });
-    expect((await on.bars())[0]?.[0]).toBe(1);
+    const shown = {
+      ...page([thread("one", on.now())], "next"),
+      totalCount: 2,
+    };
+    let isBroken = true;
+    on.reads.answer("JigPull", ({ variables }) => {
+      if (variables.threads !== null && isBroken)
+        return refused("invalid-reply");
+      return pullAnswer({
+        updatedAt: iso(on.now()),
+        headRefOid: A,
+        reviewThreads:
+          variables.threads === null
+            ? shown
+            : { ...page([thread("two", on.now())]), totalCount: 2 },
+      });
+    });
+    const opened = await on.follow();
+    expect(await on.reads.refresher.refresh(PULL)).toMatchObject({
+      kind: "unread",
+    });
+    expect(await on.bars()).toEqual([["absent", "absent"]]);
+    expect(await on.row()).toMatchObject({
+      newComments: ["absent"],
+      openThreads: "absent",
+    });
+    // An open page is told of the gap, and of its end.
+    expect(await opened.told()).toEqual(REVIEW_ONLY);
+    isBroken = false;
+    on.scratch.advance(MINUTE);
+    await on.read();
+    expect(await on.bars()).toEqual([[2, 2]]);
+    expect(await on.row()).toMatchObject({ newComments: [2], openThreads: 2 });
   });
 
-  test("is not read again when its merge was read with the review", async () => {
+  test("a failed read leaves the rounds before it as they were read", async () => {
     await using on = await openReviews();
     await on.at(A, []);
-    await on.at(A, [], merged(on.now()));
-    expect(await fill(on)).toEqual({ read: 0, holdUntilAtMs: null });
+    await on.at(A, [thread("one", on.now())]);
+    await on.at(B, [thread("one", on.now() - MINUTE)]);
+    on.scratch.advance(MINUTE);
+    on.reads.answer("JigPull", () => refused("invalid-reply"));
+    await on.reads.refresher.refresh(PULL);
+    expect(await on.bars()).toEqual([
+      [1, 1],
+      ["absent", "absent"],
+    ]);
   });
+});
 
-  test("is left alone a week after its merge", async () => {
+describe("a comment belongs to the commit it was written on", () => {
+  test("also when the next read comes after the push", async () => {
     await using on = await openReviews();
-    await mergedEarlier(on);
-    on.scratch.advance(REVIEW_FILL_MS + 1);
-    expect(await fill(on)).toEqual({ read: 0, holdUntilAtMs: null });
+    await on.at(A, []);
+    // Pushed and reviewed before the Hub reads again.
+    await on.at(B, [thread("one", on.now() + 1_000, { on: B })]);
+    expect(await on.bars()).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
+    expect(await on.row()).toMatchObject({ newComments: [0, 1] });
   });
 
-  test("waits out the hold of a read that failed", async () => {
+  test("and to no round when GitHub names no commit or one that was never read", async () => {
+    for (const where of [null, "c".repeat(40)]) {
+      await using on = await openReviews();
+      await on.at(A, []);
+      await on.at(B, [thread("one", on.now() + 1_000, { on: where })]);
+      expect(await on.bars()).toEqual([
+        ["absent", 0],
+        [0, 1],
+      ]);
+    }
+  });
+
+  test("and on a commit with two rounds, to the one that holds its time", async () => {
     await using on = await openReviews();
-    await mergedEarlier(on);
-    on.reads.answer("JigPull", () => refused("quota-wait"));
-    const { read, holdUntilAtMs } = await fill(on);
-    expect(read).toBe(0);
-    assert(holdUntilAtMs);
-    const before = on.reads.requests.length;
-    expect(await fill(on)).toEqual({ read: 0, holdUntilAtMs: null });
-    expect(on.reads.requests).toHaveLength(before);
+    await on.at(A, []);
+    await on.at(B, []);
+    // Written on the first commit while the second one was at the head.
+    const late = thread("one", on.now() + 1_000);
+    await on.at(A, [late]);
+    expect(await on.bars()).toEqual([
+      ["absent", 0],
+      [0, 0],
+      ["absent", 1],
+    ]);
+  });
+});
+
+describe("what an open page is told of a read", () => {
+  test("nothing, when a comment is edited or answered", async () => {
+    await using on = await openReviews();
+    await on.at(A, []);
+    const at = on.now();
+    await on.at(A, [thread("one", at)]);
+    const opened = await on.follow();
+    const said = { id: "one-1", by: REVIEWER, at };
+    const answer = { id: "one-2", by: AUTHOR, at };
+    // An edit moves nothing but the time of the pull request.
+    for (const comments of [[said], [said], [said, answer]]) {
+      on.scratch.advance(1_000);
+      on.show(A, [thread("one", at, { comments })]);
+      await on.read();
+    }
+    expect(await opened.told()).toEqual({ withRounds: false, without: false });
+    expect(await on.bars()).toEqual([[1, 1]]);
   });
 
-  test("is read a few at a time and no further once the budget is spent", async () => {
-    const targets = Array.from({ length: 25 }, (_, index) => ({
-      ...PULL,
-      target: JSON.stringify(["pull", index + 1]),
-    }));
-    let asked = 0;
-    let spentAt = Number.POSITIVE_INFINITY;
-    const lister = createReviewFill({
-      targets: () => targets,
-      onDefect: () => undefined,
-      refresher: {
-        async refresh() {
-          asked += 1;
-          return asked < spentAt
-            ? REFRESHED
-            : {
-                kind: "unread",
-                reason: unread("budget-exhausted").failure.code,
-                holdUntilAtMs: 5,
-              };
-        },
-      },
-    });
-    const { signal } = new AbortController();
-    expect(await lister.list("1", signal)).toEqual({
-      read: REVIEW_FILL_READS,
-      holdUntilAtMs: null,
-    });
-    asked = 0;
-    spentAt = 3;
-    expect(await lister.list("1", signal)).toEqual({
-      read: 2,
-      holdUntilAtMs: 5,
-    });
-    expect(asked).toBe(3);
+  test("a change of its review alone, when a comment is new", async () => {
+    await using on = await openReviews();
+    await on.at(A, []);
+    const opened = await on.follow();
+    await on.at(A, [thread("one", on.now(), { resolved: true })]);
+    expect(await opened.told()).toEqual(REVIEW_ONLY);
+    expect(opened.isBatched()).toBe(true);
+    // An older app shows the count of open threads as well.
+    await on.at(A, [thread("one", on.now()), thread("two", on.now())]);
+    expect(await opened.told()).toEqual({ withRounds: true, without: true });
+    expect(opened.isBatched()).toBe(true);
+  });
+
+  test("that an approval holds for longer, before the end it knows of", async () => {
+    await using on = await openReviews();
+    await on.at(A, []);
+    const opened = await on.follow();
+    let passed = 0;
+    for (; passed < 10 && !(await opened.told()).without; passed += 1)
+      await on.at(A, []);
+    // An approval is taken to hold for ten minutes from its read.
+    expect(passed).toBeGreaterThan(1);
+    expect(passed).toBeLessThan(6);
+    expect(opened.isBatched()).toBe(true);
+  });
+
+  test("the new deadline of a pull request that the Hub judges, with each read", async () => {
+    await using on = await openReviews("opened by the Hub");
+    await on.at(A, []);
+    const opened = await on.follow();
+    await on.at(A, []);
+    expect(await opened.told()).toEqual({ withRounds: true, without: true });
+    expect(opened.isBatched()).toBe(true);
+  });
+
+  test("what a reviewer did, which the detail lists", async () => {
+    await using on = await openReviews();
+    await on.at(A, []);
+    const opened = await on.follow();
+    const review = {
+      __typename: "PullRequestReview",
+      id: "review-1",
+      fullDatabaseId: "1",
+      state: "COMMENTED",
+      submittedAt: iso(on.now()),
+      commit: { oid: A },
+      author: { __typename: "User", login: REVIEWER, databaseId: 9 },
+    };
+    await on.at(A, [], { timelineItems: list([review]) });
+    expect(await opened.told()).toEqual({ withRounds: true, without: true });
+    expect(opened.isBatched()).toBe(true);
+  });
+
+  test("an ordinary change, when the pull request itself changed", async () => {
+    await using on = await openReviews();
+    await on.at(A, []);
+    const opened = await on.follow();
+    await on.at(A, [], { title: "Another title" });
+    expect(await opened.told()).toEqual({ withRounds: true, without: true });
+    expect(opened.isBatched()).toBe(false);
   });
 });

@@ -75,7 +75,6 @@ import {
 import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import { createLinearIssueLister } from "../intake/linear-listing.ts";
 import { startDeliveryRepair } from "../intake/delivery-repair.ts";
-import { createReviewFill, REVIEW_FILL_MS } from "../intake/review-fill.ts";
 import { targetNamespace } from "../intake/targets.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
 import {
@@ -709,17 +708,6 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       },
     });
 
-  const reviews = createReviewFill({
-    onDefect,
-    refresher,
-    targets: (repositoryId) =>
-      storage.unreadReviews(
-        repoPartition(GITHUB_FORGE, repositoryId),
-        nowMs() - REVIEW_FILL_MS,
-        nowMs(),
-      ),
-  });
-
   const repoIcons = optionalRepoIconStore(github, githubReader, nowMs);
 
   const appToken = secrets.githubAppToken;
@@ -889,7 +877,6 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ...(lister ? { lister } : {}),
         ...(linearLister ? { linearLister } : {}),
         ...(pulls ? { pulls } : {}),
-        reviews,
         icons: repoIcons?.lister,
         recover,
       });

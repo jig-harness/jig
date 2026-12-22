@@ -13,7 +13,7 @@ import { ISSUE_FIELD_VALUES, PRIORITY_POLICY } from "./github-priority.ts";
 /** What the Hub reads of a comment beyond the shared query. `ownFields` in
  * github-readiness.ts keeps each of these out of the shared fingerprint. */
 const THREAD_COMMENT =
-  " id createdAt updatedAt reviewActor: author { __typename login ... on User { databaseId } }";
+  " id createdAt reviewActor: author { __typename login ... on User { databaseId } } pullRequestReview { state commit { oid } }";
 
 /** The branch and the text say which Hub opened the pull request. */
 export const PULL_QUERY = pullQuery(

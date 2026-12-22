@@ -72,8 +72,8 @@ export interface ReadThread {
     readonly commentId: string;
     readonly author: string;
     readonly createdAtMs: number;
-    /** An edit moves it. */
-    readonly changedAtMs: number;
+    /** The head it was written on, by its review. Null when GitHub names none. */
+    readonly headSha: string | null;
   }[];
 }
 
@@ -90,7 +90,8 @@ export interface TrustedReadCommit {
   readonly reads: readonly TrustedRead[];
   readonly links?: readonly LinkAssertion[];
   readonly pullReadiness?: PullReadinessFacts;
-  /** Every review thread of the pull, or null when the read missed a part. */
+  /** Every review thread of the pull, or null when the read missed a part or
+   * a review is still being written. */
   readonly reviewThreads?: readonly ReadThread[] | null;
   /** When the first thing this read rests on expires. An approval it confirms
    * lives no longer than that, nor than ten minutes from its observation. */

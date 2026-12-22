@@ -12,6 +12,7 @@ import { type Queries, refuse } from "../connection.ts";
 import { managedPulls } from "../publication.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import type { SourceItemRef } from "../source-model.ts";
+import { latestGap } from "../source-reads.ts";
 import { sourceItemOf, workIdOf } from "../work-id.ts";
 import {
   type Boundary,
@@ -58,6 +59,9 @@ interface ThreadComment {
   readonly id: string;
   readonly author: string;
   readonly createdAtMs: number;
+  /** The head it was written on. Null when GitHub names none, and left out by
+   * a source that does not say. */
+  readonly headSha?: string | null;
 }
 
 export interface ThreadFact {
@@ -284,6 +288,31 @@ export const reviewPagesOf = (
     };
   });
 
+/** A failed read says nothing of the review, so what an earlier one showed is
+ * not known to hold for the round that still runs. `gapAtMs` is when the newest
+ * read failed, if it did. */
+export const pagesUntil = (
+  pages: readonly ReviewPageFact[],
+  gapAtMs: number | undefined,
+  spans: readonly RoundSpan[],
+): readonly ReviewPageFact[] =>
+  gapAtMs === undefined || spans.at(-1)?.endedAtMs !== null
+    ? pages
+    : [
+        ...pages,
+        {
+          headSha: null,
+          observedAtMs: gapAtMs,
+          complete: false,
+          threadIds: null,
+        },
+      ];
+
+function readGapMs(tx: Queries, { partition, item }: SourceItemRef) {
+  const gap = latestGap(tx, { partition, target: item });
+  return gap?.open ? gap.observedAtMs : undefined;
+}
+
 const readThreads = (tx: Queries, ref: SourceItemRef) =>
   threadsOf(
     readEvidence(
@@ -302,11 +331,19 @@ export const threadsOf = (rows: readonly Evidence[]): readonly ThreadFact[] =>
         ? thread.comments
         : [];
       const comments = rawComments.flatMap((value): ThreadComment[] => {
-        const { commentId, author, createdAtMs } = fields(value) ?? {};
+        const { commentId, author, createdAtMs, headSha } = fields(value) ?? {};
         if (typeof createdAtMs !== "number") return [];
         const by = String(author);
         const id = commentId ?? canonicalJson([by, createdAtMs]);
-        return [{ id: String(id), author: by, createdAtMs }];
+        const isKnown = headSha === null || typeof headSha === "string";
+        return [
+          {
+            id: String(id),
+            author: by,
+            createdAtMs,
+            ...(isKnown ? { headSha } : {}),
+          },
+        ];
       });
       return {
         threadId:
@@ -446,28 +483,61 @@ const pagesAfter = (
     ? []
     : pages.filter(({ observedAtMs }) => observedAtMs >= endedAtMs);
 
-/** The comments of a round that any read showed, each counted once, also when it
- * is gone since. A reply by somebody other than who opened the thread is an
- * answer and no new comment. */
-function newCommentsIn(
+/** The round that a comment was written in, by the head that its review names.
+ * Where that leaves it open, the rounds that may miss it. */
+function placeOf(
+  { headSha, createdAtMs }: ThreadComment,
+  spans: readonly RoundSpan[],
+): { readonly round?: RoundSpan; readonly unsure: readonly RoundSpan[] } {
+  const during = spans.filter((span) => inSpan(createdAtMs, span));
+  const on =
+    headSha === undefined
+      ? during
+      : spans.filter((span) => span.headSha === headSha);
+  // A head that was forced back has several rounds.
+  const round = on.length === 1 ? on[0] : on.find((at) => during.includes(at));
+  if (round) return { round, unsure: [] };
+  return { unsure: on.length > 0 ? on : during };
+}
+
+export interface RoundComments {
+  /** Each comment once, by its thread and its own name. */
+  readonly found: ReadonlySet<string>;
+  /** A comment that no round can be named for may belong here. */
+  readonly isUnsure: boolean;
+}
+
+/** The new comments of each round that any read showed, also those that are
+ * gone since. A reply by somebody other than who opened the thread is an answer
+ * and no new comment. */
+export function commentsByRound(
   threads: readonly ThreadFact[],
-  span: RoundSpan,
-): number {
+  spans: readonly RoundSpan[],
+): (span: RoundSpan) => RoundComments {
   const openers = new Map<string, string | undefined>();
-  const found = new Set<string>();
+  const found = new Map(spans.map((span) => [span, new Set<string>()]));
+  const unsure = new Set<RoundSpan>();
   for (const { threadId, comments } of threads) {
     if (!openers.has(threadId)) openers.set(threadId, comments[0]?.author);
-    for (const { id, author, createdAtMs } of comments)
-      if (inSpan(createdAtMs, span) && author === openers.get(threadId))
-        found.add(canonicalJson([threadId, id]));
+    for (const comment of comments) {
+      if (comment.author !== openers.get(threadId)) continue;
+      const place = placeOf(comment, spans);
+      if (place.round)
+        found.get(place.round)?.add(canonicalJson([threadId, comment.id]));
+      for (const span of place.unsure) unsure.add(span);
+    }
   }
-  return found.size;
+  return (span) => ({
+    found: found.get(span) ?? new Set(),
+    isUnsure: unsure.has(span),
+  });
 }
 
 export function reviewMeasures(
   span: RoundSpan,
   pages: readonly ReviewPageFact[],
   threads: readonly ThreadFact[],
+  { found, isUnsure }: RoundComments,
   findingTimes: readonly number[],
 ): {
   readonly newComments: RoundMeasuredCount;
@@ -485,10 +555,11 @@ export function reviewMeasures(
       openThreads: ABSENT,
     };
   const active = page ? latestThreadsInSpan(threads, span, page) : [];
-  const commentCount = newCommentsIn(threads, span);
   const findingCount = findingTimes.filter((ms) => inSpan(ms, span)).length;
   return {
-    newComments: { kind: "measured", count: commentCount + findingCount },
+    newComments: isUnsure
+      ? ABSENT
+      : { kind: "measured", count: found.size + findingCount },
     // Nothing says later when a thread was resolved.
     openThreads: page
       ? { kind: "measured", count: active.filter((t) => !t.resolved).length }
@@ -504,6 +575,7 @@ function toWorkRound(
   hidden: { readonly allHidden: boolean; readonly times: readonly number[] },
   pages: readonly ReviewPageFact[],
   threads: readonly ThreadFact[],
+  comments: RoundComments,
   findingTimes: readonly number[],
   checkFailures: ReadonlyMap<string, number>,
 ): WorkRound {
@@ -537,6 +609,7 @@ function toWorkRound(
     span,
     pages,
     threads,
+    comments,
     findingTimes,
   );
   const failed = checkFailures.get(span.headSha);
@@ -593,8 +666,13 @@ export function readWorkRounds(
   const truncated = totalRounds > MAX_WORK_ROUNDS;
   const spans = truncated ? allSpans.slice(-MAX_WORK_ROUNDS) : allSpans;
   const hidden = hiddenRunTimes(tx, sight, workIds);
-  const pages = readReviewPages(tx, pullRef);
+  const pages = pagesUntil(
+    readReviewPages(tx, pullRef),
+    readGapMs(tx, pullRef),
+    allSpans,
+  );
   const threads = readThreads(tx, pullRef);
+  const commentsOf = commentsByRound(threads, allSpans);
   const findingTimes = readFindingTimes(tx, pullRef);
   const checkFailures = readCheckFailures(
     tx,
@@ -617,6 +695,7 @@ export function readWorkRounds(
         hidden,
         pages,
         threads,
+        commentsOf(span),
         findingTimes,
         checkFailures,
       ),

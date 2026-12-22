@@ -145,18 +145,22 @@ function readThreadFact(
   { threadId, resolved, comments }: ReadThread,
   shared: Pick<Fact, "partition" | "binding" | "observedAtMs" | "coverage">,
 ): Omit<Fact, "revision"> {
+  const opener = comments[0]?.author;
   return {
     ...shared,
     source: "forge-thread",
     eventId: canonicalJson([shared.binding, threadId]),
     occurredAtMs: comments[0]?.createdAtMs ?? null,
-    externalActorId: comments[0]?.author ?? null,
+    externalActorId: opener ?? null,
     details: {
       version: 1,
       thread: {
         threadId,
         resolved,
-        comments: comments.map((comment) => ({ ...comment })),
+        // No count rests on an answer, so one adds nothing to what is known.
+        comments: comments
+          .filter(({ author }) => author === opener)
+          .map((comment) => ({ ...comment })),
       },
     },
   };
@@ -172,7 +176,7 @@ export function foldReviewRead(
   const read = reads[0];
   if (reviewThreads === undefined || read?.kind !== "forge") return;
   const { partition, target: binding } = captured;
-  const { observedAtMs, headSha, state = null } = read.observation;
+  const { observedAtMs, headSha } = read.observation;
   const shared = { partition, binding, observedAtMs };
   const kept = (reviewThreads ?? []).map((thread) =>
     keepReadThread(
@@ -187,7 +191,6 @@ export function foldReviewRead(
     version: 1,
     page: {
       headSha,
-      state,
       offset: 0,
       total: reviewThreads?.length ?? null,
       threadIds: (reviewThreads ?? []).map(({ threadId }) => threadId),

@@ -9,7 +9,6 @@ import {
 import { directoryOperations } from "./directory.ts";
 import { hostOperations } from "./host.ts";
 import { inventoryOperations } from "./inventory.ts";
-import { unreadReviewOperations } from "./measurement/unread-reviews.ts";
 import { outboundOperations } from "./outbound.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceGapOperations } from "./source-gaps.ts";
@@ -69,7 +68,6 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceListingOperations(db),
     ...linearListingOperations(db, mutate),
     ...pullReadinessOperations(db),
-    ...unreadReviewOperations(db),
     ...inventoryOperations(db, mutate),
     ...hostOperations(mutate),
     ...workOperations(db, mutate),

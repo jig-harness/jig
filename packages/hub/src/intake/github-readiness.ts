@@ -329,7 +329,12 @@ export async function reviewEvidence(
 }
 
 /** The fields of a comment that only the Hub asks for. */
-const ownFields = new Set(["id", "createdAt", "updatedAt", "reviewActor"]);
+const ownFields = new Set([
+  "id",
+  "createdAt",
+  "reviewActor",
+  "pullRequestReview",
+]);
 
 /** Keep the same fingerprint as publishers that do not request them. */
 function fingerprint(pull: Json) {
