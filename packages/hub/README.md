@@ -1310,6 +1310,18 @@ a recorded approval if a dispatcher leaves the list.
 The viewer needs a human dashboard sign-in with `work.read` and
 `work.operate` scoped to the repository.
 
+The same list decides whether agents may ask a person. An agent that works on
+an issue can then end its attempt with a question. The Hub gives the try back,
+holds the issue and takes the answer from a person who may operate work in that
+repository; the next attempt gets the answer as data. After two questions in a
+row, or when the issue closes or its title or blockers change, no answer is
+awaited. An edited description leaves the question open. While any active
+dispatcher is missing from the list, no host is told that its agents may ask,
+and a question that arrives anyway counts as a failed attempt with its words
+kept. The list does not expire: remove a dispatcher whose isolation you no
+longer trust. A dispatcher and a dashboard of an earlier release neither send
+nor show questions.
+
 You can publish a result that changes protected paths from Work on a phone or
 computer. The paths appear above **Publish result that changes protected
 paths**. A result with too many files or too much title or body text still
@@ -2081,16 +2093,24 @@ the Hub reads only the other.
   restart or a restore does not start the hour again. After a jump of the clock
   the next hour starts only when its time can be trusted. Allow for the hourly
   scan, which reads each open pull request of a GitHub repository.
-  The 90-second pull poll reads up to eight managed pulls per GitHub query
-  for each repository. It sends another two requests for each new head/base
-  pair to verify its changed files, and two more when a changed file may be
-  exempt from the protected paths. It then reuses that verified comparison while
-  the two commits and the protected paths match. When a query for several pulls is refused or takes too
-  long, each of them is read alone. A stand-in with 40 unchanged open pulls in one
-  repository takes 280 requests in its first hour, including the cold
-  comparisons, and 200 in a warm hour. The previous poll needed 4,800. Allow
-  extra requests for scans, longer review histories, new commits, deliveries,
-  issue listings and publication.
+  The pull poll asks for up to eight managed pulls per GitHub query. It reads
+  active pulls every 90 seconds. Quiet drafts and pulls waiting for review,
+  approval or a hold become eligible again after five minutes. A pull or
+  check delivery for its head makes the pull due right away.
+  What such a pull waits for stays on show until that poll. A verdict that
+  allows a merge still ends after two minutes.
+  The Hub sends another two requests for each new head/base pair to verify
+  its changed files, and two more when a changed file may be exempt from
+  protected paths. It reuses that verified comparison while the two commits
+  and the protected paths match.
+  A batch that times out, is cut short or hits a server fault can fall back to
+  individual queries.
+  An individual pull that still fails after one repeat waits before its next
+  poll while its neighbors continue. An outage that any other read meets
+  holds these reads too. A stand-in reading 40 unchanged open
+  pulls every 90 seconds takes 280 requests in its first hour, including cold
+  comparisons, and 200 in a warm hour. Allow extra requests for scans, longer
+  review histories, new commits, deliveries, issue listings and publication.
 - **Linear's allowance.** Each polling pass checks issues with the pickup
   label and recent changes before continuing the open-issue listing. The Hub
   keeps its place across restarts. Pages carry issue facts, so the Hub only
@@ -2103,7 +2123,8 @@ the Hub reads only the other.
   use spare background capacity. An allowance of one or two calls is shared.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
-  allowance to reads needed for publication, pickup and repairs. Deliveries
+  allowance to reads needed for publication, pickup and repairs. A pass over
+  pending deliveries starts with reads eligible for priority. Deliveries
   that change the pickup label or `jig:hold` have a share of the background
   allowance before the rest is divided by repository. Each configured
   repository gets an equal share of the background requests. A small allowance

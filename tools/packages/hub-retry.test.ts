@@ -214,7 +214,9 @@ function retry(
       workId: WORK_ID,
       expectedEvidenceRevision: revision ?? work?.order?.evidenceRevision,
       idempotencyKey: key,
-      ...(expectedInboxId === undefined ? {} : { expectedInboxId }),
+      ...(expectedInboxId === undefined
+        ? { attempt: work?.attempt?.number }
+        : { expectedInboxId }),
     }),
   );
 }
@@ -251,6 +253,7 @@ for (const outcome of ["failed", "refused", "aborted"] as const) {
           workId: WORK_ID,
           idempotencyKey: "release-refusal",
           expectedEvidenceRevision: current?.order?.evidenceRevision,
+          holdId: current?.holds?.[0]?.holdId,
         }),
       );
       expect(release.status).toBe(200);

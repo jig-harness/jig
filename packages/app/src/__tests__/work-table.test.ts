@@ -574,7 +574,7 @@ test("the tabs count what waits, and only Work is left without feeds", () => {
   const at = {
     section: "merge",
     workId: "w7",
-    phase: "live",
+    connection: { text: "Live", mark: "live" },
     listed: false,
     ready: 2,
     decisions: 1,

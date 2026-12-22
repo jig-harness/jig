@@ -1,10 +1,11 @@
-// Scope: the holds and stops of people that block a piece of work now.
+// Scope: the holds and stops that block a piece of work now, and which of them
+// a release lifts.
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "./connection.ts";
+import { type Queries, refuse } from "./connection.ts";
 import { opensPull } from "./publication.ts";
 import { takeoverOfWork } from "./pull-takeover.ts";
 import { canonicalJson } from "./records.ts";
-import { sourceItemOf } from "./work-id.ts";
+import { holdIdOf, shortHoldIdOf, sourceItemOf } from "./work-id.ts";
 
 /** Matches a hold or stop still in force. A stop stays until a person releases
  * it. A hold also ends once the Hub clock reaches its deadline; without a
@@ -39,4 +40,98 @@ export function blockingControls(
           ON o.p=e.p AND o.work_id=e.work_id WHERE ${opensPull(workId)})`,
     )
     .map((row) => row.action);
+}
+
+/** One hold or stop aimed at a piece of work, as a release names it. */
+export interface WorkHold {
+  readonly holdId: string;
+  readonly kind: "hold" | "stop";
+  readonly placedBy: "hub" | "administrator" | "viewer";
+  /** Absent for a control whose record has no time. */
+  readonly placedAtMs?: number;
+  /** When a hold ends by itself. */
+  readonly untilAtMs?: number;
+}
+
+/** A hold with the short name that a person can type. */
+export interface ReleasableHold extends WorkHold {
+  readonly shortId: string;
+}
+
+const HOLDS_SHOWN = 20;
+
+/** The controls that a release of this work can lift: those aimed at it, and
+ * none that block it through its target or through related work. */
+function controlsAimedAt(tx: Queries, workId: string, nowMs: number) {
+  return tx.all<{
+    request_id: string;
+    action: "hold" | "stop";
+    actor: string;
+    arguments: string;
+    placed: number | null;
+    until: number | null;
+  }>(
+    sql`SELECT request_id,action,actor,arguments,
+        CAST(json_extract(arguments,'$.recordedAtMs') AS REAL) AS placed,
+        CAST(json_extract(arguments,'$.args.holdUntilAtMs') AS REAL) AS until
+      FROM control_request WHERE p='work' AND target=${workId} AND ${controlInForce(nowMs)}
+      ORDER BY placed,request_id`,
+  );
+}
+
+function placedBy(actor: string, body: string): WorkHold["placedBy"] {
+  if (actor === "hub") return "hub";
+  return body === "{}" ? "administrator" : "viewer";
+}
+
+/** Every hold and stop that a release of this work can name. */
+export const releasableHolds = (
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+): readonly ReleasableHold[] =>
+  controlsAimedAt(tx, workId, nowMs).map(
+    ({ request_id, action, actor, arguments: body, placed, until }) => ({
+      holdId: holdIdOf(request_id, actor),
+      shortId: shortHoldIdOf(request_id),
+      kind: action,
+      placedBy: placedBy(actor, body),
+      ...(placed === null ? {} : { placedAtMs: placed }),
+      ...(until === null || action === "stop" ? {} : { untilAtMs: until }),
+    }),
+  );
+
+export const workHolds = (
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+): readonly WorkHold[] =>
+  releasableHolds(tx, workId, nowMs)
+    .slice(0, HOLDS_SHOWN)
+    .map(({ shortId: _typed, ...hold }) => hold);
+
+/** Lift the one hold or stop that a release names. A release that names none
+ * lifts none, also when there is only one: it may have been placed after the
+ * person last looked. */
+export function liftHold(
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+  request: { readonly arguments: Readonly<Record<string, unknown>> },
+) {
+  const { holdId } = request.arguments;
+  if (holdId === undefined) return refuse("hold-unnamed");
+  const [lifted, ...others] = controlsAimedAt(tx, workId, nowMs).filter(
+    ({ request_id, actor }) =>
+      holdIdOf(request_id, actor) === holdId ||
+      shortHoldIdOf(request_id) === holdId,
+  );
+  if (!lifted || others.length) return refuse("hold-ended");
+  // An administrator's control keeps its empty body. The empty prefix keeps
+  // the JSON function's subtype out of the row capture.
+  tx.run(sql`UPDATE control_request SET disposition='superseded',revision=revision+1,
+    arguments=CASE arguments WHEN '{}' THEN '{}'
+      ELSE '' || json_set(arguments,'$.updatedAtMs',${nowMs}) END
+    WHERE p='work' AND request_id=${lifted.request_id}`);
+  return undefined;
 }

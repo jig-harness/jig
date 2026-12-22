@@ -690,6 +690,22 @@ and disables the corresponding action. Never infer permission from a field.
   repair attempts on a pull request the Hub opened, including zero when none
   started. For other items the count is omitted. Clients with the updated row
   schema request both fields with `X-Jig-Work-Run-Facts: 1`.
+- **Holds and stops.** `holds` names up to 20 holds and stops in force that
+  are aimed at the row's own work, oldest first. It is present while
+  `blockerKinds` has `hold` or `stopped`, and empty when only a label or a
+  control of related work holds the row. Each entry has a `holdId`, its `kind`
+  (`hold` or `stop`), whether the Hub, an administrator or a viewer placed it
+  (`placedBy`), and when it was placed and ends by itself, where recorded. The
+  hold of a refused result or of an agent's question has the ID of its Inbox
+  item. Every other `holdId`
+  is a digest, so it never says which person placed the hold or what they
+  called it. `work.release` takes the `holdId`, or its short name: `hold:` and
+  the first 12 digits of the digest of the request ID, which chat lists.
+  Clients with the updated row schema request the field with
+  `X-Jig-Shown-Occurrence: 1`, and MCP replies always carry it.
+- **The newest attempt.** `attempt` is the number of the item's newest attempt,
+  running or ended, and absent before the first. A retry and the stop of an
+  attempt name it. The same header requests it.
 - **Review rounds.** `reviewRounds` describes the review rounds of a row's
   pull request: a pull row's own, or the last one the Hub opened for an issue
   row, when the row also links it. `count` is the number of rounds.
@@ -719,6 +735,10 @@ and disables the corresponding action. Never infer permission from a field.
   12-hex decision digest through redaction. Never reconstruct it from
   displayed text or truncate the hub's question digest to obtain it.
   When a framing cannot safely be shown in full, send only a summary.
+  A question that an agent asked through the Hub carries `answerTo: "hub"`
+  and is answered with `OP-VIEW-22`. Clients request these items with
+  `X-Jig-Hub-Questions: 1`; others get nothing of them, because an older
+  dashboard would send the answer to the forge.
 
 For `OP-VIEW-14`, resolve identities against the configured provider, never
 against a supplied URL or command. Recheck the live target including both
@@ -869,7 +889,7 @@ contains no host ID.
 - **Sender → Recipient / Audience:** Dashboard app, `jig hub work retry`, MCP `hub_work_retry` → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · `workId` at `expectedEvidenceRevision`
 - **Permission:** Caller holds `work.operate` capability on target repository/work; browser callers on both `feed` and `auth` must pass `Origin` + `X-Jig-Csrf`
-- **Preconditions:** `idempotencyKey` (`1..128` chars), `workId`, `expectedEvidenceRevision`. Under work-partition writer lock: (1) check current access and `work.operate`, (2) check `(instanceId, caller, "work.retry", idempotencyKey)` and verify canonical digest—exact duplicate returns original `requestId` (`request.recorded`) even if `workId` has since advanced, (3) for a new key enforce `currentEvidenceRevision === expectedEvidenceRevision`, no active human stop and remaining retry budget
+- **Preconditions:** `idempotencyKey` (`1..128` chars), `workId`, `expectedEvidenceRevision` and the ended attempt that the caller was shown, by its number in `attempt` or by its Inbox item in `expectedInboxId`. Another newest attempt is refused with `409 stale-revision`, and a request that names none with `400 invalid-request`. Under work-partition writer lock: (1) check current access and `work.operate`, (2) check `(instanceId, caller, "work.retry", idempotencyKey)` and verify canonical digest—exact duplicate returns original `requestId` (`request.recorded`) even if `workId` has since advanced, (3) for a new key enforce `currentEvidenceRevision === expectedEvidenceRevision`, no active human stop and remaining retry budget
 - **State transition / Durable decision point:** Serialized work-partition decision → write-ahead recovery log append (arguments, caller, key, revision, receipt, remaining budget) → local SQLite commit inserting durable `requestId` (`requestRevision: 1`) and incrementing `evaluationGeneration`; returns `request.recorded`
 - **Allowed effects:** Schedules deterministic hub re-evaluation; **promises no launch**
 - **Transport / Route & Proof:** `POST /feed/requests/retry` (`feed`/`auth`) & `POST /mcp` (`hub_work_retry`)
@@ -897,12 +917,12 @@ contains no host ID.
 - **Sender → Recipient / Audience:** Dashboard app, `jig hub work release`, MCP `hub_work_release` → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · `workId`
 - **Permission:** Caller holds `work.operate` capability; **releasing a human stop (`OP-VIEW-12`) requires `principalKind === "human"`** (service tokens fail closed with `403 outside-scope`); browser callers on both `feed` and `auth` must pass `Origin` + `X-Jig-Csrf`
-- **Preconditions:** `workId`, `expectedEvidenceRevision`, `idempotencyKey`, optional `reason`
-- **State transition / Durable decision point:** Serialized work-partition decision → write-ahead recovery log append → local commit clearing the hold/stop, recording `requestId` and incrementing `evaluationGeneration`
-- **Allowed effects:** Allows hub evaluator to re-evaluate `workId` for eligibility; promises no immediate launch
+- **Preconditions:** `workId`, `expectedEvidenceRevision`, `idempotencyKey`, optional `reason` and optional `holdId`, the name of one hold or stop from the row or merge control that the caller was shown. A `holdId` that is no longer in force is refused with `409 stale-revision`. A request without a `holdId` lifts nothing, also when only one hold or stop is in force: it is refused with `409 work-stopped` and a reason that says how many there are and how to see and name them, or with `409 stale-revision` when there are none
+- **State transition / Durable decision point:** Serialized work-partition decision → write-ahead recovery log append → local commit clearing that one hold or stop and no other, recording `requestId` and incrementing `evaluationGeneration`
+- **Allowed effects:** Once nothing else holds the work, allows hub evaluator to re-evaluate `workId` for eligibility; promises no immediate launch
 - **Transport / Route & Proof:** `POST /feed/requests/release` (`feed`/`auth`) & `POST /mcp` (`hub_work_release`)
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 5s deadline; idempotent by `idempotencyKey`
-- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `stale-revision`, `key-reused`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `stale-revision`, `work-stopped`, `key-reused`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
 
 ### `OP-VIEW-12` — `work.stop` (`v: 1`)
 
@@ -911,7 +931,7 @@ contains no host ID.
 - **Sender → Recipient / Audience:** Dashboard app, `jig hub work stop`, MCP `hub_work_stop` → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · `workId` (carried across attempts, hosts and replacement tasks at the drive or stage scope)
 - **Permission:** Caller holds `work.operate` capability (`principalKind === "human"` for human-stop scope); browser callers on both `feed` and `auth` must pass `Origin` + `X-Jig-Csrf`
-- **Preconditions:** `scope` (`attempt | drive | stage` — repo-wide and hub-wide stops belong strictly to `OP-ID-14` `admin.stop`), optional `stage` (`pickup | drive | followup | steward`, required when `scope === "stage"`), `workId`, optional `attempt`, `idempotencyKey`, bounded `reason`
+- **Preconditions:** `scope` (`attempt | drive | stage` — repo-wide and hub-wide stops belong strictly to `OP-ID-14` `admin.stop`), optional `stage` (`pickup | drive | followup | steward`, required when `scope === "stage"`), `workId`, `attempt` (required when `scope === "attempt"`; a request without it is refused with `400 invalid-request`, and one whose attempt no longer runs with `409 stale-revision`), `idempotencyKey`, bounded `reason`. A drive or stage stop is about the work, whichever attempt runs
 - **State transition / Durable decision point:** Serialized work-partition decision → write-ahead recovery log append → local commit recording durable stop, invalidating active offers, blocking future `work.claim` and `effect.consume` calls, returning `request.recorded`, and immediately emitting `work.stopped` on `host.feed` (and `work-stopped` on `lease.renew`)
 - **Allowed effects:** Permanently blocks automated resumption until an authorized human executes `OP-VIEW-11` (`work.release`) and instructs running dispatchers to cancel active workers via `OP-WORK-10`; changing `workId` cannot clear the stop; already-consumed effects remain subject to reconciliation
 - **Transport / Route & Proof:** `POST /feed/requests/stop` (`feed`/`auth`) & `POST /mcp` (`hub_work_stop`)
@@ -975,7 +995,7 @@ contains no host ID.
 - **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`. The `jig hub` command line and MCP have no such verb
 - **Hub instance / Subject:** Listener-bound `instanceId` · one pull request of one `workId`
 - **Permission:** The `work.merge` viewer capability, which the build adds to `viewerCapability`; `work.operate` does not include it. `principalKind: human` through the person's own dashboard session. On `feed` the configured front must name the person, and on `auth` a Hub browser session cookie must vouch for them. A service token, a command-line token and an MCP token get `403 outside-scope`. The Hub refuses every wish (`403 effect-forbidden`) while a host that runs agents has not shown that they can neither read nor use such a session
-- **Preconditions:** Same-origin session with exact `Origin` and `X-Jig-Csrf`; `expectedHeadSha`, `expectedBaseRef` and `expectedEvidenceRevision` still current (`409 stale-revision`); `mode` still offered by the repository's policy (`409 stale-revision`); for a change to protected paths, `mode` is not `when-ready`, the browser's headers show a computer, `protectedPathsDigest` equals the digest shown, and the change has at most 50 protected paths, which is what one answer can show (`403 effect-forbidden`); a merge identity is set up (`403 effect-forbidden`); no live wish and no unresolved merge for this pull request (`409 exclusivity-held`); no hold or stop on the work (`409 work-stopped`); the head has not failed a merge check (`403 effect-forbidden`)
+- **Preconditions:** Same-origin session with exact `Origin` and `X-Jig-Csrf`; `expectedHeadSha`, `expectedBaseRef` and `expectedEvidenceRevision` still current (`409 stale-revision`); the optional `expectedOccurrenceId`, when sent, still names the merge control as it was shown, which covers its head and its evidence revision (`409 stale-revision`); `mode` still offered by the repository's policy (`409 stale-revision`); for a change to protected paths, `mode` is not `when-ready`, the browser's headers show a computer, `protectedPathsDigest` equals the digest shown, and the change has at most 50 protected paths, which is what one answer can show (`403 effect-forbidden`); a merge identity is set up (`403 effect-forbidden`); no live wish and no unresolved merge for this pull request (`409 exclusivity-held`); no hold or stop on the work (`409 work-stopped`); the head has not failed a merge check (`403 effect-forbidden`)
 - **State transition / Durable decision point:** Records one [merge wish](../../GLOSSARY.md#merge-wish) with its mode, head, base, actor, time limit and recovery epoch, and returns `request.recorded`. The [dashboard-authorized effect contract](../merge-from-dashboard.md#how-it-merges) requires reservation and consumption through `merge.send` against current wish authority and evidence
 - **Allowed effects:** Offers a merge check (`OP-WORK-11`) and then one dashboard-authorized merge at the wished head. A `when-ready` wish follows new heads that Jig itself pushed
 - **Transport / Route & Proof:** `POST /feed/merge/wish` (`feed`/`auth`)
@@ -1006,7 +1026,7 @@ contains no host ID.
 - **Preconditions:** 1 to 50 distinct `workIds`
 - **State transition / Durable decision point:** Read-only answer `merge.status` with one `mergeControl` for each pull request of the requested items: the button and switch on offer, what it waits for, the protected paths it changes, its live or most recent wish and its last merge check with whether that still holds (`current`). Only an answer for a single `workId` carries the check's findings and the protected paths themselves; a longer one carries their counts (`findingCount`, `total`). `protectedPaths` holds the whole list or only its count, never both, and above 50 paths only the count. `digest` is the SHA-256 of the list as canonical JSON, sorted by code point; the app recomputes it and offers no confirmation when it differs
 - **Allowed effects:** Display only. A shown button admits nothing; `merge.wish` evaluates everything again
-- **Transport / Route & Proof:** `POST /feed/merge/show` (`feed`/`auth`). A wish or check changes without a new `evidenceRevision`, so the app asks again after every `viewer.changes` answer for the rows on screen that have a live wish, at most 30 seconds apart, and after each of its own commands. No feed message changes. Viewers that send `X-Jig-Merge-Wait-Reason: 1` may receive `waitReason` in a control's wish; others get the same answer without it, because an older app refuses the field
+- **Transport / Route & Proof:** `POST /feed/merge/show` (`feed`/`auth`). A wish or check changes without a new `evidenceRevision`, so the app asks again after every `viewer.changes` answer for the rows on screen that have a live wish, at most 30 seconds apart, and after each of its own commands. No feed message changes. Viewers that send `X-Jig-Merge-Wait-Reason: 1` may receive `waitReason` in a control's wish; others get the same answer without it, because an older app refuses the field. Viewers that send `X-Jig-Shown-Occurrence: 1` receive `occurrenceId`, the Inbox item that a merge of this head answers, and the `holds` of each entry in `releases`
 - **Limits, Timeouts & Retries:** Response max 1 MiB and 50 controls; 2s deadline; safe idempotent retry. `truncated: true` marks a cut answer. Items the grant does not cover are left out
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `rate-limited`, `recovery-paused`, `internal-defect`
 
@@ -1017,7 +1037,7 @@ contains no host ID.
 - **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · one work item and attempt
 - **Permission:** A human dashboard principal with repository-scoped `work.read` and `work.operate`. A bearer credential cannot decide. The installation enables these decisions only for hosts whose agent isolation has been verified against the dashboard.
-- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The current unpublished proposal has the named digest, which covers its commit, title, body and review material. A protected change requires acknowledgement of the protected files. The same approval is available on phones and computers. Unknown or incomplete file evidence leaves approval on the host. A withdrawn or expired approval cannot authorize a push.
+- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The current unpublished proposal has the named digest, which covers its commit, title, body and review material. The optional `expectedOccurrenceId`, when sent, names that proposal as it was shown, which covers its approval, its attempt, the exact preview and the last decision about it. A host may revise its preview and keep the approval it asked for, and another person may decide first, so an earlier state is refused with `409 stale-revision` in the deciding transaction. A protected change requires acknowledgement of the protected files. The same approval is available on phones and computers. Unknown or incomplete file evidence leaves approval on the host. A withdrawn or expired approval cannot authorize a push.
 - **State transition / Durable decision point:** Record approval or withdrawal with its actor and time in the work partition and return `request.recorded`. The host feed carries `work.publication.approved` to the host holding the proposal. The publisher binds its push to the decision and the Hub checks it again with effect consumption. Withdrawal is refused once the push is consumed. The original CLI approval remains available.
 - **Allowed effects:** One publication through the existing publisher effect ledger. No browser credential is sent to the host.
 - **Transport / Route & Proof:** `POST /feed/work/publication/decide` (`feed`/`auth`).
@@ -1031,7 +1051,7 @@ contains no host ID.
 - **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · one work item
 - **Permission:** A human dashboard principal with scoped `work.read` and `work.operate`.
-- **State transition / Durable decision point:** Read the publisher's bounded preview and current decision. A preview contains the exact title, body, commit, complete path list and the protected paths among them, with no diff. The dashboard lists the protected paths above the button, whose label says the result changes protected paths. Inspect the change in the pull request.
+- **State transition / Durable decision point:** Read the publisher's bounded preview and current decision. A preview contains the exact title, body, commit, complete path list and the protected paths among them, with no diff. The dashboard lists the protected paths above the button, whose label says the result changes protected paths. Inspect the change in the pull request. Viewers that send `X-Jig-Shown-Occurrence: 1` receive `occurrenceId` with a preview. It is the one its Inbox item carries, and it changes with the preview and with each decision.
 - **Allowed effects:** Display only. The decision operation checks eligibility again.
 - **Transport / Route & Proof:** `POST /feed/work/publication/show` (`feed`/`auth`).
 - **Limits, Timeouts & Retries:** 2s deadline. Safe to read again after a feed update or decision.
@@ -1050,3 +1070,17 @@ contains no host ID.
 - **Transport / Route & Proof:** `POST /feed/work/dispatch` (`feed`/`auth`).
 - **Limits, Timeouts & Retries:** 4 KiB request, 10s deadline. Safe retry with the same `idempotencyKey`.
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `stale-revision`, `work-stopped`, `effect-forbidden`, `exclusivity-held`, `attempt-closed`, `budget-exhausted`, `key-reused`, `quarantine-active`, `dependency-unavailable`, `rate-limited`, `hub-busy`, `recovery-paused`, `deadline-passed`, `internal-defect`.
+
+### `OP-VIEW-22` — `work.answer` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · one question that an agent asked about one issue
+- **Permission:** A human dashboard principal with scoped `work.operate` and `work.read` covering the issue's repository. A bearer credential cannot answer.
+- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The named occurrence is the question that waits and has the named digest. The option is one of its options. The issue is as it was asked about, apart from its state, assignee, labels and priority. The host that asked passes the isolation check of `OP-VIEW-19`.
+- **State transition / Durable decision point:** Records the option, the note, the actor and the time with the attempt that asked, lifts that question's own hold and stores a keyed receipt, all in the work partition. A hold or stop that a person placed stays. An option whose `next` is `hold` or `person` leaves the work held in the name of the person who chose it, until a person releases it. The next offer of the work carries the answer.
+- **Allowed effects:** None on the forge or the tracker. The option is data for the next agent and widens nothing that its attempt may do.
+- **Transport / Route & Proof:** `POST /feed/work/answer` (`feed`/`auth`).
+- **Limits, Timeouts & Retries:** 8 KiB request, note of at most 1000 characters, 5s deadline. Safe retry with the same `idempotencyKey`. `hub-busy` while a change of the issue is announced and not read yet.
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `not-found`, `stale-revision`, `effect-forbidden`, `grant-stale`, `key-reused`, `rate-limited`, `hub-busy`, `recovery-paused`, `internal-defect`.

@@ -1,0 +1,208 @@
+// Scope: what an Inbox item is called, why it waits and what settles it, in
+// words. The Hub sends one summary per item; one this app cannot take apart is
+// shown as it came, so an older or newer Hub is still readable.
+import type { ViewerInboxItem } from "@jig/protocol/contract";
+import { words } from "./dom.ts";
+
+/** Each kind of item, told apart by its category, its ID and its summary. */
+type Kind =
+  | "question"
+  | "unknown-merge"
+  | "unknown-launch"
+  | "unknown-write"
+  | "publication"
+  | "changes-requested"
+  | "approval"
+  | "merge-decision"
+  | "merge-ready"
+  | "refused"
+  | "round"
+  | "followup"
+  | "followup-manual"
+  | "exhausted";
+
+const reviewKind = (summary: string): Kind =>
+  summary.startsWith("Changes requested")
+    ? "changes-requested"
+    : summary.startsWith("Approval needed")
+      ? "approval"
+      : "merge-decision";
+
+export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
+  switch (category) {
+    case "needs-decision":
+      return "question";
+    case "escalated-effect":
+      if (inboxId.startsWith("merge-escalation:")) return "unknown-merge";
+      return summary.startsWith("Agent launch ")
+        ? "unknown-launch"
+        : "unknown-write";
+    case "review-ready":
+      return inboxId.startsWith("pull-review:")
+        ? reviewKind(summary)
+        : "publication";
+    case "merge-ready":
+      return "merge-ready";
+    case "budget-exhausted":
+      if (inboxId.startsWith("refused:")) return "refused";
+      if (inboxId.startsWith("round:")) return "round";
+      if (inboxId.startsWith("followup-manual:")) return "followup-manual";
+      return inboxId.startsWith("followup") ? "followup" : "exhausted";
+  }
+}
+
+interface Words {
+  readonly label: string;
+  /** The title as a question about `name`; `lead` is how the summary began. */
+  readonly ask: (name: string, lead: string) => string;
+  readonly why: string;
+  /** What to do, or what the press on this card leads to. */
+  readonly next: string;
+}
+
+const lowerFirst = (text: string) =>
+  `${text.slice(0, 1).toLowerCase()}${text.slice(1)}`;
+
+const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
+  "unknown-merge": {
+    label: "Unknown merge",
+    ask: (name) => `Did ${name} merge?`,
+    why: "Jig could not confirm whether this merge completed on GitHub.",
+    next: "Open it in Merge to check GitHub and acknowledge the outcome.",
+  },
+  "unknown-launch": {
+    label: "Unknown launch",
+    ask: (name) => `Is the agent for ${name} still running?`,
+    why: "Jig could not confirm whether this agent stopped.",
+    next: "Wait for its host to reconnect and verify it, or revoke the host and resolve it with the Hub’s resolve-effect command.",
+  },
+  "unknown-write": {
+    label: "Unknown write",
+    ask: (name, lead) => `Did the ${lowerFirst(lead)} for ${name} arrive?`,
+    why: "Jig could not confirm whether this write succeeded.",
+    next: "Check the destination on GitHub or your tracker before resolving it with the Hub’s resolve-effect command.",
+  },
+  publication: {
+    label: "Needs approval",
+    ask: (name, lead) =>
+      lead.startsWith("Conflict resolution")
+        ? `Publish the conflict resolution for ${name}?`
+        : lead.startsWith("Repair round")
+          ? `Publish the repair of ${name}?`
+          : `Publish ${name}?`,
+    why: "An agent prepared this change. It stays on its host until a person approves it.",
+    next: "After you press Publish, the host that prepared it pushes this commit and opens a draft pull request. Nothing is merged.",
+  },
+  "changes-requested": {
+    label: "Changes requested",
+    ask: (name) => `Settle the changes requested on ${name}?`,
+    why: "A reviewer requested changes on this pull request and no automatic repair is running.",
+    next: "Open it in Merge to review the feedback.",
+  },
+  approval: {
+    label: "Approval needed",
+    ask: (name) => `Approve ${name}?`,
+    why: "This pull request needs an approval on GitHub before it can merge.",
+    next: "Open it in Merge to review and approve it.",
+  },
+  "merge-decision": {
+    label: "Merge needs decision",
+    ask: (name) => `May ${name} merge?`,
+    why: "This pull request is blocked on a person’s decision before it can merge.",
+    next: "Open it in Merge to inspect it.",
+  },
+  "merge-ready": {
+    label: "Ready to merge",
+    ask: (name) => `Merge ${name}?`,
+    why: "Its checks and review requirements are met for this commit.",
+    next: "If this commit can be merged now, a Merge button stands below. It shows the commit and asks you to confirm. The Hub then asks a host to merge it on GitHub.",
+  },
+  refused: {
+    label: "Publication refused",
+    ask: (name) => `Release ${name}?`,
+    why: "Its host could not publish the result and a person has to decide. The Hub holds this work until then.",
+    next: "Read why in Work first. After you press Release, this hold ends and any other hold or stop stays. If none is left, the Hub may offer this work to a host again.",
+  },
+  round: {
+    label: "Repair handed off",
+    ask: (name) => `Take over ${name}?`,
+    why: "Automatic repair rounds stopped for this pull request.",
+    next: "Open it in Work to inspect the latest rounds and take over.",
+  },
+  "followup-manual": {
+    label: "Follow-up handed off",
+    ask: (name) => `Check the follow-up of ${name}?`,
+    why: "The follow-up needs a person to check what happened.",
+    next: "Open it in Work to review the evidence.",
+  },
+  followup: {
+    label: "Follow-up handed off",
+    ask: (name) => `Retry the follow-up of ${name}?`,
+    why: "Automatic follow-up retries are exhausted.",
+    next: "After you press Retry, the Hub may offer one more attempt to a host. It may not start at once.",
+  },
+  exhausted: {
+    label: "Attempts spent",
+    ask: (name) => `Try ${name} again?`,
+    why: "No automatic attempts remain for this item.",
+    next: "After you press Retry, the Hub may offer one more attempt to a host. It may not start at once.",
+  },
+};
+
+const ROUND_NEXT =
+  "After you press Publish, the host that prepared it pushes this commit to the pull request and posts its replies, if it has any.";
+
+/** `lead: PR #7 · title`, `lead outcome unknown for #7 · title` or
+ * `Publication refused — reason (#7 · title)`, each also without a title. */
+function parts(summary: string) {
+  const read =
+    /^(Publication refused) — .+? \(((?:PR #\d+|\S+)(?: · .+)?)\)$/s.exec(
+      summary,
+    ) ?? /^(.+?)(?: outcome unknown for |: )(.+)$/s.exec(summary);
+  if (!read) return undefined;
+  const [, lead = "", name = ""] = read;
+  const named = /^(PR #\d+|\S+) · (.+)$/s.exec(name);
+  return { lead, ref: named?.[1] ?? name, title: named?.[2] };
+}
+
+export function titleOf(item: ViewerInboxItem): string {
+  const kind = kindOf(item);
+  if (kind === "question")
+    return item.decision?.framing.call.question ?? item.summary;
+  const read = parts(item.summary);
+  return read
+    ? texts[kind].ask(read.title ? `“${read.title}”` : read.ref, read.lead)
+    : item.summary;
+}
+
+export function labelOf(item: ViewerInboxItem): string {
+  const kind = kindOf(item);
+  return kind === "question"
+    ? words(item.decision?.framing.class ?? "Decision")
+    : texts[kind].label;
+}
+
+/** What the item is called beside its label: its question's name, or the
+ * number of its work. */
+export function refOf(item: ViewerInboxItem): string | undefined {
+  return item.category === "needs-decision"
+    ? item.decision?.key
+    : parts(item.summary)?.ref;
+}
+
+export function whyOf(item: ViewerInboxItem): string | undefined {
+  const kind = kindOf(item);
+  return kind === "question"
+    ? item.decision?.framing.call.why
+    : texts[kind].why;
+}
+
+/** Plain-language next step for an item that is not a structured question. */
+export function nextOf(item: ViewerInboxItem): string {
+  const kind = kindOf(item);
+  if (kind === "question") return "Open the source to settle this one.";
+  // Only an issue's own result opens a pull request.
+  return kind === "publication" && item.workId.startsWith("pull:")
+    ? ROUND_NEXT
+    : texts[kind].next;
+}

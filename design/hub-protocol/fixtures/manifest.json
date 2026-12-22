@@ -1862,7 +1862,9 @@
       "path": "rejected/publication-decide-without-digest.json",
       "schemaRef": "viewer.schema.json#/$defs/publicationDecideRequest",
       "expect": "reject",
-      "expectedKeywords": ["required"],
+      "expectedKeywords": [
+        "required"
+      ],
       "expectedInstancePath": "/payload",
       "description": "Approval cannot omit the preview digest"
     },
@@ -1894,7 +1896,9 @@
       "path": "rejected/repo-icon-data-url-external.json",
       "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
       "expect": "reject",
-      "expectedKeywords": ["pattern"],
+      "expectedKeywords": [
+        "pattern"
+      ],
       "expectedInstancePath": "/payload/repoIcons/acme~1app",
       "description": "viewer.snapshot repoIcons rejects external URLs"
     },
@@ -2079,6 +2083,98 @@
         "pattern"
       ],
       "expectedInstancePath": "/payload/accountBudgets/1/noReading"
+    },
+    {
+      "path": "accepted/work-result-question.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "An attempt ends with a question for a person"
+    },
+    {
+      "path": "rejected/work-result-question-missing.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects an attempt that asked without its question",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "accepted/host-feed-questions.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "accept",
+      "description": "A host says that it carries its agents' questions"
+    },
+    {
+      "path": "rejected/host-feed-questions-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "reject",
+      "description": "Rejects a host that states that it carries no questions",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/questions"
+    },
+    {
+      "path": "accepted/work-offered-answered.json",
+      "schemaRef": "host.schema.json#/$defs/workOfferedEvent",
+      "expect": "accept",
+      "description": "An offer carries a person's answer and lets the agent ask again"
+    },
+    {
+      "path": "accepted/work-answer.json",
+      "schemaRef": "viewer.schema.json#/$defs/workAnswerRequest",
+      "expect": "accept",
+      "description": "A dashboard answer names the work, the occurrence, the digest and an option"
+    },
+    {
+      "path": "rejected/work-answer-without-digest.json",
+      "schemaRef": "viewer.schema.json#/$defs/workAnswerRequest",
+      "expect": "reject",
+      "description": "Rejects an answer that does not say which question was read",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "accepted/harness-handshake-questions.json",
+      "schemaRef": "worker.schema.json#/$defs/harnessHandshakeRequest",
+      "expect": "accept",
+      "description": "A dispatcher asks whether the harness lets an agent ask a person"
+    },
+    {
+      "path": "accepted/pickup-order-answered.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupExecuteOrder",
+      "expect": "accept",
+      "description": "A pickup order carries a person's answer and lets the agent ask again"
+    },
+    {
+      "path": "accepted/pickup-asked.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupAskedReply",
+      "expect": "accept",
+      "description": "A pickup ends with a question for a person"
+    },
+    {
+      "path": "rejected/pickup-order-answered-by-agent.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupExecuteOrder",
+      "expect": "reject",
+      "description": "Rejects an answer that no person gave",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/answers/0/decidedBy"
+    },
+    {
+      "path": "rejected/pickup-asked-with-patch.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupAskedReply",
+      "expect": "reject",
+      "description": "Rejects a question that comes with a patch",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload"
     }
   ]
 }

@@ -280,7 +280,7 @@ export async function openE2eWorld(approval: boolean) {
         action: "retry",
         requestRevision: 1,
         repoId: REPO,
-        arguments: {},
+        arguments: { attempt: rows.workState(workId)?.newestAttempt },
         reason: null,
         payloadDigest: `sha256:${"0".repeat(64)}`,
         outcome: { ok: true },

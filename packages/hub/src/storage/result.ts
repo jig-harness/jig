@@ -4,6 +4,7 @@ import {
 } from "@jig/protocol/publication-preview";
 import { matchesRoundPreview } from "./publication-round.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
+import type { ParkedDecision } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { stripVTControlCharacters } from "node:util";
 import {
@@ -20,6 +21,7 @@ import {
 import { followupOfAttempt } from "./followup.ts";
 import { foldWorkResult, type WorkResult } from "./measurement/report.ts";
 import { endHeldWishes, endWishesAtNewGate } from "./merge-wish-rows.ts";
+import { holdForAnswer, questionRefusal, storedQuestion } from "./questions.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { publicationStarted, proposalRecord } from "./publication-record.ts";
 import { canonicalJson, decidedNow } from "./records.ts";
@@ -41,6 +43,8 @@ export interface HostWorkResult extends KeyedRequest {
   readonly authorityGeneration: number;
   readonly nowMs: number;
   readonly result: WorkResult;
+  /** The hosts whose agents cannot answer their own questions. */
+  readonly verifiedHosts?: readonly string[];
 }
 
 export interface WorkResultReceipt {
@@ -85,7 +89,7 @@ function replayedReceipt(value: unknown): WorkResultReceipt {
 
 function recordProposal(
   tx: Queries,
-  result: WorkResult,
+  result: Extract<WorkResult, { resultKind: "proposal" }>,
   nowMs: number,
   prior: string | null,
 ) {
@@ -116,14 +120,38 @@ function recordProposal(
     WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}`);
 }
 
+type TerminalResult = Extract<WorkResult, { resultKind: "terminal" }>;
+
+/** The line that the work's page shows, and all that the agent wrote. */
+interface Unasked {
+  readonly questionRefusal: string;
+  readonly refusedQuestion: ParkedDecision;
+}
+
+/** A question that the Hub does not put to a person ends its attempt as failed.
+ * Its words stay with the attempt. */
+function acceptedResult(
+  tx: Queries,
+  { hostId, result, verifiedHosts = [] }: HostWorkResult,
+): { readonly result: WorkResult; readonly unasked?: Unasked } {
+  if (!("question" in result)) return { result };
+  const refusal = questionRefusal(tx, result, hostId, verifiedHosts);
+  if (!refusal) return { result };
+  const { question, ...rest } = result;
+  return {
+    result: { ...rest, outcome: "failed" },
+    unasked: {
+      questionRefusal: oneLine(
+        `Its agent asked a person, but ${refusal}: ${question.call.question}`,
+      ),
+      refusedQuestion: question,
+    },
+  };
+}
+
 function summaryOfFollowup(
   tx: Queries,
-  {
-    summary,
-    outcome,
-    workId,
-    attempt,
-  }: Extract<WorkResult, { resultKind: "terminal" }>,
+  { summary, outcome, workId, attempt }: TerminalResult,
 ) {
   if (
     !summary ||
@@ -149,9 +177,10 @@ const oneLine = (text: string) =>
 function closeAttempt(
   tx: Queries,
   opId: string,
-  result: Extract<WorkResult, { resultKind: "terminal" }>,
+  result: TerminalResult,
   nowMs: number,
   previous: string | null,
+  unasked?: Unasked,
 ) {
   const { workId, attempt, outcome } = result;
   const checkoutPrefix = "stale-revision: the workspace ";
@@ -161,6 +190,7 @@ function closeAttempt(
       : undefined;
   const roundComparisonMoved =
     outcome === "failed" &&
+    "roundComparisonMoved" in result &&
     result.roundComparisonMoved &&
     workId.startsWith("pull:");
   const followupSummary = summaryOfFollowup(tx, result);
@@ -173,6 +203,10 @@ function closeAttempt(
         }
       : {}),
     ...(followupSummary ? { followupSummary } : {}),
+    ...unasked,
+    ...("question" in result
+      ? { question: storedQuestion(result.question, nowMs) }
+      : {}),
   };
   if (Object.keys(details).length) {
     tx.run(sql`UPDATE attempt SET proposal=${canonicalJson({ ...proposalRecord(previous), ...details })}
@@ -189,6 +223,7 @@ function closeAttempt(
     WHERE p='work' AND work_id=${workId} AND status='pending'`);
   tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
     WHERE p='work' AND work_id=${workId}`);
+  if ("question" in result) holdForAnswer(tx, opId, result, nowMs);
   // Only a person can decide what follows a refusal, and a release ends the hold.
   if (outcome === "refused") {
     const refusal = Object.entries(publicationRefusals).find(
@@ -239,9 +274,9 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
      */
     recordWorkResult(request: HostWorkResult) {
       checkResult(request);
-      const { hostId, result } = request;
-      const { workId, attempt, leaseId, resultKind } = result;
-      const { idempotencyKey, ...payload } = result;
+      const { hostId } = request;
+      const { workId, attempt, leaseId, resultKind } = request.result;
+      const { idempotencyKey, ...payload } = request.result;
       const identity = replayIdentity(
         hostId,
         "OP-HOST-07",
@@ -270,9 +305,10 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
           if (
             open &&
             storedInteger(stored.evidence_rev, "work evidence revision", 1) !==
-              result.evidenceRevision
+              request.result.evidenceRevision
           )
             return refuse("stale-evidence");
+          const { result, unasked } = acceptedResult(tx, request);
           foldWorkResult(tx, {
             hostId,
             target: stored.target,
@@ -286,12 +322,12 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
           });
           if (
             open &&
-            resultKind === "proposal" &&
+            result.resultKind === "proposal" &&
             !publicationStarted(tx, workId, attempt)
           )
             recordProposal(tx, result, nowMs, stored.proposal);
-          if (open && resultKind === "terminal")
-            closeAttempt(tx, opId, result, nowMs, stored.proposal);
+          if (open && result.resultKind === "terminal")
+            closeAttempt(tx, opId, result, nowMs, stored.proposal, unasked);
           const value: WorkResultReceipt = {
             workId,
             attempt,

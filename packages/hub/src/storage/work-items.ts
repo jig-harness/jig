@@ -33,6 +33,8 @@ import type {
   SourceItemView,
   SourceLink,
 } from "./source-model.ts";
+import { ASKED, openQuestion, type StoredQuestion } from "./questions.ts";
+import { type WorkHold, workHolds } from "./controls-in-force.ts";
 import { blockingControls } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -49,6 +51,11 @@ export interface WorkAttempt {
   readonly runnerChoice?: string;
   readonly refusal?: string;
   readonly followupSummary?: string;
+  /** What it asked a person, while the answer is awaited. */
+  readonly question?: {
+    readonly occurrenceId: string;
+    readonly question: StoredQuestion;
+  };
   /** Absent without proof that its agent started. */
   readonly agentRun?: AgentRun;
   /** Absent until it has a result. */
@@ -82,6 +89,9 @@ export interface WorkItem {
   readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  /** Those of them that a release of this work can lift. Absent while nothing
+   * blocks the work, and empty when only a related control does. */
+  readonly holds?: readonly WorkHold[];
   /** The hold label currently present on an open issue, if any. */
   readonly holdLabel?: string;
   /** True when the repository's `.config/jig.yaml` hold policy was observed invalid. */
@@ -215,7 +225,8 @@ export function workItemOperations(db: Queries, now: () => number) {
           (SELECT json_extract(e.target_body,'$.runnerChoice') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
               AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS runner_choice,
-          coalesce(json_extract(a.proposal,'$.checkoutRefusal'),json_extract(a.proposal,'$.roundRefusal')) AS host_refusal,
+          coalesce(json_extract(a.proposal,'$.checkoutRefusal'),json_extract(a.proposal,'$.roundRefusal'),
+            json_extract(a.proposal,'$.questionRefusal')) AS host_refusal,
           json_extract(a.proposal,'$.followupSummary') AS followup_summary,
           (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
             WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
@@ -235,6 +246,8 @@ export function workItemOperations(db: Queries, now: () => number) {
       storedInteger(row.generation, "authority generation", 1),
     );
     const agentRun = agentRunOf(db, workId, number);
+    const question =
+      row.terminal === ASKED ? openQuestion(db, workId) : undefined;
     const refusal =
       row.host_refusal ??
       Object.entries(publicationRefusals).find(
@@ -261,6 +274,7 @@ export function workItemOperations(db: Queries, now: () => number) {
         ...(row.followup_summary
           ? { followupSummary: row.followup_summary }
           : {}),
+        ...(question ? { question } : {}),
         ...(agentRun ? { agentRun } : {}),
         ...(publication ? { publication } : {}),
       },
@@ -455,7 +469,11 @@ export function workItemOperations(db: Queries, now: () => number) {
       !records.published(workId) &&
       !records.controlled(workId) &&
       !records.controlled(target);
-    return isIdle ? [] : blockingControls(db, workId, target, nowMs);
+    const controls = isIdle ? [] : blockingControls(db, workId, target, nowMs);
+    return {
+      controls,
+      ...(controls.length ? { holds: workHolds(db, workId, nowMs) } : {}),
+    };
   }
 
   const repairOf = (
@@ -505,7 +523,7 @@ export function workItemOperations(db: Queries, now: () => number) {
             newest?.attempt.terminal === null,
           )
         : {}),
-      controls: controlsOf(workId, target, nowMs, records),
+      ...controlsOf(workId, target, nowMs, records),
       ...issueHold(item, sourceOpen, records),
     };
   }

@@ -139,7 +139,7 @@ test("a person's retry waits for such a pull request too", async () => {
         action: "retry",
         requestRevision: 1,
         repoId: REPO,
-        arguments: {},
+        arguments: { attempt: 1 },
         reason: null,
         payloadDigest: `sha256:${"0".repeat(64)}`,
         outcome: { ok: true },

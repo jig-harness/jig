@@ -2,6 +2,7 @@
 // another tab of the same browser, before the Hub has answered it.
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import type { ViewerInboxItem } from "@jig/protocol/contract";
+import { CREDENTIALS_KEY } from "../credential-vault.ts";
 import { endKeeping } from "../device-keep.ts";
 import type { ViewKeep } from "../kept-start.ts";
 import { LiveViewer } from "../live-viewer.ts";
@@ -10,7 +11,8 @@ import type { KeptView } from "../view-store.ts";
 import { until, useDocument } from "./dom.ts";
 import { hello, NOW, ready, snapshot } from "./fixtures.ts";
 import { shared } from "./health-case.ts";
-import { fixture, pending } from "./live-viewer-fixture.ts";
+import { fixture, pending, respond } from "./live-viewer-fixture.ts";
+import { newCredential, vaultFixture } from "./personal-fixtures.ts";
 
 useDocument();
 
@@ -158,6 +160,9 @@ test("a device that wakes does not bring back a page signed out elsewhere", asyn
     setSystemTime(Date.now() + 60_000);
     await Bun.sleep(1_200);
     expect(asked).toBe(1);
+    window.dispatchEvent(new Event("online"));
+    await Bun.sleep(50);
+    expect(asked).toBe(1);
     document.dispatchEvent(new Event("visibilitychange"));
     await until(() => asked === 2);
     // Somebody is back, so a sleep counts as any other again.
@@ -166,5 +171,34 @@ test("a device that wakes does not bring back a page signed out elsewhere", asyn
   } finally {
     setSystemTime();
     unmount();
+  }
+});
+
+test("signing out in another tab clears the previous GitHub account from Account", async () => {
+  const saved = vaultFixture({ phone: () => false });
+  saved.vault.bind(hello);
+  expect(await saved.vault.add(newCredential)).toBe(true);
+  localStorage.setItem(
+    CREDENTIALS_KEY,
+    saved.storage.getItem(CREDENTIALS_KEY) ?? "",
+  );
+  location.hash = "#account";
+  const root = document.createElement("div");
+  document.body.append(root);
+  const viewer = new LiveViewer(
+    fixture((message, signal) =>
+      message.kind === "viewer.hello"
+        ? respond(message, "viewer.hello", hello)
+        : pending(signal),
+    ),
+  );
+  const unmount = mountRelay(root, viewer);
+  try {
+    await until(() => !!root.querySelector('[data-focus="Remove Person"]'));
+    signOutInAnotherTab();
+    expect(root.querySelector('[data-focus="Remove Person"]')).toBeNull();
+  } finally {
+    unmount();
+    saved.vault.close();
   }
 });

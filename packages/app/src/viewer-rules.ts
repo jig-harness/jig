@@ -39,6 +39,10 @@ export interface LiveState {
   readonly dataVersion: number;
 }
 
+/** The longest wait between two tries of a feed that failed. A page has one
+ * feed, so this is little to ask of a Hub that comes back. */
+const RETRY_MAX_MS = 4_000;
+
 /** The scope fields a reply carries, checked against the session's. */
 export type ScopeStamp = Partial<
   Pick<
@@ -56,15 +60,6 @@ export function readable(kind: string, phase: string): boolean {
   return (
     phase === "live" || (kind === "host.capacity" && phase === "catching-up")
   );
-}
-
-/** The Hub's time a reply was made, from its stamp or its envelope. */
-export function replyServerTime(
-  stamp: Partial<Pick<Authority, "serverTimeMs">>,
-  metaTime: number | undefined,
-): number | undefined {
-  const serverTime = Math.max(metaTime ?? 0, stamp.serverTimeMs ?? 0);
-  return serverTime > 0 ? serverTime : undefined;
 }
 
 export const lostAuthority = new Set([
@@ -161,6 +156,33 @@ export function checkPage(
   ) {
     throw new ViewerError("cursor-invalid");
   }
+}
+
+/** An answer, or undefined from a Hub that has no route for the question and
+ * answers as for any unknown path. */
+export async function ifServed<T>(answer: Promise<T>): Promise<T | undefined> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (error instanceof ViewerError && error.code === "not-found")
+      return undefined;
+    throw error;
+  }
+}
+
+/** The wait after a failure: what the Hub asked for in full, and more of its
+ * own that a person who comes back (`nudged`) cuts short. */
+export async function retryPause(
+  failures: number,
+  askedMs: number,
+  signal: AbortSignal,
+  nudged: AbortSignal,
+): Promise<void> {
+  const backoff = Math.min(RETRY_MAX_MS, 500 * 2 ** Math.min(failures - 1, 6));
+  const asked = Math.max(0, askedMs);
+  const own = backoff * (0.75 + Math.random() / 4) - asked;
+  if (asked > 0) await pause(asked, signal);
+  if (own > 0) await pause(own, AbortSignal.any([signal, nudged]));
 }
 
 export function pause(ms: number, signal: AbortSignal): Promise<void> {

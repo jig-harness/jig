@@ -134,6 +134,8 @@ async function shakeHands(
     protocolVersion: PROTOCOL,
     supportedWorkflows: workflowsOf(installed.value),
     ready: true,
+    // Said only to a caller that asks, for an older one refuses the field.
+    ...(first.value.payload.questions ? { questions: true } : {}),
   });
   if (!body.ok) return body;
   const sent = await write(HANDSHAKE, body.value);

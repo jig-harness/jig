@@ -4,9 +4,10 @@ import type {
   PublicationShowReply,
 } from "@jig/protocol/contract";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
-import { button, h, timestamp } from "./dom.ts";
+import { button, h, link, timestamp } from "./dom.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
-import type { Route } from "./routes.ts";
+import { revealProse } from "./prose.ts";
+import { relayHref, type Route } from "./routes.ts";
 import {
   diagnostic,
   randomHex,
@@ -55,6 +56,26 @@ function summary(status: Status) {
   );
 }
 
+/** Every path the result changes, for a page that decides without Work. */
+function changedFiles({ files, protectedFiles }: PublicationPreview) {
+  const count = `${files.length} changed ${files.length === 1 ? "file" : "files"}`;
+  return [
+    h(
+      "details",
+      "",
+      h("summary", "", count),
+      h(
+        "ul",
+        "",
+        ...files.map((path) => h("li", "", h("code", "", revealed(path)))),
+      ),
+    ),
+    ...(protectedFiles.length
+      ? []
+      : [h("p", "muted", "None of the changed files is protected.")]),
+  ];
+}
+
 /** The protected paths that this result changes: what a person must see
  * before it goes to its pull request. The rest is checked there. */
 function protectedList(preview: PublicationPreview) {
@@ -77,6 +98,8 @@ function problem(error: unknown) {
       return "This result changed or ended. Read its current paths before publishing.";
     if (error.code === "already-consumed")
       return "Publishing has already started.";
+    if (error.code === "work-stopped")
+      return "This was not published: a hold or stop is in force on this work. Release it in Work, then publish.";
     if (error.code === "effect-forbidden")
       return "Publishing is unavailable for this result.";
   }
@@ -98,12 +121,22 @@ export class PublicationReview {
   #sending = false;
   #retry: Intent | undefined;
   #showRevision = false;
+  /** The Inbox item on whose card this stands, if it is one. */
+  #shown: string | undefined;
+  readonly #recorded: ((workId: string) => void) | undefined;
 
-  constructor(viewer: LiveViewer) {
+  /** `recorded` hears of each Publish the Hub has recorded. */
+  constructor(viewer: LiveViewer, recorded?: (workId: string) => void) {
     this.#viewer = viewer;
+    this.#recorded = recorded;
   }
 
-  update(state: LiveState, route: Route, workId: string | undefined): void {
+  update(
+    state: LiveState,
+    route: Route,
+    workId: string | undefined,
+    inboxOccurrence?: string,
+  ): void {
     const { authority } = state;
     const available =
       (route.section === "work" || route.section === "inbox") &&
@@ -113,12 +146,19 @@ export class PublicationReview {
       authority?.principalKind === "human" &&
       authority.capabilities.includes("work.operate") &&
       authority.capabilities.includes("work.read");
-    const key = available ? JSON.stringify([state.scopeEpoch, workId]) : "";
+    const key = available
+      ? JSON.stringify([state.scopeEpoch, workId, inboxOccurrence])
+      : "";
     if (key === this.#key) return;
     this.dispose();
     this.#key = key;
     this.#showRevision = route.section === "inbox";
+    this.#shown = this.#showRevision ? inboxOccurrence : undefined;
     if (available) {
+      if (this.#showRevision)
+        this.root.replaceChildren(
+          h("p", "muted", "Reading the prepared change…"),
+        );
       this.#session = new AbortController();
       const { signal } = this.#session;
       this.#timer = setTimeout(
@@ -126,6 +166,10 @@ export class PublicationReview {
         STEADY_MS,
       );
     }
+  }
+
+  get busy(): boolean {
+    return this.#sending;
   }
 
   dispose(): void {
@@ -149,7 +193,8 @@ export class PublicationReview {
       if (signal.aborted) return;
       if (
         this.#status?.preview?.digest !== status.preview?.digest ||
-        this.#status?.attempt !== status.attempt
+        this.#status?.attempt !== status.attempt ||
+        this.#status?.occurrenceId !== status.occurrenceId
       )
         this.#retry = undefined;
       const changed =
@@ -160,9 +205,7 @@ export class PublicationReview {
     } catch (error) {
       if (!signal.aborted) {
         this.#status = undefined;
-        this.root.replaceChildren();
-        if (error instanceof ViewerError && error.code === "stale-revision")
-          this.root.append(h("p", "", problem(error)));
+        this.root.replaceChildren(...this.#unread(error));
       }
     } finally {
       if (!signal.aborted)
@@ -172,11 +215,27 @@ export class PublicationReview {
     }
   }
 
+  /** What a result that could not be read leaves on the page. */
+  #unread(error: unknown): HTMLElement[] {
+    if (error instanceof ViewerError && error.code === "stale-revision")
+      return [h("p", "", problem(error))];
+    return this.#showRevision
+      ? [
+          h(
+            "p",
+            "",
+            "The prepared change cannot be read now. Relay asks again shortly.",
+          ),
+        ]
+      : [];
+  }
+
   async #submit(intent: Intent, signal: AbortSignal): Promise<void> {
     if (
       this.#sending ||
       signal.aborted ||
       !this.#status?.canApprove ||
+      this.#status.occurrenceId !== intent.expectedOccurrenceId ||
       this.#status.attempt !== intent.attempt ||
       this.#status.preview?.digest !== intent.digest
     )
@@ -188,6 +247,7 @@ export class PublicationReview {
     try {
       await this.#viewer.change("work.publication.decide", intent, signal);
       if (signal.aborted) return;
+      this.#recorded?.(intent.workId);
       this.#retry = undefined;
       this.#message = "Publish recorded. Waiting to publish.";
     } catch (error) {
@@ -209,10 +269,27 @@ export class PublicationReview {
     }
   }
 
+  /** What stands on a card for a result that is not known to be its own. */
+  #elsewhere(workId: string, status: Status): HTMLElement[] | undefined {
+    if (!this.#shown || !status.preview || status.occurrenceId === this.#shown)
+      return undefined;
+    const href = relayHref("work", workId);
+    // The decision itself makes another occurrence of the same result.
+    const decided = status.decision?.state === "approved" && summary(status);
+    if (decided) return [decided, link("Open in Work", href, "button subtle")];
+    return status.occurrenceId === undefined
+      ? [link("Review in Work", href, "button subtle")]
+      : [
+          h("p", "", "A newer result has replaced the one on this card."),
+          link("Look again in Work", href, "button subtle"),
+        ];
+  }
+
   #render(workId: string, signal: AbortSignal): void {
     const status = this.#status;
-    const content: HTMLElement[] = [];
-    if (status) {
+    const elsewhere = status && this.#elsewhere(workId, status);
+    const content: HTMLElement[] = elsewhere ?? [];
+    if (status && !elsewhere) {
       const receipt = summary(status);
       if (receipt) content.push(receipt);
       if (status.roundMoved)
@@ -263,12 +340,19 @@ export class PublicationReview {
               "Commit ",
               h("code", "inbox-publication-commit", preview.commit),
             ),
-            h(
-              "details",
-              "",
-              h("summary", "", "View patch"),
-              h("pre", "inbox-publication-patch", preview.diff),
-            ),
+            status.canApprove && preview.diff
+              ? h(
+                  "details",
+                  "",
+                  h("summary", "", "View patch"),
+                  h(
+                    "pre",
+                    "inbox-publication-patch",
+                    revealProse(preview.diff),
+                  ),
+                )
+              : undefined,
+            ...changedFiles(preview),
           ]
         : []),
       ...protectedList(preview),
@@ -278,6 +362,9 @@ export class PublicationReview {
       workId,
       attempt,
       digest: preview.digest,
+      ...(status.occurrenceId === undefined
+        ? {}
+        : { expectedOccurrenceId: status.occurrenceId }),
       action: "approve",
       idempotencyKey: randomHex(16),
       ...(preview.protectedFiles.length ? { protectedFilesRead: true } : {}),

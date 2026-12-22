@@ -3,7 +3,7 @@
 import { Type } from "typebox";
 import { OneOf, OpaqueMap } from "../portable.ts";
 import { capacityEntry } from "./viewer-capacity.ts";
-import { viewerRowRounds } from "./viewer-rounds.ts";
+import { viewerRowParts } from "./viewer-holds.ts";
 
 export const viewerPart1 = {
   viewerMergeTarget: Type.Object(
@@ -49,102 +49,8 @@ export const viewerPart1 = {
         maxLength: 12,
         pattern: "^[a-f0-9]{12}$",
       }),
-      framing: Type.Object(
-        {
-          schema: Type.Literal("parked-decision/v1"),
-          class: Type.String({ minLength: 1, maxLength: 8192 }),
-          call: Type.Object(
-            {
-              id: Type.String({
-                minLength: 1,
-                maxLength: 8,
-                pattern: "^[A-Za-z0-9]+$",
-              }),
-              question: Type.String({ minLength: 1, maxLength: 8192 }),
-              options: Type.Array(
-                Type.Object(
-                  {
-                    id: Type.String({
-                      minLength: 1,
-                      maxLength: 8,
-                      pattern: "^[A-Za-z0-9]+$",
-                    }),
-                    name: Type.String({ minLength: 1, maxLength: 8192 }),
-                    summary: Type.String({ minLength: 1, maxLength: 8192 }),
-                    pay: Type.Array(
-                      Type.String({ minLength: 1, maxLength: 8192 }),
-                      { minItems: 1, maxItems: 8192 },
-                    ),
-                    tag: Type.Optional(
-                      Type.String({ minLength: 1, maxLength: 8192 }),
-                    ),
-                    keep: Type.Optional(
-                      Type.Array(
-                        Type.String({ minLength: 1, maxLength: 8192 }),
-                        { maxItems: 8192 },
-                      ),
-                    ),
-                    rightWhen: Type.Optional(
-                      Type.String({ minLength: 1, maxLength: 8192 }),
-                    ),
-                    obligation: Type.Optional(
-                      Type.String({ minLength: 1, maxLength: 8192 }),
-                    ),
-                    next: Type.Optional(
-                      OneOf([
-                        Type.Literal("pass"),
-                        Type.Literal("hold"),
-                        Type.Literal("person"),
-                      ]),
-                    ),
-                    reversible: Type.Optional(Type.Boolean()),
-                  },
-                  { additionalProperties: false },
-                ),
-                { minItems: 2, maxItems: 8192 },
-              ),
-              recommended: Type.String({
-                minLength: 1,
-                maxLength: 8,
-                pattern: "^[A-Za-z0-9]+$",
-              }),
-              why: Type.String({ minLength: 1, maxLength: 8192 }),
-            },
-            { additionalProperties: false },
-          ),
-          steps: Type.Array(Type.String({ minLength: 1, maxLength: 8192 }), {
-            maxItems: 8192,
-          }),
-          alreadyDone: Type.String({ minLength: 1, maxLength: 8192 }),
-          facts: Type.Optional(
-            Type.Array(
-              Type.Object(
-                {
-                  text: Type.String({ minLength: 1, maxLength: 8192 }),
-                  source: Type.String({ minLength: 1, maxLength: 8192 }),
-                },
-                { additionalProperties: false },
-              ),
-              { maxItems: 8192 },
-            ),
-          ),
-          interplay: Type.Optional(
-            Type.Array(
-              Type.Object(
-                {
-                  from: Type.String({ minLength: 1, maxLength: 8192 }),
-                  to: Type.String({ minLength: 1, maxLength: 8192 }),
-                  text: Type.String({ minLength: 1, maxLength: 8192 }),
-                },
-                { additionalProperties: false },
-              ),
-              { maxItems: 8192 },
-            ),
-          ),
-          sheet: Type.Optional(Type.String({ minLength: 1, maxLength: 8192 })),
-        },
-        { additionalProperties: false },
-      ),
+      framing: Type.Ref("common.schema.json#/$defs/parkedDecision"),
+      answerTo: Type.Optional(Type.Literal("hub")),
     },
     { additionalProperties: false },
   ),
@@ -303,7 +209,7 @@ export const viewerPart1 = {
         Type.Ref("common.schema.json#/$defs/epochMs"),
       ),
       agentModel: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
-      ...viewerRowRounds,
+      ...viewerRowParts,
       priority: Type.Optional(
         OneOf([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]),
       ),

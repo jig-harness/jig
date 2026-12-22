@@ -587,15 +587,18 @@ export function sourceReadOperations<Result>(
      * is due. Those nobody tried since their newest change come first, oldest
      * untried change first; the rest follow by their last attempt. A target is
      * left out while the hold of its last attempt lasts, so that it never
-     * takes the place of one that can be read. */
+     * takes the place of one that can be read. `offset` selects a later page
+     * of the same order. */
     pendingSourceRefreshes(
       partition: string,
       limit: number,
       nowMs: number,
+      offset = 0,
     ): readonly PendingSourceRefresh[] {
       const p = checkSourcePartition(partition);
       const size = pageLimit(limit);
       const now = safeInteger(nowMs, "nowMs");
+      const from = safeInteger(offset, "page offset");
       // The cross join keeps SQLite on one fence per target, instead of every
       // invalidation the partition ever wrote.
       return readQuery(() =>
@@ -621,7 +624,7 @@ export function sourceReadOperations<Result>(
                 ON untried.p=${p} AND untried.target=d.target AND untried.watermark=d.seen+1
               WHERE COALESCE(json_extract(d.gap,'$.holdUntilAtMs'),0)<=${now}
               ORDER BY d.attempted_ms NULLS FIRST,untried.rowid,d.target
-              LIMIT ${size}`,
+              LIMIT ${size} OFFSET ${from}`,
           )
           .map(({ target, gap }) => ({
             partition: p,

@@ -32,6 +32,30 @@ export interface Finished {
   readonly leaseWake?: KeptLease["wakeSignal"];
 }
 
+/** What the host does with an attempt whose agent has ended. */
+export interface FinishPorts {
+  /** Publish what an attempt proposed and tell the hub its result. Returns
+   * early when the attempt's signal ends. */
+  readonly finish: (finished: Finished) => Promise<void>;
+  /** Keep the question that an attempt ended with, before anything else is
+   * done, so that no end of this process loses it. The Hub is told by `finish`,
+   * or by the next process of this host. */
+  readonly asked?: (
+    held: Pick<Finished, "offer" | "grant">,
+    answer: Extract<Answer, { kind: "asked" }>,
+  ) => void;
+  /** Whether the next process of this host can publish a result that this one
+   * leaves behind. */
+  readonly outlives?: (held: Pick<Finished, "offer" | "grant">) => boolean;
+}
+
+/** What an order says of questions: the words of the Hub's offer, and none of
+ * the host's own. */
+export const questionsOf = ({ mayAsk, answers }: Offer) => ({
+  ...(mayAsk ? { mayAsk } : {}),
+  ...(answers ? { answers } : {}),
+});
+
 export function executionDetails(
   hub: HostHub,
   { procedure, model, effort }: Order["payload"]["execution"],

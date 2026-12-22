@@ -4,6 +4,7 @@
 import { effectDigest } from "@jig/protocol/effect-journal";
 import type { EffectTry } from "../effects/journal.ts";
 import type { PublishEffect } from "./effects.ts";
+import { PublicationProblem } from "./problem.ts";
 import type { PublicationClaim } from "./proposal.ts";
 import type { KeptResult, Prepared, Publication } from "./publications.ts";
 
@@ -123,4 +124,26 @@ export function pushEffect(
       bindingAuthorityGeneration: claim.authorityGeneration,
     },
   };
+}
+
+/** Whether a later process of this host has something of the attempt to go on
+ * with: a question to tell, or a result to publish. */
+export function goesOn(
+  claim: PublicationClaim,
+  publication: Publication,
+  history: readonly EffectTry[],
+): boolean {
+  try {
+    return (
+      publication.ended()?.end.state === "asked" ||
+      [
+        keptResult(claim, publication),
+        neverPushed(claim, publication, history),
+        savedApproval(claim, publication, history),
+      ].some(Boolean)
+    );
+  } catch (error) {
+    if (error instanceof PublicationProblem) return false;
+    throw error;
+  }
 }

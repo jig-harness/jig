@@ -71,6 +71,7 @@ type Effects = Pick<
   HostPorts,
   | "ledger"
   | "finish"
+  | "asked"
   | "measure"
   | "refuses"
   | "conflictRefusal"
@@ -129,7 +130,7 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
 
 /** Why an answer holds no change to publish. */
 const whyNothing = (
-  answer: Exclude<Finished["answer"], { kind: "proposed" }>,
+  answer: Exclude<Finished["answer"], { kind: "proposed" | "asked" }>,
 ) =>
   answer.kind === "refused"
     ? `${answer.code}: ${answer.reason}`
@@ -355,7 +356,9 @@ export function hostEffects(
           recursive: true,
           force: true,
         });
-      if (ended) log("finished", { workId, attempt, ...ended });
+      if (ended?.state === "asked")
+        log("finished", { workId, attempt, state: ended.state });
+      else if (ended) log("finished", { workId, attempt, ...ended });
       return undefined;
     };
   };
@@ -424,6 +427,10 @@ export function hostEffects(
           throw error;
       }
     },
+    asked(held, { question }) {
+      const claim = claimOf(held);
+      if (claim) publisher.questions.keep(claim, question);
+    },
     async finish(finished) {
       const claim = claimOf(finished);
       if (!claim) return;
@@ -439,6 +446,17 @@ export function hostEffects(
         leaseWake,
       } = finished;
       const { workId, attempt } = claim;
+      const told = {
+        claim,
+        signal,
+        ...(executionMeta ? { executionMeta } : {}),
+        measured,
+      };
+      if (answer.kind === "asked") {
+        const ended = await publisher.questions.tell(told, answer.question);
+        if (ended) log("finished", { workId, attempt, state: ended.state });
+        return;
+      }
       const ended =
         answer.kind === "proposed"
           ? await publisher.publish({
@@ -453,15 +471,7 @@ export function hostEffects(
               ...(leaseWake ? { leaseWake } : {}),
               signal,
             })
-          : await publisher.fail(
-              {
-                claim,
-                signal,
-                ...(executionMeta ? { executionMeta } : {}),
-                measured,
-              },
-              whyNothing(answer),
-            );
+          : await publisher.fail(told, whyNothing(answer));
       if (ended?.state === "published")
         rmSync(files, { recursive: true, force: true });
       else if (answer.kind === "proposed")

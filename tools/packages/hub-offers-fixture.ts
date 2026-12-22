@@ -95,8 +95,11 @@ export async function openOffers({
   wrapLog,
   teamRepositories,
   takeOverAuthors,
+  dashboardApprovalHosts,
   forgeId = FORGE,
 }: {
+  /** The hosts whose agents are known not to reach the dashboard. */
+  dashboardApprovalHosts?: readonly string[];
   /** The forge of the repository, where a test needs GitHub's own name. */
   forgeId?: string;
   /** The authors whose pull requests the Hub takes over. */
@@ -121,6 +124,7 @@ export async function openOffers({
   const hub = await openHub(scratch, INSTANCE_ID, {
     ...(recovery ? { recovery } : {}),
     ...(rollout ? { rollout } : {}),
+    ...(dashboardApprovalHosts ? { dashboardApprovalHosts } : {}),
     withoutDeclines,
     pickupLabels: ["ready"],
     ...(wrapLog ? { wrapLog } : {}),

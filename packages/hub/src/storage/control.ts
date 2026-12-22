@@ -22,7 +22,12 @@ import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import { checkReplay, saveReplay } from "./replay.ts";
 import { reasonEvidence } from "./request-reason.ts";
 import { grantRetrySlot } from "./retry.ts";
-import { blockingControls, controlInForce } from "./work.ts";
+import {
+  liftHold,
+  type ReleasableHold,
+  releasableHolds,
+} from "./controls-in-force.ts";
+import { blockingControls } from "./work.ts";
 
 export type ViewerWorkAction = "retry" | "hold" | "release" | "stop";
 
@@ -41,8 +46,12 @@ export interface ViewerWorkState {
   readonly evidenceRevision: number;
   /** The attempt that has no terminal state yet. */
   readonly activeAttempt: number | null;
+  /** The latest attempt, whether it still runs or has ended. */
+  readonly newestAttempt: number | null;
   readonly held: boolean;
   readonly stopped: boolean;
+  /** What a release of this work can name. */
+  readonly holds: readonly ReleasableHold[];
 }
 
 export interface ViewerReplayRecord {
@@ -126,10 +135,17 @@ function readState(
     sql`SELECT target,evidence_rev FROM work_order WHERE p='work' AND work_id=${workId}`,
   );
   if (!order) return undefined;
-  const attempt = first<{ attempt_no: bigint }>(
+  const newest = first<{ attempt_no: bigint }>(
+    tx,
+    sql`SELECT attempt_no FROM attempt WHERE p='work' AND work_id=${workId}
+      ORDER BY attempt_no DESC LIMIT 1`,
+  );
+  const active = first<{ attempt_no: bigint }>(
     tx,
     sql`SELECT attempt_no FROM attempt WHERE p='work' AND work_id=${workId} AND terminal IS NULL`,
   );
+  const numberOf = (attempt: { attempt_no: bigint } | undefined) =>
+    attempt ? storedInteger(attempt.attempt_no, "attempt.attempt_no", 1) : null;
   const blocking = blockingControls(tx, workId, order.target, nowMs);
   return {
     evidenceRevision: storedInteger(
@@ -137,11 +153,11 @@ function readState(
       "work_order.evidence_rev",
       1,
     ),
-    activeAttempt: attempt
-      ? storedInteger(attempt.attempt_no, "attempt.attempt_no", 1)
-      : null,
+    activeAttempt: numberOf(active),
+    newestAttempt: numberOf(newest),
     held: blocking.includes("hold"),
     stopped: blocking.includes("stop"),
+    holds: releasableHolds(tx, workId, nowMs),
   };
 }
 
@@ -205,22 +221,12 @@ function recordRequest(
     sql`SELECT target FROM work_order WHERE p='work' AND work_id=${identifier(workId)}`,
   );
   if (!order) return refuse("not-found");
-  if (action === "release")
-    // A release clears the controls aimed at this work and nothing wider.
-    // An administrator's control keeps its empty body. The empty prefix keeps
-    // the JSON function's subtype out of the row capture.
-    tx.run(sql`UPDATE control_request SET disposition='superseded',revision=revision+1,
-      arguments=CASE arguments WHEN '{}' THEN '{}'
-        ELSE '' || json_set(arguments,'$.updatedAtMs',${nowMs}) END
-      WHERE p='work' AND target=${workId} AND ${controlInForce(nowMs)}`);
+  const kept =
+    action === "release" ? liftHold(tx, workId, nowMs, request) : undefined;
+  if (kept) return kept;
   let attempt = request.attempt;
   if (action === "retry") {
-    const { expectedInboxId } = request.arguments;
-    const granted = grantRetrySlot(
-      tx,
-      workId,
-      typeof expectedInboxId === "string" ? expectedInboxId : undefined,
-    );
+    const granted = grantRetrySlot(tx, workId, request.arguments);
     if (!granted.ok) return granted;
     attempt = granted.attempt;
   }
@@ -345,7 +351,7 @@ export function storedViewerRequest(
   const row = first<StoredControl>(
     db,
     sql`SELECT request_id,target,action,revision,disposition,arguments FROM control_request
-      WHERE p='work' AND request_id=${requestId}`,
+      WHERE p='work' AND request_id=${requestId} AND actor<>'hub'`,
   );
   return row && decodeRequest(row, safeInteger(nowMs, "Hub clock"));
 }

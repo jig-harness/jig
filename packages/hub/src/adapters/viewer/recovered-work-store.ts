@@ -78,6 +78,15 @@ function failure(code: StorageRefusal): ViewerFailure {
         "budget-exhausted",
         "The Hub itself decides on the repair rounds of a pull request.",
       );
+    case "hold-ended":
+      return refuse(
+        "stale-revision",
+        "This hold or stop is not in force any more. Read the work again.",
+      );
+    case "hold-unnamed":
+      return refuse("work-stopped", "This release names no hold.");
+    case "attempt-unnamed":
+      return refuse("invalid-request", "This retry names no attempt.");
     case "work-held":
       return refuse("work-stopped", "The work is held or stopped.");
     case "busy":
@@ -173,6 +182,8 @@ export function createRecoveredViewerWorkStore(
                   repoId,
                   evidenceRevision: state.evidenceRevision,
                   activeAttempt: state.activeAttempt,
+                  newestAttempt: state.newestAttempt,
+                  holds: state.holds,
                   held: state.held,
                   humanStopped: state.stopped,
                 });

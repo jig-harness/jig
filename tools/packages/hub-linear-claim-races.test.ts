@@ -138,9 +138,37 @@ describe("a claim that cannot go on", () => {
       using _clock = spyOn(performance, "now").mockImplementation(
         () => real() + ahead,
       );
+      let announced = false;
+      let busyReplies = 0;
+      const realFetch = globalThis.fetch;
+      using _fetch = spyOn(globalThis, "fetch").mockImplementation((async (
+        input: Parameters<typeof fetch>[0],
+        init?: Parameters<typeof fetch>[1],
+      ) => {
+        const reply = await realFetch(input, init);
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+        if (
+          announced &&
+          ahead === 0 &&
+          url.includes("/v1/effect/reserve") &&
+          !reply.ok &&
+          (await reply.clone().text()).includes('"hub-busy"')
+        ) {
+          busyReplies += 1;
+          // Advance only after untilRead has started and retried once, so a
+          // slow write or read beforehand cannot bake `ahead` into its deadline.
+          if (busyReplies >= 2) ahead = 180_000;
+        }
+        return reply;
+      }) as typeof fetch);
       after(world, kind, async () => {
         await world.announce();
-        setTimeout(() => (ahead = 180_000), 1_000);
+        announced = true;
       });
       const taken = await world.host.start();
       await Promise.race([
@@ -153,6 +181,7 @@ describe("a claim that cannot go on", () => {
       expect(world.host.agentRan()).toBe(false);
       expect(released(world)).toMatchObject({ reason: "source-ineligible" });
       expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+      announced = false;
       ahead = 0;
       expect(world.remaining()).toBe(1);
       await world.offerPickup(ID);
@@ -520,7 +549,9 @@ test("an issue left In Progress starts by itself after a retry, and not while it
   expect(world.linear.mutations.stateUpdates).toBe(0);
 }, 40_000);
 
-/** Pause the host as its `nth` harness check ends, which is before the claim. */
+/** Pause the host as its `nth` harness check ends, which is before the claim.
+ * The first start of the harness is not one: the host asks it then whether an
+ * agent may ask a person. */
 function pauseAfterCheck(world: ClaimWorld, nth: number) {
   const { harness, pauseFile } = world.host.config;
   const real = `${harness.program}.real`;
@@ -533,7 +564,7 @@ function pauseAfterCheck(world: ClaimWorld, nth: number) {
 '${real}' "$@"
 code=$?
 echo >> '${checks}'
-[ "$(wc -l < '${checks}')" -ne ${nth} ] || : > '${pauseFile}'
+[ "$(wc -l < '${checks}')" -ne ${nth + 1} ] || : > '${pauseFile}'
 exit $code
 `,
     { mode: 0o755 },
