@@ -42,10 +42,10 @@
  * dispatched session's tab carries that launch as `JIG_DISPATCHED_FROM`
  * (`dispatchedFromEnv`), so the drive's passes know they were dispatched.
  */
+import { isAbsolute } from "node:path";
 import { scriptArgv } from "./scripts.ts";
 import { shellQuote } from "../../../../../../plugin/shared/cli.ts";
 import { sessionOverrides } from "../../../shared/session-overrides.ts";
-import { samePath } from "../../../shared/orca-workspace/git.ts";
 
 import { detectHarness } from "../../../../../../plugin/shared/harness.ts";
 import {
@@ -71,6 +71,7 @@ import {
 } from "../../../../../../plugin/shared/agent-harness/index.ts";
 import { passPrompt } from "./pass-command.ts";
 import { withHarnessModel } from "./pass-model.ts";
+import { boundedRealpath } from "./status/pre-report.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";
 
 type Env = Record<string, string | undefined>;
@@ -326,6 +327,11 @@ export interface TabDeps {
   confirmMs: number;
   pollMs: number;
   /**
+   * A path with its symbolic links resolved, `null` when it does not resolve
+   * within `timeoutSec`; `boundedRealpath` unless a test replaces it.
+   */
+  realpath?: (path: string, timeoutSec: number) => Promise<string | null>;
+  /**
    * Record the tab `terminal create` answered `result` for, so the drive
    * closes it when it ends, and close the PR's earlier run tabs; it never
    * fails the arm. Without it the tab is not recorded and stays open.
@@ -394,6 +400,30 @@ async function recordTabSafely(
 }
 
 /**
+ * Whether the `claimed` worktree is `tree`. A relative or empty claim names no
+ * place, since it would resolve against this process's own directory. Two
+ * spellings are resolved only within what is left until `deadline`: a path on
+ * a stalled mount must not hold the arm past its confirmation window.
+ */
+async function claimsTree(
+  claimed: string | null,
+  tree: string,
+  deadline: number,
+  deps: TabDeps,
+): Promise<boolean> {
+  if (claimed === null || !isAbsolute(claimed)) return false;
+  if (claimed === tree) return true;
+  const left = deadline - deps.now();
+  if (left <= 0) return false;
+  const realpath = deps.realpath ?? boundedRealpath;
+  const [from, to] = await Promise.all([
+    realpath(claimed, left / 1000),
+    realpath(tree, left / 1000),
+  ]);
+  return from !== null && from === to;
+}
+
+/**
  * Poll until the clone lists a drive on the PR in `request.tree` that started
  * after the tab opened, or `confirmMs` passes. A request that asked for a
  * targeted-checks choice keeps looking within the window for the claim to show
@@ -414,9 +444,8 @@ async function awaitDrive(
     if (
       drive !== null &&
       drive !== "unreadable" &&
-      drive.worktree !== null &&
-      samePath(drive.worktree, request.tree) &&
-      parseMs(drive.started ?? "") >= opened - STARTED_SLACK_MS
+      parseMs(drive.started ?? "") >= opened - STARTED_SLACK_MS &&
+      (await claimsTree(drive.worktree, request.tree, deadline, deps))
     ) {
       matched = drive;
       if (!wantsChoice || drive.targetedChecks !== null) return drive;

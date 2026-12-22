@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -221,6 +221,86 @@ describe("the arm and the targeted-checks flags", () => {
     } finally {
       rmSync(tree, { recursive: true, force: true });
     }
+  });
+
+  it("attributes a drive whose claim reaches the worktree through a directory alias", async () => {
+    const root = mkdtempSync(join(tmpdir(), "arm-targeted-alias-"));
+    try {
+      const tree = join(root, "tree");
+      const other = join(root, "other");
+      const alias = join(root, "alias");
+      mkdirSync(tree);
+      mkdirSync(other);
+      symlinkSync(tree, alias, "junction");
+      const base = inputs([], "tab", IN_ORCA);
+      const statusIn = async (requested: string) =>
+        (
+          await arm(
+            { ...base, request: { ...base.request, tree: requested } },
+            deps(null, live(true, alias)),
+          )
+        ).report.status;
+      expect(await statusIn(tree)).toBe("armed");
+      expect(await statusIn(other)).toBe("unconfirmed");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not attribute a claim that names no absolute worktree, even from the requested tree", async () => {
+    const base = inputs([], "tab", IN_ORCA);
+    for (const claimed of [".", ""]) {
+      const { report } = await arm(
+        { ...base, request: { ...base.request, tree: process.cwd() } },
+        deps(null, live(true, claimed)),
+      );
+      expect(report.status).toBe("unconfirmed");
+      expect(report.drive).toBeNull();
+    }
+  });
+
+  /** Arms on `row` with a path lookup that uses up all the time it is given, as on a stalled mount. */
+  async function armOnStalledPath(row: LiveDrive) {
+    let clock = 1_000_000;
+    const lookups: Array<[string, number]> = [];
+    const { report } = await arm(inputs([], "tab", IN_ORCA), {
+      ...deps(null, row),
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      liveDrive: async () => (clock++ === 1_000_000 ? null : row),
+      realpath: async (path, timeoutSec) => {
+        const until = clock + timeoutSec * 1000;
+        lookups.push([path, timeoutSec]);
+        await Promise.resolve();
+        clock = Math.max(clock, until);
+        return null;
+      },
+    });
+    return { report, lookups, spentMs: clock - 1_000_000 };
+  }
+
+  it("gives a stalled path lookup only what is left of the confirmation window", async () => {
+    const { report, lookups, spentMs } = await armOnStalledPath(
+      live(true, "/stalled/tree"),
+    );
+    expect(report.status).toBe("unconfirmed");
+    // The window opens after the first look's millisecond; the second takes one more.
+    expect(lookups).toEqual([
+      ["/stalled/tree", 4.999],
+      [TREE, 4.999],
+    ]);
+    expect(spentMs).toBe(5_001);
+  });
+
+  it("looks up no path for a row that started before the tab", async () => {
+    const { report, lookups } = await armOnStalledPath({
+      ...live(true, "/stalled/tree"),
+      started: isoFromMs(0),
+    });
+    expect(report.status).toBe("unconfirmed");
+    expect(lookups).toEqual([]);
   });
 
   it("keeps the confirmation window open for a choice stamped after the first live row", async () => {
