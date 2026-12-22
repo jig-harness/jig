@@ -42,6 +42,8 @@ interface Target {
   readonly prNumber: number;
   readonly repoId: string;
   readonly url?: string | null;
+  /** The page that stays open while this is merged, if not Merge. */
+  readonly at?: string;
 }
 
 type Send = (signal: AbortSignal) => Promise<unknown>;
@@ -183,7 +185,11 @@ export class MergeActions {
   #stamp = "";
   #paintKey = "";
 
-  constructor(viewer: LiveViewer) {
+  readonly #recorded: ((workId: string) => void) | undefined;
+
+  /** `recorded` hears of each merge request the Hub has recorded. */
+  constructor(viewer: LiveViewer, recorded?: (workId: string) => void) {
+    this.#recorded = recorded;
     this.#viewer = viewer;
     this.#state = viewer.state;
     this.root.setAttribute("aria-live", "polite");
@@ -266,6 +272,7 @@ export class MergeActions {
       throw error;
     }
     await clearPendingMerge(key, wish);
+    if (!signal.aborted) this.#recorded?.(wish.workId);
   }
 
   async #keepWish(
@@ -372,7 +379,9 @@ export class MergeActions {
     this.#confirmed = shown;
     // A first pick stands open without a choice. Asking to merge chooses it,
     // or the pane would move on when the merge takes it off the list.
-    const chosen = this.#target && relayHref("merge", this.#target.workId);
+    const chosen =
+      this.#target &&
+      (this.#target.at ?? relayHref("merge", this.#target.workId));
     if (chosen && location.hash !== chosen) location.replace(chosen);
     const yes = mergeAction(() => void this.#confirm(shown));
     yes.dataset.confirmMerge = "";

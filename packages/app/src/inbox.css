@@ -21,3 +21,60 @@
 .inbox-publication-patch {
   white-space: pre-wrap;
 }
+
+/* The Hub's own words need no bar beside them, which marks a quotation. */
+.inbox-ask h2 {
+  unicode-bidi: plaintext;
+}
+.inbox-why {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.6;
+}
+.inbox-since {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+.inbox-next {
+  margin: 20px 0 6px;
+  font-size: 17px;
+  font-weight: 630;
+}
+.inbox-guidance + * {
+  margin-block-start: 18px;
+}
+[data-section="inbox"] .merge-standing {
+  gap: 8px;
+}
+[data-section="inbox"] .merge-standing > .button {
+  justify-self: start;
+}
+.inbox-receipt {
+  display: grid;
+  gap: 10px;
+  margin-block-start: 20px;
+  font-size: 14px;
+}
+.inbox-receipt h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.inbox-receipt p {
+  margin: 0;
+}
+.inbox-stage.inbox-stage[data-stage="Recorded"] {
+  color: var(--blue);
+}
+
+@media (max-width: 760px) {
+  .inbox-why {
+    font-size: 14px;
+  }
+  .inbox-since {
+    padding-block-end: 12px;
+  }
+  [data-section="inbox"] :is(.publication-result, .merge-standing) > .button {
+    width: 100%;
+    min-height: 44px;
+  }
+}

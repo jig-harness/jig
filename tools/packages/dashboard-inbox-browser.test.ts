@@ -394,11 +394,11 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
           .locator(".inbox-row .record-title")
           .allTextContents();
         expect(titles).toEqual([
-          "Branch push outcome unknown for #21 · Fix auth header",
-          "Draft pull request waits for approval: #22 · Export weekly report",
-          "Follow-up needs a person: PR #24 · Repair cache invalidation",
-          "Ready to merge: PR #7 · Ship clean export",
-          "No attempts remain: #23 · Retry billing job",
+          "Did the branch push for “Fix auth header” arrive?",
+          "Publish “Export weekly report”?",
+          "Check the follow-up of “Repair cache invalidation”?",
+          "Merge “Ship clean export”?",
+          "Try “Retry billing job” again?",
         ]);
         const listText =
           (await page.locator(".inbox-list").textContent()) ?? "";

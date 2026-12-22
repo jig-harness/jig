@@ -148,8 +148,12 @@ export class HubActions {
   #epoch = 0;
   #painted = "";
 
-  constructor(viewer: LiveViewer) {
+  readonly #recorded: ((workId: string) => void) | undefined;
+
+  /** `recorded` hears of each request the Hub has recorded. */
+  constructor(viewer: LiveViewer, recorded?: (workId: string) => void) {
     this.#viewer = viewer;
+    this.#recorded = recorded;
     for (const [verb, label] of Object.entries(labels))
       this.#verb.append(choice(verb, label));
     for (const [scope, label] of Object.entries(scopes))
@@ -311,6 +315,7 @@ export class HubActions {
         const reply = await intent.send(signal);
         intent.requestId = reply.requestId;
         intent.state = reply.state;
+        this.#recorded?.(intent.workId);
         this.#reason.value = "";
         this.#quickReason.value = "";
         if (this.#row && isShown(intent, this.#row))

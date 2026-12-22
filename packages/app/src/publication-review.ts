@@ -55,6 +55,26 @@ function summary(status: Status) {
   );
 }
 
+/** Every path the result changes, for a page that decides without Work. */
+function changedFiles({ files, protectedFiles }: PublicationPreview) {
+  const count = `${files.length} changed ${files.length === 1 ? "file" : "files"}`;
+  return [
+    h(
+      "details",
+      "",
+      h("summary", "", count),
+      h(
+        "ul",
+        "",
+        ...files.map((path) => h("li", "", h("code", "", revealed(path)))),
+      ),
+    ),
+    ...(protectedFiles.length
+      ? []
+      : [h("p", "muted", "None of the changed files is protected.")]),
+  ];
+}
+
 /** The protected paths that this result changes: what a person must see
  * before it goes to its pull request. The rest is checked there. */
 function protectedList(preview: PublicationPreview) {
@@ -98,9 +118,12 @@ export class PublicationReview {
   #sending = false;
   #retry: Intent | undefined;
   #showRevision = false;
+  readonly #recorded: ((workId: string) => void) | undefined;
 
-  constructor(viewer: LiveViewer) {
+  /** `recorded` hears of each Publish the Hub has recorded. */
+  constructor(viewer: LiveViewer, recorded?: (workId: string) => void) {
     this.#viewer = viewer;
+    this.#recorded = recorded;
   }
 
   update(state: LiveState, route: Route, workId: string | undefined): void {
@@ -119,6 +142,10 @@ export class PublicationReview {
     this.#key = key;
     this.#showRevision = route.section === "inbox";
     if (available) {
+      if (this.#showRevision)
+        this.root.replaceChildren(
+          h("p", "muted", "Reading the prepared change…"),
+        );
       this.#session = new AbortController();
       const { signal } = this.#session;
       this.#timer = setTimeout(
@@ -160,9 +187,7 @@ export class PublicationReview {
     } catch (error) {
       if (!signal.aborted) {
         this.#status = undefined;
-        this.root.replaceChildren();
-        if (error instanceof ViewerError && error.code === "stale-revision")
-          this.root.append(h("p", "", problem(error)));
+        this.root.replaceChildren(...this.#unread(error));
       }
     } finally {
       if (!signal.aborted)
@@ -170,6 +195,21 @@ export class PublicationReview {
           if (!this.#sending) void this.#load(workId, signal);
         }, 15_000);
     }
+  }
+
+  /** What a result that could not be read leaves on the page. */
+  #unread(error: unknown): HTMLElement[] {
+    if (error instanceof ViewerError && error.code === "stale-revision")
+      return [h("p", "", problem(error))];
+    return this.#showRevision
+      ? [
+          h(
+            "p",
+            "",
+            "The prepared change cannot be read now. Relay asks again shortly.",
+          ),
+        ]
+      : [];
   }
 
   async #submit(intent: Intent, signal: AbortSignal): Promise<void> {
@@ -188,6 +228,7 @@ export class PublicationReview {
     try {
       await this.#viewer.change("work.publication.decide", intent, signal);
       if (signal.aborted) return;
+      this.#recorded?.(intent.workId);
       this.#retry = undefined;
       this.#message = "Publish recorded. Waiting to publish.";
     } catch (error) {
@@ -269,6 +310,7 @@ export class PublicationReview {
               h("summary", "", "View patch"),
               h("pre", "inbox-publication-patch", preview.diff),
             ),
+            ...changedFiles(preview),
           ]
         : []),
       ...protectedList(preview),
