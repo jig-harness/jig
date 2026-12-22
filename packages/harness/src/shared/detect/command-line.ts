@@ -6,8 +6,10 @@
  * command reads that command the same way.
  */
 
-/** A word, or a separator between commands. */
-type Token = { word: string } | { separator: string };
+/** A word with its span in the command text, or a separator between commands. */
+type Token =
+  | { word: string; start: number; end: number }
+  | { separator: string };
 
 /**
  * One piece of a command line: blanks, a separator (`&&`, `||`, `;`, `|`), a
@@ -47,36 +49,54 @@ function requotes(
   return REQUOTES.test(text) || (text.endsWith("$") && next === "'");
 }
 
-/** The words and separators of a command line, and an unclosed quote if any. */
+/** One regex match of {@link PIECE} applied to the in-progress token list. */
+function tokenizePiece(
+  match: RegExpExecArray,
+  state: {
+    tokens: Token[];
+    unclosed: string | null;
+    word: string;
+    start: number;
+    end: number;
+  },
+): void {
+  const [whole, blank, separator, single, singleEnd, double, doubleEnd, text] =
+    match;
+  if (blank !== undefined || separator !== undefined) {
+    if (state.start !== -1)
+      state.tokens.push({
+        word: state.word,
+        start: state.start,
+        end: state.end,
+      });
+    state.word = "";
+    state.start = -1;
+    if (separator !== undefined) state.tokens.push({ separator });
+    return;
+  }
+  if (state.start === -1) state.start = match.index;
+  state.end = match.index + whole.length;
+  if (singleEnd === "") state.unclosed ??= "'";
+  if (doubleEnd === "") state.unclosed ??= '"';
+  state.word += single ?? double ?? text ?? "";
+}
+
+/** The words (with source spans) and separators of a command line, and an unclosed quote if any. */
 function tokenize(command: string): {
   tokens: Token[];
   unclosed: string | null;
 } {
-  const tokens: Token[] = [];
-  let unclosed: string | null = null;
-  let word = "";
-  const endWord = () => {
-    if (word !== "") tokens.push({ word });
-    word = "";
+  const state = {
+    tokens: [] as Token[],
+    unclosed: null as string | null,
+    word: "",
+    start: -1,
+    end: 0,
   };
-  for (const [
-    ,
-    blank,
-    separator,
-    single,
-    singleEnd,
-    double,
-    doubleEnd,
-    text,
-  ] of command.matchAll(PIECE)) {
-    if (blank !== undefined || separator !== undefined) endWord();
-    if (separator !== undefined) tokens.push({ separator });
-    if (singleEnd === "") unclosed ??= "'";
-    if (doubleEnd === "") unclosed ??= '"';
-    word += single ?? double ?? text ?? "";
-  }
-  endWord();
-  return { tokens, unclosed };
+  for (const match of command.matchAll(PIECE)) tokenizePiece(match, state);
+  if (state.start !== -1)
+    state.tokens.push({ word: state.word, start: state.start, end: state.end });
+  return { tokens: state.tokens, unclosed: state.unclosed };
 }
 
 /** Shell syntax in one piece of a command line that this scan does not parse. */
@@ -131,13 +151,23 @@ function unsupportedSyntax(
   return { unsupported: pieces[0] ?? null, requoted };
 }
 
+/** One command segment with its words, exact original text, and adjacent separators. */
+interface ScanPart {
+  words: string[];
+  raw: string;
+  before: string | null;
+  after: string | null;
+}
+
 /**
- * A command line split into segments of words, why a shell would refuse it,
- * the syntax it uses that this scan does not parse, and whether that syntax
- * changes how its quotes are read (which makes `syntax` a guess too).
+ * A command line split into segments of words (and their original spans and
+ * separators), why a shell would refuse it, the syntax it uses that this scan
+ * does not parse, and whether that syntax changes how its quotes are read
+ * (which makes `syntax` a guess too).
  */
 interface Scan {
   segments: string[][];
+  parts: ScanPart[];
   syntax: string | null;
   unsupported: string | null;
   requoted: boolean;
@@ -146,23 +176,47 @@ interface Scan {
 /** Split a command line on `&&`, `||`, `;` and `|` outside quotes, then into words. */
 export function scan(command: string): Scan {
   const { tokens, unclosed } = tokenize(command);
-  const segments: string[][] = [];
+  const parts: ScanPart[] = [];
   let syntax: string | null =
     unclosed === null ? null : `has an unclosed ${unclosed} quote`;
   let words: string[] = [];
+  let segStart = -1;
+  let segEnd = 0;
+  let before: string | null = null;
+  const flush = (after: string | null) => {
+    if (words.length === 0) return;
+    parts.push({
+      words,
+      raw: command.slice(segStart, segEnd),
+      before,
+      after,
+    });
+    words = [];
+    segStart = -1;
+  };
   for (const token of tokens) {
-    if ("word" in token) words.push(token.word);
-    else if (words.length > 0) segments.push(words);
+    if ("word" in token) {
+      if (segStart === -1) segStart = token.start;
+      segEnd = token.end;
+      words.push(token.word);
+      continue;
+    }
+    if (words.length > 0) flush(token.separator);
     else if (token.separator !== ";")
       syntax ??= `has \`${token.separator}\` with no command before it`;
-    if ("separator" in token) words = [];
+    before = token.separator;
   }
-  if (words.length > 0) segments.push(words);
+  flush(null);
   const last = tokens.at(-1);
   if (last !== undefined && "separator" in last && last.separator !== ";")
     syntax ??= `ends with \`${last.separator}\` and no command after it`;
-  if (segments.length === 0) syntax ??= "runs no command";
-  return { segments, syntax, ...unsupportedSyntax(command) };
+  if (parts.length === 0) syntax ??= "runs no command";
+  return {
+    segments: parts.map((part) => part.words),
+    parts,
+    syntax,
+    ...unsupportedSyntax(command),
+  };
 }
 
 /** Split a command line on `&&`, `||`, `;` and `|` outside quotes, then into words. */
@@ -170,10 +224,10 @@ export function commandSegments(command: string): string[][] {
   return scan(command).segments;
 }
 
-/** A leading `NAME=value` word: an environment assignment before the command. */
-export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+/** A leading `NAME=value` or Bash `NAME+=value` word: an environment assignment before the command. */
+export const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)\+?=/;
 
-/** Drop leading `NAME=value` words. */
+/** Drop leading `NAME=value` / `NAME+=value` words. */
 export function withoutAssignments(words: string[]): string[] {
   let i = 0;
   while (i < words.length && ASSIGNMENT.test(words[i] ?? "")) i++;
