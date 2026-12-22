@@ -460,7 +460,6 @@ describe("drive.ts loop control", () => {
     /** Hold the quota-park write until a takeover is published and observed, then release it. */
     async function attemptQuotaWallTakeoverDuringRecordQuotaPark(): Promise<{
       passRan: boolean;
-      takeoverFired: boolean;
       exitCode: number;
       elapsedMs: number;
       allStderr: string;
@@ -479,28 +478,26 @@ describe("drive.ts loop control", () => {
         DRIVE_PR_TAKEOVER_TEST_SIGNAL: takeoverObserved,
       });
 
-      let takeoverAt = 0;
       const deadline = setTimeout(() => proc.kill(), 50_000);
       try {
         const stderrPromise = new Response(proc.stderr).text();
         expect(await pollUntil(() => existsSync(holdSignal), 1600)).toBe(true);
-        takeoverAt = Date.now();
         simulateTakeover(worktree, "successor03");
         expect(await pollUntil(() => existsSync(takeoverObserved), 1600)).toBe(
           true,
         );
+        expect(readQuotaPark(stateDir)).toBeNull();
+        const releasedAt = performance.now();
         writeFileSync(holdRelease, "");
 
         const [allStderr, exitCode] = await Promise.all([
           stderrPromise,
           proc.exited,
         ]);
-        const elapsedMs = Date.now() - takeoverAt;
         return {
           passRan: existsSync(passDonePath),
-          takeoverFired: true,
           exitCode,
-          elapsedMs,
+          elapsedMs: performance.now() - releasedAt,
           allStderr,
           stateDir,
         };
@@ -742,11 +739,14 @@ describe("drive.ts loop control", () => {
         11,
       );
       expect(attempt.passRan).toBe(true);
-      expect(attempt.takeoverFired).toBe(true);
+      expect(readQuotaPark(attempt.stateDir)?.vendor).toBe("claude");
+      expect(attempt.allStderr).not.toContain(
+        "could not record the quota park",
+      );
       expect(attempt.allStderr).toContain("recovered by another driver");
       // The post-write check continues to the next round boundary, not the sleep's mailbox checkpoint.
       expect(attempt.allStderr).toContain("mid-drive");
-      // The bound covers the handshake and the write. A full quota wait would
+      // Measure from release. A full quota wait would
       // exceed it even after the notice's minute precision rounds it down.
       expect(attempt.elapsedMs).toBeLessThan(10_000);
     }, 120000);

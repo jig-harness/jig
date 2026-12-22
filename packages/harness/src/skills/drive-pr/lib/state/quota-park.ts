@@ -50,28 +50,7 @@ export async function quotaPark(
       `quota-park: --reset-at must be an ISO 8601 time (got '${a.resetAt}')`,
     );
   }
-  // Test-only handshake, unset (no-op) by default: signal that this write is
-  // about to run, then hold it until the test has published a takeover and
-  // the driver's heartbeat has observed it. A fixed delay would let a slow
-  // reader publish the takeover only after this write had already landed.
-  const holdSignal = process.env.DRIVE_PR_QUOTA_PARK_TEST_SIGNAL ?? "";
-  const holdRelease = process.env.DRIVE_PR_QUOTA_PARK_TEST_RELEASE ?? "";
-  if (holdSignal !== "" || holdRelease !== "") {
-    if (holdSignal === "" || holdRelease === "")
-      fail(
-        2,
-        "quota-park: DRIVE_PR_QUOTA_PARK_TEST_SIGNAL and DRIVE_PR_QUOTA_PARK_TEST_RELEASE must be set together",
-      );
-    writeFileSync(holdSignal, "");
-    const signal = cliScopeSignal();
-    const deadline = currentMs() + 60_000;
-    while (!existsSync(holdRelease)) {
-      if (signal?.aborted) throw new ExitError(124);
-      if (currentMs() >= deadline)
-        fail(1, "quota-park: timed out waiting for the test release signal");
-      await sleep(0.01, signal ?? undefined);
-    }
-  }
+  await holdQuotaParkForTest();
   await store.update((s) => ({
     ...s,
     quotaPark: {
@@ -83,4 +62,28 @@ export async function quotaPark(
     },
   }));
   return 0;
+}
+
+async function holdQuotaParkForTest(): Promise<void> {
+  // Test-only handshake, unset (no-op) by default: signal that this write is
+  // about to run, then hold it until the test has published a takeover and
+  // the driver's heartbeat has observed it. A fixed delay would let a slow
+  // reader publish the takeover only after this write had already landed.
+  const holdSignal = process.env.DRIVE_PR_QUOTA_PARK_TEST_SIGNAL ?? "";
+  const holdRelease = process.env.DRIVE_PR_QUOTA_PARK_TEST_RELEASE ?? "";
+  if (holdSignal === "" && holdRelease === "") return;
+  if (holdSignal === "" || holdRelease === "")
+    fail(
+      2,
+      "quota-park: DRIVE_PR_QUOTA_PARK_TEST_SIGNAL and DRIVE_PR_QUOTA_PARK_TEST_RELEASE must be set together",
+    );
+  writeFileSync(holdSignal, "");
+  const signal = cliScopeSignal();
+  const deadline = currentMs() + 60_000;
+  while (!existsSync(holdRelease)) {
+    if (signal?.aborted) throw new ExitError(124);
+    if (currentMs() >= deadline)
+      fail(1, "quota-park: timed out waiting for the test release signal");
+    await sleep(0.01, signal ?? undefined);
+  }
 }
