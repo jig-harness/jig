@@ -245,17 +245,18 @@ One session carries one order:
    `CLAUDE.md`) first and name the sections of the procedure that are its part.
    For an order that changes code they also ask for tests, the repository's own
    quick checks, a fix for every regression the change causes and a report of
-   what ran; a read-only order, a follow-up and an owner duty get none of these
+   what ran. Follow-ups and owner duties get none of these
    steps. They say which wins when these disagree: the order's rules, then the
    repository's instructions, then the procedure; the issue never says how to
    work ([`working-rules.ts`](harness/src/working-rules.ts)). It runs without
    the settings, rules and MCP (Model Context Protocol) servers of the person
    and of the checkout. Its output never reaches the session.
    Managed Claude Code, Codex, Antigravity and OpenCode run on Linux in [an isolation
-   the harness builds and checks](#the-agents-isolation). Antigravity takes
-   pickups and reviews; a review only reads, and one that changed the
-   workspace or proposes a patch is refused. An owner duty is refused too: no
-   duty has a complete typed output contract yet.
+   the harness builds and checks](#the-agents-isolation). Pickups, review
+   responses, CI repairs and conflict resolutions can edit the disposable
+   checkout and run local commands with each tool. Every worker proposes
+   artifacts for the host to publish. The harness refuses owner duties until
+   they have a complete typed output contract.
    When the Hub's offer says `mayAsk`, the instructions of a pickup also say how
    the agent can end with one question for a person, for every one of these
    tools. The answers of people to earlier questions come from the offer alone.
@@ -410,10 +411,10 @@ agent's git directory, is removed with it.
 
 Codex and Antigravity have a sandbox of their own for the commands they run.
 It cannot be built inside this isolation, so the harness turns it off: the
-isolation is the boundary. A read-only Antigravity review is told by its
-settings to run no command and write nothing but its output; the harness then
-compares the workspace and the git directory it was given with how they were.
-Other worktrees of the repository may change meanwhile. Codex also needs the helper programs that its release puts beside
+isolation is the boundary. Antigravity's managed settings permit local
+commands and edits to the checkout and proposal output. Its client
+compatibility probe uses separate read-only settings. Codex also needs the
+helper programs that its release puts beside
 `codex` (`codex-code-mode-host` and `codex-exec-server`). The isolation shows
 them read-only, and the order is refused when one is missing.
 

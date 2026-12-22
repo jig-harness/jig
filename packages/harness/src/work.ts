@@ -16,13 +16,11 @@ import {
   refusedHostRefusal,
 } from "./antigravity.ts";
 import { type Agent, type AgentEnd, startAgent } from "./agent.ts";
-import { checkoutRules, verifyCheckout } from "./checkout.ts";
 import {
   appendAttemptClientVersion,
   resolveToolClientVersion,
 } from "./clients/state.ts";
 import { confirm } from "./confirm.ts";
-import { gitViewDigest } from "./git-metadata.ts";
 import { GitObjects } from "./git-objects.ts";
 import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
 import { type Isolation, isolate, signInsOf, VERDICT } from "./isolation.ts";
@@ -52,13 +50,7 @@ import {
   refuse,
 } from "./refusal.ts";
 import { now, type Checkpoint, Stopped, yieldInput } from "./time.ts";
-import {
-  isolatedTool,
-  readsOnly,
-  TOOLS,
-  type ToolId,
-  type ModelUsage,
-} from "./tools.ts";
+import { isolatedTool, TOOLS, type ToolId, type ModelUsage } from "./tools.ts";
 import { type VerifiedLaunch, verifyLaunch } from "./verify.ts";
 import {
   type Broken,
@@ -99,7 +91,6 @@ function promptPlacesFor(
     snapshot: join(root, order.payload.snapshot.snapshotRef),
     outputDir: prepared.outputDir,
     pluginRoot: prepared.tool.pluginRoot,
-    readOnly: readsOnly(prepared.tool.id, order.kind),
     isIsolated,
     ...(process.env.JIG_NO_WORKFLOW_PUSH === "1"
       ? { noWorkflowPush: true }
@@ -113,16 +104,11 @@ function promptPlacesFor(
 
 function pickupPrGuidance(
   order: Order,
-  prepared: Prepared,
   verified: VerifiedLaunch,
   session: Session,
   checkpoint: Checkpoint,
 ): { readonly ok: true; readonly value: BasePrGuidance | undefined } | Ending {
-  if (
-    order.kind !== "pickup.execute" ||
-    readsOnly(prepared.tool.id, order.kind)
-  )
-    return { ok: true, value: undefined };
+  if (order.kind !== "pickup.execute") return { ok: true, value: undefined };
   try {
     const guidance = readBasePrGuidance(
       new GitObjects(verified.binding.commonDir),
@@ -289,60 +275,6 @@ async function runWatchedAgent(
   const end = await watch(agent, order, session);
   metered.end("stdout" in end && end.signal === null);
   return "stdout" in end ? startFailureOf(end) : end;
-}
-
-/** What a read-only run is compared with. */
-interface WorkspaceBefore {
-  /** The fingerprint of the git metadata the agent can change, when the run only reads. */
-  readonly metadata: string | undefined;
-  /** The digest of what was accepted below the installed dependency directories. */
-  readonly dependencies: string;
-}
-
-/** Ensures a read-only run left the checked-out worktree untouched. */
-async function verifyReadOnlyWorkspace(
-  order: Order,
-  prepared: Prepared,
-  session: Session,
-  checkpoint: Checkpoint,
-  hadFailure: boolean,
-  before: WorkspaceBefore,
-  gitView: string | undefined,
-): Promise<Ending | undefined> {
-  if (!readsOnly(prepared.tool.id, order.kind) || hadFailure) return undefined;
-  const checked = await verifyCheckout(
-    prepared.workspace,
-    order,
-    prepared.snapshot,
-    checkoutRules(session.installed.record),
-    checkpoint,
-  );
-  if (!("ok" in checked)) return checked;
-  if (!checked.ok)
-    return refuse(
-      "effect-forbidden",
-      `read-only ${prepared.tool.id} attempt modified the workspace (${checked.reason})`,
-    );
-  // A fresh scan accepts whatever an installed dependency directory holds, so
-  // what it accepted is compared with what the run began with.
-  if (checked.value.dependencies !== before.dependencies)
-    return refuse(
-      "effect-forbidden",
-      `read-only ${prepared.tool.id} attempt modified the workspace (an installed dependency directory changed)`,
-    );
-  const metadataBefore = before.metadata;
-  if (metadataBefore === undefined || gitView === undefined) return undefined;
-  // The worktree scan skips `.git`: the git directory the agent was given is
-  // compared as a whole. Other worktrees of the repository may change the
-  // shared one meanwhile, which the agent could not reach.
-  const after = await gitViewDigest(prepared.workspace, gitView, checkpoint);
-  if (!("ok" in after)) return after;
-  if (!after.ok || after.value !== metadataBefore)
-    return refuse(
-      "effect-forbidden",
-      `read-only ${prepared.tool.id} attempt modified the workspace (git metadata ${after.ok ? "changed" : "could not be verified"})`,
-    );
-  return undefined;
 }
 
 /** What an agent without a usable result tells of its model's account, when that is why it has none. */
@@ -517,7 +449,6 @@ async function runGuarded(
           process.env,
           attempt.directory,
           order.payload.execution.deadlineAtMs,
-          readsOnly(prepared.tool.id, order.kind),
           order.payload.execution.model,
           usage.passed,
         );
@@ -528,13 +459,7 @@ async function runGuarded(
     ...(isolation.value?.secrets ?? []),
   ]);
   try {
-    const guidanceRead = pickupPrGuidance(
-      order,
-      prepared,
-      verified,
-      session,
-      checkpoint,
-    );
+    const guidanceRead = pickupPrGuidance(order, verified, session, checkpoint);
     if (!("ok" in guidanceRead && guidanceRead.ok)) return guidanceRead;
     return await runVerified(
       order,
@@ -564,26 +489,11 @@ async function runVerified(
   checkpoint: Checkpoint,
   prGuidance: BasePrGuidance | undefined,
 ): Promise<Finished | Ending> {
-  // The git metadata of a run that only reads is fingerprinted before the
-  // handoff, so that the run can be compared with it.
-  const metadataBefore =
-    readsOnly(prepared.tool.id, order.kind) && isolation !== undefined
-      ? await gitViewDigest(prepared.workspace, isolation.gitView, checkpoint)
-      : undefined;
-  if (
-    metadataBefore !== undefined &&
-    !("ok" in metadataBefore && metadataBefore.ok)
-  )
-    return metadataBefore;
   // The handoff revalidates what the scan captured after the last yield and
   // starts the agent in the same turn, with no await in between.
   const drift = verified.confirm(checkpoint);
   if (drift !== undefined) return drift;
   const startedAtMs = now();
-  const before = {
-    metadata: metadataBefore?.value,
-    dependencies: verified.dependencies,
-  };
   const secrets = isolation?.secrets ?? [];
   const allModels: ModelUsage[] = [];
   let usageComplete = true;
@@ -623,16 +533,6 @@ async function runVerified(
       if (refused.length > 0)
         session.say(`the isolation refused ${id} ${refused.join(", ")}`);
     }
-    const workspaceEnding = await verifyReadOnlyWorkspace(
-      order,
-      prepared,
-      session,
-      checkpoint,
-      end.failure !== undefined,
-      before,
-      isolation?.gitView,
-    );
-    if (workspaceEnding !== undefined) return workspaceEnding;
     const models = usageStream
       ? usageStream.finish()
       : TOOLS[id].usage(end.stdout, model);
