@@ -508,8 +508,9 @@ new snapshot; a longer window helps only where most rows did not change.
 of which Inbox a cursor stands for. A page that asks for it
 (`X-Jig-Inbox-Replaced: 1`) then gets the changed rows and the whole Inbox,
 at most 200 items, marked `inboxReplaced: true`, and drops the Inbox it had.
-So an update of the hub costs no new snapshot, and a question that was
-settled or withdrawn meanwhile does not stay on the device. An older page
+So an update of the hub alone costs no new snapshot, as long as the change
+log still covers the cursor (see above), and a question that was settled or
+withdrawn meanwhile does not stay on the device. An older page
 does not ask and reads a new snapshot, as before; an older hub or front
 ignores the header, and the page does the same.
 
