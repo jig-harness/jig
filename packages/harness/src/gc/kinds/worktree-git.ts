@@ -24,6 +24,10 @@ import {
   type RunResult,
 } from "../../../../../plugin/shared/proc.ts";
 import { onlyUnrelatedMountWarnings } from "../../shared/lsof-mounts.ts";
+import {
+  setAsideHolder,
+  type AsyncProbeRun,
+} from "../../shared/process-cwd.ts";
 import { gcGit as git, gitEnvironment, refStore } from "../git.ts";
 import type { WorktreeRequest } from "./worktree-evidence.ts";
 import { unlessVanished } from "../vanished.ts";
@@ -440,26 +444,51 @@ export function holderReading(
   );
 }
 
+/** Runs one command of the working-directory probe for gc; a run cut short is no listing. */
+const cwdProbe: AsyncProbeRun = async (argv, cwd, timeoutSec = 30) => {
+  const done = await run(argv, {
+    timeoutSec,
+    env: gitEnvironment(),
+    ...(cwd === undefined ? {} : { cwd }),
+  });
+  const cut = done.signal !== undefined || done.bufferExceeded;
+  return {
+    status: cut ? -1 : done.code,
+    stdout: done.stdout,
+    stderr: done.stderr,
+  };
+};
+
+/**
+ * Whether a process holds the worktree. `lsof` passes over a process it
+ * cannot read, so its "not held" stands only when no container process whose
+ * working directory is hidden mounts the worktree, and none is left that
+ * cannot be told from one (`setAsideHolder`).
+ */
 export async function holderOf(
   path: string,
   timeoutSec = 30,
 ): Promise<HolderReading> {
+  const seconds = Math.min(30, timeoutSec);
   const result = await run(["lsof", "-nP", "-F", "pfn", "+D", path], {
-    timeoutSec: Math.min(30, timeoutSec),
+    timeoutSec: seconds,
     env: gitEnvironment(),
   });
-  return holderReading(
-    result,
-    () => {
-      const resolved = attempt(
-        "unreadable",
-        "Cannot resolve the worktree",
-        () => realpathSync.native(path),
-      );
-      return resolved.ok ? resolved.value : null;
-    },
-    path,
-  );
+  const resolve = (): string | null => {
+    const resolved = attempt("unreadable", "Cannot resolve the worktree", () =>
+      realpathSync.native(path),
+    );
+    return resolved.ok ? resolved.value : null;
+  };
+  const reading = holderReading(result, resolve, path);
+  if (reading.held !== false) return reading;
+  const resolved = resolve();
+  if (resolved === null)
+    return { held: null, unknown: "the worktree path could not be resolved" };
+  const hidden = await setAsideHolder(cwdProbe, [path, resolved], {
+    deadlineMs: seconds * 1000,
+  });
+  return hidden === null ? reading : { held: null, unknown: hidden };
 }
 
 /**
