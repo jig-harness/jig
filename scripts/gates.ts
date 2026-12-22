@@ -381,12 +381,17 @@ export function partOf(
  * stages after them. The `tests` part then runs the test stage and the
  * `checks` part runs every other stage.
  */
-export function plan(fast: boolean, test: Stage, part?: Part): Stage[] {
+export function plan(
+  fast: boolean,
+  test: Stage,
+  part?: Part,
+  changedLint = fast,
+): Stage[] {
   const quick: Stage[] = [
     protocolGenerate,
     check("check-context-budget.ts", checkContextBudget),
     command("run", "format:check"),
-    command("run", "lint"),
+    command("scripts/gates-lint.ts", ...(changedLint ? ["--changed"] : [])),
     command("run", "typecheck"),
     command("run", "pins"),
     ...CHECKS,
@@ -702,7 +707,7 @@ export function gateRun(
     notes.push(
       `packages step skips (see scripts/gates.ts): ${SKIP_PACKAGES_ENV}=1`,
     );
-  const stages = plan(fast, test, part).filter(
+  const stages = plan(fast, test, part, fast && !ciRun(env)).filter(
     (stage) => !skipPackages || stage.name !== "bun run packages",
   );
   return {

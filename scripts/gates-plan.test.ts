@@ -22,7 +22,7 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
     "bun run --cwd packages/protocol generate",
     "bun scripts/check-context-budget.ts",
     "bun run format:check",
-    "bun run lint",
+    "bun scripts/gates-lint.ts --changed",
     "bun run typecheck",
     "bun run pins",
     ...CHECKS.map((stage) => stage.name),
@@ -38,7 +38,12 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
     "bun run build",
     "bun run packages",
   ]);
-  expect(full).toEqual([...fast, ...heavy]);
+  expect(full).toEqual([
+    ...fast.map((name) =>
+      name.replace("gates-lint.ts --changed", "gates-lint.ts"),
+    ),
+    ...heavy,
+  ]);
   // The repository checks, stated here rather than read back from CHECKS:
   // the lockstep gate first, judging install scripts before anything else.
   expect(CHECKS.map((stage) => stage.name)).toEqual([
@@ -217,7 +222,7 @@ test("a dispatch launch runs the targeted form only where the setting is on", as
   expect(names(targeted)).toContain("bun run quality --changed-only");
   expect(names(targeted)).not.toContain("bun run packages");
   expect(omittedDispatchChecks(targeted.stages)).toBe(
-    "CI checks omitted: bun run deadcode, bun run quality, bun run build, bun run packages",
+    "CI checks omitted: bun scripts/gates-lint.ts, bun run deadcode, bun run quality, bun run build, bun run packages",
   );
   const expectedWorkers = process.platform === "win32" ? 1 : 4;
   expect(targeted.stages.at(-1)?.name).toBe(
