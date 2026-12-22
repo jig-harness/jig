@@ -684,44 +684,44 @@ function underAdmission<T>(
     a.locks.release(admission);
   }
 }
-// One mutex, as the lock has always been: poll the one name.
-async function takeSingle(a: Acquisition): Promise<void> {
+// One attempt at the only slot: whether it was taken; if not, says what holds it.
+function trySingle(a: Acquisition): boolean {
   const lock = a.slot(0);
   const announcement = `${lock}.exclusive`;
-  for (;;) {
-    // An announcement whose holder died, or whose pid was reused, is not a wait.
-    a.locks.reclaim(announcement);
-    const announced = a.locks.holders([announcement]);
-    if (announced.length > 0) {
-      a.blocker = announcement;
-      a.say(
-        keyOf("exclusive", announced),
-        `an exclusive holder takes every slot: ${describeHolders(announced)}`,
-      );
-      if (!(await pause(a, a.pollMs))) return;
-      continue;
-    }
-    a.blocker = lock;
-    // A lock seen held is not worth the admission lock other runs contend on.
-    if (a.locks.holders([lock]).length === 0) {
-      const got = underAdmission(a, true, () => {
-        if (!a.locks.take(lock)) return false;
-        hold(a, lock);
-        return true;
-      });
-      if (got === true) return;
-      if (got === "busy") {
-        a.blocker = `${lock}.admission`;
-        a.say("admission", "another run is being admitted");
-        if (!(await pause(a, a.pollMs))) return;
-        continue;
-      }
-    }
-    a.locks.reclaim(lock);
-    const holders = a.locks.holders([lock]);
-    a.say(keyOf("held", holders), `held by ${describeHolders(holders)}`);
-    if (!(await pause(a, a.pollMs))) return;
+  // An announcement whose holder died, or whose pid was reused, is not a wait.
+  a.locks.reclaim(announcement);
+  const announced = a.locks.holders([announcement]);
+  if (announced.length > 0) {
+    a.blocker = announcement;
+    a.say(
+      keyOf("exclusive", announced),
+      `an exclusive holder takes every slot: ${describeHolders(announced)}`,
+    );
+    return false;
   }
+  a.blocker = lock;
+  // A lock seen held is not worth the admission lock other runs contend on.
+  if (a.locks.holders([lock]).length === 0) {
+    const got = underAdmission(a, true, () => {
+      if (!a.locks.take(lock)) return false;
+      hold(a, lock);
+      return true;
+    });
+    if (got === true) return true;
+    if (got === "busy") {
+      a.blocker = `${lock}.admission`;
+      a.say("admission", "another run is being admitted");
+      return false;
+    }
+  }
+  a.locks.reclaim(lock);
+  const holders = a.locks.holders([lock]);
+  a.say(keyOf("held", holders), `held by ${describeHolders(holders)}`);
+  return false;
+}
+// One mutex, as the lock has always been: poll the one name.
+async function takeSingle(a: Acquisition): Promise<void> {
+  while (!trySingle(a)) if (!(await pause(a, a.pollMs))) return;
 }
 // Every slot the lock can have, in order, after announcing the hold.
 async function takeEvery(a: Acquisition): Promise<void> {
