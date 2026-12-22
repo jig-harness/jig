@@ -201,10 +201,19 @@ If an offer arrives when the host can't take it, the host sends
 [`work.decline`](hub-protocol/catalog-host-and-worker.md#op-host-21--workdecline-v-1)
 for its active offer before claiming. The Hub records the decline and
 reevaluates immediately for another eligible host. A late decline for an
-expired or superseded offer leaves the work as it is. A pause that begins
-while the host checks an offer sends no decline: the host claims that offer
-after it resumes, if the offer still stands. The Hub uses the
-following rules for re-offer eligibility under [#3698](https://github.com/jig-harness/jig/issues/3698).
+expired or superseded offer leaves the work as it is.
+
+If the earlier checks pass and the host sees a pause at the final check
+before claiming, it skips the claim without sending a decline. After
+resuming, it can retry the same offer if it is still open. An earlier check
+that refuses the offer still sends its usual decline, for example when a
+runner or sign-in is unavailable or the harness check fails. If another
+batch arrives during the checks, the host can reread the interrupted offer
+while still paused and decline it as `draining`. The Hub can make a new
+offer after the host resumes.
+
+The Hub uses the following rules for re-offer eligibility under
+[#3698](https://github.com/jig-harness/jig/issues/3698).
 
 | Reason given | This host gets the work again when |
 | --- | --- |
