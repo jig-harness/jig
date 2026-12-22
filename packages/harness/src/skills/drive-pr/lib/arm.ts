@@ -45,6 +45,7 @@
 import { scriptArgv } from "./scripts.ts";
 import { shellQuote } from "../../../../../../plugin/shared/cli.ts";
 import { sessionOverrides } from "../../../shared/session-overrides.ts";
+import { samePath } from "../../../shared/orca-workspace/git.ts";
 
 import { detectHarness } from "../../../../../../plugin/shared/harness.ts";
 import {
@@ -413,7 +414,8 @@ async function awaitDrive(
     if (
       drive !== null &&
       drive !== "unreadable" &&
-      drive.worktree === request.tree &&
+      drive.worktree !== null &&
+      samePath(drive.worktree, request.tree) &&
       parseMs(drive.started ?? "") >= opened - STARTED_SLACK_MS
     ) {
       matched = drive;

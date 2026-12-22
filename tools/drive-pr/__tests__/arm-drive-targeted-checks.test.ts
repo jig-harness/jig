@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -202,6 +202,25 @@ describe("the arm and the targeted-checks flags", () => {
     expect(report.status).toBe("unconfirmed");
     expect(report.drive).toBeNull();
     expect(report.targetedChecks.drive).toBeNull();
+  });
+
+  it("attributes a drive whose claim spells the same worktree differently", async () => {
+    const tree = mkdtempSync(join(tmpdir(), "arm-targeted-tree-"));
+    try {
+      const base = inputs([], "tab", IN_ORCA);
+      const { report } = await arm(
+        { ...base, request: { ...base.request, tree } },
+        deps(null, live(true, `${tree}/`)),
+      );
+      expect(report.status).toBe("armed");
+      expect(report.targetedChecks).toEqual({
+        asked: null,
+        drive: true,
+        source: "the drive's own claim",
+      });
+    } finally {
+      rmSync(tree, { recursive: true, force: true });
+    }
   });
 
   it("keeps the confirmation window open for a choice stamped after the first live row", async () => {
