@@ -51,7 +51,7 @@ function parseGitHubIssueWorkId(
   return { repositoryId, number };
 }
 
-function dispatchTarget(workId: string, source: IssueSource) {
+export function dispatchTarget(workId: string, source: IssueSource) {
   const github = parseGitHubIssueWorkId(workId, source.forgeId);
   if (github) {
     const { repositoryId, number } = github;
@@ -101,17 +101,19 @@ function dispatchTarget(workId: string, source: IssueSource) {
 
 type DispatchTarget = NonNullable<ReturnType<typeof dispatchTarget>>;
 
-async function boundTarget(
+export async function boundTarget(
   source: IssueSource,
   { repository, linear }: DispatchTarget,
+  signal?: AbortSignal,
 ) {
   const repo = await source.scope.check(
     repositorySubject(source, repository),
     true,
+    signal,
   );
   requireServed(repo);
   if (!linear) return;
-  const team = await source.scope.check(linear.subject, true);
+  const team = await source.scope.check(linear.subject, true, signal);
   requireServed(team);
   if (
     !trackerBindingMatchesRepository(
@@ -131,7 +133,7 @@ const START_REFUSALS = {
   closed: "attempt-closed",
 } as const;
 
-async function requireStartable(
+export async function requireStartable(
   { linear }: DispatchTarget,
   signal: AbortSignal,
 ) {
@@ -149,7 +151,7 @@ function requireServed<
     throw new RequestRefusal("dependency-unavailable");
 }
 
-async function labelLinear(
+export async function labelLinear(
   target: DispatchTarget,
   write: boolean,
   signal: AbortSignal,
@@ -196,11 +198,25 @@ const DISPATCH_REFUSALS: Readonly<Record<string, RefusalCode>> = {
   "recovery-paused": "recovery-paused",
 };
 
-function mapDispatchRefusal(code: string): RequestRefusal {
+export function mapDispatchRefusal(code: string): RequestRefusal {
   if (code === "busy") return new RequestRefusal("hub-busy", 1_000);
   return new RequestRefusal(
     DISPATCH_REFUSALS[code] ?? "dependency-unavailable",
   );
+}
+
+/** Read the issue again unless the Hub's evidence of it is up to date. */
+export async function ensureFresh(
+  hub: Pick<RecoveredHubStorage, "readUpToDate">,
+  source: IssueSource,
+  target: { partition: string; target: string },
+  signal: AbortSignal,
+) {
+  if (hub.readUpToDate(target)) return;
+  const refreshed = await source.refresher.refresh(target, signal, "pickup");
+  if (refreshed.kind === "absent") throw new RequestRefusal("not-found");
+  if (refreshed.kind === "refused") throw mapDispatchRefusal(refreshed.code);
+  if (refreshed.kind === "unread") throw mapDispatchRefusal(refreshed.reason);
 }
 
 function accessFor(request: HubRequest) {
@@ -218,7 +234,7 @@ function accessFor(request: HubRequest) {
   return access;
 }
 
-async function resolveBase(
+export async function resolveBase(
   hub: RecoveredHubStorage,
   source: IssueSource,
   repository: GithubRepository,
@@ -283,18 +299,6 @@ export function workDispatchActions(
   const currentSource = () =>
     typeof options.source === "function" ? options.source() : options.source;
 
-  async function ensureFresh(
-    source: IssueSource,
-    target: { partition: string; target: string },
-    signal: AbortSignal,
-  ) {
-    if (hub.readUpToDate(target)) return;
-    const refreshed = await source.refresher.refresh(target, signal, "pickup");
-    if (refreshed.kind === "absent") throw new RequestRefusal("not-found");
-    if (refreshed.kind === "refused") throw mapDispatchRefusal(refreshed.code);
-    if (refreshed.kind === "unread") throw mapDispatchRefusal(refreshed.reason);
-  }
-
   return {
     async "work.dispatch"(request) {
       const access = accessFor(request);
@@ -346,7 +350,7 @@ export function workDispatchActions(
           request.signal,
           AbortSignal.timeout(READ_MS),
         ]);
-        await ensureFresh(source, issue.source, signal);
+        await ensureFresh(hub, source, issue.source, signal);
         await requireStartable(target, signal);
         const { watermark } = hub.captureSourceTarget(issue.source);
         if (watermark < 1) throw new RequestRefusal("not-found");

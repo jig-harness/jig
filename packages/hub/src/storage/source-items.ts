@@ -357,6 +357,24 @@ export function sourceItemOperations(db: Queries) {
       );
     },
 
+    /** The issues of a tracker that the Hub has read under this key. */
+    issuesKeyed(
+      partition: string,
+      issueKey: string,
+    ): readonly { readonly namespace: string; readonly itemId: string }[] {
+      const p = checkSourcePartition(partition);
+      const key = identifier(issueKey);
+      return readQuery(() =>
+        db.all<{ namespace: string; itemId: string }>(
+          sql`SELECT json_extract(item,'$[0]') AS namespace,
+              json_extract(item,'$[1]') AS itemId FROM source_item
+            WHERE p=${p} AND source_kind='issue' AND issue_key=${key}
+              AND json_type(item,'$[0]')='text' AND json_type(item,'$[1]')='text'
+            ORDER BY item`,
+        ),
+      );
+    },
+
     sourceLinks(partition: string, item: string): readonly SourceLink[] {
       const p = checkSourcePartition(partition);
       const key = identifier(item);
