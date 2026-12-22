@@ -172,6 +172,7 @@ export function createRecoveredWorkList({
                 searchAll,
                 principalId: access.principalId,
                 identities: access.workIdentities ?? [],
+                forgeLogins: access,
                 everyone: workScope === "everyone",
                 repositoryNames: names,
                 pickupLabels,

@@ -1,8 +1,13 @@
 // The Work choices keep one classification for counts, search and pagination.
 import type { WorkListFilter, WorkListReply } from "@jig/protocol/contract";
 import { type SQL, sql } from "drizzle-orm/sql";
-import type { WorkIdentities } from "../core/viewer/ports.ts";
+import {
+  type ForgeLogins,
+  forgeLoginFor,
+  type WorkIdentities,
+} from "../core/viewer/ports.ts";
 import { HubStorageError, type Queries } from "./connection.ts";
+import { controlInForce } from "./controls-in-force.ts";
 import { linkedWork } from "./linked-work.ts";
 import { publicationLinks } from "./publication-links.ts";
 import type { LinkedItems } from "./work-items.ts";
@@ -38,6 +43,7 @@ export const workFromRefs = (refs: Iterable<SourceItemRef>) =>
 export interface WorkGroupScope {
   readonly principalId: string;
   readonly identities: WorkIdentities;
+  readonly forgeLogins?: ForgeLogins;
   readonly everyone: boolean;
   readonly repositoryNames: ReadonlyMap<string, string>;
   readonly pickupLabels?: readonly string[];
@@ -92,7 +98,7 @@ function workRecords(db: Queries, nowMs: number, labels: readonly string[]) {
         AND (w.next_due IS NOT NULL OR json_extract(w.eligibility,'$.waitingStage')='pickup')
       ))
       UNION ALL SELECT c.target,1,0 FROM control_request c WHERE c.p='work'
-        AND c.disposition IS NULL AND c.action IN ('hold','stop')
+        AND ${controlInForce(nowMs)}
         AND (c.request_id LIKE 'question:%' OR c.request_id LIKE 'refused:%'
           OR EXISTS (SELECT 1 FROM attempt a WHERE a.p=c.p AND a.work_id=c.target))
       UNION ALL SELECT work_id,0,1 FROM offer WHERE p='work' AND status='pending' AND expires_ms>${nowMs}
@@ -124,11 +130,13 @@ function sourceRefs(
   from = sql`source_item AS i`,
 ) {
   return db
-    .all<Omit<Ref, "workId">>(sql`
+    .all<Omit<Ref, "workId">>(
+      sql`
       SELECT i.p AS partition,i.item,i.repo,i.workflow,i.assignee,i.assignee_id,i.author,
         (SELECT coalesce(json_group_array(value_text),'[]') FROM item_facet
           WHERE p=i.p AND item=i.item AND facet='assignee') AS people
-      FROM ${from} WHERE ${within(ids)} AND ${isOpen} AND ${condition}`)
+      FROM ${from} WHERE ${within(ids)} AND ${isOpen} AND ${condition}`,
+    )
     .flatMap(withId);
 }
 
@@ -138,29 +146,39 @@ function workOwnership(
   forgeSources: ReadonlySet<string>,
   owners: ReadonlyMap<string, string>,
   legacyMine: ReadonlySet<string>,
+  forgeLogins: ReadonlyMap<string, string>,
 ) {
-  const isMine = (source: string, id: string | null, forge: boolean) =>
-    id !== null &&
-    scope.identities.some(
+  function isMine(
+    repo: string,
+    source: string,
+    id: string | null,
+    forge: boolean,
+  ) {
+    if (id === null) return false;
+    const account = forge ? id.toLowerCase() : id;
+    if (forge && source === "github.com" && forgeLogins.get(repo) === account)
+      return true;
+    return scope.identities.some(
       (identity) =>
         identity.source === source &&
-        (forge
-          ? identity.id.toLowerCase() === id.toLowerCase()
-          : identity.id === id),
+        (forge ? identity.id.toLowerCase() : identity.id) === account,
     );
+  }
   function assignedToMe(
+    repo: string,
     source: string,
     assignee: string | null,
     assigneeId: string | null,
     people: readonly string[],
   ) {
     return assigneeId !== null
-      ? isMine(source, assigneeId, false)
+      ? isMine(repo, source, assigneeId, false)
       : (forgeSources.has(source) || people.length > 0) &&
-          [assignee, ...people].some((id) => isMine(source, id, true));
+          [assignee, ...people].some((id) => isMine(repo, source, id, true));
   }
   const relatedToMe = (
     id: string,
+    repo: string,
     source: string,
     assignee: string | null,
     assigneeId: string | null,
@@ -170,7 +188,7 @@ function workOwnership(
     return (
       !mine ||
       legacyMine.has(id) ||
-      assignedToMe(source, assignee, assigneeId, people) ||
+      assignedToMe(repo, source, assignee, assigneeId, people) ||
       owner === scope.principalId ||
       (owner === undefined &&
         assignee === null &&
@@ -199,6 +217,7 @@ function openedForViewer(
     ownership.legacyMine.has(id) ||
     ownership.dispatchedByMe(id) ||
     ownership.assignedToMe(
+      peer.repositoryId ?? "",
       tracker,
       peer.assignee,
       peer.assigneeId,
@@ -209,6 +228,7 @@ function openedForViewer(
     (unassigned &&
       ownership.relatedToMe(
         id,
+        peer.repositoryId ?? "",
         tracker,
         peer.assignee,
         peer.assigneeId,
@@ -270,8 +290,8 @@ function* putPulls(
     const selected =
       !mine ||
       raisedForMe ||
-      ownership.isMine(source, author, true) ||
-      assignees.some((login) => ownership.isMine(source, login, true));
+      ownership.isMine(repo, source, author, true) ||
+      assignees.some((login) => ownership.isMine(repo, source, login, true));
     if (selected && repositories.includes(repo)) pulls.set(workId, pull);
     for (const id of issues.keys()) {
       hasOpenPull.add(id);
@@ -295,10 +315,11 @@ function putIssue(
   const people = readPeople(ref.people);
   const ownAssignee = mine
     ? ownership.legacyMine.has(workId) ||
-      ownership.assignedToMe(source, assignee, assignee_id, people)
+      ownership.assignedToMe(ref.repo, source, assignee, assignee_id, people)
     : assignee !== null || assignee_id !== null || people.length !== 0;
   const ours = ownership.relatedToMe(
     workId,
+    ref.repo,
     source,
     assignee,
     assignee_id,
@@ -318,6 +339,51 @@ function putIssue(
   }
 }
 
+function namedIssues(
+  db: Queries,
+  repositories: readonly string[],
+  mine: boolean,
+  scope: WorkGroupScope,
+  forgeSources: ReadonlySet<string>,
+  forgeLogins: ReadonlyMap<string, string>,
+) {
+  const forIdentity = (
+    repos: readonly string[],
+    source: string,
+    id: string,
+  ) => {
+    const identity = forgeSources.has(source)
+      ? sql`(lower(i.assignee)=${id.toLowerCase()} OR EXISTS (
+        SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item AND f.facet='assignee'
+          AND lower(f.value_text)=${id.toLowerCase()}
+      )) AND i.assignee_id IS NULL`
+      : sql`i.assignee_id=${id}`;
+    return sourceRefs(
+      db,
+      repos,
+      sql`${issue} AND ${workStates} AND i.p=${`tracker:${source}`} AND ${identity}`,
+    );
+  };
+  if (mine) {
+    return [
+      ...scope.identities.flatMap(({ source, id }) =>
+        forIdentity(repositories, source, id),
+      ),
+      ...repositories.flatMap((repo) => {
+        const login = forgeLogins.get(repo);
+        return login ? forIdentity([repo], "github.com", login) : [];
+      }),
+    ];
+  }
+  return sourceRefs(
+    db,
+    repositories,
+    sql`${issue} AND ${workStates} AND (i.assignee IS NOT NULL OR i.assignee_id IS NOT NULL OR EXISTS (
+      SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item AND f.facet='assignee'
+    ))`,
+  );
+}
+
 /** The list and the scoped feed share the same ownership and grouping rules.
  * The complement is only enumerated for a search. */
 export function* readWorkGroups(
@@ -328,7 +394,17 @@ export function* readWorkGroups(
   linkedRepositories: readonly string[],
   scope: WorkGroupScope,
 ): Generator<void, WorkGroups> {
-  const mine = !scope.everyone && scope.identities.length > 0;
+  const forgeLogins = new Map(
+    linkedRepositories.flatMap((repo): Array<[string, string]> => {
+      const login = forgeLoginFor(
+        scope.forgeLogins ?? {},
+        scope.repositoryNames.get(repo) ?? "",
+      );
+      return login ? [[repo, login.toLowerCase()]] : [];
+    }),
+  );
+  const mine =
+    !scope.everyone && (scope.identities.length > 0 || forgeLogins.size > 0);
   const active = new Map<string, Ref>();
   const pulls = new Map<string, Ref>();
   const queue = new Map<string, Ref>();
@@ -385,6 +461,7 @@ export function* readWorkGroups(
     forgeSources,
     dispatchOwners(db),
     legacyMine,
+    forgeLogins,
   );
   yield;
   const pullIds = pullRefs.map(({ workId }) => workId);
@@ -394,6 +471,7 @@ export function* readWorkGroups(
     pullRefs,
     managed,
     linkedRepositories,
+    false,
   );
   yield* putPulls(
     pullRefs,
@@ -416,28 +494,14 @@ export function* readWorkGroups(
     issue,
     workFromRefs(records.flatMap(({ id }) => sourceItemOf(id) ?? [])),
   );
-  const named = mine
-    ? scope.identities.flatMap(({ source, id }) => {
-        const identity = forgeSources.has(source)
-          ? sql`(lower(i.assignee)=${id.toLowerCase()} OR EXISTS (
-            SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item AND f.facet='assignee'
-              AND lower(f.value_text)=${id.toLowerCase()}
-          )) AND i.assignee_id IS NULL`
-          : sql`i.assignee_id=${id}`;
-        return sourceRefs(
-          db,
-          repositories,
-          sql`${issue} AND ${workStates}
-          AND i.p=${`tracker:${source}`} AND ${identity}`,
-        );
-      })
-    : sourceRefs(
-        db,
-        repositories,
-        sql`${issue} AND ${workStates} AND (i.assignee IS NOT NULL OR i.assignee_id IS NOT NULL OR EXISTS (
-          SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item AND f.facet='assignee'
-        ))`,
-      );
+  const named = namedIssues(
+    db,
+    repositories,
+    mine,
+    scope,
+    forgeSources,
+    forgeLogins,
+  );
   for (const ref of [
     ...recorded,
     ...named,

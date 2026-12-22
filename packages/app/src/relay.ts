@@ -560,6 +560,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       if (route.section !== prior.section || route.epicId !== prior.epicId) {
         rebuild();
         scrollTo(0, 0);
+      } else {
+        workList?.restoreGroupFromAddress();
       }
       paint();
       const opener =

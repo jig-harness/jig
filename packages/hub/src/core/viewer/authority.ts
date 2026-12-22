@@ -195,6 +195,8 @@ export function createViewerAuthority(
       ...scope,
       principalId: grant.principalId,
       principalKind: grant.principalKind,
+      ...(grant.forgeLogin ? { forgeLogin: grant.forgeLogin } : {}),
+      ...(grant.forgeLogins ? { forgeLogins: grant.forgeLogins } : {}),
       ...(grant.workIdentities ? { workIdentities: grant.workIdentities } : {}),
       tokenId: token.tokenId,
       grantRevision: grant.grantRevision,

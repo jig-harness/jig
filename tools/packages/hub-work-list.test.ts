@@ -521,4 +521,16 @@ test("Mine groups assigned work, dispatch and its pull requests within the grant
     reason: "Attempt 1 is running.",
   });
   expect(started).not.toHaveProperty("hostId");
+  await hub.admin.allowViewer({ ...terms, forgeLogins: { sample: "alice" } });
+  expect(
+    await listed(hub, { filter: { group: "pulls", workScope: "mine" } }),
+  ).toMatchObject({
+    ids: expect.arrayContaining([PULL, `pull:${FORGE}:1001:9`]),
+  });
+  expect(
+    (await listed(hub, { filter: { group: "pulls", workScope: "mine" } })).ids,
+  ).not.toContain(`pull:${FORGE}:1001:8`);
+  expect((await listed(hub, { filter: { group: "queue" } })).ids).toEqual([
+    at(41),
+  ]);
 });

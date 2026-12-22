@@ -32,7 +32,7 @@ export interface FeedChange {
 export const FEED_DECISIONS = 20_000;
 
 /** The columns a work row shows. A new evaluation of the same facts is none. */
-const ORDER_COLUMNS = ["target", "evidence_rev", "remaining"];
+const ORDER_COLUMNS = ["target", "evidence_rev", "remaining", "next_due"];
 
 /** What a review read leaves, apart from the read of the pull itself. */
 const REVIEW_SOURCES: ReadonlySet<string> = new Set([
@@ -46,6 +46,21 @@ const moved = ({ before, after }: RowWrite, columns: readonly string[]) =>
   !before ||
   !after ||
   columns.some((column) => before[column] !== after[column]);
+
+const pickupFacts = (eligibility: unknown) => {
+  const value = parseStoredJson(String(eligibility ?? "null")) as {
+    waitingStage?: string;
+    pickupPosition?: number;
+  } | null;
+  return JSON.stringify([value?.waitingStage, value?.pickupPosition]);
+};
+
+function pickupMoved({ before, after }: RowWrite) {
+  return (
+    before?.eligibility !== after?.eligibility &&
+    pickupFacts(before?.eligibility) !== pickupFacts(after?.eligibility)
+  );
+}
 
 /** What a review moves on the row of a pull request. */
 const REVIEW_COLUMNS: ReadonlySet<string> = new Set(["unresolved", "comments"]);
@@ -230,7 +245,8 @@ export function feedChangeOf(
         link(write, row);
         break;
       case "work_order":
-        if (moved(write, ORDER_COLUMNS)) work.add(String(row.work_id));
+        if (moved(write, ORDER_COLUMNS) || pickupMoved(write))
+          work.add(String(row.work_id));
         break;
       case "offer":
       case "attempt":

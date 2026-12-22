@@ -159,7 +159,11 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
           .getByRole("link", { name: "Add a keyboard shortcut" })
           .first()
           .waitFor({ timeout });
-        expect(new URL(page.url()).searchParams.get("work")).toBe("active");
+        expect(
+          new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get(
+            "work",
+          ),
+        ).toBe("active");
         await search.fill("");
         await active.waitFor({ timeout });
         const scope = page.getByRole("combobox", { name: "Whose work" });
