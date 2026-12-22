@@ -14,6 +14,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
+import {
+  PASS_ENV_PREFIXES,
+  PASS_ENV_VARIABLES,
+} from "../plugin/shared/pass-env.ts";
 import { CATALOG } from "./change-areas.ts";
 import {
   dispatchFastEnabled,
@@ -118,6 +122,19 @@ describe("the session condition", () => {
       JIG_LAUNCH: LAUNCH,
       JIG_DISPATCHED_FROM: LAUNCH,
       DRIVE_PR_TARGET: "5",
+      PATH: "/bin",
+    });
+    expect(Object.keys(env).sort()).toEqual(["LOCK_RUN_COST", "PATH"]);
+  });
+
+  test("removes every variable the preload removes, from the same shared list", () => {
+    const env = dispatchTestEnv({
+      ...Object.fromEntries(
+        PASS_ENV_VARIABLES.map((name) => [name, "1"] as const),
+      ),
+      ...Object.fromEntries(
+        PASS_ENV_PREFIXES.map((prefix) => [`${prefix}PROBE`, "1"] as const),
+      ),
       PATH: "/bin",
     });
     expect(Object.keys(env).sort()).toEqual(["LOCK_RUN_COST", "PATH"]);

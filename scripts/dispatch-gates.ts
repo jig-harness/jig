@@ -3,6 +3,7 @@ import { join, posix } from "node:path";
 import { resolveBaseRef } from "../lib/base-ref.ts";
 import { loadLayeredConfig, valueAt } from "../plugin/shared/config-layers.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
+import { withoutPassEnv } from "../plugin/shared/pass-env.ts";
 import {
   dispatchedFrom,
   targetedChecksOptedIn,
@@ -17,9 +18,6 @@ import {
 } from "./test-reach.ts";
 
 const { basename, dirname, extname } = posix;
-/** What a session of the line carries and a test must not read as its own. */
-const lineVariable =
-  /^(?:JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$|DRIVE_PR_)/;
 const PACKAGE_TOOLCHAIN = new Set([CATALOG_PATH, ...ROOT_TOOLCHAIN]);
 
 /**
@@ -115,9 +113,7 @@ export function dispatchTestEnv(
   workers = 1,
 ): Record<string, string | undefined> {
   return {
-    ...Object.fromEntries(
-      Object.entries(env).filter(([name]) => !lineVariable.test(name)),
-    ),
+    ...withoutPassEnv(env),
     LOCK_RUN_COST: String(workers),
   };
 }

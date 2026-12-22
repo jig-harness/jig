@@ -7,6 +7,10 @@ import {
   spawnSync,
   withoutLeakyGitEnv,
 } from "../plugin/shared/guarded-git-spawn.ts";
+import {
+  PASS_ENV_PREFIXES,
+  PASS_ENV_VARIABLES,
+} from "../plugin/shared/pass-env.ts";
 import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
 import { normalizePathKey } from "./test-env.ts";
 
@@ -101,6 +105,82 @@ test("the runner and preload isolate inherited git hook variables", () => {
           result,
           0,
           mixedCase ? "mixed-case hook variables" : "hook variables",
+        );
+      }
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 130_000);
+
+test("the runner and preload isolate the variables a drive or pass carries", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "jig-preload-pass-"));
+  try {
+    const childProbe = join(scratch, "pass-env-child.ts");
+    writeFileSync(
+      childProbe,
+      `import { isPassEnv } from ${JSON.stringify(join(import.meta.dir, "../plugin/shared/pass-env.ts"))};
+console.log(Object.keys(process.env).filter(isPassEnv).join(","));
+`,
+    );
+    const fixture = join(scratch, "pass-env.test.ts");
+    writeFileSync(
+      fixture,
+      `
+      import { expect, test } from "bun:test";
+      import { expectSpawnExit } from ${JSON.stringify(join(import.meta.dir, "test-helpers/expect-spawn-exit.ts"))};
+      import { isPassEnv } from ${JSON.stringify(join(import.meta.dir, "../plugin/shared/pass-env.ts"))};
+      test("no drive or pass variable reaches the test process", () => {
+        expect(Object.keys(process.env).filter(isPassEnv)).toEqual([]);
+        const result = Bun.spawnSync(
+          [process.execPath, ${JSON.stringify(childProbe)}],
+          process.env.PROBE_EXPLICIT_ENV === "1" ? { env: { ...process.env } } : {});
+        expectSpawnExit(result, 0);
+        expect(new TextDecoder().decode(result.stdout).trim()).toBe("");
+      });
+    `,
+    );
+    for (const mixedCase of [false, true]) {
+      const hostile = Object.fromEntries(
+        [
+          ...PASS_ENV_VARIABLES.map((name) => [name, "leaked"] as const),
+          ...PASS_ENV_PREFIXES.map(
+            (prefix) => [`${prefix}PROBE`, "leaked"] as const,
+          ),
+        ].map(([name, value]) => [
+          mixedCase ? name.toLowerCase() : name,
+          value,
+        ]),
+      );
+      // The preload cleans JavaScript's environment. Bun's implicit spawn
+      // environment retains startup values, so the runner also starts the
+      // test process with an explicitly clean environment.
+      for (const runner of [false, true]) {
+        const command = runner
+          ? [process.execPath, join(import.meta.dir, "../scripts/test.ts")]
+          : [process.execPath, "test"];
+        const result = Bun.spawnSync(
+          [
+            ...command,
+            "--preload",
+            join(import.meta.dir, "test-env-preload.ts"),
+            fixture,
+          ],
+          {
+            cwd: scratch,
+            env: {
+              ...withoutLeakyGitEnv(),
+              ...hostile,
+              CI: "1",
+              PROBE_EXPLICIT_ENV: runner ? "0" : "1",
+            },
+            timeout: 30_000,
+          },
+        );
+        expectSpawnExit(
+          result,
+          0,
+          mixedCase ? "mixed-case pass variables" : "pass variables",
         );
       }
     }

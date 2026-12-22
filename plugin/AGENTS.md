@@ -139,8 +139,7 @@ bun test --timeout 60000 plugin/skills/<skill>/__tests__/<file>.test.ts
 ```
 
 Run the test files for what you changed and let CI's shards run the full
-`drive-pr` suite. Inside a running drive, clear inherited `DRIVE_PR_*` vars
-first (`env $(env | grep -o '^DRIVE_PR_[A-Z_]*' | sed 's/^/-u /') bun test …`).
+`drive-pr` suite.
 
 ## Changing `drive-pr`
 
