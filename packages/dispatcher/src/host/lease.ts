@@ -271,7 +271,8 @@ export function keepLease(
     renewNow: () => wake.abort(),
     /** Aborts when a lease state change unblocks a waiting publication. */
     wakeSignal: () => unblocked.signal,
-    /** The worker has ended. Only the hub's word ends the attempt from now. */
+    /** The worker has ended. Only the hub's word ends the attempt from now,
+     * so this is said before the hub is told, which may wait while it is away. */
     workerEnded() {
       hasWorker = false;
       clearTimeout(cutoff);
