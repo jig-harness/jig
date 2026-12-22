@@ -541,3 +541,22 @@ test("a device clock put forward does not leave the page behind for the session"
     viewer.dispose();
   }
 });
+
+test("consecutive old replies reuse the calibrated grant", async () => {
+  const { viewer, hellos } = followed(({ nth, reply }) =>
+    reply({
+      cursor: `old-${nth}`,
+      streamSeq: heartbeat.streamSeq + nth,
+      serverTimeMs: hello.serverTimeMs - 60_000,
+      updates: [{ ...ready, evidenceRevision: 9 + nth }],
+    }),
+  );
+  try {
+    viewer.setActive(true);
+    const old = await until(viewer, (state) => state.view?.cursor === "old-3");
+    expect(old.phase).toBe("catching-up");
+    expect(hellos()).toBe(2);
+  } finally {
+    viewer.dispose();
+  }
+});

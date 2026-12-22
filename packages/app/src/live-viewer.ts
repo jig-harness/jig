@@ -9,11 +9,7 @@ import type {
   WorkListRequest,
 } from "@jig/protocol/contract";
 import type { PushSubscribeRequest } from "@jig/protocol/web-push";
-import {
-  currentApproval,
-  mergeDeadline,
-  ServerClock,
-} from "./merge-evidence.ts";
+import { ServerClock } from "./merge-evidence.ts";
 import {
   diagnostic,
   diagnosticDetail,
@@ -56,6 +52,7 @@ import {
   healthPages,
 } from "./viewer-rules.ts";
 import { AnswerAge, isFresh } from "./answer-age.ts";
+import { expiryDelay } from "./viewer-expiry.ts";
 import { deviceNow } from "./wall-time.ts";
 
 export type { LiveState };
@@ -640,17 +637,21 @@ export class LiveViewer {
   async #follow(signal: AbortSignal, waitMs: number): Promise<void> {
     let failures = 0;
     let restarted = false;
+    let reuseGrant = false;
     if (waitMs > 0) await pause(waitMs, signal);
     while (!signal.aborted) {
       try {
-        await this.#consume(signal, () => {
+        await this.#consume(signal, reuseGrant, () => {
           failures = 0;
           restarted = false;
         });
-        // Its last answer was old: the Hub is behind, or a clock moved.
+        // Check the clock after the first old answer. If the feed stays
+        // behind, retry it under the same grant until calibration is due.
+        reuseGrant = this.#age.canReuseGrant(failures);
         await this.#pauseAfter(++failures, 0, signal);
       } catch (error) {
         if (signal.aborted) return;
+        reuseGrant = false;
         this.#recordRefusal(error);
         // The Hub is there and only asks for a new start, so start at once. One
         // that asks again before it has served anything gets a pause.
@@ -694,13 +695,16 @@ export class LiveViewer {
     return true;
   }
 
-  async #consume(signal: AbortSignal, onCommit: () => void): Promise<void> {
-    const authority = await this.#hello(signal);
+  async #consume(
+    signal: AbortSignal,
+    reuseGrant: boolean,
+    onCommit: () => void,
+  ): Promise<void> {
+    const authority = await this.#session(signal, reuseGrant);
     const capabilities = authority.capabilities;
     if (!this.#resumes && !(await this.#replace(authority, signal)))
       return await this.#followList(capabilities, signal, onCommit);
-    // Asked of every answer: one made long ago confirms nothing, and Relay says
-    // hello again before the next.
+    // An old answer confirms nothing and leaves the next poll unheld.
     let fresh = false;
     const opened = this.#clock.mark();
     while (!signal.aborted) {
@@ -790,7 +794,8 @@ export class LiveViewer {
     }
   }
 
-  async #hello(signal: AbortSignal): Promise<Authority> {
+  async #session(signal: AbortSignal, reuseGrant: boolean): Promise<Authority> {
+    if (reuseGrant && this.#authority) return this.#authority;
     this.#assertRetryReady();
     const asked = this.#age.ask();
     const reply = await this.#protocol.read(
@@ -978,21 +983,12 @@ export class LiveViewer {
       }
     }
     if (!this.#authority) return;
-    let next = this.#grantUntil;
-    for (const row of this.#view?.rows.values() ?? []) {
-      const readiness = mergeDeadline(row);
-      const approval = currentApproval(row)?.expiresAtMs;
-      if (readiness !== undefined && readiness > state.now)
-        next = Math.min(next, readiness);
-      if (approval != null && approval > state.now)
-        next = Math.min(next, approval);
-    }
     this.#timer = setTimeout(
       () => {
         if (this.#clock.now() >= this.#grantUntil) this.reauthenticate();
         else this.#emit();
       },
-      Math.min(2_147_483_647, Math.max(0, Math.ceil(next - state.now))),
+      expiryDelay(state.view?.rows.values() ?? [], this.#grantUntil, state.now),
     );
   }
 }
