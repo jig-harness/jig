@@ -118,16 +118,16 @@ test("a lost right to read is said at once", () => {
 });
 
 test("the word asks to be painted again when its quiet time is over", async () => {
-  let painted = 0;
-  const word = new ConnectionWord(() => {
-    painted += 1;
-  });
-  word.update({ ...returning, confirmedAtMs: Date.now() });
+  let mark = "";
+  const word = new ConnectionWord(() => paint());
+  // A timer may fire just before its time, and the page then paints twice.
+  const paint = () => {
+    ({ mark } = word.update({ ...returning, confirmedAtMs: Date.now() }));
+  };
+  paint();
+  expect(mark).toBe("quiet");
   const deadline = performance.now() + QUIET_MS + 3_000;
-  while (!painted && performance.now() < deadline) await Bun.sleep(20);
-  expect(painted).toBe(1);
-  expect(word.update({ ...returning, confirmedAtMs: Date.now() }).mark).toBe(
-    "catching-up",
-  );
+  while (mark === "quiet" && performance.now() < deadline) await Bun.sleep(20);
+  expect(mark).toBe("catching-up");
   word.dispose();
 });

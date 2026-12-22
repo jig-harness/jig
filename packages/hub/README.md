@@ -1243,13 +1243,18 @@ before the write, the publisher reads every open issue that the merge would
 close: those linked to the pull request, and those that a closing keyword
 names in a commit message that lands. The merge waits with `operator-steps`
 when such an issue has the manual-operations label or an unticked operator
-checklist, when `plan_epic.ops_check_command` is configured, or when the base
-branch's configuration can't be read. Replace the closing link with `Refs` to
-let the merge go on and leave the issue open.
+checklist, when `plan_epic.ops_check_command` is configured, or when the
+configuration can't be read. That configuration is the base branch's, and for
+an issue of another repository the one on that repository's default branch.
+Replace the closing link with `Refs` to let the merge go on and leave the
+issue open.
 
 The merge App needs no access to issues for this. The publisher's own token
-reads them, so it needs read access to issues on a host that sends merges.
-Without it the merge waits with `issue-unread`.
+reads them, so it needs read access to issues on a host that sends merges,
+and for an issue of another repository read access to that repository's issues
+and contents. The merge waits with `issue-unread` for an issue that the token
+can't read. A number in a commit message holds nothing when GitHub says that
+the issue was deleted, or when it is above the repository's newest number.
 
 Each press stays valid until its turn. When an earlier merge moves the base
 branch, a waiting press is pinned to the new base and judged again there: its

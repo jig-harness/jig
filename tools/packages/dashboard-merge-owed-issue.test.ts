@@ -47,6 +47,10 @@ function github() {
     config: undefined as string | undefined,
     squashOnly: false,
     issuesUnread: false,
+    /** The configuration of each other repository that the token may read. */
+    others: {} as Record<string, string | null>,
+    /** The newest number of each repository whose issues it may list. */
+    newest: { [REPO]: 8 } as Record<string, number>,
     sent: [] as unknown[],
     onRead: undefined as (() => void) | undefined,
   };
@@ -62,11 +66,32 @@ function github() {
       }
     );
   };
+  function otherRules(repo: string) {
+    const text = state.others[repo];
+    if (text === undefined)
+      return Response.json({
+        data: { repository: null },
+        errors: [{ type: "NOT_FOUND" }],
+      });
+    const object = { __typename: "Blob", oid: BASE, isTruncated: false, text };
+    const file = text === null ? null : { object };
+    return Response.json({
+      data: { repository: { defaultBranchRef: { target: { file } } } },
+    });
+  }
+  function newestIssue(repo: string) {
+    const number = state.newest[repo];
+    return number === undefined
+      ? Response.json({}, { status: 404 })
+      : Response.json([{ number }]);
+  }
   function graphql(init?: RequestInit) {
     const { query, variables } = JSON.parse(String(init?.body)) as {
       query: string;
-      variables: { commits?: string };
+      variables: { owner: string; name: string; commits?: string };
     };
+    if (query.includes("JigIssueRules"))
+      return otherRules(`${variables.owner}/${variables.name}`);
     const readsIssues = query.includes("closingIssuesReferences");
     if (readsIssues) state.onRead?.();
     if (readsIssues && state.issuesUnread)
@@ -141,6 +166,11 @@ function github() {
         state.sent.push(JSON.parse(String(init.body)));
         return Response.json({}, { status: 405 });
       }
+      const [, listed] =
+        /^\/repos\/(.+)\/issues\?state=all&sort=created&direction=desc&per_page=1$/.exec(
+          path,
+        ) ?? [];
+      if (listed) return newestIssue(listed);
       const [, repo, number] =
         /^\/repos\/(.+)\/issues\/(\d+)$/.exec(path) ?? [];
       const shown = issue(`${repo}#${number}`);
@@ -220,6 +250,8 @@ test("a step added between the reservation and the send stops the send", async (
 });
 
 const OPS = "plan_epic: { ops_check_command: [bun, ops.ts] }\n";
+const BY_HAND =
+  "issue_tracker: { adapter: github, labels: { manual_ops: by-hand } }\n";
 const CASES: [string, Partial<ReturnType<typeof github>["state"]>, string][] = [
   ["a clean issue", { issues: { [`${REPO}#7`]: {} } }, "ready"],
   [
@@ -246,8 +278,7 @@ const CASES: [string, Partial<ReturnType<typeof github>["state"]>, string][] = [
     "the repository's own label",
     {
       issues: { [`${REPO}#7`]: { labels: [{ name: "by-hand" }] } },
-      config:
-        "issue_tracker: { adapter: github, labels: { manual_ops: by-hand } }\n",
+      config: BY_HAND,
     },
     "operator-steps",
   ],
@@ -265,7 +296,45 @@ const CASES: [string, Partial<ReturnType<typeof github>["state"]>, string][] = [
   ["a token that may not read issues", { issuesUnread: true }, "issue-unread"],
   [
     "an owing issue of another repository",
-    { body: "Closes other/tracker#3", issues: { "other/tracker#3": OWED } },
+    {
+      body: "Closes other/tracker#3",
+      issues: { "other/tracker#3": OWED },
+      others: { "other/tracker": null },
+    },
+    "operator-steps",
+  ],
+  [
+    "a clean issue of another repository",
+    {
+      body: "Closes other/tracker#3",
+      issues: { "other/tracker#3": {} },
+      others: { "other/tracker": null },
+      // The rules of the base branch are not for that issue.
+      config: OPS,
+    },
+    "ready",
+  ],
+  [
+    "an issue with the label of its own repository",
+    {
+      body: "Closes other/tracker#3",
+      issues: { "other/tracker#3": { labels: [{ name: "by-hand" }] } },
+      others: { "other/tracker": BY_HAND },
+    },
+    "operator-steps",
+  ],
+  [
+    "an issue whose own repository has an ops check",
+    {
+      body: "Closes other/tracker#3",
+      issues: { "other/tracker#3": {} },
+      others: { "other/tracker": OPS },
+    },
+    "operator-steps",
+  ],
+  [
+    "an issue whose repository does not show its rules",
+    { body: "Closes other/tracker#3", issues: { "other/tracker#3": {} } },
     "operator-steps",
   ],
 ];
@@ -290,4 +359,17 @@ test("only the commit messages that reach the default branch count", async () =>
   expect(await inspect()).toMatchObject({ code: "operator-steps" });
   state.title = `Ship, resolves https://elsewhere.example/${REPO}/issues/7`;
   expect(await inspect()).toMatchObject({ kind: "ready" });
+});
+
+test.each([
+  ["a number that its repository has not reached", "Fixes #9", "ready"],
+  ["the newest number, which GitHub does not show", "Fixes #8", "issue-unread"],
+  ["an issue of a hidden repository", "Fixes other/private#3", "issue-unread"],
+])("a commit message that names %s", async (_name, message, expected) => {
+  const { state, inspect } = github();
+  state.commits = [[message]];
+  const read = await inspect();
+  expect(read.kind === "waiting" ? read.code : read.kind).toBe(
+    expected as never,
+  );
 });

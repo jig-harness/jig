@@ -7,7 +7,14 @@ import type {
   PublisherMergeReply,
   PublisherMergeRequest,
 } from "@jig/protocol/contract";
-import { type Answer, type Json, nodes, record } from "./merge-answers.ts";
+import {
+  type Answer,
+  fileOf,
+  type Json,
+  nodes,
+  record,
+  sha,
+} from "./merge-answers.ts";
 import { closingWait } from "./merge-closes.ts";
 
 export type Target = Extract<
@@ -84,8 +91,6 @@ const waiting = (code: MergeWaitCode, reason?: string): Inspection => ({
   ...(reason === undefined ? {} : { reason }),
 });
 
-const sha = (value: unknown): value is string =>
-  typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const branchPath = (name: string) =>
   name.split("/").map(encodeURIComponent).join("/");
 const BYTES = 1024 * 1024;
@@ -253,21 +258,9 @@ function configuredMethod(
 ):
   | { readonly ok: true; readonly method?: MergeMethod }
   | { readonly ok: false } {
-  if (!("file" in baseTarget)) return { ok: false };
-  if (baseTarget.file === null) return { ok: true };
-  const file = asObject(baseTarget.file);
+  const file = fileOf(baseTarget);
   if (!file) return { ok: false };
-  const blob = asObject(file.object);
-  if (
-    !blob ||
-    !sha(blob.oid) ||
-    blob.__typename !== "Blob" ||
-    blob.isTruncated !== false ||
-    typeof blob.text !== "string" ||
-    blob.text.length > 256_000
-  )
-    return { ok: false };
-  return methodFromYaml(blob.text);
+  return file.text === undefined ? { ok: true } : methodFromYaml(file.text);
 }
 
 /** The text of that file in a comparison that is ready, undefined without one. */

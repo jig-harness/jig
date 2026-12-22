@@ -19,3 +19,20 @@ export function nodes(value: unknown): readonly unknown[] | undefined {
     ? connection.nodes
     : undefined;
 }
+
+export const sha = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+
+/** The text of the `file` that a commit shows, without one when the commit has
+ * no such file, or undefined unless GitHub shows all of it. */
+export function fileOf(commit: Json): { readonly text?: string } | undefined {
+  if (commit.file === null) return {};
+  const blob = record(record(commit.file).object);
+  return sha(blob.oid) &&
+    blob.__typename === "Blob" &&
+    blob.isTruncated === false &&
+    typeof blob.text === "string" &&
+    blob.text.length <= 256_000
+    ? { text: blob.text }
+    : undefined;
+}

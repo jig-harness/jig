@@ -26,6 +26,8 @@ release: minor
   issue's description is missing from them. A merge from the dashboard into
   the default branch waits while it would close an issue that may still owe a
   step, also for a pull request opened earlier, and the Merge page says what to
-  change. The host reads those issues with its publisher token, so give that
-  token read access to issues before you update a host that sends merges:
-  without it, these merges wait.
+  change. An issue of another repository follows that repository's own
+  `.config/jig.yaml`. The host reads those issues with its publisher token, so
+  give that token read access to issues, and to the contents of other
+  repositories whose issues your merges close, before you update a host that
+  sends merges: without it, these merges wait.
