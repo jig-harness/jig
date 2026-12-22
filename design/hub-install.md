@@ -95,6 +95,7 @@ Paste token 2 (hidden):
 The agents' sign-in. In another terminal run: claude setup-token
 Paste the token it shows (hidden):
   ok  acme/app is this hub's to work on; its clone is ready
+This machine joins for acme/app, one agent at a time, no owner duties. Join? [Y/n]
 Waiting for the six minutes to end (2:41 left)
   ok  alice@example.com (your Tailscale login) may open the dashboard
   ok  this machine joined: code 7KQ-2M, keys sha256:a1…07 and sha256:9e…c4
@@ -109,12 +110,10 @@ Jig is running.
   Again       run the same command: it finishes what is missing
 ```
 
-Defaults: one agent at a time, the model and limits the
-[host guide](../packages/hub/README.md#run-work-on-a-host) recommends. Codex
-signs in by device login as `jig-agents` instead of the paste. A run without a
-terminal takes every answer as an option and each secret as a file. A Claude
-setup token cannot be checked without running work, so the first dispatched
-issue is its check.
+Defaults: one agent, the model and limits the [host guide](../packages/hub/README.md#run-work-on-a-host)
+recommends. Codex signs in by device login as `jig-agents` instead. A run
+without a terminal takes answers as options and secrets as files. A Claude
+token cannot be checked without running work: the first issue checks it.
 
 ## The steps, and what running again does
 
@@ -138,7 +137,8 @@ unit of the same name without it stops the run, and nothing is overwritten.
 | Source in `hub.json`, restart, `bind-source` | A second `bind` changes nothing. |
 | `jig-agents`: `jig install`, `gh`, clone, `host.json`, `publisher.json`, `agent.env` | Clone made under a temporary name; files written whole. |
 | After the wait: `allow` | Grants the same scope again. |
-| `join`, then `approve` with the printed code and fingerprints | Enrolled: skipped. A join or approval never redeemed ends with its code after ten minutes; then it joins again. |
+| `join`, then `approve` once `joins` shows that code with the confirmed scope and both printed fingerprints | Enrolled: skipped. A host in `hosts` under this machine's label that the dispatcher does not hold (approved, never redeemed) is revoked first; then it joins again. |
+| Renewal: host key and grants last 90 days | In the last 14 days a run does `rotate`, `grant` and `allow` again; the end screen and each run print the date. A timer is later. |
 | The dispatcher's printed `unit` | Enabled again. |
 
 The grant is the front guide's: `work.read`, `work.operate`, `health.read`,
@@ -163,7 +163,7 @@ files ([isolation](../packages/README.md#the-agents-isolation)).
 | Front secret, unused webhook secret | `jig-hub`, `0600` | Made in place | `jig-hub` (hub and front), root |
 | GitHub read token | `jig-hub` (source token file), `jig-agents` (`gh`, clone fetch) | Paste, runtime file, `sudo install`; `gh` reads the file inside the account | The person's account during the install, both accounts, root |
 | GitHub publish token | `jig-agents`, `publisher.json`'s `tokenFile` | Same | The person's account during the install, `jig-agents`, root; not the hub, not the agents |
-| Claude setup token | `jig-agents`, `agent.env` `0600` | Printed in the person's terminal, then as above | The person, `jig-agents`, root, and the agent it signs in |
+| Claude setup token | `jig-agents`, `agent.env` `0600`, which the unit reads into the dispatcher's environment, as today | Printed in the person's terminal, then as above | The person, `jig-agents`, root, and the agent it signs in |
 | Codex sign-in | `jig-agents`, `CODEX_HOME` `0700` | Device login as `jig-agents` | `jig-agents`, root, the agent |
 | Host keys | `jig-agents`, `~/.jig/dispatcher` | Made by `join` in place | `jig-agents`, root |
 
