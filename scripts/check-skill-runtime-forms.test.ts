@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { markdownBlocks } from "../lib/files.ts";
 import {
   checkSkillRuntimeForms,
   formFindings,
@@ -376,12 +377,17 @@ test("a code span of another length or on another line is read as CommonMark doe
   const fallback = "plain-text numbered question, marked as the default";
   // A longer run is no closer: the comment is real and hides the fallback.
   expect(
-    arbiter(`Use AskUserQuestion \`x <!-- ${fallback} \`\`\` z\n`),
+    arbiter(`Use AskUserQuestion \`x <!-- ${fallback} --> \`\`\` z\n`),
   ).toEqual(["question-form"]);
-  // A span that closes on the next line holds the opener: the fallback shows.
+  // Under CommonMark, block precedence separates a line-start comment block
+  // from a paragraph with an unclosed tick; a non-line-start comment inside a
+  // multiline code span stays literal text.
   expect(arbiter(`Use AskUserQuestion \`x\n<!-- ${fallback} \` end\n`)).toEqual(
-    [],
+    ["question-form"],
   );
+  expect(
+    arbiter(`Use AskUserQuestion \`x\nfoo <!-- ${fallback} \` end\n`),
+  ).toEqual([]);
 });
 
 test("unmatched brackets, ticks and openers scan in linear time", () => {
@@ -476,7 +482,21 @@ test("fences inside quotes and list items are one block, and a fence does not le
   expect(rules(`> \`\`\`\n> Use ${q}.\n${fallback}\n`)).toEqual([
     "question-form",
   ]);
-  // Container-relative indentation: four spaces under a two-column item.
+  // Container-relative indentation: two spaces under a two-column item is a
+  // list-nested fence, not top-level indented code.
+  const nestedFence = `- item\n\n  \`\`\`\n  Use ${q}.\n  ${fallback}\n  \`\`\`\n`;
+  expect(rules(nestedFence)).toEqual([]);
+  expect(
+    markdownBlocks(nestedFence).map(({ line, code, text }) => ({
+      line,
+      code,
+      text,
+    })),
+  ).toEqual([
+    { line: 1, code: false, text: "item" },
+    { line: 3, code: true, text: `Use ${q}. ${fallback}` },
+  ]);
+  // Four spaces under a two-column item is still a fence inside the item.
   expect(
     rules(`- item\n\n    \`\`\`\n    Use ${q}.\n    ${fallback}\n    \`\`\`\n`),
   ).toEqual([]);
@@ -487,6 +507,11 @@ test("a quoted paragraph's lazy continuation stays in its block", () => {
   const fallback = "plain-text numbered question, marked as the default";
   expect(rules(`> Use ${q}.\n${fallback}\n`)).toEqual([]);
   expect(rules(`> Use ${q}.\n\n${fallback}\n`)).toEqual(["question-form"]);
+  // Lazy continuation lines indented four spaces or shaped like setext stays in the quote.
+  expect(rules(`> Use ${q}.\n    # ${fallback}\n`)).toEqual([]);
+  expect(rules(`> Use ${q}.\n=\n${fallback}\n`)).toEqual([]);
+  // A quoted table's delimiter row does not accept unquoted lazy continuations.
+  expect(rules(`> a | b\n> --|--\nUse ${q}.\n${fallback}\n`)).toEqual([]);
 });
 
 test("a table ends at a block that starts after it, and cells must match the header", () => {
@@ -498,10 +523,23 @@ test("a table ends at a block that starts after it, and cells must match the hea
     `- ${fallback} | y\n`,
     `> ${fallback} | y\n`,
     `\`\`\`\n${fallback} | y\n\`\`\`\n`,
-  ])
+  ]) {
     expect(rules(`${header}Use ${q}. | x\n${after}`)).toEqual([
       "question-form",
     ]);
+    const blocks = markdownBlocks(`${header}Use ${q}. | x\n${after}`);
+    expect(blocks.map((b) => b.line)).toEqual([1, 3, 4]);
+  }
+  // A multiline construct after a table keeps its own block.
+  expect(rules(`${header}c | d\n2) Use ${q}.\n   ${fallback}\n`)).toEqual([]);
+  expect(rules(`${header}c | d\n> Use ${q}.\n> ${fallback}\n`)).toEqual([]);
+  expect(
+    rules(`${header}c | d\n\`\`\`\nUse ${q}.\n${fallback}\n\`\`\`\n`),
+  ).toEqual([]);
+  // Extra cells past the header width are dropped by GFM tables.
+  expect(rules(`${header}Use ${q}. | x | ${fallback}\n`)).toEqual([
+    "question-form",
+  ]);
   // A delimiter row with another cell count does not start a table.
   expect(rules(`a | b | c\n--|--\nUse ${q}.\n${fallback}\n`)).toEqual([]);
 });
@@ -522,4 +560,69 @@ test("HTML comments inside code spans and container fences stay literal text", (
       `- item\n\n    \`\`\`\n    <!-- Use ${q}. -->\n    \`\`\`\n\n${fallback}\n`,
     ),
   ).toEqual(["question-form"]);
+});
+
+test("CommonMark block precedence handles empty items, spaced breaks, comments, HTML blocks, tabs, depth, CR, fences, and definitions", () => {
+  const q = "AskUserQuestion";
+  const fallback = "plain-text numbered question, marked as the default";
+  // Empty list item followed by blank line and 4-space indented code (CommonMark example 280).
+  expect(rules(`-\n\n    <!-- Use ${q}. -->\n`)).toEqual(["question-form"]);
+  // Spaced thematic breaks take precedence over list opening (CommonMark example 60).
+  for (const br of ["* * *", "- - -"])
+    expect(rules(`${br}\n\n    <!-- Use ${q}. -->\n`)).toEqual([
+      "question-form",
+    ]);
+  // Visible text after closing comment marker stays visible.
+  expect(rules(`<!-- note --> Ask with ${q}.\n`)).toEqual(["question-form"]);
+  expect(rules(`<!--\nnote\n--> Ask with ${q}.\n`)).toEqual(["question-form"]);
+  // Other HTML blocks (e.g. <div>) interrupt paragraphs.
+  expect(rules(`Ask with ${q}.\n<div>\n${fallback}\n</div>\n`)).toEqual([
+    "question-form",
+  ]);
+  // Nested list items keep lazy continuation for the innermost paragraph.
+  expect(rules(`- - Ask with ${q}.\n${fallback}\n`)).toEqual([]);
+  // Tab stops follow CommonMark 4-column stops in lists and quotes.
+  expect(rules(`-\t\`\`\`\n    Use ${q}.\n  ${fallback}\n`)).toEqual([
+    "question-form",
+  ]);
+  expect(rules(`>\t    <!-- Use ${q}. -->\n`)).toEqual(["question-form"]);
+  // Deep quote nesting preserves fenced code blocks instead of falling back to prose.
+  const deepQuote = "> ".repeat(65);
+  expect(
+    rules(
+      `${deepQuote}\`\`\`\n${deepQuote}<!-- Use ${q}. -->\n${deepQuote}\`\`\`\n`,
+    ),
+  ).toEqual(["question-form"]);
+  // Lone CR line endings separate blocks and preserve line numbers.
+  const crFindings = formFindings(
+    "plugin/skills/x/SKILL.md",
+    `intro\r\rUse ${q}.\r\r${fallback}\r`,
+    true,
+  );
+  expect(crFindings.map((f) => ({ rule: f.rule, line: f.line }))).toEqual([
+    { rule: "question-form", line: 3 },
+  ]);
+  // Fence info strings are excluded from scanned code body while keeping the opening line anchor.
+  expect(rules(`\`\`\`${q}\nbody\n\`\`\`\n`)).toEqual([]);
+  expect(rules(`\`\`\`${fallback}\nUse ${q}.\n\`\`\`\n`)).toEqual([
+    "question-form",
+  ]);
+  expect(
+    markdownBlocks(`\`\`\`js\nbody\n\`\`\`\n`).map(({ line, code, text }) => ({
+      line,
+      code,
+      text,
+    })),
+  ).toEqual([{ line: 1, code: true, text: "body" }]);
+  // Link reference definitions are invisible and resolve reference links.
+  expect(rules(`[${q}]: /tool\n`)).toEqual([]);
+  expect(
+    rules(
+      "Delegate to [the arbiter][ra].\n\n[ra]: ../../agents/review-arbiter.md\n",
+    ),
+  ).toEqual(["subagent-form"]);
+  // Repeated line-start comments after an unmatched backtick run in linear time.
+  const started = performance.now();
+  rules(`Use ${q} \`tick\n${"<!-- x\n".repeat(4000)}`);
+  expect(performance.now() - started).toBeLessThan(2000);
 });

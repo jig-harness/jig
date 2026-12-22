@@ -21,7 +21,14 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
 import { cli } from "../lib/cli.ts";
-import { fenceAfter, markdownBlocks, walk } from "../lib/files.ts";
+import {
+  EOL,
+  fenceAfter,
+  type MarkdownBlock,
+  type MarkdownInline,
+  markdownBlocks,
+  walk,
+} from "../lib/files.ts";
 import {
   couldNotCheck,
   type Finding,
@@ -239,9 +246,11 @@ export function withoutFrontmatter(source: string): string {
   return withoutComments(frontmatterBody(source));
 }
 
+const EOL_SPLIT = new RegExp(EOL);
+
 /** `source` with its YAML frontmatter lines kept as blanks, comments untouched. */
 function frontmatterBody(source: string): string {
-  const lines = source.split(/\r?\n/);
+  const lines = source.split(EOL_SPLIT);
   if (lines[0] !== "---") return source;
   const end = lines.indexOf("---", 1);
   if (end < 0) return source;
@@ -326,7 +335,7 @@ function questionFindings(file: string, blocks: Paragraph[]): Finding[] {
 // The exact agent: its ID, or the basename of its file, never a longer name
 // (`jig:review-arbiter-sandbox`, `review-arbiter_sandbox`, `archived-review-arbiter.md`,
 // `review-arbiter.md.bak`) and never a possessive (`jig:review-arbiter's`).
-// Run on text `recipientText` has already reduced to plain words.
+// Run on text `recipientTextFromInlines` has already reduced to plain words.
 const AGENT = String.raw`(?<![\w-])(?:jig:review-arbiter|review-arbiter\.md)(?![\w-]|\.\w|['\u2019]s\b)`;
 // The words that may name the recipient before its ID: an article, and the
 // words agent or Review Arbiter. Anything else (a maintainer, a clause such as
@@ -343,8 +352,6 @@ const HANDS_OVER = new RegExp(
   "i",
 );
 
-const UNDERSCORE = /(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g;
-
 /** Whether a link destination names the agent's own file, by its whole basename. */
 function namesAgentFile(destination: string): boolean {
   const target = (
@@ -357,186 +364,32 @@ function namesAgentFile(destination: string): boolean {
 }
 
 /**
- * Every code span of a text as `[start, end)` ranges, in one left-to-right
- * pass: a backslash escapes the next character outside a span, and a run with
- * no closer of its length is literal.
+ * Parsed inline content reduced to the words a reader sees, for recognising a
+ * recipient: a link to the agent's own file becomes that file's name (its
+ * label is prose), any other link keeps its label and loses its destination,
+ * and code spans keep their parsed content verbatim.
  */
-function codeSpans(
-  text: string,
-  runs: ReturnType<typeof runMatcher>,
-): [number, number][] {
-  const spans: [number, number][] = [];
-  for (let i = 0; i < text.length; ) {
-    if (text[i] === "\\") i += 2;
-    else if (text[i] === "`") {
-      const close = runs.closeOf(i);
-      if (close >= 0) {
-        spans.push([i, close]);
-        i = close;
-      } else i += runLength(text, i);
-    } else i += 1;
-  }
-  return spans;
-}
-
-/** The end of the quoted string opening at `at`, or -1 if it never closes. */
-function titleEnd(text: string, at: number): number {
-  const quote = text[at];
-  for (let end = at + 1; end < text.length; end++) {
-    if (text[end] === quote) return end;
-    if (text[end] === "\\") end += 1;
-  }
-  return -1;
-}
-
-/** Which characters are inside a code span or are a backslash and what it escapes. */
-function inertCharacters(text: string, spans: [number, number][]): Uint8Array {
-  const inert = new Uint8Array(text.length);
-  for (const [start, end] of spans) inert.fill(1, start, end);
-  for (let i = 0; i < text.length; i++) {
-    if (inert[i] || text[i] !== "\\") continue;
-    inert.fill(1, i, i + 2);
-    i += 1;
-  }
-  return inert;
-}
-
-/** `at`, or the end of the link title that opens there: a quote after whitespace. */
-function afterTitle(text: string, at: number): number {
-  if ((text[at] !== '"' && text[at] !== "'") || !/\s/.test(text[at - 1] ?? ""))
-    return at;
-  const end = titleEnd(text, at);
-  return end < 0 ? at : end;
-}
-
-/**
- * Each `open` character's matching `close` index, by one stack pass that
- * skips backslash escapes and code spans: nested pairs balance, an unmatched
- * one is absent. With `titles`, a quoted string (double or single) after whitespace
- * inside an open pair (a link title) is skipped whole.
- */
-function pairsOf(
-  text: string,
-  spans: [number, number][],
-  open: string,
-  close: string,
-  titles: boolean,
-): Map<number, number> {
-  const pairs = new Map<number, number>();
-  const stack: number[] = [];
-  const inert = inertCharacters(text, spans);
-  for (let i = 0; i < text.length; i++) {
-    if (inert[i]) continue;
-    const c = text[i];
-    if (c === open) stack.push(i);
-    else if (c === close) {
-      const start = stack.pop();
-      if (start !== undefined) pairs.set(start, i);
-    } else if (titles && stack.length) i = afterTitle(text, i);
-  }
-  return pairs;
-}
-
-/** A code span's text as a reader sees it: one padding space on each side goes. */
-function spanText(raw: string): string {
-  return raw.startsWith(" ") && raw.endsWith(" ") && /[^ ]/.test(raw)
-    ? raw.slice(1, -1)
-    : raw;
-}
-
-/**
- * The links of a text by the index of their `[`, as `[label end, destination
- * end]`. A label holding another link is no link (CommonMark does not nest
- * them), so only the innermost count.
- */
-function innermostLinks(
-  brackets: Map<number, number>,
-  parens: Map<number, number>,
-): Map<number, [number, number]> {
-  const links = new Map<number, [number, number]>();
-  for (const [start, label] of [...brackets].sort((a, b) => a[0] - b[0])) {
-    const paren = parens.get(label + 1);
-    if (paren !== undefined) links.set(start, [label, paren]);
-  }
-  const starts = [...links.keys()];
-  const inner = new Map<number, [number, number]>();
-  starts.forEach((start, k) => {
-    const next = starts[k + 1];
-    const link = links.get(start) as [number, number];
-    if (next === undefined || next >= link[0]) inner.set(start, link);
-  });
-  return inner;
-}
-
-/**
- * A paragraph reduced to the words a reader sees, for recognising a recipient,
- * in one left-to-right pass: a link to the agent's own file becomes that
- * file's name (its label is prose), any other link keeps its label and loses
- * its destination, a code span keeps its contents minus the padding Markdown
- * removes, and emphasis marks outside code are dropped, so none of them
- * breaks the phrase between a verb and its recipient. Brackets and
- * parentheses are paired once for the whole text, outside code spans and link
- * titles, nested pairs included; the pass never recurses, so nesting depth
- * costs no stack.
- */
-export function recipientText(text: string): string {
-  const runs = runMatcher(text);
-  const spans = codeSpans(text, runs);
-  const links = innermostLinks(
-    pairsOf(text, spans, "[", "]", false),
-    pairsOf(text, spans, "(", ")", true),
-  );
-  // A label's closing bracket, mapped to where its link's destination ends.
-  const skipFrom = new Map<number, number>();
-  let out = "";
-  let plain = "";
-  const flush = () => {
-    out += plain.replace(/\*+/g, "").replace(UNDERSCORE, "");
-    plain = "";
-  };
-  const step = (i: number): number => {
-    const skip = skipFrom.get(i);
-    if (skip !== undefined) return skip;
-    const c = text[i] as string;
-    if (c === "\\") {
-      plain += text.slice(i, i + 2);
-      return i + 2;
-    }
-    if (c === "`") return codeAt(i);
-    const link = c === "[" ? links.get(i) : undefined;
-    if (link === undefined) {
-      plain += c;
-      return i + 1;
-    }
-    flush();
-    if (namesAgentFile(text.slice(link[0] + 2, link[1]))) {
-      out += "review-arbiter.md";
-      return link[1] + 1;
-    }
-    skipFrom.set(link[0], link[1] + 1);
-    return i + 1;
-  };
-  const codeAt = (i: number): number => {
-    const n = runLength(text, i);
-    const close = runs.closeOf(i);
-    if (close < 0) {
-      plain += text.slice(i, i + n);
-      return i + n;
-    }
-    flush();
-    out += spanText(text.slice(i + n, close - n));
-    return close;
-  };
-  for (let i = 0; i < text.length; ) i = step(i);
-  flush();
-  return out;
+function recipientTextFromInlines(inlines: MarkdownInline[]): string {
+  return inlines
+    .map((item) => {
+      if (item.kind === "text") return item.text;
+      if (item.kind === "code") return item.text;
+      return namesAgentFile(item.href)
+        ? "review-arbiter.md"
+        : recipientTextFromInlines(item.children);
+    })
+    .join("");
 }
 
 const NO_SUBAGENTS = /\bno subagents?\b/i;
 const CALLING_SESSION = /\bcalling session\b/i;
 
-function subagentFindings(file: string, blocks: Paragraph[]): Finding[] {
-  const hands = blocks.find(({ text }) => HANDS_OVER.test(recipientText(text)));
+function subagentFindings(file: string, blocks: MarkdownBlock[]): Finding[] {
+  const hands = blocks.find((block) =>
+    HANDS_OVER.test(
+      block.inlines ? recipientTextFromInlines(block.inlines) : block.text,
+    ),
+  );
   if (!hands) return [];
   const covered = blocks.some(
     ({ text }) => NO_SUBAGENTS.test(text) && CALLING_SESSION.test(text),
@@ -595,6 +448,13 @@ function pathFindings(
     }));
 }
 
+/** Every visible path a skill document writes under `${CLAUDE_SKILL_DIR}`. */
+export function visibleSkillDirPaths(source: string): string[] {
+  return skillDirPaths(markdownBlocks(frontmatterBody(source))).map(
+    ({ path }) => path,
+  );
+}
+
 /** Findings for one skill document; `skillDir` is the skill's directory. */
 export function formFindings(
   file: string,
@@ -602,14 +462,7 @@ export function formFindings(
   isEntryPage: boolean,
   skillDir?: string,
 ): Finding[] {
-  const blocks = markdownBlocks(frontmatterBody(source)).flatMap(
-    ({ text, line, code }) => {
-      const visible = (code ? text : withoutComments(text))
-        .replace(/\s+/g, " ")
-        .trim();
-      return visible ? [{ text: visible, line }] : [];
-    },
-  );
+  const blocks = markdownBlocks(frontmatterBody(source));
   return [
     ...skillDirFindings(file, blocks, isEntryPage),
     ...questionFindings(file, blocks),
