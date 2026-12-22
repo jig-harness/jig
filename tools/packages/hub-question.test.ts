@@ -246,7 +246,7 @@ test.each(["hold", "person"] as const)(
     const released = await ask(
       on.hub,
       "feed",
-      "/feed/work/release",
+      "/feed/requests/release",
       await browser(on.hub),
       frame("work.release", {
         workId: WORK_ID,
