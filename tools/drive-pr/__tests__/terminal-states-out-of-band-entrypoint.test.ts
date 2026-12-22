@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 
 import { join } from "node:path";
 
+import { FAIL_MODULE_PATH } from "./terminal-state-bare-literals.ts";
 import { closeTypeScriptService } from "./terminal-states-consistency.ts";
 import { runChapterCheck as runCheck } from "./protocol-test.ts";
 
@@ -238,6 +239,31 @@ describe("runCheck — the lease.ts + drive-status.ts out-of-band checks reach t
       ),
     );
     await withSeams(paths, async () => expect(await runCheck()).toBe(1));
+  });
+
+  test("a lease module fail(11, ...) literal fails runCheck(), while fail(SESSION_LEASE_HELD_EXIT, ...) passes", async () => {
+    // A fixture lives outside lib/state, so it names the fail module by path.
+    const cliImport = `import { fail } from "${FAIL_MODULE_PATH}";`;
+    const clean = healthyPaths();
+    clean.leaseTsSource = fixture(
+      "clean-fail-lease-source.ts",
+      `${cliImport}\n${healthyLeaseSource}export function refuse(): never { return fail(SESSION_LEASE_HELD_EXIT, "held"); }\n`,
+    );
+    await withSeams(clean, async () => expect(await runCheck()).toBe(0));
+
+    const broken11 = healthyPaths();
+    broken11.leaseTsSource = fixture(
+      "bare-11-lease-source.ts",
+      `${cliImport}\n${healthyLeaseSource}export function refuse(): never { return fail(11, "held"); }\n`,
+    );
+    await withSeams(broken11, async () => expect(await runCheck()).toBe(1));
+
+    const broken13 = healthyPaths();
+    broken13.leaseTsSource = fixture(
+      "bare-13-lease-source.ts",
+      `${cliImport}\n${healthyLeaseSource}export function refuse(): never { return fail(13, "elsewhere"); }\n`,
+    );
+    await withSeams(broken13, async () => expect(await runCheck()).toBe(1));
   });
 
   test("a missing lease.ts source file fails closed", async () => {

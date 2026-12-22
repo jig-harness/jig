@@ -280,6 +280,7 @@ describe("the pass arguments", () => {
       [
         "#!/usr/bin/env bun",
         "import { writeFileSync } from 'node:fs';",
+        "if (process.argv[2] === '--version') process.exit(0);",
         `writeFileSync(${JSON.stringify(record)}, JSON.stringify(process.argv.slice(2)));`,
       ].join("\n"),
     );

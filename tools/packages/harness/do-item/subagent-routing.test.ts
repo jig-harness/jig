@@ -187,6 +187,30 @@ describe("ci_repair role policy", () => {
     );
   });
 
+  it.each([
+    ["scout", "sonnet"],
+    ["ci_repair", "opus"],
+  ])(
+    "outputs the alias for an open %s Agent-tool model field",
+    (role, model) => {
+      const base = commit(
+        `routing:\n  subagents:\n    ${role}:\n      claude-code: ${model}\n`,
+      );
+      const result = resolveRole(role, "claude-code", {
+        DRIVE_PR_POLICY_BASE: base,
+      });
+      expectSpawnExit(
+        {
+          ...result,
+          stdout: result.stdout ?? null,
+          stderr: result.stderr ?? null,
+        },
+        0,
+      );
+      expect(JSON.parse(String(result.stdout))).toEqual({ model });
+    },
+  );
+
   it("fails closed when the driver's trusted base is unreadable", () => {
     commit("routing:\n  subagents:\n    ci_repair:\n      codex: complex\n");
     const result = resolveRole("ci_repair", "codex", {

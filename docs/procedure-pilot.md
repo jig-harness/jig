@@ -6,14 +6,9 @@ Decide separately for continuous integration (CI) test selection and documented
 machine settings. These are study instructions and synthetic examples.
 [ADR-0032](adr/ADR-0032-procedure-permissions.md) governs both sources.
 
-The [Procedures](../design/procedures.md#review) and
-[Exchange](../design/exchange.md#review) records hold the reviews of both
-designs. The build row for Exchange evaluation contributions needs an
-independent review, or a recorded disposition, before the work it touches is
-cleared. After this protocol,
-resolution with offline preview, isolation and local storage can proceed
-independently. The checks need resolution and isolation. The study needs
-all of them. Directory experiments remain separate.
+After this protocol, resolution with offline preview, isolation and local
+storage can proceed independently. The checks need resolution and isolation.
+The study needs all of them. Directory experiments remain separate.
 
 ## What goes into a case
 

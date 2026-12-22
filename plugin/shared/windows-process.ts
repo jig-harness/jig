@@ -9,6 +9,10 @@ import {
   clearProcessRegistryUnconfirmed,
 } from "./process-registry.ts";
 import {
+  createPosixCancellationTracker,
+  groupAlive,
+} from "./posix-cancellation.ts";
+import {
   reapRegisteredProcessTrees,
   stopWindowsTree,
   type WindowsTreeState,
@@ -27,6 +31,7 @@ export function windowsProcessLifecycle(
     ? { ...(env ?? process.env), [PROCESS_REGISTRY_ENV]: dir }
     : env;
   let stopping: Promise<boolean> | undefined;
+  const posix = createPosixCancellationTracker();
   let child: ChildProcess | undefined;
   let confirmedStop = false;
   let keepRegistry = false;
@@ -44,13 +49,16 @@ export function windowsProcessLifecycle(
   };
   let groupSurvived = false;
   const state: WindowsTreeState = { root: null, targets: [] };
+  const killChild = (target: ChildProcess, sig: NodeJS.Signals): void => {
+    try {
+      target.kill(sig);
+    } catch {
+      /* Already gone. */
+    }
+  };
   const killOwned = (): void => {
     if (!child || child.exitCode !== null || child.signalCode !== null) return;
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      /* The child handle has already closed. */
-    }
+    killChild(child, "SIGKILL");
   };
   const stop = (
     pid: number | undefined,
@@ -119,8 +127,18 @@ export function windowsProcessLifecycle(
     stop,
     finish,
     dispose,
-    bind: (spawned: ChildProcess) => {
+    bind: (spawned: ChildProcess, detached = false) => {
       child = spawned;
+      if (!enabled && detached && spawned.pid !== undefined) {
+        const pid = spawned.pid;
+        spawned.once("exit", () => {
+          if (groupAlive(pid)) posix.captureOnLeaderExit(pid);
+          else posix.markLeaderExited(pid);
+        });
+      }
+    },
+    posixDescendantsGone(pgid: number, timeoutSec?: number): Promise<boolean> {
+      return posix.descendantsGone(pgid, timeoutSec);
     },
     get groupSurvived() {
       return groupSurvived;
@@ -155,16 +173,21 @@ export function windowsProcessLifecycle(
         );
         return;
       }
-      try {
-        if (detached) process.kill(-pid, signal);
-        else child.kill(signal);
-      } catch {
-        try {
-          child.kill(signal);
-        } catch {
-          /* Already gone. */
-        }
+      if (detached) {
+        posix.signal(
+          [
+            {
+              pid,
+              stillOwned: () =>
+                child.exitCode === null && child.signalCode === null,
+              fallbackKill: (sig) => killChild(child, sig),
+            },
+          ],
+          signal,
+        );
+        return;
       }
+      killChild(child, signal);
     },
   };
 }

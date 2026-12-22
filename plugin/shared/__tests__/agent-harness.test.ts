@@ -6,10 +6,22 @@
  * and the drive have always run.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeCode } from "../agent-harness/claude-code.ts";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
+import {
+  CLAUDE_MODEL_ID_MIN_VERSION,
+  claudeCode,
+  claudeModelIds,
+  claudeProviderRouted,
+} from "../agent-harness/claude-code.ts";
 import { CODEX_BYPASS, codex } from "../agent-harness/codex.ts";
 import {
   type AgentHarness,
@@ -288,5 +300,323 @@ describe("Claude Code's and Codex's commands", () => {
       "gpt-x",
       "x",
     ]);
+  });
+
+  it("recognises a compatible subscription client by its version and keeps alias-only launchers", () => {
+    const account = mkdtempSync(join(tmpdir(), "jig-claude-account-"));
+    try {
+      expect(CLAUDE_MODEL_ID_MIN_VERSION).toBe("2.1.285");
+      expect(
+        claudeModelIds("/opt/claude/versions/2.1.400/claude", {
+          CLAUDE_CONFIG_DIR: account,
+        }),
+      ).toBe(true);
+    } finally {
+      rmSync(account, { recursive: true, force: true });
+    }
+    expect(claudeModelIds("/opt/claude/versions/2.1.200/claude")).toBe(false);
+    expect(claudeModelIds(undefined)).toBe(false);
+    const work = mkdtempSync(join(tmpdir(), "jig-claude-dir-"));
+    try {
+      const wrappedDir = join(work, "release-2.1.354", "bin");
+      mkdirSync(wrappedDir, { recursive: true });
+      const wrapped = writeFakeProgram(
+        join(wrappedDir, "claude"),
+        '#!/bin/sh\necho "2.1.200 (Claude Code)"\n',
+      );
+      expect(
+        claudeModelIds(
+          wrapped,
+          { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: work },
+          work,
+        ),
+      ).toBe(false);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+    expect(
+      claudeModelIds("/opt/claude/versions/2.1.354/claude", {
+        ANTHROPIC_BASE_URL: "https://gateway.example.test",
+      }),
+    ).toBe(false);
+    expect(
+      claudeModelIds("/opt/claude/versions/2.1.354/claude", {
+        JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
+      }),
+    ).toBe(false);
+    expect(
+      claudeModelIds("/opt/claude/versions/2.1.354/claude", {
+        CLAUDE_CODE_USE_BEDROCK: "1",
+      }),
+    ).toBe(false);
+  });
+
+  it("uses the launcher on PATH even when the parent reports a version", () => {
+    const bin = mkdtempSync(join(tmpdir(), "jig-claude-bin-"));
+    const account = join(bin, "account");
+    mkdirSync(account);
+    const writesLauncher = (body: string) =>
+      writeFakeProgram(join(bin, "claude"), `#!/bin/sh\n${body}\n`);
+    const reports = (version: string) =>
+      writesLauncher(`[ "$1" = --version ] && echo '${version} (Claude Code)'`);
+    const ids = (env: Record<string, string> = {}) =>
+      claudeModelIds(
+        "claude",
+        { PATH: bin, CLAUDE_CONFIG_DIR: account, ...env },
+        bin,
+      );
+    try {
+      for (const script of ["exit 2", "echo unknown"]) {
+        writesLauncher(script);
+        expect(
+          ids({
+            CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+            CLAUDE_CODE_VERSION: "2.1.354",
+          }),
+        ).toBe(false);
+      }
+      reports("2.1.354");
+      expect(ids()).toBe(true);
+      reports("2.1.200");
+      expect(ids()).toBe(false);
+      expect(
+        ids({ CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354" }),
+      ).toBe(false);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it("bounds the time spent on a slow executable's version probe", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-claude-probe-"));
+    try {
+      const claude = writeFakeProgram(
+        join(dir, "claude"),
+        '#!/usr/bin/env bun\nawait Bun.sleep(3000); console.log("2.1.354");\n',
+      );
+      const started = performance.now();
+      expect(
+        claudeModelIds(
+          claude,
+          { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: dir },
+          dir,
+        ),
+      ).toBe(false);
+      expect(performance.now() - started).toBeLessThan(2500);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the alias when the checkout's settings route the client elsewhere or a model mapping applies", () => {
+    const home = mkdtempSync(join(tmpdir(), "jig-claude-checkout-"));
+    const account = join(home, "account");
+    const checkout = join(home, "checkout");
+    mkdirSync(account);
+    mkdirSync(join(checkout, ".claude"), { recursive: true });
+    const env = { CLAUDE_CONFIG_DIR: account };
+    const ids = (extra: Record<string, string> = {}) =>
+      claudeModelIds(
+        "/opt/claude/versions/2.1.354/claude",
+        { ...env, ...extra },
+        checkout,
+      );
+    const checkoutSettings = (name: string, settings: unknown) =>
+      writeFileSync(join(checkout, ".claude", name), JSON.stringify(settings));
+    try {
+      expect(ids()).toBe(true);
+      expect(claudeProviderRouted(env, checkout)).toBe(false);
+      expect(ids({ ANTHROPIC_DEFAULT_OPUS_MODEL: "marker" })).toBe(false);
+      checkoutSettings("settings.json", {
+        env: { ANTHROPIC_BASE_URL: "https://gateway.example.test" },
+      });
+      expect(ids()).toBe(false);
+      expect(claudeProviderRouted(env, checkout)).toBe(true);
+      checkoutSettings("settings.json", {});
+      checkoutSettings("settings.local.json", {
+        env: { CLAUDE_CODE_USE_BEDROCK: "1" },
+      });
+      expect(claudeProviderRouted(env, checkout)).toBe(true);
+      checkoutSettings("settings.local.json", {});
+      writeFileSync(
+        join(account, "settings.json"),
+        JSON.stringify({ env: { ANTHROPIC_DEFAULT_OPUS_MODEL: "marker" } }),
+      );
+      expect(ids()).toBe(false);
+      expect(claudeProviderRouted(env, checkout)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the alias when the account's settings.json routes the client elsewhere or cannot be read", () => {
+    const home = mkdtempSync(join(tmpdir(), "jig-claude-settings-"));
+    const account = join(home, "account");
+    mkdirSync(account);
+    const settings = (text: string) =>
+      writeFileSync(join(account, "settings.json"), text);
+    const ids = () =>
+      claudeModelIds("/opt/claude/versions/2.1.354/claude", {
+        CLAUDE_CONFIG_DIR: account,
+      });
+    try {
+      settings(JSON.stringify({ env: { DISABLE_TELEMETRY: "1" } }));
+      expect(ids()).toBe(true);
+      settings(
+        JSON.stringify({
+          env: { ANTHROPIC_BASE_URL: "https://gateway.example.test" },
+        }),
+      );
+      expect(ids()).toBe(false);
+      settings(JSON.stringify({ env: { CLAUDE_CODE_USE_VERTEX: "1" } }));
+      expect(ids()).toBe(false);
+      settings("{ not json");
+      expect(ids()).toBe(false);
+      mkdirSync(join(home, ".claude"));
+      writeFileSync(
+        join(home, ".claude", "settings.json"),
+        JSON.stringify({ env: { CLAUDE_CODE_USE_FOUNDRY: "1" } }),
+      );
+      expect(
+        claudeModelIds("/opt/claude/versions/2.1.354/claude", {
+          HOME: home,
+        }),
+      ).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("omits live account credentials and config directory when probing --version", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-claude-probe-env-"));
+    const account = join(dir, "account");
+    const seen = join(dir, "seen.json");
+    mkdirSync(account);
+    try {
+      const claude = writeFakeProgram(
+        join(dir, "claude"),
+        [
+          "#!/usr/bin/env bun",
+          "import { writeFileSync } from 'node:fs';",
+          `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({`,
+          "  configDir: process.env.CLAUDE_CONFIG_DIR ?? null,",
+          "  oauth: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null,",
+          "  apiKey: process.env.ANTHROPIC_API_KEY ?? null,",
+          "  driveVar: process.env.DRIVE_PR_TEST_PROJ_DIR ?? null,",
+          "}));",
+          'console.log("2.1.354 (Claude Code)");',
+        ].join("\n"),
+      );
+      expect(
+        claudeModelIds(
+          claude,
+          {
+            PATH: process.env.PATH,
+            CLAUDE_CONFIG_DIR: account,
+            CLAUDE_CODE_OAUTH_TOKEN: "secret-oauth",
+            ANTHROPIC_API_KEY: "secret-api-key",
+            DRIVE_PR_TEST_PROJ_DIR: "/tmp/proj",
+          },
+          dir,
+        ),
+      ).toBe(true);
+      const envSeen = JSON.parse(readFileSync(seen, "utf8")) as Record<
+        string,
+        string | null
+      >;
+      expect(envSeen.configDir).not.toBe(account);
+      expect(envSeen.oauth).toBeNull();
+      expect(envSeen.apiKey).toBeNull();
+      expect(envSeen.driveVar).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("accounts for explicit --settings files, inline JSON and unreadable paths", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-claude-arg-settings-"));
+    const account = join(dir, "account");
+    const gatewayFile = join(dir, "gateway.json");
+    const mappingFile = join(dir, "mapping.json");
+    const benignFile = join(dir, "benign.json");
+    mkdirSync(account);
+    writeFileSync(
+      gatewayFile,
+      JSON.stringify({
+        env: { ANTHROPIC_BASE_URL: "https://gw.example.test" },
+      }),
+    );
+    writeFileSync(
+      mappingFile,
+      JSON.stringify({ env: { ANTHROPIC_DEFAULT_OPUS_MODEL: "marker" } }),
+    );
+    writeFileSync(
+      benignFile,
+      JSON.stringify({ env: { DISABLE_TELEMETRY: "1" } }),
+    );
+    const env = { CLAUDE_CONFIG_DIR: account };
+    const program = "/opt/claude/versions/2.1.354/claude";
+    const callIds = (argv: string[]) => claudeModelIds(program, env, dir, argv);
+    const callRouted = (argv: string[]) => claudeProviderRouted(env, dir, argv);
+    try {
+      expect(callIds([program, "--settings", benignFile, "-p", "hi"])).toBe(
+        true,
+      );
+      expect(callRouted([program, "--settings", benignFile, "-p", "hi"])).toBe(
+        false,
+      );
+      expect(callIds([program, "--settings", gatewayFile, "-p", "hi"])).toBe(
+        false,
+      );
+      expect(callRouted([program, "--settings", gatewayFile, "-p", "hi"])).toBe(
+        true,
+      );
+      expect(callIds([program, `--settings=${gatewayFile}`, "-p", "hi"])).toBe(
+        false,
+      );
+      expect(callIds([program, "--settings", "gateway.json", "-p", "hi"])).toBe(
+        false,
+      );
+      expect(
+        callIds([
+          program,
+          "--settings",
+          '{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}',
+          "-p",
+          "hi",
+        ]),
+      ).toBe(false);
+      expect(
+        callRouted([
+          program,
+          "--settings",
+          '{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}',
+          "-p",
+          "hi",
+        ]),
+      ).toBe(true);
+      expect(callIds([program, "--settings", mappingFile, "-p", "hi"])).toBe(
+        false,
+      );
+      expect(callRouted([program, "--settings", mappingFile, "-p", "hi"])).toBe(
+        false,
+      );
+      expect(
+        callIds([program, "--settings", join(dir, "missing.json"), "-p", "hi"]),
+      ).toBe(false);
+      expect(
+        callRouted([
+          program,
+          "--settings",
+          join(dir, "missing.json"),
+          "-p",
+          "hi",
+        ]),
+      ).toBe(true);
+      expect(callIds([program, "--settings"])).toBe(false);
+      expect(callRouted([program, "--settings"])).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

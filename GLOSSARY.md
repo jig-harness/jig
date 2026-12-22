@@ -219,7 +219,7 @@ make, use the entry's term instead.
   improvised", "no backward compatibility yet") paired with the explicit
   condition under which it flips (its *flip condition*). A disposition
   without a flip condition becomes dogma. In the Procedures pilot's records it
-  means something else: a person's decision about one *finding*.
+  means something else: a person's decision about one [*finding*](#finding).
 - **Tool delta** — a runtime-specific instruction file (`CLAUDE.md`,
   `.cursorrules`, …) carrying only what is specific to that runtime, with the
   universal instruction file brought in by the runtime's import or native
@@ -1715,14 +1715,14 @@ make, use the entry's term instead.
 
 <a id="finding"></a>
 
-- **Finding (Procedures pilot)** — one cause that a check reported in one
+- **Procedures pilot finding** — one cause that a check reported in one
   repository. Seeing the same cause again updates it rather than adding
   another.
 
 <a id="intervention"></a>
 
 - **Intervention** — in the proposed Procedures pilot, a merged change meant
-  to remove the cause of a *finding*, recorded with the goal it should meet.
+  to remove the cause of a [*finding*](#finding), recorded with the goal it should meet.
 
 <a id="recheck"></a>
 
@@ -2472,7 +2472,7 @@ make, use the entry's term instead.
   inbox and processes it into *proposed* scaffolding changes, which a human
   approves before anything is edited (self-modifying rules stay *HITL*).
 - **Reflection store** — where reflection's records accumulate, shared by
-  every repository that reflects into it: an append-only log of *findings*
+  every repository that reflects into it: an append-only log of findings
   (what a session learned about the scaffolding) and *decisions* about them,
   from which a finding's status is computed. Any store answering the same
   contract (`check`, `append`, `list`, `diagnose`) will do; a folder of files
@@ -3395,6 +3395,31 @@ make, use the entry's term instead.
   account*, the *dispatcher* reads how much of each is used, and parks the
   account until the reset of any that is spent
   ([design/provider-accounts.md](design/provider-accounts.md#usage-windows)).
+- <a id="outside-consumer"></a>**Outside consumer** — anything outside the
+  *dispatcher* that spends a subscription login one of its accounts uses, so
+  that it spends the account's *usage windows* without holding a *slot*: a
+  service such as an automated pull-request reviewer, a manual session, a host
+  without enrollment or an old client. A host names the services among them
+  in `accounts[].outside_consumers`. On `main`, the machine-file reader
+  validates those names only; in `v0.442.5`, the standalone dispatcher treated
+  an account declaring them as shared, held it closed when a readable usage
+  source could not be read, kept any configured
+  [shared-account reserve](#shared-account-reserve), and accepted
+  quota-failure reports for it. Not a *consumer repository*, which is a
+  repository that uses Jig.
+- <a id="shared-account-reserve"></a>**Shared-account reserve** — the share
+  of each *usage window* a subscription account keeps free for work outside
+  the dispatcher, such as an *outside consumer*, declared per window as
+  `accounts[].reserve`. On `main`, the machine-file reader validates that
+  mapping only; the hosted-Hub dispatcher enforces its separate per-runner
+  `reserve` (`short` and `weekly` windows in `host.json`) without raising a
+  `shared-account-quota` need. In `v0.442.5`, the standalone dispatcher
+  admitted no new launch on an account once a reserved window reached
+  `100% - reserve`, left passes already running to finish, resumed once the
+  window reset, and raised an urgent `shared-account-quota` need per account
+  and window
+  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file),
+  [design/hub-slot-pools.md](design/hub-slot-pools.md)).
 - **Harness profile** — the configuration a stage's *agent harness* runs
   with, kept apart from the host's own configuration of that harness: its
   instructions, system-prompt text, skills and the extensions it may load.

@@ -394,9 +394,19 @@ function passModel(flag: string | undefined, vendor: HarnessName): ArmModel {
       ? { model: null, source: `${harness.label}'s own choice` }
       : resolveModelValue(flag, "--pass-model", undefined, harness.runtime);
   }
+  // Keep Claude family aliases at arm time: a terminal tab starts a fresh
+  // login shell whose launcher and account can differ, so `drive.ts` resolves
+  // catalog IDs in the environment that actually launches the pass.
   return flag === undefined
-    ? configuredPassModel()
-    : resolveModelValue(flag, "--pass-model");
+    ? configuredPassModel(undefined, undefined, undefined, false)
+    : resolveModelValue(
+        flag,
+        "--pass-model",
+        undefined,
+        PASS_RUNTIME,
+        undefined,
+        false,
+      );
 }
 
 /**
@@ -497,7 +507,7 @@ async function recordTab(
   for (const line of closed) console.error(`arm-drive.ts: ${line}`);
 }
 
-export async function main(): Promise<number> {
+export async function runArmDrive(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   const inputs = await readInputs(args);
   if ("report" in inputs) return answer(inputs);
@@ -513,4 +523,4 @@ export async function main(): Promise<number> {
   return answer(await arm(inputs, deps));
 }
 
-if (import.meta.main) runMain("arm-drive.ts", main);
+if (import.meta.main) runMain("arm-drive.ts", runArmDrive);
