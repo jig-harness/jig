@@ -667,16 +667,22 @@ describe("scroll router module", () => {
     expect(h.router.currentKey()).not.toBe(unkeyedKey);
 
     // Initial fragment entry whose replaceState fails stays reachable on Back,
-    // including via hashchange without a prior popstate.
+    // including via hashchange without a prior popstate, even after a same-hash
+    // link click that triggers no navigation.
     const init = createRouterHarness({
       initialUrl: "file:///audit.html#d-M1",
       throwOnReplaceState: true,
     });
     init.scroll(310);
+    init.setLocationHash("d-M2");
     init.setThrowOnReplaceState(false);
-    init.followLink("d-M2");
+    init.followLink("d-M1");
     init.scroll(90);
     init.flushTimers();
+    init.router.beforeLinkPush("d-M1");
+    init.go(-2);
+    expect(init.scrollY).toBe(310);
+    init.go(1);
     init.goHashOnly(-1);
     expect(init.scrollY).toBe(310);
   });
