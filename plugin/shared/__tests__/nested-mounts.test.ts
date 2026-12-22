@@ -7,10 +7,12 @@ import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
   copyFileSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -423,4 +425,38 @@ wait "$child" || :
     }
   },
   15_000,
+);
+
+test.skipIf(process.platform !== "linux")(
+  "an unreadable mount table still blocks collection for a zombie leader with live threads",
+  () => {
+    const proc = mkdtempSync(join(tmpdir(), "mount-probe-proc-"));
+    const pid = String(process.pid);
+    try {
+      const entry = join(proc, pid);
+      mkdirSync(entry);
+      writeFileSync(join(entry, "status"), "State:\tZ (zombie)\nThreads:\t2\n");
+      // Give the probe a snapshot of the target's proc entries. The mount
+      // table cannot be opened, and the real PID still answers kill -0.
+      const argv = mountsArgv([pid]);
+      argv[2] = String(argv[2]).replaceAll('"/proc/$', '"$TEST_PROC/$');
+      const read = Bun.spawnSync(argv, {
+        cwd: "/",
+        env: { ...process.env, TEST_PROC: proc },
+      });
+      const nested = readNestedMounts(
+        [pid],
+        result(
+          read.exitCode ?? 1,
+          read.stdout.toString(),
+          read.stderr.toString(),
+        ),
+      );
+      expect("unknown" in nested && nested.unknown).toBe(
+        `process ${pid}'s working directory and mounts cannot be read`,
+      );
+    } finally {
+      rmSync(proc, { recursive: true, force: true });
+    }
+  },
 );
