@@ -316,6 +316,24 @@ describe("Claude Code's and Codex's commands", () => {
     }
     expect(claudeModelIds("/opt/claude/versions/2.1.200/claude")).toBe(false);
     expect(claudeModelIds(undefined)).toBe(false);
+    const work = mkdtempSync(join(tmpdir(), "jig-claude-dir-"));
+    try {
+      const wrappedDir = join(work, "release-2.1.354", "bin");
+      mkdirSync(wrappedDir, { recursive: true });
+      const wrapped = writeFakeProgram(
+        join(wrappedDir, "claude"),
+        '#!/bin/sh\necho "2.1.200 (Claude Code)"\n',
+      );
+      expect(
+        claudeModelIds(
+          wrapped,
+          { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: work },
+          work,
+        ),
+      ).toBe(false);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
     expect(
       claudeModelIds("/opt/claude/versions/2.1.354/claude", {
         ANTHROPIC_BASE_URL: "https://gateway.example.test",

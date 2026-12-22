@@ -48,7 +48,7 @@ type Env = Record<string, string | undefined>;
  */
 export const CLAUDE_MODEL_ID_MIN_VERSION = "2.1.285";
 
-/** A plain `major.minor.patch` version found in a path segment or version text. */
+/** A plain `major.minor.patch` version found in `--version` output. */
 function versionOf(text: string): [number, number, number] | null {
   for (const part of text.split(/[\\/]+/)) {
     const match = /\bv?(\d+)\.(\d+)\.(\d+)(?:[-+][^\s/\\]*)?/.exec(part);
@@ -56,6 +56,17 @@ function versionOf(text: string): [number, number, number] | null {
       return [Number(match[1]), Number(match[2]), Number(match[3])];
   }
   return null;
+}
+
+/** A `major.minor.patch` version from a recognized Claude Code installation path (`.../claude/versions/<ver>...`). */
+function pathVersion(program: string): [number, number, number] | null {
+  const match =
+    /(?:^|[\\/])claude[\\/]versions[\\/]v?(\d+)\.(\d+)\.(\d+)(?:[-+][^\\/]+)?(?:[\\/]claude(?:\.exe)?)?$/i.exec(
+      program,
+    );
+  return match === null
+    ? null
+    : [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
 /** Whether `version` is at least `minimum`. */
@@ -305,7 +316,7 @@ export function claudeModelIds(
     number,
   ];
   const version =
-    versionOf(program) ?? versionOf(reportedVersion(program, env, cwd));
+    pathVersion(program) ?? versionOf(reportedVersion(program, env, cwd));
   return version !== null && versionAtLeast(version, minimum);
 }
 
