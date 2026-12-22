@@ -333,7 +333,8 @@ default, opens a terminal tab of the pull request's workspace where the
 session can (in Orca, below) and uses the session's background execution
 elsewhere; `tab`, `background` and `print` (the command only) choose one.
 A Claude Code round uses `drive.pass_model`
-([configuration](../../CONFIGURATION.md#drive)), defaulting to `sonnet`,
+([configuration](../../CONFIGURATION.md#drive)), defaulting to `sonnet`
+(given as `claude-sonnet-5-5`),
 and the extra arguments in `drive.pass_args` (none unless this host's
 [user file](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass) sets them).
 A Codex round uses `routing.models.codex.standard` (by default `terra`,

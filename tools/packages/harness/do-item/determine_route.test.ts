@@ -418,9 +418,14 @@ describe("the translation", () => {
     expect(standard.runtime_model).toBe("gpt-6.1-terra");
   });
 
-  it("gives Claude Code the family alias itself", () => {
+  it("reports the model id Claude Code is given", () => {
     const r = route({ type: "spike" });
-    expect(r.runtime_model).toBe("opus");
+    expect(r.model).toBe("opus");
+    expect(r.runtime_model).toBe("claude-opus-5-5");
+    expect(r.reasons).toContain(
+      "model: claude-opus-5-5 for claude-code (the model opus names)",
+    );
+    expect(route({ type: "bug" }).runtime_model).toBe("claude-sonnet-5-5");
   });
 
   it("reads a runtime's row from routing.models", () => {

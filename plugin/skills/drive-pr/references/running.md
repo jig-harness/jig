@@ -68,11 +68,16 @@ Codex drive.
 
 **The pass model.** A Claude Code pass (`claude …`) runs on the model the
 driver decides: `--pass-model <model>` for this run, else the pass command's
-own `--model`, else `drive.pass_model`, else `sonnet` (Claude Code's alias
-for the latest Sonnet), added after `claude`. A model id, an alias or a
-complexity tier (`simple`, `standard`, `complex`, with `execution` and
-`strategic` read as `standard` and `complex`, resolved through
-`routing.models.claude-code`). The driver log's `pass model:` line names it
+own `--model`, else `drive.pass_model`, else `sonnet` (given as the model id
+its family names, `claude-sonnet-5-5`), added after `claude`. A model id, an
+alias or a complexity tier (`simple`, `standard`, `complex`, with `execution`
+and `strategic` read as `standard` and `complex`, resolved through
+`routing.models.claude-code`) is given as the model id the family names; a
+pinned id passes as written. Two model names are compared as models, an
+alias, an id, a dated id or a `-latest` id, so a pass command's `--model`
+that names the same model as the pass model runs on the resolved id and one
+naming a different model is replaced or kept as written. The driver log's
+`pass model:` line names it
 and where it came from (an own `--model` the configuration resolves to is
 named as that setting's; one that names no model is reported as none), the
 `drives.ts` row names it, and every re-arm or takeover command the driver

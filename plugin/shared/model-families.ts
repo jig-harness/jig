@@ -5,10 +5,9 @@
  * Jig repository). This is the one place a release updates when a vendor
  * ships a new model under a family.
  *
- * A runtime that takes the alias itself (Claude Code resolves `sonnet` to
- * the latest Sonnet) is given the alias; one that takes only a model id
- * (Codex's `-m`) is given the model the alias names here. A family's newer
- * models are classified with it before its alias names them, so a
+ * A runtime is given the model the alias names here, never the alias: a
+ * client update cannot move a route to a model nobody measured. A family's
+ * newer models are classified with it before its alias names them, so a
  * configuration may pin one to compare it with the model in use.
  */
 
@@ -34,14 +33,11 @@ export interface ModelFamily {
 }
 
 export interface RuntimeFamilies {
-  /** Whether the runtime takes the alias as its model; else the family's model id. */
-  takesAlias: boolean;
   families: readonly ModelFamily[];
 }
 
 const MODEL_FAMILIES: Readonly<Record<string, RuntimeFamilies>> = {
   "claude-code": {
-    takesAlias: true,
     families: [
       { alias: "haiku", model: "claude-haiku-5-5", tier: "scout" },
       {
@@ -65,7 +61,6 @@ const MODEL_FAMILIES: Readonly<Record<string, RuntimeFamilies>> = {
     ],
   },
   codex: {
-    takesAlias: false,
     families: [
       { alias: "luna", model: "gpt-6-luna", tier: "scout" },
       {
@@ -119,12 +114,24 @@ export function familyOfModel(
 }
 
 /**
- * The model `runtime` is given for `alias`: the alias itself where the
- * runtime takes aliases or has no list, else the model the alias names
- * today; a name outside the list passes as written.
+ * The model `runtime` is given for `alias`: the model the alias names
+ * today, or a name outside the list as written.
  */
 export function runtimeModel(runtime: string, alias: string): string {
-  const known = familiesOf(runtime);
-  if (known === undefined || known.takesAlias) return alias;
   return familyOf(runtime, alias)?.model ?? alias;
+}
+
+/** A model name without the snapshot date or `-latest` suffix a vendor points at the same model with. */
+function modelIdentity(runtime: string, name: string): string {
+  return runtimeModel(runtime, name).replace(/(?:-\d{8}|@\d{8}|-latest)$/, "");
+}
+
+/**
+ * Whether two model names, whether an alias, a model id, a dated id or a
+ * `-latest` id, name the same model for `runtime`. A name resolves through
+ * the family list first, so an alias compares as the model it names today,
+ * and different releases of one family stay different.
+ */
+export function sameModel(runtime: string, a: string, b: string): boolean {
+  return modelIdentity(runtime, a) === modelIdentity(runtime, b);
 }

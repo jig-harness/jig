@@ -126,7 +126,7 @@ could forge or forget.
    It reads `do_item.arm_drive` (default `auto`: a terminal tab of the
    PR's workspace where this session can open one, in Orca on a macOS or
    Linux host; the session's background execution elsewhere, Windows hosts
-   included), `drive.pass_model` (default `sonnet`) and, from the host's
+   included), `drive.pass_model` (default `sonnet`, given as `claude-sonnet-5-5`) and, from the host's
    user file or environment, `drive.pass_args` (default none) in that tree, and
    prints one JSON object: `command`, the driver's start command in the
    portable one-line form,

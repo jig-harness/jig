@@ -112,8 +112,13 @@ describe("the CI repair pass model", () => {
     );
     expect(out).toEqual({
       noRole: argv,
-      pickup: ["claude", "--model", "sonnet", ...CLAUDE_PASS.slice(1)],
-      rearm: argv,
+      pickup: [
+        "claude",
+        "--model",
+        "claude-sonnet-5-5",
+        ...CLAUDE_PASS.slice(1),
+      ],
+      rearm: ["claude", "--model", "claude-opus-5-5", ...CLAUDE_PASS.slice(1)],
     });
   });
 
@@ -265,12 +270,17 @@ describe("the CI repair pass model", () => {
     expect(decided.argv).toEqual([
       "claude",
       "--model",
-      "sonnet",
+      "claude-sonnet-5-5",
       ...CLAUDE_PASS.slice(1),
     ]);
     expect(
       ciRepairPassModel(decided.argv, overlay, "rearm", "example", false),
-    ).toEqual(["claude", "--model", "opus", ...CLAUDE_PASS.slice(1)]);
+    ).toEqual([
+      "claude",
+      "--model",
+      "claude-opus-5-5",
+      ...CLAUDE_PASS.slice(1),
+    ]);
   });
 
   it("does not treat a model option that names no model as a pin", () => {
@@ -281,7 +291,7 @@ describe("the CI repair pass model", () => {
     expect(ciRepairPassModel(argv, overlay, "rearm", "example")).toEqual([
       "claude",
       "--model",
-      "opus",
+      "claude-opus-5-5",
       ...CLAUDE_PASS.slice(1),
     ]);
   });
@@ -340,23 +350,25 @@ function wouldRun(stderr: string): string {
 }
 
 describe("the pass model", () => {
-  it("is sonnet with no setting, added after claude and named in the driver log", async () => {
+  it("is sonnet's model id with no setting, added after claude and named in the driver log", async () => {
     const r = await dryRun([]);
     expect(wouldRun(r.stderr)).toBe(
-      "claude --model sonnet -p /jig:drive-pr --bots-only 999",
+      "claude --model claude-sonnet-5-5 -p /jig:drive-pr --bots-only 999",
     );
     expect(r.stderr).toContain(
-      "pass model: sonnet (the default; drive.pass_model is not set)",
+      "pass model: claude-sonnet-5-5 (the default; drive.pass_model is not set)",
     );
     const log = /driver log → (\S+)/.exec(r.stderr)?.[1] ?? "";
-    expect(readFileSync(log, "utf8")).toContain("pass model: sonnet");
+    expect(readFileSync(log, "utf8")).toContain(
+      "pass model: claude-sonnet-5-5",
+    );
   });
 
   it("is drive.pass_model when set, a tier resolved through routing.models", async () => {
     const r = await dryRun([], { JIG__DRIVE__PASS_MODEL: "strategic" });
-    expect(wouldRun(r.stderr)).toStartWith("claude --model opus -p");
+    expect(wouldRun(r.stderr)).toStartWith("claude --model claude-opus-5-5 -p");
     expect(r.stderr).toContain(
-      "pass model: opus (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex)",
+      "pass model: claude-opus-5-5 (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex (opus))",
     );
   });
 
@@ -379,10 +391,10 @@ describe("the pass model", () => {
       { env: { DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1" } },
     );
     expect(wouldRun(r.stderr)).toBe(
-      "claude --model haiku -p /jig:drive-pr 999",
+      "claude --model claude-haiku-5-5 -p /jig:drive-pr 999",
     );
     expect(r.stderr).toContain(
-      "pass model: haiku (--pass-model, replacing the pass command's --model opus)",
+      "pass model: claude-haiku-5-5 (--pass-model: the model haiku names, replacing the pass command's --model opus)",
     );
   });
 
@@ -408,14 +420,43 @@ describe("the pass model", () => {
       JIG__DRIVE__PASS_MODEL: "strategic",
     });
     expect(setting.stderr).toContain(
-      "pass model: opus (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex, as the pass command's --model)",
+      "pass model: claude-opus-5-5 (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex (opus), as the pass command's --model)",
+    );
+    expect(wouldRun(setting.stderr)).toContain(
+      "claude --model claude-opus-5-5 -p /jig:drive-pr 999",
     );
     const flag = await armed(["--pass-model", "complex"], "opus");
     expect(wouldRun(flag.stderr)).toBe(
-      "claude --model opus -p /jig:drive-pr 999",
+      "claude --model claude-opus-5-5 -p /jig:drive-pr 999",
     );
     expect(flag.stderr).toContain(
-      "pass model: opus (--pass-model: the complex tier, routing.models.claude-code.complex)",
+      "pass model: claude-opus-5-5 (--pass-model: the complex tier, routing.models.claude-code.complex (opus))",
+    );
+  });
+
+  it("runs a pinned --pass-model over a pass command carrying the family alias", async () => {
+    const r = await runDrive(
+      ROUND_READY,
+      [
+        "--dry-run",
+        "--no-head-sync",
+        "--pass-model",
+        "claude-opus-5-6",
+        "--",
+        "claude",
+        "--model",
+        "opus",
+        "-p",
+        "/jig:drive-pr 999",
+      ],
+      undefined,
+      { env: { DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1" } },
+    );
+    expect(wouldRun(r.stderr)).toBe(
+      "claude --model claude-opus-5-6 -p /jig:drive-pr 999",
+    );
+    expect(r.stderr).toContain(
+      "pass model: claude-opus-5-6 (--pass-model, replacing the pass command's --model opus)",
     );
   });
 
@@ -579,7 +620,7 @@ describe("the CI-repair model the driver dispatches, from a red-CI fixture", () 
     const model = (argv: string[]) => argv[argv.indexOf("--model") + 1];
     // The review pass runs the driver's own default; the CI-repair pass
     // applies the role, because the command named no model to keep.
-    expect(model(ran[0] as string[])).toBe("sonnet");
-    expect(model(ran[1] as string[])).toBe("opus");
+    expect(model(ran[0] as string[])).toBe("claude-sonnet-5-5");
+    expect(model(ran[1] as string[])).toBe("claude-opus-5-5");
   });
 });

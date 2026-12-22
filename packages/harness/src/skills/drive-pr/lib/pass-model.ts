@@ -9,9 +9,18 @@
  *      command's own `--model`, or is added after `claude`;
  *   2. the pass command's own `--model`, kept as written (the arm command
  *      `arm-drive.ts` builds carries the configured model there, and the
- *      driver log then names the setting it came from); an own `--model`
- *      that names no model (empty, or not one word) is reported as none;
- *   3. `drive.pass_model`, else `sonnet`, added after `claude`.
+ *      driver log then names the setting it came from); where it names the
+ *      same model as the configuration's, the command runs on the resolved
+ *      model id, and the log names the setting; an own `--model` that names
+ *      no model (empty, or not one word) is reported as none;
+ *   3. `drive.pass_model`, else `sonnet`, added after `claude` as the
+ *      model id the family names.
+ *
+ * Two model names are compared as models, whichever way each is written:
+ * an alias resolves through the family list, and a dated or `-latest` id
+ * names the same model as the undated id. A command never carries an
+ * alias beside the id that means the same family's pinned model, and two
+ * different models (such as Opus 5.5 and Opus 5.6) are never one.
  *
  * A CI-repair pass follows the same decision, except that a pass running on
  * a provider account whose harness cannot name a model on that provider
@@ -24,10 +33,11 @@
  * driver adds to a command that named none, and the trusted routing table is
  * validated either way.
  *
- * A value is a model id, a Claude Code alias (`sonnet` follows the latest
- * Sonnet) or a complexity tier (`simple`, `standard`, `complex`; the legacy
- * `execution` and `strategic` read as `standard` and `complex`), which
- * resolves through the same tier-to-model table as the implementer's route
+ * A value is a model id, a Claude Code alias (given as the model id its
+ * family names in `plugin/shared/model-families.ts`) or a complexity tier
+ * (`simple`, `standard`, `complex`; the legacy `execution` and `strategic`
+ * read as `standard` and `complex`), which resolves through the same
+ * tier-to-model table as the implementer's route
  * (`routing.models.claude-code`).
  *
  * When it is Codex's (`codex`, the other documented pass command,
@@ -57,7 +67,10 @@
 import { basename } from "node:path";
 import { formatDisplayValue } from "../../../../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
-import { runtimeModel } from "../../../../../../plugin/shared/model-families.ts";
+import {
+  runtimeModel,
+  sameModel,
+} from "../../../../../../plugin/shared/model-families.ts";
 import { canonicalStage } from "../../../../../../plugin/shared/stage-aliases.ts";
 import {
   RoutingError,
@@ -130,7 +143,7 @@ export class PassModelUsageError extends Error {}
 /**
  * The model `value` names: a complexity tier resolved through the selected
  * runtime's `routing.models` row, anything else as written, each given as
- * the model the runtime takes for it (Codex's model id for a family alias).
+ * the model the runtime takes for it (the model id a family alias names).
  * `where` names the value's origin in the source and in errors.
  */
 export function resolveModelValue(
@@ -169,7 +182,8 @@ export function resolveModelValue(
 /**
  * The model the configuration asks for: `drive.pass_model`, a tier resolved
  * at `stage`; else, at a stage whose row of `routing.stages` sets the
- * standard tier's model, that model; else `sonnet`.
+ * standard tier's model, that model; else `sonnet`, given as the model id
+ * its family names.
  */
 export function configuredPassModel(
   stage?: Stage,
@@ -194,7 +208,7 @@ export function configuredPassModel(
     };
   }
   return {
-    model: DEFAULT_PASS_MODEL,
+    model: runtimeModel(PASS_RUNTIME, DEFAULT_PASS_MODEL),
     source: "the default; drive.pass_model is not set",
   };
 }
@@ -398,7 +412,8 @@ export function ciRepairPassModel(
     const declared = process.env[PROVIDER_MODEL_VARIABLE];
     if (
       process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined &&
-      declared !== own.value
+      (declared === undefined ||
+        !sameModel(harness.runtime, declared, own.value))
     )
       throw new RoutingError(
         `the pass command's model cannot be kept with a declared context window unless ${PROVIDER_MODEL_VARIABLE} names the same model`,
@@ -424,7 +439,7 @@ export function ciRepairPassModel(
   const pinned = own?.value;
   if (
     process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined &&
-    pinned !== model
+    (pinned === undefined || !sameModel(harness.runtime, pinned, model))
   )
     throw new RoutingError(
       `${cell.field} cannot replace the model of a pass with a declared context window`,
@@ -490,13 +505,18 @@ function ownModel(
       source: `the pass command's own --model ${formatDisplayValue(value)}, which names no model`,
     };
   const config = configuredOrNull(configured);
+  if (config !== null && sameModel(PASS_RUNTIME, value, config.model)) {
+    const model = runtimeModel(PASS_RUNTIME, config.model);
+    return {
+      argv: withModel(argv, model),
+      model,
+      source: `${config.source}, as the pass command's --model`,
+    };
+  }
   return {
     argv: [...argv],
     model: value,
-    source:
-      config?.model === value
-        ? `${config.source}, as the pass command's --model`
-        : "the pass command's own --model",
+    source: "the pass command's own --model",
   };
 }
 
@@ -526,7 +546,9 @@ function codexPass(
       argv: [...argv],
       model: own.value,
       source:
-        config?.model === own.value
+        config !== null &&
+        config.model !== null &&
+        sameModel(CODEX_RUNTIME, own.value, config.model)
           ? `${config.source}, as the pass command's -m`
           : "the pass command's own model",
     };
@@ -666,7 +688,10 @@ export function effectivePass(
   const own = modelOption(argv);
   if (flag !== undefined) {
     const chosen = resolve(flag, "--pass-model");
-    const replaced = own === null || own.value === chosen.model ? null : own;
+    const replaced =
+      own === null || sameModel(PASS_RUNTIME, own.value, chosen.model)
+        ? null
+        : own;
     return {
       argv: withModel(argv, chosen.model),
       model: chosen.model,

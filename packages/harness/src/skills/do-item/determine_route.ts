@@ -166,7 +166,7 @@ export interface Route {
   effort: Effort;
   /** The tier's family alias for the runtime, or `null` when it has none. */
   model: string | null;
-  /** The model the runtime is given for the alias: Codex's model id, Claude Code's alias. */
+  /** The model the runtime is given for the alias: the model id its family names. */
   runtime_model: string | null;
   /** The effort as the runtime spells it. */
   runtime_effort: string;

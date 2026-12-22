@@ -9,6 +9,7 @@ import {
   familyOfModel,
   M0_TIERS,
   runtimeModel,
+  sameModel,
 } from "../model-families.ts";
 
 describe("the known families", () => {
@@ -67,13 +68,49 @@ describe("the known families", () => {
 });
 
 describe("runtimeModel", () => {
-  it("gives Claude Code the alias and Codex the model id", () => {
-    expect(runtimeModel("claude-code", "opus")).toBe("opus");
+  it("gives both runtimes the model id the family names", () => {
+    expect(runtimeModel("claude-code", "opus")).toBe("claude-opus-5-5");
+    expect(runtimeModel("claude-code", "sonnet")).toBe("claude-sonnet-5-5");
+    expect(runtimeModel("claude-code", "haiku")).toBe("claude-haiku-5-5");
+    expect(runtimeModel("claude-code", "fable")).toBe("claude-fable-5-2");
     expect(runtimeModel("codex", "sol")).toBe("gpt-6.2-sol");
   });
 
-  it("passes a name outside the list, or a runtime with none, as written", () => {
+  it("passes a pinned id or a name outside the list, or a runtime with none, as written", () => {
+    expect(runtimeModel("claude-code", "claude-opus-5-6")).toBe(
+      "claude-opus-5-6",
+    );
     expect(runtimeModel("codex", "gpt-house")).toBe("gpt-house");
     expect(runtimeModel("other", "terra")).toBe("terra");
+  });
+});
+
+describe("sameModel", () => {
+  it("compares an alias with the model id it names, and different releases apart", () => {
+    expect(sameModel("claude-code", "opus", "claude-opus-5-5")).toBe(true);
+    expect(sameModel("claude-code", "opus", "claude-opus-5-6")).toBe(false);
+    expect(sameModel("codex", "sol", "gpt-6.2-sol")).toBe(true);
+    expect(sameModel("codex", "gpt-6.1-sol", "gpt-6.2-sol")).toBe(false);
+  });
+
+  it("compares a dated or -latest id with the model it points at", () => {
+    expect(
+      sameModel("claude-code", "claude-opus-5-5", "claude-opus-5-5-20260101"),
+    ).toBe(true);
+    expect(
+      sameModel(
+        "claude-code",
+        "claude-3-5-haiku-20241022",
+        "claude-3-5-haiku-latest",
+      ),
+    ).toBe(true);
+    expect(
+      sameModel("claude-code", "claude-sonnet-5-5-latest", "claude-sonnet-5-6"),
+    ).toBe(false);
+  });
+
+  it("compares names outside the list as written", () => {
+    expect(sameModel("other", "model-a", "model-a")).toBe(true);
+    expect(sameModel("other", "model-a", "model-b")).toBe(false);
   });
 });
