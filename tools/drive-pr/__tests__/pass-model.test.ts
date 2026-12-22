@@ -584,14 +584,21 @@ describe("ciRepairPassModel diagnostic field vs source label", () => {
     };
     const argv = ["claude", "--model", "opus", ...PASS.slice(1)];
     const script = `
-      import { ciRepairPassModel } from ${JSON.stringify(passModelPath)};
-      ciRepairPassModel(${JSON.stringify(argv)}, () => (${JSON.stringify(role)}), "rearm");
+      const [path, argv, role] = process.argv.slice(-3);
+      const { ciRepairPassModel } = await import(path);
+      ciRepairPassModel(JSON.parse(argv), () => JSON.parse(role), "rearm");
     `;
-    const result = Bun.spawnSync([process.execPath, "-e", script], {
-      env: cleanEnv(),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        script,
+        passModelPath,
+        JSON.stringify(argv),
+        JSON.stringify(role),
+      ],
+      { env: cleanEnv(), stdout: "pipe", stderr: "pipe" },
+    );
     expectSpawnExit(result, 0);
     expect(String(result.stderr)).toContain(
       "CI repair pass model: claude-sonnet-5-5 (the default for claude-code).",
