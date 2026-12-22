@@ -2,7 +2,7 @@
 title: "ADR-0038: A single-machine hub may run directly under proven isolation"
 type: adr
 status: approved
-description: "A single-machine hub install may run the hub directly under its own OS account once a test proves agents cannot reach its secrets or its dashboard connection, including while the hub is stopped, starting or restarting; every install without that proof and every multi-machine install keeps ADR-0016's container rule, and a container image stays a required later distribution"
+description: "A single-machine hub install may run the hub directly under its own OS account once a test proves agents cannot reach its secrets or its dashboard connection while the hub is running, stopped, starting or restarting; every install without that proof and every multi-machine install keeps ADR-0016's container rule, and a container image stays a required later distribution"
 lifecycle: permanent
 version: "1.0"
 last_updated: 2026-12-22
@@ -32,12 +32,9 @@ The repository does not yet build, sign or publish a hub container image.
 Meanwhile, one-command single-machine installation
 ([design/hub-install.md](../../design/hub-install.md)) needs a first version
 that runs the hub and its [attached dispatcher](../../GLOSSARY.md#attached-dispatcher)
-on one Linux machine. Running under separate OS accounts protects private
-files, but a loopback port between the dashboard front and the hub
-does not by itself protect the front's shared secret while the hub is stopped,
-starting or restarting, because another local account could bind the port
-during hub downtime. At the same time, organizations may require a container
-distribution for later stages, so the container requirement cannot be dropped.
+on one Linux machine. Separate OS accounts protect private files. The front
+also needs a protected connection to the hub throughout the service lifecycle.
+Organizations may require the later container distribution.
 
 ## Decision
 
@@ -47,24 +44,23 @@ This record creates a narrow exception to
 - **Direct host execution is allowed on one machine only.** A single-machine
   install (one hub and one attached dispatcher on the same Linux machine) may
   run the hub directly on the host without a container, under an OS account of
-  its own separate from the agents' account, with its secrets readable only by
-  its account and root and no listener published beyond the private dashboard
-  front.
+  its own separate from the agents' account. The hub's secrets stay with its
+  own account and root, and the dashboard front is private.
 - **Shipping depends on an automated isolation proof.** Direct host execution
   ships only once an automated test proves that programs running under the
   agents' account (and inside agent sandboxes) cannot reach any of the hub's
-  secrets or its connection to the dashboard front — including while the hub
-  is stopped, starting or restarting.
+  secrets or its connection to the dashboard front while the hub is running,
+  stopped, starting or restarting.
 - **The container rule stays for every other install.** Every installation
   without that proven boundary keeps ADR-0016's container requirement. This
   exception does not widen to installations spanning several machines.
 - **A container image remains a required distribution.** Building, signing and
   publishing a hub container image is a required distribution mechanism for a
-  later stage, not a dropped requirement, because organizations may require it.
-  Only the first single-machine version ships without it. The first version
-  keeps host paths, OS account names, service managers and Tailscale
-  assumptions out of the hub program so container distribution needs no second
-  design.
+  later stage because organizations may require it. The owner decides when
+  to publish it. For the first release the installer builds from a source
+  checkout and keeps machine paths, account names, service management and
+  Tailscale setup outside the hub program. The container uses the same runtime
+  contract.
 
 ## Alternatives considered
 

@@ -13,17 +13,16 @@ This extends [plan item 64](plan.md).
 
 ## First-version rules and reuse
 
-- **Building from a source checkout.** The first version builds and signs the
-  hub, front, dispatcher and harness from a local clone with a key made for
-  this machine (`tools/packages/harness/release.ts` signs and publishes
-  nothing; `.github/workflows/release.yml` is paused).
+- **Building from a source checkout.** The first version builds the hub, front,
+  dispatcher and harness from a local clone. It signs the harness with a key
+  made for this machine (`tools/packages/harness/release.ts`; `.github/workflows/release.yml` is paused).
 - **Direct host install under proven isolation.** Under
   [ADR-0038](../docs/adr/ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md)
   (amending [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#trust-on-a-shared-machine)),
   the first single-machine version runs the hub directly under its own OS
   account (`jig-hub`, separate from `jig-agents`) without a container. It ships
   only once an automated test proves that agents' programs cannot reach hub
-  secrets or the dashboard connection — including while the hub is stopped,
+  secrets or the dashboard connection while the hub is running, stopped,
   starting or restarting. Every install without that proof, and every
   multi-machine install, keeps ADR-0016's container rule.
 - **Dashboard sign-in through Tailscale only.** The first version reaches the
@@ -33,7 +32,7 @@ This extends [plan item 64](plan.md).
   route; its one-time viewer token is for CLI access.
 - **Owner's chores off at install.** The machine joins without
   `--owner-eligible`, keeping notices, labels and board updates off at install
-  in the first version; enabling them is a near-front later step below.
+  in the first version. See [how to enable them later](#later-steps).
 - **Enrollment and the six-minute wait.** The installer asks the person to
   confirm the scope, compares both fingerprints from its join against that
   pending request, and saves scope and join identifiers before approval so a
@@ -46,24 +45,20 @@ This extends [plan item 64](plan.md).
   (`program/sources-config.ts`), so the command keeps the listener on loopback
   with a fresh random placeholder secret and registers no webhook.
 
-**Keeping container distribution clean.** Because a container image is a
-required later distribution (organizations may require it), the four pull
-requests keep all host paths, account names, systemd units and Tailscale Serve
-wiring in `tools/hub-install/`, never in `packages/hub/`, and keep the
-hub-to-front boundary reusable in a container or shared pod. Today
-`packages/hub/src/` (`program/config.ts`, `run.ts`, `server.ts`,
-`server/relay.ts`, `program/secret-file.ts`) already reads every path and
-`{hostname, port}` address from `hub.json`, hardcodes no OS account or
-Tailscale call, serves `/ready` on `feed`, stops on `SIGTERM`/`SIGINT` within
-`shutdownMs`, and allows root-owned read-only mounted secrets by default. What
-stands in a container's way today: `program/token-renewal.ts` requires
-systemd's `CREDENTIALS_DIRECTORY` and calls `fchownSync`; `program/sources-config.ts`
-(`linear.tokenFile`) and `push/vapid.ts` (`<signingKeyFile>.vapid`, also
-written beside `signingKeyFile`) require exact mode `0o600`, rejecting
-read-only mounted secrets; hub listeners bind `{hostname, port}` addresses
-only (no Unix socket); and `packages/front/src/` restricts `hubUrl` to loopback
-(`config.ts`), rejects root-owned read-only mounted secrets (`files.ts`), and
-assumes Tailscale (`front.ts`, `own-name.ts`).
+The four changes keep machine paths, account names, systemd and Tailscale
+setup in the installer. Both distributions use the same configuration, file
+inputs, storage paths, readiness check, stop signals and protected connection
+between hub and front. Today the hub configures its main paths and listener
+addresses in `hub.json`, serves `/ready` on `feed`, and handles `SIGTERM` and
+`SIGINT` with a `shutdownMs` deadline (`program/run.ts`). Its default secret
+reader accepts root-owned files on read-only mounts when readable by the hub.
+GitHub App renewal (`program/token-renewal.ts`) reads its key from systemd's
+`CREDENTIALS_DIRECTORY` convention and changes ownership of replacement files.
+Linear (`program/sources-config.ts`) and Web Push (`push/vapid.ts`) require
+exact mode `0600`. Web Push also keeps its key beside the signing key, where
+key creation needs a writable directory. Hub network listeners take a host
+and port. Front mode requires a webhook listener. The front requires a
+loopback hub URL and a secret owned by its user. It gets identity from Tailscale.
 
 ## The session
 
@@ -82,7 +77,7 @@ Jig with a hub, on this machine.
 Checking this machine (nothing changes yet)
   ok  Linux with systemd, sudo, bun, git, gh, openssl, bubblewrap, claude
   ok  only the installing person has a login here; required ports available
-  ok  Tailscale is up: the dashboard will be https://builder.example.ts.net:8450
+  ok  Tailscale is up: the dashboard will be <dashboard URL>
 Building the programs from this clone (commit 0cf6baf654)
   ok  built and signed with a key made for this machine
 
@@ -90,36 +85,35 @@ This will
   - create two system accounts: jig-hub (the hub) and jig-agents (the agents)
   - copy the programs to /opt/jig/0cf6baf654, owned by root
   - start the hub and its dashboard now and at every boot
-  - share the dashboard on your tailnet at https://builder.example.ts.net:8450
+  - share the dashboard on your tailnet at <dashboard URL>
 Go ahead? [Y/n]
-[sudo] password for alice:
+[sudo] password:
   ok  accounts, programs and the hub's key
   ok  hub started, its key is sha256:3f9c…e1
 
 A new hub waits six minutes before it accepts joins, access grants or work.
 The questions come meanwhile.
-Repository to work on (owner/name): acme/app
-GitHub access. Create two fine-grained tokens for acme/app at
+Repository to work on (owner/name): <repository>
+GitHub access. Create three fine-grained tokens for <repository> at
 https://github.com/settings/personal-access-tokens/new
-  1. Reading:    Contents, Issues, Pull requests, Checks, Actions,
-                 Commit statuses: Read-only
-  2. Publishing: Contents, Issues, Pull requests: Read and write
-Paste token 1 (hidden):
-Paste token 2 (hidden):
-  ok  two distinct tokens can read acme/app
-      The installer checks access. The permissions you chose limit each token.
+  1. Hub read and 2. Dispatcher read (distinct credentials): Contents, Issues,
+     Pull requests, Checks, Actions, Commit statuses: Read-only
+  3. Publishing: Contents, Issues, Pull requests: Read and write
+Paste tokens 1, 2 and 3 (hidden):
+  ok  three distinct tokens can read <repository>
+      The permissions you chose limit each token.
 The agents' sign-in. In another terminal run: claude setup-token
 Paste the token it shows (hidden):
-  ok  acme/app is this hub's to work on; its clone is ready
-This machine joins for acme/app, one agent at a time, no owner duties. Join? [Y/n]
+  ok  <repository> is this hub's to work on; its clone is ready
+This machine joins for <repository>, one agent at a time, no owner duties. Join? [Y/n]
 Waiting for the six minutes to end (2:41 left)
-  ok  alice@example.com (your Tailscale login) may open the dashboard
+  ok  <Tailscale login> may open the dashboard
   ok  this machine joined: code 7KQ-2M, keys sha256:a1…07 and sha256:9e…c4
   ok  the agents' service started
 
 Jig is running.
-  Dashboard   https://builder.example.ts.net:8450 on a second device signed
-              in as alice@example.com. On this machine, access depends on
+  Dashboard   <dashboard URL> on a second device signed
+              in as <Tailscale login>. On this machine, access depends on
               whether Serve supplies your login.
   Start work  open an issue there and choose Dispatch
               The first attempt checks agent sign-in and publishing access.
@@ -166,9 +160,8 @@ The installing person and root are trusted. Stage pasted credentials in a
 private runtime directory (mode `700`), copy by path to private files (mode
 `600`), and rename each complete file with its final owner and mode. Keep
 values out of arguments, logs and recorded sudo input. On rerun, remove only
-this install's staging files and verify every destination before reuse
-(including that the hub, `gh` and Git share the read token). Caller-supplied
-secret files stay with the caller. Sandboxed agents have only the mounts and
+this install's staging files and verify every destination and both read tokens
+before reuse. Caller-supplied secret files stay with the caller. Sandboxed agents have only the mounts and
 model access allowed by the [harness](../packages/README.md#the-agents-isolation).
 
 | Secret | Where it goes | Who could read it |
@@ -177,7 +170,8 @@ model access allowed by the [harness](../packages/README.md#the-agents-isolation
 | Hub signing key | Private file for the hub; only its public fingerprint goes to the joining host. | `jig-hub`, root |
 | Front secret | Private file shared by hub and front, sent over the protected hub-to-front boundary. | `jig-hub`, root |
 | Placeholder webhook secret | Private file read by the hub, with no external sender. | `jig-hub`, root |
-| GitHub read token | Hub token file and `jig-agents` (`gh` and Git fetch); sent to GitHub. | Person, both service accounts, root |
+| Hub read token | Hub source token file. | Person, `jig-hub`, root |
+| Dispatcher read token | `gh` and Git fetch under `jig-agents`. | Person, `jig-agents`, root |
 | GitHub publish token | Publisher's private token file outside the agent sandbox; sent to GitHub. | Person, `jig-agents`, root |
 | Claude setup token | Private `agent.env`, passed through dispatcher and harness to the agent. | Person, `jig-agents`, root, the agent |
 | Codex sign-in | Private `CODEX_HOME`; harness attaches it to allowed provider calls outside the sandbox. | `jig-agents`, root |
@@ -211,7 +205,8 @@ model access allowed by the [harness](../packages/README.md#the-agents-isolation
 3. **Source and agents' setup during the wait** (M). Get answers, install
    credentials, bind the source, sign in `gh` and prepare the clone and host
    files. `tools/packages/hub-install-agents.test.ts` checks binding, secret
-   destinations and safe resumption with sudo recording enabled.
+   destinations, including isolation of the installed hub read token, and safe
+   resumption with sudo recording enabled.
 4. **Grant, enrollment and agents' service** (M). On a fresh Linux virtual
    machine, `tools/packages/hub-install-clean-machine.test.ts` installs with
    a loopback forge, scripted agent and Serve headers supplied to the socket,
@@ -227,9 +222,8 @@ model access allowed by the [harness](../packages/README.md#the-agents-isolation
 1. **Hub container distribution (required).** Organizations may require a
    containerized hub: deliver a built, signed and published hub container image
    (publishing stays the owner's decision) using the same `hub.json`, secrets
-   as read-only mounted files (clearing the `token-renewal.ts`,
-   `sources-config.ts`, `vapid.ts` and `front` gaps above), `/ready` health
-   checks, `SIGTERM` stop, database and recovery log on a persistent volume,
+   as read-only mounted files, `/ready` health checks,
+   `SIGTERM` stop, database and recovery log on a persistent volume,
    and upgrade with rollback.
 2. **Owner's chores on an installed machine.** Turning on notices, labels and
    board updates requires: (a) `grant hub.json <host> --scope <file> --owner-eligible`
@@ -239,7 +233,7 @@ model access allowed by the [harness](../packages/README.md#the-agents-isolation
    tracker's write credential for boards); and (c) per-repository opt-in in
    `.config/jig.yaml` (`dispatch.labels.enabled: true`, `dispatch.notices_branch`,
    `issue_tracker.github.states_from: project` with `issue_tracker.github.project`
-   or `issue_tracker.states.pr_open`).
+   and the workflow states used by the enabled board updates).
 3. **Further follow-ons.** Browser sign-in without Tailscale, webhooks (without
    them, an unmanaged pull request closed or merged elsewhere can stay open),
    cutting the six-minute wait, upgrade and removal, expired enrollment

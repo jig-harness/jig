@@ -217,6 +217,8 @@ units off the webhook listener's event loop.
   under an OS user of its own; its secrets (the App's key, the webhook
   secrets, the tracker application's secret, its identity key) are
   readable by that user alone, and only `/webhooks/` is public.
+  For the single-machine exception and its mandatory isolation proof, see
+  [ADR-0038](ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md).
 - A host pins the hub's identity at enrollment: the fingerprint of the
   hub's identity key, shown to both the host and the approving person,
   and every answer after is signed with that key over the host's request
@@ -462,7 +464,7 @@ Touches [Trust on a shared machine](#trust-on-a-shared-machine).
 adds a narrow exception for a single-machine install: the hub may run directly
 under an OS account of its own without a container once an automated test
 proves that agents' programs cannot reach the hub's secrets or its connection
-to the dashboard, including while the hub is stopped, starting or restarting.
+to the dashboard while the hub is running, stopped, starting or restarting.
 Every installation without that proof, and every multi-machine installation,
 keeps the container rule, and a container image remains a required distribution
 for a later stage.
