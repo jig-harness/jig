@@ -50,7 +50,12 @@ import {
 } from "./inbox-items.ts";
 import { createSeenInbox, type InboxDiff } from "./seen-inbox.ts";
 import { type BoundRepository, storedRow, workRows } from "./work-rows.ts";
-import { keepWorkSnapshot, shownIn, snapshotRows } from "./work-snapshot.ts";
+import {
+  keepWorkSnapshot,
+  queueWorkSnapshots,
+  shownIn,
+  snapshotRows,
+} from "./work-snapshot.ts";
 
 type FeedAccess = ViewerAccess & {
   readonly workRounds?: boolean | undefined;
@@ -185,6 +190,7 @@ export function createRecoveredFeed({
   const cursors = viewerCursors(cursorKey);
   const held = new Map<string, HeldBatch>();
   const seenInbox = createSeenInbox();
+  const copySnapshot = queueWorkSnapshots();
   const fleet = createHostCapacity({
     storage,
     repositories,
@@ -920,25 +926,27 @@ export function createRecoveredFeed({
       access: ViewerAccess,
     ): Promise<ViewerResult<number>> {
       const query = queryOf(payload);
-      const nowMs = now();
-      return keepWorkSnapshot({
-        storage,
-        key: snapshotKey(access, query),
-        content: {
-          ...snapshotContext(access, query, nowMs),
-          repositoryIds: visible(access),
-        },
-        within: within(access, query),
-        maxRows: MAX_ROWS,
-        now,
-        rowsOf: (items, links) =>
-          snapshotRows(
-            { items, ...(links ? { links } : {}) },
-            access,
-            query,
-            nowMs,
-            rowOf,
-          ),
+      return copySnapshot(() => {
+        const nowMs = now();
+        return keepWorkSnapshot({
+          storage,
+          key: snapshotKey(access, query),
+          content: {
+            ...snapshotContext(access, query, nowMs),
+            repositoryIds: visible(access),
+          },
+          within: within(access, query),
+          maxRows: MAX_ROWS,
+          now,
+          rowsOf: (items, links) =>
+            snapshotRows(
+              { items, ...(links ? { links } : {}) },
+              access,
+              query,
+              nowMs,
+              rowOf,
+            ),
+        });
       });
     },
 

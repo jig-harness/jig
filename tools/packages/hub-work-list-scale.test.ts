@@ -3,6 +3,10 @@ import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { createRecoveredWorkList } from "../../packages/hub/src/adapters/viewer/recovered-work-list.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
+import type {
+  LinkedItems,
+  WorkItems,
+} from "../../packages/hub/src/storage/index.ts";
 import { workItemOperations } from "../../packages/hub/src/storage/work-items.ts";
 import type { WorkListRequest } from "../../packages/protocol/src/contract/entry.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
@@ -11,6 +15,7 @@ import {
   FORGE,
   keepIssue,
   openWork,
+  PULL,
   SECRETS,
   storeWork,
   WIDGETS,
@@ -109,6 +114,31 @@ for (const [kind, path, payload] of [
   }, 30_000);
 }
 
+test("the batched list keeps a hold inherited from a pull's opening issue", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  seedWorkList(hub);
+  storeWork(hub, (db) => {
+    db.run(`INSERT INTO control_request VALUES
+      ('work','issue-hold','issue:github.com:1001:100','hold','operator',1,'{}',NULL)`);
+  });
+  const found = await ask(
+    hub,
+    "feed",
+    "/feed/work/list",
+    asAlice,
+    frame("work.list", {
+      filter: { query: "#7" },
+    }),
+  );
+  expect(found).toMatchObject({
+    status: 200,
+    payload: {
+      items: [{ workId: PULL, blockerKinds: expect.arrayContaining(["hold"]) }],
+    },
+  });
+});
+
 test("the 5,000-item list matches single-row reads for each viewer and page", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
@@ -139,14 +169,6 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
     now: scratch.clock.now,
   };
   const publicList = createRecoveredWorkList({ ...settings, storage: hub.hub });
-  const singleRowList = createRecoveredWorkList({
-    ...settings,
-    storage: {
-      linkedItems: hub.hub.linkedItems,
-      openWorkItems: (ids, limit, since, search) =>
-        hub.hub.openWorkItems(ids, limit, since, search),
-    },
-  });
   const viewers: readonly ViewerAccess[] = [
     {
       ...access,
@@ -158,17 +180,18 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
     { ...access, principalId: "other", repositories: [SECRETS.repoId] },
   ];
   const queries: readonly WorkListRequest["payload"][] = [
-    { sort, limit: 50 },
-    { sort: [{ field: "updatedAtMs", direction: "desc" }], limit: 50 },
+    { sort, limit: 200 },
+    { sort: [{ field: "updatedAtMs", direction: "desc" }], limit: 200 },
     {
       filter: { includeRecentlyDone: true },
       sort: [{ field: "closedAtMs", direction: "desc" }],
+      limit: 200,
     },
     {
       filter: { hostIds: ["d".repeat(32)] },
       sort: [{ field: "driveState", direction: "asc" }],
     },
-    { filter: { pullRefs: [{ prNumber: 7 }] } },
+    { filter: { pullRefs: [{ prNumber: 7 }] }, limit: 200 },
     {
       filter: { issueKeys: ["100", "3"], repoIds: [WIDGETS.repoId] },
       limit: 1,
@@ -179,14 +202,41 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
     },
   ];
   for (const viewer of viewers) {
+    const links = new Map<string, LinkedItems>();
     for (const query of queries) {
+      // The fixture stands still. Reuse the base reader's unpaged input and
+      // single-row links so the reference can walk every cursor economically.
+      const candidates = new Map<number, WorkItems>();
+      const singleRowList = createRecoveredWorkList({
+        ...settings,
+        storage: {
+          linkedItems: (ref, ids) => {
+            const key = JSON.stringify([ref.partition, ref.item, ids]);
+            const found = links.get(key) ?? hub.hub.linkedItems(ref, ids);
+            links.set(key, found);
+            return found;
+          },
+          openWorkItems: (ids, limit, since, search) => {
+            const found =
+              candidates.get(limit) ??
+              hub.hub.openWorkItems(ids, limit, since, search);
+            candidates.set(limit, found);
+            return found;
+          },
+        },
+      });
       let payload = query;
-      for (let page = 0; page < 2; page++) {
+      const seen = new Set<string>();
+      for (;;) {
         const before = singleRowList(payload, viewer);
         const after = publicList(payload, viewer);
         expect(after).toEqual(before);
-        if (!after.ok || !after.value.page.nextCursor) break;
-        payload = { ...query, pageCursor: after.value.page.nextCursor };
+        if (!after.ok) throw new Error(after.code);
+        const { nextCursor } = after.value.page;
+        if (!nextCursor) break;
+        expect(seen.has(nextCursor)).toBe(false);
+        seen.add(nextCursor);
+        payload = { ...query, pageCursor: nextCursor };
       }
     }
   }

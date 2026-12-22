@@ -523,10 +523,11 @@ export function workItemOperations(db: Queries, now: () => number) {
     target: string,
     nowMs: number,
     records: RecordedWork | undefined,
+    published: boolean,
   ) {
     const isIdle =
       records &&
-      !records.published(workId) &&
+      !published &&
       !records.controlled(workId) &&
       !records.controlled(target);
     const controls = isIdle ? [] : blockingControls(db, workId, target, nowMs);
@@ -598,6 +599,7 @@ export function workItemOperations(db: Queries, now: () => number) {
     const target = ordered?.target ?? workId;
     const newest = has("attempted") ? newestAttempt(workId) : undefined;
     const judgment = pullJudgment(db, item, nowMs);
+    const published = managed?.has(workId) ?? has("published");
     const repair = roundState(db, workId, nowMs);
     return {
       workId,
@@ -605,7 +607,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
-      ...publicationFields(workId, item, nowMs, has("published"), managed),
+      ...publicationFields(workId, item, nowMs, published, managed),
       ...(repair ? { repair: repairOf(repair) } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
@@ -617,7 +619,7 @@ export function workItemOperations(db: Queries, now: () => number) {
             newest?.attempt.terminal === null,
           )
         : {}),
-      ...controlsOf(workId, target, nowMs, records),
+      ...controlsOf(workId, target, nowMs, records, published),
       ...refusalHoldField(workId, records),
       ...issueHold(item, sourceOpen, records),
     };

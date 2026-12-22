@@ -48,6 +48,20 @@ type Storage = Pick<
   "snapshotWork" | "keepSnapshot" | "feedPurgeChanged" | "workLeftSince"
 >;
 
+/** Bound snapshot work across simultaneous viewers. A copied snapshot gets
+ * its read position when it reaches the front of the queue. */
+export function queueWorkSnapshots() {
+  let turn = Promise.resolve();
+  return <T>(copy: () => Promise<T>): Promise<T> => {
+    const pending = turn.then(() => setImmediate()).then(copy);
+    turn = pending.then(
+      () => undefined,
+      () => undefined,
+    );
+    return pending;
+  };
+}
+
 export async function keepWorkSnapshot({
   storage,
   key,
@@ -94,3 +108,4 @@ export async function keepWorkSnapshot({
     ? refuse("hub-busy", "The work changed while the Hub copied the snapshot.")
     : succeed(kept.value);
 }
+import { setImmediate } from "node:timers/promises";
