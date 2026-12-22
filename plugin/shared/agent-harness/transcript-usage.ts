@@ -19,7 +19,9 @@
  *   cache; it counts no cache writes, and its output includes reasoning.
  *   A total that went down started again, as did the first one after a
  *   `session_meta` whose own request (`last_token_usage`) is the whole of
- *   it; a repeated `session_meta` otherwise continues the total.
+ *   it; a repeated `session_meta` otherwise continues the total. Where the
+ *   record names no request of its own, a total that did not go down may be
+ *   either, so the usage is unavailable rather than a floor.
  *
  * Each also reports its tokens by kind (`tokens`): the uncached input, the
  * cache-written and cache-read input, and the output; and, where more than
@@ -372,6 +374,24 @@ function turnContextModel(record: Line): string | null {
   return typeof model === "string" && model !== "" ? model : null;
 }
 
+/**
+ * What a record's `total` adds to `before`. `null` when it is the first after
+ * a `session_meta` and nothing tells whether the counter started again: the
+ * difference is then only a floor, which must not be priced as the usage.
+ */
+function codexRise(
+  record: Line,
+  total: CodexTotal,
+  before: CodexTotal | null,
+  afterMeta: boolean,
+): CodexTotal | null {
+  if (!afterMeta || before === null) return codexDelta(before, total);
+  const since = sinceMeta(mapping(mapping(record.payload)?.info), total);
+  const delta = codexDelta(since === "restarted" ? null : before, total);
+  const whole = delta.input === total.input && delta.output === total.output;
+  return since === "unknown" && !whole ? null : delta;
+}
+
 /** One rollout's usage, and each rise of its running totals under the model that used it. */
 function codexRollout(text: string): Outcome<CodexRollout, NotSupplied> {
   let input = 0;
@@ -393,10 +413,12 @@ function codexRollout(text: string): Outcome<CodexRollout, NotSupplied> {
     if (total === "invalid")
       return failed("not-supplied", "the transcript has invalid token counts");
     if (total === null) continue;
-    const info = mapping(mapping(record.payload)?.info);
-    const since =
-      afterMeta && before !== null ? sinceMeta(info, total) : "continued";
-    const delta = codexDelta(since === "restarted" ? null : before, total);
+    const delta = codexRise(record, total, before, afterMeta);
+    if (delta === null)
+      return failed(
+        "not-supplied",
+        "the transcript does not say whether its total started again",
+      );
     afterMeta = false;
     before = total;
     counted = true;

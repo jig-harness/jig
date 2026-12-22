@@ -288,8 +288,24 @@ describe("a pass's cost", () => {
       ok: true,
       value: { inputTokens: 130 },
     });
-    // With nothing to tell by, the difference is counted as a floor.
-    expect(used(total(50), meta, total(80))).toMatchObject({
+    // With nothing to tell by, 80 is only a floor: it is not priced as the usage.
+    const unclear = used(total(50), meta, total(80));
+    expect(unclear).toMatchObject({
+      ok: false,
+      failure: { code: "not-supplied" },
+    });
+    expect(used(total(50), meta, total(50)).ok).toBe(false);
+    expect(
+      passCost(unclear.ok ? unclear.value : null, "pay-per-token", [
+        { id: "m", price: PRICE },
+      ]),
+    ).toMatchObject({ costMicros: null, source: "unknown" });
+    // A total that went down, or had nothing before it, reads either way.
+    expect(used(total(50), meta, total(30))).toMatchObject({
+      ok: true,
+      value: { inputTokens: 80 },
+    });
+    expect(used(total(0), meta, total(80))).toMatchObject({
       ok: true,
       value: { inputTokens: 80 },
     });
