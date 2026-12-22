@@ -193,6 +193,140 @@ describe("drive-status.ts round records", () => {
     expect(await evidenceOf(fx.stateDir)).toBeUndefined();
   });
 
+  it("stores null newComments when record-paths --stdin-json receives roundEvidence without evidence", async () => {
+    const fx = writeFixture({
+      threads: [
+        { id: "PRRT_1", path: "a.ts", bot: true, comments: [finding(41)] },
+      ],
+    });
+    const record = async (payload: Record<string, unknown>) => {
+      const proc = Bun.spawn(
+        scriptArgv(
+          join(SCRIPTS, "drive-state.ts"),
+          "record-paths",
+          "999",
+          "--stdin-json",
+        ),
+        {
+          env: { ...gitCleanEnv(), DRIVE_PR_STATE_DIR: fx.stateDir },
+          stdin: new Blob([JSON.stringify(payload)]),
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      expectSpawnExit({ stdout, stderr, exitCode }, 0);
+    };
+    const evidence = (head: string, newComments: number) => ({
+      head,
+      newComments,
+      unresolvedThreads: 1,
+      observedAt: "2026-10-01T11:00:00.000Z",
+      buildFailed: false,
+      hasConflict: false,
+    });
+
+    // Round 1 without companion evidence: delta cannot be established.
+    expectSpawnExit(
+      {
+        ...(await driveState(fx.stateDir, [
+          "bump-round",
+          "999",
+          "--head",
+          PREV,
+        ])),
+        stderr: "",
+      },
+      0,
+    );
+    await record({ paths: ["a.ts"], roundEvidence: evidence(PREV, 3) });
+
+    // Round 2 without companion evidence: supplied count must not leak through.
+    expectSpawnExit(
+      {
+        ...(await driveState(fx.stateDir, [
+          "bump-round",
+          "999",
+          "--head",
+          HEAD,
+        ])),
+        stderr: "",
+      },
+      0,
+    );
+    await record({ paths: ["a.ts"], roundEvidence: evidence(HEAD, 3) });
+
+    expect(await evidenceOf(fx.stateDir)).toEqual([
+      { ...evidence(PREV, 3), newComments: null, round: 1 },
+      { ...evidence(HEAD, 3), newComments: null, round: 2 },
+    ]);
+
+    // Round 3 with companion evidence after round 2 left no mark: still null.
+    expectSpawnExit(
+      {
+        ...(await driveState(fx.stateDir, [
+          "bump-round",
+          "999",
+          "--head",
+          "b".repeat(40),
+        ])),
+        stderr: "",
+      },
+      0,
+    );
+    await record({
+      paths: ["a.ts"],
+      evidence: {
+        head: "b".repeat(40),
+        comments: [41],
+        replies: [],
+        unresolved: 1,
+        buildFailed: false,
+        conflict: false,
+        gaps: {},
+      },
+      roundEvidence: evidence("b".repeat(40), 1),
+    });
+
+    // Round 4 with companion evidence where all open comments are old: delta 0 is kept (not coerced to null).
+    expectSpawnExit(
+      {
+        ...(await driveState(fx.stateDir, [
+          "bump-round",
+          "999",
+          "--head",
+          "c".repeat(40),
+        ])),
+        stderr: "",
+      },
+      0,
+    );
+    await record({
+      paths: ["a.ts"],
+      evidence: {
+        head: "c".repeat(40),
+        comments: [41],
+        replies: [],
+        unresolved: 1,
+        buildFailed: false,
+        conflict: false,
+        gaps: {},
+      },
+      roundEvidence: evidence("c".repeat(40), 1),
+    });
+
+    expect(await evidenceOf(fx.stateDir)).toEqual([
+      { ...evidence(PREV, 3), newComments: null, round: 1 },
+      { ...evidence(HEAD, 3), newComments: null, round: 2 },
+      { ...evidence("b".repeat(40), 1), newComments: null, round: 3 },
+      { ...evidence("c".repeat(40), 1), newComments: 0, round: 4 },
+    ]);
+  });
+
   it("records a round that fails its checks and conflicts as both", async () => {
     const fx = writeFixture({
       mergeable: "CONFLICTING",

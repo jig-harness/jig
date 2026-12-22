@@ -84,6 +84,7 @@ export function foldRoundEvidence(
   return next.slice(-ROUND_EVIDENCE_WINDOW);
 }
 
+/** Align `roundEvidence.newComments` to the companion `evidence` delta, or `null` when no delta was computed. */
 function nextRoundEvidenceField(
   existing: readonly LedgerRoundObservation[] | undefined,
   roundEvidence: RecordedRoundEvidence | undefined,
@@ -91,10 +92,10 @@ function nextRoundEvidenceField(
   round: number,
 ): { roundEvidence?: LedgerRoundObservation[] } {
   if (roundEvidence === undefined) return {};
-  const aligned =
-    recordedNewComments === undefined
-      ? roundEvidence
-      : { ...roundEvidence, newComments: recordedNewComments };
+  const aligned: RecordedRoundEvidence = {
+    ...roundEvidence,
+    newComments: recordedNewComments ?? null,
+  };
   return { roundEvidence: foldRoundEvidence(existing, aligned, round) };
 }
 
