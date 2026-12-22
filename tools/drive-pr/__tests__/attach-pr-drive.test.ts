@@ -433,20 +433,72 @@ describe("DRIVE_PR_ATTACH", () => {
 });
 
 describe("a round on a detached tree", () => {
-  test("commits on the detached head and pushes it to the PR's head branch", () => {
+  test("runs attach, drive-status, commit, finish-round and push using the tree record", () => {
     const c = fresh();
+    c.pr({
+      baseRefName: "main",
+      url: "https://github.com/example/app/pull/42",
+    });
+    Object.assign(c.env, {
+      FAKE_GH_REPO: "example/app",
+      FAKE_GH_ROUND: "1",
+      JIG_FORGE_BUDGET: "off",
+      DRIVE_PR_HANDOFF_DIR: join(c.root, "handoff"),
+      DRIVE_PR_MAILBOX_DIR: join(c.root, "mailbox"),
+    });
     const holder = c.tree("holder");
     c.git(holder, "switch", "-q", "feature");
     const tree = c.tree("wt1");
     expectSpawnExit(c.attach(tree, "42"), 0, "attach");
+    expect(branchOf(c, tree)).toBe("");
+
+    // drive-status.ts is passed the recorded PR (it does not call resolvePr),
+    // and reads the attached branch through the tree record for base drift.
+    const status = c.script(
+      tree,
+      "drive-status.ts",
+      "42",
+      "--json",
+      "--once",
+      "--no-reconcile",
+    );
+    expectSpawnExit(status, 3, "drive-status.ts");
+    const before = JSON.parse(status.stdout);
+    expect(before).toMatchObject({
+      state: "CONVERGED",
+      pr: 42,
+      head: { api: c.head, local: c.head },
+      base: {
+        refName: "main",
+        drift: { baseRef: "origin/main", fetched: true },
+      },
+    });
+
     const fix = c.commit(tree, "fix.txt");
     expect(branchOf(c, tree)).toBe("");
-    const pushed = c.script(tree, "guarded-push.ts", "42");
-    expectSpawnExit(pushed, 0, "guarded-push.ts");
+
+    // finish-round.ts resolves PR #42 from the tree record with no PR argument,
+    // pushes via guarded-push.ts, stamps the head, and waits for head sync.
+    const finished = c.script(tree, "finish-round.ts", "--json");
+    expectSpawnExit(finished, 0, "finish-round.ts");
+    expect(JSON.parse(finished.stdout)).toMatchObject({
+      pr: 42,
+      head: fix,
+      state: "FINISHED",
+      pushed: true,
+      stamped: true,
+      headSynced: true,
+      items: [],
+    });
+
     const remoteHead = c.git(c.remote, "rev-parse", "refs/heads/feature");
     expect(remoteHead).toBe(fix);
-    // The tree still names its PR: its head descends from the attached one.
+
+    // The tree record still resolves PR #42 after the push.
     const rounds = c.script(tree, "drive-state.ts", "rounds");
     expectSpawnExit(rounds, 0, "drive-state.ts rounds");
+    const state = c.script(tree, "drive-state.ts", "get");
+    expectSpawnExit(state, 0, "drive-state.ts get");
+    expect(JSON.parse(state.stdout)).toMatchObject({ pr: 42 });
   });
 });
