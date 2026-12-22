@@ -274,7 +274,7 @@ export interface InteractionSubject {
 }
 
 /** Acknowledgement state recorded before crash recovery may execute an interaction. */
-export type InteractionAckState = "unacked" | "acked";
+export type InteractionAckState = "unacked" | "acking" | "acked";
 
 /** Keyset cursor for scanning acknowledged pending interactions past transient failures. */
 export interface PendingInteractionCursor {
@@ -346,14 +346,19 @@ export interface ChatInteractionJournal {
     signal: AbortSignal,
   ): Awaitable<Outcome<AdmitInteractionResult, "store-unavailable">>;
   /**
-   * Durably record that Slack accepted the Socket Mode acknowledgement so
-   * crash recovery may execute this pending interaction.
+   * Persist acknowledgement progress for a pending interaction:
+   * - `"begin"` records durable intent (`unacked -> acking`) before sending the
+   *   Slack acknowledgement so a crash after Slack receives the ack still recovers.
+   * - `"confirm"` (default) marks the row `"acked"`.
+   * - `"cancel"` reverts `"acking -> unacked"` only when the Slack ack was
+   *   definitely not sent and the row was not already promoted to `"acked"`.
    */
   acknowledge(
     input: {
       readonly workspaceId: string;
       readonly interactionId: string;
       readonly acknowledgedAtMs: number;
+      readonly phase?: "begin" | "confirm" | "cancel";
     },
     signal: AbortSignal,
   ): Awaitable<Outcome<void, "store-unavailable">>;

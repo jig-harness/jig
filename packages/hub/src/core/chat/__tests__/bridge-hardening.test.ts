@@ -344,7 +344,7 @@ describe("OP-EXT-02 Slack bridge security and failure-handling regressions", () 
         signal,
       );
       h.db.run(
-        "UPDATE event_record SET body = '{corrupt' WHERE family = 'chat-link' AND binding = 'principal-corrupt'",
+        "UPDATE event_record SET body = '{corrupt' WHERE family = 'chat-link'",
       );
       const foundCorrupt = await h.linkStore.findLink(
         {

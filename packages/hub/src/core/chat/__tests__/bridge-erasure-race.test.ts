@@ -116,4 +116,104 @@ describe("OP-EXT-02 Slack bridge subject erasure under concurrent settlement", (
       h.close();
     }
   });
+
+  test("prevents settlement from writing subjectless evidence after erasure purge completes", async () => {
+    let settleStarted = false;
+    let settlePromise: Promise<unknown> | undefined;
+    const h = await setupHarness(
+      (log: HostedRecoveryLog): HostedRecoveryLog => ({
+        ...log,
+        async purgeEvidence(fence, marker) {
+          const result = await log.purgeEvidence(fence, marker);
+          return result;
+        },
+        async readEvidence(fence, key) {
+          const result = await log.readEvidence(fence, key);
+          return result;
+        },
+      }),
+    );
+    const signal = new AbortController().signal;
+    try {
+      await h.linkStore.upsertLink(
+        {
+          workspaceId: CONFIG.teamId,
+          enterpriseId: CONFIG.enterpriseId,
+          chatUserId: "U_ALICE",
+          forgeLogin: "alice",
+          principalId: "principal-alice",
+          linkedAtMs: h.clock.wallMs(),
+        },
+        signal,
+      );
+      const busyBridge = createSlackActionBridge({
+        membershipVerifier: FULL_MEMBER,
+        config: CONFIG,
+        clock: h.clock,
+        linkStore: h.linkStore,
+        directory: { resolveGrant: () => refuse("hub-busy", "busy") },
+        workRequests: h.workRequests,
+        journal: h.journal,
+      });
+      await busyBridge.handleInteraction(
+        baseEnvelope({ interactionId: "trig-post-purge" }),
+        { ack: () => true },
+      );
+
+      // Pause erasure right after purge committed (applied_purge >= 1) and
+      // before deleteUnchangedRows runs, using a SQLite temp trigger isn't
+      // needed: pause inside a wrapper on the storage's purgeEvidence wasn't
+      // enough because applied_purge commits after purgeEvidence returns.
+      // Instead, record the purge in a second test DB hook via setTimeout(0)
+      // won't guarantee ordering — so intercept `onDecision`! `purge()` calls
+      // `onDecision` right AFTER `applyPurgeMarkers` and `file.commit()` and
+      // right BEFORE `deleteUnchangedRows` runs!
+      const unsubscribe = h.fx.storage.onDecision(() => {
+        if (settleStarted) return;
+        const purged = h.db
+          .query<{ through_rev: number }, []>(
+            "SELECT through_rev FROM applied_purge WHERE object_id LIKE 'chat-action:%'",
+          )
+          .get();
+        if (!purged || purged.through_rev < 1) return;
+        settleStarted = true;
+        // Schedule immediately after this exclusive turn releases; settlement
+        // sees applied_purge >= 1 in readEvidencePayload and must NOT write
+        // a new subjectless refused revision.
+        settlePromise = h.fx.storage.settleChatInteraction({
+          workspaceId: CONFIG.teamId,
+          interactionId: "trig-post-purge",
+          status: "refused",
+          refusalCode: "outside-scope",
+          refusalReason: "secret post-purge refusal",
+        });
+      });
+
+      const erased = await h.journal.eraseSubject(
+        { workspaceId: CONFIG.teamId, principalId: "principal-alice" },
+        signal,
+      );
+      unsubscribe();
+      expect(settleStarted).toBe(true);
+      await settlePromise;
+      expect(erased).toEqual({ ok: true, value: 1 });
+
+      const logDb = new Database(join(h.fx.dir, "anchor.sqlite"), {
+        readonly: true,
+      });
+      try {
+        expect(
+          logDb
+            .query<{ count: number }, []>(
+              "SELECT COUNT(*) AS count FROM recovery_evidence WHERE object_id LIKE 'chat-action:%'",
+            )
+            .get()?.count,
+        ).toBe(0);
+      } finally {
+        logDb.close();
+      }
+    } finally {
+      h.close();
+    }
+  });
 });

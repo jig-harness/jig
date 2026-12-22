@@ -143,7 +143,7 @@ describe("OP-EXT-02 Slack bridge recovery, retention, and erasure", () => {
       try {
         const evidenceRows = postLogDb
           .query<{ revision: number; bytes: Uint8Array }, []>(
-            "SELECT revision, bytes FROM recovery_evidence",
+            "SELECT revision, bytes FROM recovery_evidence WHERE object_id LIKE 'chat-action:%'",
           )
           .all()
           .map((r) => new TextDecoder().decode(r.bytes));

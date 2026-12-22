@@ -4,7 +4,8 @@
 // `pending_delivery` (and immutable replay payloads). Personal/free-text data
 // (input, receipt/attribution, refusal reason, and minimal subject association)
 // live strictly in erasable `recovery_evidence` records purged on settlement,
-// retention pruning, and subject erasure.
+// retention pruning, and subject erasure. Legacy `main`-format rows carrying
+// inline receipts or refusals remain readable for replay, retention, and erasure.
 import { sql } from "drizzle-orm/sql";
 import type {
   AdmitInteractionResult,
@@ -18,7 +19,6 @@ import type {
 import {
   mergeInteractionSubjects,
   validateInteractionSubject,
-  validatePersistedInteractionInput,
   validateSettleInput,
 } from "../core/chat/bridge-validate.ts";
 import type {
@@ -27,10 +27,12 @@ import type {
   RecoveryFence,
 } from "../recovery-log/port.ts";
 import {
+  buildHydratedSettled,
   chatActionEvidenceObject,
   clampLimit,
   encodeEvidence,
   evidenceMatchesSubject,
+  isRecoverableAckState,
   isSafeMs,
   MAX_SCAN_LIMIT,
   maxEvidenceRev,
@@ -39,8 +41,11 @@ import {
   parseSettledMetadata,
   serializeArguments,
   serializeSettled,
+  type StoredJournalArguments,
   type StoredJournalEvidence,
+  type StoredSettledMetadata,
   subjectHasAll,
+  validateAdmitFields,
 } from "./chat-journal-codec.ts";
 import {
   changed,
@@ -70,6 +75,54 @@ interface RawJournalRow {
   receipt: string | null;
 }
 
+interface ParsedRow {
+  readonly row: RawJournalRow;
+  readonly destination: string;
+  readonly objectId: string;
+  readonly args: StoredJournalArguments;
+  readonly settled: StoredSettledMetadata | undefined;
+  readonly prevRev: number;
+  readonly evRev: number | undefined;
+  readonly evDigest: string | undefined;
+}
+
+interface LoadedEvidence {
+  readonly evidence?: StoredJournalEvidence;
+  readonly purged: boolean;
+}
+
+const destinationOf = (workspaceId: string) =>
+  `${ACTION_DESTINATION_PREFIX}${workspaceId}`;
+
+function parseRowMetadata(
+  workspaceId: string,
+  row: RawJournalRow,
+): ChatJournalResult<ParsedRow> {
+  const args = parseJournalArguments(row.arguments);
+  if (args === undefined) return { ok: false, code: "corrupt-journal" };
+  const settled =
+    row.receipt === null
+      ? undefined
+      : parseSettledMetadata(row.receipt, workspaceId, row.occurrence);
+  if (row.receipt !== null && settled === undefined) {
+    return { ok: false, code: "corrupt-journal" };
+  }
+  return {
+    ok: true,
+    value: {
+      row,
+      destination: row.destination,
+      objectId: chatActionEvidenceObject(workspaceId, row.occurrence),
+      args,
+      settled,
+      prevRev: maxEvidenceRev(args, settled),
+      evRev: settled === undefined ? args.evidenceRev : settled.evidenceRev,
+      evDigest:
+        settled === undefined ? args.evidenceDigest : settled.evidenceDigest,
+    },
+  };
+}
+
 export function chatJournalOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -78,224 +131,17 @@ export function chatJournalOperations(
   log: HostedRecoveryLog,
   fence: RecoveryFence,
 ) {
-  async function readEvidencePayload(
-    workspaceId: string,
+  function readRawRow(
+    destination: string,
     interactionId: string,
-    rev: number | undefined,
-    digest: string | undefined,
-    settledStatus: "done" | "refused" | undefined,
-  ): Promise<
-    ChatJournalResult<{
-      readonly evidence?: StoredJournalEvidence;
-      readonly purged: boolean;
-    }>
-  > {
-    if (rev === undefined || digest === undefined) {
-      return { ok: true, value: { purged: false } };
-    }
-    const objectId = chatActionEvidenceObject(workspaceId, interactionId);
-    const alreadyPurged = readQuery(() => purgedThrough(read, objectId)) >= rev;
-    if (alreadyPurged) return { ok: true, value: { purged: true } };
-    const loaded = await readVerifiedEvidence(read, log, fence, serving, {
-      objectId,
-      revision: rev,
-      digest,
-    });
-    if (!loaded.ok) return { ok: false, code: loaded.code };
-    if (loaded.value === undefined) {
-      const purgedNow = readQuery(() => purgedThrough(read, objectId)) >= rev;
-      if (purgedNow) return { ok: true, value: { purged: true } };
-      return { ok: false, code: "corrupt-journal" };
-    }
-    const parsed = parseEvidenceBytes(
-      loaded.value,
-      workspaceId,
-      interactionId,
-      settledStatus,
+  ): RawJournalRow | undefined {
+    return readQuery(() =>
+      first<RawJournalRow>(
+        read,
+        sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
+          WHERE p=${WORK_PARTITION} AND destination=${destination} AND occurrence=${interactionId}`,
+      ),
     );
-    if (parsed === undefined) return { ok: false, code: "corrupt-journal" };
-    return { ok: true, value: { evidence: parsed, purged: false } };
-  }
-
-  async function hydrateRow(
-    workspaceId: string,
-    interactionId: string,
-    dueMs: bigint | null,
-    argsRaw: string,
-    receiptRaw: string | null,
-  ): Promise<ChatJournalResult<AdmittedInteraction>> {
-    const args = parseJournalArguments(argsRaw);
-    if (args === undefined) return { ok: false, code: "corrupt-journal" };
-    if (receiptRaw === null) {
-      const ev = await readEvidencePayload(
-        workspaceId,
-        interactionId,
-        args.evidenceRev,
-        args.evidenceDigest,
-        undefined,
-      );
-      if (!ev.ok) return ev;
-      return {
-        ok: true,
-        value: {
-          workspaceId,
-          interactionId,
-          payloadDigest: args.payloadDigest,
-          status: "pending",
-          admittedAtMs: args.admittedAtMs,
-          ackState: args.ackState,
-          attempts: args.attempts,
-          ...(dueMs === null ? {} : { dueMs: Number(dueMs) }),
-          ...(ev.value.evidence?.subject === undefined
-            ? {}
-            : { subject: ev.value.evidence.subject }),
-          ...(ev.value.evidence?.input === undefined
-            ? {}
-            : { input: ev.value.evidence.input }),
-        },
-      };
-    }
-    const settledMeta = parseSettledMetadata(receiptRaw);
-    if (settledMeta === undefined)
-      return { ok: false, code: "corrupt-journal" };
-    const ev = await readEvidencePayload(
-      workspaceId,
-      interactionId,
-      settledMeta.evidenceRev,
-      settledMeta.evidenceDigest,
-      settledMeta.status,
-    );
-    if (!ev.ok) return ev;
-    if (settledMeta.status === "done") {
-      if (ev.value.evidence?.receipt === undefined && !ev.value.purged) {
-        return { ok: false, code: "corrupt-journal" };
-      }
-      return {
-        ok: true,
-        value: {
-          workspaceId,
-          interactionId,
-          payloadDigest: args.payloadDigest,
-          status: "done",
-          admittedAtMs: args.admittedAtMs,
-          ackState: args.ackState,
-          ...(ev.value.evidence?.subject === undefined
-            ? {}
-            : { subject: ev.value.evidence.subject }),
-          ...(ev.value.evidence?.receipt === undefined
-            ? {}
-            : { receipt: ev.value.evidence.receipt }),
-        },
-      };
-    }
-    if (
-      (ev.value.evidence?.refusalCode === undefined ||
-        ev.value.evidence?.refusalReason === undefined) &&
-      !ev.value.purged
-    ) {
-      return { ok: false, code: "corrupt-journal" };
-    }
-    return {
-      ok: true,
-      value: {
-        workspaceId,
-        interactionId,
-        payloadDigest: args.payloadDigest,
-        status: "refused",
-        admittedAtMs: args.admittedAtMs,
-        ackState: args.ackState,
-        ...(ev.value.evidence?.subject === undefined
-          ? {}
-          : { subject: ev.value.evidence.subject }),
-        ...(ev.value.evidence?.refusalCode === undefined
-          ? {}
-          : { refusalCode: ev.value.evidence.refusalCode }),
-        ...(ev.value.evidence?.refusalReason === undefined
-          ? {}
-          : { refusalReason: ev.value.evidence.refusalReason }),
-      },
-    };
-  }
-
-  async function eraseSubjectPass(input: {
-    readonly workspaceId?: string;
-    readonly chatUserId?: string;
-    readonly principalId?: string;
-  }): Promise<ChatJournalResult<{ deleted: number; raced: number }>> {
-    if (!serving()) return { ok: false, code: "recovery-paused" };
-    const rows = readQuery(() =>
-      input.workspaceId === undefined
-        ? read.all<RawJournalRow>(
-            sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
-                WHERE p=${WORK_PARTITION} AND destination LIKE ${`${ACTION_DESTINATION_PREFIX}%`}`,
-          )
-        : read.all<RawJournalRow>(
-            sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
-                WHERE p=${WORK_PARTITION} AND destination=${`${ACTION_DESTINATION_PREFIX}${input.workspaceId}`}`,
-          ),
-    );
-    const matched: Array<{
-      readonly deliveryId: string;
-      readonly workspaceId: string;
-      readonly interactionId: string;
-      readonly throughRev: number;
-      readonly arguments: string;
-      readonly receipt: string | null;
-    }> = [];
-    for (const row of rows) {
-      const workspaceId = row.destination.slice(
-        ACTION_DESTINATION_PREFIX.length,
-      );
-      const args = parseJournalArguments(row.arguments);
-      if (args === undefined) return { ok: false, code: "corrupt-journal" };
-      const settled =
-        row.receipt === null ? undefined : parseSettledMetadata(row.receipt);
-      if (row.receipt !== null && settled === undefined) {
-        return { ok: false, code: "corrupt-journal" };
-      }
-      const evRev =
-        settled === undefined ? args.evidenceRev : settled.evidenceRev;
-      const evDigest =
-        settled === undefined ? args.evidenceDigest : settled.evidenceDigest;
-      const loaded = await readEvidencePayload(
-        workspaceId,
-        row.occurrence,
-        evRev,
-        evDigest,
-        settled?.status,
-      );
-      if (!loaded.ok) return loaded;
-      if (
-        evidenceMatchesSubject(
-          loaded.value.evidence,
-          input.chatUserId,
-          input.principalId,
-        )
-      ) {
-        matched.push({
-          deliveryId: row.delivery_id,
-          workspaceId,
-          interactionId: row.occurrence,
-          throughRev: maxEvidenceRev(args, settled),
-          arguments: row.arguments,
-          receipt: row.receipt,
-        });
-      }
-    }
-    if (matched.length === 0) {
-      return { ok: true, value: { deleted: 0, raced: 0 } };
-    }
-    for (const item of matched) {
-      if (item.throughRev > 0) {
-        const purged = await purgeActionEvidence(
-          item.workspaceId,
-          item.interactionId,
-          item.throughRev,
-        );
-        if (!purged.ok) return purged;
-      }
-    }
-    return deleteUnchangedRows(mutate, matched);
   }
 
   async function purgeActionEvidence(
@@ -315,17 +161,442 @@ export function chatJournalOperations(
     return { ok: true, value: undefined };
   }
 
-  function readRawRow(
-    destination: string,
+  async function readEvidencePayload(
+    workspaceId: string,
     interactionId: string,
-  ): RawJournalRow | undefined {
-    return readQuery(() =>
-      first<RawJournalRow>(
-        read,
-        sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
-          WHERE p=${WORK_PARTITION} AND destination=${destination} AND occurrence=${interactionId}`,
-      ),
+    rev: number | undefined,
+    digest: string | undefined,
+    settled: StoredSettledMetadata | undefined,
+  ): Promise<ChatJournalResult<LoadedEvidence>> {
+    if (settled?.legacyEvidence !== undefined) {
+      return {
+        ok: true,
+        value: { evidence: settled.legacyEvidence, purged: false },
+      };
+    }
+    if (rev === undefined || digest === undefined) {
+      return { ok: true, value: { purged: false } };
+    }
+    const objectId = chatActionEvidenceObject(workspaceId, interactionId);
+    if (readQuery(() => purgedThrough(read, objectId)) >= rev) {
+      return { ok: true, value: { purged: true } };
+    }
+    const loaded = await readVerifiedEvidence(read, log, fence, serving, {
+      objectId,
+      revision: rev,
+      digest,
+    });
+    if (!loaded.ok) return { ok: false, code: loaded.code };
+    if (loaded.value === undefined) {
+      if (readQuery(() => purgedThrough(read, objectId)) >= rev) {
+        return { ok: true, value: { purged: true } };
+      }
+      return { ok: false, code: "corrupt-journal" };
+    }
+    const parsed = parseEvidenceBytes(
+      loaded.value,
+      workspaceId,
+      interactionId,
+      settled?.status,
     );
+    if (parsed === undefined) return { ok: false, code: "corrupt-journal" };
+    return { ok: true, value: { evidence: parsed, purged: false } };
+  }
+
+  async function loadParsedWithEvidence(
+    workspaceId: string,
+    interactionId: string,
+  ): Promise<
+    ChatJournalResult<{ parsed: ParsedRow; loaded: LoadedEvidence } | undefined>
+  > {
+    if (!serving()) return { ok: false, code: "recovery-paused" };
+    const row = readRawRow(destinationOf(workspaceId), interactionId);
+    if (row === undefined) return { ok: true, value: undefined };
+    const parsed = parseRowMetadata(workspaceId, row);
+    if (!parsed.ok) return parsed;
+    const loaded = await readEvidencePayload(
+      workspaceId,
+      interactionId,
+      parsed.value.evRev,
+      parsed.value.evDigest,
+      parsed.value.settled,
+    );
+    if (!loaded.ok) return loaded;
+    return { ok: true, value: { parsed: parsed.value, loaded: loaded.value } };
+  }
+
+  async function rewriteEvidenceRow(
+    workspaceId: string,
+    interactionId: string,
+    parsed: ParsedRow,
+    payload: StoredJournalEvidence,
+    applyRow: (
+      tx: Queries,
+      deliveryId: string,
+      nextRev: number,
+      digest: string,
+    ) => void,
+  ): Promise<ChatJournalResult<"updated" | "raced" | "done">> {
+    let preparedEvidence: RecoveryEvidence | undefined;
+    const written = await mutate(
+      WORK_PARTITION,
+      [],
+      (tx) => {
+        const current = first<{
+          delivery_id: string;
+          arguments: string;
+          receipt: string | null;
+        }>(
+          tx,
+          sql`SELECT delivery_id,arguments,receipt FROM pending_delivery
+            WHERE p=${WORK_PARTITION} AND destination=${parsed.destination} AND occurrence=${interactionId}`,
+        );
+        if (current === undefined) {
+          return { ...unchanged, value: "done" as const };
+        }
+        if (
+          current.arguments !== parsed.row.arguments ||
+          current.receipt !== parsed.row.receipt
+        ) {
+          return { ...unchanged, value: "raced" as const };
+        }
+        // Refuse to write new evidence once erasure or retention purged this row's revision.
+        const purgedRev = purgedThrough(tx, parsed.objectId);
+        if (parsed.evRev !== undefined && purgedRev >= parsed.evRev) {
+          return { ...unchanged, value: "done" as const };
+        }
+        const nextRev = Math.max(parsed.prevRev, purgedRev) + 1;
+        preparedEvidence = encodeEvidence(parsed.objectId, nextRev, payload);
+        applyRow(tx, current.delivery_id, nextRev, preparedEvidence.digest);
+        return { ...changed, value: "updated" as const };
+      },
+      { evidence: () => preparedEvidence },
+    );
+    if (!written.ok) return { ok: false, code: written.code };
+    if (written.value === "updated" && parsed.prevRev > 0) {
+      const purged = await purgeActionEvidence(
+        workspaceId,
+        interactionId,
+        parsed.prevRev,
+      );
+      if (!purged.ok) return purged;
+    }
+    return { ok: true, value: written.value };
+  }
+
+  async function mutatePendingArgs(
+    workspaceId: string,
+    interactionId: string,
+    transform: (
+      args: StoredJournalArguments,
+      dueMs: bigint | null,
+    ) =>
+      | { readonly args: StoredJournalArguments; readonly dueMs: number | null }
+      | undefined,
+  ): Promise<ChatJournalResult<void>> {
+    if (workspaceId.length === 0 || interactionId.length === 0) {
+      return { ok: false, code: "invalid-input" };
+    }
+    const destination = destinationOf(workspaceId);
+    const written = await mutate(WORK_PARTITION, [], (tx) => {
+      const existing = first<{
+        delivery_id: string;
+        due_ms: bigint | null;
+        arguments: string;
+        receipt: string | null;
+      }>(
+        tx,
+        sql`SELECT delivery_id,due_ms,arguments,receipt FROM pending_delivery
+          WHERE p=${WORK_PARTITION} AND destination=${destination} AND occurrence=${interactionId}`,
+      );
+      if (existing === undefined || existing.receipt !== null) {
+        return { ...unchanged, value: { ok: true as const, value: undefined } };
+      }
+      const args = parseJournalArguments(existing.arguments);
+      if (args === undefined) {
+        return {
+          ...unchanged,
+          value: { ok: false as const, code: "corrupt-journal" },
+        };
+      }
+      const next = transform(args, existing.due_ms);
+      if (next === undefined) {
+        return { ...unchanged, value: { ok: true as const, value: undefined } };
+      }
+      tx.run(
+        sql`UPDATE pending_delivery SET due_ms=${next.dueMs},arguments=${serializeArguments(next.args)}
+          WHERE p=${WORK_PARTITION} AND delivery_id=${existing.delivery_id}`,
+      );
+      return { ...changed, value: { ok: true as const, value: undefined } };
+    });
+    if (!written.ok) return { ok: false, code: written.code };
+    return written.value;
+  }
+
+  async function hydrateRow(
+    workspaceId: string,
+    row: RawJournalRow,
+  ): Promise<ChatJournalResult<AdmittedInteraction>> {
+    const parsed = parseRowMetadata(workspaceId, row);
+    if (!parsed.ok) return parsed;
+    const { args, settled, evRev, evDigest } = parsed.value;
+    const ev = await readEvidencePayload(
+      workspaceId,
+      row.occurrence,
+      evRev,
+      evDigest,
+      settled,
+    );
+    if (!ev.ok) return ev;
+    const base = {
+      workspaceId,
+      interactionId: row.occurrence,
+      payloadDigest: args.payloadDigest,
+      admittedAtMs: args.admittedAtMs,
+      ackState: args.ackState,
+      ...(ev.value.evidence?.subject === undefined
+        ? {}
+        : { subject: ev.value.evidence.subject }),
+    };
+    if (settled === undefined) {
+      return {
+        ok: true,
+        value: {
+          ...base,
+          status: "pending",
+          attempts: args.attempts,
+          ...(row.due_ms === null ? {} : { dueMs: Number(row.due_ms) }),
+          ...(ev.value.evidence?.input === undefined
+            ? {}
+            : { input: ev.value.evidence.input }),
+        },
+      };
+    }
+    return buildHydratedSettled(
+      base,
+      settled.status,
+      ev.value.evidence,
+      ev.value.purged,
+    );
+  }
+
+  async function eraseSubjectPass(input: {
+    readonly workspaceId?: string;
+    readonly chatUserId?: string;
+    readonly principalId?: string;
+  }): Promise<ChatJournalResult<{ deleted: number; raced: number }>> {
+    if (!serving()) return { ok: false, code: "recovery-paused" };
+    const rows = readQuery(() =>
+      input.workspaceId === undefined
+        ? read.all<RawJournalRow>(
+            sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
+                WHERE p=${WORK_PARTITION} AND destination LIKE ${`${ACTION_DESTINATION_PREFIX}%`}`,
+          )
+        : read.all<RawJournalRow>(
+            sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
+                WHERE p=${WORK_PARTITION} AND destination=${destinationOf(input.workspaceId)}`,
+          ),
+    );
+    const matched: Array<{
+      readonly deliveryId: string;
+      readonly workspaceId: string;
+      readonly interactionId: string;
+      readonly throughRev: number;
+      readonly arguments: string;
+      readonly receipt: string | null;
+    }> = [];
+    for (const row of rows) {
+      const workspaceId = row.destination.slice(
+        ACTION_DESTINATION_PREFIX.length,
+      );
+      const parsed = parseRowMetadata(workspaceId, row);
+      if (!parsed.ok) return parsed;
+      const loaded = await readEvidencePayload(
+        workspaceId,
+        row.occurrence,
+        parsed.value.evRev,
+        parsed.value.evDigest,
+        parsed.value.settled,
+      );
+      if (!loaded.ok) return loaded;
+      if (
+        evidenceMatchesSubject(
+          loaded.value.evidence,
+          input.chatUserId,
+          input.principalId,
+        )
+      ) {
+        matched.push({
+          deliveryId: row.delivery_id,
+          workspaceId,
+          interactionId: row.occurrence,
+          throughRev: parsed.value.prevRev,
+          arguments: row.arguments,
+          receipt: row.receipt,
+        });
+      }
+    }
+    if (matched.length === 0)
+      return { ok: true, value: { deleted: 0, raced: 0 } };
+    for (const item of matched) {
+      if (item.throughRev > 0) {
+        const purged = await purgeActionEvidence(
+          item.workspaceId,
+          item.interactionId,
+          item.throughRev,
+        );
+        if (!purged.ok) return purged;
+      }
+    }
+    return deleteUnchangedRows(mutate, matched);
+  }
+
+  async function retryEvidenceUpdate(
+    workspaceId: string,
+    interactionId: string,
+    plan: (
+      parsed: ParsedRow,
+      loaded: LoadedEvidence,
+    ) =>
+      | {
+          readonly payload: StoredJournalEvidence;
+          readonly applyRow: (
+            tx: Queries,
+            deliveryId: string,
+            nextRev: number,
+            digest: string,
+          ) => void;
+        }
+      | undefined,
+  ): Promise<ChatJournalResult<void>> {
+    for (let attempt = 0; attempt < MAX_CONCURRENCY_RETRIES; attempt += 1) {
+      const current = await loadParsedWithEvidence(workspaceId, interactionId);
+      if (!current.ok) return current;
+      if (current.value === undefined || current.value.loaded.purged) {
+        return { ok: true, value: undefined };
+      }
+      const next = plan(current.value.parsed, current.value.loaded);
+      if (next === undefined) return { ok: true, value: undefined };
+      const rewritten = await rewriteEvidenceRow(
+        workspaceId,
+        interactionId,
+        current.value.parsed,
+        next.payload,
+        next.applyRow,
+      );
+      if (!rewritten.ok) return rewritten;
+      if (rewritten.value === "raced") continue;
+      return { ok: true, value: undefined };
+    }
+    return { ok: false, code: "hub-busy" };
+  }
+
+  async function insertAdmittedRow(
+    destination: string,
+    objectId: string,
+    input: {
+      readonly workspaceId: string;
+      readonly interactionId: string;
+      readonly payloadDigest: string;
+      readonly nowMs: number;
+    },
+    validatedInput: PersistedInteractionInput | undefined,
+    subject: InteractionSubject | undefined,
+  ) {
+    let preparedEvidence: RecoveryEvidence | undefined;
+    const hasEvidence = validatedInput !== undefined || subject !== undefined;
+    return mutate(
+      WORK_PARTITION,
+      [],
+      (tx) => {
+        const raced = first<{ delivery_id: string }>(
+          tx,
+          sql`SELECT delivery_id FROM pending_delivery
+            WHERE p=${WORK_PARTITION} AND destination=${destination} AND occurrence=${input.interactionId}`,
+        );
+        if (raced !== undefined) {
+          return { ...unchanged, value: { kind: "raced" as const } };
+        }
+        let evidenceRev: number | undefined;
+        let evidenceDigest: string | undefined;
+        if (hasEvidence) {
+          evidenceRev = purgedThrough(tx, objectId) + 1;
+          preparedEvidence = encodeEvidence(objectId, evidenceRev, {
+            ...(validatedInput === undefined ? {} : { input: validatedInput }),
+            ...(subject === undefined ? {} : { subject }),
+          });
+          evidenceDigest = preparedEvidence.digest;
+        }
+        const argsJson = serializeArguments({
+          payloadDigest: input.payloadDigest,
+          admittedAtMs: input.nowMs,
+          ackState: "unacked",
+          attempts: 0,
+          ...(evidenceRev === undefined || evidenceDigest === undefined
+            ? {}
+            : { evidenceRev, evidenceDigest }),
+        });
+        const deliveryId = `${destination}:${input.interactionId}`;
+        tx.run(
+          sql`INSERT INTO pending_delivery (p,delivery_id,occurrence,destination,first_send,due_ms,arguments,receipt)
+            VALUES (${WORK_PARTITION},${deliveryId},${input.interactionId},${destination},${input.nowMs},NULL,${argsJson},NULL)`,
+        );
+        return {
+          ...changed,
+          value: {
+            kind: "admitted" as const,
+            record: {
+              workspaceId: input.workspaceId,
+              interactionId: input.interactionId,
+              payloadDigest: input.payloadDigest,
+              status: "pending",
+              admittedAtMs: input.nowMs,
+              ackState: "unacked",
+              attempts: 0,
+              ...(subject === undefined ? {} : { subject }),
+              ...(validatedInput === undefined
+                ? {}
+                : { input: validatedInput }),
+            } as AdmittedInteraction,
+          },
+        };
+      },
+      { evidence: () => preparedEvidence },
+    );
+  }
+
+  async function admitExistingRow(
+    workspaceId: string,
+    row: RawJournalRow,
+    payloadDigest: string,
+  ): Promise<ChatJournalResult<AdmitInteractionResult>> {
+    const hydrated = await hydrateRow(workspaceId, row);
+    if (!hydrated.ok) return hydrated;
+    return hydrated.value.payloadDigest !== payloadDigest
+      ? { ok: true, value: { kind: "payload-mismatch" } }
+      : { ok: true, value: { kind: "existing", record: hydrated.value } };
+  }
+
+  async function purgeRowsEvidence(
+    workspaceId: string,
+    candidates: readonly RawJournalRow[],
+  ): Promise<ChatJournalResult<void>> {
+    for (const row of candidates) {
+      const args = parseJournalArguments(row.arguments);
+      const settled =
+        row.receipt === null
+          ? undefined
+          : parseSettledMetadata(row.receipt, workspaceId, row.occurrence);
+      const throughRev = args === undefined ? 0 : maxEvidenceRev(args, settled);
+      if (throughRev === 0) continue;
+      const purged = await purgeActionEvidence(
+        workspaceId,
+        row.occurrence,
+        throughRev,
+      );
+      if (!purged.ok) return purged;
+    }
+    return { ok: true, value: undefined };
   }
 
   return {
@@ -337,127 +608,29 @@ export function chatJournalOperations(
       readonly input?: PersistedInteractionInput;
       readonly subject?: InteractionSubject;
     }): Promise<ChatJournalResult<AdmitInteractionResult>> {
-      if (
-        !isSafeMs(input.nowMs) ||
-        input.workspaceId.length === 0 ||
-        input.interactionId.length === 0 ||
-        input.payloadDigest.length === 0
-      ) {
-        return { ok: false, code: "invalid-input" };
-      }
-      let validatedInput: PersistedInteractionInput | undefined;
-      if (input.input !== undefined) {
-        validatedInput = validatePersistedInteractionInput(
-          input.input,
-          input.workspaceId,
-          input.interactionId,
-        );
-        if (validatedInput === undefined) {
-          return { ok: false, code: "invalid-input" };
-        }
-      }
-      let validatedSubject: InteractionSubject | undefined;
-      if (input.subject !== undefined) {
-        validatedSubject = validateInteractionSubject(input.subject);
-        if (validatedSubject === undefined) {
-          return { ok: false, code: "invalid-input" };
-        }
-      }
-      const subject = mergeInteractionSubjects(
-        validatedInput === undefined
-          ? undefined
-          : { chatUserId: validatedInput.actor.chatUserId },
-        validatedSubject,
-      );
-      const destination = `${ACTION_DESTINATION_PREFIX}${input.workspaceId}`;
+      const checked = validateAdmitFields(input);
+      if (!checked.ok) return checked;
+      const destination = destinationOf(input.workspaceId);
       const objectId = chatActionEvidenceObject(
         input.workspaceId,
         input.interactionId,
       );
-
       for (let attempt = 0; attempt < MAX_CONCURRENCY_RETRIES; attempt += 1) {
         if (!serving()) return { ok: false, code: "recovery-paused" };
         const preExisting = readRawRow(destination, input.interactionId);
         if (preExisting !== undefined) {
-          const hydrated = await hydrateRow(
+          return admitExistingRow(
             input.workspaceId,
-            input.interactionId,
-            preExisting.due_ms,
-            preExisting.arguments,
-            preExisting.receipt,
+            preExisting,
+            input.payloadDigest,
           );
-          if (!hydrated.ok) return hydrated;
-          if (hydrated.value.payloadDigest !== input.payloadDigest) {
-            return { ok: true, value: { kind: "payload-mismatch" } };
-          }
-          return {
-            ok: true,
-            value: { kind: "existing", record: hydrated.value },
-          };
         }
-
-        let preparedEvidence: RecoveryEvidence | undefined;
-        const hasEvidence =
-          validatedInput !== undefined || subject !== undefined;
-        const written = await mutate(
-          WORK_PARTITION,
-          [],
-          (tx) => {
-            const raced = first<{ delivery_id: string }>(
-              tx,
-              sql`SELECT delivery_id FROM pending_delivery
-                WHERE p=${WORK_PARTITION} AND destination=${destination} AND occurrence=${input.interactionId}`,
-            );
-            if (raced !== undefined) {
-              return { ...unchanged, value: { kind: "raced" as const } };
-            }
-            let evidenceRev: number | undefined;
-            let evidenceDigest: string | undefined;
-            if (hasEvidence) {
-              evidenceRev = purgedThrough(tx, objectId) + 1;
-              preparedEvidence = encodeEvidence(objectId, evidenceRev, {
-                ...(validatedInput === undefined
-                  ? {}
-                  : { input: validatedInput }),
-                ...(subject === undefined ? {} : { subject }),
-              });
-              evidenceDigest = preparedEvidence.digest;
-            }
-            const argsJson = serializeArguments({
-              payloadDigest: input.payloadDigest,
-              admittedAtMs: input.nowMs,
-              ackState: "unacked",
-              attempts: 0,
-              ...(evidenceRev === undefined || evidenceDigest === undefined
-                ? {}
-                : { evidenceRev, evidenceDigest }),
-            });
-            const deliveryId = `${destination}:${input.interactionId}`;
-            tx.run(
-              sql`INSERT INTO pending_delivery (p,delivery_id,occurrence,destination,first_send,due_ms,arguments,receipt)
-                VALUES (${WORK_PARTITION},${deliveryId},${input.interactionId},${destination},${input.nowMs},NULL,${argsJson},NULL)`,
-            );
-            return {
-              ...changed,
-              value: {
-                kind: "admitted" as const,
-                record: {
-                  workspaceId: input.workspaceId,
-                  interactionId: input.interactionId,
-                  payloadDigest: input.payloadDigest,
-                  status: "pending",
-                  admittedAtMs: input.nowMs,
-                  ackState: "unacked",
-                  attempts: 0,
-                  ...(subject === undefined ? {} : { subject }),
-                  ...(validatedInput === undefined
-                    ? {}
-                    : { input: validatedInput }),
-                } as AdmittedInteraction,
-              },
-            };
-          },
-          { evidence: () => preparedEvidence },
+        const written = await insertAdmittedRow(
+          destination,
+          objectId,
+          input,
+          checked.validatedInput,
+          checked.subject,
         );
         if (!written.ok) return { ok: false, code: written.code };
         if (written.value.kind === "admitted") {
@@ -471,57 +644,38 @@ export function chatJournalOperations(
       readonly workspaceId: string;
       readonly interactionId: string;
       readonly acknowledgedAtMs: number;
+      readonly phase?: "begin" | "confirm" | "cancel";
     }): Promise<ChatJournalResult<void>> {
-      if (
-        !isSafeMs(input.acknowledgedAtMs) ||
-        input.workspaceId.length === 0 ||
-        input.interactionId.length === 0
-      ) {
+      if (!isSafeMs(input.acknowledgedAtMs)) {
         return { ok: false, code: "invalid-input" };
       }
-      const destination = `${ACTION_DESTINATION_PREFIX}${input.workspaceId}`;
-      const written = await mutate(WORK_PARTITION, [], (tx) => {
-        const existing = first<{
-          delivery_id: string;
-          arguments: string;
-          receipt: string | null;
-        }>(
-          tx,
-          sql`SELECT delivery_id,arguments,receipt FROM pending_delivery
-            WHERE p=${WORK_PARTITION} AND destination=${destination} AND occurrence=${input.interactionId}`,
-        );
-        if (existing === undefined || existing.receipt !== null) {
+      const phase = input.phase ?? "confirm";
+      return mutatePendingArgs(
+        input.workspaceId,
+        input.interactionId,
+        (args) => {
+          if (phase === "begin") {
+            if (args.ackState !== "unacked") return undefined;
+            return {
+              args: { ...args, ackState: "acking", attempts: 0 },
+              dueMs: input.acknowledgedAtMs,
+            };
+          }
+          if (phase === "cancel") {
+            if (args.ackState !== "acking" || args.attempts !== 0)
+              return undefined;
+            return {
+              args: { ...args, ackState: "unacked", attempts: 0 },
+              dueMs: null,
+            };
+          }
+          if (args.ackState === "acked") return undefined;
           return {
-            ...unchanged,
-            value: { ok: true as const, value: undefined },
+            args: { ...args, ackState: "acked", attempts: 0 },
+            dueMs: input.acknowledgedAtMs,
           };
-        }
-        const args = parseJournalArguments(existing.arguments);
-        if (args === undefined) {
-          return {
-            ...unchanged,
-            value: { ok: false as const, code: "corrupt-journal" },
-          };
-        }
-        if (args.ackState === "acked") {
-          return {
-            ...unchanged,
-            value: { ok: true as const, value: undefined },
-          };
-        }
-        const nextArgs = serializeArguments({
-          ...args,
-          ackState: "acked",
-          attempts: 0,
-        });
-        tx.run(
-          sql`UPDATE pending_delivery SET due_ms=${input.acknowledgedAtMs},arguments=${nextArgs}
-            WHERE p=${WORK_PARTITION} AND delivery_id=${existing.delivery_id}`,
-        );
-        return { ...changed, value: { ok: true as const, value: undefined } };
-      });
-      if (!written.ok) return { ok: false, code: written.code };
-      return written.value;
+        },
+      );
     },
 
     async deferPendingChatInteraction(input: {
@@ -529,55 +683,20 @@ export function chatJournalOperations(
       readonly interactionId: string;
       readonly nextAttemptAtMs: number;
     }): Promise<ChatJournalResult<void>> {
-      if (
-        !isSafeMs(input.nextAttemptAtMs) ||
-        input.workspaceId.length === 0 ||
-        input.interactionId.length === 0
-      ) {
+      if (!isSafeMs(input.nextAttemptAtMs)) {
         return { ok: false, code: "invalid-input" };
       }
-      const destination = `${ACTION_DESTINATION_PREFIX}${input.workspaceId}`;
-      const written = await mutate(WORK_PARTITION, [], (tx) => {
-        const existing = first<{
-          delivery_id: string;
-          arguments: string;
-          receipt: string | null;
-        }>(
-          tx,
-          sql`SELECT delivery_id,arguments,receipt FROM pending_delivery
-            WHERE p=${WORK_PARTITION} AND destination=${destination} AND occurrence=${input.interactionId}`,
-        );
-        if (existing === undefined || existing.receipt !== null) {
+      return mutatePendingArgs(
+        input.workspaceId,
+        input.interactionId,
+        (args) => {
+          if (!isRecoverableAckState(args.ackState)) return undefined;
           return {
-            ...unchanged,
-            value: { ok: true as const, value: undefined },
+            args: { ...args, attempts: args.attempts + 1 },
+            dueMs: input.nextAttemptAtMs,
           };
-        }
-        const args = parseJournalArguments(existing.arguments);
-        if (args === undefined) {
-          return {
-            ...unchanged,
-            value: { ok: false as const, code: "corrupt-journal" },
-          };
-        }
-        if (args.ackState !== "acked") {
-          return {
-            ...unchanged,
-            value: { ok: true as const, value: undefined },
-          };
-        }
-        const nextArgs = serializeArguments({
-          ...args,
-          attempts: args.attempts + 1,
-        });
-        tx.run(
-          sql`UPDATE pending_delivery SET due_ms=${input.nextAttemptAtMs},arguments=${nextArgs}
-            WHERE p=${WORK_PARTITION} AND delivery_id=${existing.delivery_id}`,
-        );
-        return { ...changed, value: { ok: true as const, value: undefined } };
-      });
-      if (!written.ok) return { ok: false, code: written.code };
-      return written.value;
+        },
+      );
     },
 
     async recordChatInteractionSubject(input: {
@@ -596,121 +715,55 @@ export function chatJournalOperations(
       ) {
         return { ok: true, value: undefined };
       }
-      const destination = `${ACTION_DESTINATION_PREFIX}${input.workspaceId}`;
-      const objectId = chatActionEvidenceObject(
+      return retryEvidenceUpdate(
         input.workspaceId,
         input.interactionId,
-      );
-
-      for (let attempt = 0; attempt < MAX_CONCURRENCY_RETRIES; attempt += 1) {
-        if (!serving()) return { ok: false, code: "recovery-paused" };
-        const row = readRawRow(destination, input.interactionId);
-        if (row === undefined) return { ok: true, value: undefined };
-        const args = parseJournalArguments(row.arguments);
-        if (args === undefined) return { ok: false, code: "corrupt-journal" };
-        const settled =
-          row.receipt === null ? undefined : parseSettledMetadata(row.receipt);
-        if (row.receipt !== null && settled === undefined) {
-          return { ok: false, code: "corrupt-journal" };
-        }
-        const prevRev = maxEvidenceRev(args, settled);
-        const evRev =
-          settled === undefined ? args.evidenceRev : settled.evidenceRev;
-        const evDigest =
-          settled === undefined ? args.evidenceDigest : settled.evidenceDigest;
-        const loaded = await readEvidencePayload(
-          input.workspaceId,
-          input.interactionId,
-          evRev,
-          evDigest,
-          settled?.status,
-        );
-        if (!loaded.ok) return loaded;
-        if (loaded.value.purged) return { ok: true, value: undefined };
-        const merged = mergeInteractionSubjects(
-          loaded.value.evidence?.subject,
-          loaded.value.evidence?.input === undefined
-            ? undefined
-            : { chatUserId: loaded.value.evidence.input.actor.chatUserId },
-          loaded.value.evidence?.receipt === undefined
-            ? undefined
-            : {
-                chatUserId:
-                  loaded.value.evidence.receipt.attribution.chatUserId,
-                principalId:
-                  loaded.value.evidence.receipt.attribution.principalId,
-              },
-          incoming,
-        );
-        if (
-          merged === undefined ||
-          subjectHasAll(loaded.value.evidence?.subject, incoming)
-        ) {
-          return { ok: true, value: undefined };
-        }
-
-        let preparedEvidence: RecoveryEvidence | undefined;
-        const written = await mutate(
-          WORK_PARTITION,
-          [],
-          (tx) => {
-            const current = first<{
-              delivery_id: string;
-              arguments: string;
-              receipt: string | null;
-            }>(
-              tx,
-              sql`SELECT delivery_id,arguments,receipt FROM pending_delivery
-                WHERE p=${WORK_PARTITION} AND destination=${destination} AND occurrence=${input.interactionId}`,
-            );
-            if (current === undefined) {
-              return { ...unchanged, value: "done" as const };
-            }
-            if (
-              current.arguments !== row.arguments ||
-              current.receipt !== row.receipt
-            ) {
-              return { ...unchanged, value: "raced" as const };
-            }
-            const nextRev = Math.max(prevRev, purgedThrough(tx, objectId)) + 1;
-            preparedEvidence = encodeEvidence(objectId, nextRev, {
-              ...loaded.value.evidence,
-              subject: merged,
-            });
-            if (settled === undefined) {
-              tx.run(
-                sql`UPDATE pending_delivery SET arguments=${serializeArguments({
-                  ...args,
-                  evidenceRev: nextRev,
-                  evidenceDigest: preparedEvidence.digest,
-                })} WHERE p=${WORK_PARTITION} AND delivery_id=${current.delivery_id}`,
-              );
-            } else {
-              tx.run(
-                sql`UPDATE pending_delivery SET receipt=${serializeSettled({
-                  ...settled,
-                  evidenceRev: nextRev,
-                  evidenceDigest: preparedEvidence.digest,
-                })} WHERE p=${WORK_PARTITION} AND delivery_id=${current.delivery_id}`,
-              );
-            }
-            return { ...changed, value: "updated" as const };
-          },
-          { evidence: () => preparedEvidence },
-        );
-        if (!written.ok) return { ok: false, code: written.code };
-        if (written.value === "raced") continue;
-        if (written.value === "updated" && prevRev > 0) {
-          const purged = await purgeActionEvidence(
-            input.workspaceId,
-            input.interactionId,
-            prevRev,
+        (parsed, loaded) => {
+          const merged = mergeInteractionSubjects(
+            loaded.evidence?.subject,
+            loaded.evidence?.input === undefined
+              ? undefined
+              : { chatUserId: loaded.evidence.input.actor.chatUserId },
+            loaded.evidence?.receipt === undefined
+              ? undefined
+              : {
+                  chatUserId: loaded.evidence.receipt.attribution.chatUserId,
+                  principalId: loaded.evidence.receipt.attribution.principalId,
+                },
+            incoming,
           );
-          if (!purged.ok) return purged;
-        }
-        return { ok: true, value: undefined };
-      }
-      return { ok: false, code: "hub-busy" };
+          if (
+            merged === undefined ||
+            subjectHasAll(loaded.evidence?.subject, incoming)
+          ) {
+            return undefined;
+          }
+          return {
+            payload: { ...loaded.evidence, subject: merged },
+            applyRow: (tx, deliveryId, nextRev, digest) => {
+              if (parsed.settled === undefined) {
+                tx.run(
+                  sql`UPDATE pending_delivery SET arguments=${serializeArguments(
+                    {
+                      ...parsed.args,
+                      evidenceRev: nextRev,
+                      evidenceDigest: digest,
+                    },
+                  )} WHERE p=${WORK_PARTITION} AND delivery_id=${deliveryId}`,
+                );
+              } else {
+                tx.run(
+                  sql`UPDATE pending_delivery SET receipt=${serializeSettled({
+                    status: parsed.settled.status,
+                    evidenceRev: nextRev,
+                    evidenceDigest: digest,
+                  })} WHERE p=${WORK_PARTITION} AND delivery_id=${deliveryId}`,
+                );
+              }
+            },
+          };
+        },
+      );
     },
 
     async settleChatInteraction(input: {
@@ -726,135 +779,68 @@ export function chatJournalOperations(
       if (validated === undefined) {
         return { ok: false, code: "invalid-receipt" };
       }
-      let incomingSubject: InteractionSubject | undefined;
-      if (input.subject !== undefined) {
-        incomingSubject = validateInteractionSubject(input.subject);
-        if (incomingSubject === undefined) {
-          return { ok: false, code: "invalid-receipt" };
-        }
+      const incomingSubject =
+        input.subject === undefined
+          ? undefined
+          : validateInteractionSubject(input.subject);
+      if (input.subject !== undefined && incomingSubject === undefined) {
+        return { ok: false, code: "invalid-receipt" };
       }
-      const destination = `${ACTION_DESTINATION_PREFIX}${input.workspaceId}`;
-      const objectId = chatActionEvidenceObject(
+      return retryEvidenceUpdate(
         input.workspaceId,
         input.interactionId,
-      );
-
-      for (let attempt = 0; attempt < MAX_CONCURRENCY_RETRIES; attempt += 1) {
-        if (!serving()) return { ok: false, code: "recovery-paused" };
-        const row = readRawRow(destination, input.interactionId);
-        if (row === undefined) return { ok: true, value: undefined };
-        const args = parseJournalArguments(row.arguments);
-        if (args === undefined) return { ok: false, code: "corrupt-journal" };
-        const settled =
-          row.receipt === null ? undefined : parseSettledMetadata(row.receipt);
-        if (row.receipt !== null && settled === undefined) {
-          return { ok: false, code: "corrupt-journal" };
-        }
-        if (settled?.status === "done") return { ok: true, value: undefined };
-        if (settled?.status === "refused" && validated.status !== "done") {
-          return { ok: true, value: undefined };
-        }
-
-        const prevRev = maxEvidenceRev(args, settled);
-        const evRev =
-          settled === undefined ? args.evidenceRev : settled.evidenceRev;
-        const evDigest =
-          settled === undefined ? args.evidenceDigest : settled.evidenceDigest;
-        const loaded = await readEvidencePayload(
-          input.workspaceId,
-          input.interactionId,
-          evRev,
-          evDigest,
-          settled?.status,
-        );
-        if (!loaded.ok) return loaded;
-
-        const mergedSubject = mergeInteractionSubjects(
-          loaded.value.evidence?.subject,
-          loaded.value.evidence?.input === undefined
-            ? undefined
-            : { chatUserId: loaded.value.evidence.input.actor.chatUserId },
-          incomingSubject,
-          validated.status === "done"
-            ? {
-                chatUserId: validated.receipt.attribution.chatUserId,
-                principalId: validated.receipt.attribution.principalId,
-              }
-            : undefined,
-        );
-
-        const nextEvidencePayload: StoredJournalEvidence = {
-          ...(mergedSubject === undefined ? {} : { subject: mergedSubject }),
-          ...(validated.status === "done"
-            ? { receipt: validated.receipt }
-            : {
-                refusalCode: validated.refusalCode,
-                refusalReason: validated.refusalReason,
-              }),
-        };
-
-        let preparedEvidence: RecoveryEvidence | undefined;
-        const written = await mutate(
-          WORK_PARTITION,
-          [],
-          (tx) => {
-            const current = first<{
-              delivery_id: string;
-              arguments: string;
-              receipt: string | null;
-            }>(
-              tx,
-              sql`SELECT delivery_id,arguments,receipt FROM pending_delivery
-                WHERE p=${WORK_PARTITION} AND destination=${destination} AND occurrence=${input.interactionId}`,
-            );
-            if (current === undefined) {
-              return { ...unchanged, value: "done" as const };
-            }
-            if (
-              current.arguments !== row.arguments ||
-              current.receipt !== row.receipt
-            ) {
-              return { ...unchanged, value: "raced" as const };
-            }
-            const nextRev = Math.max(prevRev, purgedThrough(tx, objectId)) + 1;
-            preparedEvidence = encodeEvidence(
-              objectId,
-              nextRev,
-              nextEvidencePayload,
-            );
-            // Strip evidence pointer from arguments; settled input is purged from recovery evidence below.
-            const minimalArgs = serializeArguments({
-              payloadDigest: args.payloadDigest,
-              admittedAtMs: args.admittedAtMs,
-              ackState: args.ackState,
-              attempts: 0,
-            });
-            const settledMeta = serializeSettled({
-              status: validated.status,
-              evidenceRev: nextRev,
-              evidenceDigest: preparedEvidence.digest,
-            });
-            tx.run(
-              sql`UPDATE pending_delivery SET due_ms=NULL,arguments=${minimalArgs},receipt=${settledMeta}
-                WHERE p=${WORK_PARTITION} AND delivery_id=${current.delivery_id}`,
-            );
-            return { ...changed, value: "settled" as const };
-          },
-          { evidence: () => preparedEvidence },
-        );
-        if (!written.ok) return { ok: false, code: written.code };
-        if (written.value === "raced") continue;
-        if (written.value === "settled" && prevRev > 0) {
-          const purged = await purgeActionEvidence(
-            input.workspaceId,
-            input.interactionId,
-            prevRev,
+        (parsed, loaded) => {
+          if (parsed.settled?.status === "done") return undefined;
+          if (
+            parsed.settled?.status === "refused" &&
+            validated.status !== "done"
+          ) {
+            return undefined;
+          }
+          const mergedSubject = mergeInteractionSubjects(
+            loaded.evidence?.subject,
+            loaded.evidence?.input === undefined
+              ? undefined
+              : { chatUserId: loaded.evidence.input.actor.chatUserId },
+            incomingSubject,
+            validated.status === "done"
+              ? {
+                  chatUserId: validated.receipt.attribution.chatUserId,
+                  principalId: validated.receipt.attribution.principalId,
+                }
+              : undefined,
           );
-          if (!purged.ok) return purged;
-        }
-        return { ok: true, value: undefined };
-      }
-      return { ok: false, code: "hub-busy" };
+          const payload: StoredJournalEvidence = {
+            ...(mergedSubject === undefined ? {} : { subject: mergedSubject }),
+            ...(validated.status === "done"
+              ? { receipt: validated.receipt }
+              : {
+                  refusalCode: validated.refusalCode,
+                  refusalReason: validated.refusalReason,
+                }),
+          };
+          return {
+            payload,
+            applyRow: (tx, deliveryId, nextRev, digest) => {
+              const minimalArgs = serializeArguments({
+                payloadDigest: parsed.args.payloadDigest,
+                admittedAtMs: parsed.args.admittedAtMs,
+                ackState: parsed.args.ackState,
+                attempts: 0,
+              });
+              const settledMeta = serializeSettled({
+                status: validated.status,
+                evidenceRev: nextRev,
+                evidenceDigest: digest,
+              });
+              tx.run(
+                sql`UPDATE pending_delivery SET due_ms=NULL,arguments=${minimalArgs},receipt=${settledMeta}
+                  WHERE p=${WORK_PARTITION} AND delivery_id=${deliveryId}`,
+              );
+            },
+          };
+        },
+      );
     },
 
     async listPendingChatInteractions(input: {
@@ -875,7 +861,7 @@ export function chatJournalOperations(
       }
       const bounded = clampLimit(input.limit);
       if (bounded === 0) return { ok: true, value: [] };
-      const destination = `${ACTION_DESTINATION_PREFIX}${input.workspaceId}`;
+      const destination = destinationOf(input.workspaceId);
       const dueFilter =
         input.dueBeforeMs === undefined
           ? sql`AND due_ms IS NOT NULL`
@@ -885,13 +871,8 @@ export function chatJournalOperations(
           ? sql``
           : sql`AND (due_ms>${input.after.dueMs} OR (due_ms=${input.after.dueMs} AND occurrence>${input.after.interactionId}))`;
       const rows = readQuery(() =>
-        read.all<{
-          occurrence: string;
-          due_ms: bigint;
-          arguments: string;
-          receipt: string | null;
-        }>(
-          sql`SELECT occurrence,due_ms,arguments,receipt FROM pending_delivery
+        read.all<RawJournalRow>(
+          sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
             WHERE p=${WORK_PARTITION} AND destination=${destination} AND receipt IS NULL
               ${dueFilter} ${cursorFilter}
             ORDER BY due_ms ASC,occurrence ASC LIMIT ${bounded}`,
@@ -899,15 +880,9 @@ export function chatJournalOperations(
       );
       const pending: AdmittedInteraction[] = [];
       for (const row of rows) {
-        const hydrated = await hydrateRow(
-          input.workspaceId,
-          row.occurrence,
-          row.due_ms,
-          row.arguments,
-          row.receipt,
-        );
+        const hydrated = await hydrateRow(input.workspaceId, row);
         if (!hydrated.ok) return hydrated;
-        if (hydrated.value.ackState !== "acked") continue;
+        if (!isRecoverableAckState(hydrated.value.ackState)) continue;
         pending.push(hydrated.value);
       }
       return { ok: true, value: pending };
@@ -924,33 +899,17 @@ export function chatJournalOperations(
       if (!serving()) return { ok: false, code: "recovery-paused" };
       const bounded = clampLimit(input.limit ?? MAX_SCAN_LIMIT);
       if (bounded === 0) return { ok: true, value: 0 };
-      const destination = `${ACTION_DESTINATION_PREFIX}${input.workspaceId}`;
       const candidates = readQuery(() =>
         read.all<RawJournalRow>(
           sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
-            WHERE p=${WORK_PARTITION} AND destination=${destination}
+            WHERE p=${WORK_PARTITION} AND destination=${destinationOf(input.workspaceId)}
               AND receipt IS NOT NULL AND first_send<=${input.settledBeforeMs}
             ORDER BY first_send ASC,delivery_id ASC LIMIT ${bounded}`,
         ),
       );
       if (candidates.length === 0) return { ok: true, value: 0 };
-      for (const row of candidates) {
-        const args = parseJournalArguments(row.arguments);
-        const settled =
-          row.receipt === null ? undefined : parseSettledMetadata(row.receipt);
-        const throughRev =
-          args === undefined ? 0 : maxEvidenceRev(args, settled);
-        if (throughRev > 0) {
-          const purged = await purgeActionEvidence(
-            input.workspaceId,
-            row.occurrence,
-            throughRev,
-          );
-          if (!purged.ok) return purged;
-        }
-      }
-      // A row rewritten since the scan points at a revision the purge above
-      // did not cover; deleteUnchangedRows keeps it for the next prune.
+      const purged = await purgeRowsEvidence(input.workspaceId, candidates);
+      if (!purged.ok) return purged;
       const written = await deleteUnchangedRows(
         mutate,
         candidates.map((row) => ({
@@ -976,8 +935,6 @@ export function chatJournalOperations(
         const pass = await eraseSubjectPass(input);
         if (!pass.ok) return pass;
         deleted += pass.value.deleted;
-        // A row rewritten between the scan and the delete now points at a
-        // revision this pass did not purge; scan again so it is erased too.
         if (pass.value.raced === 0) return { ok: true, value: deleted };
       }
       return { ok: false, code: "hub-busy" };

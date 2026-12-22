@@ -11,7 +11,11 @@ import type {
   SlackInteractionResponder,
 } from "../../core/chat/bridge-types.ts";
 import { type Outcome, failed, ok } from "../../core/outcome.ts";
-import { LOOPBACK_HOSTS, SLACK_HOOK_HOSTS } from "./slack-hosts.ts";
+import {
+  LOOPBACK_HOSTS,
+  parseCheckedHookUrl,
+  redactedErrorCode,
+} from "./slack-hosts.ts";
 
 function parseJson(body: string): unknown {
   try {
@@ -93,18 +97,8 @@ const MAX_RECONNECT_DELAY_MS = 30_000;
 const DEFAULT_RECOVERY_INTERVAL_MS = 5_000;
 const DEFAULT_RETENTION_INTERVAL_MS = 60 * 60 * 1_000;
 
-function safeErrorCode(error: unknown): string {
-  if (error instanceof Error) {
-    const code = "code" in error ? error.code : undefined;
-    if (typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) {
-      return code;
-    }
-    if (/^[A-Za-z0-9_.-]{1,64}$/.test(error.name)) {
-      return error.name;
-    }
-  }
-  return "unexpected-error";
-}
+const safeErrorCode = (error: unknown): string =>
+  redactedErrorCode(error, "unexpected-error");
 
 /** Slack's own domains: the app token and the socket upgrade go nowhere else. */
 function isSlackHost(hostname: string): boolean {
@@ -142,20 +136,7 @@ function allowedResponseUrl(
   raw: string,
   allowLoopbackHttp: boolean,
 ): string | null {
-  if (!URL.canParse(raw)) return null;
-  const parsed = new URL(raw);
-  if (parsed.username !== "" || parsed.password !== "") return null;
-  if (parsed.protocol === "https:" && SLACK_HOOK_HOSTS.has(parsed.hostname)) {
-    return parsed.toString();
-  }
-  if (
-    allowLoopbackHttp &&
-    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-    LOOPBACK_HOSTS.has(parsed.hostname)
-  ) {
-    return parsed.toString();
-  }
-  return null;
+  return parseCheckedHookUrl(raw, allowLoopbackHttp, true)?.toString() ?? null;
 }
 
 function parseActionJson(raw: unknown): SlackActionPayload | null {

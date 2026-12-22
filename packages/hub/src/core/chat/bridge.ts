@@ -72,30 +72,16 @@ export interface SlackActionBridgeOptions {
   readonly decisions?: BridgeDecisionPort;
   /** Required: guests, restricted users and bots are refused by a live check, never assumed absent. */
   readonly membershipVerifier: SlackUserMembershipVerifier;
-  readonly onDiagnostic?: (event: {
-    readonly phase: "ack" | "journal" | "reply" | "membership" | "retention";
-    readonly code: string;
-  }) => void;
+  readonly onDiagnostic?: BridgeDiagnostic;
 }
 
-function reportDiagnostic(
-  report: SlackActionBridgeOptions["onDiagnostic"],
-  phase: "ack" | "journal" | "reply" | "membership" | "retention",
-  code: string,
-): void {
-  try {
-    report?.({ phase, code });
-  } catch {
-    // Diagnostics never alter authorization or receipt outcomes.
-  }
-}
-
-function safeErrorCode(error: unknown): string {
-  if (error instanceof Error && /^[A-Za-z0-9_.-]{1,64}$/.test(error.name)) {
-    return error.name;
-  }
-  return "unexpected-error";
-}
+import {
+  acknowledgeJournalPhase,
+  type BridgeDiagnostic,
+  reportBridgeDiagnostic as reportDiagnostic,
+  safeBridgeErrorCode as safeErrorCode,
+  sendAckWithIntent,
+} from "./bridge-ack.ts";
 
 /** Canonical interaction idempotency key per `ordering-and-recovery.md` (workspace + interaction ID). */
 export function interactionIdempotencyKey(
@@ -177,19 +163,18 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
 
   async function acknowledgeSafely(
     interactionId: string,
+    phase: "confirm" | "cancel",
     signal: AbortSignal,
   ): Promise<void> {
-    const marked = await journal.acknowledge(
-      {
-        workspaceId: config.teamId,
-        interactionId,
-        acknowledgedAtMs: clock.wallMs(),
-      },
+    await acknowledgeJournalPhase(
+      journal,
+      config.teamId,
+      interactionId,
+      clock,
+      phase,
       signal,
+      options.onDiagnostic,
     );
-    if (!marked.ok) {
-      reportDiagnostic(options.onDiagnostic, "journal", "ack-persist-failed");
-    }
   }
 
   async function refuseAndReply(
@@ -598,24 +583,6 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
     return replyRecorded(envelope, responder, executed.result, signal);
   }
 
-  async function sendAckSafely(
-    responder: SlackInteractionResponder,
-    envelopeId: string,
-    ackSignal: AbortSignal,
-  ): Promise<boolean> {
-    try {
-      const sent = await responder.ack(envelopeId, ackSignal);
-      if (sent === false) {
-        reportDiagnostic(options.onDiagnostic, "ack", "ack-not-sent");
-        return false;
-      }
-      return true;
-    } catch (error) {
-      reportDiagnostic(options.onDiagnostic, "ack", safeErrorCode(error));
-      return false;
-    }
-  }
-
   async function admitEnvelope(
     envelope: SlackInteractionEnvelope,
     ackSignal: AbortSignal,
@@ -655,6 +622,88 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
         parentSignal?.removeEventListener("abort", onParentAbort);
       },
     };
+  }
+
+  async function deferTransientFailure(
+    record: AdmittedInteraction,
+    outcome: BridgeActionOutcome,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (outcome.ok || !TRANSIENT_FAILURE_CODES.has(outcome.failure.code)) {
+      return;
+    }
+    const nextAttemptAtMs =
+      clock.wallMs() + recoveryRetryDelayMs(record.attempts ?? 0);
+    const deferred = await journal.deferPending(
+      {
+        workspaceId: config.teamId,
+        interactionId: record.interactionId,
+        nextAttemptAtMs,
+      },
+      signal,
+    );
+    if (!deferred.ok) {
+      reportDiagnostic(options.onDiagnostic, "journal", deferred.failure.code);
+    }
+  }
+
+  function nextRecoveryCursor(
+    batch: readonly AdmittedInteraction[],
+    requestLimit: number,
+  ): PendingInteractionCursor | undefined {
+    const last = batch.at(-1);
+    if (batch.length < requestLimit || last?.dueMs === undefined) {
+      return undefined;
+    }
+    return { dueMs: last.dueMs, interactionId: last.interactionId };
+  }
+
+  function recoveryBounds(explicitLimit: number | undefined): {
+    readonly maxItems: number;
+    readonly pageSize: number;
+  } {
+    const maxItems =
+      explicitLimit === undefined
+        ? MAX_RECOVERY_PER_PASS
+        : Math.max(0, Math.min(explicitLimit, MAX_RECOVERY_PER_PASS));
+    const pageSize =
+      explicitLimit === undefined
+        ? DEFAULT_RECOVERY_PAGE_SIZE
+        : Math.min(DEFAULT_RECOVERY_PAGE_SIZE, maxItems);
+    return { maxItems, pageSize };
+  }
+
+  async function recoverPendingPage(
+    requestLimit: number,
+    dueBeforeMs: number,
+    after: PendingInteractionCursor | undefined,
+    listSignal: AbortSignal,
+  ) {
+    return journal.listPending(
+      {
+        workspaceId: config.teamId,
+        limit: requestLimit,
+        dueBeforeMs,
+        ...(after === undefined ? {} : { after }),
+      },
+      listSignal,
+    );
+  }
+
+  async function processPendingBatch(
+    batch: readonly AdmittedInteraction[],
+    responder: SlackInteractionResponder,
+    parentSignal: AbortSignal | undefined,
+    listSignal: AbortSignal,
+    results: RecoveredInteractionResult[],
+  ): Promise<void> {
+    for (const record of batch) {
+      if (parentSignal?.aborted) break;
+      if (record.ackState !== "acked" && record.ackState !== "acking") continue;
+      const outcome = await recoverOnePending(record, responder, parentSignal);
+      await deferTransientFailure(record, outcome, listSignal);
+      results.push({ interactionId: record.interactionId, outcome });
+    }
   }
 
   return {
@@ -709,30 +758,25 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
             acknowledged: false,
           });
         }
-        if (ackDeadline.expired() || ackDeadline.aborted()) {
-          return failed("deadline-passed", {
-            reason: "Slack acknowledgement deadline expired before ack.",
-            acknowledged: false,
-          });
-        }
-
-        const acked = await sendAckSafely(
+        const needsAckIntent =
+          admitted.value.kind === "admitted" ||
+          (admitted.value.kind === "existing" &&
+            admitted.value.record.status === "pending" &&
+            admitted.value.record.ackState !== "acked");
+        const acked = await sendAckWithIntent({
+          journal,
+          workspaceId: config.teamId,
+          envelope,
           responder,
-          envelope.envelopeId,
-          ackController.signal,
-        );
+          clock,
+          needsAckIntent,
+          ackDeadline,
+          ackSignal: ackController.signal,
+          actionSignal: actionController.signal,
+          onDiagnostic: options.onDiagnostic,
+        });
         clearTimeout(ackTimer);
-        if (!acked) {
-          return failed(
-            ackDeadline.expired() || ackDeadline.aborted()
-              ? "deadline-passed"
-              : "internal-defect",
-            {
-              reason: "Failed to acknowledge Slack Socket Mode envelope.",
-              acknowledged: false,
-            },
-          );
-        }
+        if (!acked.ok) return acked;
         if (admitted.value.kind === "payload-mismatch") {
           return await refuseAndReply(
             envelope,
@@ -743,10 +787,13 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
             actionController.signal,
           );
         }
-        await acknowledgeSafely(
-          envelope.interactionId,
-          actionController.signal,
-        );
+        if (needsAckIntent) {
+          await acknowledgeSafely(
+            envelope.interactionId,
+            "confirm",
+            actionController.signal,
+          );
+        }
         return await runAuthorizedInteraction(
           envelope,
           responder,
@@ -776,16 +823,8 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
     > {
       const parentSignal = callOptions?.signal;
       const listSignal = parentSignal ?? new AbortController().signal;
-      const explicitLimit = callOptions?.limit;
-      const maxItems =
-        explicitLimit === undefined
-          ? MAX_RECOVERY_PER_PASS
-          : Math.max(0, Math.min(explicitLimit, MAX_RECOVERY_PER_PASS));
+      const { maxItems, pageSize } = recoveryBounds(callOptions?.limit);
       if (maxItems === 0) return ok([]);
-      const pageSize =
-        explicitLimit === undefined
-          ? DEFAULT_RECOVERY_PAGE_SIZE
-          : Math.min(DEFAULT_RECOVERY_PAGE_SIZE, maxItems);
       const dueBeforeMs = clock.wallMs();
       const recoveryResponder: SlackInteractionResponder = { ack: () => true };
       const results: RecoveredInteractionResult[] = [];
@@ -793,13 +832,10 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
 
       while (results.length < maxItems && !parentSignal?.aborted) {
         const requestLimit = Math.min(pageSize, maxItems - results.length);
-        const listed = await journal.listPending(
-          {
-            workspaceId: config.teamId,
-            limit: requestLimit,
-            dueBeforeMs,
-            ...(after === undefined ? {} : { after }),
-          },
+        const listed = await recoverPendingPage(
+          requestLimit,
+          dueBeforeMs,
+          after,
           listSignal,
         );
         if (!listed.ok) {
@@ -812,49 +848,15 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
           break;
         }
         if (listed.value.length === 0) break;
-
-        for (const record of listed.value) {
-          if (parentSignal?.aborted) break;
-          if (record.ackState !== "acked") continue;
-          const outcome = await recoverOnePending(
-            record,
-            recoveryResponder,
-            parentSignal,
-          );
-          if (
-            !outcome.ok &&
-            TRANSIENT_FAILURE_CODES.has(outcome.failure.code)
-          ) {
-            const nextAttemptAtMs =
-              clock.wallMs() + recoveryRetryDelayMs(record.attempts ?? 0);
-            const deferred = await journal.deferPending(
-              {
-                workspaceId: config.teamId,
-                interactionId: record.interactionId,
-                nextAttemptAtMs,
-              },
-              listSignal,
-            );
-            if (!deferred.ok) {
-              reportDiagnostic(
-                options.onDiagnostic,
-                "journal",
-                deferred.failure.code,
-              );
-            }
-          }
-          results.push({ interactionId: record.interactionId, outcome });
-        }
-
-        const last = listed.value.at(-1);
-        if (
-          listed.value.length < requestLimit ||
-          last === undefined ||
-          last.dueMs === undefined
-        ) {
-          break;
-        }
-        after = { dueMs: last.dueMs, interactionId: last.interactionId };
+        await processPendingBatch(
+          listed.value,
+          recoveryResponder,
+          parentSignal,
+          listSignal,
+          results,
+        );
+        after = nextRecoveryCursor(listed.value, requestLimit);
+        if (after === undefined) break;
       }
       return ok(results);
     },

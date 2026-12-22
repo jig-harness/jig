@@ -42,9 +42,9 @@ export function createSqliteChatLinkStore(
   options: SqliteChatStoreOptions = {},
 ): ChatLinkStore {
   return {
-    findLink(key) {
+    async findLink(key) {
       try {
-        const result = storage.findChatLink(key);
+        const result = await storage.findChatLink(key);
         if (!result.ok) {
           if (result.code === "invalid-link") return failed("invalid-link");
           reportDiagnostic(options.onDiagnostic, "findLink", result.code);

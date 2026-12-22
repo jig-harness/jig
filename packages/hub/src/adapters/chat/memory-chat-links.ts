@@ -27,6 +27,44 @@ import {
   type LiveViewerGrant,
 } from "../../core/viewer/ports.ts";
 
+function buildSettledRecord(
+  existing: AdmittedInteraction,
+  validated: NonNullable<ReturnType<typeof validateSettleInput>>,
+  incomingSubject: ReturnType<typeof validateInteractionSubject>,
+): AdmittedInteraction {
+  const { workspaceId, interactionId, payloadDigest, admittedAtMs, ackState } =
+    existing;
+  const subject = mergeInteractionSubjects(
+    existing.subject,
+    existing.input === undefined
+      ? undefined
+      : { chatUserId: existing.input.actor.chatUserId },
+    incomingSubject,
+    validated.status === "done"
+      ? {
+          chatUserId: validated.receipt.attribution.chatUserId,
+          principalId: validated.receipt.attribution.principalId,
+        }
+      : undefined,
+  );
+  const base = {
+    workspaceId,
+    interactionId,
+    payloadDigest,
+    admittedAtMs,
+    ...(ackState === undefined ? {} : { ackState }),
+    ...(subject === undefined ? {} : { subject }),
+  };
+  return validated.status === "done"
+    ? { ...base, status: "done", receipt: validated.receipt }
+    : {
+        ...base,
+        status: "refused",
+        refusalCode: validated.refusalCode,
+        refusalReason: validated.refusalReason,
+      };
+}
+
 export function createMemoryChatLinkStore(): ChatLinkStore {
   const links = new Map<string, ChatIdentityLink>();
 
@@ -145,6 +183,25 @@ export function createMemoryInteractionJournal(): ChatInteractionJournal {
       if (existing === undefined || existing.status !== "pending") {
         return ok(undefined);
       }
+      const phase = input.phase ?? "confirm";
+      if (phase === "begin") {
+        if (existing.ackState !== "unacked") return ok(undefined);
+        entries.set(key, {
+          ...existing,
+          ackState: "acking",
+          dueMs: input.acknowledgedAtMs,
+          attempts: 0,
+        });
+        return ok(undefined);
+      }
+      if (phase === "cancel") {
+        if (existing.ackState !== "acking" || (existing.attempts ?? 0) !== 0) {
+          return ok(undefined);
+        }
+        const { dueMs: _due, ...rest } = existing;
+        entries.set(key, { ...rest, ackState: "unacked", attempts: 0 });
+        return ok(undefined);
+      }
       if (existing.ackState === "acked") return ok(undefined);
       entries.set(key, {
         ...existing,
@@ -161,7 +218,7 @@ export function createMemoryInteractionJournal(): ChatInteractionJournal {
       if (
         existing === undefined ||
         existing.status !== "pending" ||
-        existing.ackState !== "acked"
+        (existing.ackState !== "acked" && existing.ackState !== "acking")
       ) {
         return ok(undefined);
       }
@@ -211,50 +268,9 @@ export function createMemoryInteractionJournal(): ChatInteractionJournal {
       if (existing === undefined || existing.status === "done")
         return ok(undefined);
       if (existing.status === "pending" || validated.status === "done") {
-        const {
-          workspaceId,
-          interactionId,
-          payloadDigest,
-          admittedAtMs,
-          ackState,
-        } = existing;
-        const subject = mergeInteractionSubjects(
-          existing.subject,
-          existing.input === undefined
-            ? undefined
-            : { chatUserId: existing.input.actor.chatUserId },
-          incomingSubject,
-          validated.status === "done"
-            ? {
-                chatUserId: validated.receipt.attribution.chatUserId,
-                principalId: validated.receipt.attribution.principalId,
-              }
-            : undefined,
-        );
         entries.set(
           key,
-          validated.status === "done"
-            ? {
-                workspaceId,
-                interactionId,
-                payloadDigest,
-                admittedAtMs,
-                ...(ackState === undefined ? {} : { ackState }),
-                ...(subject === undefined ? {} : { subject }),
-                status: "done",
-                receipt: validated.receipt,
-              }
-            : {
-                workspaceId,
-                interactionId,
-                payloadDigest,
-                admittedAtMs,
-                ...(ackState === undefined ? {} : { ackState }),
-                ...(subject === undefined ? {} : { subject }),
-                status: "refused",
-                refusalCode: validated.refusalCode,
-                refusalReason: validated.refusalReason,
-              },
+          buildSettledRecord(existing, validated, incomingSubject),
         );
       }
       return ok(undefined);
@@ -267,7 +283,7 @@ export function createMemoryInteractionJournal(): ChatInteractionJournal {
           if (
             entry.workspaceId !== input.workspaceId ||
             entry.status !== "pending" ||
-            entry.ackState !== "acked" ||
+            (entry.ackState !== "acked" && entry.ackState !== "acking") ||
             entry.dueMs === undefined
           ) {
             return false;
