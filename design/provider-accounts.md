@@ -456,89 +456,141 @@ The contract of the command:
   the last argument, as one argument, so a quote or other shell character in a reference is not interpreted. The loader itself refuses a reference with whitespace in it, so address a vault item whose name has a space by its item ID, which 1Password's reference syntax accepts in place of the name.
 - Its first word is a bare program name, looked up on `PATH`, or an absolute
   path; the loader refuses a relative path (`./op`, `bin/op`). It runs in the
-  home directory, never the directory the wrapper started in, which can be a
-  launch's checkout, with only the absolute entries of its `PATH`, and a bare
-  name is resolved to its absolute path on that `PATH` before it starts
-  (`packages/harness/src/shared/machine-file/credential-command.ts`), so no program planted in a
-  checkout runs with the vault's variables.
+  home directory, never the resolving process's working directory or an
+  untrusted checkout, with only the absolute entries of its `PATH` outside
+  those checkouts (after resolving symlinks), and a bare name is resolved to
+  its canonical absolute path on that `PATH` before it starts
+  (`packages/harness/src/shared/machine-file/credential-command.ts`), so no
+  program planted in a checkout runs with the vault's variables.
 - It runs with a small base of the host's environment (`PATH`, the home, the
-  user, the locale and the temporary directory) and the variables
-  `credential_env` names, such as a vault's session or service-account token
-  (`OP_SERVICE_ACCOUNT_TOKEN`), never the pass's. A host whose vault needs a
-  variable lists it there.
+  user, the locale, the temporary directory, `JIG_HOME`, and the XDG base
+  directories) and the variables `credential_env` names, such as a vault's
+  session or service-account token (`OP_SERVICE_ACCOUNT_TOKEN`), never a pass's
+  environment (`packages/harness/src/shared/machine-file/credential-env.ts`). A
+  host whose vault needs a variable lists it there.
 - Its standard output is the value. One trailing newline is removed. A value
-  that is empty, holds a newline or a null character inside it, is under 8 characters (UTF-16 code units, as the masking counts them) or is over 4 KiB is refused.
+  that is empty, collides with a redaction marker
+  (`packages/harness/src/shared/machine-file/sink-markers.ts`), is not valid
+  UTF-8, holds a newline or a null character inside it, is under 8 characters
+  (UTF-16 code units, as the masking counts them), or is over 4 KiB is refused,
+  and so is command output holding more than 256 distinct maskable values
+  (`MOST_VALUES_PER_COMMAND`).
 - It succeeds with exit 0 within `credential_timeout` (10 seconds by
   default). `packages/harness/src/shared/machine-file/provider-credential.ts`
-  returns `credential-rate-limited` for an unsuccessful exit whose stderr tail
-  reports a recognized rate limit (without a negation such as "not
-  rate-limited"), `credential-command` for any other failed exit, spawn
-  failure, signal, empty value or refused output, and `unreachable` when the
-  command times out. The resolver only returns that failure code—it does not
-  hold an account, back off or raise a host need. Callers decide how to
-  respond: for example,
-  `packages/harness/src/shared/tracker/linear-routed-transport.ts` falls back
-  to the personal key and pauses retries for 5 minutes
-  (`packages/harness/src/shared/tracker/linear-app-token.ts`), and
-  `tools/procedures/judge.ts` returns `provider-failure`. Only the provider's
-  own refusal of a resolved credential is the separate `unauthorized` hold.
-- Jig resolves it **once per launch**, in the launch's wrapper, and keeps the
-  value only in the wrapper's memory, its supervisor's and the pass's
-  environment. The tick never runs the command: the account's identity is
-  derived from the reference, so admission needs no secret, and a refusal in
-  the wrapper starts nothing, gives the launch's reservation back and holds
-  the account, so later ticks pass over it. The value is never written to a
-  launch record, a receipt, the ledger, an error message or a command line.
-  The wrapper uses it for one more request only: an OpenCode Go account's
-  [usage windows](#usage-windows), read before the stage starts.
-- Each process remembers the secrets it masks within the launch's scope
-  ([`plugin/shared/credentials.ts`](../plugin/shared/credentials.ts)): what a
-  launch remembered, its credential and what a failed command printed, is
-  forgotten when the launch closes, and a process remembers at most 256
-  values, the oldest forgotten first. Every mask that must replace the
-  launch's credential is handed it directly as well, so the bound never
-  drops it.
-- Every place text is recorded masks the **exact resolved value** as well as
-  by `credentials.ts`'s pattern masking, which recognises only
-  credential-shaped text and cannot catch an opaque value printed alone. The
-  stage's stdout and stderr are redacted **as they stream**
-  (`plugin/dispatch/lib/stream-redact.ts`): the wrapper holds back the end of
-  what it has read for as long as it could still begin the credential, so a
-  value cut across two reads is replaced whole, before anything reaches the
-  terminal or the output spool and before the wrapper keeps the start, the
-  end or the last question of the output. A retention boundary therefore
-  cuts only redacted text. The transcript copy masks the exact value
-  wherever it is written; a field that ends partway through the credential
-  can still hold a part of it.
-- **The original transcripts.** A provider account's `config_dir` is Jig's:
-  the harness keeps each session there (its transcript, file snapshots,
-  debug log; the harness's `sessionStores`), and the original can hold
-  whatever the pass printed. Once the launch's exit is recorded, with its
-  cost read and its redacted copy kept, the wrapper removes every entry of
-  those stores that carries one of the launch's session ids, leaving other
-  sessions on the account alone. A harness that keeps every session in one
-  database (OpenCode's `opencode.db`) names the command that deletes one
-  session's rows (`opencode session delete --standalone <id>`, which also
-  deletes its child sessions); the wrapper runs it for each of the launch's
-  sessions in the account's environment, with no credential, under a
-  deadline of 15 seconds a session and 60 seconds in all. A wrapper that dies before that step
-  leaves its sessions behind, unredacted, since no other process holds the
-  credential to mask them; each tick removes the whole of the session stores
-  of every provider account no launch record holds a stage on
-  (`plugin/dispatch/lib/provider-transcripts.ts`), so they are gone by the
-  first tick that finds the account idle. An account that is never idle
-  keeps a crashed launch's sessions until it is. Both act only on a
-  directory Jig owns: the wrapper writes a marker into the account's
-  `config_dir` before its first stage, and only when that directory is
-  absent or empty, so a person's `~/.claude` or `~/.codex` named there is
-  never marked and nothing in it is removed.
-- `credential_env` names reach the credential command and never a pass:
-  every environment a launch builds removes the names of the machine file
-  its builder read, and a wrapper whose machine file does not read starts
-  nothing. A name the process runtime never passes on (`PATH`,
-  `NODE_OPTIONS`, `LD_` variables and the like) or one in the routing
-  namespace is refused when the file loads, since the wrapper runs with
-  these variables.
+  returns a closed failure code (`credential-command`,
+  `credential-rate-limited`, or `unreachable`), evaluated in this precedence
+  order:
+  1. Missing `credential_command` or a failed `credentialLaunch` check returns
+     `credential-command` before spawning.
+  2. After the command finishes, caller cancellation (`signal.aborted`) is
+     checked first and returns `credential-command`.
+  3. Next, `commandFailure` checks output buffer overflow (`bufferExceeded`)
+     before timeout (`timedOut`), so an overflowing command returns
+     `credential-command` even if it also timed out.
+  4. A timeout without cancellation or buffer overflow returns `unreachable`
+     before inspecting exit status or stderr.
+  5. For any other unsuccessful exit (`code !== 0`, covering non-zero exits,
+     spawn failures, and signal termination), `failedCommandExit` first refuses
+     captured output with more than 256 distinct maskable values as
+     `credential-command`, and otherwise scans the stderr tail line by
+     line—including when the process ended on a signal (or failed to spawn):
+     any line reporting a recognized rate limit without a negation (such as
+     `"not rate-limited"`) returns `credential-rate-limited`, and every other
+     unsuccessful exit returns `credential-command`.
+  6. After a clean exit 0, a surviving background process in the command's
+     process group (`groupSurvived`), more than 256 distinct maskable values in
+     captured output, or an empty or otherwise refused value returns
+     `credential-command`.
+
+  The resolver only returns that failure code—it does not hold an account, back
+  off, or raise a host need. Callers decide how to respond.
+- **Current consumers.** The current callers of `resolveCredential` keep the
+  resolved secret in memory only and never write it to a record, ledger, error
+  message, or command line:
+  - `packages/harness/src/shared/tracker/linear-routed-transport.ts` resolves
+    the Linear application's `client_id` and `client_secret` references only
+    when obtaining or renewing an application token, passing the repository
+    root as the untrusted checkout boundary; the client ID and secret stay in
+    memory for the token request and are never written to the token cache
+    (`$JIG_HOME/linear-app/`). On resolution failure,
+    `packages/harness/src/shared/tracker/linear-app-token.ts` records an
+    internal `unauthorized` token failure, pauses retries in that process for
+    5 minutes (`FAILURE_HOLD_MS`, except on caller cancellation), and the
+    routed transport falls back to the personal key for application-routed
+    reads.
+  - `tools/procedures/judge.ts` resolves the judge's provider account
+    credential once per judge session before reserving spend, capping
+    `credential_timeout` to the remaining session time, and keeps it in memory
+    for the request's authorization header (so the pre-send check rejects any
+    request body carrying it). On resolution failure, nothing is reserved or
+    sent and the session ends as `cancelled` or `timeout` if the run/session
+    deadline or abort signal fired, otherwise `provider-failure`; a provider's
+    HTTP 401 or 403 refusal of a resolved credential ends the session as
+    `denied`.
+  - *(Historical `main` release `v0.442.5`; retired with the standalone
+    dispatcher.)* Previously, the standalone dispatcher resolved a provider
+    account's credential once per launch in the launch's wrapper (never in the
+    tick, since account identity is derived from the reference), kept the value
+    in the wrapper's memory, its supervisor's, and the pass's environment (plus
+    one pre-stage OpenCode Go [usage windows](#usage-windows) read), and on
+    refusal started nothing, returned the launch's reservation, and held the
+    account so later ticks passed over it; only the provider's own refusal of a
+    resolved credential was the separate `unauthorized` account hold.
+- Each process remembers resolved credentials and maskable lines and fragments
+  from captured command output in memory
+  ([`plugin/shared/credentials.ts`](../plugin/shared/credentials.ts)), scoped
+  to an active `openSecretScope` (forgotten when that scope closes; values
+  remembered outside a scope stay for the process lifetime). Remembered values
+  are never evicted while their scope is open: instead, `provider-credential.ts`
+  bounds the source by refusing any command whose captured output holds more
+  than 256 distinct maskable values (`MOST_VALUES_PER_COMMAND`) before
+  remembering any of them.
+- Every place text is recorded masks the **exact resolved value** (and any
+  variables named in `JIG_SECRET_VARIABLES`) alongside `credentials.ts`'s
+  pattern masking, which recognises only credential-shaped text and cannot
+  catch an opaque value printed alone. *(Historical `main` release `v0.442.5`;
+  retired with the standalone dispatcher.)* On `main`'s retired standalone
+  dispatcher, the stage's stdout and stderr were also redacted as they streamed
+  (`plugin/dispatch/lib/stream-redact.ts`): the wrapper held back the end of
+  what it had read for as long as it could still begin the credential, so a
+  value cut across two reads was replaced whole before reaching the terminal or
+  output spool and before retention boundaries cut the output, and the
+  transcript copy masked the exact value wherever it was written (a field
+  ending partway through the credential could still hold part of it).
+- **The original transcripts.** *(Historical `main` release `v0.442.5`; retired
+  with the standalone dispatcher.)* On `main`'s retired standalone dispatcher,
+  a provider account's `config_dir` belonged to Jig: the harness kept each
+  session there (its transcript, file snapshots, debug log; the harness's
+  `sessionStores`), and the original could hold whatever the pass printed. Once
+  the launch's exit was recorded, with its cost read and its redacted copy
+  kept, the wrapper removed every entry of those stores that carried one of the
+  launch's session ids, leaving other sessions on the account alone. A harness
+  that kept every session in one database (OpenCode's `opencode.db`) named the
+  command that deleted one session's rows (`opencode session delete
+  --standalone <id>`, which also deleted its child sessions); the wrapper ran
+  it for each of the launch's sessions in the account's environment, with no
+  credential, under a deadline of 15 seconds a session and 60 seconds in all. A
+  wrapper that died before that step left its sessions behind, unredacted,
+  since no other process held the credential to mask them; each tick removed
+  the whole of the session stores of every provider account no launch record
+  held a stage on (`plugin/dispatch/lib/provider-transcripts.ts`), so they were
+  gone by the first tick that found the account idle. An account that was never
+  idle kept a crashed launch's sessions until it was. Both acted only on a
+  directory Jig owned: the wrapper wrote a marker into the account's
+  `config_dir` before its first stage, and only when that directory was absent
+  or empty, so a person's `~/.claude` or `~/.codex` named there was never
+  marked and nothing in it was removed.
+- `credential_env` names reach the credential command and never a pass. When
+  the machine file loads
+  (`packages/harness/src/shared/machine-file/credential-env.ts`), base variable
+  names, names kept in `process.env_keep`, names the process runtime never
+  passes on (`PATH`, `NODE_OPTIONS`, `LD_` variables and the like), and names
+  in the routing namespace are refused; `credentialEnvOf` builds the command
+  environment from the base variables plus `credential_env` (using
+  `process.path` as `PATH` under `runtime: process`). *(Historical `main`
+  release `v0.442.5`)*: on the retired standalone dispatcher, every launch
+  environment also stripped `credential_env` names and a wrapper whose machine
+  file did not read started nothing.
 - `credential_command` is read only from the machine file, so a repository
   cannot choose what runs on the host. With no command, a provider account is
   refused at load with that reason. 1Password's `op://` form is one
