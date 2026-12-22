@@ -67,8 +67,13 @@ async function probe(resource: string) {
   try {
     limitAgents(SET[resource], (event) => logged.push(event));
     const isLimited = resource === "memory" || resource === "tasks";
-    const said = resource !== "unset" ? ["agent-limits-unavailable"] : [];
-    assert.deepEqual(logged, isLimited ? ["agent-limits"] : said);
+    const said =
+      resource === "blocked"
+        ? ["agent-limits-unavailable"]
+        : resource === "refused"
+          ? ["agent-limits-unavailable", "agent-limits"]
+          : ["agent-limits"];
+    assert.deepEqual(logged, said);
     const neighbor = openGroup("neighbor");
     const group = openGroup("probe");
     assert(neighbor && group);
@@ -98,10 +103,7 @@ async function probe(resource: string) {
     } else assert.equal(answer.kind, "ended");
     if (resource === "memory") assert.match(left, /child 137$/m);
     const own = readFileSync("/proc/self/cgroup", "utf8").trim().slice(3);
-    const root = join(
-      "/sys/fs/cgroup",
-      isLimited ? own.replace(/\/dispatcher$/, "") : own,
-    );
+    const root = join("/sys/fs/cgroup", own.replace(/\/dispatcher$/, ""));
     assert(!existsSync(join(root, "probe")), "nothing of the attempt is left");
     assert(existsSync(join(root, "neighbor")), "another attempt stays");
     await neighbor.clear(clock);

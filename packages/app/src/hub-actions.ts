@@ -109,24 +109,56 @@ const onAttempt = (
   { attempt }: ViewerRowUpdate,
 ): readonly Choice[] => (attempt === undefined ? [] : [{ verb, attempt }]);
 
+const noAttemptsLeft = ({ reason = "" }: ViewerRowUpdate): boolean =>
+  /\bNo attempts remain\./.test(reason);
+
+/** What a release leads to once no hold or stop is left. */
+function afterRelease(row: ViewerRowUpdate): string {
+  const { state, prNumber, reason = "" } = row;
+  if (noAttemptsLeft(row))
+    return "No attempts remain, so this starts no new attempt. Ask for a retry afterwards if you want one.";
+  if (state === "merged" || /\bfollow-up\b/i.test(reason)) {
+    if (/\bfollow-up is done\b/i.test(reason))
+      return "The follow-up is already done, so this starts no new attempt.";
+    return /\bfollow-up failed too often\b/i.test(reason)
+      ? "Automatic follow-ups are exhausted, so this starts no new attempt. Ask for a retry afterwards if you want one."
+      : "If none is left, the Hub may go on with the follow-up while attempts remain.";
+  }
+  if (prNumber === undefined)
+    return "If none is left, the Hub may offer this work to a host again.";
+  return /\bused its \d+ rounds\b|Two repair rounds in a row/i.test(reason)
+    ? "Automatic repair rounds are exhausted, so this starts no new round by itself."
+    : "If none is left, the Hub may offer another repair round while the pull request needs one and rounds remain.";
+}
+
 /** Several releases say on the button what each one lifts. */
 const openText = ({ verb, hold }: Choice, several: boolean): string =>
   hold && several ? `Release ${hold.name}` : quick[verb].open;
 
-function askText({ verb, hold, attempt }: Choice): string {
+function askText(
+  { verb, hold, attempt }: Choice,
+  row: ViewerRowUpdate,
+): string {
   if (hold)
-    return `Release ${hold.name}? Any other hold or stop stays. If none is left, the Hub may offer this work to a host again.`;
+    return `Release ${hold.name}? Any other hold or stop stays. ${afterRelease(row)}`;
   return verb === "stop"
     ? `Stop attempt ${attempt}? ${quick.stop.ask}`
     : quick[verb].ask;
 }
 
-/** What one press can ask for where the work stands now. */
-function quickChoices(row: ViewerRowUpdate): readonly Choice[] {
-  if (isRunning(row)) return [...onAttempt("stop", row), { verb: "hold" }];
-  if (blocked(row)) return releasesOf(row);
-  return row.state === "merged" &&
-    /\bFollow-up attempt \d+ failed\./.test(row.reason ?? "")
+/** An issue whose attempts are spent and that nothing holds. */
+const isSpent = (row: ViewerRowUpdate): boolean =>
+  row.state === "blocked" && row.prNumber === undefined && noAttemptsLeft(row);
+
+/** What one press can ask for where the work stands now. The Hub takes a stop
+ * and a release from a person alone. */
+function quickChoices(row: ViewerRowUpdate, human: boolean): readonly Choice[] {
+  if (isRunning(row))
+    return [...(human ? onAttempt("stop", row) : []), { verb: "hold" }];
+  if (blocked(row)) return human ? releasesOf(row) : [];
+  return isSpent(row) ||
+    (row.state === "merged" &&
+      /\bFollow-up attempt \d+ failed\./.test(row.reason ?? ""))
     ? onAttempt("retry", row)
     : [];
 }
@@ -232,6 +264,7 @@ export class HubActions {
   readonly #intents = new Map<string, Intent>();
   #row: ViewerRowUpdate | undefined;
   #settles: Settles | undefined;
+  #human = false;
   readonly #task = new OneTask(
     () => this.#paint(),
     (error) =>
@@ -315,6 +348,7 @@ export class HubActions {
     this.#refreshConfirmation(row, settles);
     this.#row = row;
     this.#settles = settles;
+    this.#human = state.authority?.principalKind === "human";
     this.#describe();
     const asked = row && this.#intent;
     if (asked && asked.state !== "sending" && isShown(asked, row))
@@ -591,9 +625,18 @@ export class HubActions {
     const choices: readonly Choice[] = settles
       ? settling(settles, this.#row)
       : this.#row
-        ? quickChoices(this.#row)
+        ? quickChoices(this.#row, this.#human)
         : [];
-    const issueRetry = settles?.inboxId.startsWith("exhausted:");
+    const row = this.#row;
+    const issueRetry = settles
+      ? settles.inboxId.startsWith("exhausted:")
+      : !!row && isSpent(row);
+    const question = (choice: Choice): string =>
+      choice.verb === "retry" && issueRetry
+        ? "Ask the Hub for another attempt?"
+        : row
+          ? askText(choice, row)
+          : "";
     // A question about a hold that is gone is not asked about another.
     this.#asking = choices.find((one) => same(one, this.#asking));
     const asking = this.#asking;
@@ -602,6 +645,7 @@ export class HubActions {
     const revision = settles && this.#row?.evidenceRevision;
     const key = JSON.stringify([
       choices,
+      asking && question(asking),
       asking,
       ready,
       issueRetry,
@@ -657,13 +701,7 @@ export class HubActions {
     }
     replaceWithFocus(
       this.#quick,
-      h(
-        "p",
-        "",
-        asking.verb === "retry" && issueRetry
-          ? "Ask the Hub for another attempt?"
-          : askText(asking),
-      ),
+      h("p", "", question(asking)),
       h("label", "facet-field", "Reason", this.#quickReason),
       act(quick[asking.verb].send, "button primary", () => {
         if (moved() || !same(this.#asking, asking)) return;

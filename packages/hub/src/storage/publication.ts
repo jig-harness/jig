@@ -212,6 +212,7 @@ export function publicationOf(
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
       AND attempt_no=${attempt} AND effect_kind<>'launch'
       AND NOT (work_id LIKE 'issue:%' AND effect_kind='tracker.write')
+      AND (status<>'confirmed-absent' OR json_extract(evidence,'$.unusedAdmission') IS NOT 1)
       AND (json_extract(target_body,'$.publicationDecisionId') IS NULL OR consumed_ms IS NOT NULL)
       LIMIT 1`,
   );

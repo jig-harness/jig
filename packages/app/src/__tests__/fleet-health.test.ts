@@ -639,6 +639,77 @@ test("an unknown grant reads as waiting, not as refused access", () => {
   }
 });
 
+const beforeHello = {
+  authority: undefined,
+  kept: true,
+  phase: "connecting",
+  current: false,
+  scopeEpoch: 1,
+} as const;
+
+test("a kept summary shows as last reported before the Hub answers, without a right looked up", () => {
+  const view = setup({
+    health: { hosts: [mine, shared], escalatedEffects: 3 },
+  });
+  try {
+    const asked = view.asked.length;
+    view.change(beforeHello);
+    expect(view.text()).not.toContain("Waiting for the Hub feed.");
+    expect(view.text()).toContain("Values are from the last report.");
+    expect(view.tags()).toEqual([
+      "Last reported online",
+      "Last reported online",
+    ]);
+    expect(view.text()).not.toContain("No active holds.");
+    // Nothing is read, and no control waits there.
+    expect(view.asked).toHaveLength(asked);
+    expect(view.fleet.action.hidden).toBe(true);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a kept summary without hosts shows nothing of Health before the Hub answers", () => {
+  const view = setup({ health: { quarantineActive: true } });
+  try {
+    view.change(beforeHello);
+    expect(view.text()).toContain("Waiting for the Hub feed.");
+    expect(view.text()).not.toContain("quarantine and");
+    expect(view.tags()).toEqual([]);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("alarms of a kept summary are said as the last report's", () => {
+  const view = setup({
+    health: {
+      hosts: [mine],
+      quarantineActive: true,
+      tokenRenewals: [
+        {
+          ownerId: "1",
+          owner: "example",
+          state: "failed",
+          checkedAtMs: NOW,
+          endsAtMs: null,
+          reason: null,
+        },
+      ],
+    },
+  });
+  try {
+    expect(view.text()).toContain("The Hub is in quarantine.");
+    view.change(beforeHello);
+    expect(view.text()).toContain("At the last report the Hub was in quaran");
+    expect(view.text()).toContain("renewal needed attention for example");
+    expect(view.text()).toContain("1 owner needed attention");
+    expect(view.text()).not.toMatch(/Hub is in|needs attention/);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
 test("a host hold counts down to its check, apart from a hold's age", async () => {
   const idle = {
     ...metrics,

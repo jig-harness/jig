@@ -2,16 +2,18 @@ import { browser } from "@jig/protocol/bindings/browser";
 import { AccountCard, ProfileMenu } from "./account.ts";
 import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
+import { ConnectionWord, type Said } from "./connection-word.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
 import {
   DeviceKeep,
+  endedBy,
   endKeeping,
   keepingHere,
   refuseKeeping,
 } from "./device-keep.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
-import { h, link, timestamp } from "./dom.ts";
+import { h, link } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
 import { isSilent } from "./health-model.ts";
@@ -82,18 +84,14 @@ function hostsOnline({ view, authority }: LiveState): string {
     : ` · ${hosts} ${hosts === 1 ? "host" : "hosts"} online`;
 }
 
-/** Rows that nobody confirms now are kept to read, and say how old they are. */
-function staleText({ current, view, confirmedAtMs, kept }: LiveState) {
-  if (!view || current || confirmedAtMs === undefined) return undefined;
-  const at = timestamp(confirmedAtMs).textContent;
-  return kept
-    ? `As of ${at}, as this device kept it. Nothing can be done here until the Hub answers.`
-    : `What you see is from ${at} and may have changed.`;
-}
+const KEPT_TEXT =
+  "This is the last list this device kept. Nothing can be done here until the Hub answers.";
 
-/** How much of a new list has come, while it comes. */
-function progressText({ progress }: LiveState): string | undefined {
-  if (!progress) return undefined;
+/** How much of a first list has come, while it comes. Beside rows from before,
+ * the bar's word is enough. */
+function progressText(state: LiveState): string | undefined {
+  const { progress, confirmedAtMs } = state;
+  if (!progress || confirmedAtMs !== undefined) return undefined;
   const { received, total } = progress;
   return total && total > received
     ? `Reading the newest list: ${received} of about ${total}.`
@@ -118,7 +116,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       new ViewerProtocol(browser),
       undefined,
       new ViewStore(indexedRecords(), {
-        allowed: keepingHere(storage),
+        signIn: keepingHere(storage),
         refuse: () => refuseKeeping(storage),
       }),
     );
@@ -205,11 +203,14 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   );
   let route = relayRoute(location.hash);
   let state = viewer.state;
+  const word = new ConnectionWord(() => paint());
   let content: { root?: HTMLElement; dispose(): void } | undefined;
   let refresh: () => void;
   let pickEpic = () => false;
   let defaultSelection: string | undefined;
   let pickLabel: string | undefined;
+  /** Signed out in another tab, and nobody has come back to this one yet. */
+  let left = false;
 
   /** Beside its list, the first item stands open without a choice. */
   const opensFirst = () => ownPage.get(route.section)?.matches === false;
@@ -362,7 +363,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     else if (state.phase === "unavailable") badge.clear(false);
   }
 
-  function paintTop() {
+  function paintTop(connection: Said) {
     const { section, workId } = route;
     const { view, phase } = state;
     const listed = view?.listed !== undefined;
@@ -375,7 +376,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     frame.update({
       section,
       workId,
-      phase,
+      connection,
       listed,
       ready,
       decisions: waiting.open,
@@ -412,27 +413,42 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     guidance.hidden = !guidance.textContent;
   }
 
-  function paint() {
-    paintTop();
-    const listed = state.view?.listed;
-    const shown =
-      listed === undefined ||
-      route.section === "work" ||
-      route.section === "account";
-    grid.hidden = !shown;
-    const stale = staleText(state);
-    grid.toggleAttribute("data-stale", stale !== undefined);
+  /** What the page says of the connection beside the bar's word. */
+  function paintCondition(waits: boolean, shown: boolean) {
+    const { view, confirmedAtMs, problem, kept } = state;
+    const listed = view?.listed !== undefined;
+    // The first pages of a first list are new, only not all of them.
+    const old = view !== undefined && confirmedAtMs !== undefined;
+    grid.toggleAttribute("data-stale", waits && old);
+    // Over rows that are there to read it floats, so that none of them moves.
+    condition.toggleAttribute("data-over", !!view && !listed);
     const message = [
-      state.problem,
-      stale,
+      waits && problem,
+      waits && kept && KEPT_TEXT,
       progressText(state),
-      listed === undefined ? undefined : listText(state),
-      shown ? undefined : "This page needs them. Open Work instead.",
+      listed && listText(state),
+      !shown && "This page needs them. Open Work instead.",
     ]
       .filter(Boolean)
       .join(" ");
     condition.hidden = !message;
     setText(condition, message);
+  }
+
+  function paint() {
+    const { view, phase, confirmedAtMs } = state;
+    const connection = word.update({
+      phase,
+      hasRows: view !== undefined,
+      confirmedAtMs,
+    });
+    paintTop(connection);
+    const shown =
+      view?.listed === undefined ||
+      route.section === "work" ||
+      route.section === "account";
+    grid.hidden = !shown;
+    paintCondition(!["live", "quiet"].includes(connection.mark), shown);
     if (!shown) return;
     refresh();
     detailUpdate();
@@ -447,7 +463,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   /** Credentials follow the last person and Hub seen, across a reconnect. */
   function bindCredentials() {
     const { authority } = state;
-    if (authority)
+    if (left) writes.bind(undefined);
+    else if (authority)
       writes.bind(authority.principalKind === "human" ? authority : undefined);
   }
 
@@ -543,17 +560,24 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   );
   for (const query of [narrow, ...ownPage.values()])
     query.addEventListener("change", paint, { signal });
+  let looking = false;
   const syncConnection = () => {
     vault.check();
-    viewer.setActive(
-      navigator.onLine && document.visibilityState === "visible",
-    );
+    const visible = document.visibilityState === "visible";
+    if (visible && !looking) word.looked();
+    looking = visible;
+    viewer.setActive(!left && navigator.onLine && visible);
+  };
+  const returned = () => {
+    if (document.visibilityState === "visible") left = false;
+    syncConnection();
   };
   // A page kept for the back button, or frozen, must hold no plaintext.
   const leave = () => {
     credentials.clear();
     content?.dispose();
     vault.close();
+    looking = false;
     viewer.setActive(false);
   };
   const back = () => {
@@ -567,14 +591,44 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   window.addEventListener(
     "storage",
     (event) => {
-      if (event.storageArea === storage) vault.storageChanged(event.key);
+      if (event.storageArea !== storage) return;
+      vault.storageChanged(event.key);
+      if (!endedBy(event.key)) return;
+      // Nothing of the person stays here. The gateway may take their session a
+      // while longer, so the Hub is asked again only once somebody comes back.
+      left = true;
+      viewer.setActive(false);
+      viewer.reauthenticate();
+      void viewer.forgetDevice(true).catch(() => undefined);
     },
     { signal },
   );
-  document.addEventListener("visibilitychange", syncConnection, { signal });
+  document.addEventListener("visibilitychange", returned, { signal });
+  // A touch asks for the newest now, not after the wait that follows a failure.
+  const nudge = () => {
+    if (state.phase === "offline" || state.phase === "busy") syncConnection();
+  };
+  window.addEventListener(
+    "pointerdown",
+    () => {
+      if (left) returned();
+      else nudge();
+    },
+    { signal, passive: true },
+  );
+  window.addEventListener("focus", nudge, { signal });
+  window.addEventListener(
+    "keydown",
+    () => {
+      if (left) returned();
+    },
+    { signal },
+  );
   onWake(() => {
+    looking = false;
     viewer.setActive(false);
-    syncConnection();
+    // A device that wakes is not yet a person who comes back.
+    if (!left) syncConnection();
   }, signal);
   document.addEventListener("freeze", leave, { signal });
   document.addEventListener("resume", back, { signal });
@@ -588,6 +642,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     unsubscribeAnswers();
     vault.close();
     badge.dispose();
+    word.dispose();
     visits.dispose();
     content?.dispose();
     detail.dispose();

@@ -638,6 +638,15 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
                 .map(({ work_id }) => work_id),
             )
           : new Set<string>();
+        const refusedHolds = inRepos(
+          db
+            .all<{ target: string }>(
+              sql`SELECT DISTINCT target FROM control_request
+                  WHERE p='work' AND action='hold' AND actor='hub'
+                    AND request_id LIKE 'refused:%' AND disposition IS NULL`,
+            )
+            .map(({ target }) => target),
+        );
         const takenPending = takenMerged.filter(
           (id) => !completedTaken.has(id),
         );
@@ -647,6 +656,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             ...waiting,
             ...failedFollowups,
             ...exhausted,
+            ...refusedHolds,
             ...asked,
             ...takenPending,
           ]),

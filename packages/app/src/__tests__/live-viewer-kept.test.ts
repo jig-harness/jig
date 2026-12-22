@@ -5,6 +5,7 @@ import { LiveViewer } from "../live-viewer.ts";
 import { mergeStatus } from "../merge-evidence.ts";
 import type { KeptView } from "../view-store.ts";
 import { heartbeat, hello, NOW, ready, snapshot } from "./fixtures.ts";
+import { mine, peer, shared } from "./health-case.ts";
 import {
   fixture,
   type Message,
@@ -493,4 +494,46 @@ test("an unreadable answer to the kept cursor ends it for a new snapshot", async
   } finally {
     viewer.dispose();
   }
+});
+
+test("the device keeps of Health what the person may see now, and no right", async () => {
+  const keptHosts = async (grant: Partial<typeof hello>) => {
+    const { viewer, keptViews } = viewerWith(undefined, (message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", { ...hello, ...grant });
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", {
+          ...snapshot,
+          health: { ...snapshot.health, hosts: [mine, shared, peer] },
+        });
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (message.payload.waitMs) return pending(signal);
+      return respond(message, "viewer.batch", heartbeat);
+    });
+    try {
+      viewer.setActive(true);
+      await until(viewer, (state) => state.phase === "live");
+      const last = keptViews.at(-1);
+      if (!last) throw new Error("Nothing was kept");
+      expect(JSON.stringify(last.scope)).not.toMatch(/capabilit|fleet/i);
+      return last.view.health.hosts?.map(({ displayName }) => displayName);
+    } finally {
+      viewer.dispose();
+    }
+  };
+  const health: typeof hello.capabilities = ["work.read", "health.read"];
+  expect(await keptHosts({ capabilities: health, fleetScope: "all" })).toEqual([
+    mine.displayName,
+    shared.displayName,
+    peer.displayName,
+  ]);
+  expect(
+    await keptHosts({ capabilities: health, fleetScope: "owned" }),
+  ).toEqual([mine.displayName, shared.displayName]);
+  expect(await keptHosts({ capabilities: health, fleetScope: "none" })).toEqual(
+    [],
+  );
+  expect(
+    await keptHosts({ capabilities: ["work.read"], fleetScope: "all" }),
+  ).toBeUndefined();
 });

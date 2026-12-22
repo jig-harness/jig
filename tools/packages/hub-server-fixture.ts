@@ -230,6 +230,19 @@ const handlers: HubHandlers = {
         recordedAtMs: CLOCK_MS,
       }),
     ),
+    "join.start": dispatch(async (request) => {
+      const { id, payload } = envelope(request);
+      if (id === "held-join-handler") await holdRequest(request, id);
+      return reply(request, "join.started", {
+        joinId: "a".repeat(32),
+        pollToken: JOIN_POLL_TOKEN,
+        userCode: "ABCDEFGH",
+        verificationUri: ORIGIN,
+        pollIntervalMs: 3_000,
+        expiresAtMs: CLOCK_MS + 600_000,
+        challenge: payload.challenge,
+      });
+    }),
     "join.status": dispatch(async (request) => {
       const { challenge, joinId } = envelope(request).payload;
       await holdRequest(request);

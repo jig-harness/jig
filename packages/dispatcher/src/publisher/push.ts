@@ -1,15 +1,18 @@
 // Scope: observe and send one prepared push under the publisher's effect ledger.
+import type { PublicationPreview } from "@jig/protocol/contract";
+import { hubMark } from "@jig/protocol/hub-mark";
+import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { previewOf, requireUnguarded } from "./dashboard-preview.ts";
 import type { AppliedProof } from "./effects.ts";
-import type { githubForge } from "./forge.ts";
+import type { githubForge, ShownPull } from "./forge.ts";
 import { type gitRepository, workflowPaths } from "./git.ts";
+import { pullMark } from "./marks.ts";
 import { requireRoundComparison, requireRoundPush } from "./prepare-round.ts";
 import { isDriven } from "@jig/protocol/earlier-line";
-import { publicationRefusals } from "@jig/protocol/publication-preview";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import { MOVED as BRANCH_MOVED } from "./git.ts";
-import type { PublicationClaim } from "./proposal.ts";
-import type { Prepared } from "./publications.ts";
+import { digestOf, type PublicationClaim } from "./proposal.ts";
+import type { Prepared, Publication } from "./publications.ts";
 import { pushEffect } from "./recovery.ts";
 import type { PublisherSettings } from "./settings.ts";
 import { carryOut, person, type Work } from "./work.ts";
@@ -66,6 +69,61 @@ async function requireTakenOver(
     throw new Unanswered(`The earlier dispatcher works on #${prNumber} now`);
 }
 
+/** Re-prepare a pickup with an expanded protected-files preview and new ID. The
+ * list only grows: a policy that goes back to an earlier list would otherwise
+ * bring back a question that the Hub knows already, and an old answer to it. */
+export function reprepareProtected(
+  publication: Publication,
+  prepared: Prepared,
+  preview: NonNullable<Prepared["preview"]>,
+): Prepared {
+  const { id: previousId, version: _version, ...content } = prepared;
+  const protectedFiles = [
+    ...new Set([
+      ...(prepared.preview?.protectedFiles ?? []),
+      ...preview.protectedFiles,
+    ]),
+  ].sort();
+  const { digest: _digest, ...shown } = { ...preview, protectedFiles };
+  const next = publication.prepare({
+    ...content,
+    protectedFiles,
+    preview: { ...shown, digest: digestOf(publicationPreviewBytes(shown)) },
+  });
+  if (next.id === previousId) throw person("protected-files-changed");
+  return next;
+}
+
+/** Run `step` and re-ask approval whenever protected files expand before push. */
+export async function pushWithRecheck(
+  initial: Prepared,
+  step: (prepared: Prepared) => Promise<void>,
+  reprepare: (
+    prepared: Prepared,
+    preview: NonNullable<Prepared["preview"]>,
+  ) => Promise<Prepared>,
+): Promise<Prepared> {
+  let current = initial;
+  for (;;) {
+    try {
+      await step(current);
+      return current;
+    } catch (error) {
+      if (!(error instanceof ProtectedFilesChanged)) throw error;
+      current = await reprepare(current, error.preview);
+    }
+  }
+}
+
+/** Raised when the base branch now protects a file the person did not approve. */
+class ProtectedFilesChanged extends Error {
+  readonly preview: PublicationPreview;
+  constructor(preview: PublicationPreview) {
+    super("The base branch now protects a file the person did not approve");
+    this.preview = preview;
+  }
+}
+
 async function checkApprovedBase(
   claim: PublicationClaim,
   prepared: Prepared,
@@ -76,16 +134,18 @@ async function checkApprovedBase(
     prepared.branch === currentDefault ||
     (claim.baseBranch === undefined && currentDefault !== prepared.baseBranch)
   )
-    throw person("The default branch changed after the proposal was prepared");
+    throw person("default-branch-changed");
   const config = await alone(async () => {
     await git.prepare(prepared.baseBranch, prepared.baseSha);
     return await git.publicationPolicy();
   });
-  if (
-    previewOf(prepared, config, prepared.preview?.diff)?.digest !==
-    prepared.preview?.digest
-  )
-    throw person("The protected files changed after the proposal was prepared");
+  const current = previewOf(prepared, config, prepared.preview?.diff);
+  const approved = prepared.preview;
+  if (!approved || !current) throw person("protected-files-changed");
+  if (current.digest === approved.digest) return;
+  const seen = new Set(approved.protectedFiles);
+  if (current.protectedFiles.every((path) => seen.has(path))) return;
+  throw new ProtectedFilesChanged(current);
 }
 
 /** Unasked replies also check policy at handover. */
@@ -113,11 +173,10 @@ export async function requireApprovedHead(
     prepared.baseBranch !== (claim.baseBranch ?? defaultBranch) ||
     !(await git.head(prepared.baseBranch))
   )
-    throw person(publicationRefusals["base-changed"]);
+    throw person("base-changed");
   const head = await git.head(prepared.branch);
-  if (!head) throw person(publicationRefusals["branch-absent"]);
-  if (head !== prepared.commit)
-    throw person(publicationRefusals["branch-moved"]);
+  if (!head) throw person("branch-absent");
+  if (head !== prepared.commit) throw person("branch-moved");
 }
 
 /** Why pushing `prepared` would be refused by GitHub for missing the `workflows`
@@ -150,7 +209,7 @@ async function requireWorkflowPushRight(
   git: Git,
 ): Promise<void> {
   const blocked = await workflowPushProblem(claim, prepared, settings, git);
-  if (blocked !== undefined) throw person(blocked);
+  if (blocked !== undefined) throw person("workflow-push-right", blocked);
 }
 
 export async function pushPrepared(
@@ -230,10 +289,89 @@ export async function pushPrepared(
       ? check
       : async () => {
           await requireWorkflowPushRight(claim, prepared, settings, git);
-          if (options.checkUnguarded)
+          if (decision) await checkApprovedBase(claim, prepared, options);
+          else if (options.checkUnguarded)
             await options.alone(() => requireUnguarded(git, prepared));
         },
   );
+}
+
+/** Open the draft pull request for an already-pushed prepared commit. */
+export async function openPreparedPull(
+  work: Work,
+  prepared: Prepared,
+  {
+    git,
+    forge,
+    directory,
+    instanceId,
+    now,
+    opened,
+    openedAs,
+    recovering = false,
+  }: {
+    git: Git;
+    forge: Forge;
+    directory: string;
+    instanceId: string;
+    now: () => number;
+    opened: (prepared: Prepared) => Promise<AppliedProof | undefined>;
+    openedAs: (shown: ShownPull) => AppliedProof;
+    recovering?: boolean;
+  },
+): Promise<number> {
+  const { request } = work;
+  const { repo, branch, baseBranch, title, body } = prepared;
+  const mark = `${pullMark(directory, prepared.id)}\n${hubMark(instanceId)}`;
+  const draft = { ...prepared, body: `${body}\n\n${mark}` };
+  let existing: ShownPull | undefined;
+  const check = async () => {
+    existing = await forge.find(prepared);
+    if (existing) {
+      const marked = await opened(prepared);
+      if (
+        marked?.kind !== "forge-write-applied" ||
+        marked.forgeRecordId !== String(existing.number)
+      )
+        throw person("another-pull");
+    }
+    await requireApprovedHead(request.claim, prepared, { git, forge });
+  };
+  const proof = await carryOut(
+    work,
+    {
+      effectKind: "forge.write",
+      target: {
+        action: "pr-open",
+        repo,
+        baseBranch,
+        headBranch: branch,
+        titleDigest: digestOf(title),
+        bodyDigest: digestOf(body),
+        bindingAuthorityGeneration: request.claim.authorityGeneration,
+      },
+    },
+    `Opening the pull request of ${branch}`,
+    recovering ? check : () => opened(prepared),
+    async () => {
+      if (recovering && existing) return { applied: openedAs(existing) };
+      const result = recovering
+        ? await forge.create(draft)
+        : await forge.open(draft);
+      return result.kind === "open"
+        ? { applied: openedAs(result.shown) }
+        : {
+            refused: {
+              kind: "forge-http-rejected",
+              httpStatus: result.status,
+              refusedAtMs: now(),
+              reason: `GitHub answered ${result.status}`,
+            },
+          };
+    },
+    recovering ? check : undefined,
+  );
+  return Number((proof as { forgeRecordId?: string }).forgeRecordId);
 }
 
 /** Whoever moved the branch while this host was away keeps it as it is. The

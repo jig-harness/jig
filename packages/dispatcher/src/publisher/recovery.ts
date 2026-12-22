@@ -86,7 +86,9 @@ const UNSENT: readonly EffectTry["step"][] = [
 ];
 
 /** A pickup whose result the Hub has and whose push was never handed over. A
- * later process of this host may still wait for its approval and push it. */
+ * later process of this host may still wait for its approval and push it. When
+ * the last one ended while it asked again, about a longer list of protected
+ * files, `untold` is the result whose new question the Hub may not have. */
 export function neverPushed(
   claim: PublicationClaim,
   publication: Publication,
@@ -94,15 +96,19 @@ export function neverPushed(
 ) {
   if (claim.round || claim.followup || publication.ended()) return undefined;
   const prepared = publication.prepared();
-  return prepared?.patchDigest &&
-    publication.proposed(prepared.id) &&
+  if (!prepared) return undefined;
+  const told = publication.proposed(prepared.id);
+  const untold =
+    !told && publication.toldEarlier() ? publication.kept() : undefined;
+  return prepared.patchDigest &&
+    (told || untold) &&
     !prepared.round &&
     !prepared.followup &&
     history.every(
       ({ request, step }) =>
         request.effectKind !== "git.push" || UNSENT.includes(step),
     )
-    ? { prepared, patchDigest: prepared.patchDigest }
+    ? { prepared, patchDigest: prepared.patchDigest, untold }
     : undefined;
 }
 

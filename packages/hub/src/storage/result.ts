@@ -1,6 +1,6 @@
 import {
   publicationPreviewBytes,
-  publicationRefusals,
+  publicationRefusalCode,
 } from "@jig/protocol/publication-preview";
 import { matchesRoundPreview } from "./publication-round.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
@@ -226,12 +226,10 @@ function closeAttempt(
   if ("question" in result) holdForAnswer(tx, opId, result, nowMs);
   // Only a person can decide what follows a refusal, and a release ends the hold.
   if (outcome === "refused") {
-    const refusal = Object.entries(publicationRefusals).find(
-      ([, message]) => message === result.summary,
-    )?.[0];
+    const refusal = publicationRefusalCode(result.summary);
     tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
       VALUES ('work',${`refused:${opId}`},${workId},'hold','hub',1,
-        ${canonicalJson(refusal ? { attempt, refusal } : {})})`);
+        ${canonicalJson(refusal ? { attempt, refusal } : { attempt })})`);
     endHeldWishes(tx, workId, "hold");
   }
 }

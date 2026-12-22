@@ -478,11 +478,26 @@ function readMemorySettings(value: unknown): MemorySettings {
 }
 
 function readAgentLimits(value: unknown): AgentLimits {
-  const limits = fields(value, "agentLimits", ["memoryMiB", "tasks"]);
-  const { memoryMiB, tasks } = limits;
-  if (memoryMiB === undefined && tasks === undefined)
-    throw invalid('"agentLimits" names "memoryMiB", "tasks" or both');
+  const limits = fields(value, "agentLimits", [
+    "memoryMiB",
+    "tasks",
+    "cpuCores",
+  ]);
+  const { memoryMiB, tasks, cpuCores } = limits;
+  if (memoryMiB === undefined && tasks === undefined && cpuCores === undefined)
+    throw invalid(
+      '"agentLimits" needs at least one of "memoryMiB", "tasks", "cpuCores"',
+    );
+  if (
+    cpuCores !== undefined &&
+    (typeof cpuCores !== "number" ||
+      !Number.isFinite(cpuCores) ||
+      cpuCores < 0.01 ||
+      cpuCores > 1024)
+  )
+    throw invalid('"cpuCores" is a number from 0.01 to 1024');
   return {
+    ...(cpuCores === undefined ? {} : { cpuCores }),
     ...(memoryMiB === undefined
       ? {}
       : { memoryMiB: count(limits, "memoryMiB", MOST_MIB) }),

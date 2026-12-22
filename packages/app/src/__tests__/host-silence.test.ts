@@ -99,7 +99,7 @@ test("Health carries one sign while a host is silent, and none when it is back",
   const at = {
     section: "work",
     workId: undefined,
-    phase: "live",
+    connection: { text: "Live", mark: "live" },
     listed: false,
     ready: 0,
     decisions: 0,
@@ -118,4 +118,26 @@ test("Health carries one sign while a host is silent, and none when it is back",
   frame.update(at);
   expect(sign()?.hidden).toBe(true);
   expect(sign()?.textContent).toBe("");
+});
+
+test("the bar reads out a wait and its end, not every short return", () => {
+  const frame = new Frame(h("label"), "Ctrl K");
+  const bar = frame.root.querySelector(".connection");
+  const say = (mark: "live" | "quiet" | "offline", text: string) => {
+    frame.update({
+      section: "work",
+      workId: undefined,
+      connection: { text, mark },
+      listed: false,
+      ready: 0,
+      decisions: 0,
+    });
+    expect(bar?.textContent).toBe(text);
+    return bar?.getAttribute("aria-live");
+  };
+  expect(say("quiet", "as of 04:31")).toBe("off");
+  expect(say("live", "Live")).toBe("off");
+  expect(say("offline", "Offline · as of 04:31")).toBe("polite");
+  expect(say("quiet", "as of 04:31")).toBe("off");
+  expect(say("live", "Live")).toBe("polite");
 });

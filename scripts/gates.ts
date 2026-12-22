@@ -381,12 +381,17 @@ export function partOf(
  * stages after them. The `tests` part then runs the test stage and the
  * `checks` part runs every other stage.
  */
-export function plan(fast: boolean, test: Stage, part?: Part): Stage[] {
+export function plan(
+  fast: boolean,
+  test: Stage,
+  part?: Part,
+  changedLint = fast,
+): Stage[] {
   const quick: Stage[] = [
     protocolGenerate,
     check("check-context-budget.ts", checkContextBudget),
     command("run", "format:check"),
-    command("run", "lint"),
+    command("scripts/gates-lint.ts", ...(changedLint ? ["--changed"] : [])),
     command("run", "typecheck"),
     command("run", "pins"),
     ...CHECKS,
@@ -702,7 +707,7 @@ export function gateRun(
     notes.push(
       `packages step skips (see scripts/gates.ts): ${SKIP_PACKAGES_ENV}=1`,
     );
-  const stages = plan(fast, test, part).filter(
+  const stages = plan(fast, test, part, fast && !ciRun(env)).filter(
     (stage) => !skipPackages || stage.name !== "bun run packages",
   );
   return {
@@ -719,7 +724,15 @@ export function targetedSummary(run: Pick<GateRun, "optedIn">): string {
 }
 
 export function omittedDispatchChecks(stages: Stage[]): string {
-  const ran = new Set(stages.map((stage) => stage.name));
+  // The lint stage reports its effective scope itself because a changed
+  // setting can expand a dispatched lint to the whole tree.
+  const ran = new Set(
+    stages.map((stage) =>
+      stage.name === "bun scripts/gates-lint.ts --changed"
+        ? "bun scripts/gates-lint.ts"
+        : stage.name,
+    ),
+  );
   const omitted = plan(
     false,
     testStage([], () => []),

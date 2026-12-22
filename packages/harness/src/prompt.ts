@@ -153,6 +153,7 @@ ${bullets([
         "Leave the full gates to CI, even when repository instructions require them before a push. Every other check the repository requires for what you changed still applies: run its explicit fast check command, targeted tests, and by itself each required check that the fast command leaves out, such as a standalone ratchet or equivalent regression check. If a failed CI check needs verification, run that check by itself. If the repository has no CI, run its required checks one by one as far as your time allows. Give each long command a foreground deadline, for example `timeout --kill-after=10s 300s <command>` on Linux: long enough for the command to finish, short enough to leave time to write the proposal. In the summary, name each required check you left to CI, and report a timeout as an unfinished check.",
       ]
     : []),
+  "Keep load tests within your CPU share. Start at most one worker per whole core of your cap, use one worker if the cap is unknown, and rate-limit that worker if your cap is below one core.",
   "Do not push, and do not open, change or comment on a pull request or an issue. You hold no credential for it, and another program publishes what you propose after checking it.",
   ...(warnWorkflows
     ? [

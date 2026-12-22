@@ -11,7 +11,7 @@ import { icon } from "./icons.ts";
 import { prose, proseLine, revealProse } from "./prose.ts";
 import { recordLinks } from "./record-presentation.ts";
 import { asksHub, holdsWork } from "./hub-question.ts";
-import { labelOf, refOf, titleOf } from "./inbox-words.ts";
+import { labelOf, refOf, refusalOf, titleOf } from "./inbox-words.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 import type { SentAnswer } from "./sent-answers.ts";
@@ -147,12 +147,14 @@ function actionLink(item: ViewerInboxItem): HTMLAnchorElement {
 
 /** What the Hub reports about work that Jig gave up on, which says why. */
 export function reported(
-  { category }: ViewerInboxItem,
+  item: ViewerInboxItem,
   { row }: Origin,
 ): HTMLElement[] {
-  return category === "budget-exhausted" && row?.reason
-    ? [h("p", "inbox-reported", revealProse(row.reason))]
-    : [];
+  const reason =
+    item.category === "budget-exhausted"
+      ? (row?.reason ?? refusalOf(item))
+      : undefined;
+  return reason ? [h("p", "inbox-reported", revealProse(reason))] : [];
 }
 
 /** Where the item comes from, with a direct link to act on it when confirmed. */

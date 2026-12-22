@@ -978,32 +978,45 @@ after three minutes of room. Running agents are never ended for it. While a
 figure cannot be read the host keeps its last number, and the journal says
 `memory-unreadable`. Without `memory` the host's memory limits nothing.
 
-**To limit a single agent**, add `agentLimits` with one or both of these:
+**Processor time.** Inside the dispatcher's unit, the dispatcher's processor weight is
+1,000 and each attempt has weight 10. The weights divide processor time when
+groups in that unit compete. Attempts all have the same weight and can use
+idle cores. The Hub's own unit has its own share alongside the dispatcher's.
+
+**To cap a single attempt or agent**, set any of these in `agentLimits`:
 
 ```json
-"agentLimits": { "memoryMiB": 24576, "tasks": 4096 }
+"agentLimits": { "cpuCores": 2, "memoryMiB": 24576, "tasks": 4096 }
 ```
 
-Without it nothing limits one agent but the service's own `MemoryMax` and
-`TasksMax`. `memory` above is what an agent usually needs, and never ends one.
-The limits hold for the agent with everything it starts, and the agent gets no
-swap once `memoryMiB` is set. File cache counts toward the memory, but the kernel
-drops it first. When that is not enough, the kernel kills one process of that
-agent, most often the largest. That is usually a test run, and the agent works
-on; if it is the agent itself, the attempt ends. Beyond `tasks`, a new
-process or thread is refused. An attempt that then ends without a result says
-`agent-memory-limit` or `agent-tasks-limit`, and like any failed attempt it is
-not started again by itself.
+`cpuCores` caps the processor time of the harness, agent and everything they start
+together. For example, `2` allows two cores' worth of time, and `0.5` allows half
+a core's worth. The setting accepts 0.01 to 1,024 cores. Choose a cap that leaves
+room for the other work on the host when every configured slot is busy, and
+size a load test's worker count to fit. Omit `cpuCores` to let attempts share all
+the processor time available to the dispatcher's unit.
 
-Choose a memory limit well above what your heaviest test suite uses: on one host,
-sessions that ran large suites peaked at 10 to 22 GiB with their file cache, and
-at more than 1,000 processes and threads.
+`memoryMiB` and `tasks` hold for the agent with everything it starts. With
+`memoryMiB` the agent gets no swap. File cache counts toward the memory,
+and the kernel drops it first. When that is insufficient, the kernel kills one
+process, most often the largest. That is usually a test run, and the agent works
+on. If it is the agent itself, the attempt ends. Beyond `tasks`, a new process or
+thread is refused. When an attempt ends without a result after hitting one of
+these limits, it reports `agent-memory-limit` or `agent-tasks-limit`. The usual
+failure rules apply. To choose a memory limit, measure your heaviest test suite
+with its file cache. On one host, large suites peaked at 10 to 22 GiB and more
+than 1,000 processes and threads.
 
-The limits need Linux with systemd and control groups v2, and the unit that
-`unit` prints. A host that cannot set them works on without them, and its journal
-says `agent-limits-unavailable`; otherwise it says `agent-limits`. Work that you
-start with the harness alone has no such limits. A dispatcher older than this
-setting does not start with it, so remove it before you go back.
+These limits use Linux control groups v2 and the unit's existing `Delegate=yes`.
+A dispatcher upgrade needs the usual restart to take effect. On startup the
+journal reports active limits as `agent-limits` and reports any unavailable
+controls once as `agent-limits-unavailable`. If the processor controller is unavailable,
+the configured memory and task limits can still take effect. These limits
+apply to work from the dispatcher unit.
+
+Before rolling back, remove `cpuCores` from `agentLimits` and remove the entire
+`agentLimits` object if it becomes empty. Older dispatchers reject the new field.
+Then restart with the older dispatcher.
 
 ### The workspace of an attempt
 

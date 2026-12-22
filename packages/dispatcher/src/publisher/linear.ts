@@ -2,6 +2,10 @@
 // and post-merge settlement (comment with PR link and workflow state transition).
 // Every query checks organization.id and team.id so an issue of another team or
 // organization is always refused. Credentials are never logged.
+import {
+  formatPublicationRefusal,
+  type PublicationRefusalCode,
+} from "@jig/protocol/publication-preview";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
 import { createHash } from "node:crypto";
 import { clip, CUT, IssueIneligible } from "../host/issue.ts";
@@ -11,11 +15,7 @@ import type {
   LinearSettings,
   LinearTeamSettings,
 } from "./linear-settings.ts";
-import {
-  LinearRateLimited,
-  PublicationProblem,
-  Unanswered,
-} from "./problem.ts";
+import { LinearRateLimited, person, Unanswered } from "./problem.ts";
 import type { Written } from "./tracker.ts";
 
 type SnapshotTracker = NonNullable<WorkerSnapshotFile["tracker"]>;
@@ -133,23 +133,37 @@ export function linearRoute(
   linear: LinearSettings | undefined,
   workId: string,
   repo: string,
-): { readonly route: LinearRoute } | { readonly refusal: string } {
+):
+  | { readonly route: LinearRoute }
+  | {
+      readonly refusal: string;
+      readonly code: PublicationRefusalCode;
+      readonly detail?: string;
+    } {
+  const refuseRoute = (code: PublicationRefusalCode, detail?: string) => ({
+    code,
+    ...(detail ? { detail } : {}),
+    refusal: formatPublicationRefusal(code, detail),
+  });
   const work = parseLinearWorkId(workId);
-  if (!work) return { refusal: "Not a Linear issue work ID" };
+  if (!work) return refuseRoute("linear-work-invalid");
   const org = linear?.[work.organizationId];
   if (!org)
-    return {
-      refusal: `This host has no Linear token configured for organization ${work.organizationId}`,
-    };
+    return refuseRoute(
+      "linear-token-missing",
+      `This host has no Linear token configured for organization ${work.organizationId}`,
+    );
   const team = org.teams[work.teamId];
   if (!team)
-    return {
-      refusal: `This host does not serve Linear team ${work.teamId}`,
-    };
+    return refuseRoute(
+      "linear-team-unserved",
+      `This host does not serve Linear team ${work.teamId}`,
+    );
   if (team.repository !== repo)
-    return {
-      refusal: `Linear team ${work.teamId} maps to ${team.repository}, not ${repo}`,
-    };
+    return refuseRoute(
+      "linear-team-mismatch",
+      `Linear team ${work.teamId} maps to ${team.repository}, not ${repo}`,
+    );
   return { route: { work, org, team } };
 }
 
@@ -387,17 +401,14 @@ export function resolveLinearState(
       (state) => state.id === configured || state.name === configured,
     );
     if (found.length === 1 && found[0]) return found[0];
-    throw new PublicationProblem(
-      "person",
+    throw person(
+      "linear-state-ambiguous",
       `Linear team has no unique workflow state named "${configured}"`,
     );
   }
   const completed = states.filter((state) => state.type === "completed");
   if (completed.length === 1 && completed[0]) return completed[0];
-  throw new PublicationProblem(
-    "person",
-    "Linear team has no single completed workflow state; configure settleState",
-  );
+  throw person("linear-state-missing");
 }
 
 async function readBoundedText(response: Response): Promise<string> {
@@ -624,11 +635,7 @@ export function linearClient(
     signal?: AbortSignal,
   ): Promise<{ readonly id: string; readonly displayName: string }> {
     if (configured === "viewer") {
-      if (!read.viewerId)
-        throw new PublicationProblem(
-          "person",
-          "Linear did not report the token's viewer ID for assignee",
-        );
+      if (!read.viewerId) throw person("linear-viewer-missing");
       return {
         id: read.viewerId,
         displayName: read.viewerDisplayName || read.viewerId,
@@ -640,8 +647,8 @@ export function linearClient(
       signal && { signal },
     );
     if (answer.status !== 200 || answer.hasErrors || !answer.data)
-      throw new PublicationProblem(
-        "person",
+      throw person(
+        "linear-assignee-unconfirmed",
         `Linear did not confirm assignee ${configured}`,
       );
     if (str(obj(answer.data.organization).id) !== organizationId)
@@ -650,8 +657,8 @@ export function linearClient(
       );
     const user = obj(answer.data.user);
     if (str(user.id) !== configured)
-      throw new PublicationProblem(
-        "person",
+      throw person(
+        "linear-assignee-hidden",
         `Linear assignee ${configured} is not visible in organization ${organizationId}`,
       );
     return {

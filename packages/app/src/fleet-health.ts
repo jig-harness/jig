@@ -52,14 +52,26 @@ interface HostLookup {
   readonly seen: Set<string>;
 }
 
+/** Before the Hub answers, Health shows what this device kept: only what the
+ * person could see then, so nothing here asks for a right. */
+function keptHealth({ authority, kept, view }: LiveState): boolean {
+  return !authority && !!kept && !!view?.health.hosts;
+}
+
+/** The hosts to show. All that were kept were in scope. */
+function scopeOf(state: LiveState) {
+  return keptHealth(state) ? "all" : state.authority?.fleetScope;
+}
+
 function readsHealth(state: LiveState): boolean {
+  if (keptHealth(state)) return true;
   return !!state.authority?.capabilities.some(
     (name) => name === "health.read" || name === "fleet.read",
   );
 }
 
 function readsHosts(state: LiveState): boolean {
-  return readsHealth(state) && state.authority?.fleetScope !== "none";
+  return readsHealth(state) && scopeOf(state) !== "none";
 }
 
 export class FleetHealth {
@@ -360,7 +372,8 @@ export class FleetHealth {
     )
       this.#request();
     this.#refreshHealth();
-    const allowed = readsHealth(this.#state);
+    // What these sections show is read from the Hub, never kept.
+    const allowed = !!this.#state.authority && readsHealth(this.#state);
     this.#totals.update(this.#state, allowed);
     this.#priorities.update(this.#state, allowed);
     this.#deliveries.update(this.#state, allowed);
@@ -490,7 +503,7 @@ export class FleetHealth {
    * may not name never matches, so it loads and answers as an unknown one does.
    */
   #matches(hosts: readonly HostCapacityEntry[]): boolean {
-    const scope = this.#state.authority?.fleetScope;
+    const scope = scopeOf(this.#state);
     return hosts.some(
       (host) => host.hostId === this.#hostId && hostFilterable(host, scope),
     );
@@ -508,7 +521,7 @@ export class FleetHealth {
     feed: ReadonlyMap<string, HostCapacityEntry>,
     dropped: ReadonlyMap<string, HostCapacityEntry>,
   ): HostCapacityEntry[] {
-    const scope = this.#state.authority?.fleetScope;
+    const scope = scopeOf(this.#state);
     if (this.#hostId) {
       const host =
         feed.get(this.#hostId) ??
@@ -563,7 +576,8 @@ export class FleetHealth {
   /** One answer for every host a filter cannot show, whatever the reason. */
   #statusText(empty: boolean): string {
     const { authority, phase } = this.#state;
-    if (!authority) return "Waiting for the Hub feed.";
+    if (!authority && !keptHealth(this.#state))
+      return "Waiting for the Hub feed.";
     if (!readsHosts(this.#state))
       return "Your access does not include host details.";
     if (this.#message && !this.#inFeed()) return this.#message;
@@ -576,15 +590,20 @@ export class FleetHealth {
   #renderAlerts(): void {
     const { authority, phase, view } = this.#state;
     const alerts: string[] = [];
-    if (!authority || !view) alerts.push("Waiting for the Hub feed.");
+    if (!view || !(authority || keptHealth(this.#state)))
+      alerts.push("Waiting for the Hub feed.");
     else if (!readsHealth(this.#state))
       alerts.push("Your access does not include fleet health.");
     else {
       if (phase !== "live")
         alerts.push("Not live. Values are from the last report.");
       if (view.health.quarantineActive)
-        alerts.push("The Hub is in quarantine. It offers no new work.");
-      alerts.push(...tokenRenewalAlerts(view.health));
+        alerts.push(
+          phase === "live"
+            ? "The Hub is in quarantine. It offers no new work."
+            : "At the last report the Hub was in quarantine and offered no new work.",
+        );
+      alerts.push(...tokenRenewalAlerts(view.health, phase === "live"));
       if (this.#healthProblem) alerts.push(this.#healthProblem);
     }
     paint(this.#alerts, alerts.map(notice));
@@ -594,7 +613,7 @@ export class FleetHealth {
     this.#renderAlerts();
     const { authority, now, phase, view } = this.#state;
     const shown = view && readsHealth(this.#state) ? view.health : undefined;
-    this.#totals.show(!!shown);
+    this.#totals.show(!!shown && !!authority);
     this.#facts.hidden = !shown;
     const wholeFleet = authority?.fleetScope === "all";
     const first = this.#pages.index === 1;
@@ -604,7 +623,7 @@ export class FleetHealth {
       complete: first && this.#page?.page.hasMore === false,
       current: (hostId: string) => this.#current(hostId),
       filterable: (host: HostCapacityEntry) =>
-        hostFilterable(host, authority?.fleetScope),
+        hostFilterable(host, scopeOf(this.#state)),
       now,
     };
     paint(
@@ -631,7 +650,7 @@ export class FleetHealth {
         now,
         live: this.#current(host.hostId),
         wholeFleet: authority?.fleetScope === "all",
-        filterable: hostFilterable(host, authority?.fleetScope),
+        filterable: hostFilterable(host, scopeOf(this.#state)),
         selected: host.hostId === this.#hostId,
         held: heldResults(this.#state.view?.rows.values() ?? [], host.hostId),
       }),
@@ -649,7 +668,7 @@ export class FleetHealth {
   }
 
   #renderPicker(): void {
-    const scope = this.#state.authority?.fleetScope;
+    const scope = scopeOf(this.#state);
     const known = this.#feed();
     for (const [hostId, entry] of this.#dropped)
       if (!known.has(hostId)) known.set(hostId, entry.host);

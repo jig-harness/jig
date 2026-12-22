@@ -176,7 +176,7 @@ export function healthFacts(
   return [
     holdsFact(health, now, live),
     sourcesFact(health, live),
-    ...tokenRenewalFacts(health),
+    ...tokenRenewalFacts(health, live),
     ...sourceBudgetFacts(health, now),
     effectsFact(health, known),
     ...(scope.wholeFleet && !scope.hostId && hosts.length
