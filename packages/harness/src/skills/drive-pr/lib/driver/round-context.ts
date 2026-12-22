@@ -63,6 +63,14 @@ export interface DriveRoundContext {
   ciInfra: InfraRecovery;
   dryRun: boolean;
   agent: string[];
+  /**
+   * The pass command printed by re-arm and takeover messages: decided pass
+   * arguments without a synthesized default model, so re-arming preserves
+   * whether the caller pinned a model.
+   */
+  rearmAgent?: string[];
+  /** Explicit `--pass-model` value, carried before `--` in printed re-arms. */
+  passModel?: string | undefined;
   routingStage: Stage | undefined;
   passModelOverride: boolean;
   /**

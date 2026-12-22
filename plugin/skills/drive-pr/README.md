@@ -831,11 +831,12 @@ recorded: the refusal that stops the round now. When every stalled pass's
 its closing report name that state and its reason, and the report's cause
 follows from it (`environment` for `CI_HOLD_WAIT`) instead of `unknown`; the
 drive's ledger names them too. If every pass waited for the hold, the
-local branch has commits ahead of the pull request head, and a required
-check has already failed on that head, the stop names the
-CI hold deadlock. The dispatcher directs you to re-arm on a build with the
-fix or push the local commits. A wait on checks that are merely queued or
-running stays an ordinary stall, so a re-drive finishes it once they
+local branch has commits ahead of the pull request head, every required
+check has completed and at least one required check has failed on that head,
+the stop names the CI hold deadlock. The dispatcher directs you to re-arm on
+a build with the fix or push the local commits. An optional failure or a wait
+while any required check is still queued, running or not yet completed stays
+an ordinary stall, so a re-drive finishes it once the required checks
 complete. When they did not all end on one state, the stop
 names the last reasons they recorded instead and counts each pass that recorded none, and the
 ledger, the closing report and the dispatcher's account of the stall (which the

@@ -146,10 +146,17 @@ export function paintWorkTable(
   preceding: HTMLElement[],
   steady = false,
 ): void {
+  const children = [...preceding, table];
+  if (
+    panel.childNodes.length === children.length &&
+    children.every((node, at) => node.isEqualNode(panel.childNodes.item(at)))
+  ) {
+    return;
+  }
   const scroller = document.scrollingElement;
   const anchor =
     scroller?.scrollTop || steady ? workAnchor(panel, table) : undefined;
-  replaceWithFocus(panel, ...preceding, table);
+  replaceWithFocus(panel, ...children);
   if (anchor && scroller) {
     scroller.scrollTop += anchor.next.getBoundingClientRect().top - anchor.top;
   }

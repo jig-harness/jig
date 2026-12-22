@@ -404,6 +404,8 @@ export interface DriveState extends CircuitBreakerState {
   roundRecordsLost?: number;
   /** The tree the last attach prepared, `null` before one (`driven-branch.ts`). */
   drivenBranch?: DrivenBranch | null;
+  /** The `jig run` whose drive began at the commit it was admitted at (`lib/admitted-head.ts`); absent for none. */
+  admittedLaunch?: string;
   /** Every `drive.ts --take-over` of this drive, oldest first (`takeover.ts`). */
   takeovers?: TakeoverRecord[];
   /** The drive ledger's generation this state was last written or seeded at (`ledger.ts`). */
