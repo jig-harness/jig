@@ -480,7 +480,7 @@ function navigate(
 ) {
   if (url.searchParams.has("token")) return;
   const cached = build && isDashboardPage(url);
-  if (cached && event.resultingClientId)
+  if (cached)
     event.waitUntil(
       checkRecovery(worker, event.resultingClientId).catch(() => undefined),
     );
@@ -501,7 +501,7 @@ function isDashboardPage(url: URL): boolean {
  * The cached navigation keeps going. */
 async function checkRecovery(
   worker: WorkerGlobalLike,
-  id: string,
+  id: string | undefined,
 ): Promise<void> {
   const registration = worker.registration;
   if (!registration?.unregister) return;
@@ -518,7 +518,8 @@ async function checkRecovery(
     (response.ok && response.headers.get(SERVICE_WORKER_OFF_HEADER) === "off");
   await response.body?.cancel();
   if (!disabled) return;
-  const page = await worker.clients.get?.(id);
+  // A browser that names no page opens the network's one the next time.
+  const page = id ? await worker.clients.get?.(id) : undefined;
   await deleteCaches(worker);
   await registration.unregister();
   if (!page || !sameOriginClient(page, worker.location.origin)) return;

@@ -412,10 +412,11 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
 
   test("a server without a worker switches off one that opens a saved page", async () => {
     const build = "jig-relay-111111111111111111111111";
-    for (const [status, gone] of [
-      [404, true],
-      [502, false],
-      [403, false],
+    for (const [status, gone, page] of [
+      [404, true, "page"],
+      [404, true, undefined],
+      [502, false, "page"],
+      [403, false, "page"],
     ] as const) {
       const harness = fakeWorker(async () => new Response("", { status }), {
         [build]: new Map(
@@ -455,11 +456,11 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
         request: Object.defineProperty(new Request(`${ORIGIN}/`), "mode", {
           value: "navigate",
         }),
-        resultingClientId: "page",
+        resultingClientId: page,
       });
       expect(unregistered).toBe(gone);
       expect(harness.caches.buckets.has(build)).toBe(!gone);
-      expect(reopened).toEqual(gone ? [`${ORIGIN}/`] : []);
+      expect(reopened).toEqual(gone && page ? [`${ORIGIN}/`] : []);
     }
   });
 
