@@ -124,10 +124,13 @@ the bar that decides its own findings: in a driver pass it uses
 `$DRIVE_PR_POLICY_BOUND` (the integration branch) for a stacked pull request or
 `$DRIVE_PR_POLICY_BASE` otherwise; outside a driver snapshot it reads the
 forge's tip (the pull request's base branch when it is the default branch or
-requires a pull request for changes, otherwise the default branch). Only a
-branch confirmed to have no pull request reads the working tree. An unreadable
-pull request lookup, branch, commit, or missing file leaves the ladder off and
-reports why rather than falling back to the checkout.
+requires a pull request for changes, otherwise the default branch). Only
+`--local`, for a session that reviews no pull request, reads the working tree;
+it is refused with `--pr` or `--key`, in a driver pass, and when the lookup
+finds a pull request for the tree. A pull request that cannot be identified,
+including gh finding none for the branch (its bounded branch search cannot
+prove there is none), and an unreadable branch, commit, or missing file leave
+the ladder off and report why rather than falling back to the checkout.
 
 The ladder is a **filter over findings this rubric has already accepted**. It
 can only turn `accepted` into a decline — never the reverse, never a
@@ -140,7 +143,7 @@ dropped; what is traded is recall for rounds, an explicit human decision, measur
 Resolve it mechanically, per otherwise-accepted finding:
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments triage-ladder --severity <blocker|high|medium|low|unknown> --tier <tier> --category <token|unknown> --self-inflicted <true|false|unknown> [--pr N] [--obligatory]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments triage-ladder --severity <blocker|high|medium|low|unknown> --tier <tier> --category <token|unknown> --self-inflicted <true|false|unknown> [--pr N] [--local] [--obligatory]
 ```
 
 One JSON verdict per finding: `stance`, a ready-to-post `reply` for a decline

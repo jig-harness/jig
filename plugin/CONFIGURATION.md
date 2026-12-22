@@ -267,10 +267,11 @@ in `$DRIVE_PR_POLICY_BOUND` (the integration branch) for a stacked pull
 request, else `$DRIVE_PR_POLICY_BASE` (the pull request's base branch). Outside
 a driver snapshot it reads the forge's tip: the pull request's base branch when
 that branch is the default branch or requires a pull request for changes,
-otherwise the default branch, and refuses a retarget. Only a branch confirmed
-to have no pull request reads the working tree. Without the file, or when the
-pull request lookup, policy branch, commit, or file cannot be read or fails the
-checks below, the ladder is off (every finding the rubric accepts is fixed) and
+otherwise the default branch, and refuses a retarget. Only a `--local` run,
+one that reviews no pull request outside a driver pass, reads the working tree.
+Without the file, when the pull request cannot be identified (gh finding none
+for the branch included), or when the policy branch, commit, or file cannot be
+read or fails the checks below, the ladder is off (every finding the rubric accepts is fixed) and
 each verdict reports why. An unknown key is an error.
 
 | Field | Type | Required | What it does |

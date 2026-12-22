@@ -398,12 +398,14 @@ function runWithPrViewStub(
     extraArgs?: string[];
     extraEnv?: Record<string, string | undefined>;
     apiBase?: string;
+    exitCode?: number;
   } = {},
 ): {
   stance: string;
   armed: boolean;
   band: string | null;
   anomalies: string[];
+  stderr: string;
 } {
   const dir = mkdtempSync(join(tmpdir(), "ladder-pr-lookup-"));
   const repo = join(dir, "repo");
@@ -466,16 +468,21 @@ process.exit(1);
         }),
       },
     );
+    const exitCode = options.exitCode ?? 0;
     expectSpawnExit(
       { exitCode: r.status, stdout: r.stdout, stderr: r.stderr },
-      0,
+      exitCode,
     );
-    return JSON.parse(String(r.stdout)) as {
+    const stderr = String(r.stderr);
+    if (exitCode !== 0)
+      return { stance: "", armed: false, band: null, anomalies: [], stderr };
+    const verdict = JSON.parse(String(r.stdout)) as {
       stance: string;
       armed: boolean;
       band: string | null;
       anomalies: string[];
     };
+    return { ...verdict, stderr };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -519,15 +526,60 @@ describe("implicit PR lookup boundaries", () => {
     });
   }
 
-  it("reads the working tree on an authoritative no-PR answer", () => {
+  it("leaves the ladder inert when gh finds no pull request for the branch", () => {
     const v = runWithPrViewStub({
       code: 1,
       stderr: 'no pull requests found for branch "topic"\n',
     });
+    expect(v.stance).toBe("accepted");
+    expect(v.armed).toBe(false);
+    expect(v.anomalies.join(" ")).toContain("--local");
+  });
+
+  it("reads the working tree only for a --local session with no pull request", () => {
+    const v = runWithPrViewStub(
+      { code: 1, stderr: 'no pull requests found for branch "topic"\n' },
+      { extraArgs: ["--round", "5", "--local"] },
+    );
     expect(v.stance).toBe("declined");
     expect(v.band).toBe("strict");
     expect(v.anomalies).toEqual([]);
   });
+
+  it("reads the working tree for --local when the lookup is unreadable", () => {
+    const v = runWithPrViewStub(
+      { code: 1, stderr: "gh: HTTP 500\n" },
+      { extraArgs: ["--round", "5", "--local"] },
+    );
+    expect(v.stance).toBe("declined");
+    expect(v.band).toBe("strict");
+  });
+
+  const refusedLocal: Array<
+    [string, PrViewStub, string[], Record<string, string>]
+  > = [
+    [
+      "a pull request found for the tree",
+      { code: 0, stdout: "999\n" },
+      ["--round", "5", "--local"],
+      {},
+    ],
+    ["--pr", { code: 0, stdout: "999\n" }, ["--pr", "999", "--local"], {}],
+    [
+      "a driver pass",
+      { code: 1, stderr: 'no pull requests found for branch "topic"\n' },
+      ["--round", "5", "--local"],
+      { DRIVE_PR_POLICY_BASE: "b".repeat(40) },
+    ],
+  ];
+
+  for (const [label, stub, extraArgs, extraEnv] of refusedLocal) {
+    it(`refuses --local with ${label}`, () => {
+      const r = runWithPrViewStub(stub, { extraArgs, extraEnv, exitCode: 2 });
+      expect(r.stderr).toMatch(/--local (is refused|means this session)/);
+      expect(r.stderr).not.toContain("unknown argument");
+    });
+  }
 
   it("leaves the ladder inert when --round is omitted and gh pr view fails", () => {
     const v = runWithPrViewStub(

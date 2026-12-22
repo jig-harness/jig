@@ -858,7 +858,7 @@ export type PrLookup =
 const NO_PR_FOR_BRANCH =
   /(?:^|\n)(?:gh:\s*)?no pull requests found for branch\s+/i;
 
-function isAuthoritativeNoPr(r: RunResult, stderr: string): boolean {
+function isNoPrForBranch(r: RunResult, stderr: string): boolean {
   return (
     r.code === 1 &&
     !r.timedOut &&
@@ -870,7 +870,7 @@ function isAuthoritativeNoPr(r: RunResult, stderr: string): boolean {
 
 function classifyPrViewFailure(r: RunResult): PrLookup {
   const stderr = r.stderr.trim();
-  if (isAuthoritativeNoPr(r, stderr)) return { kind: "none" };
+  if (isNoPrForBranch(r, stderr)) return { kind: "none" };
   if (r.timedOut) return { kind: "unreadable", reason: "gh timed out" };
   if (r.bufferExceeded)
     return { kind: "unreadable", reason: "gh output exceeded buffer limit" };
@@ -881,12 +881,14 @@ function classifyPrViewFailure(r: RunResult): PrLookup {
 }
 
 /**
- * Look up the PR number while telling an authoritative "no pull request for
- * this branch" apart from an unreadable lookup: an explicit argument or a
- * drive-attached detached tree is `found`; exit 0 with digits is `found`;
- * exit 1 reporting `no pull requests found for branch` is `none`; any other
- * failure (forge fault, timeout, auth, detached head, malformed output) is
- * `unreadable`.
+ * Look up the PR number while telling gh's "no pull request for this branch"
+ * apart from an unreadable lookup: an explicit argument or a drive-attached
+ * detached tree is `found`; exit 0 with digits is `found`; exit 1 reporting
+ * `no pull requests found for branch` is `none`; any other failure (forge
+ * fault, timeout, auth, detached head, malformed output) is `unreadable`.
+ * `none` only means gh's bounded, locally filtered branch search matched
+ * nothing; it does not prove the branch has no pull request, so a caller must
+ * not treat it as a verified local-only context.
  */
 export async function lookupPr(explicit: string): Promise<PrLookup> {
   if (explicit !== "") return { kind: "found", pr: explicit };
