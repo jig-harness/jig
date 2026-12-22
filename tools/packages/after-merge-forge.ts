@@ -176,10 +176,13 @@ export function openTracker(forge: Forge, repo: string) {
     },
     /** Every comment on an issue or a pull request, with its hidden marks. */
     comments: (number: number) =>
-      (comments.get(number) ?? []).map(({ body, author_association }) => ({
-        body,
-        authorAssociation: author_association,
-      })),
+      (comments.get(number) ?? []).map(
+        ({ body, author_association, created_at }) => ({
+          body,
+          authorAssociation: author_association,
+          createdAt: created_at,
+        }),
+      ),
     openPulls: () =>
       forge.pulls.map(({ number }) => number).filter((one) => !ends.has(one)),
 
