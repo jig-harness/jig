@@ -16,7 +16,6 @@ import {
   type IssueName,
   MAX_TRIES,
   NO_HOST,
-  noHostReason,
   READ_MS,
 } from "./dispatch.ts";
 import { hostChoice, type NoHost } from "./host-choice.ts";
@@ -149,13 +148,10 @@ export function createTakeOver({ storage, clock, source }: TakeOverOptions) {
       undefined,
       undefined,
       true,
-      "repair",
     );
-    if (chosen.host) return {};
-    const reason = NO_HOST[chosen.why as NoHost]
-      ? noHostReason(chosen.why as NoHost, "repair")
-      : chosen.why;
-    return { waitsFor: reason };
+    return chosen.host || chosen.why === "hosts-busy"
+      ? {}
+      : { waitsFor: NO_HOST[chosen.why as NoHost] ?? chosen.why };
   }
 
   return async (
