@@ -266,6 +266,20 @@ test("only what a description shows says how it links its issue", async () => {
   expect(await partial(shown)).toEqual(all(shown, true));
 });
 
+test("only this repository's issue can override a Part of declaration", async () => {
+  const elsewhere = [
+    "Part of #12\nCloses #123, example-owner/other#12",
+    "Part of #12\nCloses #123, https://github.com/example-owner/other/issues/12",
+    "Part of #12\nCloses #123, https://github.com/example-owner/sample/pull/12",
+  ];
+  expect(await partial(elsewhere)).toEqual(all(elsewhere, true));
+  const here = [
+    "Part of #12\nCloses #123, example-owner/sample#12",
+    "Part of #12\nCloses #123, https://github.com/example-owner/sample/issues/12",
+  ];
+  expect(await partial(here)).toEqual(all(here, false));
+});
+
 test("whatever is not written is named", async () => {
   const file = { ...ITEM, action: "create-followup", comment: "Later." };
   const { filed, comment } = marksOf(scratch, REPO, 41, MERGE);

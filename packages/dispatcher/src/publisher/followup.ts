@@ -194,12 +194,13 @@ async function filing(
 const LISTED_KEY =
   "(?=[^\\s,&]*?(?:[/#]|\\b[a-z]\\w*-)\\d+\\b)[^\\s,&]*[^\\s,&.;:]";
 
+const escapeKey = (key: string) => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /** Whether `text` names `key` right after `phrase`, alone or anywhere in the
  * list of keys there. A bare number is a key only right after the phrase. */
-function names(text: string, phrase: string, key: string): boolean {
-  const target = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function names(text: string, phrase: string, target: string): boolean {
   return new RegExp(
-    `${phrase}(?:(?:${LISTED_KEY}${KEY_LIST_SEPARATOR})+(?!\\d))?\\[?(?:\\S*[/#])?${target}\\b`,
+    `${phrase}(?:(?:${LISTED_KEY}${KEY_LIST_SEPARATOR})+(?!\\d))?\\[?${target}\\b`,
     "im",
   ).test(text);
 }
@@ -207,21 +208,32 @@ function names(text: string, phrase: string, key: string): boolean {
 /** Why this merge does not finish its issue, whatever the agent found. */
 function unfinished(
   { issue, baseBranch, text }: Awaited<ReturnType<FollowupTracker["merge"]>>,
-  managedBase: string,
+  {
+    managedBase,
+    repo,
+    origin,
+  }: Pick<Places, "managedBase" | "origin"> & {
+    repo: string;
+  },
   issueKey?: string,
 ): string | undefined {
   if (baseBranch !== managedBase)
     return `The merge went into ${baseBranch} and not into ${managedBase}, so the issue is not closed`;
-  const key = issueKey ?? issue;
+  const key = escapeKey(issueKey ?? issue);
+  const linkedKey = `(?:\\S*[/#])?${key}`;
   const isPartOf = names(
     assertedUnquotedText(text),
     "^[ \\t]*part[ \\t]+of(?::[ \\t]*|[ \\t]+)",
-    key,
+    linkedKey,
   );
+  const closingKey =
+    issueKey === undefined
+      ? `(?:#|${escapeKey(repo)}#|${escapeKey(`${origin}/${repo}/issues/`)})?${key}`
+      : linkedKey;
   const closes = names(
     assertedText(text),
     "\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\\s+",
-    key,
+    closingKey,
   );
   return isPartOf && !closes
     ? `The pull request is only part of ${issueKey ?? `#${issue}`}, so the issue is not closed`
@@ -477,7 +489,11 @@ export async function prepareFollowup(
   const expectedSource = linear?.organizationId ?? repo;
   const marks = marksOf(directory, repo, prNumber, mergeSha);
   const isTaken = await places.isTaken();
-  const partial = unfinished(shown, managedBase, state.issueKey);
+  const partial = unfinished(
+    shown,
+    { managedBase, repo, origin: places.origin },
+    state.issueKey,
+  );
   const { asked, refused, leftOut, settled } = await selectUpdates(
     found,
     {
