@@ -362,62 +362,99 @@ test("a comparison that moves during a shared read is read again in the same pas
   expect(counts()).toEqual({ comparisons: 4, requests: 10 });
 });
 
-test.each(["server fault", "resource limit"] as const)(
-  "a pull that repeatedly hits a %s leaves its neighbors readable",
-  async (broken) => {
-    using database = openIntakeStorage();
-    const { storage } = database;
-    const { reader, clock, faults, failWith, overrides } = standIn();
-    const refresher = createSourceRefresher({
-      storage,
-      readers: [reader],
-      nowMs: clock.wallMs,
-    });
-    const batch = targets.slice(0, 3);
-    const poll = (items: readonly SourceTarget[]) =>
-      refresher.refreshBatch(items, (idle) =>
-        reader.readPulls(REPOSITORY.repositoryId, idle),
-      );
-    for (const { number } of batch)
-      overrides.set(number, {
-        isDraft: false,
-        mergeable: "MERGEABLE",
-        reviewDecision: null,
-      });
-    expect(await poll(batch)).toEqual(batch.map(() => ({ kind: "refreshed" })));
-    await clock.advance(90_000);
-    failWith(broken);
-    const first = poll(batch);
-    await clock.advance(0);
-    await clock.advance(1_000);
-    expect(await first).toMatchObject([
-      { kind: "refreshed" },
-      {
-        kind: "unread",
-        holdUntilAtMs: expect.any(Number),
-        reason: broken === "server fault" ? "server-fault" : "incomplete-read",
-      },
-      { kind: "refreshed" },
-    ]);
-    if (broken === "server fault") expect(faults()).toBe(2);
-
-    await clock.advance(90_000);
-    const due = storage.pullsToRead(
-      PULL.partition,
-      "example-owner/sample",
-      clock.wallMs(),
-      ["person-501"],
+test("a pull that repeatedly hits a resource limit leaves its neighbors readable", async () => {
+  using database = openIntakeStorage();
+  const { storage } = database;
+  const { reader, clock, failWith, overrides } = standIn();
+  const refresher = createSourceRefresher({
+    storage,
+    readers: [reader],
+    nowMs: clock.wallMs,
+  });
+  const batch = targets.slice(0, 3);
+  const poll = (items: readonly SourceTarget[]) =>
+    refresher.refreshBatch(items, (idle) =>
+      reader.readPulls(REPOSITORY.repositoryId, idle),
     );
-    expect(due.map(({ target }) => target)).toEqual([
-      '["pull",1]',
-      '["pull",3]',
-    ]);
-    expect(await poll(due)).toEqual([
-      { kind: "refreshed" },
-      { kind: "refreshed" },
-    ]);
-  },
-);
+  for (const { number } of batch)
+    overrides.set(number, {
+      isDraft: false,
+      mergeable: "MERGEABLE",
+      reviewDecision: null,
+    });
+  expect(await poll(batch)).toEqual(batch.map(() => ({ kind: "refreshed" })));
+  await clock.advance(90_000);
+  failWith("resource limit");
+  const first = poll(batch);
+  await clock.advance(0);
+  await clock.advance(1_000);
+  expect(await first).toMatchObject([
+    { kind: "refreshed" },
+    {
+      kind: "unread",
+      holdUntilAtMs: expect.any(Number),
+      reason: "incomplete-read",
+    },
+    { kind: "refreshed" },
+  ]);
+
+  await clock.advance(90_000);
+  const due = storage.pullsToRead(
+    PULL.partition,
+    "example-owner/sample",
+    clock.wallMs(),
+    ["person-501"],
+  );
+  expect(due.map(({ target }) => target)).toEqual(['["pull",1]', '["pull",3]']);
+  expect(await poll(due)).toEqual([
+    { kind: "refreshed" },
+    { kind: "refreshed" },
+  ]);
+});
+
+test("a sustained server fault opens the shared outage hold", async () => {
+  using database = openIntakeStorage();
+  const { storage } = database;
+  const { reader, clock, faults, failWith, overrides } = standIn();
+  const refresher = createSourceRefresher({
+    storage,
+    readers: [reader],
+    nowMs: clock.wallMs,
+  });
+  const batch = targets.slice(0, 3);
+  const poll = (items: readonly SourceTarget[]) =>
+    refresher.refreshBatch(items, (idle) =>
+      reader.readPulls(REPOSITORY.repositoryId, idle),
+    );
+  for (const { number } of batch)
+    overrides.set(number, {
+      isDraft: false,
+      mergeable: "MERGEABLE",
+      reviewDecision: null,
+    });
+  expect(await poll(batch)).toEqual(batch.map(() => ({ kind: "refreshed" })));
+  await clock.advance(90_000);
+  failWith("server fault");
+  const first = poll(batch);
+  for (let turn = 0; turn < 5; turn += 1) await clock.advance(1_000);
+  expect(await first).toMatchObject([
+    { kind: "refreshed" },
+    {
+      kind: "unread",
+      holdUntilAtMs: expect.any(Number),
+      reason: "server-fault",
+    },
+    { kind: "unread", reason: "breaker-open" },
+  ]);
+  expect(faults()).toBe(3);
+
+  const held = poll(batch);
+  await clock.advance(1_000);
+  expect(await held).toMatchObject(
+    batch.map(() => ({ kind: "unread", reason: "breaker-open" })),
+  );
+  expect(faults()).toBe(3);
+});
 
 test("drafts and pulls waiting for review poll less often, but a check delivery makes its pull due immediately", async () => {
   using database = openIntakeStorage();
@@ -519,6 +556,46 @@ describe("a managed pull's repair read with the background share spent", () => {
       pass: (limit = 10) => refresher.refreshPending(PULL.partition, { limit }),
     };
   }
+
+  test("pages past a page of background work its spent quota skips", async () => {
+    using database = openIntakeStorage();
+    const { storage } = database;
+    const asked: string[] = [];
+    const refresher = createSourceRefresher({
+      storage,
+      nowMs: () => CLOCK_MS,
+      readers: [
+        {
+          subjectOf: () => ({
+            kind: "repository",
+            forgeId: FORGE,
+            ownerId: REPOSITORY.ownerId,
+            repoId: REPOSITORY.repositoryId,
+          }),
+          isManaged: ({ target }: SourceTarget) => target === '["pull",501]',
+          async read({ target }) {
+            asked.push(target);
+            return target === '["pull",501]'
+              ? { ok: true, value: { kind: "absent", authorityGeneration: 1 } }
+              : unread("budget-exhausted", CLOCK_MS + 3_000_000);
+          },
+        } as Partial<SourceReader> as SourceReader,
+      ],
+    });
+    for (let number = 1; number <= 501; number += 1)
+      deliver(storage, {
+        partition: PULL.partition,
+        target: JSON.stringify(["pull", number]),
+      });
+    expect(
+      await refresher.refreshPending(PULL.partition, { limit: 10 }),
+    ).toContainEqual({
+      partition: PULL.partition,
+      target: '["pull",501]',
+      result: { kind: "absent" },
+    });
+    expect(asked).toContain('["pull",501]');
+  });
 
   test("does not wait behind another pull's background read", async () => {
     const hub = open();

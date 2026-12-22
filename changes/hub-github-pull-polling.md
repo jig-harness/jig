@@ -7,5 +7,7 @@
   comparison change overtakes a shared read, the Hub reads that pull again in
   the same pass. A background quota wait leaves reserved reads eligible.
 - When a shared GitHub query hits a server fault or a resource limit, the
-  Hub can read the affected pulls individually. It puts off a failing pull's
-  next poll while its neighbors continue.
+  Hub can read the affected pulls individually. A pull whose answer is
+  incomplete or refused waits before its next poll while its neighbors
+  continue; a server fault on an individual query opens the shared outage
+  hold.

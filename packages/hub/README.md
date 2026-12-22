@@ -2091,11 +2091,12 @@ the Hub reads only the other.
   and the protected paths match.
   A batch that times out, is cut short or hits a server fault can fall back to
   individual queries.
-  An individual pull that still fails waits before its next poll while its
-  neighbors continue. A stand-in reading 40 unchanged open pulls every 90
-  seconds takes 280 requests in its first hour, including cold comparisons,
-  and 200 in a warm hour. Allow extra requests for scans, longer review
-  histories, new commits, deliveries, issue listings and publication.
+  An individual pull whose answer is incomplete or refused waits before its
+  next poll while its neighbors continue. A server fault on an individual
+  query opens the shared outage hold. A stand-in reading 40 unchanged open
+  pulls every 90 seconds takes 280 requests in its first hour, including cold
+  comparisons, and 200 in a warm hour. Allow extra requests for scans, longer
+  review histories, new commits, deliveries, issue listings and publication.
 - **Linear's allowance.** Each polling pass checks issues with the pickup
   label and recent changes before continuing the open-issue listing. The Hub
   keeps its place across restarts. Pages carry issue facts, so the Hub only

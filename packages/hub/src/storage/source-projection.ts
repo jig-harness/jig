@@ -490,8 +490,8 @@ export function projectDisputedHistory(
   writeRow(tx, row, decidingRevision(tx, partition));
 }
 
-/** A signed change retires the judgment. For a commit, return the open pulls
- * with readiness evidence so the delivery also moves each pull's read fence. */
+/** A signed change retires the judgment. For a commit, return every open pull
+ * it heads so the delivery also moves each pull's read fence. */
 export function retireJudgments(
   tx: Queries,
   partition: string,
@@ -502,8 +502,6 @@ export function retireJudgments(
     return tx
       .all<{ item: string }>(sql`UPDATE source_item SET readiness_expires=NULL
       WHERE p=${partition} AND head_sha=${headSha} AND source_state='open'
-      AND EXISTS (SELECT 1 FROM event_record AS r
-        WHERE r.p=${partition} AND r.entity=source_item.item AND r.family='pull-readiness')
       RETURNING item`)
       .map(({ item }) => item);
   tx.run(sql`UPDATE source_item SET readiness_expires=NULL,approval_expires=NULL

@@ -506,7 +506,15 @@ test("a commit without checks is a confirmed answer, and evidence for nothing", 
   expect(shown()).toEqual(["passed", "value", decided(900)]);
   readNow(store, commit, [], { sourceUpdatedAtMs: 2_000 });
   expect(shown()).toEqual([null, "empty", decided(2_000)]);
-  expect(store.pendingSourceRefreshes(pull.partition, 10, 2_000)).toEqual([]);
+  // The check delivery queued the pull it heads; reading the commit answered
+  // only the commit itself.
+  expect(store.pendingSourceRefreshes(pull.partition, 10, 2_000)).toEqual([
+    {
+      partition: pull.partition,
+      target: pull.target,
+      holdUntilAtMs: null,
+    },
+  ]);
   expect(store.openCoverageGaps(pull.partition, 10)).toEqual([]);
   // A failure observed before the empty answer cannot open a gap again.
   expect(
@@ -558,6 +566,26 @@ test("a signed change to checks ends the readiness of the pulls it heads", () =>
     [null, 601_000],
     [9_999_999, undefined],
   ]);
+});
+
+test("a signed change to checks queues an open pull it heads before any readiness read", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  readNow(store, pull, [pullRead()]);
+  expect(
+    store.sourceItem(pull.partition, pull.target)?.readinessExpiresAtMs,
+  ).toBeNull();
+  const commit = { ...pull, target: `["commit","${sha("a")}"]` };
+  expect(store.recordWebhookDelivery(delivery(commit, "completed"))).toEqual(
+    accepted,
+  );
+  expect(
+    store.pendingSourceRefreshes(pull.partition, 10, 2_000),
+  ).toContainEqual({
+    partition: pull.partition,
+    target: pull.target,
+    holdUntilAtMs: null,
+  });
 });
 
 test("hints and confirmations are separate event families", () => {

@@ -87,7 +87,8 @@ export interface SourceRefresher {
 }
 
 const MAX_READS = 3;
-const MAX_PENDING = 500;
+/** The storage's largest page of pending targets. */
+const PENDING_PAGE = 500;
 /** The longest a target waits before it is read again, whatever was named. */
 const MAX_HOLD_MS = 3_600_000;
 
@@ -423,15 +424,24 @@ export function createSourceRefresher(
     async refreshPending(partition, { limit, signal }) {
       const results: RefreshPass[number][] = [];
       const spent = new Set<string>();
-      // Look past the pass's read limit so a line of background work does not
-      // delay an eligible repair or pickup. Keep the storage order within each.
-      const due = await storage.pendingSourceRefreshes(
-        partition,
-        MAX_PENDING,
-        nowMs(),
-      );
-      const ready = due
-        .map(({ target }) => ({ target, ...laneOf({ partition, target }) }))
+      // Collect the whole due set before reading any target, so a read that
+      // records an attempt or a gap does not shift a later page under us.
+      const now = nowMs();
+      const targets: string[] = [];
+      for (let offset = 0; !signal?.aborted; offset += PENDING_PAGE) {
+        const page = await storage.pendingSourceRefreshes(
+          partition,
+          PENDING_PAGE,
+          now,
+          offset,
+        );
+        for (const { target } of page) targets.push(target);
+        if (page.length < PENDING_PAGE) break;
+      }
+      // Read repairs and pickups before background work, wherever they sit in
+      // the storage order.
+      const ready = targets
+        .map((target) => ({ target, ...laneOf({ partition, target }) }))
         .sort(
           (a, b) => Number(Boolean(b.priority)) - Number(Boolean(a.priority)),
         );
