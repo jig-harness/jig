@@ -277,7 +277,7 @@ export class MergeActions {
       throw error;
     }
     await clearPendingMerge(key, wish);
-    if (!signal.aborted) this.#recorded?.(wish.workId);
+    if (!signal.aborted && wish.mode === "merge") this.#recorded?.(wish.workId);
   }
 
   async #keepWish(

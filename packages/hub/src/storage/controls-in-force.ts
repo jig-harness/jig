@@ -18,27 +18,6 @@ export function controlInForce(nowMs?: number) {
   return sql`disposition IS NULL AND (action='stop' OR (${held}))`;
 }
 
-/** Matches a hold that the Hub itself placed after a refused result, which only
- * a person can lift. */
-export const refusalHold = sql`action='hold' AND actor='hub' AND request_id LIKE 'refused:%'`;
-
-/** The hold of a refused result, while it is all that is aimed at this work. A
- * release lifts everything aimed at it, so beside another person's hold or stop
- * there is no such answer. */
-export function heldByRefusal(
-  tx: Queries,
-  workId: string,
-  nowMs: number,
-): string | undefined {
-  const rows = tx.all<{ request_id: string; is_refusal: bigint }>(
-    sql`SELECT request_id,(${refusalHold}) AS is_refusal FROM control_request
-      WHERE p='work' AND target=${workId} AND ${controlInForce(nowMs)} ORDER BY rowid DESC`,
-  );
-  return rows.every(({ is_refusal }) => is_refusal === 1n)
-    ? rows[0]?.request_id
-    : undefined;
-}
-
 /** The controls that block this work, including those aimed at its target. A
  * repair of a pull request and the follow-up of its merge are held and stopped
  * with the work that opened it, or that it was taken over for. */

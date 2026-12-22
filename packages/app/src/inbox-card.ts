@@ -139,7 +139,6 @@ function actionLink(item: ViewerInboxItem): HTMLAnchorElement {
   return open;
 }
 
-/** Where the item comes from, with a direct link to act on it when confirmed. */
 /** What the Hub reports about work that Jig gave up on, which says why. */
 export function reported(
   { category }: ViewerInboxItem,
@@ -150,6 +149,7 @@ export function reported(
     : [];
 }
 
+/** Where the item comes from, with a direct link to act on it when confirmed. */
 export function originOf(
   item: ViewerInboxItem,
   origin: Origin,

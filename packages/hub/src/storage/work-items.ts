@@ -33,7 +33,6 @@ import type {
   SourceItemView,
   SourceLink,
 } from "./source-model.ts";
-import { heldByRefusal } from "./controls-in-force.ts";
 import { blockingControls } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -83,9 +82,6 @@ export interface WorkItem {
   readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
-  /** The request that holds this work after a refused result, while nothing
-   * else aimed at the work holds or stops it. */
-  readonly refusalHoldId?: string;
   /** The hold label currently present on an open issue, if any. */
   readonly holdLabel?: string;
   /** True when the repository's `.config/jig.yaml` hold policy was observed invalid. */
@@ -462,15 +458,6 @@ export function workItemOperations(db: Queries, now: () => number) {
     return isIdle ? [] : blockingControls(db, workId, target, nowMs);
   }
 
-  function controlState(...of: Parameters<typeof controlsOf>) {
-    const [workId, , nowMs] = of;
-    const controls = controlsOf(...of);
-    const refusalHoldId = controls.length
-      ? heldByRefusal(db, workId, nowMs)
-      : undefined;
-    return { controls, ...(refusalHoldId ? { refusalHoldId } : {}) };
-  }
-
   const repairOf = (
     repair: NonNullable<ReturnType<typeof roundState>>,
   ): NonNullable<WorkItem["repair"]> => ({
@@ -518,7 +505,7 @@ export function workItemOperations(db: Queries, now: () => number) {
             newest?.attempt.terminal === null,
           )
         : {}),
-      ...controlState(workId, target, nowMs, records),
+      controls: controlsOf(workId, target, nowMs, records),
       ...issueHold(item, sourceOpen, records),
     };
   }

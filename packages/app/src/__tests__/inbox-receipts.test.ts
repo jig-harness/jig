@@ -206,7 +206,8 @@ test("work held after a refused result says why and is released on its card", as
     ...publication,
     inboxId: "refused:abc",
     category: "budget-exhausted",
-    summary: "Publishing stopped: #22 · Export report",
+    summary:
+      "Publication refused — The approved branch is missing. (#22 · Export report)",
   };
   const { view, set, press, asked } = await inbox(
     ["work.read", "work.operate"],
@@ -229,6 +230,36 @@ test("work held after a refused result says why and is released on its card", as
   expect(asked).toEqual(["work.release"]);
   set([]);
   expect(view.detail.textContent).toContain("You · Release");
+  view.dispose();
+});
+
+test("a release is for a person, so another principal is not promised one", async () => {
+  const { view, set } = await inbox(["work.read", "work.operate"], {
+    ...publication,
+    inboxId: "refused:abc",
+    category: "budget-exhausted",
+    summary: "Publication refused — Missing. (#22 · Export report)",
+  });
+  expect(view.detail.textContent).toContain("After you press Release");
+  set(
+    [
+      {
+        ...publication,
+        inboxId: "refused:abc",
+        category: "budget-exhausted",
+        summary: "Publication refused — Missing. (#22 · Export report)",
+      },
+    ],
+    row,
+    {
+      authority: {
+        ...hello,
+        principalKind: "service",
+        capabilities: ["work.read", "work.operate"],
+      } as never,
+    },
+  );
+  expect(view.detail.textContent).not.toContain("After you press Release");
   view.dispose();
 });
 

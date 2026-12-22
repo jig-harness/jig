@@ -203,36 +203,6 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   };
 }
 
-/** A result that the host could not publish and only a person can judge. The
- * Hub holds the work until then. */
-function refusedEntry(
-  work: WorkItem,
-  repoId: string,
-  nowMs: number,
-): RankedItem | undefined {
-  const { refusalHoldId, open, controls } = work;
-  if (
-    !open ||
-    refusalHoldId === undefined ||
-    controls.includes("stop") ||
-    isLiveAttempt(work, nowMs)
-  )
-    return undefined;
-  const inboxId = inboxSubjectId("refused", refusalHoldId);
-  return {
-    rank: 2,
-    item: {
-      inboxId,
-      workId: work.workId,
-      repoId,
-      occurrenceId: inboxId,
-      category: "budget-exhausted",
-      summary: clipSummary(`Publishing stopped: ${itemName(work)}`),
-      createdAtMs: Math.max(0, work.changedAtMs),
-    },
-  };
-}
-
 const AUTO_OR_HELD_REASONS = new Set([
   "hold",
   "stop",
@@ -485,7 +455,6 @@ export function createInboxItems({
       publicationEntry(work, repoId, hostVisible, nowMs),
       roundEntry(work, repoId),
       followupEntry(work, repoId),
-      refusedEntry(work, repoId, nowMs),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       exhaustedEntry(work, repoId, hostVisible),

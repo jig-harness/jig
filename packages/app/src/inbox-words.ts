@@ -118,7 +118,7 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
     next: "If this commit can be merged now, a Merge button stands below. It shows the commit and asks you to confirm. The Hub then asks a host to merge it on GitHub.",
   },
   refused: {
-    label: "Publishing stopped",
+    label: "Publication refused",
     ask: (name) => `Release ${name}?`,
     why: "Its host could not publish the result and a person has to decide. The Hub holds this work until then.",
     next: "Read why in Work first. After you press Release, the Hub may offer this work to a host again. It may not start at once.",
@@ -152,9 +152,12 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
 const ROUND_NEXT =
   "After you press Publish, the host that prepared it pushes this commit to the pull request and posts its replies, if it has any.";
 
-/** `lead: PR #7 · title` or `lead outcome unknown for #7 · title`. */
+/** `lead: PR #7 · title`, `lead outcome unknown for #7 · title` or
+ * `Publication refused — reason (#7 · title)`. */
 function parts(summary: string) {
-  const read = /^(.+?)(?: outcome unknown for |: )(.+)$/s.exec(summary);
+  const read =
+    /^(Publication refused) — .+? \((\S+ · .+)\)$/s.exec(summary) ??
+    /^(.+?)(?: outcome unknown for |: )(.+)$/s.exec(summary);
   if (!read) return undefined;
   const [, lead = "", name = ""] = read;
   const named = /^(PR #\d+|\S+) · (.+)$/s.exec(name);

@@ -42,8 +42,8 @@ export function mayPress(state: LiveState, press: Press): boolean {
   if (press === "Merge") return capabilities.includes("work.merge");
   return (
     capabilities.includes("work.operate") &&
-    (press !== "Publish" ||
-      (principalKind === "human" && capabilities.includes("work.read")))
+    (press === "Retry" || principalKind === "human") &&
+    (press !== "Publish" || capabilities.includes("work.read"))
   );
 }
 
