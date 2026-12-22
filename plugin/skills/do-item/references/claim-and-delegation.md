@@ -127,12 +127,14 @@ Step 2 returned `reuse`, run the scouts it names once item 2 has started the
 issue as subagents using the scout role.
 
 **Deriving the route (`do-item determine_route`).** It prints
-`{ agent, type, tier, effort, model, runtime_model, runtime_effort, runtime, declared, fields, reasons }`:
+`{ agent, type, tier, effort, model, runtime_model, delegation_model, runtime_effort, runtime, declared, fields, reasons }`:
 the agent as above, the type's row of `routing.types` raised one step each by
 a flag label, an area's mandatory review, a size too large to batch and the
 `hitl` label, capped at `max`, and the selected model (`runtime_model` is the
 model a compatible CLI is given: the catalog ID, or the family alias on an
-alias-only launcher); `reasons` names the rule
+alias-only launcher; `delegation_model` is the model a subagent delegation is
+given: the family alias for Claude Code's Agent tool, the model ID for Codex,
+and a model ID the configuration names as written); `reasons` names the rule
 behind each part, a configuration rule in the wording of
 [the rule matchers' chapter](../../../protocol/rule-matchers.md)
 ([configuration reference](../../../CONFIGURATION.md#routing)). Put the tier,
@@ -143,8 +145,7 @@ in `reasons`) in the status message, e.g.
 The route is forwarded only in a
 [dispatched pass](dispatched-passes.md), whose first prompt carries the line
 `route: rules`, and only when `declared` is `true`: item 4's delegation then
-passes the model the subagent tool takes (its family alias for Claude Code's
-Agent tool, or `runtime_model` where the tool takes the runtime's ID) and
+passes `delegation_model` as the subagent's model and
 `runtime_effort` as its effort, field by field where the harness's subagent
 tool takes it, and the fix loop after the review delegates with the same
 values; a field the tool does not take is not forwarded, and the status

@@ -198,6 +198,24 @@ describe("effectivePass", () => {
     });
   });
 
+  it("keeps an own explicit model id on an alias-only launcher whose configuration names its alias", () => {
+    const own = ["claude", "--model", "claude-sonnet-5-5", ...PASS.slice(1)];
+    expect(
+      effectivePass(
+        own,
+        undefined,
+        () => ({ model: "sonnet", source: "the default" }),
+        undefined,
+        undefined,
+        { modelIds: false },
+      ),
+    ).toEqual({
+      argv: own,
+      model: "claude-sonnet-5-5",
+      source: "the default, as the pass command's --model",
+    });
+  });
+
   it("resolves an inline alias to the catalog ID its configuration selected", () => {
     const own = ["claude", "--model=sonnet", ...PASS.slice(1)];
     expect(

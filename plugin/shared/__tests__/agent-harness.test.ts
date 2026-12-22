@@ -6,7 +6,7 @@
  * and the drive have always run.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -295,15 +295,23 @@ describe("Claude Code's and Codex's commands", () => {
   });
 
   it("recognises a compatible subscription client by its version and keeps alias-only launchers", () => {
-    expect(CLAUDE_MODEL_ID_MIN_VERSION).toBe("2.1.285");
-    expect(
-      claudeModelIds("claude", {
-        CLAUDE_CODE_EXECPATH: "/home/me/.local/share/claude/versions/2.1.354",
-      }),
-    ).toBe(true);
-    expect(claudeModelIds("/opt/claude/versions/2.1.400/claude", {})).toBe(
-      true,
-    );
+    const account = mkdtempSync(join(tmpdir(), "jig-claude-account-"));
+    try {
+      expect(CLAUDE_MODEL_ID_MIN_VERSION).toBe("2.1.285");
+      expect(
+        claudeModelIds("claude", {
+          CLAUDE_CODE_EXECPATH: "/home/me/.local/share/claude/versions/2.1.354",
+          CLAUDE_CONFIG_DIR: account,
+        }),
+      ).toBe(true);
+      expect(
+        claudeModelIds("/opt/claude/versions/2.1.400/claude", {
+          CLAUDE_CONFIG_DIR: account,
+        }),
+      ).toBe(true);
+    } finally {
+      rmSync(account, { recursive: true, force: true });
+    }
     expect(
       claudeModelIds("claude", {
         CLAUDE_CODE_EXECPATH: "/home/me/.local/share/claude/versions/2.1.200",
@@ -322,5 +330,51 @@ describe("Claude Code's and Codex's commands", () => {
         JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
       }),
     ).toBe(false);
+    expect(
+      claudeModelIds("claude", {
+        CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+        CLAUDE_CODE_USE_BEDROCK: "1",
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps the alias when the account's settings.json routes the client elsewhere or cannot be read", () => {
+    const home = mkdtempSync(join(tmpdir(), "jig-claude-settings-"));
+    const account = join(home, "account");
+    mkdirSync(account);
+    const settings = (text: string) =>
+      writeFileSync(join(account, "settings.json"), text);
+    const ids = () =>
+      claudeModelIds("claude", {
+        CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+        CLAUDE_CONFIG_DIR: account,
+      });
+    try {
+      settings(JSON.stringify({ env: { DISABLE_TELEMETRY: "1" } }));
+      expect(ids()).toBe(true);
+      settings(
+        JSON.stringify({
+          env: { ANTHROPIC_BASE_URL: "https://gateway.example.test" },
+        }),
+      );
+      expect(ids()).toBe(false);
+      settings(JSON.stringify({ env: { CLAUDE_CODE_USE_VERTEX: "1" } }));
+      expect(ids()).toBe(false);
+      settings("{ not json");
+      expect(ids()).toBe(false);
+      mkdirSync(join(home, ".claude"));
+      writeFileSync(
+        join(home, ".claude", "settings.json"),
+        JSON.stringify({ env: { CLAUDE_CODE_USE_FOUNDRY: "1" } }),
+      );
+      expect(
+        claudeModelIds("claude", {
+          CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+          HOME: home,
+        }),
+      ).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

@@ -428,6 +428,24 @@ describe("the translation", () => {
     expect(route({ type: "bug" }).runtime_model).toBe("claude-sonnet-5-5");
   });
 
+  it("gives a delegation the spelling its subagent tool takes, apart from the CLI's model", () => {
+    const claude = route({ type: "spike" });
+    expect([claude.runtime_model, claude.delegation_model]).toEqual([
+      "claude-opus-5-5",
+      "opus",
+    ]);
+    const codex = route({ runtime: "codex", type: "spike" });
+    expect(codex.delegation_model).toBe("gpt-6.2-sol");
+    const pinned = route(
+      { type: "spike" },
+      {
+        routing: { models: { "claude-code": { complex: "claude-opus-5-6" } } },
+      },
+    );
+    expect(pinned.delegation_model).toBe("claude-opus-5-6");
+    expect(route({ runtime: null }).delegation_model).toBeNull();
+  });
+
   it("keeps Claude's family alias for an alias-only launcher", () => {
     const r = route({ type: "spike", modelIds: false });
     expect(r.model).toBe("opus");
@@ -658,6 +676,7 @@ describe("determine_route.ts", () => {
       effort: "high",
       model: "opus",
       runtime_model: "claude-opus-5-5",
+      delegation_model: "opus",
       runtime: "claude-code",
       declared: true,
     });

@@ -259,7 +259,7 @@ pre-flight.
    ```
 
    Report the tier, effort, model, and reasons. Stop on exit `1` (invalid
-   config) or `2` (bad `issue.json`). Forward `runtime_model` and
+   config) or `2` (bad `issue.json`). Forward `delegation_model` and
    `runtime_effort` to the implementer only in a dispatched pass with
    `route: rules` and `declared: true` after checking the agent's pin. Full
    routing and pin rules:

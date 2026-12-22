@@ -37,6 +37,8 @@ import { CLAUDE_CODE_RUNTIME } from "./port.ts";
 
 const NAME = "claude";
 
+type Env = Record<string, string | undefined>;
+
 /**
  * The first Claude Code release whose CLI takes Jig's catalog model ids, and
  * therefore the one whose subscription passes can be given them for Jig's own
@@ -68,12 +70,51 @@ function versionAtLeast(
   return true;
 }
 
+/** A variable that sends Claude Code to a custom endpoint or another provider. */
+function routesElsewhere(name: string, value: unknown): boolean {
+  if (value === undefined || value === null || value === "") return false;
+  const upper = name.toUpperCase();
+  return upper === "ANTHROPIC_BASE_URL" || upper.startsWith("CLAUDE_CODE_USE_");
+}
+
+/**
+ * Whether the account's `settings.json` (in `CLAUDE_CONFIG_DIR`, else
+ * `~/.claude`) leaves the subscription endpoint in place: its `env` sets no
+ * custom endpoint or provider switch. A file that is missing leaves it; one
+ * that cannot be read or parsed cannot establish the route, so it does not.
+ */
+function settingsKeepSubscription(env: Env): boolean {
+  const configDir = env.CLAUDE_CONFIG_DIR;
+  const dir =
+    configDir !== undefined && configDir !== ""
+      ? configDir
+      : join(env.HOME ?? homedir(), ".claude");
+  const path = join(dir, "settings.json");
+  if (!existsSync(path)) return true;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    swallow(error, "settings.json does not read, so the route is not known");
+    return false;
+  }
+  if (typeof parsed !== "object" || parsed === null) return false;
+  const settingsEnv = (parsed as Record<string, unknown>).env;
+  if (settingsEnv === undefined) return true;
+  if (typeof settingsEnv !== "object" || settingsEnv === null) return false;
+  return !Object.entries(settingsEnv).some(([name, value]) =>
+    routesElsewhere(name, value),
+  );
+}
+
 /**
  * Whether a Claude Code subscription client's CLI takes catalog model ids:
  * its executable path (`CLAUDE_CODE_EXECPATH`) or the pass command's own
- * program names a supported release, and no provider account or custom
- * endpoint takes the pass. A provider account pins its own model or resolves
- * its alias itself; an alias-only launcher keeps the existing alias.
+ * program names a supported release, and no provider account, custom
+ * endpoint or provider switch takes the pass, in the environment or in the
+ * account's `settings.json`. A provider account pins its own model or
+ * resolves its alias itself; an alias-only launcher, or a route that cannot
+ * be read, keeps the existing alias.
  */
 export function claudeModelIds(
   program = "",
@@ -82,7 +123,7 @@ export function claudeModelIds(
   if (
     (env.JIG_PROVIDER_IDENTITY ?? "") !== "" ||
     (env.JIG_PROVIDER_MODEL ?? "") !== "" ||
-    (env.ANTHROPIC_BASE_URL ?? "") !== ""
+    Object.entries(env).some(([name, value]) => routesElsewhere(name, value))
   )
     return false;
   const minimum = CLAUDE_MODEL_ID_MIN_VERSION.split(".").map(Number) as [
@@ -97,12 +138,11 @@ export function claudeModelIds(
   ]) {
     if (candidate === "") continue;
     const version = versionOf(candidate);
-    if (version !== null) return versionAtLeast(version, minimum);
+    if (version !== null)
+      return versionAtLeast(version, minimum) && settingsKeepSubscription(env);
   }
   return false;
 }
-
-type Env = Record<string, string | undefined>;
 
 /** The most project directories a transcript search reads. */
 const SEARCH_ENTRIES = 5000;

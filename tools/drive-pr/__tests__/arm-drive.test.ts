@@ -496,17 +496,10 @@ function cleanEnv(extra: Record<string, string>): Record<string, string> {
   for (const [k, v] of Object.entries(process.env))
     if (
       v !== undefined &&
-      !/^(GIT_|DRIVE_PR_|ORCA_|CONDUCTOR_|CODEX_|JIG__|JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$)/.test(
+      !/^(GIT_|DRIVE_PR_|ORCA_|CONDUCTOR_|CODEX_|JIG__|JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$|CLAUDE_CODE_(EXECPATH|VERSION|USE_.*)$|ANTHROPIC_BASE_URL$)/.test(
         k,
       ) &&
-      ![
-        "CLAUDECODE",
-        "HERDR_ENV",
-        "CLAUDE_CODE_ENTRYPOINT",
-        "CLAUDE_CODE_EXECPATH",
-        "CLAUDE_CODE_VERSION",
-        "ANTHROPIC_BASE_URL",
-      ].includes(k)
+      !["CLAUDECODE", "HERDR_ENV", "CLAUDE_CODE_ENTRYPOINT"].includes(k)
     )
       env[k] = v;
   return { ...env, ...extra };
@@ -588,13 +581,14 @@ describe("arm-drive.ts", () => {
     const run = await runArm(tree, ["42", "--mode", "print"], {
       ...CLAUDE,
       CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+      CLAUDE_CONFIG_DIR: join(tree, "no-claude-account"),
     });
     expectSpawnExit(run, 0);
     const answer = report(run);
-    expect(answer).toMatchObject({
-      status: "print",
-      model: "claude-sonnet-5-5",
-    });
+    expect([answer.status, answer.model]).toEqual([
+      "print",
+      "claude-sonnet-5-5",
+    ]);
     expect(answer.command).toContain("claude --model claude-sonnet-5-5 -p");
   });
 

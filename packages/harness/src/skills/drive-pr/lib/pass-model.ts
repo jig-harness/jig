@@ -58,6 +58,7 @@ import { basename } from "node:path";
 import { formatDisplayValue } from "../../../../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import {
+  familyOf,
   runtimeModel,
   sameModel,
 } from "../../../../../../plugin/shared/model-families.ts";
@@ -520,7 +521,14 @@ function ownModel(
     };
   const config = configuredOrNull(configured);
   if (config !== null && sameModel(PASS_RUNTIME, value, config.model)) {
-    const model = modelForPass(PASS_RUNTIME, config.model, modelIds);
+    const resolved = modelForPass(PASS_RUNTIME, config.model, modelIds);
+    // An explicit model id stays as written: an alias in its place lets the
+    // launcher or provider pick another release.
+    const model =
+      familyOf(PASS_RUNTIME, resolved) !== undefined &&
+      familyOf(PASS_RUNTIME, value) === undefined
+        ? value
+        : resolved;
     return {
       argv: model === value ? [...argv] : withModel(argv, model),
       model,
@@ -664,6 +672,58 @@ function registeredPass(
   };
 }
 
+/** A Claude Code pass on the `--pass-model` choice, naming the own `--model` it replaces. */
+function flaggedPass(
+  argv: readonly string[],
+  own: string | undefined,
+  chosen: PassModel,
+): EffectivePass {
+  const replaces =
+    own !== undefined && !sameModel(PASS_RUNTIME, own, chosen.model);
+  return {
+    argv: withModel(argv, chosen.model),
+    model: chosen.model,
+    source: replaces
+      ? `${chosen.source}, replacing the pass command's --model ${formatDisplayValue(own)}`
+      : chosen.source,
+  };
+}
+
+/** The model readers `effectivePass` uses where its caller gives none. */
+function passReaders(
+  context: ProviderPassContext | undefined,
+  configured: (() => PassModel) | undefined,
+  resolve:
+    | ((value: string, where: string, runtime?: string) => PassModel)
+    | undefined,
+) {
+  const modelIds = context?.modelIds ?? true;
+  const overlay = context?.overlay ?? readOptionalOverlay;
+  return {
+    modelIds,
+    choose:
+      configured ??
+      (() =>
+        configuredPassModel(
+          context?.stage,
+          overlay,
+          passModelSetting,
+          modelIds,
+        )),
+    chooseValue:
+      resolve ??
+      ((value: string, where: string, runtime = PASS_RUNTIME) =>
+        resolveModelValue(
+          value,
+          where,
+          overlay,
+          runtime,
+          context?.stage,
+          modelIds,
+        )),
+  };
+}
+
 /**
  * The pass command with its model decided (see the module header), from the
  * command as given, the `--pass-model` flag and the configured model.
@@ -676,28 +736,12 @@ export function effectivePass(
   resolve?: (value: string, where: string, runtime?: string) => PassModel,
   context?: ProviderPassContext,
 ): EffectivePass {
-  const modelIds = context?.modelIds ?? true;
-  const choose =
-    configured ??
-    (() =>
-      configuredPassModel(
-        context?.stage,
-        context?.overlay ?? readOptionalOverlay,
-        passModelSetting,
-        modelIds,
-      ));
+  const { modelIds, choose, chooseValue } = passReaders(
+    context,
+    configured,
+    resolve,
+  );
   const chooseCodex = codex ?? configuredCodexModel;
-  const chooseValue =
-    resolve ??
-    ((value, where, runtime = PASS_RUNTIME) =>
-      resolveModelValue(
-        value,
-        where,
-        context?.overlay ?? readOptionalOverlay,
-        runtime,
-        context?.stage,
-        modelIds,
-      ));
   const first = argv[0];
   if (first === undefined)
     return { argv: [], model: null, source: "no pass command given" };
@@ -719,21 +763,8 @@ export function effectivePass(
       context ?? { provider: pinnedProvider() },
     );
   const own = modelOption(argv);
-  if (flag !== undefined) {
-    const chosen = chooseValue(flag, "--pass-model");
-    const replaced =
-      own === null || sameModel(PASS_RUNTIME, own.value, chosen.model)
-        ? null
-        : own;
-    return {
-      argv: withModel(argv, chosen.model),
-      model: chosen.model,
-      source:
-        replaced === null
-          ? chosen.source
-          : `${chosen.source}, replacing the pass command's --model ${formatDisplayValue(replaced.value)}`,
-    };
-  }
+  if (flag !== undefined)
+    return flaggedPass(argv, own?.value, chooseValue(flag, "--pass-model"));
   if (own !== null) return ownModel(argv, own.value, choose, modelIds);
   const chosen = choose();
   return {

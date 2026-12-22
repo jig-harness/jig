@@ -33,7 +33,7 @@
  * the item's `size`, and each size the configuration lists is read as a
  * size value or as the label of one; without one, it reads the labels.
  * Output: JSON `{ agent, type, size, tier, effort, model, runtime_model,
- *   runtime_effort, runtime, declared, fields, reasons }`
+ *   delegation_model, runtime_effort, runtime, declared, fields, reasons }`
  *
  * Usage:
  *     jig skill do-item determine_route <issue-json-file>
@@ -51,7 +51,10 @@ import {
   withSource,
 } from "../../../../../plugin/shared/consumer.ts";
 import { detectHarness } from "../../../../../plugin/shared/harness.ts";
-import { runtimeModel } from "../../../../../plugin/shared/model-families.ts";
+import {
+  delegationModel,
+  runtimeModel,
+} from "../../../../../plugin/shared/model-families.ts";
 import { claudeModelIds } from "../../../../../plugin/shared/agent-harness/claude-code.ts";
 import { parseTrackerLabels } from "../../../../../plugin/shared/tracker-labels.ts";
 import {
@@ -171,6 +174,8 @@ export interface Route {
   model: string | null;
   /** The model a compatible CLI is given for the alias: the catalog id, or the alias on an alias-only launcher. */
   runtime_model: string | null;
+  /** The model a subagent delegation is given: Claude's family alias, Codex's model id, a name outside the catalog as written. */
+  delegation_model: string | null;
   /** The effort as the runtime spells it. */
   runtime_effort: string;
   runtime: string | null;
@@ -426,6 +431,10 @@ export function deriveRoute(
       model === null || facts.runtime === null
         ? null
         : runtimeModel(facts.runtime, model, modelIds),
+    delegation_model:
+      model === null || facts.runtime === null
+        ? null
+        : delegationModel(facts.runtime, model),
     runtime_effort: runtimeEffort,
     runtime: facts.runtime,
     declared: rules.declared,
