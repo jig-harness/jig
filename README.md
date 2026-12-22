@@ -25,14 +25,12 @@ request. The review rounds then run with nobody watching, and a bounded
 repair round settles a red build or a conflict with the base. A person
 merges. A follow-up then settles what the merge leaves open.
 
-Jig comes in two steps:
-
-1. **Jig in your session.** You start the skills yourself, and no server
-   runs.
-2. **Jig with a hub.** A server your team runs, the [hub](GLOSSARY.md#hub),
-   starts the work by itself, on one [machine](GLOSSARY.md#machine) or many.
-   It restarts a review that stopped on something a machine can settle. It
-   tells a person about each stop only a person can settle.
+Jig comes in two steps. In the first, Jig runs in your session: you start
+the skills yourself, and no server runs. In the second, Jig runs with a
+[hub](GLOSSARY.md#hub), a server your team runs. It starts the work by
+itself, on one [machine](GLOSSARY.md#machine) or many. It restarts a review
+that stopped on something a machine can settle. It tells a person about each
+stop only a person can settle.
 
 Two settings shape the second step, and neither is a level above the other.
 One is where the hub runs: on your machine or on your server. The other is
