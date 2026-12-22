@@ -136,9 +136,16 @@ function isWindow(value: unknown): value is Window {
 }
 
 export function activeWindows(value: unknown, nowMs: number): Window[] {
-  return Array.isArray(value)
-    ? value.filter(isWindow).filter((window) => window.resetsAtMs > nowMs)
-    : [];
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter(isWindow)
+    .filter((window) => window.resetsAtMs > nowMs)
+    .map(({ name, group, usedPercent, resetsAtMs }) => ({
+      name,
+      ...(group ? { group } : {}),
+      usedPercent,
+      resetsAtMs,
+    }));
 }
 
 /** Whether the runner's windows have reached a reserve or a model-group limit. */

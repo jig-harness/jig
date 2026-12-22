@@ -1655,10 +1655,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "e6090762e5a4bc746e0c08cad09159168a9498395eb9ab4973b52bde20037ef9",
+      "specSha256": "381757d8875305c383370b8aebbd1ca4646e826901d0ba2ca408abf12d4aa577",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "The dependency recovery model checks who may record a status through the active enrollment and incarnation. Why an account has no reading is display data, and an older Hub gets the same status without it."
+      "unchangedReason": "The dependency recovery model governs enrollment and incarnation checks for status reports. Account display fields are read-only metadata."
     },
     {
       "id": "OP-HOST-04",

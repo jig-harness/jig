@@ -129,10 +129,12 @@ export function withoutHostCapacityReason(reply: HubReply): HubReply {
 }
 
 /** Older viewers use a closed schema for the accounts in Health. */
-export function legacyAccounts(
+export function accountFields(
   reply: HubReply,
   withReasons: boolean,
+  withDetails: boolean,
 ): HubReply {
+  if (withReasons && withDetails) return reply;
   const message = object(reply.message);
   const payload = object(message?.payload);
   const section =
@@ -142,13 +144,17 @@ export function legacyAccounts(
   const accounts = health.accounts.map((value: unknown) => {
     const account = object(value);
     if (!account) return value;
-    const { noReading, models: _models, windows, ...rest } = account;
+    const { noReading, models, windows, ...rest } = account;
     return {
       ...rest,
-      windows: Array.isArray(windows)
-        ? windows.filter((value: unknown) => !object(value)?.group)
-        : windows,
+      windows:
+        !withDetails && Array.isArray(windows)
+          ? windows
+              .filter((value: unknown) => !object(value)?.group)
+              .map(without("applies"))
+          : windows,
       ...(withReasons && noReading ? { noReading } : {}),
+      ...(withDetails && models ? { models } : {}),
     };
   });
   return {

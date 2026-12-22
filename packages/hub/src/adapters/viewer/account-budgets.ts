@@ -42,6 +42,22 @@ function activeAccount(account: AccountBudget, nowMs: number): AccountBudget {
   };
 }
 
+function mergedWindows(
+  newest: AccountBudget,
+  other: AccountBudget | undefined,
+) {
+  const applies = new Set(
+    (other?.windows ?? []).flatMap((window) =>
+      window.group && window.applies ? [window.group] : [],
+    ),
+  );
+  return newest.windows.map((window) =>
+    window.group && applies.has(window.group)
+      ? { ...window, applies: true }
+      : window,
+  );
+}
+
 function mergeAccount(
   account: AccountBudget,
   prior: AccountBudget | undefined,
@@ -56,12 +72,13 @@ function mergeAccount(
   );
   return {
     ...newest,
+    windows: mergedWindows(newest, newest === fresh ? prior : fresh),
     ...(fresh.models || prior?.models
       ? {
           models: [
             ...new Set([...(prior?.models ?? []), ...(fresh.models ?? [])]),
           ]
-            .sort()
+            .sort((a, b) => a.localeCompare(b))
             .slice(0, 24),
         }
       : {}),
@@ -75,7 +92,10 @@ function budgets(
   nowMs: number,
 ) {
   const selected = new Map<string, AccountBudget>();
-  for (const { hostId, accounts } of reports) {
+  // If two reports carry the same reading, the latest report describes its sign-in.
+  for (const { hostId, accounts } of reports.toSorted(
+    (a, b) => b.reportedAtMs - a.reportedAtMs,
+  )) {
     if (!visibleHostIds.includes(hostId)) continue;
     for (const [index, account] of accounts.entries()) {
       const key = account.shared

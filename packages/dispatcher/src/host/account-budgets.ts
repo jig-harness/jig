@@ -268,11 +268,9 @@ function accountLimit(
   runners: readonly Runner[],
   whenLimited: (runner: Runner) => number | null,
 ): number | null {
-  const groups = Map.groupBy(runners, quotaGroup);
-  const limits = [...groups.values()].map((members) =>
-    Math.max(0, ...members.map((runner) => whenLimited(runner) ?? 0)),
+  const firstFree = Math.min(
+    ...runners.map((runner) => whenLimited(runner) ?? 0),
   );
-  const firstFree = Math.min(...limits);
   return firstFree > 0 && Number.isFinite(firstFree) ? firstFree : null;
 }
 
@@ -302,7 +300,7 @@ function budgetFor(
         .filter((model) => MODEL_NAME.test(model)),
     ),
   ]
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .slice(0, 24);
   return {
     name: account?.name ?? safeRunnerName,

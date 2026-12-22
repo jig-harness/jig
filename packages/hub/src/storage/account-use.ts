@@ -101,7 +101,7 @@ function launchOf(row: LaunchRow, nowMs: number): Launch {
   return {
     hostId: row.host_id,
     boot: row.boot,
-    model: row.line_model ?? row.launch_model ?? row.run_model,
+    model: row.line_model ?? row.run_model ?? row.launch_model,
     kind: keyOf(row.stage, "unknown"),
     result: open
       ? proposed

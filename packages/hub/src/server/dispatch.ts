@@ -34,7 +34,7 @@ import {
   type ReplyContext,
   type ReplyCorrelation,
   replyTraceId,
-  legacyAccounts,
+  accountFields,
   withoutHostCapacityReason,
   withoutShownOccurrence,
   withoutHubQuestions,
@@ -339,9 +339,11 @@ async function dispatchMessage(
   const withPlace = request.workRanOn
     ? withReason
     : withoutWorkRanOn(withReason);
-  const withAccounts = request.accountDetails
-    ? withPlace
-    : legacyAccounts(withPlace, request.accountReasons === true);
+  const withAccounts = accountFields(
+    withPlace,
+    request.accountReasons === true,
+    request.accountDetails === true,
+  );
   const withQuestions = request.hubQuestions
     ? withAccounts
     : withoutHubQuestions(withAccounts);

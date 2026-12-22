@@ -244,7 +244,7 @@ test("restarted host reports earlier account reading with its read time and keep
 if [ "$2" = "codex" ]; then
   printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"short","usedPercent":37,"resetsAtMs":%s},{"name":"weekly","usedPercent":19,"resetsAtMs":%s}]}\\n' '${shortReset}' '${weeklyReset}'
 else
-  printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"weekly","usedPercent":44,"resetsAtMs":%s}]}\\n' '${weeklyReset}'
+  printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"weekly","usedPercent":44,"resetsAtMs":%s,"unexpected":"fixture-private-identifier"}]}\\n' '${weeklyReset}'
 fi`,
   );
   const runners: Runner[] = [
@@ -288,6 +288,7 @@ fi`,
     "sk-ant-secret-token-value",
     "person@example.invalid",
     "org_secret_12345",
+    "fixture-private-identifier",
     "secret-codex-profile",
     "secret-claude-profile",
     "Team Claude",
@@ -877,6 +878,20 @@ test("Antigravity models sharing a sign-in use their own quota groups", async ()
     changed: () => undefined,
   });
   const signal = new AbortController().signal;
+  const reserved = { ...claude, name: "Team Claude", reserve: { weekly: 85 } };
+  const sharedGroup = openRunners({
+    config: { ...config, runners: [reserved, claude] },
+    unitSignIn: {},
+    clock: { now: () => nowMs, sleep: () => Promise.resolve() },
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  expect(await sharedGroup.ready(reserved, signal)).toBeUndefined();
+  expect(await sharedGroup.ready(claude, signal)).toEqual({
+    JIG_ANTIGRAVITY_HOME: profile,
+  });
+  expect(sharedGroup.accountBudgets()[0]?.limitUntilMs).toBeNull();
+
   expect(await runners.ready(gemini, signal)).toBeUndefined();
   expect(await runners.ready(claude, signal)).toEqual({
     JIG_ANTIGRAVITY_HOME: profile,

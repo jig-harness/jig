@@ -174,7 +174,7 @@ test("Jig Health puts accounts first at desktop and phone widths with keyboard d
       await page.getByText("Usage was last read 8h ago.").isVisible(),
     ).toBe(true);
     expect(await stale.ariaSnapshot()).toContain("Team Claude");
-    expect(await list.locator("details[open]").innerText()).not.toMatch(
+    expect(await list.locator("details[open]").textContent()).not.toMatch(
       /\b(?:false|undefined)\b/,
     );
     await page.keyboard.press("Enter");

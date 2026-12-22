@@ -200,6 +200,26 @@ test("health.use reads the Hub's launches for whole-fleet viewers only", async (
       },
     ],
   });
+  {
+    using db = new Database(hub.config.databasePath, { readwrite: true });
+    db.run(
+      `INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,work_id,attempt_no,host_id,details)
+      VALUES ('work','work-result','execution-model',1,'fixture',?,?,'complete',?,?,?,?)`,
+      [
+        nowMs,
+        nowMs,
+        lease.workId,
+        lease.attempt,
+        enrollment.hostId,
+        JSON.stringify({
+          execution: { model: "reported-model" },
+        }),
+      ],
+    );
+  }
+  expect(hub.hub.accountUse(nowMs).hosts[0]?.models[0]?.model).toBe(
+    "reported-model",
+  );
   expect((await report(2)).status).toBe(200);
   expect(hub.hub.accountUse(nowMs).hosts[0]?.busyNow).toBe(1);
   {

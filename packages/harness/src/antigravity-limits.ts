@@ -71,8 +71,7 @@ export async function antigravityLimits(
   record: InstallationRecord,
   env: Environment,
 ): Promise<Limits> {
-  const profile = validateProfileDir(env[ANTIGRAVITY_PROFILE_ENV]);
-  if (profile) return { state: "credential-revoked", reason: profile.reason };
+  if (validateProfileDir(env[ANTIGRAVITY_PROFILE_ENV])) return UNKNOWN;
   const deadlineAtMs = now() + LOOK_MS;
   const scratch = mkdtempSync(join(tmpdir(), "jig-agy-usage-"));
   try {

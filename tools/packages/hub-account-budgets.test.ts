@@ -50,7 +50,7 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
       "/v1/status",
       frame("host.status", {
         hostSampleSeq,
-        sampledAtMs: nowMs,
+        sampledAtMs: scratch.clock.now(),
         totalSlots: 4,
         availableSlots: 4,
         activeAttempts: 0,
@@ -86,7 +86,13 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
   });
   // Only a viewer that asks for it gets the reason: older ones refuse the field.
   const why = { ...unknown, noReading: "no-limit-published" };
-  expect((await tell(first, [shared, why], 3)).status).toBe(200);
+  scratch.advance(1_000);
+  const detailed = {
+    ...shared,
+    models: ["claude-sonnet"],
+    noReading: "access-expired",
+  };
+  expect((await tell(first, [detailed, why], 3)).status).toBe(200);
   expect(await read()).toMatchObject({ status: 200 });
   const accountsOf = async (headers: Record<string, string>) =>
     (
@@ -102,9 +108,19 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
     ).health.accounts;
   expect(await accountsOf({})).toEqual([shared, unknown]);
   expect(await accountsOf({ "x-jig-account-reasons": "1" })).toEqual([
-    shared,
+    { ...shared, noReading: "access-expired" },
     why,
   ]);
+  expect(await accountsOf({ "x-jig-account-details": "1" })).toEqual([
+    { ...shared, models: ["claude-sonnet"] },
+    unknown,
+  ]);
+  expect(
+    await accountsOf({
+      "x-jig-account-reasons": "1",
+      "x-jig-account-details": "1",
+    }),
+  ).toEqual([detailed, why]);
   // A scope that shows a shared host for one repository shows no account.
   for (const fleetScope of ["owned", "team-scoped"] as const)
     expect(
