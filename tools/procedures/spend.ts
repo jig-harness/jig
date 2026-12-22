@@ -718,11 +718,23 @@ function closed(row: Row): boolean {
   );
 }
 
-/** Close the attempt's shared reservation and remember it; whether both were done. One that does not close stays marked, for `closeReservations`. */
+/**
+ * Close the attempt's shared reservation and remember it; whether both were
+ * done. One that does not close stays marked, for `closeReservations`. The
+ * marker clears only while the row still holds the state and charge that were
+ * closed: a concurrent `reconcile` may have replaced them, and the correction
+ * it recorded is what a later closure must finish.
+ */
 function closeHeld(store: Attempts, row: Row): boolean {
   return (
     closed(row) &&
-    changed(store, "UPDATE attempt SET held = 0 WHERE launch = ?", row.launch)
+    changed(
+      store,
+      "UPDATE attempt SET held = 0 WHERE launch = ? AND held = 1 AND state = ? AND charged IS ?",
+      row.launch,
+      row.state,
+      row.charged,
+    )
   );
 }
 

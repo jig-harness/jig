@@ -352,4 +352,69 @@ describe("a request that never leaves", () => {
     expect(hits).toBe(1);
     expect(second.rows).toHaveLength(1);
   });
+
+  it("fails unsent as invalid, not as a cancellation, when beforeSend throws or rejects", async () => {
+    let hits = 0;
+    const url = serve(() => {
+      hits++;
+      return new Response(null, { status: 204 });
+    });
+    const thrown = new Error(`the hook for ${SECRET} broke`);
+    const hooks = [
+      () => {
+        throw thrown;
+      },
+      () => Promise.reject(thrown),
+    ];
+    for (const beforeSend of hooks) {
+      const { outcome, rows } = await send(url, { beforeSend });
+      expect(outcome).toMatchObject({
+        ok: false,
+        unsent: true,
+        failure: {
+          code: "invalid",
+          reason: expect.stringContaining("the phone webhook"),
+        },
+      });
+      expect(rows).toEqual([]);
+    }
+    expect(
+      JSON.stringify(await send(url, { beforeSend: hooks[0] })),
+    ).not.toContain("broke");
+    expect(hits).toBe(0);
+  });
+
+  it("hands beforeSend the request's signal and stops waiting when it aborts", async () => {
+    let hits = 0;
+    const url = serve(() => {
+      hits++;
+      return new Response(null, { status: 204 });
+    });
+    const seen: AbortSignal[] = [];
+    let settle: ((refusal: null) => void) | undefined;
+    const neverSettles = new Promise<null>((resolve) => {
+      settle = resolve;
+    });
+    const { outcome, rows } = await send(url, {
+      timeoutMs: 40,
+      beforeSend: (signal) => {
+        seen.push(signal);
+        return neverSettles;
+      },
+    });
+    expect(outcome).toMatchObject({
+      ok: false,
+      unsent: true,
+      failure: {
+        code: "unreachable",
+        reason: expect.stringContaining("stopped"),
+      },
+    });
+    expect(rows).toEqual([]);
+    expect(hits).toBe(0);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBeInstanceOf(AbortSignal);
+    expect(seen[0]?.aborted).toBe(true);
+    settle?.(null);
+  });
 });

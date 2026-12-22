@@ -89,9 +89,11 @@ export interface HttpRequest {
   fetchImpl?: typeof fetch | undefined;
   /** The budget record the destination's hold is kept in; the machine's, beside the ledger, unless a test hands another. */
   governor?: BudgetGovernor | undefined;
-  /** Runs after admission, right before `fetch`: returning a failure refuses the send without recording a sent request. */
+  /** Runs after admission, right before `fetch`: returning a failure refuses the send without recording a sent request. It is handed the request's signal so an asynchronous check can stop with it, and is bounded by that signal even when it does not. */
   beforeSend?:
-    | (() => OutboundFailure | null | Promise<OutboundFailure | null>)
+    | ((
+        signal: AbortSignal,
+      ) => OutboundFailure | null | Promise<OutboundFailure | null>)
     | undefined;
 }
 
@@ -397,26 +399,11 @@ async function sendOnce<T>(
   const refused = notSendable(request, exchange.address);
   if (refused !== null) return unsent(refused);
   if (signal.aborted) return unsent(stoppedFirst(request));
-  const nonblocking = exchange.unansweredScope !== undefined;
-  const governor = request.governor ?? machineGovernor(nonblocking);
-  const key = credentialKey(request.system, exchange.budgetAddress);
-  const admissionBegan = performance.now();
-  let admission = admitted(governor, key, request, nonblocking);
-  if ("held" in admission && admission.held.code === "local-contention")
-    admission = await retryAdmission(
-      governor,
-      key,
-      request,
-      signal,
-      deadlineAt,
-    );
-  if ("held" in admission) {
-    record(request, key, 0, performance.now() - admissionBegan, admission.held);
-    return unsent(admission.held);
-  }
+  const admission = await admittedOnce(request, exchange, signal, deadlineAt);
+  if (admission.refused !== null) return admission.refused;
   if (signal.aborted) return unsent(stoppedFirst(request));
-  const preRefusal = request.beforeSend ? await request.beforeSend() : null;
-  if (preRefusal != null) return unsent(preRefusal);
+  const preSend = await beforeSend(request, signal);
+  if (preSend !== null) return preSend;
   if (signal.aborted) return unsent(stoppedFirst(request));
   const began = currentMs();
   let failure: OutboundFailure | null = null;
@@ -428,8 +415,8 @@ async function sendOnce<T>(
     const tookMs = currentMs() - began;
     const answer = await exchange.read(response, tookMs);
     failure = observeHold(
-      governor,
-      key,
+      admission.governor,
+      admission.key,
       admission.at,
       answer.ok ? null : answer.failure,
       exchange.useFallbackFloor,
@@ -439,8 +426,93 @@ async function sendOnce<T>(
     failure = thrownFailure(request, error, signal, deadline, timeoutMs);
     return { ok: false, failure };
   } finally {
-    record(request, key, 1, currentMs() - began, failure);
+    record(request, admission.key, 1, currentMs() - began, failure);
   }
+}
+
+/** The budget the request was admitted to, or the refusal it answers, whose ledger row is already written. */
+interface Admission {
+  governor: BudgetGovernor;
+  key: string;
+  at: number;
+  refused: HttpResult<never> | null;
+}
+
+/** Admit the request to its budget, waiting out a held local lock within the deadline. */
+async function admittedOnce(
+  request: HttpRequest,
+  exchange: HttpExchange<unknown>,
+  signal: AbortSignal,
+  deadlineAt: number,
+): Promise<Admission> {
+  const nonblocking = exchange.unansweredScope !== undefined;
+  const governor = request.governor ?? machineGovernor(nonblocking);
+  const key = credentialKey(request.system, exchange.budgetAddress);
+  const began = performance.now();
+  let admission = admitted(governor, key, request, nonblocking);
+  if ("held" in admission && admission.held.code === "local-contention")
+    admission = await retryAdmission(
+      governor,
+      key,
+      request,
+      signal,
+      deadlineAt,
+    );
+  if ("held" in admission) {
+    record(request, key, 0, performance.now() - began, admission.held);
+    return { governor, key, at: began, refused: unsent(admission.held) };
+  }
+  return { governor, key, at: admission.at, refused: null };
+}
+
+/**
+ * Ask the pre-send hook, bounded by the request's signal: `null` sends, and a
+ * refusal is unsent. The hook carries its own defect: one that throws or
+ * rejects fails the request as `invalid` — with its name, never its message,
+ * which may hold the address — instead of escaping as a cancellation.
+ */
+async function beforeSend(
+  request: HttpRequest,
+  signal: AbortSignal,
+): Promise<HttpResult<never> | null> {
+  const hook = request.beforeSend;
+  if (hook === undefined) return null;
+  const answer = (async () => {
+    try {
+      return await hook(signal);
+    } catch (error) {
+      return outboundFailure(
+        "invalid",
+        `${request.destination} was not sent: its pre-send check failed (${errorName(error)})`,
+      );
+    }
+  })();
+  const stopped = whenAborted(signal);
+  try {
+    const refused = await Promise.race([answer, stopped]);
+    return refused === STOPPED || refused === null ? null : unsent(refused);
+  } finally {
+    stopped.release();
+  }
+}
+
+const STOPPED = Symbol("stopped");
+
+/** A promise that answers `STOPPED` when `signal` aborts, and how to stop listening. */
+function whenAborted(signal: AbortSignal): Promise<typeof STOPPED> & {
+  release(): void;
+} {
+  let off: (() => void) | null = null;
+  const stopped = new Promise<typeof STOPPED>((resolve) => {
+    if (signal.aborted) {
+      resolve(STOPPED);
+      return;
+    }
+    const onAbort = (): void => resolve(STOPPED);
+    signal.addEventListener("abort", onAbort, { once: true });
+    off = () => signal.removeEventListener("abort", onAbort);
+  });
+  return Object.assign(stopped, { release: () => off?.() });
 }
 
 /** One ledger row: `requests` that left (none when the hold refused it). */

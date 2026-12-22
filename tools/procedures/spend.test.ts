@@ -18,6 +18,7 @@ import { failed, ok } from "../../plugin/shared/outcome.ts";
 import {
   ledgerReport,
   withLedgerPath,
+  withLedgerWriter,
 } from "../../plugin/shared/outbound/ledger.ts";
 import {
   daySpend,
@@ -104,6 +105,14 @@ const code = (outcome: ReturnType<typeof reserve>): string =>
   outcome.ok ? "admitted" : outcome.failure.code;
 
 const judged = (name = "T") => findAttempt(store, key(name), "judge");
+
+/** The attempt's shared-closure marker, read straight from the attempt store. */
+const held = (launch: string): number | null =>
+  (
+    store.db.query("SELECT held FROM attempt WHERE launch = ?").get(launch) as {
+      held: number;
+    } | null
+  )?.held ?? null;
 
 /** What the shared budget counts against the account's day. */
 const shared = () =>
@@ -404,6 +413,56 @@ describe("a store that fails", () => {
       expect(closeReservations(store)).toBe(0);
     });
     expect(ledgerRows()).toMatchObject([{ requests: 1, cost: 10_000 }]);
+  });
+
+  test("keeps the closure marker when a reconciliation lands while a stale closure runs", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    // The ledger row cannot be written, so the unknown settlement stays open.
+    const db = new Database(host.ledger);
+    db.run(
+      "CREATE TRIGGER full BEFORE INSERT ON outbound_cost_once BEGIN SELECT RAISE(ABORT, 'full'); END",
+    );
+    here(() => settleJudge(store, launch, null));
+    db.run("DROP TRIGGER full");
+    expect(judged()?.state).toBe("unknown");
+    expect(held(launch)).toBe(1);
+    // Only a correction's update of the shared budget fails, as it would when
+    // that write is the one a later closure has to retry.
+    db.run(
+      "CREATE TRIGGER priced BEFORE UPDATE ON provider_pass WHEN NEW.source = 'priced' BEGIN SELECT RAISE(ABORT, 'locked'); END",
+    );
+    const state = { reconciled: null as boolean | null };
+    try {
+      expect(
+        here(() =>
+          withLedgerWriter(
+            () => {
+              if (state.reconciled !== null) return;
+              state.reconciled = reconcile(store, launch, {
+                inputTokens: 1_000,
+                outputTokens: 300,
+              });
+            },
+            () => closeReservations(store),
+          ),
+        ),
+      ).toBe(1);
+    } finally {
+      db.run("DROP TRIGGER priced");
+      db.close();
+    }
+    expect(state.reconciled).toBe(true);
+    expect(judged()).toMatchObject({ state: "settled", chargedMicros: 10_000 });
+    expect(held(launch)).toBe(1);
+    expect(launchPass(launch, host.ledger)?.source).toBe("unknown");
+    // The retried closure finishes the correction the stale one recorded.
+    expect(here(() => closeReservations(store))).toBe(0);
+    expect(held(launch)).toBe(0);
+    expect(launchPass(launch, host.ledger)).toMatchObject({
+      source: "priced",
+      costMicros: 10_000,
+    });
   });
 
   test("takes an owner that cannot be judged to live, and says so", () => {

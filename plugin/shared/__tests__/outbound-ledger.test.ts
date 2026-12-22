@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeDatabase, openDatabase } from "../records/db.ts";
 import { BUDGET_MIGRATIONS } from "../outbound/schema.ts";
+import { currentMs } from "../time.ts";
 import {
   ledgerReport,
   reconcileCall,
@@ -352,9 +353,9 @@ test("skips hourly retention DELETE sweeps on repeated calls in the same hour an
   }
 });
 
-test("reconcileCall corrects an unknown-cost row and repository breakdown idempotently, writes when initial missed, and skips expired hours", () => {
+test("reconcileCall corrects an unknown-cost row and repository breakdown idempotently, writes when its initial row is gone, and skips expired hours against the current clock", () => {
   const p = path();
-  const at = 300 * hour + 123;
+  const at = currentMs() - 123;
   const base = {
     path: p,
     at,
@@ -420,6 +421,33 @@ test("reconcileCall corrects an unknown-cost row and repository breakdown idempo
       reconcileOnce: "pass-reconcile:second",
     }),
   ).toBe(true);
+  // A claimed initial record whose row has gone is written whole rather than
+  // returning success with the verified cost unrecorded.
+  const gone = { ...base, caller: "procedure-gone" };
+  recordCall({
+    ...gone,
+    requests: 1,
+    cost: null,
+    unknownCost: true,
+    estimated: false,
+    once: "pass:gone",
+  });
+  const opened = openDatabase({ path: p, migrations: BUDGET_MIGRATIONS });
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  opened.value
+    .query("DELETE FROM outbound_cost WHERE caller = 'procedure-gone'")
+    .run();
+  expect(
+    reconcileCall({
+      ...gone,
+      requests: 1,
+      cost: 7_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:gone",
+      reconcileOnce: "pass-reconcile:gone",
+    }),
+  ).toBe(true);
   // Missing initial write past retention is skipped without resurrecting old hours.
   expect(
     reconcileCall({
@@ -433,12 +461,12 @@ test("reconcileCall corrects an unknown-cost row and repository breakdown idempo
       reconcileOnce: "pass-reconcile:expired",
     }),
   ).toBe(true);
-  const rows = ledgerReport({
+  const report = ledgerReport({
     path: p,
     since: at - hour,
     until: at + hour,
-  }).rows;
-  expect(rows).toMatchObject([
+  });
+  expect(report.rows.slice(0, 2)).toMatchObject([
     {
       requests: 2,
       cost: 20_000,
@@ -453,5 +481,49 @@ test("reconcileCall corrects an unknown-cost row and repository breakdown idempo
         },
       ],
     },
+    {
+      caller: "procedure-gone",
+      requests: 1,
+      cost: 7_000,
+      unknownCost: 0,
+      estimated: 1,
+    },
   ]);
+});
+
+test("reconcileCall's retention cutoff follows the current clock, not an idle database's newest row", () => {
+  const p = path();
+  const at = currentMs() - 9 * 24 * hour;
+  const base = {
+    path: p,
+    at,
+    system: "model-provider:example",
+    credential: "model-provider:example:abc",
+    operation: "Procedure",
+    caller: "procedure",
+    unit: "micro-dollars",
+    durationMs: 500,
+  };
+  recordCall({
+    ...base,
+    requests: 1,
+    cost: null,
+    unknownCost: true,
+    estimated: false,
+    once: "pass:idle",
+  });
+  expect(
+    reconcileCall({
+      ...base,
+      requests: 1,
+      cost: 4_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:idle-missing",
+      reconcileOnce: "pass-reconcile:idle-missing",
+    }),
+  ).toBe(true);
+  expect(
+    ledgerReport({ path: p, since: at - hour, until: at + hour }).rows,
+  ).toMatchObject([{ requests: 1, cost: 0, unknownCost: 1 }]);
 });
