@@ -15,6 +15,7 @@ import type {
   IssueRelation,
   PoolIssue,
 } from "../../../../../../plugin/shared/tracker/port.ts";
+import { readSignal } from "../../../../../../plugin/shared/tracker/facets/bounds.ts";
 import type { IssueRef, Snapshot } from "./model.ts";
 import {
   complete,
@@ -105,6 +106,7 @@ async function readAll<Batched, Value>(
   await bounded(left, bound.tick, async (key) => {
     out.set(key, await one(key));
   });
+  bound.tick();
   return out;
 }
 
@@ -121,6 +123,7 @@ function readOutlines(
     async (key) => {
       const epic = await tracker.getIssue(key);
       if (epic === null) throw new ShapeError(`${key}: no such issue`);
+      bound.tick();
       const children = await tracker.listChildren(key);
       return {
         description: epic.description ?? "",
@@ -134,7 +137,6 @@ function readRelated(
   tracker: PlanTracker,
   keys: readonly string[],
   bound: SweepBound,
-  relationsToo: boolean,
 ): Promise<Map<string, Read>> {
   return readAll<RelatedIssue, Read>(
     keys,
@@ -142,10 +144,10 @@ function readRelated(
     tracker.relatedIssues?.bind(tracker),
     ({ relations, ...issue }) => ({ issue, relations }),
     async (key) => {
-      const issue = await tracker.poolIssue(key);
+      const issue = await tracker.poolIssue(key, readSignal(bound));
       if (issue === null) return null;
-      const relations = relationsToo ? await tracker.listRelations(key) : [];
-      return { issue, relations };
+      bound.tick();
+      return { issue, relations: await tracker.listRelations(key) };
     },
   );
 }
@@ -191,7 +193,7 @@ export async function fetchSnapshots(
   const childKeys = [
     ...new Set(outlined.flatMap(({ outline }) => outline.children)),
   ];
-  const read = await readRelated(tracker, childKeys, bound, true);
+  const read = await readRelated(tracker, childKeys, bound);
   const relationsOf = new Map<string, IssueRelation[]>();
   // What a relation names may be another epic of the sweep, or its child.
   const refs = new Map<string, IssueRef>(
@@ -205,11 +207,18 @@ export async function fetchSnapshots(
   const outside = [
     ...new Set([...relationsOf.values()].flat().map((r) => r.issue)),
   ].filter((key) => !refs.has(key));
-  for (const [key, found] of await readRelated(tracker, outside, bound, false))
-    refs.set(
-      key,
-      found === null ? unreadable(key) : refOf(complete(found.issue)),
-    );
+  const pool = tracker.poolIssues?.bind(tracker);
+  const outsideIssues = await readAll(
+    outside,
+    bound,
+    pool === undefined
+      ? undefined
+      : (keys, opts) => pool(keys, readSignal(opts)),
+    (issue) => issue,
+    (key) => tracker.poolIssue(key, readSignal(bound)),
+  );
+  for (const [key, issue] of outsideIssues)
+    refs.set(key, issue === null ? unreadable(key) : refOf(complete(issue)));
 
   const snapshots: Snapshot[] = [];
   for (const { epic, outline } of outlined) {
@@ -226,5 +235,6 @@ export async function fetchSnapshots(
     await readOpsChecks(snap, ctx, bound.tick);
     snapshots.push(snap);
   }
+  bound.tick();
   return snapshots;
 }

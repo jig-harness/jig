@@ -240,6 +240,16 @@ describe("a batch that leaves keys out", () => {
     expect(lines).toEqual([]);
   });
 
+  it("ranks an outside blocker without reading that blocker's relations", async () => {
+    const expected = await sweep(scope());
+    const t = scope();
+    t.relatedIssues = async (keys) => {
+      expect(keys).not.toContain("ENG-90");
+      return new Map();
+    };
+    expect(await sweep(t)).toBe(expected);
+  });
+
   it("has at most four reads in flight", async () => {
     const t = new MemoryTracker();
     for (let i = 100; i < 120; i++)
@@ -314,6 +324,23 @@ describe("the sweep's deadline", () => {
       return new Map(
         keys.map((key) => [key, { description: "", children: [] }]),
       );
+    };
+    const lines: string[] = [];
+    await expect(
+      sweepMain([], (line) => lines.push(line), fakeRuntime(t)),
+    ).rejects.toThrow(/took longer than 900s/);
+    expect(lines).toEqual([]);
+  });
+
+  it("refuses the ranking when its final single read finishes past it", async () => {
+    const start = currentMs();
+    setSystemTime(new Date(start));
+    const t = twoEpics();
+    const listRelations = t.listRelations.bind(t);
+    t.listRelations = async (key) => {
+      const relations = await listRelations(key);
+      setSystemTime(new Date(start + SWEEP_FETCH_DEADLINE_MS + 1));
+      return relations;
     };
     const lines: string[] = [];
     await expect(
