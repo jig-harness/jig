@@ -209,6 +209,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   let pickEpic = () => false;
   let defaultSelection: string | undefined;
   let pickLabel: string | undefined;
+  /** Signed out in another tab, and nobody has come back to this one yet. */
+  let left = false;
 
   /** Beside its list, the first item stands open without a choice. */
   const opensFirst = () => ownPage.get(route.section)?.matches === false;
@@ -541,8 +543,6 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   );
   for (const query of [narrow, ...ownPage.values()])
     query.addEventListener("change", paint, { signal });
-  /** Signed out in another tab, and nobody has come back to this one yet. */
-  let left = false;
   const syncConnection = () => {
     left = false;
     vault.check();
@@ -582,10 +582,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   );
   document.addEventListener("visibilitychange", syncConnection, { signal });
   onWake(() => {
-    // A device that wakes is not yet a person who comes back.
-    if (left) return;
     viewer.setActive(false);
-    syncConnection();
+    // A device that wakes is not yet a person who comes back.
+    if (!left) syncConnection();
   }, signal);
   document.addEventListener("freeze", leave, { signal });
   document.addEventListener("resume", back, { signal });
