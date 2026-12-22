@@ -26,7 +26,7 @@ const check = (
 const baseGates = [{ provider: "github-actions", name: "gates" }];
 const gatesRun = [
   { id: "12", name: "gates", app: "github-actions", startedAtMs: 1 },
-];
+] as const;
 const baseRun = (
   status: BaseCheck["status"],
   more: Partial<BaseCheck> = {},
