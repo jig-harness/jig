@@ -7,6 +7,7 @@ import { closeDatabase, openDatabase } from "../records/db.ts";
 import { BUDGET_MIGRATIONS } from "../outbound/schema.ts";
 import {
   ledgerReport,
+  reconcileCall,
   recordCall,
   callerForChild,
   withCaller,
@@ -349,4 +350,108 @@ test("skips hourly retention DELETE sweeps on repeated calls in the same hour an
   } finally {
     db.query = rawQuery;
   }
+});
+
+test("reconcileCall corrects an unknown-cost row and repository breakdown idempotently, writes when initial missed, and skips expired hours", () => {
+  const p = path();
+  const at = 300 * hour + 123;
+  const base = {
+    path: p,
+    at,
+    system: "model-provider:example",
+    credential: "model-provider:example:abc",
+    operation: "Procedure",
+    caller: "procedure",
+    unit: "micro-dollars",
+    repository: "Example-Org/Alpha",
+    durationMs: 500,
+  };
+  recordCall({
+    ...base,
+    requests: 1,
+    cost: null,
+    unknownCost: true,
+    estimated: false,
+    once: "pass:first",
+  });
+  expect(
+    reconcileCall({
+      ...base,
+      requests: 1,
+      cost: 12_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:first",
+      reconcileOnce: "pass-reconcile:first",
+    }),
+  ).toBe(true);
+  // Second correction with the same key is a no-op.
+  expect(
+    reconcileCall({
+      ...base,
+      requests: 1,
+      cost: 99_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:first",
+      reconcileOnce: "pass-reconcile:first",
+    }),
+  ).toBe(true);
+  // Missing initial write within retention writes the full record once.
+  expect(
+    reconcileCall({
+      ...base,
+      requests: 1,
+      cost: 8_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:second",
+      reconcileOnce: "pass-reconcile:second",
+    }),
+  ).toBe(true);
+  expect(
+    reconcileCall({
+      ...base,
+      requests: 1,
+      cost: 8_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:second",
+      reconcileOnce: "pass-reconcile:second",
+    }),
+  ).toBe(true);
+  // Missing initial write past retention is skipped without resurrecting old hours.
+  expect(
+    reconcileCall({
+      ...base,
+      at: at - 10 * 24 * hour,
+      requests: 1,
+      cost: 5_000,
+      unknownCost: false,
+      estimated: true,
+      initialOnce: "pass:expired",
+      reconcileOnce: "pass-reconcile:expired",
+    }),
+  ).toBe(true);
+  const rows = ledgerReport({
+    path: p,
+    since: at - hour,
+    until: at + hour,
+  }).rows;
+  expect(rows).toMatchObject([
+    {
+      requests: 2,
+      cost: 20_000,
+      unknownCost: 0,
+      estimated: 2,
+      repositories: [
+        {
+          repository: "example-org/alpha",
+          requests: 2,
+          cost: 20_000,
+          unknownCost: 0,
+        },
+      ],
+    },
+  ]);
 });

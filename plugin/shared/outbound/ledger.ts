@@ -48,6 +48,15 @@ export interface CallRecord {
   /** An idempotency key: a record whose key the ledger already holds adds nothing. */
   once?: string;
 }
+/** A correction of an earlier unknown-cost call record, applied idempotently. */
+export interface CallReconciliation extends Omit<CallRecord, "once"> {
+  /** The idempotency key the initial record claimed (e.g. `pass:<launch>`). */
+  initialOnce: string;
+  /** The idempotency key this correction claims (e.g. `pass-reconcile:<launch>`). */
+  reconcileOnce: string;
+  /** Any known portion already added to `cost` by the initial record (default 0). */
+  priorCost?: number;
+}
 export interface LedgerRow {
   hour: number;
   system: string;
@@ -216,6 +225,11 @@ function writeRepository(
     part.notModified,
   );
 }
+function hasOnce(db: Database, key: string): boolean {
+  return (
+    db.query("SELECT 1 FROM outbound_cost_once WHERE key = ?").get(key) !== null
+  );
+}
 /**
  * Claim `key` in the transaction that adds its record, so the two are written
  * together or not at all; `false` when an earlier record claimed it. A key is
@@ -238,6 +252,44 @@ export function recordCall(input: CallRecord): boolean {
       ? performance.now() + CONTENTION_RECORD_WAIT_MS
       : 0;
   return writeCall(input, until);
+}
+
+/**
+ * Correct an earlier unknown-cost call once its actual cost is known, or write
+ * it whole if the initial write never landed within the retention window.
+ * Idempotent per `reconcileOnce`. Whether the ledger now holds the correction.
+ */
+export function reconcileCall(input: CallReconciliation): boolean {
+  const operation = context.getStore()?.operation;
+  if (operation !== undefined) input = { ...input, operation };
+  const at = input.at ?? currentMs();
+  try {
+    const caller = input.caller ?? currentCaller();
+    const writer = context.getStore()?.writer;
+    if (writer) {
+      writer({ ...input, caller, once: input.reconcileOnce });
+      return true;
+    }
+    const path = input.path ?? context.getStore()?.path ?? defaultLedgerPath();
+    const opened = openDatabase({
+      path,
+      migrations: BUDGET_MIGRATIONS,
+      busyMs: 0,
+    });
+    if (!opened.ok) {
+      swallow(opened.failure, "reconcile the outbound cost ledger");
+      return false;
+    }
+    try {
+      storeReconciliation(opened.value, input, caller, at);
+      return true;
+    } finally {
+      opened.value.run(`PRAGMA busy_timeout = ${SHARED_BUSY_MS}`);
+    }
+  } catch (error) {
+    swallow(error, "reconcile the outbound cost ledger");
+    return false;
+  }
 }
 
 /** The records database's default wait for another writer. */
@@ -360,6 +412,109 @@ function storeCall(
   if (wrote) {
     if (shouldPrune) lastPrunedCutoff.set(db, cutoff);
     else if (prevCutoff !== undefined && hour < prevCutoff)
+      lastPrunedCutoff.set(db, hour);
+  }
+}
+
+function storeReconciliation(
+  db: Database,
+  input: CallReconciliation,
+  caller: string,
+  at: number,
+): void {
+  const hour = Math.floor(at / HOUR) * HOUR;
+  const unit = input.unit ?? "requests";
+  const newCost = input.cost == null ? 0 : positive(input.cost);
+  const priorCost = positive(input.priorCost);
+  const deltaCost = newCost - priorCost;
+  const estimated = input.estimated ? 1 : 0;
+  const keys = [
+    hour,
+    input.system,
+    input.credential,
+    input.operation,
+    caller,
+    unit,
+  ];
+  const repository = input.repository?.trim().toLowerCase() ?? "";
+  const wrote = inTransaction(
+    db,
+    () => {
+      if (hasOnce(db, input.reconcileOnce)) return false;
+      if (hasOnce(db, input.initialOnce)) {
+        if (!claimOnce(db, input.reconcileOnce, at)) return false;
+        const prior = db
+          .query(
+            "SELECT * FROM outbound_cost WHERE hour=? AND system=? AND credential=? AND operation=? AND caller=? AND unit=?",
+          )
+          .get(...keys) as RawRow | null;
+        if (prior !== null) {
+          db.query(
+            "UPDATE outbound_cost SET cost=?, unknown_cost=?, estimated=? WHERE hour=? AND system=? AND credential=? AND operation=? AND caller=? AND unit=?",
+          ).run(
+            Math.max(0, prior.cost + deltaCost),
+            Math.max(0, prior.unknown_cost - 1),
+            prior.estimated + estimated,
+            ...keys,
+          );
+          if (repository !== "") {
+            db.query(
+              "UPDATE outbound_cost_repository SET cost = MAX(0, cost + ?), unknown_cost = MAX(0, unknown_cost - 1) WHERE hour=? AND system=? AND credential=? AND operation=? AND caller=? AND unit=? AND repository=?",
+            ).run(deltaCost, ...keys, repository);
+          }
+        }
+        return false;
+      }
+      // Initial record was not claimed: skip if past retention, otherwise write whole.
+      const maxRow = db
+        .query("SELECT MAX(hour) AS max_hour FROM outbound_cost")
+        .get() as { max_hour: number | null } | null;
+      if (
+        maxRow?.max_hour != null &&
+        hour < Math.ceil((maxRow.max_hour - LEDGER_RETENTION_MS) / HOUR) * HOUR
+      ) {
+        return false;
+      }
+      if (!claimOnce(db, input.initialOnce, at)) return false;
+      claimOnce(db, input.reconcileOnce, at);
+      const requests = positive(input.requests, 1);
+      const duration = positive(input.durationMs);
+      const prior = db
+        .query(
+          "SELECT * FROM outbound_cost WHERE hour=? AND system=? AND credential=? AND operation=? AND caller=? AND unit=?",
+        )
+        .get(...keys) as RawRow | null;
+      const failures: Partial<Record<FailureClass, number>> = prior
+        ? JSON.parse(prior.failures)
+        : {};
+      if (input.failure)
+        failures[input.failure] = (failures[input.failure] ?? 0) + 1;
+      db.query(
+        "INSERT OR REPLACE INTO outbound_cost VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+      ).run(
+        ...keys,
+        (prior?.requests ?? 0) + requests,
+        (prior?.cost ?? 0) + newCost,
+        prior?.unknown_cost ?? 0,
+        (prior?.estimated ?? 0) + estimated,
+        (prior?.duration_ms ?? 0) + duration,
+        JSON.stringify(failures),
+      );
+      writeQuota(db, keys, input);
+      writeNotModified(db, keys, input);
+      writeRepository(db, keys, input, {
+        requests,
+        cost: newCost,
+        unknownCost: 0,
+        notModified: positive(input.notModified),
+      });
+      return true;
+    },
+    0,
+  );
+  if (wrote) {
+    const prevCutoff = lastPrunedCutoff.get(db);
+    if (prevCutoff !== undefined && hour < prevCutoff)
       lastPrunedCutoff.set(db, hour);
   }
 }

@@ -89,6 +89,10 @@ export interface HttpRequest {
   fetchImpl?: typeof fetch | undefined;
   /** The budget record the destination's hold is kept in; the machine's, beside the ledger, unless a test hands another. */
   governor?: BudgetGovernor | undefined;
+  /** Runs after admission, right before `fetch`: returning a failure refuses the send without recording a sent request. */
+  beforeSend?:
+    | (() => OutboundFailure | null | Promise<OutboundFailure | null>)
+    | undefined;
 }
 
 /** What answered a request that succeeded. */
@@ -410,6 +414,9 @@ async function sendOnce<T>(
     record(request, key, 0, performance.now() - admissionBegan, admission.held);
     return unsent(admission.held);
   }
+  if (signal.aborted) return unsent(stoppedFirst(request));
+  const preRefusal = request.beforeSend ? await request.beforeSend() : null;
+  if (preRefusal != null) return unsent(preRefusal);
   if (signal.aborted) return unsent(stoppedFirst(request));
   const began = currentMs();
   let failure: OutboundFailure | null = null;

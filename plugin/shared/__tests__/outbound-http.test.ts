@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { budgetGovernor, memoryBudgetStore } from "../outbound/budget.ts";
+import { outboundFailure } from "../outbound/failure.ts";
 import { holdUnanswered, stopHolding } from "../outbound/hold.ts";
 import { type CallRecord, withLedgerWriter } from "../outbound/ledger.ts";
 import {
@@ -325,5 +326,30 @@ describe("a request that never leaves", () => {
     ])
       expect(httpAddress(raw).ok).toBe(false);
     expect(httpAddress("https://8.8.8.8/x").ok).toBe(true);
+  });
+
+  it("is not sent when beforeSend refuses, records zero requests, and does not hold the destination", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-http-before-send-"));
+    dirs.push(dir);
+    holdUnanswered(join(dir, "unanswered.json"));
+    let hits = 0;
+    const url = serve(() => {
+      hits++;
+      return new Response(null, { status: 204 });
+    });
+    const refusal = outboundFailure("unreachable", "refused before send");
+    const first = await send(url, { beforeSend: () => refusal });
+    expect(first.outcome).toEqual({
+      ok: false,
+      failure: refusal,
+      unsent: true,
+    });
+    expect(hits).toBe(0);
+    expect(first.rows).toEqual([]);
+    // A subsequent request still sends because the pre-send refusal did not hold the destination.
+    const second = await send(url, { beforeSend: () => null });
+    expect(second.outcome).toMatchObject({ ok: true, value: { status: 204 } });
+    expect(hits).toBe(1);
+    expect(second.rows).toHaveLength(1);
   });
 });

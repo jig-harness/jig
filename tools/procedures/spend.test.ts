@@ -698,16 +698,148 @@ describe("usage the provider reports later", () => {
     markSending(store, launch);
     here(() => settleJudge(store, launch, null));
     expect(
-      reconcile(store, launch, { inputTokens: 1_000, outputTokens: -1 }),
+      here(() =>
+        reconcile(store, launch, { inputTokens: 1_000, outputTokens: -1 }),
+      ),
     ).toBe(false);
     expect(
-      reconcile(store, launch, { inputTokens: 1_000, outputTokens: 300 }),
+      here(() =>
+        reconcile(store, launch, { inputTokens: 1_000, outputTokens: 300 }),
+      ),
     ).toBe(true);
     expect(judged()).toMatchObject({ state: "settled", chargedMicros: 10_000 });
     expect(procedureMicros(store, key())).toBe(10_000);
-    expect(reconcile(store, launch, { inputTokens: 1, outputTokens: 1 })).toBe(
-      false,
-    );
-    expect(launchPass(launch, host.ledger)?.source).toBe("unknown");
+    expect(
+      here(() => reconcile(store, launch, { inputTokens: 1, outputTokens: 1 })),
+    ).toBe(false);
+    expect(launchPass(launch, host.ledger)).toMatchObject({
+      source: "priced",
+      costMicros: 10_000,
+      inputTokens: 1_000,
+      outputTokens: 300,
+    });
+    expect(shared()).toMatchObject({
+      runningMicros: 0,
+      spentMicros: 10_000,
+      retainedMicros: 0,
+      unknown: 0,
+    });
+    expect(ledgerRows()).toMatchObject([
+      {
+        system: "model-provider:anthropic",
+        requests: 1,
+        cost: 10_000,
+        unknownCost: 0,
+        estimated: 1,
+      },
+    ]);
   });
+
+  test("reconciles a charge that exceeded the reservation in both shared stores", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    here(() => settleJudge(store, launch, null));
+    expect(
+      here(() =>
+        reconcile(store, launch, { inputTokens: 10_000, outputTokens: 5_000 }),
+      ),
+    ).toBe(true);
+    expect(procedureMicros(store, key())).toBe(140_000);
+    expect(shared()).toMatchObject({
+      runningMicros: 0,
+      spentMicros: 140_000,
+      retainedMicros: 0,
+      unknown: 0,
+    });
+    expect(ledgerRows()).toMatchObject([
+      { requests: 1, cost: 140_000, unknownCost: 0, estimated: 1 },
+    ]);
+  });
+
+  test("recovers a failed shared budget or ledger correction on reconcile idempotently", () => {
+    const launchA = reserved("A");
+    markSending(store, launchA);
+    here(() => settleJudge(store, launchA, null));
+    here(() => {
+      const db = new Database(host.ledger);
+      db.run(
+        "CREATE TRIGGER block_pass BEFORE UPDATE ON provider_pass BEGIN SELECT RAISE(ABORT, 'locked'); END",
+      );
+      expect(
+        reconcile(store, launchA, { inputTokens: 1_000, outputTokens: 300 }),
+      ).toBe(true);
+      expect(closeReservations(store)).toBe(1);
+      expect(launchPass(launchA, host.ledger)?.source).toBe("unknown");
+      db.run("DROP TRIGGER block_pass");
+      db.close();
+      expect(closeReservations(store)).toBe(0);
+      expect(closeReservations(store)).toBe(0);
+    });
+    expect(shared()).toMatchObject({
+      spentMicros: 10_000,
+      retainedMicros: 0,
+      unknown: 0,
+    });
+    expect(ledgerRows()).toMatchObject([
+      { requests: 1, cost: 10_000, unknownCost: 0, estimated: 1 },
+    ]);
+
+    const launchB = reserved("B");
+    markSending(store, launchB);
+    here(() => settleJudge(store, launchB, null));
+    here(() => {
+      const db = new Database(host.ledger);
+      db.run(
+        "CREATE TRIGGER block_once BEFORE INSERT ON outbound_cost_once BEGIN SELECT RAISE(ABORT, 'full'); END",
+      );
+      expect(
+        reconcile(store, launchB, { inputTokens: 500, outputTokens: 100 }),
+      ).toBe(true);
+      expect(launchPass(launchB, host.ledger)).toMatchObject({
+        source: "priced",
+        costMicros: 4_000,
+      });
+      expect(closeReservations(store)).toBe(1);
+      db.run("DROP TRIGGER block_once");
+      db.close();
+      expect(recover(store)).toEqual({ ended: 0, unclosed: 0 });
+      expect(closeReservations(store)).toBe(0);
+    });
+    expect(shared()).toMatchObject({
+      spentMicros: 14_000,
+      retainedMicros: 0,
+      unknown: 0,
+    });
+    expect(ledgerRows()).toMatchObject([
+      { requests: 2, cost: 14_000, unknownCost: 0, estimated: 2 },
+    ]);
+  });
+
+  test("reconciles an interrupted attempt after recovery", async () => {
+    const proc = child(
+      `const launch = spend.reserveJudge(store, input.key, input.manifest, charge).value; spend.markSending(store, launch); process.kill(process.pid, "SIGKILL");`,
+    );
+    await proc.exited;
+    expect(here(() => recover(store))).toEqual({ ended: 1, unclosed: 0 });
+    const launch = judged()?.launch;
+    if (launch === undefined) throw new Error("expected interrupted attempt");
+    expect(
+      here(() =>
+        reconcile(store, launch, { inputTokens: 1_000, outputTokens: 300 }),
+      ),
+    ).toBe(true);
+    expect(here(() => closeReservations(store))).toBe(0);
+    expect(launchPass(launch, host.ledger)).toMatchObject({
+      source: "priced",
+      costMicros: 10_000,
+    });
+    expect(shared()).toMatchObject({
+      spentMicros: 10_000,
+      retainedMicros: 0,
+      unknown: 0,
+    });
+    expect(ledgerRows()).toMatchObject([
+      { requests: 1, cost: 10_000, unknownCost: 0, estimated: 1 },
+    ]);
+  }, 30_000);
 });

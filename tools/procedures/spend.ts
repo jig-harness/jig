@@ -58,12 +58,16 @@ import {
   daySpend,
   givePassBack,
   launchPass,
+  reconcilePass,
   type Reservation,
   reservePass,
   settleOpenReservation,
   settlePass,
 } from "../../packages/harness/src/shared/outbound/provider-budget.ts";
-import { recordPassLedger } from "../../packages/harness/src/shared/outbound/provider-cost.ts";
+import {
+  reconcilePassLedger,
+  recordPassLedger,
+} from "../../packages/harness/src/shared/outbound/provider-cost.ts";
 import { capDay } from "../../packages/harness/src/shared/outbound/provider-money.ts";
 import {
   inTransaction,
@@ -647,12 +651,40 @@ function givenBack(row: Row): boolean {
   return !day.unavailable && launchPass(row.launch) === null;
 }
 
-/** Close what the shared budget holds for an ended attempt, and count the attempt in the cost ledger once. */
+/** Close what the shared budget holds for an ended attempt, and count or correct the attempt in the cost ledger once. */
 function closed(row: Row): boolean {
   if (row.state === "released") return givenBack(row);
   const at = row.ended_at ?? row.started_at;
-  const known = row.charged !== null;
-  const source = known ? "priced" : "unknown";
+  if (row.charged !== null) {
+    const settled = reconcilePass(
+      {
+        launch: row.launch,
+        costMicros: row.charged,
+        source: "priced",
+        model: row.model,
+        inputTokens: row.input_tokens,
+        outputTokens: row.output_tokens,
+        zone: row.zone,
+        at,
+        keepDay: row.reason === INTERRUPTED,
+      },
+      reservationOf(row),
+    );
+    return (
+      settled &&
+      reconcilePassLedger({
+        launch: row.launch,
+        provider: row.provider,
+        identity: row.account,
+        action: STAGE,
+        repository: row.repository,
+        cost: { costMicros: row.charged, source: "priced", estimated: true },
+        durationMs: Math.max(0, at - row.started_at),
+        at,
+        caller: STAGE,
+      })
+    );
+  }
   const settled =
     row.reason === INTERRUPTED
       ? // What a dead process may have spent counts on the day it reserved it.
@@ -660,8 +692,8 @@ function closed(row: Row): boolean {
       : settlePass(
           {
             launch: row.launch,
-            costMicros: row.charged,
-            source,
+            costMicros: null,
+            source: "unknown",
             model: row.model,
             inputTokens: row.input_tokens,
             outputTokens: row.output_tokens,
@@ -678,7 +710,7 @@ function closed(row: Row): boolean {
       identity: row.account,
       action: STAGE,
       repository: row.repository,
-      cost: { costMicros: row.charged, source, estimated: known },
+      cost: { costMicros: null, source: "unknown", estimated: false },
       durationMs: Math.max(0, at - row.started_at),
       at,
       caller: STAGE,
@@ -883,9 +915,9 @@ export function recover(store: Attempts, now: number = currentMs()): Recovered {
 
 /**
  * Replace an unresolved charge with the usage the provider reported for it
- * later; whether it did. The procedure's total follows. The shared budget and
- * the ledger keep the first settlement of a launch, so the account's past day
- * goes on counting the whole reservation.
+ * later; whether it did. The procedure's total, the shared provider budget and
+ * the cost ledger all follow; if either shared write fails, the attempt stays
+ * marked `held` so `closeReservations` or `recover` finishes it.
  */
 export function reconcile(
   store: Attempts,
@@ -894,16 +926,17 @@ export function reconcile(
 ): boolean {
   const row = rowOf(store, launch);
   const charged = row === null ? null : chargeOf(row, usage);
-  return (
+  const updated =
     charged !== null &&
     changed(
       store,
-      `UPDATE attempt SET state = 'settled', charged = ?, input_tokens = ?, output_tokens = ?
+      `UPDATE attempt SET state = 'settled', charged = ?, input_tokens = ?, output_tokens = ?, held = 1
        WHERE launch = ? AND arm = 'judge' AND state = 'unknown'`,
       charged,
       usage.inputTokens,
       usage.outputTokens,
       launch,
-    )
-  );
+    );
+  if (updated) closeEnded(store, launch);
+  return updated;
 }
