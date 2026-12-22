@@ -10,6 +10,7 @@ import { isOptionalLadderVerdicts } from "./ladder-verdict-model.ts";
 import { isOptionalResolvedParks } from "./resolution-receipt.ts";
 import { isOptionalCircuit } from "./circuit-breaker.ts";
 import { isOptionalLedgerRoundEvidence } from "./ledger-round-evidence.ts";
+import { isOptionalSummaryAnswers } from "./summary-answers.ts";
 
 /**
  * The fields a stored state may lack: absent, or well-formed. The round
@@ -30,6 +31,7 @@ export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
     isOptionalCiActions(s.ciActions),
     isOptionalRulings(s.rulings),
     isOptionalLadderVerdicts(s.ladderVerdicts),
+    isOptionalSummaryAnswers(s.summaryAnswers),
     isOptionalResolvedParks(s.resolvedParks),
     isOptionalLedgerRoundEvidence(s.roundEvidence, s.rounds),
     s.resolvedParksLost === undefined ||

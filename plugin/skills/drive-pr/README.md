@@ -226,7 +226,13 @@ proof of a fix stay open.
 Reviewer authors can use the [backlog re-detection contract](../../EXTENDING.md#sticky-backlog-re-detection)
 to report the last confirmed commit per entry.
 When a round answers several summary findings, it posts their outcomes and
-reasons in one PR comment, with a marker for each finding.
+reasons in one PR comment, with a marker for each finding. Drive state also
+records each fix-dependent summary answer's commit head and whether its fix was
+verified against the tree. When a re-emitted finding already has verified
+answers at two distinct heads — or is body-sourced with a verified answer that
+cannot count at its reviewed head — the drive verifies the fix on the current
+tree and parks the finding with that history instead of posting a third
+identical answer; if verification fails, the finding stays actionable.
 
 A reviewer that submits the forge's own pull-request reviews instead
 (`review.reviewer_evidence: review_object`) is read from two other

@@ -53,6 +53,11 @@ import type { CiAction } from "./ci-actions.ts";
 import type { ArbiterRuling } from "./rulings.ts";
 import type { RoundRecord } from "./round-records.ts";
 import type { RecordedLadderVerdict } from "./ladder-verdict-model.ts";
+import type { SummaryAnswerHistory } from "./summary-answers.ts";
+export type {
+  SummaryAnswerHistory,
+  SummaryAnswerRecord,
+} from "./summary-answers.ts";
 import { hasUsableOptionalFields } from "./optional-fields.ts";
 import { isoOf, parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { isUsableRoundPaths, type RoundPaths } from "./round-paths.ts";
@@ -424,6 +429,8 @@ export interface DriveState extends CircuitBreakerState {
   /** The review arbiter's ruling per thread (`rulings.ts`). */
   rulings?: ArbiterRuling[];
   ladderVerdicts?: RecordedLadderVerdict[];
+  /** Per-fingerprint history of fix-dependent summary-finding answers (`summary-answers.ts`); absent until recorded. */
+  summaryAnswers?: SummaryAnswerHistory;
   resolvedParks?: import("./resolution-receipt.ts").ResolutionReceipt[];
   resolvedParksLost?: boolean; // receipts evicted or cut: absence proves nothing
   churnEvidenceLost?: boolean; // unacknowledged roundPaths cut: brake fails closed

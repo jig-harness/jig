@@ -310,6 +310,30 @@ export function collectAddressedOutcomes(
   return out;
 }
 
+/**
+ * Whether a fix-dependent answer (`accepted` or `moot`) posted at `sha` counts
+ * under the reviewer's position relative to `sha` and the sticky's backlog
+ * sets. Shared by `honouredAnswer` (which decides whether a comment retires a
+ * finding) and summary-answer disposition (which detects a body-sourced answer
+ * that cannot count at its reviewed head).
+ */
+export function fixAnswerCounts(
+  fingerprint: string,
+  sha: string,
+  where: ReviewerPosition,
+  opts: {
+    backlogFingerprints?: ReadonlySet<string>;
+    winddownDeferred?: ReadonlySet<string>;
+  } = {},
+): boolean {
+  if (sha === "") return false;
+  return (
+    where === "behind" ||
+    (where === "at" && opts.backlogFingerprints?.has(fingerprint) === true) ||
+    (where !== "unknown" && opts.winddownDeferred?.has(fingerprint) === true)
+  );
+}
+
 function honouredAnswer(
   fingerprint: string,
   sha: string,
@@ -319,12 +343,9 @@ function honouredAnswer(
 ): AddressedOutcome | undefined {
   if (sha === "")
     return FIX_DEPENDENT_OUTCOMES.has(outcome) ? undefined : { outcome };
-  const where = position(sha);
-  const honour =
-    where === "behind" ||
-    (where === "at" && opts.backlogFingerprints?.has(fingerprint) === true) ||
-    (where !== "unknown" && opts.winddownDeferred?.has(fingerprint) === true);
-  return honour ? { outcome, sha } : undefined;
+  return fixAnswerCounts(fingerprint, sha, position(sha), opts)
+    ? { outcome, sha }
+    : undefined;
 }
 
 function recordAddressedOutcome(

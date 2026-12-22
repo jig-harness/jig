@@ -285,7 +285,16 @@ accepted, then reply and record in one call:
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/thread-reply.md -- bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread <threadId> [PR]
 ```
 
-A summary-only finding is held through `drive-state.ts`'s `hold` verb as a finding. When
+A summary-only finding is held through `drive-state.ts`'s `hold` verb as a finding.
+**Repeated summary-only findings: no third identical answer; verify, then park.**
+Drive state records each fix-dependent summary answer's head and whether its fix
+verified against the tree. When a re-emitted fingerprint already has verified
+answers at two distinct heads — or is body-sourced with a verified answer that
+cannot count at its reviewed head — verify the fix on the current tree first: if
+it still verifies, park it with that history as its reason instead of answering
+again (`answer-summary-finding.ts` routes verified repeats to
+`drive-state.ts`'s `park-verified-finding` verb); if verification fails, it stays
+actionable. When
 `structuralEscalationDue` is set, step back as
 [The structural-churn park](references/round-triage.md#the-structural-churn-park)
 says. The intent-chain scope question, holds, moot replies and

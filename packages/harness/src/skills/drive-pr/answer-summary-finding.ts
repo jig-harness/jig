@@ -138,6 +138,13 @@ import {
 import { lockHeartbeatMs } from "./lib/state/lock.ts";
 import { runSummaryFindings } from "./lib/rrc-scripts.ts";
 import { summaryAnswerProblem } from "./lib/summary-answer.ts";
+import {
+  parkVerifiedCandidates,
+  parseProbeMetadata,
+  partitionAnswersForParking,
+  recordPostedFixAnswers,
+  type SummaryAnswerInput,
+} from "./lib/summary-answer-park.ts";
 import { FORGE_BODY_LIMIT } from "../../shared/records/comment-limit.ts";
 
 import {
@@ -147,13 +154,11 @@ import {
 } from "../../shared/drive/outcome.ts";
 import { SUMMARY_ANSWER_SEPARATOR } from "../../../../../plugin/shared/summary-answer-blocks.ts";
 
-interface Answer {
-  fingerprint: string;
-  outcome: Outcome;
-  reason: string;
-}
+type Answer = SummaryAnswerInput;
 
-function isAnswer(answer: unknown): answer is Answer {
+function isBatchEntry(
+  answer: unknown,
+): answer is Omit<Answer, "verified"> & { verified?: boolean } {
   return (
     typeof answer === "object" &&
     answer !== null &&
@@ -162,7 +167,8 @@ function isAnswer(answer: unknown): answer is Answer {
     "outcome" in answer &&
     isOutcome(answer.outcome) &&
     "reason" in answer &&
-    typeof answer.reason === "string"
+    typeof answer.reason === "string" &&
+    (!("verified" in answer) || typeof answer.verified === "boolean")
   );
 }
 
@@ -176,17 +182,22 @@ function parseBatch(raw: string): Answer[] {
   if (
     !Array.isArray(parsed) ||
     parsed.length === 0 ||
-    !parsed.every(isAnswer)
+    !parsed.every(isBatchEntry)
   ) {
     fail(
       2,
-      "answer-summary-finding.ts: --batch expects a non-empty array of { fingerprint, outcome, reason }",
+      "answer-summary-finding.ts: --batch expects a non-empty array of { fingerprint, outcome, reason, verified? }",
     );
   }
   if (new Set(parsed.map((item) => item.fingerprint)).size !== parsed.length) {
     fail(2, "answer-summary-finding.ts: --batch expects distinct fingerprints");
   }
-  return parsed;
+  return parsed.map((item) => ({
+    fingerprint: item.fingerprint,
+    outcome: item.outcome,
+    reason: item.reason,
+    verified: item.verified ?? true,
+  }));
 }
 
 function options() {
@@ -199,6 +210,7 @@ function options() {
         fingerprint: { type: "string", multiple: true, default: [] },
         outcome: { type: "string", default: "" },
         "pushed-sha": { type: "string", default: "" },
+        unverified: { type: "boolean", default: false },
       },
     });
     return {
@@ -206,6 +218,7 @@ function options() {
       fingerprints: values.fingerprint,
       outcome: values.outcome,
       pushedSha: values["pushed-sha"],
+      verified: !values.unverified,
       requestedPr: positionals.at(-1) ?? "",
     };
   } catch (error) {
@@ -248,7 +261,8 @@ function validateBacklogAnswerScope(
 }
 
 export async function main(): Promise<number> {
-  const { batch, fingerprints, outcome, pushedSha, requestedPr } = options();
+  const { batch, fingerprints, outcome, pushedSha, verified, requestedPr } =
+    options();
 
   if (!batch && !isOutcome(outcome)) {
     fail(
@@ -301,6 +315,7 @@ export async function main(): Promise<number> {
         fingerprint,
         outcome: outcome as Outcome,
         reason: raw,
+        verified,
       }));
 
   for (const { fingerprint, reason } of answers) {
@@ -488,21 +503,41 @@ export async function main(): Promise<number> {
   const unanswered = new Set(report.unaddressed);
   const stickyRound =
     "round" in report && typeof report.round === "number" ? report.round : null;
-  const toPost = answers.filter((answer) => unanswered.has(answer.fingerprint));
-  if (toPost.length === 0) {
+  const probeMeta = parseProbeMetadata(report as Record<string, unknown>);
+  const { toPark, remaining } = await partitionAnswersForParking(
+    pr,
+    pushedSha,
+    answers,
+    probeMeta,
+  );
+  const toPost = remaining.filter((answer) =>
+    unanswered.has(answer.fingerprint),
+  );
+  if (toPost.length === 0 && toPark.length === 0) {
+    const recCode = await recordPostedFixAnswers(pr, pushedSha, remaining);
+    if (recCode !== 0) return recCode;
     console.error(
       `answer-summary-finding.ts: every fingerprint in this call already carries a live 'drive-pr-addressed' marker on PR #${pr} — treating as already dispatched by an earlier pass and skipping the duplicate post (idempotent no-op).`,
     );
     return 0;
   }
-  const alreadyAnswered = answers.filter(
+  const alreadyAnswered = remaining.filter(
     (answer) => !unanswered.has(answer.fingerprint),
   );
-  if (!batch && alreadyAnswered.length > 0) {
+  if (!batch && alreadyAnswered.length > 0 && toPost.length > 0) {
     fail(
       2,
       `answer-summary-finding.ts: refusing a MIXED batch — ${alreadyAnswered.map((item) => item.fingerprint).join(" ")} already carry a live marker, but ${toPost.map((item) => item.fingerprint).join(" ")} do not. Posting now would either re-answer the already-marked ones or leave their reasoning inconsistent with a partial comment. Retry with only the still-unanswered fingerprint(s): ${toPost.map((item) => item.fingerprint).join(" ")}`,
     );
+  }
+  if (toPost.length === 0) {
+    const recCode = await recordPostedFixAnswers(
+      pr,
+      pushedSha,
+      alreadyAnswered,
+    );
+    if (recCode !== 0) return recCode;
+    return parkVerifiedCandidates(pr, pushedSha, toPark, probeMeta);
   }
 
   const roundSuffix = stickyRound === null ? "" : `#${stickyRound}`;
@@ -651,7 +686,16 @@ export async function main(): Promise<number> {
     }
   }
   process.stdout.write(post.stdout);
-  return post.code;
+  if (post.code !== 0) return post.code;
+  const recCode = await recordPostedFixAnswers(pr, pushedSha, [
+    ...alreadyAnswered,
+    ...toPost,
+  ]);
+  if (recCode !== 0) return recCode;
+  if (toPark.length > 0) {
+    return parkVerifiedCandidates(pr, pushedSha, toPark, probeMeta);
+  }
+  return 0;
 }
 
 if (import.meta.main) runMain("answer-summary-finding.ts", main);
