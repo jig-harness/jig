@@ -493,9 +493,10 @@ outlives the session that spawned it, so its console is not where you look:
   only when the labels disagree; a refusal is one `labels:` line on stderr
   and never changes the exit. A pass never writes a state label. Where
   `issue_tracker.states.blocked` is set, the same write moves each item the
-  pull request links (`Closes`/`Refs <KEY>`) to `blocked` on a `parked`
-  stop, with each park's class and reason, and back to the state it left
-  on `driving` (`shared/pickup/blocked-move.ts`), under the same
+  pull request links (`Closes`/`Refs <KEY>`) to `blocked` when the canonical
+  ledger class projects to `parked` (not for the `stale` or `re-armable`
+  label override), with each park's class and reason, and back to the state
+  it left on `driving`, `converged` or `stale` (`shared/pickup/blocked-move.ts`), under the same
   rules; a pass never moves one.
 - **Relocating the state dir** — `$DRIVE_PR_STATE_DIR` relocates the state
   root: the database and one `<clone-key>/` directory per clone (the hash of
