@@ -24,6 +24,7 @@ import { recentDays, visibleHosts } from "./query.ts";
 import { priorityMark } from "./record-presentation.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
+import { utcText } from "./wall-time.ts";
 
 /** Pages of recently closed work one read may take before it counts as partial. */
 const CLOSED_PAGES_MAX = 5;
@@ -101,9 +102,9 @@ function hostRow(
   const metrics = host.metrics24h;
   const name = h("b", "act-name", host.displayName);
   if (!metrics) {
-    const since = new Date(now - DAY_MS);
+    const since = now - DAY_MS;
     const time = h("time", "", activityTime.format(since));
-    time.dateTime = since.toISOString();
+    time.dateTime = utcText(since);
     return h(
       "div",
       "act-row",
@@ -499,16 +500,18 @@ export class Activity {
       : "Some recently closed work is missing";
   }
 
+  #followEpicSelection(epics: readonly Epic[]): void {
+    if (!this.#followSelection || !this.#selected) return;
+    const row = this.#state.view?.rows.get(this.#selected);
+    const parent = epicForSelection(this.#selected, row, epics);
+    if (!parent) return;
+    this.#epicId = parent.id;
+    this.#followSelection = false;
+  }
+
   #renderEpics(): boolean {
     const epics = this.#counted();
-    if (this.#followSelection && this.#selected) {
-      const row = this.#state.view?.rows.get(this.#selected);
-      const parent = epicForSelection(this.#selected, row, epics);
-      if (parent) {
-        this.#epicId = parent.id;
-        this.#followSelection = false;
-      }
-    }
+    this.#followEpicSelection(epics);
     const epic = epics.find(({ id }) => id === this.#epicId) ?? busiest(epics);
     if (!epic) return false;
     this.#epicId = epic.id;

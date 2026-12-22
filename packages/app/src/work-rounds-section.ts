@@ -335,6 +335,19 @@ function readingNodes(round: WorkRound): (Node | string)[] {
   ];
 }
 
+function roundKey(rounds: readonly WorkRound[]): HTMLElement {
+  const hasOpenComments = rounds.some(
+    ({ openComments }) => openComments?.kind === "measured",
+  );
+  return h(
+    "div",
+    "wr-key",
+    h("span", "wr-key-comments", "New comments"),
+    hasOpenComments && h("span", "wr-key-open", "Still open"),
+    h("span", "wr-key-threads", "Open threads at round"),
+  );
+}
+
 export class WorkRoundsSection {
   readonly root = h("section", "wr-section");
   readonly #viewer: LiveViewer;
@@ -527,14 +540,7 @@ export class WorkRoundsSection {
         ? [h("p", "checking-text", this.#problem)]
         : []),
       ...(note ? [h("p", "muted wr-note", note)] : []),
-      h(
-        "div",
-        "wr-key",
-        h("span", "wr-key-comments", "New comments"),
-        rounds.some(({ openComments }) => openComments?.kind === "measured") &&
-          h("span", "wr-key-open", "Still open"),
-        h("span", "wr-key-threads", "Open threads at round"),
-      ),
+      roundKey(rounds),
       h(
         "div",
         "wr-plot-wrap",
