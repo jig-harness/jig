@@ -533,15 +533,36 @@ export function commentsByRound(
   });
 }
 
+/** The comments the latest whole read still shows in open threads. */
+export function currentlyOpenComments(
+  pages: readonly ReviewPageFact[],
+  threads: readonly ThreadFact[],
+): ReadonlySet<string> | undefined {
+  const page = pages.at(-1);
+  if (!page?.complete || !page.threadIds) return undefined;
+  const latest = new Map(threads.map((thread) => [thread.threadId, thread]));
+  const comments = new Set<string>();
+  for (const id of page.threadIds) {
+    const thread = latest.get(id);
+    if (!thread) return undefined;
+    if (thread.resolved) continue;
+    for (const comment of thread.comments)
+      comments.add(canonicalJson([id, comment.id]));
+  }
+  return comments;
+}
+
 export function reviewMeasures(
   span: RoundSpan,
   pages: readonly ReviewPageFact[],
   threads: readonly ThreadFact[],
   { found, isUnsure }: RoundComments,
   findingTimes: readonly number[],
+  current: ReadonlySet<string> | undefined,
 ): {
   readonly newComments: RoundMeasuredCount;
   readonly openThreads: RoundMeasuredCount;
+  readonly openComments: RoundMeasuredCount;
   readonly readLater?: true;
 } {
   const page = coveringReviewPage(pages, span);
@@ -553,6 +574,7 @@ export function reviewMeasures(
     return {
       newComments: ABSENT,
       openThreads: ABSENT,
+      openComments: ABSENT,
     };
   const active = page ? latestThreadsInSpan(threads, span, page) : [];
   const findingCount = findingTimes.filter((ms) => inSpan(ms, span)).length;
@@ -560,6 +582,10 @@ export function reviewMeasures(
     newComments: isUnsure
       ? ABSENT
       : { kind: "measured", count: found.size + findingCount },
+    openComments:
+      current && !isUnsure
+        ? { kind: "measured", count: found.intersection(current).size }
+        : ABSENT,
     // Nothing says later when a thread was resolved.
     openThreads: page
       ? { kind: "measured", count: active.filter((t) => !t.resolved).length }
@@ -577,6 +603,7 @@ function toWorkRound(
   threads: readonly ThreadFact[],
   comments: RoundComments,
   findingTimes: readonly number[],
+  current: ReadonlySet<string> | undefined,
   checkFailures: ReadonlyMap<string, number>,
 ): WorkRound {
   const purged = purgeOf(tx, repoBoundary, span.startedAtMs);
@@ -589,6 +616,7 @@ function toWorkRound(
       endedAtMs: span.endedAtMs,
       newComments: withdrawn,
       openThreads: withdrawn,
+      openComments: withdrawn,
       failures: withdrawn,
       conflicts: withdrawn,
     };
@@ -601,16 +629,18 @@ function toWorkRound(
       endedAtMs: span.endedAtMs,
       newComments: WITHHELD,
       openThreads: WITHHELD,
+      openComments: WITHHELD,
       failures: WITHHELD,
       conflicts: WITHHELD,
     };
   }
-  const { newComments, openThreads, readLater } = reviewMeasures(
+  const { newComments, openThreads, openComments, readLater } = reviewMeasures(
     span,
     pages,
     threads,
     comments,
     findingTimes,
+    current,
   );
   const failed = checkFailures.get(span.headSha);
   const failures: RoundMeasuredCount =
@@ -626,6 +656,7 @@ function toWorkRound(
     endedAtMs: span.endedAtMs,
     newComments,
     openThreads,
+    openComments,
     failures,
     conflicts,
     ...(readLater ? { readLater } : {}),
@@ -673,6 +704,7 @@ export function readWorkRounds(
   );
   const threads = readThreads(tx, pullRef);
   const commentsOf = commentsByRound(threads, allSpans);
+  const current = currentlyOpenComments(pages, threads);
   const findingTimes = readFindingTimes(tx, pullRef);
   const checkFailures = readCheckFailures(
     tx,
@@ -697,6 +729,7 @@ export function readWorkRounds(
         threads,
         commentsOf(span),
         findingTimes,
+        current,
         checkFailures,
       ),
     ),

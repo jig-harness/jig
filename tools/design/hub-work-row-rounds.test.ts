@@ -205,6 +205,42 @@ test("a row carries its rounds, tells zero from unread, and changes when a round
   expect(await roundsOf(hub, workId)).toEqual(after);
 });
 
+test("current open comments follow their original round and change after resolution", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  const [, , headSha] = await threeRounds(hub, 7, base);
+  const workId = pullId(7);
+  const headers = { ...asking, "x-jig-review-open-comments": "1" };
+  const first = reviewThread("t-1", [base + HOUR + 1_000, base + HOUR + 2_000]);
+  const newest = { prNumber: 7, headSha, observedAtMs: base + 8 * HOUR };
+  await commitReview(hub, WIDGETS, newest, [first]);
+
+  const check = async (count: number) => {
+    for (const row of (await rowsOf(hub, workId, headers)).rows)
+      expect(row?.reviewRounds?.openComments).toEqual([count, 0, 0]);
+    const reply = await read<WorkRoundsReply["payload"]>(
+      hub,
+      WORK_ROUNDS_PATH,
+      "work.rounds",
+      { workId },
+      headers,
+    );
+    expect(reply.rounds.map(({ openComments }) => openComments)).toEqual(
+      [count, 0, 0].map((count) => ({ kind: "measured", count })),
+    );
+  };
+  await check(2);
+  await commitReview(
+    hub,
+    WIDGETS,
+    { ...newest, observedAtMs: newest.observedAtMs + 1 },
+    [{ ...first, threadRevision: 2, resolved: true }],
+  );
+  await check(0);
+  expect(await roundsOf(hub, workId)).not.toHaveProperty("openComments");
+});
+
 test("a burst coalesces by row and stays off a feed that did not ask for rounds", async () => {
   using scratch = enrollmentScratch();
   await using hub = await opened(scratch);

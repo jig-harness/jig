@@ -1,11 +1,12 @@
 import { expect, spyOn, test } from "bun:test";
 import type { WorkRoundsPayload } from "@jig/protocol/work-rounds";
 import { type LiveState, LiveViewer } from "../live-viewer.ts";
+import { roundsCell } from "../round-spark.ts";
 import { ViewerError, ViewerProtocol } from "../protocol.ts";
 import { WorkRoundsSection } from "../work-rounds-section.ts";
 import { browser } from "./binding.ts";
 import { until, useDocument } from "./dom.ts";
-import { hello, NOW, scope, snapshot } from "./fixtures.ts";
+import { hello, NOW, ready, scope, snapshot } from "./fixtures.ts";
 
 useDocument();
 
@@ -66,6 +67,7 @@ test("WorkRoundsSection renders rounds plot, distinguishes measured zero from un
         endedAtMs: NOW - 2 * HOUR,
         newComments: { kind: "measured", count: 4 },
         openThreads: { kind: "measured", count: 2 },
+        openComments: { kind: "measured", count: 1 },
         failures: { kind: "measured", count: 1 },
         conflicts: { kind: "measured", count: 1 },
       },
@@ -97,6 +99,7 @@ test("WorkRoundsSection renders rounds plot, distinguishes measured zero from un
     section.update(state, "pull:github.com:123:7");
     await until(() => section.root.querySelector("svg.wr-svg") !== null);
 
+    expect(section.root.querySelector("rect.wr-bar-open")).not.toBeNull();
     // Defaults to latest round (Round 3 = unread gap, never zero!).
     expect(section.root.textContent).toContain("3 rounds");
     expect(section.root.textContent).toContain("4 comments (partial)");
@@ -309,3 +312,20 @@ test.each([60, 500])(
     }
   },
 );
+
+test("the row chart distinguishes currently open comments from historical totals", () => {
+  const cell = roundsCell({
+    ...ready,
+    reviewRounds: {
+      count: 3,
+      newComments: [5, 3, 0],
+      openComments: [1, "absent", 0],
+      comments: 8,
+      openThreads: 1,
+    },
+  });
+  expect(cell.querySelectorAll(".round-bar-open")).toHaveLength(1);
+  expect(cell.querySelector("svg")?.getAttribute("aria-label")).toContain(
+    "1 open",
+  );
+});

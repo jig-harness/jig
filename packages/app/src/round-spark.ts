@@ -19,17 +19,23 @@ const said = (count: Count) =>
 /** Fewer rounds than this keep the width of a bar, so rows compare. */
 const SLOTS = 14;
 
-function label({ count, newComments }: Rounds): string {
+function label({ count, newComments, openComments }: Rounds): string {
   const shown = newComments.length;
   const which =
     shown < count
       ? `New comments in the latest ${shown} of ${count} rounds`
       : "New comments per round";
-  return `${which}: ${newComments.map(said).join(", ")}`;
+  const byRound = newComments.map((count, index) => {
+    const open = openComments?.[index];
+    return open === undefined
+      ? said(count)
+      : `${said(count)} (${said(open)} open)`;
+  });
+  return `${which}: ${byRound.join(", ")}`;
 }
 
 function spark(rounds: Rounds): SVGSVGElement {
-  const { newComments } = rounds;
+  const { newComments, openComments } = rounds;
   const unit = 99 / Math.max(SLOTS, newComments.length);
   const peak = Math.max(
     1,
@@ -44,16 +50,25 @@ function spark(rounds: Rounds): SVGSVGElement {
   for (const [index, count] of newComments.entries()) {
     if (typeof count !== "number") continue;
     const height = Math.max(1, (count * 22) / peak);
-    chart.append(
+    const open = openComments?.[index];
+    const openHeight =
+      typeof open === "number" && count > 0
+        ? (height * Math.min(count, open)) / count
+        : 0;
+    const rect = (bottom: number, size: number, kind: string) =>
       svg("rect", {
         x: index * unit,
-        y: 23 - height,
+        y: bottom - size,
         width: unit * 0.72,
-        height,
-        rx: 0.7,
-        class: count ? "round-bar" : "round-bar zero",
-      }),
-    );
+        height: size,
+        class: `round-bar${kind}`,
+      });
+    if (height > openHeight)
+      chart.append(rect(23, height - openHeight, count ? "" : " zero"));
+    if (openHeight > 0)
+      chart.append(
+        rect(23 - (height - openHeight), openHeight, " round-bar-open"),
+      );
   }
   return chart;
 }

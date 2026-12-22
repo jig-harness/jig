@@ -8,12 +8,14 @@
 .act-toggle[aria-expanded="true"] .icon:last-child { transform: rotate(180deg); }
 .act-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 10px; }
 .act-top h2 { font-size: 17px; }
-.act-top select { max-width: 100%; min-height: 34px; padding: 5px 8px; background: var(--raised); text-overflow: ellipsis; }
-.act-chart { display: grid; grid-template-columns: fit-content(34%) minmax(0, 1fr) auto auto; align-content: center; gap: 0 8px; min-height: 75px; }
-.act-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 25px; }
-.act-row :is(strong, span) { text-align: end; }
+.act-chart { display: grid; gap: 8px; }
+.act-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: baseline; gap: 3px 10px; }
+.act-name { grid-row: span 2; overflow-wrap: anywhere; }
+.act-measure { display: grid; grid-column: 2; grid-template-columns: 3.8rem minmax(0, 1fr) auto; align-items: center; gap: 4px 6px; }
+.act-measure strong, .act-breakdown { text-align: end; }
+.act-breakdown { grid-column: 2 / -1; }
 .act-row span, .act-key, .act-note { color: var(--muted); font-size: 12px; }
-.act-row .act-stale { grid-column: 2 / -1; color: var(--warning); text-align: start; }
+.act-row .act-stale { grid-column: 2; color: var(--warning); }
 .act-track { display: flex; height: 11px; overflow: hidden; border-radius: 3px; background: var(--raised); }
 .act-track i { height: 100%; border-inline-end: 1px solid var(--panel); }
 .act-key { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; margin-block-start: 8px; }
@@ -48,10 +50,9 @@
   .act-panels { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-block-start: 8px; }
   .act-panels[data-open="false"] { display: none; }
   .act-panels > section { padding: 12px; }
-  .act-top select { min-height: 44px; }
   .act-coverage { margin-inline-start: 0; }
   .act-note { margin-block-end: 6px; }
-  .act-chart { gap: 0 5px; }
+  .act-row { grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); }
   .act summary { padding: 8px 0; }
 }
 

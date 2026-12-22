@@ -129,16 +129,23 @@ function appendCommentBar(
 ): void {
   if (r.newComments.kind === "measured") {
     const hPx = Math.max(2, 121 - y(r.newComments.count));
-    svg.append(
+    const count = r.newComments.count;
+    const open = r.openComments;
+    const openHeight =
+      open?.kind === "measured" && count > 0
+        ? (hPx * Math.min(count, open.count)) / count
+        : 0;
+    const rect = (bottom: number, height: number, kind: string) =>
       svgEl("rect", {
         x: cx - barW / 2,
-        y: 121 - hPx,
+        y: bottom - height,
         width: barW,
-        height: hPx,
-        rx: 1.5,
-        class: selected ? "wr-bar wr-bar-active" : "wr-bar",
-      }),
-    );
+        height,
+        class: `wr-bar${selected ? " wr-bar-active" : ""}${kind}`,
+      });
+    if (hPx > openHeight) svg.append(rect(121, hPx - openHeight, ""));
+    if (openHeight > 0)
+      svg.append(rect(121 - (hPx - openHeight), openHeight, " wr-bar-open"));
     return;
   }
   svg.append(svgEl("text", { x: cx, y: 112, class: "wr-mark wr-muted" }, "?"));
@@ -307,6 +314,10 @@ function outcomeClass(value: RoundMeasuredCount, found: string): string {
 function readingNodes(round: WorkRound): (Node | string)[] {
   return [
     h("b", "", formatCount(round.newComments, "new comment")),
+    ...(round.openComments?.kind === "measured" &&
+    round.newComments.kind === "measured"
+      ? [` (${round.openComments.count} still open)`]
+      : []),
     " · ",
     h("b", "", formatCount(round.openThreads, "open thread")),
     h("br"),
@@ -520,7 +531,9 @@ export class WorkRoundsSection {
         "div",
         "wr-key",
         h("span", "wr-key-comments", "New comments"),
-        h("span", "wr-key-threads", "Open threads"),
+        rounds.some(({ openComments }) => openComments?.kind === "measured") &&
+          h("span", "wr-key-open", "Still open"),
+        h("span", "wr-key-threads", "Open threads at round"),
       ),
       h(
         "div",
