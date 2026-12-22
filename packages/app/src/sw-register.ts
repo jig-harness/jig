@@ -65,22 +65,6 @@ function isRelayRegistration(
   );
 }
 
-async function clearBuckets(
-  caches: CacheStorageClearLike | undefined,
-  keepBuilds = false,
-): Promise<void> {
-  if (!caches) return;
-  const names = await caches.keys();
-  await Promise.all(
-    names
-      .filter(
-        (name) =>
-          isRelayCacheName(name) && !(keepBuilds && isRelayBuildCache(name)),
-      )
-      .map((name) => caches.delete(name)),
-  );
-}
-
 export type SyncOutcome = "registered" | "off" | "unavailable";
 
 export interface FeedReleaseState {
@@ -94,6 +78,52 @@ export interface DashboardReleaseAdopter {
   noteSync(outcome: SyncOutcome): void;
 }
 
+async function clearBuckets(
+  caches: CacheStorageClearLike | undefined,
+  keepBuilds = false,
+): Promise<boolean> {
+  if (!caches) return true;
+  const names = await caches.keys();
+  const targets = names.filter(
+    (name) =>
+      isRelayCacheName(name) && !(keepBuilds && isRelayBuildCache(name)),
+  );
+  const results = await Promise.all(targets.map((name) => caches.delete(name)));
+  return results.every(Boolean);
+}
+
+const SYNC_FETCH_TIMEOUT_MS = 6_000;
+
+function syncFetchSignal(): AbortSignal | undefined {
+  return typeof AbortSignal !== "undefined" &&
+    typeof AbortSignal.timeout === "function"
+    ? AbortSignal.timeout(SYNC_FETCH_TIMEOUT_MS)
+    : undefined;
+}
+
+async function disableRelayWorkers(
+  env: ServiceWorkerSyncEnv,
+): Promise<boolean> {
+  let cleaned = true;
+  try {
+    const registrations = await env.serviceWorker.getRegistrations();
+    const outcomes = await Promise.all(
+      registrations
+        .filter(isRelayRegistration)
+        .map((registration) => registration.unregister().catch(() => false)),
+    );
+    if (outcomes.some((ok) => !ok)) cleaned = false;
+  } catch {
+    cleaned = false;
+  }
+  try {
+    await clearBuckets(env.caches);
+  } catch {
+    cleaned = false;
+  }
+  return cleaned;
+}
+
 /**
  * Checks `/sw.js` against the server and either registers it, switches it off
  * permanently when the server sends `X-Jig-Service-Worker: off` (or `404`), or
@@ -104,11 +134,13 @@ export async function syncServiceWorker(
 ): Promise<SyncOutcome> {
   let response: Response;
   try {
+    const signal = syncFetchSignal();
     response = await env.fetch("/sw.js", {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
       redirect: "error",
+      ...(signal ? { signal } : {}),
     });
   } catch {
     return "unavailable";
@@ -118,16 +150,7 @@ export async function syncServiceWorker(
     response.headers.get(SERVICE_WORKER_OFF_HEADER)?.trim().toLowerCase() ===
       "off";
   if (off) {
-    const registrations = await env.serviceWorker
-      .getRegistrations()
-      .catch(() => [] as readonly ServiceWorkerRegistrationLike[]);
-    await Promise.all(
-      registrations
-        .filter(isRelayRegistration)
-        .map((registration) => registration.unregister().catch(() => false)),
-    );
-    await clearBuckets(env.caches).catch(() => undefined);
-    return "off";
+    return (await disableRelayWorkers(env)) ? "off" : "unavailable";
   }
   if (!response.ok) return "unavailable";
   try {
@@ -148,6 +171,7 @@ const ADOPT_MS = 10_000;
 const OUTAGE_MIN_MS = 5_000;
 const RECOVERY_CHECK_COOLDOWN_MS = 10_000;
 const RELOAD_COOLDOWN_MS = 10_000;
+const MAX_RECOVERY_RETRIES = 2;
 const WAITING_NUDGE_MS = 250;
 const MAX_WAITING_NUDGES = 20;
 const RELOAD_GUARD_KEY = "jig-relay-reload";
@@ -364,6 +388,28 @@ export function busyHere(page: Pick<Document, "querySelectorAll">): boolean {
   ].some(({ value, defaultValue }) => value !== defaultValue);
 }
 
+function watchInstallFailure(
+  worker: ServiceWorkerLike | null | undefined,
+  onFailed: () => void,
+): void {
+  if (!worker?.addEventListener || worker.state !== "installing") return;
+  const onState = () => {
+    if (worker.state === "redundant") {
+      worker.removeEventListener?.("statechange", onState);
+      onFailed();
+    } else if (worker.state !== "installing") {
+      worker.removeEventListener?.("statechange", onState);
+    }
+  };
+  worker.addEventListener("statechange", onState);
+}
+
+function unrefTimeout(timer: ReturnType<typeof setTimeout>): void {
+  if (typeof timer === "object" && timer !== null && "unref" in timer) {
+    (timer as { unref(): void }).unref();
+  }
+}
+
 export interface AdoptReleasesEnv {
   readonly page: Pick<
     Document,
@@ -383,6 +429,7 @@ export interface AdoptReleasesEnv {
   readonly storage?: SessionStorageLike | null;
   readonly wasReload?: () => boolean;
   readonly isOnline?: () => boolean;
+  readonly retryCooldownMs?: number;
 }
 
 /** Reloads a page whose worker was replaced by a newer release, for a short
@@ -407,6 +454,7 @@ export function adoptDashboardReleases(
   if (!reloadNav) clearReloadGuard(storage);
   const previousGuard = reloadNav ? readReloadGuard(storage) : undefined;
 
+  const retryCooldownMs = env.retryCooldownMs ?? RECOVERY_CHECK_COOLDOWN_MS;
   let own = container.controller;
   let ownBuild = pageBuild;
   let adoptUntilMs = fromDevice ? deviceNow() + ADOPT_MS : 0;
@@ -420,14 +468,27 @@ export function adoptDashboardReleases(
   let lastSyncOkAtMs = 0;
   let recoveryInFlight = false;
   let checkedTarget: string | undefined;
-  let lastCheckAtMs = -RECOVERY_CHECK_COOLDOWN_MS;
+  let lastCheckAtMs = -retryCooldownMs;
+  let failedAttempts = 0;
+  let hasDeferred = false;
+  let deferredTarget: string | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
+  const cancelRetry = () => {
+    hasDeferred = false;
+    deferredTarget = undefined;
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+  };
   const triggerReload = (target = pendingTarget) => {
     const now = deviceNow();
     if (reloading || now > adoptUntilMs || busyHere(page)) return;
     const from = ownBuild ?? "";
     const to = target ?? "";
     if (!canReloadWithGuard(previousGuard, from, to, now)) return;
+    cancelRetry();
     reloading = true;
     writeReloadGuard(storage, { from, to, at: now });
     env.reload();
@@ -467,47 +528,69 @@ export function adoptDashboardReleases(
   };
   const finishOff = () => {
     checkedTarget = "off";
+    failedAttempts = 0;
     if (!fromDevice) return;
     staleBuild = true;
     pendingTarget = "off";
     adoptUntilMs = deviceNow() + ADOPT_MS;
     triggerReload("off");
   };
-  const finishUpdated = (target: string | undefined) => {
-    if (target !== undefined) checkedTarget = target;
+  const finishUpdated = (
+    target: string | undefined,
+    reg?: ServiceWorkerRegistrationLike,
+  ) => {
+    failedAttempts = 0;
+    if (target !== undefined) {
+      checkedTarget = target;
+      watchInstallFailure(reg?.installing, () => {
+        if (checkedTarget === target) checkedTarget = undefined;
+      });
+    }
     initialSyncFailed = false;
     adoptUntilMs = deviceNow() + ADOPT_MS;
     adopt();
     queryCurrentBuild();
   };
-  const syncAndAdopt = async (target: string | undefined): Promise<void> => {
+  const syncAndAdopt = async (target: string | undefined): Promise<boolean> => {
     const outcome = await runSync();
     if (outcome === "off") {
       finishOff();
-      return;
+      return true;
     }
-    if (outcome !== "registered") return;
-    if ((await env.update()) !== false) finishUpdated(target);
+    if (outcome !== "registered") return false;
+    const ok = (await env.update()) !== false;
+    if (ok) {
+      const reg = await container.getRegistration?.("/").catch(() => undefined);
+      finishUpdated(target, reg);
+    }
+    return ok;
   };
-  const updateNamedBuild = async (target: string): Promise<void> => {
+  const updateNamedBuild = async (target: string): Promise<boolean> => {
     const reg = await container.getRegistration?.("/").catch(() => undefined);
-    if (!reg) {
-      await syncAndAdopt(target);
-      return;
-    }
+    if (!reg) return await syncAndAdopt(target);
     watchRegistration(reg);
-    if ((await env.update()) !== false) finishUpdated(target);
+    const ok = (await env.update()) !== false;
+    if (ok) finishUpdated(target, reg);
+    return ok;
   };
-  const performRecovery = async (target: string | undefined): Promise<void> => {
-    if (target === "off") {
-      if ((await runSync()) === "off") finishOff();
-      return;
+  const disableOff = async (): Promise<boolean> => {
+    if (!fromDevice && ownBuild === undefined) {
+      const reg = await container.getRegistration?.("/").catch(() => undefined);
+      if (!reg) {
+        checkedTarget = "off";
+        return true;
+      }
     }
-    if (target !== undefined) {
-      await updateNamedBuild(target);
-      return;
-    }
-    await syncAndAdopt(undefined);
+    if ((await runSync()) !== "off") return false;
+    finishOff();
+    return true;
+  };
+  const performRecovery = async (
+    target: string | undefined,
+  ): Promise<boolean> => {
+    if (target === "off") return await disableOff();
+    if (target !== undefined) return await updateNamedBuild(target);
+    return await syncAndAdopt(undefined);
   };
   const hasMovedController = () => {
     own ??= container.controller;
@@ -516,11 +599,38 @@ export function adoptDashboardReleases(
       Boolean(own && container.controller && container.controller !== own)
     );
   };
+  const scheduleDeferred = (target: string | undefined, delayMs: number) => {
+    if (failedAttempts >= MAX_RECOVERY_RETRIES) return;
+    deferredTarget = target;
+    hasDeferred = true;
+    if (retryTimer !== undefined) return;
+    retryTimer = setTimeout(
+      () => {
+        retryTimer = undefined;
+        if (!hasDeferred) return;
+        const nextTarget = deferredTarget;
+        hasDeferred = false;
+        deferredTarget = undefined;
+        void recover(nextTarget);
+      },
+      Math.max(0, delayMs),
+    );
+    unrefTimeout(retryTimer);
+  };
   const recover = async (target: string | undefined): Promise<void> => {
-    if (reloading || recoveryInFlight) return;
+    if (reloading) return;
     if (target !== undefined && checkedTarget === target) return;
+    if (recoveryInFlight) {
+      deferredTarget = target;
+      hasDeferred = true;
+      return;
+    }
     const now = deviceNow();
-    if (now - lastCheckAtMs < RECOVERY_CHECK_COOLDOWN_MS) return;
+    const remaining = retryCooldownMs - (now - lastCheckAtMs);
+    if (remaining > 0) {
+      scheduleDeferred(target, remaining);
+      return;
+    }
     if (target !== "off" && hasMovedController()) {
       adoptUntilMs = now + ADOPT_MS;
       pendingTarget = target;
@@ -532,30 +642,34 @@ export function adoptDashboardReleases(
     pendingTarget = target;
     adoptUntilMs = now + ADOPT_MS;
     try {
-      await performRecovery(target);
+      const ok = await performRecovery(target);
+      if (!ok) failedAttempts += 1;
     } finally {
       recoveryInFlight = false;
+      if (hasDeferred && !reloading) {
+        const wait = retryCooldownMs - (deviceNow() - lastCheckAtMs);
+        scheduleDeferred(deferredTarget, wait);
+      }
     }
   };
   const shouldCheckMismatch = (hadOutage: boolean) =>
     hadOutage ||
     initialSyncFailed ||
-    (!syncInFlight &&
-      deviceNow() - lastSyncOkAtMs >= RECOVERY_CHECK_COOLDOWN_MS);
+    (!syncInFlight && deviceNow() - lastSyncOkAtMs >= retryCooldownMs);
   const checkServedOnLive = (served: string, hadOutage: boolean) => {
     if (served === "off") {
-      if (fromDevice || ownBuild !== undefined) {
-        if (shouldCheckMismatch(hadOutage)) void recover("off");
-      }
+      if (shouldCheckMismatch(hadOutage)) void recover("off");
       return;
     }
     if (ownBuild === undefined) {
       ownBuild = served;
       return;
     }
-    if (served !== ownBuild && shouldCheckMismatch(hadOutage)) {
-      void recover(served);
+    if (served === ownBuild) {
+      cancelRetry();
+      return;
     }
+    if (shouldCheckMismatch(hadOutage)) void recover(served);
   };
   const onFeedState = (prior: FeedReleaseState, next: FeedReleaseState) => {
     const realOffline =
