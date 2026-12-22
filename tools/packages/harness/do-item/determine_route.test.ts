@@ -11,8 +11,9 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { parseCatalog } from "../../../../plugin/shared/change-areas/change-areas-catalog.ts";
 import {
   CatalogFieldError,
@@ -443,7 +444,7 @@ describe("the translation", () => {
       },
     );
     expect(pinned.delegation_model).toBe("claude-opus-5-6");
-    expect(route({ runtime: null }).delegation_model).toBeNull();
+    expect(route({ runtime: null })).not.toHaveProperty("delegation_model");
   });
 
   it("keeps Claude's family alias for an alias-only launcher", () => {
@@ -633,20 +634,24 @@ describe("determine_route.ts", () => {
   const run = (
     files: Record<string, string>,
     input: string,
-    extra: Record<string, string> = {
-      CLAUDECODE: "1",
-      CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
-    },
+    extra: Record<string, string> = { CLAUDECODE: "1" },
+    version = "2.1.354",
   ) => {
     const dir = mkdtempSync(join(tmpdir(), "determine-route-"));
     dirs.push(dir);
     for (const [name, text] of Object.entries(files))
       writeFileSync(join(dir, name), text);
+    writeFakeProgram(
+      join(dir, "claude"),
+      `#!/bin/sh\n[ "$1" = --version ] && printf '%s\\n' '${version}'\n`,
+    );
     const r = spawnSync(process.execPath, [...SCRIPT, "-"], {
       cwd: dir,
       input,
       encoding: "utf8",
       env: env({
+        CLAUDE_CONFIG_DIR: dir,
+        PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
         ...extra,
         JIG_OVERLAY: join(dir, "jig.yaml"),
         JIG_CONSUMER_ROOT: dir,
@@ -683,10 +688,12 @@ describe("determine_route.ts", () => {
   });
 
   it("keeps the family alias for a route reported on an alias-only launcher", () => {
-    const r = run({ "jig.yaml": "routing: {}\n" }, issue(["bug"]), {
-      CLAUDECODE: "1",
-      CLAUDE_CODE_EXECPATH: "",
-    });
+    const r = run(
+      { "jig.yaml": "routing: {}\n" },
+      issue(["bug"]),
+      { CLAUDECODE: "1", CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354" },
+      "",
+    );
     expectSpawnExit(r, 0);
     expect(JSON.parse(r.stdout)).toMatchObject({
       model: "sonnet",

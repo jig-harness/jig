@@ -1,9 +1,4 @@
-/**
- * Shared fake `gh` executable for the `drive-pr` test suite, compiled once per
- * worker process into a dedicated temp bin directory. All test state is read
- * dynamically from `$DRIVE_PR_FIXTURES` and environment variables, so every
- * test file in a worker safely shares one executable without rewriting it.
- */
+/** Shared drive-pr fixture commands. The fake `gh` reads each test's state from `DRIVE_PR_FIXTURES`. */
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1004,16 +999,18 @@ exit 1
 
 let cachedBinDir: string | null = null;
 
-/**
- * Return the per-worker bin directory containing the fake `gh` binary, writing
- * it once on first call inside a worker-scoped temp directory.
- */
+/** Write the fixture commands once and return the worker's bin directory. */
 export function sharedGhBinDir(): string {
   if (cachedBinDir === null) {
     const root = mkdtempSync(join(tmpdir(), "drive-pr-gh-bin-"));
     const bin = join(root, "bin");
     mkdirSync(bin, { recursive: true });
     writeFakeProgram(join(bin, "gh"), buildGhStubSource());
+    // Bare Claude commands must never resolve to the host's installed client.
+    writeFakeProgram(
+      join(bin, "claude"),
+      '#!/bin/sh\n[ "$1" = --version ] || exit 1\nprintf "%s\\n" "$CLAUDE_STUB_VERSION"\n',
+    );
     cachedBinDir = bin;
   }
   return cachedBinDir;

@@ -198,7 +198,7 @@ describe("effectivePass", () => {
     });
   });
 
-  it("keeps an own explicit model id on an alias-only launcher whose configuration names its alias", () => {
+  it("credits an explicit model ID to the command on an alias-only launcher", () => {
     const own = ["claude", "--model", "claude-sonnet-5-5", ...PASS.slice(1)];
     expect(
       effectivePass(
@@ -212,7 +212,7 @@ describe("effectivePass", () => {
     ).toEqual({
       argv: own,
       model: "claude-sonnet-5-5",
-      source: "the default, as the pass command's --model",
+      source: "the pass command's own --model",
     });
   });
 

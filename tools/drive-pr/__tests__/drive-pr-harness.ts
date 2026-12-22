@@ -369,7 +369,7 @@ export function gitCleanEnv(): Record<string, string> {
     // credential instead of the subscription sign-in it stages). Every test
     // that wants one sets it EXPLICITLY in its own `env`, which still wins.
     if (
-      /^(GIT_|DRIVE_PR_)|^(CLAUDE_PID|CLAUDE_CODE_(EXECPATH|VERSION)|ANTHROPIC_BASE_URL|JIG_PROVIDER_IDENTITY)$/.test(
+      /^(GIT_|DRIVE_PR_)|^(CLAUDE_PID|CLAUDE_STUB_VERSION|CLAUDE_CODE_(EXECPATH|VERSION)|ANTHROPIC_BASE_URL|JIG_PROVIDER_IDENTITY)$/.test(
         k,
       ) ||
       v === undefined

@@ -117,26 +117,27 @@ function settingsFiles(env: Env, cwd: string): string[] {
  * selects is not known.
  */
 function settingsEnv(path: string): Record<string, unknown> | null {
-  if (!existsSync(path)) return {};
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     swallow(error, "a settings file does not read, so the route is not known");
     return null;
   }
-  if (typeof parsed !== "object" || parsed === null) return null;
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+    return null;
   const value = (parsed as Record<string, unknown>).env;
   if (value === undefined) return {};
-  if (typeof value !== "object" || value === null) return null;
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return null;
   return value as Record<string, unknown>;
 }
 
 /**
- * Whether a Claude Code pass started in `cwd` is sent to a custom endpoint
- * or another provider: by a variable in the environment, or in the `env` of
- * the account's or the checkout's settings. Only the variable names are
- * read, never their values beyond being set.
+ * Whether a Claude Code pass started in `cwd` may use a custom endpoint
+ * or another provider. A setting in the environment or settings files can
+ * select the route, and unreadable settings leave it unknown.
  */
 export function claudeProviderRouted(
   env: Env = process.env,
@@ -147,7 +148,7 @@ export function claudeProviderRouted(
   return settingsFiles(env, cwd).some((path) => {
     const read = settingsEnv(path);
     return (
-      read !== null &&
+      read === null ||
       Object.entries(read).some(([name, value]) => routesElsewhere(name, value))
     );
   });
@@ -173,26 +174,27 @@ function settingsKeepSubscription(env: Env, cwd: string): boolean {
 }
 
 /** The longest a `--version` probe of the pass's executable may run. */
-const VERSION_PROBE_MS = 5000;
+const VERSION_PROBE_MS = 750;
 
 /**
  * The first line the pass's own `claude` executable prints for `--version`,
- * or `""` when the program is not `claude`, does not start, fails, or takes
- * longer than `VERSION_PROBE_MS`.
+ * or `""` when it does not start, fails, or takes longer than
+ * `VERSION_PROBE_MS`.
  */
 function reportedVersion(program: string, env: Env, cwd: string): string {
-  if (!/^claude(\.exe)?$/i.test(basename(program))) return "";
   const ran = spawnSync(program, ["--version"], {
     cwd,
     env,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: VERSION_PROBE_MS,
+    killSignal: "SIGKILL",
+    maxBuffer: 4096,
   });
   if (ran.error !== undefined || ran.status !== 0) {
     swallow(
       ran.error ?? new Error((ran.stderr ?? "").slice(-500)),
-      "the pass's claude reports no version, so its path or variables decide",
+      "the pass's claude did not report its version",
     );
     return "";
   }
@@ -200,28 +202,25 @@ function reportedVersion(program: string, env: Env, cwd: string): string {
 }
 
 /**
- * Whether a Claude Code subscription client's CLI takes catalog model ids:
- * the executable the pass starts names a supported release, in its path or
- * in what it prints for `--version` (else, when it reports none, the
- * client's `CLAUDE_CODE_EXECPATH` or `CLAUDE_CODE_VERSION` does), and no
- * provider account, custom endpoint, provider switch or model mapping
- * applies to the pass, in the
- * environment or in the account's or the checkout's (`cwd`) settings. A
- * provider account pins its own model or resolves its alias itself, and a
- * model mapping is the account's own choice for the alias; an alias-only
- * launcher, or a route that cannot be read, keeps the existing alias.
+ * Whether the Claude Code executable names a supported release in its path
+ * or its `--version` output, and the pass uses the subscription route and
+ * the client's default alias resolution. An unidentified launcher or an
+ * unknown route keeps the alias.
  */
 export function claudeModelIds(
-  program = "",
-  env: Record<string, string | undefined> = process.env,
+  program: string | undefined,
+  env: Env = process.env,
   cwd: string = process.cwd(),
 ): boolean {
   if (
+    program === undefined ||
+    !/^claude(\.exe)?$/i.test(basename(program)) ||
     (env.JIG_PROVIDER_IDENTITY ?? "") !== "" ||
     (env.JIG_PROVIDER_MODEL ?? "") !== "" ||
     Object.entries(env).some(
       ([name, value]) => routesElsewhere(name, value) || mapsModel(name, value),
-    )
+    ) ||
+    !settingsKeepSubscription(env, cwd)
   )
     return false;
   const minimum = CLAUDE_MODEL_ID_MIN_VERSION.split(".").map(Number) as [
@@ -229,21 +228,9 @@ export function claudeModelIds(
     number,
     number,
   ];
-  for (const candidate of [
-    program,
-    () => reportedVersion(program, env, cwd),
-    env.CLAUDE_CODE_EXECPATH ?? "",
-    env.CLAUDE_CODE_VERSION ?? "",
-  ]) {
-    const text = typeof candidate === "function" ? candidate() : candidate;
-    if (text === "") continue;
-    const version = versionOf(text);
-    if (version !== null)
-      return (
-        versionAtLeast(version, minimum) && settingsKeepSubscription(env, cwd)
-      );
-  }
-  return false;
+  const version =
+    versionOf(program) ?? versionOf(reportedVersion(program, env, cwd));
+  return version !== null && versionAtLeast(version, minimum);
 }
 
 /** The most project directories a transcript search reads. */

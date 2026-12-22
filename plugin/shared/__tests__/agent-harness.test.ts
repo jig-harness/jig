@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import {
   CLAUDE_MODEL_ID_MIN_VERSION,
   claudeCode,
@@ -300,12 +301,6 @@ describe("Claude Code's and Codex's commands", () => {
     try {
       expect(CLAUDE_MODEL_ID_MIN_VERSION).toBe("2.1.285");
       expect(
-        claudeModelIds("claude", {
-          CLAUDE_CODE_EXECPATH: "/home/me/.local/share/claude/versions/2.1.354",
-          CLAUDE_CONFIG_DIR: account,
-        }),
-      ).toBe(true);
-      expect(
         claudeModelIds("/opt/claude/versions/2.1.400/claude", {
           CLAUDE_CONFIG_DIR: account,
         }),
@@ -313,49 +308,49 @@ describe("Claude Code's and Codex's commands", () => {
     } finally {
       rmSync(account, { recursive: true, force: true });
     }
+    expect(claudeModelIds("/opt/claude/versions/2.1.200/claude")).toBe(false);
+    expect(claudeModelIds(undefined)).toBe(false);
     expect(
-      claudeModelIds("claude", {
-        CLAUDE_CODE_EXECPATH: "/home/me/.local/share/claude/versions/2.1.200",
-      }),
-    ).toBe(false);
-    expect(claudeModelIds("claude", {})).toBe(false);
-    expect(
-      claudeModelIds("claude", {
-        CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+      claudeModelIds("/opt/claude/versions/2.1.354/claude", {
         ANTHROPIC_BASE_URL: "https://gateway.example.test",
       }),
     ).toBe(false);
     expect(
-      claudeModelIds("claude", {
-        CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+      claudeModelIds("/opt/claude/versions/2.1.354/claude", {
         JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
       }),
     ).toBe(false);
     expect(
-      claudeModelIds("claude", {
-        CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+      claudeModelIds("/opt/claude/versions/2.1.354/claude", {
         CLAUDE_CODE_USE_BEDROCK: "1",
       }),
     ).toBe(false);
   });
 
-  it("asks an unversioned claude on PATH for its version before trusting an inherited path", () => {
+  it("uses the launcher on PATH even when the parent reports a version", () => {
     const bin = mkdtempSync(join(tmpdir(), "jig-claude-bin-"));
     const account = join(bin, "account");
     mkdirSync(account);
+    const writesLauncher = (body: string) =>
+      writeFakeProgram(join(bin, "claude"), `#!/bin/sh\n${body}\n`);
     const reports = (version: string) =>
-      writeFileSync(
-        join(bin, "claude"),
-        `#!/bin/sh\n[ "$1" = --version ] && echo '${version} (Claude Code)'\n`,
-        { mode: 0o755 },
-      );
+      writesLauncher(`[ "$1" = --version ] && echo '${version} (Claude Code)'`);
     const ids = (env: Record<string, string> = {}) =>
-      claudeModelIds("claude", {
-        PATH: `${bin}:/usr/bin:/bin`,
-        CLAUDE_CONFIG_DIR: account,
-        ...env,
-      });
+      claudeModelIds(
+        "claude",
+        { PATH: bin, CLAUDE_CONFIG_DIR: account, ...env },
+        bin,
+      );
     try {
+      for (const script of ["exit 2", "echo unknown"]) {
+        writesLauncher(script);
+        expect(
+          ids({
+            CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+            CLAUDE_CODE_VERSION: "2.1.354",
+          }),
+        ).toBe(false);
+      }
       reports("2.1.354");
       expect(ids()).toBe(true);
       reports("2.1.200");
@@ -368,18 +363,40 @@ describe("Claude Code's and Codex's commands", () => {
     }
   });
 
+  it("bounds the time spent on a slow executable's version probe", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-claude-probe-"));
+    try {
+      const claude = writeFakeProgram(
+        join(dir, "claude"),
+        '#!/usr/bin/env bun\nawait Bun.sleep(3000); console.log("2.1.354");\n',
+      );
+      const started = performance.now();
+      expect(
+        claudeModelIds(
+          claude,
+          { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: dir },
+          dir,
+        ),
+      ).toBe(false);
+      expect(performance.now() - started).toBeLessThan(2500);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the alias when the checkout's settings route the client elsewhere or a model mapping applies", () => {
     const home = mkdtempSync(join(tmpdir(), "jig-claude-checkout-"));
     const account = join(home, "account");
     const checkout = join(home, "checkout");
     mkdirSync(account);
     mkdirSync(join(checkout, ".claude"), { recursive: true });
-    const env = {
-      CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
-      CLAUDE_CONFIG_DIR: account,
-    };
+    const env = { CLAUDE_CONFIG_DIR: account };
     const ids = (extra: Record<string, string> = {}) =>
-      claudeModelIds("", { ...env, ...extra }, checkout);
+      claudeModelIds(
+        "/opt/claude/versions/2.1.354/claude",
+        { ...env, ...extra },
+        checkout,
+      );
     const checkoutSettings = (name: string, settings: unknown) =>
       writeFileSync(join(checkout, ".claude", name), JSON.stringify(settings));
     try {
@@ -415,8 +432,7 @@ describe("Claude Code's and Codex's commands", () => {
     const settings = (text: string) =>
       writeFileSync(join(account, "settings.json"), text);
     const ids = () =>
-      claudeModelIds("claude", {
-        CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+      claudeModelIds("/opt/claude/versions/2.1.354/claude", {
         CLAUDE_CONFIG_DIR: account,
       });
     try {
@@ -438,8 +454,7 @@ describe("Claude Code's and Codex's commands", () => {
         JSON.stringify({ env: { CLAUDE_CODE_USE_FOUNDRY: "1" } }),
       );
       expect(
-        claudeModelIds("claude", {
-          CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+        claudeModelIds("/opt/claude/versions/2.1.354/claude", {
           HOME: home,
         }),
       ).toBe(false);

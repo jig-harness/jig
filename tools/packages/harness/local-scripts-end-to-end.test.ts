@@ -19,7 +19,6 @@ import {
 } from "../../../packages/harness/src/local/admission.ts";
 import { APP } from "./github-estate.ts";
 import {
-  ADDED_SINCE_CAPTURE,
   CAPTURED,
   CASES,
   Desk,
@@ -165,18 +164,7 @@ describe.skipIf(
         name,
         async () => {
           const result = await desk.result(given, start, installed.home);
-          const steps = result.steps.map((step, at) => {
-            const added = ADDED_SINCE_CAPTURE[name]?.[at] ?? [];
-            if (added.length === 0) return step;
-            const printed = { ...(step.stdout as Record<string, unknown>) };
-            for (const key of added) {
-              expect(printed).toHaveProperty(key);
-              delete printed[key];
-            }
-            return { ...step, stdout: printed };
-          });
-          const kept: Result = { ...result, steps };
-          expect(kept).toEqual(captured[name] as Result);
+          expect(result).toEqual(captured[name] as Result);
         },
         SLOW,
       );

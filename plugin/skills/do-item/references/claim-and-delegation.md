@@ -130,12 +130,13 @@ issue as subagents using the scout role.
 `{ agent, type, tier, effort, model, runtime_model, delegation_model, runtime_effort, runtime, declared, fields, reasons }`:
 the agent as above, the type's row of `routing.types` raised one step each by
 a flag label, an area's mandatory review, a size too large to batch and the
-`hitl` label, capped at `max`, and the selected model (`runtime_model` is the
-model a compatible CLI is given: the catalog ID, or the family alias on an
-alias-only launcher; `delegation_model` is the model a subagent delegation is
-given: the family alias for Claude Code's Agent tool, the model ID for Codex,
-and a model ID the configuration names as written); `reasons` names the rule
-behind each part, a configuration rule in the wording of
+`hitl` label, capped at `max`, and the selected model. A compatible CLI
+receives the catalog ID in `runtime_model`. An alias-only launcher receives
+the family alias there. When the route selects a model, `delegation_model`
+gives its subagent spelling. Claude Code's Agent tool receives the family
+alias, Codex receives the model ID, and an ID the configuration names
+passes as written. The `reasons` array names the rule behind each part
+in the wording of
 [the rule matchers' chapter](../../../protocol/rule-matchers.md)
 ([configuration reference](../../../CONFIGURATION.md#routing)). Put the tier,
 the effort, the model and the effort's reasons (its base row and every raise

@@ -34,6 +34,7 @@
  * size value or as the label of one; without one, it reads the labels.
  * Output: JSON `{ agent, type, size, tier, effort, model, runtime_model,
  *   delegation_model, runtime_effort, runtime, declared, fields, reasons }`
+ *   with `delegation_model` present when the route selects a model.
  *
  * Usage:
  *     jig skill do-item determine_route <issue-json-file>
@@ -55,7 +56,10 @@ import {
   delegationModel,
   runtimeModel,
 } from "../../../../../plugin/shared/model-families.ts";
-import { claudeModelIds } from "../../../../../plugin/shared/agent-harness/claude-code.ts";
+import {
+  claudeCode,
+  claudeModelIds,
+} from "../../../../../plugin/shared/agent-harness/claude-code.ts";
 import { parseTrackerLabels } from "../../../../../plugin/shared/tracker-labels.ts";
 import {
   type MapEntry,
@@ -175,7 +179,7 @@ export interface Route {
   /** The model a compatible CLI is given for the alias: the catalog id, or the alias on an alias-only launcher. */
   runtime_model: string | null;
   /** The model a subagent delegation is given: Claude's family alias, Codex's model id, a name outside the catalog as written. */
-  delegation_model: string | null;
+  delegation_model?: string;
   /** The effort as the runtime spells it. */
   runtime_effort: string;
   runtime: string | null;
@@ -431,10 +435,9 @@ export function deriveRoute(
       model === null || facts.runtime === null
         ? null
         : runtimeModel(facts.runtime, model, modelIds),
-    delegation_model:
-      model === null || facts.runtime === null
-        ? null
-        : delegationModel(facts.runtime, model),
+    ...(model === null || facts.runtime === null
+      ? {}
+      : { delegation_model: delegationModel(facts.runtime, model) }),
     runtime_effort: runtimeEffort,
     runtime: facts.runtime,
     declared: rules.declared,
@@ -679,6 +682,8 @@ async function readInputs(
     catalog,
     settings.agentRouting,
   );
+  const runtime =
+    process.env.JIG_ROUTE_RUNTIME || (detectHarness()?.name ?? null);
   const base = {
     agent: String(agents.primary_agent),
     type: verdict.type,
@@ -687,8 +692,9 @@ async function readInputs(
     hitl: settings.labels.hitl,
     knownSizes: settings.sizes,
     batchSizes: settings.labels.batchSizes,
-    runtime: process.env.JIG_ROUTE_RUNTIME || (detectHarness()?.name ?? null),
-    modelIds: claudeModelIds(),
+    runtime,
+    modelIds:
+      runtime === claudeCode.runtime && claudeModelIds(claudeCode.program),
   };
   const routed =
     settings.sizeFacet === null

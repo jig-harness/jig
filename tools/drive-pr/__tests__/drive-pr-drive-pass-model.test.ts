@@ -54,12 +54,12 @@ const PASS_MODEL = join(
   "../../../packages/harness/src/skills/drive-pr/lib/pass-model.ts",
 );
 
-/** A compatible subscription client's versioned executable path. */
+/** The version the fake Claude CLI reports for a compatible client. */
 const COMPATIBLE_CLAUDE = {
-  CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+  CLAUDE_STUB_VERSION: "2.1.354",
 };
 
-/** This process's environment without a provider account's launch variables, on a compatible client. */
+/** This process's environment without a provider account's launch variables. */
 function subscriptionEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env))
@@ -73,7 +73,7 @@ function subscriptionEnv(): Record<string, string> {
       key !== "CLAUDE_CODE_VERSION"
     )
       env[key] = value;
-  return { ...env, ...COMPATIBLE_CLAUDE };
+  return env;
 }
 
 /**
@@ -399,7 +399,7 @@ describe("the pass model", () => {
   });
 
   it("keeps the Sonnet alias on an alias-only launcher", async () => {
-    const r = await dryRun([], { CLAUDE_CODE_EXECPATH: "" });
+    const r = await dryRun([], { CLAUDE_STUB_VERSION: "" });
     expect(wouldRun(r.stderr)).toBe(
       "claude --model sonnet -p /jig:drive-pr --bots-only 999",
     );
@@ -662,7 +662,7 @@ function ranArgv(log: string): string[][] {
 async function runRedCiDrive(
   pass: string[],
   env: Record<string, string> = {},
-  settings?: Record<string, string>,
+  settings?: Record<string, string> | string,
 ): Promise<{ argv: string[][]; log: string }> {
   const stub = claudeStub();
   const base = writeFixture(green(true));
@@ -672,7 +672,9 @@ async function runRedCiDrive(
     if (settings !== undefined)
       writeFileSync(
         join(stub.bin, "settings.json"),
-        JSON.stringify({ env: settings }),
+        typeof settings === "string"
+          ? settings
+          : JSON.stringify({ env: settings }),
       );
     const result = await runDriveIn(
       base.dir,
@@ -767,16 +769,22 @@ describe("Claude model choices at launch", () => {
     expect(log).toContain("CI repair pass model: opus (");
   });
 
-  it("keeps the command's alias on a gateway without a profile identity", async () => {
-    const { argv, log } = await runRedCiDrive(["--model", "opus"], {
-      ...rearm,
-      JIG_PROVIDER_IDENTITY: "",
-      ANTHROPIC_BASE_URL: "https://gateway.example.test",
-      JIG__routing__subagents__ci_repair: '{"claude-code":"sonnet"}',
-    });
-    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-    expect(log).toContain("pass model: opus (");
-  });
+  it.each(["opus", "claude-opus-5-5"])(
+    "keeps the command's alias on a gateway when the rearm cell says %s",
+    async (standard) => {
+      const { argv, log } = await runRedCiDrive(["--model", "opus"], {
+        DRIVE_PR_ROUTING_STAGE: "rearm",
+        JIG_PROVIDER_IDENTITY: "",
+        ANTHROPIC_BASE_URL: "https://gateway.example.test",
+        JIG__ROUTING__STAGES: JSON.stringify({
+          rearm: { models: { "claude-code": { standard } } },
+        }),
+        JIG__routing__subagents__ci_repair: '{"claude-code":"sonnet"}',
+      });
+      expect(launchedModels(argv)).toEqual(["opus", "opus"]);
+      expect(log).toContain("pass model: opus (");
+    },
+  );
 
   it.each(["opus", "sonnet"])(
     "runs the catalog id %s on a compatible subscription client",
@@ -800,7 +808,8 @@ describe("Claude model choices at launch", () => {
     async (model) => {
       const { argv, log } = await runRedCiDrive([], {
         JIG_PROVIDER_IDENTITY: "",
-        CLAUDE_CODE_EXECPATH: "",
+        CLAUDE_STUB_VERSION: "",
+        CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
         ...(model === "opus" ? rearm : {}),
         EXPECTED_CLAUDE_MODELS: model,
         JIG__routing__subagents__ci_repair: JSON.stringify({
@@ -883,6 +892,19 @@ describe("Claude model choices at launch", () => {
     expect(log).toContain(
       "CI repair pass model: opus (the pass command's own model",
     );
+  });
+
+  it("keeps the command's pin through CI repair when the account settings cannot be read", async () => {
+    const { argv } = await runRedCiDrive(
+      ["--model", "opus"],
+      {
+        ...rearm,
+        JIG_PROVIDER_IDENTITY: "",
+        JIG__routing__subagents__ci_repair: '{"claude-code":"sonnet"}',
+      },
+      "{ invalid json",
+    );
+    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
   });
 
   it("launches a caller's dated snapshot as written", async () => {

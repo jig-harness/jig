@@ -28,6 +28,7 @@ import {
   type TabDeps,
 } from "../../../packages/harness/src/skills/drive-pr/lib/arm.ts";
 import { passPrompt } from "../../../packages/harness/src/skills/drive-pr/lib/pass-command.ts";
+import { sharedGhBinDir } from "./drive-pr-gh-stub.ts";
 
 const SCRIPT = join(
   import.meta.dir,
@@ -496,7 +497,7 @@ function cleanEnv(extra: Record<string, string>): Record<string, string> {
   for (const [k, v] of Object.entries(process.env))
     if (
       v !== undefined &&
-      !/^(GIT_|DRIVE_PR_|ORCA_|CONDUCTOR_|CODEX_|JIG__|JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$|CLAUDE_CODE_(EXECPATH|VERSION|USE_.*)$|ANTHROPIC_BASE_URL$)/.test(
+      !/^(GIT_|DRIVE_PR_|ORCA_|CONDUCTOR_|CODEX_|JIG__|JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$|CLAUDE_CODE_(EXECPATH|VERSION|USE_.*)$|CLAUDE_STUB_VERSION$|ANTHROPIC_BASE_URL$)/.test(
         k,
       ) &&
       !["CLAUDECODE", "HERDR_ENV", "CLAUDE_CODE_ENTRYPOINT"].includes(k)
@@ -542,9 +543,10 @@ async function runArm(
   args: string[],
   env: Record<string, string>,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const PATH = [sharedGhBinDir(), env.PATH ?? process.env.PATH].join(delimiter);
   const proc = Bun.spawn(scriptArgv(SCRIPT, ...args), {
     cwd: tree,
-    env: cleanEnv(env),
+    env: cleanEnv({ ...env, PATH }),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -580,7 +582,7 @@ describe("arm-drive.ts", () => {
     const tree = scratchTree();
     const run = await runArm(tree, ["42", "--mode", "print"], {
       ...CLAUDE,
-      CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+      CLAUDE_STUB_VERSION: "2.1.354",
       CLAUDE_CONFIG_DIR: join(tree, "no-claude-account"),
     });
     expectSpawnExit(run, 0);

@@ -42,6 +42,7 @@ describe("drive.ts records a quota wall", () => {
         "import { writeFileSync } from 'node:fs';",
         "import { join } from 'node:path';",
         "import { randomUUID } from 'node:crypto';",
+        "if (process.argv[2] === '--version') process.exit(0);",
         "writeFileSync(",
         "  join(process.env.CLAUDE_CONFIG_DIR, '.claude.json'),",
         "  JSON.stringify({ oauthAccount: { emailAddress: 'later@example.invalid' } }),",

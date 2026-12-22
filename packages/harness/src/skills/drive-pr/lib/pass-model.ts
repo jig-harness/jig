@@ -373,19 +373,19 @@ export function passCommandNamesModel(argv: readonly string[]): boolean {
   return own !== null && PASS_MODEL_PATTERN.test(own.value);
 }
 
-/** Validate and report a command model explicitly pinned on a provider route. */
+/** Keep a command model pinned when a provider route is possible. */
 function keepProviderPin(
   harness: AgentHarness,
   model: string | undefined,
   provider: string | undefined,
 ): boolean {
-  const customClaudeRoute =
+  const possibleClaudeProvider =
     harness.runtime === PASS_RUNTIME && claudeProviderRouted();
   if (
     model === undefined ||
     !PASS_MODEL_PATTERN.test(model) ||
     harness.parseProviderModel !== undefined ||
-    (provider === undefined && !customClaudeRoute)
+    (provider === undefined && !possibleClaudeProvider)
   )
     return false;
 
@@ -401,7 +401,7 @@ function keepProviderPin(
       `the pass command's model cannot be kept with a declared context window unless ${PROVIDER_MODEL_VARIABLE} names the same model`,
     );
   console.error(
-    `  CI repair pass model: ${model} (the pass command's own model, kept on the provider route).`,
+    `  CI repair pass model: ${model} (the pass command's own model, kept for the account's route).`,
   );
   return true;
 }
@@ -524,7 +524,11 @@ function ownModel(
       source: `the pass command's own --model ${formatDisplayValue(value)}, which names no model`,
     };
   const config = configuredOrNull(configured);
-  if (config !== null && sameModel(PASS_RUNTIME, value, config.model)) {
+  if (
+    config !== null &&
+    (value === config.model ||
+      (modelIds && sameModel(PASS_RUNTIME, value, config.model)))
+  ) {
     const resolved = modelForPass(PASS_RUNTIME, config.model, modelIds);
     // An explicit model id stays as written: an alias in its place lets the
     // launcher or provider pick another release.
