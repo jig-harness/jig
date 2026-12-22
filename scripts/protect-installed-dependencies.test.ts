@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  copyFileSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -182,6 +183,64 @@ refusalTest(
     expect(sha(two)).toBe(before);
     expect(sha(cached)).toBe(before);
     expect(readFileSync(two, "utf8")).toBe("module.exports = 1;\n");
+  },
+  60_000,
+);
+
+test("the website's install declares the protection postinstall", () => {
+  const pkg = JSON.parse(
+    readFileSync(join(import.meta.dir, "../website/package.json"), "utf8"),
+  ) as { scripts?: Record<string, string> };
+  expect(pkg.scripts?.postinstall).toBe(
+    "bun ../scripts/protect-installed-dependencies.ts",
+  );
+});
+
+refusalTest(
+  "the website's relative postinstall makes its shared files read-only",
+  () => {
+    const base = join(temp, "website-root");
+    const scriptsDir = join(base, "scripts");
+    const website = join(base, "website");
+    const cache = join(temp, "website-cache");
+    mkdirSync(scriptsDir, { recursive: true });
+    mkdirSync(website, { recursive: true });
+    copyFileSync(script, join(scriptsDir, "protect-installed-dependencies.ts"));
+    const source = join(temp, "website-tiny");
+    mkdirSync(source, { recursive: true });
+    writeFileSync(
+      join(source, "package.json"),
+      JSON.stringify({ name: "tiny", version: "1.0.0" }),
+    );
+    writeFileSync(join(source, "index.js"), "module.exports = 1;\n");
+    const env = { BUN_INSTALL_CACHE_DIR: cache };
+    expectSpawnExit(
+      run(["bun", "pm", "pack", "--destination", base], source, env),
+      0,
+      "bun pm pack",
+    );
+    writeFileSync(
+      join(website, "package.json"),
+      JSON.stringify({
+        name: "website",
+        private: true,
+        dependencies: { tiny: "file:../tiny-1.0.0.tgz" },
+        scripts: {
+          postinstall: "bun ../scripts/protect-installed-dependencies.ts",
+        },
+      }),
+    );
+    expectSpawnExit(
+      run(["bun", "install"], website, env),
+      0,
+      "install website",
+    );
+    const installed = join(website, "node_modules", "tiny", "index.js");
+    expect(mode(installed) & 0o222).toBe(0);
+    expect(statSync(installed).nlink).toBeGreaterThan(1);
+    expect(statSync(installed).ino).toBe(
+      statSync(cacheCopy(cache, "index.js")).ino,
+    );
   },
   60_000,
 );

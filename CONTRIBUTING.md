@@ -64,10 +64,10 @@ so moves that are harmless alone collide here.
   every installed file from Bun's global cache (each worktree's file is the
   same file on disk as the cache's, not a copy), so one in-place edit under
   `node_modules` changes that dependency in every worktree on the machine.
-  The install's `postinstall` step (a script the package manager runs after
-  each install; `scripts/protect-installed-dependencies.ts`) therefore makes
-  each shared file read-only. It covers the root install; `website/` has its
-  own install, which it does not cover.
+  Both install roots (the repository's and the website's) run
+  `scripts/protect-installed-dependencies.ts` as their `postinstall` step (a
+  script the package manager runs after each install), which therefore makes
+  each shared file read-only in either install.
   `scripts/vendored-sources.ts` holds the vendored copies to the published
   bytes (`.config/vendored-sources.yaml`). Change a dependency's behaviour by
   bumping it in `package.json` and `bun.lock`, or with a patch committed to
