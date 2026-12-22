@@ -261,6 +261,7 @@ async function serve(
     followupThreads,
     random: randomBytes,
     dashboardApprovalHosts: config.dashboardApprovalHosts,
+    agentQuestions: config.agentQuestions,
     ...(sources?.github ? { repositoryOf } : {}),
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,

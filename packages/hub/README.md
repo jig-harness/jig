@@ -1323,8 +1323,10 @@ a recorded approval if a dispatcher leaves the list.
 The viewer needs a human dashboard sign-in with `work.read` and
 `work.operate` scoped to the repository.
 
-The same list decides whether agents may ask a person. An agent that works on
-an issue can then end its attempt with a question. The Hub gives the try back,
+Set `"agentQuestions": true` in the Hub configuration and restart it to let
+agents on verified hosts ask a person. A question already waiting can still
+be answered with the switch off while the isolation proof holds. An agent that
+works on an issue can then end its attempt with a question. The Hub gives the try back,
 holds the issue and takes the answer from a person who may operate work in that
 repository; the next attempt gets the answer as data. After two questions in a
 row, or when the issue closes or its title or blockers change, no answer is

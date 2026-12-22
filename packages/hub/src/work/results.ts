@@ -29,7 +29,7 @@ function refusal({ code }: Extract<Decision, { ok: false }>): RequestRefusal {
 export function resultHandlers(
   context: IdentityContext,
 ): Record<"work.result", HubHandler> {
-  const { hub, now, dashboardApprovalHosts = [] } = context;
+  const { hub, now, agentQuestions, dashboardApprovalHosts = [] } = context;
   return {
     async "work.result"({ principal, message }) {
       if (!isWorkResultRequest(message))
@@ -51,7 +51,7 @@ export function resultHandlers(
         nowMs: now(),
         id: message.id,
         result: payload,
-        verifiedHosts: dashboardApprovalHosts,
+        verifiedHosts: agentQuestions ? dashboardApprovalHosts : [],
       });
       if (!recorded.ok) throw refusal(recorded);
       return reply(context, message, "work.result.recorded", recorded.value);

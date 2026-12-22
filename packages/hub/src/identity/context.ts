@@ -39,6 +39,7 @@ export interface HubIdentityOptions {
   /** The configured GitHub label that requests evaluation of an open issue. */
   readonly githubPickupLabel?: string | undefined;
   readonly dashboardApprovalHosts?: readonly string[];
+  readonly agentQuestions?: boolean;
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
   /** Synchronous cleanup hooks invoked before acknowledging revocation,

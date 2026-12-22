@@ -72,6 +72,9 @@ does not take that comment as an answer.
   handed to a person like any other the line could not finish.
 - **Both sides must know the message.** An agent is told that it may ask only
   when its host and the hub both say they support questions.
+- **The operator enables new questions.** The Hub requires `"agentQuestions": true`
+  for new questions, and still takes answers to waiting questions while the
+  isolation proof holds.
 - **Only a host whose agents cannot reach the dashboard carries questions.**
   Otherwise an agent could answer itself. The proof is the one that publishing
   from the dashboard already needs, not a second one: the hub's configuration
