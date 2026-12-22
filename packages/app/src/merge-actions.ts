@@ -1,7 +1,8 @@
 // The selected Merge pane uses the Hub's controls and comparison. A browser
 // receipt only proves the wish was recorded. GitHub settlement comes from show.
 import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
-import { h, replaceWithFocus, sourceLink } from "./dom.ts";
+import { h, link, replaceWithFocus, sourceLink } from "./dom.ts";
+import { namedHolds } from "./hold-choice.ts";
 import { icon } from "./icons.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { mergeBranchQueue } from "./merge-branch-queue.ts";
@@ -10,6 +11,7 @@ import {
   confirmation,
   confirmedWish,
   evidence,
+  occurrenceOf,
   sameConfirmation,
 } from "./merge-confirmation.ts";
 import {
@@ -44,6 +46,8 @@ interface Target {
   readonly url?: string | null;
   /** The page that stays open while this is merged, if not Merge. */
   readonly at?: string;
+  /** The Inbox item a card shows: only its commit is merged there. */
+  readonly occurrenceId?: string;
 }
 
 type Send = (signal: AbortSignal) => Promise<unknown>;
@@ -51,7 +55,13 @@ type Wish = MergeWishRequest["payload"];
 
 function targetKey(target: Target | undefined) {
   return (
-    target && JSON.stringify([target.workId, target.repoId, target.prNumber])
+    target &&
+    JSON.stringify([
+      target.workId,
+      target.repoId,
+      target.prNumber,
+      target.occurrenceId,
+    ])
   );
 }
 
@@ -278,7 +288,14 @@ export class MergeActions {
       throw error;
     }
     await clearPendingMerge(key, wish);
-    if (!signal.aborted && wish.mode === "merge") this.#recorded?.(wish.workId);
+    // An answered request for an earlier commit is not this card's.
+    const shown = this.#target?.occurrenceId;
+    if (
+      !signal.aborted &&
+      wish.mode === "merge" &&
+      (shown === undefined || shown === wish.expectedOccurrenceId)
+    )
+      this.#recorded?.(wish.workId);
   }
 
   async #keepWish(
@@ -325,6 +342,16 @@ export class MergeActions {
     return matches[0];
   }
 
+  /** What can be confirmed of `item`, if it is still what the card shows. */
+  #comparable(item: MergeControl | undefined): Confirmation | undefined {
+    return item && this.#isShown(item) ? confirmation(item) : undefined;
+  }
+
+  #isShown({ occurrenceId }: MergeControl): boolean {
+    const shown = this.#target?.occurrenceId;
+    return shown === undefined || shown === occurrenceId;
+  }
+
   async #refresh(): Promise<void> {
     if (!this.#target || !this.#live) return;
     if (!this.#allowed && !this.#canLift) return;
@@ -366,7 +393,7 @@ export class MergeActions {
 
   #checkConfirmation(item: MergeControl | undefined): void {
     if (!this.#confirmed) return;
-    const current = item && confirmation(item);
+    const current = this.#comparable(item);
     if (!current || !sameConfirmation(this.#confirmed, current))
       this.#invalidateDialog();
   }
@@ -431,8 +458,7 @@ export class MergeActions {
     this.#sending = true;
     const { signal } = this.#scope;
     try {
-      const current = await this.#read(signal);
-      const comparable = current && confirmation(current);
+      const comparable = this.#comparable(await this.#read(signal));
       const request =
         comparable &&
         sameConfirmation(shown, comparable) &&
@@ -470,8 +496,7 @@ export class MergeActions {
       await this.#recordWish(key, request, signal);
     } catch (error) {
       if (signal.aborted || code(error) !== "stale-revision") throw error;
-      const item = await this.#read(signal);
-      const current = item && confirmation(item);
+      const current = this.#comparable(await this.#read(signal));
       const retry =
         current &&
         sameConfirmation(shown, current) &&
@@ -546,6 +571,7 @@ export class MergeActions {
     const key = this.#pendingKey();
     if (!key || !item.headSha || !item.baseRef || !item.title) return;
     const request: Wish = {
+      ...occurrenceOf(item),
       workId: item.workId,
       prNumber: item.prNumber,
       mode: "when-ready",
@@ -580,13 +606,28 @@ export class MergeActions {
       : action("Cancel merge", cancel);
   }
 
-  #release({
+  /** One button for each hold, or one for all from a Hub that names none. */
+  #releases({
     workId,
     evidenceRevision,
-  }: NonNullable<MergeControl["releases"]>[number]): HTMLElement {
-    return action("Lift hold", () => {
+    holds,
+  }: NonNullable<MergeControl["releases"]>[number]): HTMLElement[] {
+    if (!holds) return [this.#lift("Lift hold", workId, evidenceRevision)];
+    return namedHolds(holds).map(({ holdId, name }) =>
+      this.#lift(`Lift ${name}`, workId, evidenceRevision, holdId),
+    );
+  }
+
+  #lift(
+    label: string,
+    workId: string,
+    evidenceRevision: number,
+    holdId?: string,
+  ): HTMLElement {
+    return action(label, () => {
       const request = {
         workId,
+        ...(holdId === undefined ? {} : { holdId }),
         expectedEvidenceRevision: evidenceRevision,
         idempotencyKey: randomHex(16),
       };
@@ -608,9 +649,26 @@ export class MergeActions {
       return [
         this.#cancelWish(workId, wish.requestId, wish.mode === "when-ready"),
       ];
-    if (item.releases?.length && this.#canLift)
-      return item.releases.map((release) => this.#release(release));
-    return this.#offer(item);
+    if (!this.#isShown(item)) return this.#elsewhere(item);
+    const releases = this.#canLift
+      ? (item.releases ?? []).flatMap((release) => this.#releases(release))
+      : [];
+    return releases.length ? releases : this.#offer(item);
+  }
+
+  /** Merge shows what stands now, where a card's commit is not known to. */
+  #elsewhere({ workId, occurrenceId }: MergeControl): HTMLElement[] {
+    const href = relayHref("merge", workId);
+    return occurrenceId === undefined
+      ? [link("Open in Merge", href, "button subtle")]
+      : [
+          h(
+            "p",
+            "",
+            "This pull request has a newer commit than the one on this card.",
+          ),
+          link("Look again in Merge", href, "button subtle"),
+        ];
   }
 
   #offer(item: MergeControl): HTMLElement[] {

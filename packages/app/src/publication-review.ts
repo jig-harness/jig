@@ -4,10 +4,10 @@ import type {
   PublicationShowReply,
 } from "@jig/protocol/contract";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
-import { button, h, timestamp } from "./dom.ts";
+import { button, h, link, timestamp } from "./dom.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { revealProse } from "./prose.ts";
-import type { Route } from "./routes.ts";
+import { relayHref, type Route } from "./routes.ts";
 import {
   diagnostic,
   randomHex,
@@ -119,6 +119,8 @@ export class PublicationReview {
   #sending = false;
   #retry: Intent | undefined;
   #showRevision = false;
+  /** The Inbox item on whose card this stands, if it is one. */
+  #shown: string | undefined;
   readonly #recorded: ((workId: string) => void) | undefined;
 
   /** `recorded` hears of each Publish the Hub has recorded. */
@@ -149,6 +151,7 @@ export class PublicationReview {
     this.dispose();
     this.#key = key;
     this.#showRevision = route.section === "inbox";
+    this.#shown = this.#showRevision ? inboxOccurrence : undefined;
     if (available) {
       if (this.#showRevision)
         this.root.replaceChildren(
@@ -188,7 +191,8 @@ export class PublicationReview {
       if (signal.aborted) return;
       if (
         this.#status?.preview?.digest !== status.preview?.digest ||
-        this.#status?.attempt !== status.attempt
+        this.#status?.attempt !== status.attempt ||
+        this.#status?.occurrenceId !== status.occurrenceId
       )
         this.#retry = undefined;
       const changed =
@@ -229,6 +233,7 @@ export class PublicationReview {
       this.#sending ||
       signal.aborted ||
       !this.#status?.canApprove ||
+      this.#status.occurrenceId !== intent.expectedOccurrenceId ||
       this.#status.attempt !== intent.attempt ||
       this.#status.preview?.digest !== intent.digest
     )
@@ -262,10 +267,24 @@ export class PublicationReview {
     }
   }
 
+  /** What stands on a card for a result that is not known to be its own. */
+  #elsewhere(workId: string, status: Status): HTMLElement[] | undefined {
+    if (!this.#shown || !status.preview || status.occurrenceId === this.#shown)
+      return undefined;
+    const href = relayHref("work", workId);
+    return status.occurrenceId === undefined
+      ? [link("Review in Work", href, "button subtle")]
+      : [
+          h("p", "", "A newer result has replaced the one on this card."),
+          link("Look again in Work", href, "button subtle"),
+        ];
+  }
+
   #render(workId: string, signal: AbortSignal): void {
     const status = this.#status;
-    const content: HTMLElement[] = [];
-    if (status) {
+    const elsewhere = status && this.#elsewhere(workId, status);
+    const content: HTMLElement[] = elsewhere ?? [];
+    if (status && !elsewhere) {
       const receipt = summary(status);
       if (receipt) content.push(receipt);
       if (status.roundMoved)
@@ -338,6 +357,9 @@ export class PublicationReview {
       workId,
       attempt,
       digest: preview.digest,
+      ...(status.occurrenceId === undefined
+        ? {}
+        : { expectedOccurrenceId: status.occurrenceId }),
       action: "approve",
       idempotencyKey: randomHex(16),
       ...(preview.protectedFiles.length ? { protectedFilesRead: true } : {}),

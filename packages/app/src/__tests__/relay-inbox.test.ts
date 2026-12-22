@@ -81,6 +81,7 @@ function mockViewer(initial: LiveState) {
     }),
     publication: async () => ({
       preview: { ...content, digest },
+      occurrenceId: pubItem.inboxId,
       attempt: 1,
       canApprove: true,
       canWithdraw: false,

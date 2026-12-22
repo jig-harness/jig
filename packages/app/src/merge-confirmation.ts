@@ -55,6 +55,11 @@ export function sameConfirmation(a: Confirmation, b: Confirmation): boolean {
   return snapshot(a) === snapshot(b);
 }
 
+/** Names the item the Hub showed, where it gave one: an older Hub takes no such
+ * field. */
+export const occurrenceOf = ({ occurrenceId }: MergeControl) =>
+  occurrenceId === undefined ? {} : { expectedOccurrenceId: occurrenceId };
+
 export async function confirmedWish(
   item: Confirmation,
 ): Promise<MergeWishRequest["payload"] | undefined> {
@@ -69,6 +74,7 @@ export async function confirmedWish(
     if (digest !== protectedPaths.digest) return undefined;
   }
   return {
+    ...occurrenceOf(item),
     workId: item.workId,
     prNumber: item.prNumber,
     mode: "merge",

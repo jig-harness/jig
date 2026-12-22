@@ -3,7 +3,8 @@
 // reply is repeated rather than requested twice. A recorded request is not a
 // completed one: its outcome is read back with `request.show`.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { button, choice, h, replaceWithFocus, words } from "./dom.ts";
+import { button, choice, h, link, replaceWithFocus, words } from "./dom.ts";
+import { HoldChoice, type NamedHold, namedHolds } from "./hold-choice.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { OneTask } from "./one-task.ts";
 import {
@@ -13,6 +14,7 @@ import {
   ViewerRefusal,
 } from "./protocol.ts";
 import { isRunning } from "./record-presentation.ts";
+import { relayHref } from "./routes.ts";
 
 type Verb = "retry" | "hold" | "release" | "stop";
 type StopScope = "drive" | "attempt" | "pickup" | "followup" | "steward";
@@ -20,11 +22,15 @@ type StopScope = "drive" | "attempt" | "pickup" | "followup" | "steward";
 interface Settles {
   readonly verb: "retry" | "release";
   readonly inboxId: string;
+  /** The hold a refused item stands for: a release lifts this one alone. */
+  readonly holdId?: string;
 }
 interface Intent {
   readonly key: string;
   readonly workId: string;
   readonly verb: Verb;
+  /** The one hold or stop that a release names. */
+  readonly holdId?: string;
   readonly send: (signal: AbortSignal) => Promise<{
     requestId: string;
     state: string;
@@ -82,23 +88,59 @@ const quick: Record<
   },
 };
 type Quick = keyof typeof quick;
+/** One quick button, and the hold it is about. */
+interface Choice {
+  readonly verb: Quick;
+  readonly hold?: NamedHold;
+}
+
+const releasesOf = (row: ViewerRowUpdate): readonly Choice[] =>
+  row.holds
+    ? namedHolds(row.holds).map((hold) => ({ verb: "release", hold }))
+    : [{ verb: "release" }];
+
+/** Several releases say on the button what each one lifts. */
+const openText = ({ verb, hold }: Choice, several: boolean): string =>
+  hold && several ? `Release ${hold.name}` : quick[verb].open;
+
+const askText = ({ verb, hold }: Choice): string =>
+  hold
+    ? `Release ${hold.name}? Any other hold or stop on this work stays. Without one, the Hub may offer it to a host again.`
+    : quick[verb].ask;
 
 /** What one press can ask for where the work stands now. */
-function quickVerbs(row: ViewerRowUpdate): readonly Quick[] {
-  if (isRunning(row)) return ["stop", "hold"];
-  if (blocked(row)) return ["release"];
+function quickChoices(row: ViewerRowUpdate): readonly Choice[] {
+  if (isRunning(row)) return [{ verb: "stop" }, { verb: "hold" }];
+  if (blocked(row)) return releasesOf(row);
   return row.state === "merged" &&
     /\bFollow-up attempt \d+ failed\./.test(row.reason ?? "")
-    ? ["retry"]
+    ? [{ verb: "retry" }]
     : [];
 }
+
+/** What settles the item: a release only while its own hold is in force. */
+const settling = (
+  { verb, holdId }: Settles,
+  row: ViewerRowUpdate | undefined,
+): readonly Choice[] =>
+  verb === "retry"
+    ? [{ verb }]
+    : row?.holds
+      ? releasesOf(row).filter(({ hold }) => hold?.holdId === holdId)
+      : [];
+
+const same = (a: Choice | undefined, b: Choice | undefined): boolean =>
+  a?.verb === b?.verb && a?.hold?.holdId === b?.hold?.holdId;
 
 const blocked = ({ blockerKinds = [] }: ViewerRowUpdate): boolean =>
   blockerKinds.includes("stopped") || blockerKinds.includes("hold");
 
 /** Whether the row itself shows what was asked, which says it best. */
-function isShown({ verb }: Intent, row: ViewerRowUpdate): boolean {
-  if (verb === "release") return !blocked(row);
+function isShown({ verb, holdId }: Intent, row: ViewerRowUpdate): boolean {
+  if (verb === "release")
+    return holdId !== undefined && row.holds
+      ? !row.holds.some((hold) => hold.holdId === holdId)
+      : !blocked(row);
   if (verb === "retry") return false;
   return !!row.blockerKinds?.includes(verb === "stop" ? "stopped" : "hold");
 }
@@ -118,11 +160,20 @@ const outcomes: Record<string, string> = {
   expired: "expired without taking effect.",
 };
 
+function refusedText(error: unknown): string {
+  const code = error instanceof ViewerError ? error.code : undefined;
+  if (code === "not-found")
+    return "Nothing to change: this work was never offered to a host, or this Hub does not take the request yet.";
+  if (code === "stale-revision")
+    return "The Hub refused this: the work changed since this page showed it. Look at it again.";
+  return "The Hub refused this.";
+}
+
 export class HubActions {
   readonly root = h("div", "hub-actions");
   readonly #quick = h("div", "quick-actions");
   readonly #quickReason = h("input");
-  #asking: Quick | undefined;
+  #asking: Choice | undefined;
   #quickKey = "";
   /** This Hub does not answer for a request. The row shows what came of it. */
   #noOutcomes = false;
@@ -134,6 +185,7 @@ export class HubActions {
   readonly #submit = button("Ask the Hub", "button");
   readonly #status = h("div", "hub-status");
   readonly #scopeField: HTMLElement;
+  readonly #hold = new HoldChoice();
   readonly #more: HTMLElement;
   readonly #intents = new Map<string, Intent>();
   #row: ViewerRowUpdate | undefined;
@@ -143,11 +195,7 @@ export class HubActions {
     (error) =>
       diagnostic(
         error,
-        this.#intent
-          ? "The Hub did not confirm this."
-          : error instanceof ViewerError && error.code === "not-found"
-            ? "Nothing to change: this work was never offered to a host, or this Hub does not take the request yet."
-            : "The Hub refused this.",
+        this.#intent ? "The Hub did not confirm this." : refusedText(error),
       ),
   );
   #version = -1;
@@ -179,13 +227,17 @@ export class HubActions {
       "facet-grid",
       h("label", "facet-field", "Action", this.#verb),
       this.#scopeField,
+      this.#hold.field,
       h("label", "facet-field", "Reason", this.#reason),
       reasonNote,
       this.#note,
       this.#submit,
     );
     this.#submit.type = "submit";
-    this.#verb.addEventListener("change", () => this.#describe());
+    this.#verb.addEventListener("change", () => {
+      this.#describe();
+      this.#paint();
+    });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       this.#start();
@@ -225,6 +277,7 @@ export class HubActions {
     this.#refreshConfirmation(row, settles);
     this.#row = row;
     this.#settles = settles;
+    this.#describe();
     const asked = row && this.#intent;
     if (asked && asked.state !== "sending" && isShown(asked, row))
       this.#intents.delete(asked.key);
@@ -282,16 +335,31 @@ export class HubActions {
     this.#scopeField.hidden = verb !== "stop";
     this.#reason.required = verb === "hold" || verb === "stop";
     this.#reason.maxLength = verb === "retry" || verb === "stop" ? 256 : 512;
-    this.#note.textContent = notes[verb];
+    this.#hold.update(verb === "release", this.#row?.holds);
+    this.#note.textContent =
+      verb === "release" && this.#hold.empty
+        ? "No hold or stop here can be released from the dashboard."
+        : notes[verb];
   }
 
   #start(): void {
     const reason = this.#reason.value.trim();
     if (this.#settles || (this.#reason.required && !reason)) return;
-    this.#ask(this.#selected(), reason, this.#scope.value as StopScope);
+    const verb = this.#selected();
+    if (verb !== "release") {
+      this.#ask({ verb }, reason, this.#scope.value as StopScope);
+      return;
+    }
+    if (!this.#hold.settled) return;
+    const hold = this.#hold.chosen;
+    this.#ask({ verb, ...(hold ? { hold } : {}) }, reason, "drive");
   }
 
-  #ask(verb: Verb, reason: string, scope: StopScope): void {
+  #ask(
+    { verb, hold }: { readonly verb: Verb; readonly hold?: NamedHold },
+    reason: string,
+    scope: StopScope,
+  ): void {
     const row = this.#row;
     if (!row || this.#task.busy) return;
     const { workId } = row;
@@ -302,6 +370,7 @@ export class HubActions {
       expectedEvidenceRevision: row.evidenceRevision,
     };
     const note = reason ? { reason } : {};
+    const named = hold ? { holdId: hold.holdId } : {};
     const expectedInboxId = this.#settles?.inboxId;
     const viewer = this.#viewer;
     const send: Intent["send"] = {
@@ -318,7 +387,7 @@ export class HubActions {
       hold: (signal: AbortSignal) =>
         viewer.change("work.hold", { ...bound, reason }, signal),
       release: (signal: AbortSignal) =>
-        viewer.change("work.release", { ...bound, ...note }, signal),
+        viewer.change("work.release", { ...bound, ...named, ...note }, signal),
       stop: (signal: AbortSignal) =>
         viewer.change(
           "work.stop",
@@ -329,7 +398,14 @@ export class HubActions {
         ),
     }[verb];
     const key = expectedInboxId ?? workId;
-    const intent: Intent = { key, workId, verb, send, state: "sending" };
+    const intent: Intent = {
+      key,
+      workId,
+      verb,
+      ...named,
+      send,
+      state: "sending",
+    };
     this.#intents.set(key, intent);
     this.#submitIntent(intent);
   }
@@ -386,7 +462,8 @@ export class HubActions {
     const live = this.#viewer.state.phase === "live";
     const intent = this.#intent;
     const waiting = intent?.state === "sending" || intent?.state === "unknown";
-    this.#submit.disabled = !live || this.#task.busy || waiting;
+    const nothing = this.#selected() === "release" && this.#hold.empty;
+    this.#submit.disabled = !live || this.#task.busy || waiting || nothing;
     this.#paintQuick(live && !this.#task.busy && !waiting);
     const { message, busy } = this.#task;
     const painted = JSON.stringify([live, busy, message, intent]);
@@ -401,29 +478,36 @@ export class HubActions {
   /** The buttons, or the question one of them asks before it sends. */
   #paintQuick(ready: boolean): void {
     const settles = this.#settles;
-    const verbs: readonly Quick[] = settles
-      ? [settles.verb]
+    const choices: readonly Choice[] = settles
+      ? settling(settles, this.#row)
       : this.#row
-        ? quickVerbs(this.#row)
+        ? quickChoices(this.#row)
         : [];
     const issueRetry = settles?.inboxId.startsWith("exhausted:");
-    if (this.#asking && !verbs.includes(this.#asking)) this.#asking = undefined;
+    // A question about a hold that is gone is not asked about another.
+    this.#asking = choices.find((one) => same(one, this.#asking));
     const asking = this.#asking;
+    const elsewhere = settles && choices.length === 0;
     const revision = settles && this.#row?.evidenceRevision;
     const key = JSON.stringify([
-      verbs,
+      choices,
       asking,
       ready,
       issueRetry,
       revision,
       settles?.inboxId,
+      elsewhere && [this.#row?.workId, !!this.#row?.holds],
     ]);
     const moved = () =>
       settles?.inboxId !== this.#settles?.inboxId ||
       (settles && revision !== this.#row?.evidenceRevision);
     if (key === this.#quickKey) return;
     this.#quickKey = key;
-    this.#quick.hidden = verbs.length === 0;
+    this.#quick.hidden = choices.length === 0 && !elsewhere;
+    if (elsewhere) {
+      replaceWithFocus(this.#quick, ...this.#elsewhere());
+      return;
+    }
     const act = (text: string, style: string, work: () => void) => {
       const control = button(text, style);
       control.dataset.focus = text;
@@ -431,20 +515,22 @@ export class HubActions {
       control.addEventListener("click", work);
       return control;
     };
-    const turn = (to: Quick | undefined) => {
+    const turn = (to: Choice | undefined) => {
       this.#asking = to;
       this.#paintQuick(ready);
     };
     if (!asking) {
       replaceWithFocus(
         this.#quick,
-        ...verbs.map((verb) =>
+        ...choices.map((one) =>
           act(
-            verb === "retry" && issueRetry ? "Retry" : quick[verb].open,
+            one.verb === "retry" && issueRetry
+              ? "Retry"
+              : openText(one, choices.length > 1),
             "button",
             () => {
               if (moved()) return;
-              turn(verb);
+              turn(one);
               // The question's way out, so a second press sends nothing.
               this.#quick.querySelector<HTMLElement>("button.subtle")?.focus();
             },
@@ -458,13 +544,13 @@ export class HubActions {
       h(
         "p",
         "",
-        asking === "retry" && issueRetry
+        asking.verb === "retry" && issueRetry
           ? "Ask the Hub for another attempt?"
-          : quick[asking].ask,
+          : askText(asking),
       ),
       h("label", "facet-field", "Reason", this.#quickReason),
-      act(quick[asking].send, "button primary", () => {
-        if (moved()) return;
+      act(quick[asking.verb].send, "button primary", () => {
+        if (moved() || !same(this.#asking, asking)) return;
         const reason = this.#quickReason.value.trim() || NO_REASON;
         this.#asking = undefined;
         this.#ask(asking, reason, "attempt");
@@ -474,6 +560,18 @@ export class HubActions {
         this.#quick.querySelector("button")?.focus();
       }),
     );
+  }
+
+  /** A card's release that cannot be bound to its hold is settled in Work. */
+  #elsewhere(): HTMLElement[] {
+    const row = this.#row;
+    if (!row) return [];
+    return [
+      ...(row.holds
+        ? [h("p", "", "The hold this card shows is no longer in force.")]
+        : []),
+      link("Open in Work", relayHref("work", row.workId), "button subtle"),
+    ];
   }
 
   #describeIntent(intent: Intent, live: boolean): HTMLElement[] {

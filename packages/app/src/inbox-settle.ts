@@ -47,6 +47,18 @@ export function mayPress(state: LiveState, press: Press): boolean {
   );
 }
 
+/** The request that settles the item, bound to what the item stands for. */
+function settles(item: ViewerInboxItem) {
+  const { inboxId, occurrenceId } = item;
+  return pressOf(item) === "Release"
+    ? ({
+        verb: "release",
+        inboxId,
+        ...(occurrenceId === undefined ? {} : { holdId: occurrenceId }),
+      } as const)
+    : ({ verb: "retry", inboxId } as const);
+}
+
 export class InboxSettlement {
   readonly #viewer: LiveViewer;
   readonly #publication: PublicationReview;
@@ -100,12 +112,11 @@ export class InboxSettlement {
       publish,
       publication?.occurrenceId ?? publication?.inboxId,
     );
-    const retry = on("Retry");
-    const asked = retry ?? on("Release");
+    const asked = on("Retry") ?? on("Release");
     this.#actions.update(
       state,
       this.#rowOf(state, asked),
-      asked && { verb: retry ? "retry" : "release", inboxId: asked.inboxId },
+      asked && settles(asked),
     );
     const merge = on("Merge");
     const row = merge && state.view?.rows.get(merge.workId);
@@ -118,6 +129,7 @@ export class InboxSettlement {
             repoId: row.repoId,
             url: row.url ?? null,
             at: relayHref("inbox", merge.inboxId),
+            occurrenceId: merge.occurrenceId ?? merge.inboxId,
           }
         : undefined,
     );
@@ -153,10 +165,7 @@ export class InboxSettlement {
         .then(({ row: current }) => {
           if (signal.aborted) return;
           read.row = current;
-          this.#actions.update(this.#viewer.state, current, {
-            verb: pressOf(item) === "Release" ? "release" : "retry",
-            inboxId: item.inboxId,
-          });
+          this.#actions.update(this.#viewer.state, current, settles(item));
         })
         .catch(() => undefined);
     }

@@ -1,115 +1,19 @@
-import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
-import type {
-  MergeControl,
-  ViewerInboxItem,
-  ViewerRowUpdate,
-} from "@jig/protocol/contract";
-import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
-import { InboxView } from "../inbox-view.ts";
-import type { LiveState, LiveViewer } from "../live-viewer.ts";
+import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { until, useDocument } from "./dom.ts";
-import { hello, NOW } from "./fixtures.ts";
-import { REPO, writesFixture } from "./personal-fixtures.ts";
+import { hello } from "./fixtures.ts";
+import {
+  held,
+  heldRow,
+  inbox,
+  mergeable,
+  publication,
+  pull,
+  ready,
+  row,
+} from "./inbox-fixture.ts";
 
 useDocument();
-
-const WORK = "issue:github.com:1001:22";
-const publication: ViewerInboxItem = {
-  inboxId: "publication:0123456789abcdef01234567",
-  workId: WORK,
-  repoId: REPO,
-  category: "review-ready",
-  summary: "Draft pull request waits for approval: #22 · Export report",
-  createdAtMs: NOW - 60_000,
-};
-const row: ViewerRowUpdate = {
-  workId: WORK,
-  repoId: REPO,
-  issueKey: "22",
-  title: "Export report",
-  state: "waiting",
-  evidenceRevision: 1,
-  updatedAtMs: NOW,
-  reason: "The result waits for approval.",
-};
-const content = {
-  commit: "a".repeat(40),
-  title: "Export report",
-  body: "",
-  files: ["src/export.ts"],
-  protectedFiles: [],
-  diff: "+export",
-};
-const digest = `sha256:${createHash("sha256").update(publicationPreviewBytes(content)).digest("hex")}`;
-
-async function inbox(
-  capabilities: readonly string[],
-  item: ViewerInboxItem = publication,
-  shown: ViewerRowUpdate = row,
-  merges: readonly MergeControl[] = [],
-) {
-  const fixture = await writesFixture();
-  const asked: string[] = [];
-  let reply: Promise<unknown> | undefined;
-  const viewer = {
-    get state() {
-      return fixture.state;
-    },
-    publication: async () => ({
-      preview: { ...content, digest },
-      attempt: 1,
-      canApprove: true,
-      canWithdraw: false,
-    }),
-    change: async (kind: string) => {
-      asked.push(kind);
-      await reply;
-      return { requestId: "req-1", state: "recorded" };
-    },
-    merge: async (workId: string) => {
-      asked.push(`merge.show ${workId}`);
-      return { items: merges, truncated: false };
-    },
-  } as unknown as LiveViewer;
-  const view = new InboxView(fixture.state, fixture.writes, viewer);
-  const set = (
-    items: readonly ViewerInboxItem[],
-    current: ViewerRowUpdate = shown,
-    over: Partial<LiveState> = {},
-    selected?: string,
-  ) => {
-    const { view: seen } = fixture.state;
-    if (!seen) throw new Error("No view");
-    fixture.set({
-      phase: "live",
-      authority: { ...hello, capabilities: [...capabilities] } as never,
-      view: {
-        ...seen,
-        rows: new Map([[current.workId, current]]),
-        inbox: new Map(items.map((one) => [one.inboxId, one])),
-      },
-      ...over,
-    });
-    view.update(fixture.state, selected, true);
-  };
-  set([item]);
-  const press = async (label: string) => {
-    const find = () =>
-      [...view.detail.querySelectorAll("button")].find(
-        ({ textContent, disabled }) => textContent === label && !disabled,
-      );
-    await until(() => find() !== undefined);
-    find()?.click();
-  };
-  /** The Hub's next reply waits until the answer of this is called. */
-  const holdReply = (): ((fault?: Error) => void) => {
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
-    reply = promise;
-    return (fault) => (fault ? reject(fault) : resolve());
-  };
-  return { view, set, press, asked, holdReply };
-}
 
 test("a pressed Publish leaves a receipt with what the Hub reports now", async () => {
   const { view, set, press, asked } = await inbox([
@@ -160,23 +64,6 @@ test("an item settled elsewhere leaves no receipt, and another person's scope se
   view.dispose();
 });
 
-const pull: ViewerRowUpdate = {
-  workId: "pull:github.com:1001:7",
-  repoId: REPO,
-  prNumber: 7,
-  title: "Export report",
-  state: "ready-to-merge",
-  evidenceRevision: 1,
-  updatedAtMs: NOW,
-};
-const ready: ViewerInboxItem = {
-  ...publication,
-  inboxId: "merge-ready:x",
-  workId: pull.workId,
-  category: "merge-ready",
-  summary: "Ready to merge: PR #7 · Export report",
-};
-
 test("a ready pull request can be merged on its card, by those who may", async () => {
   const may = await inbox(["work.read", "work.merge"], ready, pull);
   await until(() => may.asked.length > 0);
@@ -202,21 +89,10 @@ test("a ready pull request can be merged on its card, by those who may", async (
 });
 
 test("work held after a refused result says why and is released on its card", async () => {
-  const held: ViewerInboxItem = {
-    ...publication,
-    inboxId: "refused:abc",
-    category: "budget-exhausted",
-    summary:
-      "Publication refused — The approved branch is missing. (#22 · Export report)",
-  };
   const { view, set, press, asked } = await inbox(
     ["work.read", "work.operate"],
     held,
-    {
-      ...row,
-      blockerKinds: ["hold"],
-      reason: "On hold. The approved branch is missing.",
-    },
+    heldRow,
   );
   expect(view.detail.querySelector("h2")?.textContent).toBe(
     "Release “Export report”?",
@@ -325,22 +201,7 @@ test("Retry and Merge end in receipts too, the newest first", async () => {
       category: "budget-exhausted",
       summary: "Attempts spent: #22 · Export report",
     };
-    const control = {
-      workId: pull.workId,
-      repoId: REPO,
-      prNumber: 7,
-      title: "Export report",
-      evidenceRevision: 1,
-      headSha: "a".repeat(40),
-      baseRef: "main",
-      comparison: {
-        baseSha: "b".repeat(40),
-        files: [{ path: "src/export.ts" }],
-        checks: [],
-      },
-      button: "merge",
-      waitsFor: [],
-    } as unknown as MergeControl;
+    const control = mergeable();
     const { view, set, press, asked, holdReply } = await inbox(
       ["work.read", "work.operate", "work.merge"],
       spent,
