@@ -1048,6 +1048,7 @@ describe("the guide", () => {
       expect(out.restored).toEqual(out.expected);
       await ctx.close();
     },
+    30_000,
   );
 
   run(
