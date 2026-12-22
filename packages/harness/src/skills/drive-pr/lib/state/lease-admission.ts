@@ -23,6 +23,7 @@ import {
   renewAfterMs,
   resolveSession,
   type Session,
+  SESSION_LEASE_HELD_EXIT,
 } from "./lease-model.ts";
 import {
   ageLabel,
@@ -278,7 +279,7 @@ export function assertLeaseUnchanged(
   const held = readLease(leaseRef(stateDir, pr, admitted.actor));
   if (sameAdmission(held, admitted)) return;
   fail(
-    11,
+    SESSION_LEASE_HELD_EXIT,
     `drive-state.ts: PR #${pr}'s drive lease was taken over while this command waited for the state lock.`,
     held === null
       ? "The lease this command was admitted on is gone — swept by `reset`, or dropped by `clear-lease`."
@@ -302,7 +303,7 @@ function reportPrTakeover(
 ): void {
   if (leaseAlive(held) && !isRecycledPid(held, session, actor)) {
     fail(
-      11,
+      SESSION_LEASE_HELD_EXIT,
       `drive-state.ts: PR #${pr} is already being driven from this working tree by another session (${leaseHolderLabel(held)}).`,
       `It took the lease at ${held.startedAt} and last mutated drive state ${ageLabel(held.lastSeen)} ('${held.command}').`,
       "",
@@ -335,7 +336,7 @@ async function acquireClaimRemoteLock(
     remoteLock.dispose();
     if (!(e instanceof LockAcquireTimeoutError)) throw e;
     fail(
-      11,
+      SESSION_LEASE_HELD_EXIT,
       `drive-state.ts: PR #${pr} has an irreversible remote mutation (a push or a posted reply) in flight from another worktree, and it has not cleared yet.`,
       "",
       "Refusing this claim rather than admit alongside it — the identical",

@@ -1627,7 +1627,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "7b38a992c1c404fa5019a32f99e799b2cb02d9f24a29622b58c80edf0b766ee6",
+      "specSha256": "8bfd5a605b22f29126a1ec802244f7f4c033bcf4747bb3d104e6cb01f94dd39f",
       "disposition": "modeled",
       "rules": [
         "instance-boundary",
@@ -1635,7 +1635,7 @@
         "decisions",
         "source-intake"
       ],
-      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same. A host that carries questions gets optional offer fields, and an answered item is withheld from other hosts. Eligibility, generations and offers keep their transitions."
+      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same. A host that carries questions gets optional offer fields, and an answered item is withheld from other hosts. Eligibility, generations and offers keep their transitions. The negotiated follow-up fields describe the labels the publisher can remove. Offer eligibility, offer order, claims and grants keep their existing transitions."
     },
     {
       "id": "OP-HOST-02",

@@ -36,7 +36,7 @@ figure, and its record keeps them:
 | Scope | What the change touches, so the later check reads the same scope |
 | Baseline | Value, unit and baseline window measured before the intervention |
 | Expected direction | Increase or decrease, named before the result, so improvement is not chosen afterwards |
-| Tolerance for regressions | Share of the baseline value a move the wrong way may make without reading as regressed |
+| Tolerance for regressions | Share of the baseline value a move must exceed to read as improved or regressed; moves within it read as inconclusive |
 | Comparison window | A bounded window after the intervention, the same scope and comparable length, when the result is read |
 | Owner | Who answers for the goal and reads the result, named before delivery |
 | Due date | No earlier than the comparison window ends; the objective date by which a live result is expected |
@@ -92,10 +92,9 @@ one of:
 - **pending** before the due date, when no live observation inside the
   comparison window exists;
 - **overdue** once the due date passes with no live observation;
-- **improved** when the outcome moves in the expected direction after a
-  comparable comparison window;
-- **regressed** when the outcome moves the wrong way beyond the tolerance
-  for regressions;
+- **improved** when the outcome moves in the expected direction beyond
+  tolerance after a comparable comparison window;
+- **regressed** when the outcome moves the wrong way beyond tolerance;
 - **inconclusive** when the outcome stays within tolerance of the
   baseline, or when the admission windows or the observations prevent a
   verdict.
@@ -146,9 +145,16 @@ the passing delivery closure, and nothing is reverted.
 ### Independent review, with no automatic reversal
 
 A later [reviewer](../GLOSSARY.md#outcome-check) inspects the recorded
-evidence independently: they are not the goal's owner and they name the
-evidence they read (the outcome record, the comparison window and the
-admission measures). They record their own recommendation, one of the
+evidence independently: they are not the goal's owner (nor a member of the
+owning team) and they name the evidence they read (the outcome record, the
+comparison window and the admission measures). The study compares
+normalized names (ignoring case and a leading `@`) between the reviewer,
+any declared `teams` on the review record, and the goal's owner, refusing a
+match as not independent. Because the read-only tool reads one local record
+and consults no directory, it cannot verify team membership or identity
+aliases on its own: when no match is found, it reports reviewer
+independence as unverified, and a live handoff would need directory-backed
+membership verification. They record their own recommendation, one of the
 following; the action the verdict alone suggests is shown apart from it and
 is nobody's judgement:
 

@@ -35,6 +35,10 @@ import {
   stampHeldCommand,
 } from "./held-write.ts";
 import { recordLadderVerdict } from "./ladder-verdicts.ts";
+import {
+  parkVerifiedFindingCommand,
+  recordSummaryAnswerCommand,
+} from "./summary-answers.ts";
 import { assertNoForeignDriveNow, type Lease } from "./lease.ts";
 import { handoff, mirrorLedger, seedLedgerCommand } from "./ledger-mirror.ts";
 import { quotaPark } from "./quota-park.ts";
@@ -83,6 +87,7 @@ const STDIN_COMMANDS = new Map<
   ["record-event", recordEvent],
   ["rule", recordRuling],
   ["record-ladder", recordLadderVerdict],
+  ["record-summary-answer", recordSummaryAnswerCommand],
 ]);
 
 type CommandHandler = (
@@ -207,6 +212,18 @@ const COMMANDS = new Map<string, CommandHandler>([
     "park-churn",
     async (store, pr, a, _lease, env) => {
       const parked = await parkChurn(store, a);
+      await mirrorLedger(pr, store, env);
+      return parked;
+    },
+  ],
+  [
+    "park-verified-finding",
+    async (store, pr, _a, _lease, env) => {
+      const parked = await parkVerifiedFindingCommand(
+        store,
+        await readStdinAll(),
+        pr,
+      );
       await mirrorLedger(pr, store, env);
       return parked;
     },

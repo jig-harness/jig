@@ -2,6 +2,7 @@
 // GitHub issue: its identity as work, the hosts it can go to, the terms of the
 // offer, and the one turn that keeps the two from undoing each other.
 import type { AllowedProviders } from "@jig/protocol/contract";
+import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import {
   sameTargetRepository,
   type TrackerBinding,
@@ -76,23 +77,31 @@ export const OFFER_MS = 600_000;
 export const repoName = ({ owner, name }: GithubRepository) =>
   `${owner}/${name}`.toLowerCase();
 
-/** Reads the policy only for a repository within the enrolled host's scope. */
+async function readScopedBase(
+  issueSource: IssueSource | undefined,
+  repositoryId: string,
+  scope: readonly string[],
+) {
+  const repository = issueSource?.repositories.find(
+    (one) => one.repositoryId === repositoryId && scope.includes(repoName(one)),
+  );
+  if (!issueSource || !repository) return undefined;
+  const base = await issueSource.reader.base(
+    repository,
+    AbortSignal.timeout(10_000),
+  );
+  return base.ok ? base.value : undefined;
+}
+
+/** Reads the parking policy only for a repository within the enrolled host's scope. */
 export function githubParkingFor(issueSource: IssueSource | undefined) {
   return async (repositoryId: string, scope: readonly string[]) => {
-    const repository = issueSource?.repositories.find(
-      (one) =>
-        one.repositoryId === repositoryId && scope.includes(repoName(one)),
-    );
-    if (!issueSource || !repository) return undefined;
-    const base = await issueSource.reader.base(
-      repository,
-      AbortSignal.timeout(10_000),
-    );
-    if (!base.ok || !base.value.githubParking) return undefined;
-    const { githubParking, holdLabels } = base.value;
+    const base = await readScopedBase(issueSource, repositoryId, scope);
+    if (!base?.githubParking || base.holdLabels === null) return undefined;
+    const { githubParking, holdLabels } = base;
     const protectedLabels = [
-      ...(holdLabels ?? []),
-      issueSource.pickupLabel,
+      ...(holdLabels ?? DEFAULT_HOLD_LABELS),
+      issueSource?.pickupLabel,
     ].map((label) => label?.toLowerCase());
     if (
       [githubParking.targetState, ...githubParking.removeLabels].some((label) =>
@@ -101,6 +110,24 @@ export function githubParkingFor(issueSource: IssueSource | undefined) {
     )
       return undefined;
     return githubParking;
+  };
+}
+
+/** Reads the close label-removal policy only for a repository within the
+ * enrolled host's scope, always keeping hold and pickup labels out. */
+export function githubCloseLabelsFor(issueSource: IssueSource | undefined) {
+  return async (repositoryId: string, scope: readonly string[]) => {
+    const base = await readScopedBase(issueSource, repositoryId, scope);
+    if (!base?.githubCloseLabels || base.holdLabels === null) return undefined;
+    const { githubCloseLabels, holdLabels } = base;
+    const protectedLabels = new Set(
+      [...(holdLabels ?? DEFAULT_HOLD_LABELS), issueSource?.pickupLabel]
+        .filter((label): label is string => typeof label === "string")
+        .map((label) => label.toLowerCase()),
+    );
+    return githubCloseLabels.filter(
+      (label) => !protectedLabels.has(label.toLowerCase()),
+    );
   };
 }
 

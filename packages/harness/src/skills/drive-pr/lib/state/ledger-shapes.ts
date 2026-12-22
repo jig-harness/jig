@@ -275,6 +275,7 @@ const payloadFields = <const V extends readonly number[]>(
     events: s.optional(s.array(event)),
     ciActions: s.optional(s.array(ciAction, { maxItems: 10 })),
     rulings: s.optional(s.array(ruling)),
+    summaryAnswers: s.optional(s.unknown()),
     resolvedParks: s.optional(s.array(receipt)),
     // Published unrestricted on v1, as the stable ledger accepted unknown keys
     // before these fields existed; the reader checks them (`ledger-churn.ts`, `ledger-round-evidence.ts`).

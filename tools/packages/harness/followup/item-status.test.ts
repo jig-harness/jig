@@ -28,6 +28,14 @@ import {
 } from "../../../../packages/harness/src/skills/followup/lib/settle.ts";
 import { factsOf, repository, runScript } from "./helpers.ts";
 import { itemOf } from "../../../../packages/harness/src/skills/followup/lib/facts.ts";
+import {
+  boardAnswer,
+  conn,
+  gitHub,
+  issueNode,
+  oneIssue,
+  writes,
+} from "../../../../plugin/shared/__tests__/tracker/github-fixtures.ts";
 
 const LIVE_CHECK = "Run the live check on a dispatch host after the release";
 
@@ -419,6 +427,101 @@ describe("followup.ts item", () => {
     expectSpawnExit(run, 2);
     expect(run.stderr).toContain("no readable label list");
   });
+
+  test("only GitHub Issues in label mode schedules clearStateLabels on a closed issue; Projects, Linear and Jira stay untouched", async () => {
+    const boardUrl = "https://github.com/orgs/acme/projects/7";
+    const { t, calls } = gitHub(
+      (c) => {
+        if (c.op === "TrackerIssue")
+          return oneIssue(
+            issueNode({
+              number: 2080,
+              labels: ["area:tracker"],
+              state: "CLOSED",
+              stateReason: "COMPLETED",
+              status: "In Progress",
+              extra: { subIssues: conn([]) },
+            }),
+          );
+        if (c.op === "TrackerBoard")
+          return boardAnswer("Todo", "In Progress", "Done");
+        return {};
+      },
+      {
+        issue_tracker: {
+          github: { states_from: "project", project: boardUrl },
+        },
+      },
+    );
+    const read = await t.getIssue("#2080");
+    expect(read).not.toBeNull();
+
+    const makeRepo = (config: string, key: string) => {
+      const root = repository({ ".config/jig.yaml": config });
+      startRun(
+        root,
+        factsOf({
+          items: [{ key, source: "description" }],
+          outOfTree: { declared: true, steps: [] },
+        }),
+        planArms({
+          mode: "post-merge",
+          changelog: false,
+          orca: false,
+          off: [],
+        }),
+      );
+      return root;
+    };
+
+    const projectsRoot = makeRepo(
+      `issue_tracker:\n  github:\n    states_from: project\n    project: ${boardUrl}\n`,
+      "#2080",
+    );
+    const projectsIssue = join(projectsRoot, "issue.json");
+    writeFileSync(projectsIssue, JSON.stringify({ found: true, ...read }));
+    const projectsRun = runScript(projectsRoot, ["item", projectsIssue]);
+    expectSpawnExit(projectsRun, 0);
+    const [projectsPlan] = JSON.parse(projectsRun.stdout);
+    expect(projectsPlan.clearStateLabels).toBeUndefined();
+    // Following SKILL.md: only transition an already-closed item when clearStateLabels is set.
+    if (projectsPlan.clearStateLabels) await t.transition("#2080", "done");
+    expect(writes(calls)).toEqual([]);
+
+    for (const [config, key] of [
+      ["issue_tracker:\n  adapter: linear\n  team: ENG\n", input().key],
+      [
+        "issue_tracker:\n  adapter: jira\n  team: ENG\n  jira:\n    site: https://example.atlassian.net\n",
+        input().key,
+      ],
+    ] as const) {
+      const otherRoot = makeRepo(config, key);
+      const otherIssue = join(otherRoot, "issue.json");
+      writeFileSync(
+        otherIssue,
+        JSON.stringify({
+          found: true,
+          identifier: key,
+          state: { name: "Done", type: "completed" },
+          labels: [],
+          archivedAt: null,
+        }),
+      );
+      const otherRun = runScript(otherRoot, ["item", otherIssue]);
+      expectSpawnExit(otherRun, 0);
+      expect(JSON.parse(otherRun.stdout)[0].clearStateLabels).toBeUndefined();
+    }
+
+    const labelsRoot = makeRepo(
+      "issue_tracker:\n  states:\n    in_progress: state:in-progress\n",
+      "#2080",
+    );
+    const labelsIssue = join(labelsRoot, "issue.json");
+    writeFileSync(labelsIssue, JSON.stringify({ found: true, ...read }));
+    const labelsRun = runScript(labelsRoot, ["item", labelsIssue]);
+    expectSpawnExit(labelsRun, 0);
+    expect(JSON.parse(labelsRun.stdout)[0].clearStateLabels).toBe(true);
+  });
 });
 
 test("accepts adapters without archive status and rejects malformed archive times", () => {
@@ -433,5 +536,68 @@ test("accepts adapters without archive status and rejects malformed archive time
     );
     expect(read.ok).toBe(false);
     if (!read.ok) expect(read.failure.reason).toContain("ENG-12.archivedAt");
+  }
+});
+
+test("an already-closed item ending done plans to clear leftover workflow state labels without reopening", () => {
+  const read = issueOf(
+    {
+      found: true,
+      identifier: "#2080",
+      state: { name: "Done", type: "completed" },
+      labels: ["area:tracker"],
+      archivedAt: null,
+    },
+    "issue.json",
+  );
+  expect(read).toEqual({
+    ok: true,
+    value: { key: "#2080", labels: ["area:tracker"], closed: true },
+  });
+  const plan = planItem(
+    input({
+      key: "#2080",
+      closed: true,
+      stateLabels: true,
+      outOfTree: { declared: true, steps: [] },
+    }),
+  );
+  expect(plan).toMatchObject({
+    key: "#2080",
+    state: "done",
+    open: false,
+    clearStateLabels: true,
+  });
+  expect(plan.reason).toContain("already closed");
+  expect(plan.reason).toContain("leftover workflow state labels");
+  expect(plan.reason).toContain("without reopening");
+  expect(
+    planItem(
+      input({
+        key: "#2080",
+        closed: true,
+        stateLabels: false,
+        outOfTree: { declared: true, steps: [] },
+      }),
+    ).clearStateLabels,
+  ).toBeUndefined();
+});
+
+test("an item closed as canceled or duplicate is not planned for the label-clearing done transition", () => {
+  for (const type of ["canceled", "duplicate"]) {
+    const read = issueOf(
+      {
+        found: true,
+        identifier: "#2081",
+        state: { name: "Closed", type },
+        labels: ["state:in-progress"],
+        archivedAt: null,
+      },
+      "issue.json",
+    );
+    expect(read).toEqual({
+      ok: true,
+      value: { key: "#2081", labels: ["state:in-progress"] },
+    });
   }
 });

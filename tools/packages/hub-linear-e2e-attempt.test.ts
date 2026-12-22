@@ -31,7 +31,7 @@ import {
   TEAM_OTHER,
   VIEWER_A,
 } from "./hub-linear-e2e-fixture.ts";
-import { makeStubHarness } from "./hub-linear-e2e-harness.ts";
+import { makeStubHarness, stubRunners } from "./hub-linear-e2e-harness.ts";
 import {
   HOST_PACKAGE,
   openE2eWorld,
@@ -155,12 +155,7 @@ describe("Linear production hostAttempts integration", () => {
         () => true,
         () => undefined,
       ),
-      {
-        isUsable: () => true,
-        canLaunch: () => true,
-        ready: async () => ({}),
-        learn: () => undefined,
-      } as never,
+      stubRunners() as never,
       signal,
     );
     let refusedAt: number | undefined;
@@ -544,12 +539,7 @@ describe("Linear production hostAttempts integration", () => {
           () => true,
           () => undefined,
         ),
-        {
-          isUsable: () => true,
-          canLaunch: () => true,
-          ready: async () => ({}),
-          learn: () => undefined,
-        } as never,
+        stubRunners() as never,
         new AbortController().signal,
       );
       const taken = await attempts.take(offer);

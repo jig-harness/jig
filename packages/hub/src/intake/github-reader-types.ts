@@ -55,6 +55,8 @@ export interface ManagedBase {
   readonly allowedProviders?: AllowedProviders | null;
   /** The managed branch authorizes changing these workflow labels to park an issue. */
   readonly githubParking?: GitHubParking;
+  /** The managed branch authorizes removing these workflow labels when closing an issue. */
+  readonly githubCloseLabels?: readonly string[];
   readonly baseBranch: string;
   readonly baseSha: string;
   /** Hold labels parsed from `.config/jig.yaml` on the base branch, or `null` when invalid. */

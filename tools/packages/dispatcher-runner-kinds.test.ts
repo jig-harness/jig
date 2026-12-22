@@ -413,4 +413,134 @@ describe("dispatcher runner kinds", () => {
     },
     SLOW,
   );
+
+  test(
+    "a saved refusal restores the provider's limit when the dispatcher stops before session end",
+    async () => {
+      await using world = await openExecutionHost(suite, "saved-refusal-end");
+      const providerKey = world.path("provider.key");
+      writeFileSync(providerKey, "provider-only-secret\n", { mode: 0o600 });
+      const claudeFile = world.path("claude.env");
+      writeFileSync(claudeFile, "CLAUDE_CODE_OAUTH_TOKEN=claude-only-secret\n");
+      const wrapper = installStandIn(world, {
+        limits: {
+          claude: { state: "unknown", reason: "no subscription scope" },
+        },
+      });
+      world.configure(
+        { program: wrapper },
+        {
+          runners: [
+            {
+              name: "provider",
+              kind: "claude",
+              model: "vendor/model-v1",
+              baseUrl: "https://provider.example/anthropic",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+              signIn: providerKey,
+            },
+            {
+              name: "claude",
+              kind: "claude",
+              model: "claude-sonnet-5-5",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+              signIn: claudeFile,
+            },
+          ],
+        },
+      );
+      const loop = world.start({
+        CLAUDE_CODE_OAUTH_TOKEN: "unit-claude-secret",
+        ANTHROPIC_AUTH_TOKEN: "unit-provider-secret",
+        ANTHROPIC_BASE_URL: "https://unit-endpoint.example/anthropic",
+        ANTHROPIC_API_KEY: "unit-api-key",
+        CODEX_HOME: world.path("unit-codex"),
+      });
+      await loop.event("following");
+
+      const resetsAtMs = world.clock.now() + 13 * 86_400_000;
+      const until =
+        Temporal.Instant.fromEpochMilliseconds(resetsAtMs).toString();
+      writeFileSync(
+        world.path("runner-kind-plan.json"),
+        JSON.stringify({
+          limits: {
+            claude: { state: "unknown", reason: "no subscription scope" },
+          },
+          refusals: {
+            "vendor/model-v1": {
+              code: "budget-exhausted",
+              retryMs: 86_400_000,
+              resetsAtMs,
+              reason: "provider rate limit",
+            },
+          },
+          endBusy: "end-busy",
+        }),
+      );
+      const busy = world.path("end-busy");
+      writeFileSync(busy, "");
+      await world.offer({ item: 62, offerId: hex("8"), remaining: 1 });
+      await eventually("the refused worker's session waits to end", () =>
+        readHarnessCalls(world).find(({ call }) => call === "end-waiting"),
+      );
+      loop.child.kill("SIGKILL");
+      await loop.child.exited;
+      expect(world.slots()).toMatchObject([
+        {
+          phase: "launched",
+          refused: {
+            code: "budget-exhausted",
+            runner: "provider",
+            retryAtMs: resetsAtMs,
+            stamp: expect.any(String),
+          },
+        },
+      ]);
+      rmSync(busy);
+      const next = world.start();
+      expect(await next.event("released")).toMatchObject({
+        workId: workIdOf(62),
+        reason: "runner-budget-exhausted",
+      });
+      await next.event("following");
+      expect(await next.event("runner-skipped")).toMatchObject({
+        runner: "provider",
+        why: "limit",
+        until,
+      });
+      using db = new Database(world.hub.config.databasePath, {
+        readonly: true,
+      });
+      const pickup = db
+        .query<{ remaining: number; evaluation: number }, [string]>(
+          "SELECT remaining,evaluation FROM work_order WHERE p='work' AND work_id=?",
+        )
+        .get(workIdOf(62));
+      assert(pickup);
+      expect(pickup.remaining).toBe(1);
+      await world.offer({
+        item: 62,
+        offerId: hex("9"),
+        evaluation: pickup.evaluation + 1,
+      });
+      await eventually(
+        "second order finished on standard claude",
+        () =>
+          readHarnessCalls(world).filter((c) => c.call === "order").length ===
+          2,
+      );
+      const orders = readHarnessCalls(world).filter((c) => c.call === "order");
+      expect(orders[1]).toMatchObject({
+        workId: workIdOf(62),
+        attempt: 2,
+        model: "claude-sonnet-5-5",
+      });
+    },
+    SLOW,
+  );
 });

@@ -67,7 +67,10 @@ export function followupPlaces(
         askOpsCheck &&
           ((command, key) =>
             askOpsCheck({ repo, baseSha, command, key, leaseId, signal })),
+        followup.pickupLabel,
       );
+      if (!followup.clearStateLabels && "stateLabels" in rules)
+        return { ...rules, stateLabels: [], baseSha };
       return { ...rules, baseSha };
     },
   };

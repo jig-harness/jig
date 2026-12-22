@@ -58,11 +58,13 @@ export const hostPart1 = {
           minItems: 1,
           maxItems: 16,
         }),
-        // Opening tracker work ID for issues tracked outside the forge (e.g.
-        // Linear), and always for a pull request that was taken over. One
-        // without an issue names its own number there.
+        // The originating item for an outside tracker or a taken-over pull.
         issueWorkId: Type.Optional(
           Type.Ref("common.schema.json#/$defs/subjectId"),
+        ),
+        clearStateLabels: Type.Optional(Type.Literal(true)),
+        pickupLabel: Type.Optional(
+          Type.String({ minLength: 1, maxLength: 64 }),
         ),
         takenOver: Type.Optional(Type.Literal(true)),
       },
@@ -729,6 +731,7 @@ export const hostPart1 = {
           publicationEvents: Type.Optional(Type.Literal(true)),
           // The host takes work on pull requests that Jig did not open.
           takenOverPulls: Type.Optional(Type.Literal(true)),
+          followupPickupLabel: Type.Optional(Type.Literal(true)),
           questions: Type.Optional(Type.Literal(true)),
           ackedStreamSeq: Type.Optional(
             Type.Ref("common.schema.json#/$defs/nonNegSeq"),

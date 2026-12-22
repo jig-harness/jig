@@ -860,7 +860,16 @@ hub serves the copies the hosts reported.
   retries after one minute, doubling the delay for that target up to 15
   minutes, while the job reads the other due targets. A read the forge
   rate-limits waits for the reset time it names, backing off like a
-  timeout when it names none. A new mark resets the delay.
+  timeout when it names none. A new mark while a read is already pending
+  keeps the pending due time and its retry delay; a mark with no read
+  pending, or a completed read, resets the delay. On the hosted hub that
+  replaced this service, intake refresh retries and holds live in
+  [`packages/hub/src/intake/refresh.ts`](../packages/hub/src/intake/refresh.ts)
+  and
+  [`packages/hub/src/storage/source-reads.ts`](../packages/hub/src/storage/source-reads.ts):
+  a newer delivery ends a target's wait, while the in-memory failure
+  count behind a pull request's retry backoff resets on a completed
+  read, confirmed absence, or restart.
 - **Every delivery is verified, then admitted, then applied.** The hub
   checks the delivery's signature with the secret its configuration holds
   (GitHub's and Linear's both sign the body with a shared secret) and

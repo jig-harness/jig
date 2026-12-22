@@ -155,6 +155,15 @@
             "issueWorkId": {
               "$ref": "common.schema.json#/$defs/subjectId"
             },
+            "clearStateLabels": {
+              "type": "boolean",
+              "const": true
+            },
+            "pickupLabel": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
             "takenOver": {
               "type": "boolean",
               "const": true
@@ -1733,6 +1742,10 @@
               "const": true
             },
             "takenOverPulls": {
+              "type": "boolean",
+              "const": true
+            },
+            "followupPickupLabel": {
               "type": "boolean",
               "const": true
             },

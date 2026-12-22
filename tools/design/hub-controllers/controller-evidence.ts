@@ -12,6 +12,7 @@ import { tableRows } from "../hub-freeze-checks.ts";
 import {
   deliveryIssues,
   loadCases,
+  loadProtocol,
   maintenanceDuties,
 } from "../hub-contract/cases.ts";
 import { parseSubCatalogSections } from "../hub-protocol-anchors.ts";
@@ -208,10 +209,11 @@ function caseIds(
 } {
   const { cases, issues: loadIssues } = loadCases(join(root, CASES_DIR));
   const maintenance = maintenanceDuties(root);
+  const protocol = loadProtocol(root);
   const issues = [...loadIssues, ...maintenance.issues];
   const bySignature = new Map<string, string[]>();
   for (const c of cases) {
-    const incomplete = deliveryIssues(c, maintenance.duties);
+    const incomplete = deliveryIssues(c, maintenance.duties, protocol);
     if (incomplete.length > 0) {
       issues.push(...incomplete);
       continue;
