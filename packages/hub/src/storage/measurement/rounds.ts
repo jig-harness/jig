@@ -17,12 +17,19 @@ import {
   type Boundary,
   boundaryReader,
   type MeasurementReader,
+  ofRepository,
   type Sight,
   sightOf,
   workBoundary,
 } from "./boundary.ts";
 import { purgeOf } from "./erased.ts";
-import { countedAt, fields, newestSql, readEvidence } from "./model.ts";
+import {
+  countedAt,
+  type Evidence,
+  fields,
+  newestSql,
+  readEvidence,
+} from "./model.ts";
 import { horizons } from "./periods.ts";
 import { isDisputed } from "./samples.ts";
 
@@ -32,7 +39,7 @@ const SHA40 = /^[0-9a-f]{40}$/;
 const ABSENT: RoundMeasuredCount = { kind: "absent" };
 const WITHHELD: RoundMeasuredCount = { kind: "withheld" };
 
-interface RoundSpan {
+export interface RoundSpan {
   readonly round: number;
   readonly headSha: string;
   readonly startedAtMs: number;
@@ -40,7 +47,7 @@ interface RoundSpan {
   readonly mergeableStates: Set<string>;
 }
 
-interface ReviewPageFact {
+export interface ReviewPageFact {
   readonly headSha: string | null;
   readonly observedAtMs: number;
   readonly complete: boolean;
@@ -53,7 +60,7 @@ interface ThreadComment {
   readonly createdAtMs: number;
 }
 
-interface ThreadFact {
+export interface ThreadFact {
   readonly threadId: string;
   readonly resolved: boolean;
   readonly observedAtMs: number;
@@ -71,14 +78,7 @@ interface WorkRoundsAnswer {
   readonly rounds: readonly WorkRound[];
 }
 
-function repoOfPartition(partition: string): Boundary {
-  if (!partition.startsWith("repo:")) return [];
-  const key = parseStoredJson(partition.slice("repo:".length));
-  const repository = Array.isArray(key) ? key[1] : undefined;
-  return typeof repository === "string" ? [repository] : [];
-}
-
-function pullNumberOf(item: string): number | null {
+export function pullNumberOf(item: string): number | null {
   const parsed = parseStoredJson(item);
   return Array.isArray(parsed) &&
     parsed[0] === "pull" &&
@@ -107,7 +107,7 @@ function resolvePullTarget(
       pullRef: ref,
       prNumber,
       workIds: [...new Set([workId, ...opened])],
-      fallbackBoundary: repoOfPartition(ref.partition),
+      fallbackBoundary: ofRepository(ref.partition),
     };
   }
   if (workId.startsWith("issue:")) {
@@ -121,35 +121,37 @@ function resolvePullTarget(
       prNumber,
       workIds: [...new Set([workId, ...(pullId ? [pullId] : [])])],
       fallbackBoundary: pullRef
-        ? repoOfPartition(pullRef.partition)
+        ? ofRepository(pullRef.partition)
         : workBoundary(tx, workId),
     };
   }
   return null;
 }
 
-function readPullEndMs(
-  tx: Queries,
-  { partition, item }: SourceItemRef,
-): number | null {
-  const landed = readEvidence(
-    tx,
-    sql`o.p=${partition} AND +o.source='forge-landed' AND o.binding=${item} AND ${newestSql}`,
+const readPullEndMs = (tx: Queries, { partition, item }: SourceItemRef) =>
+  pullEndOf(
+    readEvidence(
+      tx,
+      sql`o.p=${partition} AND +o.source='forge-landed' AND o.binding=${item} AND ${newestSql}`,
+    ),
   );
+
+/** When the pull merged, by its landed facts. */
+export function pullEndOf(landed: readonly Evidence[]): number | null {
   const times = landed
     .filter((row) => !isDisputed(row) && row.occurredAtMs !== null)
     .map((row) => row.occurredAtMs as number);
   return times.length > 0 ? Math.min(...times) : null;
 }
 
-interface ForgeStep {
+export interface ForgeStep {
   readonly headSha: string;
   readonly observedAtMs: number;
   readonly mergeable: string;
   readonly closedAtMs: number | null;
 }
 
-function closedTimeOf(
+export function closedTimeOf(
   obs: Readonly<Record<string, unknown>>,
   observedAtMs: number,
 ): number | null {
@@ -222,22 +224,10 @@ function buildSpans(
     sql`o.p=${ref.partition} AND +o.source='forge' AND o.binding=${ref.item}
       ORDER BY o.observed_ms ASC, o.revision ASC`,
   );
-  const spans: RoundSpan[] = [];
-  let closedAtMs: number | null = null;
-  for (const row of rows) {
-    const step = parseForgeStep(row);
-    if (!step) continue;
-    if (step.closedAtMs !== null)
-      closedAtMs =
-        closedAtMs === null
-          ? step.closedAtMs
-          : Math.min(closedAtMs, step.closedAtMs);
-    appendStep(spans, step);
-  }
-  const finalEnd = readPullEndMs(tx, ref) ?? closedAtMs;
-  const last = spans.at(-1);
-  if (last && finalEnd !== null)
-    last.endedAtMs = Math.max(finalEnd, last.startedAtMs);
+  const spans = spansOf(
+    rows.map(parseForgeStep).filter((step) => step !== null),
+    readPullEndMs(tx, ref),
+  );
   const from = spans[0]?.startedAtMs;
   const isTrimmed =
     from !== undefined &&
@@ -245,15 +235,41 @@ function buildSpans(
   return { spans, keptFromMs: isTrimmed ? from : null };
 }
 
-function readReviewPages(
-  tx: Queries,
-  ref: SourceItemRef,
-): readonly ReviewPageFact[] {
-  return readEvidence(
-    tx,
-    sql`o.p=${ref.partition} AND +o.source='forge-review-page' AND o.binding=${ref.item} AND ${newestSql}
-      ORDER BY o.observed_ms ASC`,
-  ).map((row) => {
+/** The rounds that a pull's reads show, oldest read first. */
+export function spansOf(
+  steps: readonly ForgeStep[],
+  landedAtMs: number | null,
+): readonly RoundSpan[] {
+  const spans: RoundSpan[] = [];
+  let closedAtMs: number | null = null;
+  for (const step of steps) {
+    if (step.closedAtMs !== null)
+      closedAtMs =
+        closedAtMs === null
+          ? step.closedAtMs
+          : Math.min(closedAtMs, step.closedAtMs);
+    appendStep(spans, step);
+  }
+  const finalEnd = landedAtMs ?? closedAtMs;
+  const last = spans.at(-1);
+  if (last && finalEnd !== null)
+    last.endedAtMs = Math.max(finalEnd, last.startedAtMs);
+  return spans;
+}
+
+const readReviewPages = (tx: Queries, ref: SourceItemRef) =>
+  reviewPagesOf(
+    readEvidence(
+      tx,
+      sql`o.p=${ref.partition} AND +o.source='forge-review-page' AND o.binding=${ref.item} AND ${newestSql}
+        ORDER BY o.observed_ms ASC`,
+    ),
+  );
+
+export const reviewPagesOf = (
+  rows: readonly Evidence[],
+): readonly ReviewPageFact[] =>
+  rows.map((row) => {
     const page = fields(row.details.page);
     const ids = Array.isArray(page?.threadIds)
       ? new Set(
@@ -267,14 +283,18 @@ function readReviewPages(
       threadIds: ids,
     };
   });
-}
 
-function readThreads(tx: Queries, ref: SourceItemRef): readonly ThreadFact[] {
-  return readEvidence(
-    tx,
-    sql`o.p=${ref.partition} AND +o.source='forge-thread' AND o.binding=${ref.item}
-      ORDER BY o.observed_ms ASC, o.revision ASC`,
-  )
+const readThreads = (tx: Queries, ref: SourceItemRef) =>
+  threadsOf(
+    readEvidence(
+      tx,
+      sql`o.p=${ref.partition} AND +o.source='forge-thread' AND o.binding=${ref.item}
+        ORDER BY o.observed_ms ASC, o.revision ASC`,
+    ),
+  );
+
+export const threadsOf = (rows: readonly Evidence[]): readonly ThreadFact[] =>
+  rows
     .filter((row) => !isDisputed(row))
     .map((row) => {
       const thread = fields(row.details.thread);
@@ -296,16 +316,19 @@ function readThreads(tx: Queries, ref: SourceItemRef): readonly ThreadFact[] {
         comments,
       };
     });
-}
 
-function readFindingTimes(tx: Queries, ref: SourceItemRef): readonly number[] {
-  return readEvidence(
-    tx,
-    sql`o.p=${ref.partition} AND +o.source='forge-finding' AND o.binding=${ref.item} AND ${newestSql}`,
-  )
+const readFindingTimes = (tx: Queries, ref: SourceItemRef) =>
+  findingTimesOf(
+    readEvidence(
+      tx,
+      sql`o.p=${ref.partition} AND +o.source='forge-finding' AND o.binding=${ref.item} AND ${newestSql}`,
+    ),
+  );
+
+export const findingTimesOf = (rows: readonly Evidence[]): readonly number[] =>
+  rows
     .filter((row) => !isDisputed(row))
     .map((row) => row.occurredAtMs ?? row.observedAtMs);
-}
 
 function failedChecksForSha(
   tx: Queries,
@@ -349,7 +372,7 @@ function readCheckFailures(
   return counts;
 }
 
-function inSpan(atMs: number, span: RoundSpan): boolean {
+export function inSpan(atMs: number, span: RoundSpan): boolean {
   return (
     atMs >= span.startedAtMs &&
     (span.endedAtMs === null || atMs < span.endedAtMs)
@@ -441,7 +464,7 @@ function newCommentsIn(
   return found.size;
 }
 
-function reviewMeasures(
+export function reviewMeasures(
   span: RoundSpan,
   pages: readonly ReviewPageFact[],
   threads: readonly ThreadFact[],
@@ -563,7 +586,7 @@ export function readWorkRounds(
     };
     return empty;
   }
-  const repoBoundary = repoOfPartition(pullRef.partition);
+  const repoBoundary = ofRepository(pullRef.partition);
   if (sight.of(repoBoundary) !== "visible") return refuse("outside-scope");
   const { spans: allSpans, keptFromMs } = buildSpans(tx, pullRef, nowMs);
   const totalRounds = allSpans.length;

@@ -1,7 +1,7 @@
 // Scope: the record that an owner handed a pull request over to this Hub, which
 // no attempt of it opened. From then on it counts as the Hub's own. An older
 // Hub does not read the record and leaves the pull request alone.
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import { isDriven } from "@jig/protocol/earlier-line";
 import { first, HubStorageError, type Queries } from "./connection.ts";
@@ -57,14 +57,21 @@ export const takenNumbers = (partition: string) =>
 
 /** The pull requests that were taken over for this work, in any repository. A
  * corrected record names other work, so only the newest of each one counts. */
-export function takenFor(
-  db: Queries,
-  issue: string,
-): readonly (Takeover & { readonly pullId: string })[] {
+export function takenFor(db: Queries, issue: string): readonly TakenPull[] {
+  return takenWhere(db, sql`e.binding=${issue}`);
+}
+
+export type TakenPull = Takeover & { readonly pullId: string };
+
+/** Every pull request that was taken over, in one read. */
+export const allTaken = (db: Queries): readonly TakenPull[] =>
+  takenWhere(db, sql`1`);
+
+function takenWhere(db: Queries, condition: SQL): readonly TakenPull[] {
   return db
     .all<{ p: string; entity: string; body: string }>(
       sql`SELECT e.p,e.entity,e.body FROM partition_head AS h CROSS JOIN event_record AS e
-        WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p AND e.family=${FAMILY} AND e.binding=${issue}
+        WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p AND e.family=${FAMILY} AND ${condition}
           AND e.revision=(SELECT MAX(n.revision) FROM event_record AS n
             WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
         ORDER BY e.p,e.entity`,

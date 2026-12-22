@@ -368,6 +368,7 @@ function coordinatorWriter(
       if (disposed) return pause();
       applyPurgeMarkers(db, [marker]);
       file.commit();
+      for (const decided of listeners) decided();
       return changed;
     });
 

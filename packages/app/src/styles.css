@@ -288,7 +288,7 @@ small { font-size: 11.5px; font-weight: 500; }
 .record-columns {
   position: relative;
   display: grid;
-  grid-template-columns: 0.75fr 2.3fr 1fr 0.75fr 0.95fr 0.85fr;
+  grid-template-columns: 0.75fr 2.1fr 0.98fr 0.75fr 1.16fr 0.88fr;
   align-items: center;
   gap: 10px;
   min-height: 61px;
@@ -299,7 +299,7 @@ small { font-size: 11.5px; font-weight: 500; }
 .work-table .work-row:hover, .work-table .work-row.selected { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
 .work-table .work-row.selected { box-shadow: inset 3px 0 var(--accent); }
 .work-table small { display: block; line-height: 1.55; color: var(--muted); }
-.unranked .record-columns { grid-template-columns: 2.9fr 1fr 0.75fr 0.95fr 0.85fr; }
+.unranked .record-columns { grid-template-columns: 2.75fr 0.98fr 0.75fr 1.16fr 0.88fr; }
 .unranked .record-columns > :first-child, .open-merge { display: none; }
 .record-priority { white-space: nowrap; font-weight: 620; color: var(--muted); }
 .record-priority.urgent { color: var(--error); }
@@ -886,7 +886,7 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   .work-table .record-identity { font-size: 14px; }
   .record-state { grid-area: 1 / 2; justify-content: end; text-align: end; }
   .record-priority.none ~ .record-state { grid-column: 1 / -1; justify-content: start; text-align: start; }
-  .record-comments { grid-area: 3 / 1; }
+  .record-rounds { grid-area: 3 / 1; }
   .record-columns > .none { display: none; }
   .record-diff { grid-area: 3 / 2; text-align: end; }
   .record-elapsed { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }

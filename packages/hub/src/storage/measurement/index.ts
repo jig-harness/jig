@@ -38,6 +38,7 @@ import {
   readTotals,
 } from "./reads.ts";
 import { readWorkRounds } from "./rounds.ts";
+import { readRowRounds } from "./row-rounds.ts";
 import { expireTotals, trimEvidence } from "./retention.ts";
 import {
   foldReviewPage,
@@ -186,6 +187,8 @@ function reading(read: Queries, clock: () => number) {
       readQuery(() => readHostMetrics(read, reader, hostId, clock())),
     workRounds: (reader: MeasurementReader, workId: string) =>
       readQuery(() => readWorkRounds(read, reader, workId, clock())),
+    rowRounds: (reader: MeasurementReader, workIds: readonly string[]) =>
+      readQuery(() => readRowRounds(read, reader, workIds, clock())),
     deliveredUsage: (reader: MeasurementReader, days: 7 | 14) =>
       readQuery(() => readDeliveredUsage(read, reader, days, clock())),
   };

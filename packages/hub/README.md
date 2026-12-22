@@ -3149,8 +3149,9 @@ so a restart keeps both or neither. An unchanged thread is not stored again.
 A count is unread, never zero, when GitHub's answer was not complete: a thread
 with more than 50 comments, or a page that did not arrive.
 
-After an update the Hub reads each pull request that it knows and whose review
-it has not read: those merged in the last seven days, and open ones. It reads at
+After an update, or after an older Hub ran for a while, the Hub reads each pull
+request that it knows and whose review it has not read in its current state:
+those merged in the last seven days, and open ones. It reads at
 most ten per repository every five minutes, one request each, from what
 deliveries leave of the [request budget](#signed-source-intake). Rounds that
 ended before this read are marked `readLater`. Their new comments come from the

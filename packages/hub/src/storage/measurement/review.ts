@@ -172,7 +172,7 @@ export function foldReviewRead(
   const read = reads[0];
   if (reviewThreads === undefined || read?.kind !== "forge") return;
   const { partition, target: binding } = captured;
-  const { observedAtMs, headSha } = read.observation;
+  const { observedAtMs, headSha, state = null } = read.observation;
   const shared = { partition, binding, observedAtMs };
   const kept = (reviewThreads ?? []).map((thread) =>
     keepReadThread(
@@ -187,6 +187,7 @@ export function foldReviewRead(
     version: 1,
     page: {
       headSha,
+      state,
       offset: 0,
       total: reviewThreads?.length ?? null,
       threadIds: (reviewThreads ?? []).map(({ threadId }) => threadId),

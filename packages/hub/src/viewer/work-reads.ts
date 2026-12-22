@@ -1,6 +1,10 @@
 // Scope: the Work reads on the `feed` and `auth` listeners (OP-VIEW-04 and
 // OP-VIEW-05), for whoever the listener has already verified.
-import type { WorkListRequest, WorkShowRequest } from "@jig/protocol/contract";
+import type {
+  ViewerRowUpdate,
+  WorkListRequest,
+  WorkShowRequest,
+} from "@jig/protocol/contract";
 import { createRecoveredWorkList } from "../adapters/viewer/recovered-work-list.ts";
 import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
@@ -11,6 +15,7 @@ import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { checkAuthority } from "./recovery-authority.ts";
+import { withReviewRounds } from "./work-rounds.ts";
 
 export interface WorkReadOptions {
   readonly hub: RecoveredHubStorage;
@@ -79,6 +84,13 @@ export function workReadHandlers({
     },
   });
 
+  const rounds = (
+    { workRounds }: HubRequest,
+    access: ViewerAccess,
+    rows: readonly ViewerRowUpdate[],
+  ) =>
+    workRounds ? withReviewRounds(hub, repositories, access, rows) : [...rows];
+
   return {
     async "work.list"(request) {
       const { access } = sessionOf(request);
@@ -86,17 +98,21 @@ export function workReadHandlers({
       await checkAuthority(hub, request.signal);
       context(request, access, "grant-changed");
       const page = viewerValue(list(message.payload, access));
-      return answer("work.list", message, page, access);
+      const items = rounds(request, access, page.items);
+      return answer("work.list", message, { ...page, items }, access);
     },
     async "work.show"(request) {
       const { access } = sessionOf(request);
       const message = request.message as WorkShowRequest;
       await checkAuthority(hub, request.signal);
-      const read = projection["work.show"](
-        message.payload,
-        context(request, access, "grant-stale"),
+      const detail = viewerValue(
+        await projection["work.show"](
+          message.payload,
+          context(request, access, "grant-stale"),
+        ),
       );
-      return answer("work.show", message, viewerValue(await read), access);
+      const [row = detail.row] = rounds(request, access, [detail.row]);
+      return answer("work.show", message, { ...detail, row }, access);
     },
   };
 }

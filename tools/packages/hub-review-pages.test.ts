@@ -513,6 +513,27 @@ describe("a pull request known before its reviews were recorded", () => {
     expect(await marks()).toEqual([undefined, undefined]);
   });
 
+  test("is read again when an earlier release saw it merged", async () => {
+    await using on = await openReviews();
+    await on.at(A, []);
+    expect(await on.bars()).toEqual([[0, 0]]);
+    // This release is back after the one before it had read the merge.
+    on.scratch.advance(MINUTE);
+    const review = [thread("one", on.now() - 1_000)];
+    on.show(A, review, merged(on.now()));
+    await readEarlier(on);
+    expect(await fill(on)).toEqual({ read: 1, holdUntilAtMs: null });
+    expect(await fill(on)).toEqual({ read: 0, holdUntilAtMs: null });
+    expect((await on.bars())[0]?.[0]).toBe(1);
+  });
+
+  test("is not read again when its merge was read with the review", async () => {
+    await using on = await openReviews();
+    await on.at(A, []);
+    await on.at(A, [], merged(on.now()));
+    expect(await fill(on)).toEqual({ read: 0, holdUntilAtMs: null });
+  });
+
   test("is left alone a week after its merge", async () => {
     await using on = await openReviews();
     await mergedEarlier(on);
