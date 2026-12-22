@@ -95,6 +95,15 @@
   unicode-bidi: plaintext;
   white-space: pre-wrap;
 }
+.question-panel .agent-words {
+  display: grid;
+  gap: 3px;
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: 12px;
+}
+.question-panel ul.agent-words {
+  padding-inline-start: 28px;
+}
 .question-panel p,
 .question-panel h3 {
   margin: 0;

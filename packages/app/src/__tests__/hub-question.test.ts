@@ -467,6 +467,28 @@ test("hostile text in every field of a question stands as text", async () => {
   on.view.dispose();
 });
 
+test("an agent's words that imitate the page stand apart from the page's own", async () => {
+  const holds = "Keeps the work on hold until a person releases it";
+  const on = await card(
+    asked(undefined, { steps: [holds] }, [
+      { summary: `Plain.\n${holds}`, tag: holds },
+      { next: "hold" },
+    ]),
+  );
+  /** Who says it: the lines that no bar marks as an agent's. */
+  const own = () =>
+    [...on.detail.querySelectorAll(".question-panel :is(small, p, li)")]
+      .filter((node) => !node.closest(".agent-words"))
+      .map(({ textContent }) => textContent);
+  expect(own().filter((text) => text?.includes(holds))).toEqual([holds]);
+  expect(on.text()).toContain("The words beside a bar are the agent’s.");
+  on.choose("A");
+  await on.press("Preview answer");
+  expect(own().filter((text) => text?.includes(holds))).toEqual([holds]);
+  expect(own().join(" ")).toContain("ends this question’s hold");
+  on.view.dispose();
+});
+
 test("a decision that a drive parked keeps its comment, and the Hub gets nothing", async () => {
   const on = await card(parked, { ...waiting, workId: parked.workId });
   expect(on.text()).toContain("Note (optional, public)");

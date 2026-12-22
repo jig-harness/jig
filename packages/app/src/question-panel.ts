@@ -28,6 +28,9 @@ const OUTDATED =
 const UNKNOWN =
   "The Hub’s reply did not arrive, so your answer may or may not be recorded. Sending it again is safe: the Hub never records it twice.";
 
+const WHOSE =
+  "The words beside a bar are the agent’s. Before you send, the preview says what the Hub does with your answer.";
+
 /** An agent's words as the characters they are. */
 const said = (label: string, text: string, style = "") =>
   h("small", style, label, revealProse(text));
@@ -39,16 +42,21 @@ function optionText(option: Option, suggested: boolean): HTMLElement {
     "",
     h(
       "span",
-      "",
-      h("strong", "", revealProse(name)),
-      suggested && h("em", "", " Suggested"),
+      "agent-words",
+      h(
+        "span",
+        "",
+        h("strong", "", revealProse(name)),
+        suggested && h("em", "", " Suggested"),
+      ),
+      said("", summary),
+      said("Costs: ", pay.join(" · ")),
+      keep.length > 0 && said("Keeps: ", keep.join(" · ")),
+      rightWhen && said("Right when: ", rightWhen),
+      obligation && said("Also needed: ", obligation),
+      tag && said("Marked: ", tag),
     ),
-    said("", summary),
-    said("Costs: ", pay.join(" · ")),
-    keep.length > 0 && said("Keeps: ", keep.join(" · ")),
-    rightWhen && said("Right when: ", rightWhen),
-    obligation && said("Also needed: ", obligation),
-    tag && said("Marked: ", tag),
+    // The page's own words stand outside the bar, where no agent can write.
     holdsWork(option) &&
       h("small", "", "Keeps the work on hold until a person releases it"),
     option.reversible === false && h("small", "bad", "Cannot be undone"),
@@ -102,6 +110,7 @@ export class QuestionPanel {
     if (!read) return [];
     if ("fault" in read) return [notice(read.fault)];
     return [
+      h("p", "muted", WHOSE),
       ...this.#steps(read.decision),
       ...(may
         ? [this.#choices(read.decision), this.#send]
@@ -119,7 +128,7 @@ export class QuestionPanel {
             h("h3", "", "Needed whichever you choose"),
             h(
               "ul",
-              "",
+              "agent-words",
               ...framing.steps.map((s) => h("li", "", revealProse(s))),
             ),
           ),
@@ -251,8 +260,12 @@ export class QuestionPanel {
       h(
         "div",
         "answer-picked",
-        h("strong", "", revealProse(option.name)),
-        h("p", "", revealProse(option.summary)),
+        h(
+          "div",
+          "agent-words",
+          h("strong", "", revealProse(option.name)),
+          h("p", "", revealProse(option.summary)),
+        ),
         note && h("p", "", `Your note: ${revealProse(note)}`),
       ),
       ...leads.map((text) => h("p", "", text)),
