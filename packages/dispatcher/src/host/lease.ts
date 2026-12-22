@@ -100,7 +100,8 @@ export async function untilSettled(
     if (
       !(error instanceof HubRefusal) ||
       mayAnswerLater(error) ||
-      isDisowned(error)
+      isDisowned(error) ||
+      error.code === "signature-expired"
     )
       throw error;
     refused(error.code);

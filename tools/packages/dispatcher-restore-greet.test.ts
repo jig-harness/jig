@@ -22,7 +22,10 @@ import {
   isDisowned,
   type Renewal,
 } from "../../packages/dispatcher/src/host/hub.ts";
-import { keepLease } from "../../packages/dispatcher/src/host/lease.ts";
+import {
+  keepLease,
+  untilSettled,
+} from "../../packages/dispatcher/src/host/lease.ts";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
@@ -699,4 +702,24 @@ test("keepLease survives transient signature-expired renewals and stops once con
     expect(await persistentStopped.promise).toBe("lease-lost");
     expect(persistentCalls).toBe(4);
   }
+
+  // An exhausted or aborted signature-expired refusal must propagate out of
+  // untilSettled rather than being treated as a definitive refusal that clears the slot.
+  const aborted = new AbortController();
+  aborted.abort();
+  const refusedCodes: string[] = [];
+  await expect(
+    untilSettled(
+      () =>
+        Promise.reject(
+          new HubRefusal(
+            "signature-expired",
+            "The signature timing window has passed",
+          ),
+        ),
+      aborted.signal,
+      (code) => refusedCodes.push(code),
+    ),
+  ).rejects.toMatchObject({ code: "signature-expired" });
+  expect(refusedCodes).toEqual([]);
 });

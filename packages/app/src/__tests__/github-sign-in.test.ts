@@ -352,13 +352,16 @@ test("two tabs renew a sign-in once, and both use the new token", async () => {
     expect(other.state.status).toBe("open");
     // Any other change of the list still closes the second tab's session.
     const before = other.state.accounts[0]?.revision;
+    expect(before).toBeDefined();
     await vault.add({ ...newCredential, owners: "another", token: TOKEN });
     storage.setItem = setItem;
     await until(
       () =>
         unlock
           ? other.state.status === "locked"
-          : other.state.accounts[0]?.revision !== before,
+          : other.state.status === "open" &&
+            other.state.accounts[0]?.revision !== undefined &&
+            other.state.accounts[0]?.revision !== before,
       2_000,
     );
     expect(other.state.status).toBe(unlock ? "locked" : "open");
