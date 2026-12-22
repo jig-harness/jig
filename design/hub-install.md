@@ -137,7 +137,7 @@ unit of the same name without it stops the run, and nothing is overwritten.
 | Source in `hub.json`, restart, `bind-source` | A second `bind` changes nothing. |
 | `jig-agents`: `jig install`, `gh`, clone, `host.json`, `publisher.json`, `agent.env` | Clone made under a temporary name; files written whole. |
 | After the wait: `allow` | Grants the same scope again. |
-| `join`, then `approve` once `joins` shows that code with the confirmed scope and both printed fingerprints | Enrolled: skipped. A host in `hosts` under this machine's label that the dispatcher does not hold (approved, never redeemed) is revoked first; then it joins again. |
+| `join`, then `approve` once `joins` shows that code with the confirmed scope and both printed fingerprints | Enrolled and not expired: skipped. A host in `hosts` under this machine's label that the dispatcher does not hold (approved, never redeemed) or whose credential expired is revoked, the dispatcher runs `leave`, and it joins again. |
 | Renewal: host key and grants last 90 days | In the last 14 days a run does `rotate`, `grant` and `allow` again; the end screen and each run print the date. A timer is later. |
 | The dispatcher's printed `unit` | Enabled again. |
 
