@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { harnessTakesQuestions } from "../../packages/dispatcher/src/host/harness.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
 import type { PublishRequest } from "../../packages/dispatcher/src/publisher/publish.ts";
 import { hubResults } from "../../packages/dispatcher/src/publisher/results.ts";
 import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
@@ -92,6 +93,11 @@ test("a report that was lost is sent again in the same words", async () => {
     },
   });
   dying.questions.keep(request.claim, questionOf());
+  // No proposal waits, and none is missing.
+  const problems: string[] = [];
+  const kept = openPublications(join(host.state, "publisher"));
+  expect(kept.waiting((problem) => problems.push(problem))).toEqual([]);
+  expect(problems).toEqual([]);
   await expect(
     dying.questions.tell({ ...request, executionMeta, measured }, questionOf()),
   ).rejects.toThrow(Killed);

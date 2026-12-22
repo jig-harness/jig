@@ -387,6 +387,8 @@ export function openPublications(root: string) {
       return undefined;
     const finished = publication.prepared();
     if (finished) return finished;
+    // An attempt can end with nothing to publish, as with a question.
+    if (publication.ended()) return undefined;
     throw new PublicationProblem(
       "person",
       `This host's record of the publication is missing at ${join(publication.folder, "prepared.json")}`,
