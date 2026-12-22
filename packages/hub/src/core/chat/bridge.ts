@@ -185,7 +185,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       return {
         ok: false,
         code: "unauthorized",
-        reason: "Slack workspace membership cannot be verified on this Hub.",
+        reason: "Slack workspace membership cannot be verified in Jig.",
       };
     }
     const checked = await options.membershipVerifier.verifyMember(
@@ -252,7 +252,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
         ok: false,
         code: "unauthorized",
         reason:
-          "Your Slack user is not linked to an active forge login on this Hub.",
+          "Your Slack user is not linked to an active forge login in Jig.",
       };
     }
 
@@ -294,7 +294,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
         return {
           ok: false,
           code: "outside-scope",
-          reason: "Decision answers are not enabled on this Hub bridge.",
+          reason: "Decision answers are not enabled for Slack in Jig.",
         };
       }
       const answered = await options.decisions.submitAnswer(

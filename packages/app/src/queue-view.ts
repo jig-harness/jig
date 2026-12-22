@@ -360,7 +360,7 @@ export class QueueView {
     if (this.action.textContent !== text)
       this.action.replaceChildren(icon("sort", 16), text);
     const gap = labelUnknown(this.#state)
-      ? "GitHub issues are left out. The Hub does not tell you which label queues them."
+      ? "GitHub issues are left out. Jig does not tell you which label queues them."
       : "";
     this.#gap.hidden = !gap;
     if (this.#gap.textContent !== gap) this.#gap.textContent = gap;
@@ -495,7 +495,7 @@ export class QueueView {
       return h("div", "rq-empty", h("h3", "", "No matching issues"), clear);
     }
     const text = !view
-      ? "Waiting for the Hub feed."
+      ? "Waiting for Jig."
       : labelUnknown(this.#state)
         ? "Unknown"
         : "Nothing is queued";

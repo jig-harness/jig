@@ -225,12 +225,16 @@ function passOn(
   // even when an upstream connection accepts the request and stops responding.
   const timeoutMs = PAGE.has(path) ? 5_000 : 45_000;
   const timer = setTimeout(() => {
-    answer(reply, pageStatus(504), "The Hub took too long to answer.");
+    answer(
+      reply,
+      pageStatus(504),
+      "Jig took too long to answer. Try again in a moment.",
+    );
     outgoing.destroy();
   }, timeoutMs);
   outgoing.on("error", () => {
     if (!reply.writableEnded)
-      answer(reply, pageStatus(502), "The Hub does not answer.");
+      answer(reply, pageStatus(502), "Can’t reach Jig. Try again in a moment.");
   });
   // A page that went away must not leave its long poll waiting in the Hub.
   reply.on("close", () => {
@@ -258,7 +262,7 @@ export function serveThrough(
     if (!headers) return answer(reply, 400, "A header came twice.");
     // Another name that resolves to this machine would be another site.
     if (headers[way.opened]?.toLowerCase() !== host)
-      return answer(reply, 421, "This front serves another address.");
+      return answer(reply, 421, "This address is not configured for Jig.");
     const person = await way.person(incoming, headers);
     // The page may have gone away while Tailscale was asked.
     if (reply.destroyed) return;

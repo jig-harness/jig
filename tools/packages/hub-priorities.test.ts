@@ -254,7 +254,7 @@ test("the owner's record goes on top, is kept over a restart and can be taken ba
     urgent: 1,
     unallocated: 1,
     problems: [
-      "elsewhere: no host may work in example-owner/other, so nothing of it starts there",
+      "elsewhere: no machine may work in example-owner/other, so nothing of it starts there",
     ],
   });
   expect(await hub.send({ remove: true })).toMatchObject({

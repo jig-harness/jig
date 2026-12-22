@@ -124,8 +124,8 @@ test("work that waits for a person without a question is named, with the way to 
     "Recent outcomes · 0",
   ]);
   expect(said(view.root, "section:first-child p")).toEqual([
-    "Not covered yet. This Hub has sent no agent’s question to this page. It does so only once whoever runs it lets agents ask.",
-    "“Draft the export guide” waits for a person, and the Hub sends no question for it. Open it in Work",
+    "Not covered yet. Jig has sent no agent’s question to this page. Whoever runs the hub has to turn on agent questions first.",
+    "“Draft the export guide” waits for a person, and Jig sends no question for it. Open it in Work",
   ]);
   expect(
     view.root.querySelector(".inbox-unasked a")?.getAttribute("href"),
@@ -158,7 +158,7 @@ test("work that waits for a person without a question is named, with the way to 
     [waiting, { ...waiting, workId: "w9", title: "Check the index" }],
   );
   expect(said(several.root, ".inbox-unasked p")).toEqual([
-    "2 items in Work wait for a person, and the Hub sends no question for them.",
+    "2 items in Work wait for a person, and Jig sends no question for them.",
   ]);
   expect(
     [...several.root.querySelectorAll(".inbox-unasked a")].map((node) => [
@@ -581,7 +581,7 @@ test("switching scope resets question-coverage latch so empty inbox does not cla
   show();
   expect(said(view.root, "h2")[0]).toBe("Needs your answer");
   expect(said(view.root, "section:first-child p")).toEqual([
-    "Not covered yet. This Hub has sent no agent’s question to this page. It does so only once whoever runs it lets agents ask.",
+    "Not covered yet. Jig has sent no agent’s question to this page. Whoever runs the hub has to turn on agent questions first.",
   ]);
   view.dispose();
 });

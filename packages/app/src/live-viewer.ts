@@ -273,7 +273,7 @@ export class LiveViewer {
     } catch (error) {
       this.#recordRefusal(error);
       if (this.#authorityLost(error, active, scopeEpoch))
-        this.reauthenticate(diagnostic(error, "Hub authorization changed."));
+        this.reauthenticate(diagnostic(error, "Jig authorization changed."));
       throw error;
     }
   }
@@ -583,7 +583,7 @@ export class LiveViewer {
     } catch (error) {
       this.#recordRefusal(error);
       if (this.#authorityLost(error, active, scopeEpoch))
-        this.reauthenticate(diagnostic(error, "Hub authorization changed."));
+        this.reauthenticate(diagnostic(error, "Jig authorization changed."));
       throw error;
     }
   }
@@ -956,9 +956,7 @@ export class LiveViewer {
     const busy = busyText.get(code);
     this.#current = false;
     this.#phase = unavailable ? "unavailable" : busy ? "busy" : "offline";
-    const notice = unavailable
-      ? "Hub access unavailable."
-      : "Hub connection interrupted.";
+    const notice = unavailable ? "Jig access unavailable." : "Can’t reach Jig.";
     this.#problem = diagnostic(
       error,
       code === "unauthorized"

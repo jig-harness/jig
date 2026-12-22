@@ -44,10 +44,9 @@ export function facts(...entries: Fact[]): HTMLElement {
   );
 }
 
-const ownerships: Record<HostCapacityEntry["ownership"], string> = {
+const ownerships: Partial<Record<HostCapacityEntry["ownership"], string>> = {
   mine: "Yours",
   team: "Team",
-  fleet: "Fleet",
   peer: "Another member's",
 };
 
@@ -171,8 +170,8 @@ function hostHolds(host: HostCapacityEntry, now: number): HTMLElement {
     "p",
     "muted",
     host.circuitBreakerStates.length
-      ? "No host holds reported"
-      : "Host hold state not reported",
+      ? "No machine holds reported"
+      : "Machine hold state not reported",
   );
 }
 
@@ -217,7 +216,7 @@ function silence(
         "li",
         "",
         link(row.title ?? row.workId, relayHref("work", row.workId)),
-        " can't be published until the host is back",
+        " can't be published until the machine is back",
       ),
     );
   return h(
@@ -248,6 +247,7 @@ export function hostCard(
   if (filterable) name.dataset.focus = `host-${host.hostId}`;
   if (context.selected) name.setAttribute("aria-current", "true");
   const lastReport = age(host.lastSeenAtMs, now);
+  const ownership = ownerships[host.ownership];
   return h(
     "li",
     "host-card",
@@ -260,7 +260,7 @@ export function hostCard(
         "badges",
         statusTag(host, live),
         h("span", "tag", words(host.hostKind)),
-        h("span", "tag", ownerships[host.ownership]),
+        ownership && h("span", "tag", ownership),
         host.packageSetStatus === "mismatch" &&
           h("span", "tag blocked", "Package mismatch"),
       ),
@@ -289,7 +289,7 @@ export function hostCard(
     h(
       "section",
       "host-section",
-      h("h4", "", "Host holds"),
+      h("h4", "", "Machine holds"),
       hostHolds(host, now),
     ),
     h(

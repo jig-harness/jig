@@ -71,8 +71,8 @@ export class WorkActions {
             needsToken: !hosted,
             prepare: (signal) => this.#writes.prepareDispatch(row, signal),
             pending: hosted
-              ? "The Hub offered this issue to its host."
-              : "The tracker has the assignment. No host has reported starting it.",
+              ? "Jig offered this issue to its machine."
+              : "The tracker has the assignment. No machine has reported starting it.",
           }
         : undefined,
     );

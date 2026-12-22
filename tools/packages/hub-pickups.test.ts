@@ -625,7 +625,7 @@ test("an issue that no host has room to pick up says so, and is offered once one
     value: {
       row: {
         state: "waiting",
-        reason: expect.stringContaining("no host has room for a pickup"),
+        reason: expect.stringContaining("no machine has room for a pickup"),
       },
     },
   });

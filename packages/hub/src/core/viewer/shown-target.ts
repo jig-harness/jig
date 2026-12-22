@@ -15,7 +15,7 @@ export interface NameableHold {
 }
 
 const PLACED_BY: Record<NameableHold["placedBy"], string> = {
-  hub: "the Hub",
+  hub: "Jig",
   administrator: "an administrator",
   viewer: "a person",
 };

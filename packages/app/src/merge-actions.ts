@@ -274,7 +274,7 @@ export class MergeActions {
       const wish = pendingMerge(key);
       if (!wish) return;
       this.#retry = (signal) => this.#recordWish(key, wish, signal);
-      this.#note = "Checking whether the Hub got this.";
+      this.#note = "Checking whether Jig got this.";
     } catch (error) {
       if (error instanceof MergeStorageError) this.#note = error.message;
     }
@@ -495,7 +495,7 @@ export class MergeActions {
 
   async #submit(send: Send, signal: AbortSignal): Promise<void> {
     this.#retry = send;
-    this.#note = "Checking whether the Hub got this.";
+    this.#note = "Checking whether Jig got this.";
     this.#paint();
     try {
       try {
@@ -720,14 +720,14 @@ export class MergeActions {
     this.root.hidden = !this.#target || (!this.#allowed && !this.#canLift);
     const item = this.#item;
     const offline = this.#stamp
-      ? `Can’t reach the Hub. Last update on ${this.#stamp}. Merge controls are off.`
-      : "Waiting for the Hub.";
+      ? `Can’t reach Jig. Last update on ${this.#stamp}. Merge controls are off.`
+      : "Waiting for Jig.";
     const [title, message] =
       this.#live && item ? status(item) : ["Checking again", offline];
     const heading = h(
       "strong",
       "",
-      this.#sending || this.#retry ? "Checking the Hub" : title,
+      this.#sending || this.#retry ? "Checking Jig" : title,
     );
     heading.tabIndex = -1;
     heading.dataset.tone =

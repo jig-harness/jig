@@ -45,15 +45,15 @@ import { deviceNow } from "./wall-time.ts";
 import { hostText } from "./work-detail.ts";
 
 const PENDING =
-  "Waiting for the station to report what it did. This shows only that GitHub has the answer.";
+  "Waiting for Jig to report what happened next. This shows only that GitHub has the answer.";
 const UNCOVERED_QUESTIONS =
-  "Not covered yet. This Hub has sent no agent’s question to this page. It does so only once whoever runs it lets agents ask.";
+  "Not covered yet. Jig has sent no agent’s question to this page. Whoever runs the hub has to turn on agent questions first.";
 const PARTIAL_EMPTY = "Unknown while source coverage is partial.";
 const INBOX_TRUNCATED = "inbox:truncated";
 const TRUNCATED_NOTICE =
   "Showing the first 200 waiting items by priority. Additional lower-priority items are not shown here.";
 const UNCONFIRMED_NOTICE =
-  "Saved on this device. Waiting for the Hub to confirm whether this item still waits for you.";
+  "Saved on this device. Waiting for Jig to confirm whether this item still waits for you.";
 
 const NO_ACCESS =
   "Your access does not allow this here. Someone who may act on this repository has to.";
@@ -118,7 +118,7 @@ function unaskedLine(waiting: readonly ViewerRowUpdate[]): HTMLElement[] {
       h(
         "p",
         "inbox-unasked",
-        `“${first.title ?? first.workId}” waits for a person, and the Hub sends no question for it. `,
+        `“${first.title ?? first.workId}” waits for a person, and Jig sends no question for it. `,
         open(first, "Open it in Work"),
       ),
     ];
@@ -129,7 +129,7 @@ function unaskedLine(waiting: readonly ViewerRowUpdate[]): HTMLElement[] {
       h(
         "p",
         "",
-        `${waiting.length} items in Work wait for a person, and the Hub sends no question for them.`,
+        `${waiting.length} items in Work wait for a person, and Jig sends no question for them.`,
       ),
       h(
         "ul",
@@ -457,7 +457,7 @@ export class InboxView {
   #renderList(groups: readonly Group[], shown: string | undefined): void {
     const { view, now } = this.#state;
     if (!view) {
-      paint(this.root, [notice("Waiting for the Hub feed.")]);
+      paint(this.root, [notice("Waiting for Jig.")]);
       return;
     }
     const degraded = view.health.degradedSources;
@@ -702,7 +702,7 @@ export class InboxView {
       prepare: (signal) => this.#writes.prepareAnswer(item, pick, signal),
       pending: listed
         ? PENDING
-        : `The Hub no longer lists this question. ${PENDING}`,
+        : `Jig no longer lists this question. ${PENDING}`,
     });
   }
 }

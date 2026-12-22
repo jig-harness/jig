@@ -510,7 +510,7 @@ test("the line below the columns holds only what the Hub reports", () => {
   expect(report(issue)).toEqual(["Last update 17m"]);
   const checked = { ...issue, ciStatus: "failed" } as const;
   expect(report(checked, new Map([["host-1", "Cedar"]]))).toEqual([
-    "Host Cedar",
+    "Machine Cedar",
     "Checks Failed",
     "Last update 17m",
   ]);

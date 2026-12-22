@@ -311,7 +311,7 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   await expectRow({
     state: "queued",
     evidenceRevision: 41,
-    reason: `Offered to a host until ${at(5)}. ${history}`,
+    reason: `Offered to a machine until ${at(5)}. ${history}`,
   });
   // The newest word of the host says which of its runners cannot work.
   const says = (
@@ -336,24 +336,24 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
       );
     });
   const wall = { provider: "codex", state: "exhausted" };
-  const offered = `Offered to a host until ${at(5)}.`;
+  const offered = `Offered to a machine until ${at(5)}.`;
   says(1, [
     { ...wall, resetsAtMs: start + 3 * MINUTE },
     { provider: "claude", state: "approaching", resetsAtMs: null },
   ]);
   await expectRow({
-    reason: `${offered} Its host skips codex until ${at(3)}: the limit is reached. ${history}`,
+    reason: `${offered} Its machine skips codex until ${at(3)}: the limit is reached. ${history}`,
   });
   seen = [];
   await expectRow({ reason: `Offered until ${at(5)}. ${history}` });
   seen = [HOST];
   says(2, [{ ...wall, resetsAtMs: null }]);
   await expectRow({
-    reason: `${offered} Its host skips codex: the sign-in failed. ${history}`,
+    reason: `${offered} Its machine skips codex: the sign-in failed. ${history}`,
   });
   says(3, [{ ...wall, resetsAtMs: start }]);
   await expectRow({ reason: `${offered} ${history}` });
-  const nobody = "No runner is available for repair.";
+  const nobody = "No agent is available for repair.";
   says(
     4,
     [],
@@ -369,7 +369,7 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   scratch.advance(5 * MINUTE);
   await expectRow({
     state: "waiting",
-    reason: `No offer to a host is open. ${history}`,
+    reason: `No offer to a machine is open. ${history}`,
   });
 
   storeWork(hub, (db) => {
@@ -676,7 +676,7 @@ test("a pull request whose last read failed names that read and when the next on
   expect((await hub.hub.recordCoverageGap(gap)).ok).toBe(true);
   const at = Temporal.Instant.fromEpochMilliseconds(holdUntilAtMs).toString();
   expect(await reason()).toContain(
-    `The last read of the pull request failed: the answer was incomplete. The Hub tries again after ${at}.`,
+    `The last read of the pull request failed: the answer was incomplete. Jig tries again after ${at}.`,
   );
   // However much else there is to say, the failed read is never cut off.
   storeWork(hub, (db) => {
@@ -698,7 +698,7 @@ test("a pull request whose last read failed names that read and when the next on
   const long = await reason();
   expect(long).toStartWith("Stopped until a person releases it. On hold.");
   expect(long.length).toBeLessThanOrEqual(256);
-  expect(long).toContain(`The Hub tries again after ${at}.`);
+  expect(long).toContain(`Jig tries again after ${at}.`);
   // A newer delivery makes the pull due at once, so its hold says nothing.
   const change = {
     partition: ref.partition,
@@ -708,14 +708,14 @@ test("a pull request whose last read failed names that read and when the next on
     receivedAtMs: observedAtMs,
   } as const;
   expect((await hub.hub.recordWebhookDelivery(change)).ok).toBe(true);
-  expect(await reason()).toContain("The Hub tries again soon.");
+  expect(await reason()).toContain("Jig tries again soon.");
   // The next failure sets a hold of its own, until that one ends.
   scratch.advance(MINUTE);
   const again = { ...gap, observedAtMs: scratch.clock.now() };
   expect((await hub.hub.recordCoverageGap(again)).ok).toBe(true);
-  expect(await reason()).toContain(`The Hub tries again after ${at}.`);
+  expect(await reason()).toContain(`Jig tries again after ${at}.`);
   scratch.advance(MINUTE);
-  expect(await reason()).toContain("The Hub tries again soon.");
+  expect(await reason()).toContain("Jig tries again soon.");
   await keepPull(hub, scratch.clock.now());
   expect(await reason()).not.toContain("read of the pull request");
 });

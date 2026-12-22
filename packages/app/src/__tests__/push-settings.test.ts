@@ -513,7 +513,9 @@ describe("PushSettings", () => {
       'input[role="switch"]',
     );
     expect(toggle?.checked).toBe(false);
-    expect(settings.root.textContent).toContain("rotated its push key");
+    expect(settings.root.textContent).toContain(
+      "Push notification keys changed",
+    );
 
     if (!toggle) throw new Error("missing switch");
     toggle.checked = true;

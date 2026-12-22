@@ -429,11 +429,7 @@ export class WorkRoundsSection {
     if (this.#unserved) {
       paint(this.root, [
         h("h3", "wr-title", "Review rounds"),
-        h(
-          "p",
-          "muted",
-          "The Hub does not report per-round review history yet.",
-        ),
+        h("p", "muted", "Jig does not report per-round review history yet."),
       ]);
       return;
     }

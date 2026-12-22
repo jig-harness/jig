@@ -90,7 +90,7 @@ function ranOnLine(
   const ranOn = detail?.ranOn;
   if (!ranOn) return undefined;
   if (ranOn.name === null)
-    return h("p", "detail-ran-on", "Ran on a personal host");
+    return h("p", "detail-ran-on", "Ran on a personal machine");
   const host =
     hasFleetAccess(state) && row.hostId
       ? visibleHosts(state).find(({ hostId }) => hostId === row.hostId)

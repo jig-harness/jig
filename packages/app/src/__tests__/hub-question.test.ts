@@ -148,7 +148,7 @@ test("an answer goes to the Hub with what the card shows, and leaves a receipt t
   expect(on.answers()).toEqual([]);
   expect(on.text()).toContain("Confirm your answer");
   expect(on.text()).toContain(
-    "The Hub records your answer and ends this question’s hold. Another attempt on #12 gets it once a host is free and nothing else keeps the work back.",
+    "Jig records your answer and ends this question’s hold. Another attempt on #12 gets it once a machine is free and nothing else keeps the work back.",
   );
   expect(on.text()).toContain("Nothing else on the work is released.");
   expect(on.text()).toContain("Your note: Keep the header row.");
@@ -269,7 +269,7 @@ test("a refused answer says why, and only an open question can be answered again
   await tryWith(new ViewerRefusal("outside-scope"));
   await until(() => on.text().includes("Your access no longer allows"));
   await tryWith(new ViewerRefusal("stale-revision"));
-  await until(() => on.text().includes("The Hub did not take this answer"));
+  await until(() => on.text().includes("Jig did not take this answer"));
   expect(on.detail.querySelector("button")).toBeNull();
   const keys = on.answers().map(([, payload]) => payload.idempotencyKey);
   expect(new Set(keys).size).toBe(3);
@@ -293,7 +293,7 @@ test("an answer cannot be sent from a page that shows kept data or is not live",
   }
   // A press on the button that stood there before sends nothing either.
   send?.click();
-  await until(() => on.text().includes("The page lost the Hub"));
+  await until(() => on.text().includes("Lost connection to Jig"));
   expect(on.answers()).toEqual([]);
   on.show([asked()], waiting, { kept: true, current: false });
   expect(on.detail.querySelector("button, input")).toBeNull();

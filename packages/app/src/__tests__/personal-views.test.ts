@@ -93,7 +93,7 @@ test("a question needs an explicit choice, a preview and a confirmation", async 
   press(view.detail, "Send as Person");
   await until(() => !!view.detail.textContent?.includes("Accepted by GitHub"));
   expect(view.detail.textContent).toContain(
-    "Waiting for the station to report",
+    "Waiting for Jig to report what happened next",
   );
   expect(github.writes).toHaveLength(1);
 });
@@ -187,7 +187,7 @@ test("an answered question that leaves the Inbox is not shown as acted on", asyn
   expect(view.root.textContent).toContain("Recent outcomes · 1");
   expect(view.detail.textContent).toContain("no longer lists this question");
   expect(view.detail.textContent).toContain(
-    "Waiting for the station to report",
+    "Waiting for Jig to report what happened next",
   );
 });
 
@@ -332,19 +332,19 @@ test("a lost reply repeats the same Hub request rather than asking twice", async
   reason.value = "Waiting for the release";
   submit(actions.root);
   // A refusal recorded nothing, so the person may ask again at once.
-  await until(() => !!actions.root.textContent?.includes("The Hub refused"));
+  await until(() => !!actions.root.textContent?.includes("Jig refused"));
   expect(find(actions.root, "Repeat the same request")).toBeUndefined();
-  expect(find(actions.root, "Ask the Hub")?.disabled).toBe(false);
+  expect(find(actions.root, "Ask Jig")?.disabled).toBe(false);
   sent.length = 0;
   answer = () => Promise.reject(new TypeError("connection lost"));
   submit(actions.root);
   await until(() => !!find(actions.root, "Repeat the same request"));
-  expect(find(actions.root, "Ask the Hub")?.disabled).toBe(true);
+  expect(find(actions.root, "Ask Jig")?.disabled).toBe(true);
   // A refused repeat leaves the first request as unknown as it was.
   answer = () => Promise.reject(new ViewerRefusal("hub-busy"));
   press(actions.root, "Repeat the same request");
   await until(() => !!actions.root.textContent?.includes("hub-busy"));
-  expect(actions.root.textContent).not.toContain("The Hub refused");
+  expect(actions.root.textContent).not.toContain("Jig refused");
   expect(find(actions.root, "Repeat the same request")).toBeDefined();
   answer = () => Promise.resolve(reply) as Promise<never>;
   press(actions.root, "Repeat the same request");
@@ -400,11 +400,11 @@ test("a lost Hub request keeps its key and never asks twice", async () => {
     () => !!actions.root.textContent?.includes("the work changed since"),
   );
   expect(find(actions.root, "Repeat the same request")).toBeUndefined();
-  expect(find(actions.root, "Ask the Hub")?.disabled).toBe(false);
+  expect(find(actions.root, "Ask Jig")?.disabled).toBe(false);
   submit(actions.root);
   await until(() => !!find(actions.root, "Repeat the same request"));
   expect(find(actions.root, "Start over")).toBeUndefined();
-  expect(find(actions.root, "Ask the Hub")?.disabled).toBe(true);
+  expect(find(actions.root, "Ask Jig")?.disabled).toBe(true);
   press(actions.root, "Repeat the same request");
   await until(() => !!find(actions.root, "Check outcome"));
   expect(sent).toHaveLength(4);
@@ -432,7 +432,8 @@ test.each(["hold", "stop"])(
     if (!select || !reason) throw new Error("Request form unavailable");
     select.value = verb;
     select.dispatchEvent(new window.Event("change") as unknown as Event);
-    const running = "goes on until its host renews its lease or the lease ends";
+    const running =
+      "goes on until its machine renews its lease or the lease ends";
     expect(actions.root.querySelector("form")?.textContent).toContain(running);
     reason.value = "Wrong approach";
     submit(actions.root);
@@ -456,7 +457,7 @@ test("a Hub that is recovering is named as the reason a request fails", async ()
   submit(actions.root);
   await until(() => !!find(actions.root, "Repeat the same request"));
   const text = actions.root.textContent;
-  expect(text).toContain("the Hub takes no changes while it recovers");
+  expect(text).toContain("Jig takes no changes while it recovers");
   expect(text).toContain("It is never recorded twice.");
   expect(text).not.toContain("did not arrive");
 });
@@ -516,9 +517,7 @@ test("a Hub token lost in transit is found and revoked, never issued again", asy
   });
   const tokens = new CommandTokens(viewer, fixture.storage, locks());
   tokens.update(fixture.state);
-  await until(
-    () => !!tokens.root.textContent?.includes("No active Hub tokens"),
-  );
+  await until(() => !!tokens.root.textContent?.includes("No active tokens"));
   submit(tokens.root);
   await until(() => !!tokens.root.textContent?.includes("answer was lost"));
   expect(sent.map(({ kind }) => kind)).toEqual([
@@ -577,9 +576,7 @@ test("a Hub token lost while leaving the Account page is revoked next visit", as
   });
   const tokens = new CommandTokens(viewer, fixture.storage, locks(true));
   tokens.update(fixture.state);
-  await until(
-    () => !!tokens.root.textContent?.includes("No active Hub tokens"),
-  );
+  await until(() => !!tokens.root.textContent?.includes("No active tokens"));
   submit(tokens.root);
   await until(() => sent.some(({ kind }) => kind === "viewer.token.issue"));
   tokens.dispose();
@@ -632,7 +629,7 @@ test("an unresolved token issuance keeps its ID beside a newer one", async () =>
   });
   const first = new CommandTokens(viewer, fixture.storage, locks(true));
   first.update(fixture.state);
-  await until(() => !!first.root.textContent?.includes("No active Hub tokens"));
+  await until(() => !!first.root.textContent?.includes("No active tokens"));
   submit(first.root);
   await until(() => calls === 1);
   await until(() => sent.length === 1);
@@ -690,9 +687,7 @@ test("a token still being issued in another tab is not revoked", async () => {
   });
   const issuing = new CommandTokens(viewer, fixture.storage, locks(true));
   issuing.update(fixture.state);
-  await until(
-    () => !!issuing.root.textContent?.includes("No active Hub tokens"),
-  );
+  await until(() => !!issuing.root.textContent?.includes("No active tokens"));
   submit(issuing.root);
   await until(() => sent.some(({ kind }) => kind === "viewer.token.issue"));
   // Another tab sees the token while the issuing page still holds its lock.
@@ -745,9 +740,7 @@ test("a token issued while another tab looks for orphans is kept", async () => {
   });
   const issuing = new CommandTokens(viewer, fixture.storage, locks(true));
   issuing.update(fixture.state);
-  await until(
-    () => !!issuing.root.textContent?.includes("No active Hub tokens"),
-  );
+  await until(() => !!issuing.root.textContent?.includes("No active tokens"));
   submit(issuing.root);
   await until(() => items.length === 1);
   const looking = new CommandTokens(viewer, fixture.storage, {
@@ -794,9 +787,7 @@ test("no Hub token is asked for when a lost answer could not be recovered", asyn
     new CommandTokens(viewer, storage, undefined),
   ]) {
     tokens.update(fixture.state);
-    await until(
-      () => !!tokens.root.textContent?.includes("No active Hub tokens"),
-    );
+    await until(() => !!tokens.root.textContent?.includes("No active tokens"));
     submit(tokens.root);
     await until(() => !!tokens.root.textContent?.includes("Nothing was made"));
   }

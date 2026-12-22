@@ -73,12 +73,12 @@ test("Health names a silent host, since when, and the result it holds", async ()
       );
     }
     expect(await silence.textContent()).toContain(
-      "can't be published until the host is back",
+      "can't be published until the machine is back",
     );
     const sign = page
-      .getByRole("navigation", { name: "Relay" })
+      .getByRole("navigation", { name: "Jig" })
       .locator(".count.health");
-    expect(await sign.textContent()).toContain("A host is silent");
+    expect(await sign.textContent()).toContain("A machine is silent");
     expect(
       await silence.evaluate((node) => node.scrollWidth <= node.clientWidth),
     ).toBe(true);
