@@ -477,6 +477,54 @@ test("a run that ended at once is no unknown one, and a launch that failed never
   expect(alice.row()).toMatchObject({ agentModel: launch.target.model });
 });
 
+test("an issue shows the rounds of its pull request only to who may see that link", async () => {
+  using scratch = enrollmentScratch();
+  const { hub, propose } = await running(scratch);
+  await using _ = hub;
+  using ledger = hostLedger(scratch);
+  await propose();
+  await keepPull(hub, scratch.clock.now(), undefined, { repository: WIDGETS });
+  await ledger.perform(lease, push, branch);
+  await ledger.perform(lease, pullRequest, seven);
+  const rounds = { "x-jig-work-rounds": "1" };
+  const alice = await follow(hub, { ...asAlice, ...rounds });
+  const bob = await follow(hub, { ...asBob, ...rounds });
+  const unread = {
+    count: 1,
+    newComments: ["absent"],
+    comments: "absent",
+    openThreads: "absent",
+  };
+  expect(alice.row()?.reviewRounds).toEqual(unread as never);
+  expect(alice.row(PULL)?.reviewRounds).toEqual(unread as never);
+  // Bob may read the pull request, and not which work opened it.
+  expect(bob.row(PULL)?.reviewRounds).toEqual(unread as never);
+  expect(bob.row()).toMatchObject({ workId: WORK });
+  expect(bob.row()).not.toHaveProperty("reviewRounds");
+
+  await hub.hub.recordReviewPage({
+    sourceInstanceId: FORGE,
+    repositoryId: WIDGETS.repositoryId,
+    prNumber: 7,
+    headSha: "a".repeat(40),
+    observedAtMs: scratch.clock.now(),
+    reviewPage: {
+      inventoryDigest: `sha256:${"a".repeat(64)}`,
+      offset: 0,
+      total: 0,
+    },
+    summaryFindings: [],
+    threads: [],
+  });
+  // Both rows follow one read of the review.
+  await alice.changed();
+  for (const workId of [WORK, PULL])
+    expect(alice.row(workId)?.reviewRounds).toMatchObject({
+      newComments: [0],
+      openThreads: 0,
+    });
+});
+
 test("a pull request of another repository is not taken for one of this", async () => {
   using scratch = enrollmentScratch();
   const { hub, propose } = await running(scratch);

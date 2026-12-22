@@ -160,6 +160,7 @@ describe("hosts-4 view visibility for users and administrators", () => {
       .catch(() => undefined);
     expect(sentHeaders?.get("x-jig-work-ran-on")).toBe("1");
     expect(sentHeaders?.get("x-jig-work-run-facts")).toBe("1");
+    expect(sentHeaders?.get("x-jig-work-rounds")).toBe("1");
     expect(sentHeaders?.get("x-jig-merge-wait-reason")).toBe("1");
   });
 

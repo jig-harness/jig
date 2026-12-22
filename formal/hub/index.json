@@ -2088,10 +2088,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "07fa3a20c8d81eb40a2a9ed1e7230985b3a3cda6d85d29995dda349508e14e67",
+      "specSha256": "073d0a2696686cea96cce778ff815b33fe7ad2885cc838328380487fc27d9ba0",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Viewer row timing, model and repair rounds are optional and their HTTP opt-ins leave source-binding models unchanged"
+      "unchangedReason": "Viewer row timing, model, repair rounds and review rounds are optional and their HTTP opt-ins leave source-binding models unchanged"
     },
     {
       "id": "OP-VIEW-01",

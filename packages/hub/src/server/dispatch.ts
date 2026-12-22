@@ -428,6 +428,7 @@ async function authenticateRequest(
       headers.get("accept") === WORK_TIMING_ACCEPT ||
       headers.get("accept") === VIEWER_ICONS_ACCEPT,
     workRunFacts: headers.get("x-jig-work-run-facts") === "1",
+    workRounds: headers.get("x-jig-work-rounds") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",

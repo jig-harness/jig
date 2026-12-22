@@ -1,3 +1,4 @@
+import { HubStorageError } from "../../storage/connection.ts";
 // Scope: one row of work as a viewer reads it, the same one in a list, a detail,
 // a snapshot and the feed. It shows a fact only when its source stated it, and
 // an attempt's host and the items it is linked to only to whoever may see them.
@@ -354,4 +355,13 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
   }
 
   return { names, nameOf, visible, rowOf };
+}
+
+/** A row as it was copied. The server checks the whole reply once more. */
+export function storedRow(body: string): ViewerRowUpdate {
+  const row: unknown = JSON.parse(body);
+  const isRow = (value: unknown): value is ViewerRowUpdate =>
+    typeof value === "object" && value !== null && "workId" in value;
+  if (isRow(row)) return row;
+  throw new HubStorageError("invalid-database", "invalid stored snapshot row");
 }
