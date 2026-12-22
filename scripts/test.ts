@@ -44,7 +44,10 @@ import { cli } from "../lib/cli.ts";
 import { swallow } from "../plugin/shared/errors.ts";
 import { main as withResourceLock } from "../plugin/shared/resource-lock.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
-import { checkTestsExecuted } from "../modules/M14-testing-strategy/reference/tests-executed/check-tests-executed.ts";
+import {
+  checkTestsExecuted,
+  parseReport,
+} from "../modules/M14-testing-strategy/reference/tests-executed/check-tests-executed.ts";
 import {
   BASELINE_ENV,
   capturedCommand,
@@ -401,11 +404,40 @@ function splitArgs(extra: readonly string[]): {
 }
 
 /**
+ * The selected test cases `report` skipped when it executed none, as their
+ * count and the top-level suites that hold them, or null when the report ran
+ * a case, skipped none, or could not be read (the tripwire reports those).
+ */
+function allSkipped(
+  report: string,
+): { skipped: number; suites: string[] } | null {
+  let parsed: ReturnType<typeof parseReport>;
+  try {
+    parsed = parseReport(readFileSync(report, "utf8"), report);
+  } catch (error: unknown) {
+    swallow(error, `${report} is unreadable; the tripwire reports it`);
+    return null;
+  }
+  if (parsed.executed || !parsed.skipped) return null;
+  const suites = parsed.suites
+    .filter((suite) => suite.depth === 0 && suite.skipped > 0)
+    .map((suite) => suite.name);
+  return suites.length ? { skipped: parsed.skipped, suites } : null;
+}
+
+/**
  * The run's exit status: a failed suite or lock admission keeps its own
  * status, and a successful one still shows that it executed a test and, in
- * Linux CI, that no unbaselined file exceeded the duration cap.
+ * Linux CI, that no unbaselined file exceeded the duration cap. A targeted
+ * run whose selected tests all skipped themselves leaves them to CI instead
+ * of failing here; a full suite keeps refusing a run that executed nothing.
  */
-function suiteStatus(status: number, report: string, nightly: boolean): number {
+function suiteStatus(
+  status: number,
+  report: string,
+  nightly: boolean,
+  targeted: boolean,
+): number {
   const durations = shouldCheckDurations(
     process.env,
     process.platform,
@@ -415,6 +447,14 @@ function suiteStatus(status: number, report: string, nightly: boolean): number {
     if (durations && existsSync(report))
       checkTestDurations({ reportPath: report });
     return status;
+  }
+  const skipped = targeted ? allSkipped(report) : null;
+  if (skipped) {
+    const total = skipped.skipped;
+    console.log(
+      `tests-executed: targeted run: 0 of ${total} test case(s) executed (${total} skipped); left to CI: ${skipped.suites.join(" ")}`,
+    );
+    return durations ? checkTestDurations({ reportPath: report }) : 0;
   }
   return (
     checkTestsExecuted([report]) ||
@@ -470,7 +510,12 @@ if (import.meta.main)
           audited ? (readSummary(readTail(tail)) ?? null) : undefined,
           status,
         );
-      return suiteStatus(status, report, nightly);
+      return suiteStatus(
+        status,
+        report,
+        nightly,
+        parseTestArgs(extra).paths.length > 0,
+      );
     } finally {
       const copyTo = process.env[JUNIT_COPY_ENV]?.trim();
       if (copyTo && existsSync(report)) copyFileSync(report, copyTo);

@@ -264,7 +264,7 @@ test("a run says who holds the lock, waits LOCK_TIMEOUT for a live holder and gi
   }
 });
 
-test("the suite tripwire refuses an entirely skipped shard and preserves test failures", () => {
+test("the suite tripwire refuses an entirely skipped full suite and preserves test failures", () => {
   const root = mkdtempSync(join(tmpdir(), "jig-test-executed-"));
   try {
     for (const [body, status] of [
@@ -276,21 +276,45 @@ test("the suite tripwire refuses an entirely skipped shard and preserves test fa
         join(root, "suite.test.ts"),
         `import { test, expect } from "bun:test";\n${body}\n`,
       );
-      const result = Bun.spawnSync(
-        [process.execPath, SCRIPT, "--shard=1/1", "./suite.test.ts"],
-        {
-          cwd: root,
-          env: { ...process.env, RESOURCE_LOCK_BYPASS: "1" },
-          stdout: "pipe",
-          stderr: "pipe",
-        },
-      );
+      const result = Bun.spawnSync([process.execPath, SCRIPT, "--shard=1/1"], {
+        cwd: root,
+        env: { ...process.env, RESOURCE_LOCK_BYPASS: "1" },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
       expectSpawnExit(result, status, body);
       if (body.includes("test.skip"))
         expect(result.stderr.toString()).toContain(
           "0 of 1 test case(s) executed",
         );
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a targeted run whose selected tests all skip themselves passes and names them as left to CI", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-test-targeted-"));
+  try {
+    writeFileSync(
+      join(root, "suite.test.ts"),
+      `import { test, expect } from "bun:test";
+test.skip("skipped", () => {});
+`,
+    );
+    const result = Bun.spawnSync(
+      [process.execPath, SCRIPT, "./suite.test.ts"],
+      {
+        cwd: root,
+        env: { ...process.env, RESOURCE_LOCK_BYPASS: "1" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(result, 0, "self-skipping targeted run");
+    expect(result.stdout.toString()).toContain(
+      "0 of 1 test case(s) executed (1 skipped); left to CI: suite.test.ts",
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
