@@ -108,6 +108,10 @@ function recordProposal(
     validPreview &&
     asked &&
     previous?.publicationPreview?.digest === preview.digest;
+  const unrelatedChecks =
+    "unrelatedChecks" in result && Array.isArray(result.unrelatedChecks)
+      ? result.unrelatedChecks.slice(0, 64)
+      : previous?.unrelatedChecks;
   const proposal = canonicalJson({
     ...(same && previous?.decision ? { decision: previous.decision } : {}),
     version: 1,
@@ -115,6 +119,7 @@ function recordProposal(
     recordedAtMs: nowMs,
     ...(validPreview && approvalId ? { publicationPreview: preview } : {}),
     ...(approvalId ? { approvalId } : {}),
+    ...(unrelatedChecks?.length ? { unrelatedChecks } : {}),
   });
   tx.run(sql`UPDATE attempt SET patch_digest=${result.patchDigest ?? null},proposal=${proposal}
     WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}`);

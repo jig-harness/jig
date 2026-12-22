@@ -77,7 +77,7 @@ export const planRepair = (
   plan(
     suite,
     { patch: forge.patchOf(text, BRANCH) },
-    { checksPassed: true },
+    { checksPassed: true, unrelatedChecks: [] },
     stays,
   );
 

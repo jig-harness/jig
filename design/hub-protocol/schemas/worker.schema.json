@@ -1080,6 +1080,15 @@
             "localChecksPassed": {
               "type": "boolean"
             },
+            "unrelatedChecks": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "maxItems": 64
+            },
             "usage": {
               "$ref": "#/$defs/workerUsage"
             },

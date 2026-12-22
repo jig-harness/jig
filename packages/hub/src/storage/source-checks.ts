@@ -10,6 +10,7 @@ import type { FamilyRevision, SourceCoverage } from "./source-model.ts";
 
 interface Check {
   readonly name: string;
+  readonly checkName: string;
   readonly run: string;
   readonly attempt: number;
   readonly status: string;
@@ -53,6 +54,7 @@ function decodeCheck(row: {
     throw new HubStorageError("invalid-database", "invalid stored check");
   return {
     name: canonicalJson([observation.provider, observation.checkName]),
+    checkName: observation.checkName,
     run: observation.runId,
     attempt: observation.runAttempt,
     status: observation.status,
@@ -106,7 +108,25 @@ function reports(
       sql`SELECT revision,coverage,details FROM observation
         WHERE p=${partition} AND binding=${target} AND source='ci'
           AND substr(event_id,1,${prefix.length})=${prefix}
-          AND (${confirmedRevision ?? null} IS NULL OR revision=${confirmedRevision ?? null})`,
+          AND (${confirmedRevision ?? null} IS NULL OR revision=${confirmedRevision ?? null})
+        ORDER BY observed_ms DESC,revision DESC`,
+    )
+    .map(decodeCheck);
+}
+
+/** Every trusted read and connector report of a commit's checks, newest first. */
+function everyReport(
+  db: Queries,
+  partition: string,
+  target: string,
+): readonly Check[] {
+  return db
+    .all<{ revision: bigint; coverage: string; details: string }>(
+      sql`SELECT revision,coverage,details FROM observation
+        WHERE p=${partition} AND binding=${target} AND source='ci'
+          AND (substr(event_id,1,8)='trusted:'
+            OR substr(event_id,1,10)='connector:')
+        ORDER BY observed_ms DESC,revision DESC`,
     )
     .map(decodeCheck);
 }
@@ -152,4 +172,41 @@ export function headChecks(
       coverage,
     },
   };
+}
+
+/** The failed checks of the newest completed run of each check on a commit.
+ * A check that is still running or queued on that commit does not hide the
+ * completed run before it; a check absent from the newest trusted read is no
+ * longer on the commit. */
+export function failedCommitChecks(
+  db: Queries,
+  partition: string,
+  headSha: string,
+): ReadonlySet<string> {
+  const target = canonicalJson(["commit", headSha]);
+  const confirmed = newestConfirmation(db, { partition, target });
+  let current: ReadonlySet<string> | undefined;
+  if (confirmed) {
+    const revision = storedInteger(
+      confirmed.body.sourceRevision,
+      "confirmed source revision",
+      1,
+    );
+    current = new Set(
+      reports(db, partition, target, revision).map(
+        ({ checkName }) => checkName,
+      ),
+    );
+  }
+  const completed = new Map<string, string>();
+  for (const { checkName, status } of everyReport(db, partition, target)) {
+    if (current && !current.has(checkName)) continue;
+    if (status === "running" || status === "queued") continue;
+    if (!completed.has(checkName)) completed.set(checkName, status);
+  }
+  return new Set(
+    [...completed]
+      .filter(([, status]) => status === "failed")
+      .map(([name]) => name),
+  );
 }

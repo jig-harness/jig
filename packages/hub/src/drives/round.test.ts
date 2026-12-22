@@ -99,6 +99,59 @@ const cases: [string, Partial<RoundFacts>, object][] = [
     { kind: "round", round: { task: "ci.repair", points: [], headSha: head } },
   ],
   [
+    "a check red on the base branch waits instead",
+    { baseFailedChecks: new Set(["gates"]) },
+    { kind: "wait", reason: "base-red" },
+  ],
+  [
+    "a green base run afterwards asks for a round",
+    { baseFailedChecks: new Set() },
+    { kind: "round", round: { task: "ci.repair", headSha: head } },
+  ],
+  [
+    "a failed check the pull request can have caused still asks for a round",
+    {
+      readiness: readiness([
+        check("failed"),
+        check("failed", { id: "14", name: "other" }),
+      ]),
+      baseFailedChecks: new Set(["gates"]),
+    },
+    {
+      kind: "round",
+      round: { task: "ci.repair", checks: [{ name: "other" }] },
+    },
+  ],
+  [
+    "a check an earlier round declared outside the change waits for a new head",
+    {
+      rounds: [
+        {
+          task: "ci.repair",
+          headSha: head,
+          baseSha: other,
+          unrelatedChecks: ["gates"],
+        },
+      ],
+    },
+    { kind: "wait", reason: "unrelated-check" },
+  ],
+  [
+    "a declaration on another head does not answer this head",
+    {
+      pull: { ...open.pull, headSha: other },
+      rounds: [
+        {
+          task: "ci.repair",
+          headSha: head,
+          baseSha: other,
+          unrelatedChecks: ["gates"],
+        },
+      ],
+    },
+    { kind: "round", round: { task: "ci.repair", headSha: other } },
+  ],
+  [
     "one round answers the review and the red check",
     { readiness: readiness([check("failed")], { points }) },
     {

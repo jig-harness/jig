@@ -471,6 +471,11 @@ export const workerPart1 = {
             maxItems: 32,
           }),
           localChecksPassed: Type.Boolean(),
+          unrelatedChecks: Type.Optional(
+            Type.Array(Type.String({ minLength: 1, maxLength: 128 }), {
+              maxItems: 64,
+            }),
+          ),
           usage: Type.Ref("#/$defs/workerUsage"),
           learningSignals: Type.Optional(
             Type.Array(Type.Ref("common.schema.json#/$defs/learningSignal"), {

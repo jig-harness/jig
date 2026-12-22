@@ -50,8 +50,14 @@ export interface RoundFacts {
   readonly readiness?: PullReadinessFacts;
   /** The highest revision of each point that a reply of Jig's answers. */
   readonly answered: ReadonlyMap<string, number>;
-  /** What each earlier round was bound to, oldest first. */
-  readonly rounds: readonly Pick<DriveRound, "task" | "headSha" | "baseSha">[];
+  /** The failed checks of the base branch's newest completed run. */
+  readonly baseFailedChecks?: ReadonlySet<string>;
+  /** What each earlier round was bound to, oldest first, and the failed
+   * checks its agent found outside the change. */
+  readonly rounds: readonly (Pick<
+    DriveRound,
+    "task" | "headSha" | "baseSha"
+  > & { readonly unrelatedChecks?: readonly string[] })[];
 }
 
 export type RoundWait =
@@ -61,7 +67,9 @@ export type RoundWait =
   | "checks"
   | "reviewer"
   | "comparison-refused"
-  | "earlier-line";
+  | "earlier-line"
+  | "base-red"
+  | "unrelated-check";
 export type RoundDecision =
   /** Nothing asks for a round, or nobody may start one. */
   | { readonly kind: "none" }
@@ -187,12 +195,28 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   const points = readiness.points
     .filter(({ id, revision }) => revision > (answered.get(id) ?? 0))
     .slice(0, MAX_POINTS);
-  const checks = failedChecks(head)
+  const baseFailed = facts.baseFailedChecks ?? new Set<string>();
+  const declared = new Set(
+    facts.rounds
+      .filter(({ headSha }) => headSha === facts.pull.headSha)
+      .flatMap(({ unrelatedChecks = [] }) => unrelatedChecks),
+  );
+  const failed = failedChecks(head);
+  const actionable = failed.filter(
+    ({ name }) => !baseFailed.has(name) && !declared.has(name),
+  );
+  const checks = actionable
     .slice(0, MAX_CHECKS)
     .map(({ id, name, app }) => ({ id, name, app }));
-  if (!points.length && !checks.length) return NONE;
+  if (!points.length && !failed.length) return NONE;
   const reason = unfinished(head, facts.isDraft);
   if (reason) return { kind: "wait", reason };
+  if (!points.length && !checks.length) {
+    const excluded = failed.some(({ name }) => baseFailed.has(name))
+      ? ("base-red" as const)
+      : ("unrelated-check" as const);
+    return { kind: "wait", reason: excluded };
+  }
   const task = points.length ? "review.respond" : "ci.repair";
   const limit = limitOf(facts, task);
   if (limit) return { kind: "person", reason: limit };

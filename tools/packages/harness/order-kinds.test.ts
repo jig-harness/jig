@@ -123,11 +123,12 @@ const WORK = {
     kind: "ci.repair",
     own: { ...PULL, branch: "jig/feat-7", failedChecks: ["test"] },
     files: { "a.patch": ["patch", PATCH] },
-    reports: { checksPassed: false },
+    reports: { checksPassed: false, unrelatedChecks: [] },
     reply: "ci.proposed",
     payload: {
       expectedHeadSha: HEAD,
       localChecksPassed: false,
+      unrelatedChecks: [],
       patchDigest: digestOf(PATCH),
     },
   },

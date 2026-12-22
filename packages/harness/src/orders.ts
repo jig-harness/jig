@@ -66,7 +66,11 @@ export const ORDER_KINDS: Readonly<Record<OrderName, OrderKind>> = {
     workflow: "ci.repair",
     reply: "ci.proposed",
     artifacts: { ...NOTES, patch: "one" },
-    fields: { checksPassed: CHECKS_PASSED },
+    fields: {
+      checksPassed: CHECKS_PASSED,
+      unrelatedChecks:
+        "the names of failed checks you found outside the pull request's change, in order; an empty list when every failed check belongs to the change",
+    },
   },
   "followup.execute": {
     workflow: "followup.execute",
@@ -195,6 +199,7 @@ function ownFields(
       return ok({
         expectedHeadSha: order.payload.headSha,
         localChecksPassed: proposal.checksPassed,
+        unrelatedChecks: proposal.unrelatedChecks ?? [],
       });
     case "followup.execute":
       return followupFields(order.payload, made);

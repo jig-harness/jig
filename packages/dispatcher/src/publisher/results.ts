@@ -169,6 +169,9 @@ export function proposalResult(
     ...(proposal.learningSignals
       ? { learningSignals: proposal.learningSignals }
       : {}),
+    ...("unrelatedChecks" in proposal && proposal.unrelatedChecks
+      ? { unrelatedChecks: proposal.unrelatedChecks }
+      : {}),
     summary: proposal.summary,
     completedAtMs: prepared.preparedAtMs,
   };
