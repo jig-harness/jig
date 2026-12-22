@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode } from "../agent-harness/claude-code.ts";
 import { codex } from "../agent-harness/codex.ts";
+import { opencode } from "../agent-harness/opencode.ts";
+import { openCodeUsageCollector } from "../agent-harness/opencode-events.ts";
 import { closeDatabase } from "../records/db.ts";
 import { ledgerReport } from "../outbound/ledger.ts";
 import {
@@ -443,6 +445,76 @@ describe("a pass's cost", () => {
     });
   });
 
+  test("an incomplete OpenCode stream keeps the reported cost and stays unknown even when a model price is configured", () => {
+    const stream = [
+      JSON.stringify({
+        type: "step_finish",
+        part: {
+          type: "step-finish",
+          tokens: {
+            input: 100,
+            output: 50,
+            reasoning: 0,
+            cache: { read: 0, write: 0 },
+          },
+          cost: 10,
+        },
+      }),
+      JSON.stringify({
+        type: "step_finish",
+        part: { type: "step-finish", tokens: { input: 1 }, cost: null },
+      }),
+    ].join("\n");
+
+    const collector = openCodeUsageCollector();
+    collector.write(`${stream}\n`);
+    const collected = collector.finish();
+    expect(collected).not.toBeNull();
+    const batch = opencode.usage(stream);
+    expect(batch.ok).toBe(true);
+    if (collected === null || !batch.ok) return;
+
+    const pricedModels = [{ id: "m", price: PRICE }];
+    for (const usage of [collected, batch.value]) {
+      expect(
+        passCost({ ...usage, model: "m" }, "pay-per-token", pricedModels),
+      ).toEqual({
+        costMicros: null,
+        source: "unknown",
+        estimated: false,
+        reportedMicros: 10_000_000,
+      });
+      expect(passCost(usage, "pay-per-token", pricedModels)).toEqual({
+        costMicros: null,
+        source: "unknown",
+        estimated: false,
+        reportedMicros: 10_000_000,
+      });
+      expect(passCost(usage, "pay-per-token", [{ id: "m" }])).toEqual({
+        costMicros: null,
+        source: "unknown",
+        estimated: false,
+        reportedMicros: 10_000_000,
+      });
+    }
+
+    expect(
+      passCost(
+        {
+          ...collected,
+          byModel: [{ model: "m", inputTokens: 100, outputTokens: 50 }],
+        },
+        "pay-per-token",
+        pricedModels,
+      ),
+    ).toEqual({
+      costMicros: null,
+      source: "unknown",
+      estimated: false,
+      reportedMicros: 10_000_000,
+    });
+  });
+
   test("every pass has a ledger row under its provider, its account's hash and its stage", () => {
     const path = store();
     const at = parseMs("2026-11-29T10:15:00Z");
@@ -637,6 +709,89 @@ describe("the day's spend", () => {
     });
     expect(usedMicros(spend)).toBe(12_000_000);
     expect(meanPassCost(ACCOUNT, path)).toBeNull();
+  });
+
+  test("settling a mixed complete and incomplete OpenCode stream counts the reported step cost beside the reservation", () => {
+    const path = store();
+    const at = parseMs("2026-11-29T10:00:00Z");
+    reservePass(
+      { ...reservation, launch: "mixed-oc", reservedMicros: 2_000_000, at },
+      path,
+    );
+    const collector = openCodeUsageCollector();
+    collector.write(
+      `${JSON.stringify({
+        type: "step_finish",
+        part: {
+          type: "step-finish",
+          tokens: {
+            input: 100,
+            output: 50,
+            reasoning: 0,
+            cache: { read: 0, write: 0 },
+          },
+          cost: 10,
+        },
+      })}\n${JSON.stringify({
+        type: "step_finish",
+        part: { type: "step-finish", tokens: { input: 1 }, cost: null },
+      })}\n`,
+    );
+    const usage = collector.finish();
+    const cost = passCost(
+      usage === null ? null : { ...usage, model: "m" },
+      "pay-per-token",
+      [{ id: "m", price: PRICE }],
+    );
+    expect(cost).toEqual({
+      costMicros: null,
+      source: "unknown",
+      estimated: false,
+      reportedMicros: 10_000_000,
+    });
+    settlePass(
+      {
+        launch: "mixed-oc",
+        costMicros: cost.costMicros ?? cost.reportedMicros ?? null,
+        source: cost.source,
+        model: "m",
+        inputTokens: usage?.inputTokens ?? null,
+        outputTokens: usage?.outputTokens ?? null,
+        zone: "UTC",
+        at,
+      },
+      { ...reservation, launch: "mixed-oc", reservedMicros: 0 },
+      path,
+    );
+    const spend = daySpend(ACCOUNT, "2026-11-29", path);
+    expect(spend).toMatchObject({
+      spentMicros: 10_000_000,
+      retainedMicros: 2_000_000,
+      unknown: 1,
+    });
+    expect(usedMicros(spend)).toBe(12_000_000);
+    expect(meanPassCost(ACCOUNT, path)).toBeNull();
+
+    recordPassLedger({
+      provider: "example",
+      identity: ACCOUNT,
+      action: "rearm",
+      repository: "example-org/alpha",
+      cost,
+      durationMs: 1_000,
+      at,
+      caller: "dispatch",
+      path,
+    });
+    const rows = ledgerReport({ path, since: at - 3_600_000, until: at }).rows;
+    expect(rows).toMatchObject([
+      {
+        system: "model-provider:example",
+        cost: 10_000_000,
+        unknownCost: 1,
+        estimated: 0,
+      },
+    ]);
   });
 
   test("a pass counts on the day it ends, and a launch with no reservation still gets its row", () => {
