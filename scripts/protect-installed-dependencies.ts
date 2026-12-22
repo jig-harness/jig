@@ -3,8 +3,9 @@
 // node_modules (macOS clones them, so there is nothing shared to protect), so
 // one in-place write to an installed file changes that file in the cache and
 // in every other worktree on the machine. This
-// script runs after each install (the `postinstall` of the repository's and
-// the website's `package.json`) and removes the
+// script is the `postinstall` of the repository's and the website's
+// `package.json`, so it runs after each install whose lifecycle scripts are
+// enabled (an install with them off, as CI's, skips it) and removes the
 // write permission from every installed file that shares its inode with
 // another path (link count above one): an in-place write is then refused,
 // while a write that replaces the file (`sed -i`, `mv`) only changes this

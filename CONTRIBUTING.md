@@ -66,13 +66,19 @@ so moves that are harmless alone collide here.
   `node_modules` changes that dependency in every worktree on the machine.
   Both install roots (the repository's and the website's) run
   `scripts/protect-installed-dependencies.ts` as their `postinstall` step (a
-  script the package manager runs after each install), which therefore makes
-  each shared file read-only in either install.
+  script the package manager runs after each install, when the install's
+  lifecycle scripts are enabled), which therefore makes each shared file
+  read-only in either install. Nothing is done on Windows, where a
+  read-only file cannot be deleted and the next install would fail, so the
+  files installed there stay writable.
   `scripts/vendored-sources.ts` holds the vendored copies to the published
-  bytes (`.config/vendored-sources.yaml`). Change a dependency's behaviour by
-  bumping it in `package.json` and `bun.lock`, or with a patch committed to
-  the repository: `bun patch <package>` makes a private copy, which may keep
-  a read-only mode; only after `bun patch` (never before it: until then the
+  bytes (`.config/vendored-sources.yaml`). Run every step in this bullet
+  from the affected install root: the repository's, or `website/` for the
+  website's own `package.json`, `bun.lock` and `node_modules`. Change a
+  dependency's behaviour by bumping it in `package.json` and `bun.lock`, or
+  with a patch committed to the repository: `bun patch <package>` makes a
+  private copy, which may keep a read-only mode; only after `bun patch`
+  (never before it: until then the
   files are still shared with the cache), `chmod -R u+w node_modules/<package>`
   lets you edit that copy, and `bun patch --commit <package>` records the patch. A
   check that reports a modified installed dependency (one that does not match
@@ -82,9 +88,10 @@ so moves that are harmless alone collide here.
   refreshing a vendored copy from it; other worktrees holding the same
   modified file report it the same way and reinstall too. A vendored copy
   that is stale against an installed dependency that verifies, or that was
-  just reinstalled, is refreshed with its regenerate command as usual. A CI
-  install with scripts off skips the read-only step; those checkouts are not
-  shared.
+  just reinstalled, is refreshed with its regenerate command as usual. An
+  install with lifecycle scripts off skips the read-only step, so its files
+  stay writable: CI installs always pass `--ignore-scripts` (those checkouts
+  are not shared), and a local `--ignore-scripts` install does too.
 - **Suite runs admitted by the machine's load**: `bun run test`, including
   suites selected by manual gates, runs under the machine-wide resource lock
   ([M12](modules/M12-parallel-agent-ergonomics/README.md)'s

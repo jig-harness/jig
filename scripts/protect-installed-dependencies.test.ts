@@ -187,11 +187,19 @@ refusalTest(
   60_000,
 );
 
-test("the website's install declares the protection postinstall", () => {
+/** The postinstall hook the production website manifest declares. */
+function websitePostinstall(): string {
   const pkg = JSON.parse(
     readFileSync(join(import.meta.dir, "../website/package.json"), "utf8"),
   ) as { scripts?: Record<string, string> };
-  expect(pkg.scripts?.postinstall).toBe(
+  const hook = pkg.scripts?.postinstall;
+  if (typeof hook !== "string")
+    throw new Error("website/package.json declares no postinstall");
+  return hook;
+}
+
+test("the website's install declares the protection postinstall", () => {
+  expect(websitePostinstall()).toBe(
     "bun ../scripts/protect-installed-dependencies.ts",
   );
 });
@@ -226,7 +234,7 @@ refusalTest(
         private: true,
         dependencies: { tiny: "file:../tiny-1.0.0.tgz" },
         scripts: {
-          postinstall: "bun ../scripts/protect-installed-dependencies.ts",
+          postinstall: websitePostinstall(),
         },
       }),
     );
