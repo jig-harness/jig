@@ -325,6 +325,7 @@ import {
 } from "./lib/status/waiting-cache.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import {
+  ciPayload,
   optionalListingFields,
   reviewerPayload,
   roundObservationOf,
@@ -1050,17 +1051,7 @@ async function main(
           },
           reviewer: reviewerPayload(report, reviewerApp() || null),
           work: workReport(report, backlogVerification),
-          ci: report.ci,
-          // The structured evidence behind `ci`, which `drive.ts`'s
-          // `staleRequiredFailure` and its CI-repair dispatch read from this
-          // payload; a field left out here never reaches them.
-          failingCheckNames: report.failingCheckNames,
-          failingCheckRunNames: report.failingCheckRunNames,
-          // The commit-status complement, and the statuses with the URLs a
-          // CI-repair pass is told beside the runs: see `CiReport`.
-          failingStatusNames: report.failingStatusNames,
-          failingRuns: report.failingRuns,
-          failingStatuses: report.failingStatuses ?? null,
+          ...ciPayload(report),
           ...optionalListingFields(report),
         })}\n`,
       );
