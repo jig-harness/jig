@@ -30,9 +30,9 @@ particular members, include their exact tracker keys in the question, so the
 dispatcher places it on those members. Members the question does
 not name, and that the pass never claimed, are picked up again by the usual
 rules; a claimed member is not restarted automatically. Leave keys out for a
-batch-wide question, which is shown once on the batch anchor; the siblings
-wait on it with no need of their own, and answering it releases those the
-pass never claimed.
+batch-wide question, which is shown once on the first item in the dispatched
+batch; the siblings wait on it with no need of their own, and answering it
+releases those the pass never claimed.
 
 Contents: [the procedure](#the-procedure) · [anchors](#anchors) ·
 [solo-only issues](#solo-only-issues) · [batch size](#batch-size) ·
