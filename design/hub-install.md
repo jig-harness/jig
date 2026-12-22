@@ -137,7 +137,7 @@ unit of the same name without it stops the run, and nothing is overwritten.
 | Source in `hub.json`, restart, `bind-source` | A second `bind` changes nothing. |
 | `jig-agents`: `jig install`, `gh`, clone, `host.json`, `publisher.json`, `agent.env` | Clone made under a temporary name; files written whole. |
 | After the wait: `allow` | Grants the same scope again. |
-| `join`, then `approve` once `joins` shows that code with the confirmed scope and both printed fingerprints | Enrolled and not expired: skipped. A host in `hosts` under this machine's label that the dispatcher does not hold (approved, never redeemed) or whose credential expired is revoked, the dispatcher runs `leave`, and it joins again. |
+| `join`, then `approve` once `joins` shows that code with the confirmed scope and both printed fingerprints | Enrolled and not expired: skipped. A host in `hosts` under this machine's label that the dispatcher does not hold (approved, never redeemed) is revoked; then it joins again. An expired enrollment cannot be cleared today (`leave` needs a valid credential): renew in time. |
 | Renewal: host key and grants last 90 days | In the last 14 days a run does `rotate`, `grant` and `allow` again; the end screen and each run print the date. A timer is later. |
 | The dispatcher's printed `unit` | Enabled again. |
 
@@ -217,7 +217,7 @@ tests; webhooks optional and added later; a stored pull request closed or
 merged elsewhere without a webhook stays open (a fault of the hub today, its
 own fix); skipping the wait for a brand-new hub; upgrade, which needs the
 database to accept a new manifest; uninstall; a published hub release; more
-machines; macOS.
+machines; macOS; clearing an expired enrollment after revocation.
 
 ## Decisions for the owner
 
