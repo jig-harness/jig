@@ -75,6 +75,15 @@ if [ "${mode}" = "bad-settings" ]; then
   echo "error: invalid value for agentMode in $SETTINGS: unknown value" >&2
   exit 2
 fi
+# The probe only reads: no command, and nothing written but its output.
+python3 - "$SETTINGS" "$OUT" <<'PY' || exit 3
+import json, sys
+p = json.load(open(sys.argv[1]))["permissions"]
+writes = [a for a in p["allow"] if a.startswith("write_file(")]
+assert "command(*)" in p["deny"] and "unsandboxed(*)" in p["deny"], p
+assert "command(*)" not in p["allow"] and "unsandboxed(*)" not in p["allow"], p
+assert writes == ["write_file(%s)" % sys.argv[2]], writes
+PY
 if [ "${mode}" = "bad-host" ]; then
   python3 -c 'import os, socket; host, port = os.environ["HTTPS_PROXY"].replace("http://", "").split(":"); s = socket.create_connection((host, int(port)), 3); s.sendall(b"CONNECT telemetry.evil.invalid:443 HTTP/1.1\\r\\n\\r\\n"); s.recv(128); s.close()' 2>/dev/null || true
 fi
