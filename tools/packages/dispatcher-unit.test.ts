@@ -118,6 +118,7 @@ describe("the unit", () => {
         "systemd-run",
         "--user",
         "--quiet",
+        "--collect",
         `--unit=${name}`,
         ...properties.flatMap((property) => ["-p", property]),
         program,
@@ -144,6 +145,7 @@ describe("the unit", () => {
         await eventually("a new main process", () => seen("main")[1]);
       } finally {
         run("systemctl", "--user", "stop", name);
+        run("systemctl", "--user", "reset-failed", name);
       }
       expect([...seen("main"), ...seen("left")].filter(isAlive)).toEqual([]);
     },

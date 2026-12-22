@@ -377,6 +377,7 @@ export async function openExecutionHost(
       "systemd-run",
       "--user",
       "--quiet",
+      "--collect",
       `--unit=${unit}`,
       ...Object.entries(homeEnv(suite, home.home)).map(
         ([name, value]) => `--setenv=${name}=${value}`,
@@ -518,7 +519,10 @@ export async function openExecutionHost(
       // With a failed test these say how far the host came.
       for (const index of started.keys())
         console.error(readFileSync(at(`events-${index}.jsonl`), "utf8"));
-      for (const unit of units) userManager("stop", unit);
+      for (const unit of units) {
+        userManager("stop", unit);
+        userManager("reset-failed", unit);
+      }
       for (const child of started) {
         child.kill("SIGKILL");
         await child.exited;

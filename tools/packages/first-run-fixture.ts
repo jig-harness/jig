@@ -292,9 +292,11 @@ globalThis.setTimeout = Object.assign(
     writeFileSync(
       join(units, `${unit}.d`, "test.conf"),
       [
-        // A test may kill the dispatcher many times in a row.
+        // A test may kill the dispatcher many times in a row, and the
+        // service manager removes the unit after it ends, even when it failed.
         "[Unit]",
         "StartLimitIntervalSec=0",
+        "CollectMode=inactive-or-failed",
         "[Service]",
         ...variables,
         // Model the user manager's default cwd using the disposable home.
@@ -635,6 +637,7 @@ globalThis.setTimeout = Object.assign(
     mainPid,
     async [Symbol.asyncDispose]() {
       Bun.spawnSync(["systemctl", "--user", "stop", unit]);
+      Bun.spawnSync(["systemctl", "--user", "reset-failed", unit]);
       // With a failed test these say how far the host came.
       if (existsSync(output)) console.error(readFileSync(output, "utf8"));
       rmSync(join(units, unit), { force: true });

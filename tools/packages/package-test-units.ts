@@ -15,7 +15,7 @@ export function registerPackageTestUnit(unit: string): void {
   appendFileSync(log, `${unit}\n`);
 }
 
-/** Stop this batch's remaining units even when the test could not run teardown. */
+/** Stop this batch's remaining units and clear its failed ones even when the test could not run teardown. */
 export async function stopPackageTestUnits(
   path: string,
   cwd: string,
@@ -45,10 +45,27 @@ export async function stopPackageTestUnits(
     throw new Defect(
       `Could not list package test services: ${listed.output.trim()}`,
     );
-  const loaded = new Set(
-    listed.stdout.split("\n").map((line) => line.trim().split(/\s+/, 1)[0]),
+  const states = new Map(
+    listed.stdout
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/, 3))
+      .filter((fields) => fields[0] !== undefined && fields.length >= 3)
+      .map(([unit, , active]) => [unit, active] as const),
   );
-  const remaining = units.filter((unit) => loaded.has(unit));
+  const failed = units.filter((unit) => states.get(unit) === "failed");
+  if (failed.length > 0) {
+    const cleared = await runRooted(
+      [...command, "reset-failed", "--", ...failed],
+      { cwd, timeoutSec: 10 },
+    );
+    if (!cleared.reported || cleared.code !== 0)
+      throw new Defect(
+        `Could not clear package test services ${failed.join(", ")}: ${cleared.output.trim()}`,
+      );
+  }
+  const remaining = units.filter(
+    (unit) => states.has(unit) && states.get(unit) !== "failed",
+  );
   if (remaining.length === 0) return;
   const stopped = await runRooted([...command, "stop", "--", ...remaining], {
     cwd,

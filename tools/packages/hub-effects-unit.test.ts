@@ -42,6 +42,7 @@ async function launchedInService(effect: object, outside?: string) {
     "systemd-run",
     "--user",
     "--quiet",
+    "--collect",
     `--unit=${unit}`,
     ...[
       ...unitProperties().filter((each) => !each.startsWith("RestartSec=")),
