@@ -16,10 +16,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import {
-  LAUNCH_PROOF,
   provenTargets,
   writtenProof,
 } from "../../../packages/harness/src/local/admission.ts";
+import { LAUNCH_PROOF } from "../../../packages/harness/src/local/launch-proof.ts";
 import { recordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { unmanagedGuard } from "../../../packages/harness/src/local/publication.ts";
 import { git } from "../../plugin/artifact.ts";
