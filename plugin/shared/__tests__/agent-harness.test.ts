@@ -6,7 +6,13 @@
  * and the drive have always run.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
@@ -460,6 +466,139 @@ describe("Claude Code's and Codex's commands", () => {
       ).toBe(false);
     } finally {
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("omits live account credentials and config directory when probing --version", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-claude-probe-env-"));
+    const account = join(dir, "account");
+    const seen = join(dir, "seen.json");
+    mkdirSync(account);
+    try {
+      const claude = writeFakeProgram(
+        join(dir, "claude"),
+        [
+          "#!/usr/bin/env bun",
+          "import { writeFileSync } from 'node:fs';",
+          `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({`,
+          "  configDir: process.env.CLAUDE_CONFIG_DIR ?? null,",
+          "  oauth: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null,",
+          "  apiKey: process.env.ANTHROPIC_API_KEY ?? null,",
+          "  driveVar: process.env.DRIVE_PR_TEST_PROJ_DIR ?? null,",
+          "}));",
+          'console.log("2.1.354 (Claude Code)");',
+        ].join("\n"),
+      );
+      expect(
+        claudeModelIds(
+          claude,
+          {
+            PATH: process.env.PATH,
+            CLAUDE_CONFIG_DIR: account,
+            CLAUDE_CODE_OAUTH_TOKEN: "secret-oauth",
+            ANTHROPIC_API_KEY: "secret-api-key",
+            DRIVE_PR_TEST_PROJ_DIR: "/tmp/proj",
+          },
+          dir,
+        ),
+      ).toBe(true);
+      const envSeen = JSON.parse(readFileSync(seen, "utf8")) as Record<
+        string,
+        string | null
+      >;
+      expect(envSeen.configDir).not.toBe(account);
+      expect(envSeen.oauth).toBeNull();
+      expect(envSeen.apiKey).toBeNull();
+      expect(envSeen.driveVar).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("accounts for explicit --settings files, inline JSON and unreadable paths", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-claude-arg-settings-"));
+    const account = join(dir, "account");
+    const gatewayFile = join(dir, "gateway.json");
+    const mappingFile = join(dir, "mapping.json");
+    const benignFile = join(dir, "benign.json");
+    mkdirSync(account);
+    writeFileSync(
+      gatewayFile,
+      JSON.stringify({
+        env: { ANTHROPIC_BASE_URL: "https://gw.example.test" },
+      }),
+    );
+    writeFileSync(
+      mappingFile,
+      JSON.stringify({ env: { ANTHROPIC_DEFAULT_OPUS_MODEL: "marker" } }),
+    );
+    writeFileSync(
+      benignFile,
+      JSON.stringify({ env: { DISABLE_TELEMETRY: "1" } }),
+    );
+    const env = { CLAUDE_CONFIG_DIR: account };
+    const program = "/opt/claude/versions/2.1.354/claude";
+    const callIds = (argv: string[]) => claudeModelIds(program, env, dir, argv);
+    const callRouted = (argv: string[]) => claudeProviderRouted(env, dir, argv);
+    try {
+      expect(callIds([program, "--settings", benignFile, "-p", "hi"])).toBe(
+        true,
+      );
+      expect(callRouted([program, "--settings", benignFile, "-p", "hi"])).toBe(
+        false,
+      );
+      expect(callIds([program, "--settings", gatewayFile, "-p", "hi"])).toBe(
+        false,
+      );
+      expect(callRouted([program, "--settings", gatewayFile, "-p", "hi"])).toBe(
+        true,
+      );
+      expect(callIds([program, `--settings=${gatewayFile}`, "-p", "hi"])).toBe(
+        false,
+      );
+      expect(callIds([program, "--settings", "gateway.json", "-p", "hi"])).toBe(
+        false,
+      );
+      expect(
+        callIds([
+          program,
+          "--settings",
+          '{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}',
+          "-p",
+          "hi",
+        ]),
+      ).toBe(false);
+      expect(
+        callRouted([
+          program,
+          "--settings",
+          '{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}',
+          "-p",
+          "hi",
+        ]),
+      ).toBe(true);
+      expect(callIds([program, "--settings", mappingFile, "-p", "hi"])).toBe(
+        false,
+      );
+      expect(callRouted([program, "--settings", mappingFile, "-p", "hi"])).toBe(
+        false,
+      );
+      expect(
+        callIds([program, "--settings", join(dir, "missing.json"), "-p", "hi"]),
+      ).toBe(false);
+      expect(
+        callRouted([
+          program,
+          "--settings",
+          join(dir, "missing.json"),
+          "-p",
+          "hi",
+        ]),
+      ).toBe(true);
+      expect(callIds([program, "--settings"])).toBe(false);
+      expect(callRouted([program, "--settings"])).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

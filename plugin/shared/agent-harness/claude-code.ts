@@ -12,7 +12,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { swallow } from "../errors.ts";
 import { failed } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
@@ -111,18 +111,13 @@ function settingsFiles(env: Env, cwd: string): string[] {
   ];
 }
 
-/**
- * The `env` a settings file sets: empty when the file is missing or sets
- * none, `null` when it cannot be read or parsed, since then the route it
- * selects is not known.
- */
-function settingsEnv(path: string): Record<string, unknown> | null {
+/** Parse a Claude settings JSON document and return its `env` map, or `null` when invalid. */
+function parseSettingsEnv(text: string): Record<string, unknown> | null {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(path, "utf8"));
+    parsed = JSON.parse(text);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    swallow(error, "a settings file does not read, so the route is not known");
+    swallow(error, "a settings file does not parse, so the route is not known");
     return null;
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
@@ -135,42 +130,122 @@ function settingsEnv(path: string): Record<string, unknown> | null {
 }
 
 /**
+ * The `env` a settings file sets: empty when the file is missing or sets
+ * none, `null` when it cannot be read or parsed, since then the route it
+ * selects is not known.
+ */
+function settingsEnv(path: string): Record<string, unknown> | null {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    swallow(error, "a settings file does not read, so the route is not known");
+    return null;
+  }
+  return parseSettingsEnv(text);
+}
+
+/** Values passed to `--settings <value>` or `--settings=<value>` before `--`; `null` if dangling. */
+function settingsArgs(argv: readonly string[]): string[] | null {
+  const out: string[] = [];
+  for (let i = 1; i < argv.length; i++) {
+    const word = argv[i] as string;
+    if (word === "--") break;
+    if (word === "--settings") {
+      if (i + 1 >= argv.length) return null;
+      out.push(argv[++i] as string);
+    } else if (word.startsWith("--settings=")) {
+      out.push(word.slice("--settings=".length));
+    }
+  }
+  return out;
+}
+
+/** The `env` an explicit `--settings` argument (inline JSON or file path) sets, or `null` if unreadable. */
+function settingsArgEnv(
+  spec: string,
+  cwd: string,
+): Record<string, unknown> | null {
+  const trimmed = spec.trimStart();
+  if (trimmed === "") return null;
+  if (trimmed.startsWith("{")) return parseSettingsEnv(trimmed);
+  try {
+    return parseSettingsEnv(readFileSync(resolve(cwd, spec), "utf8"));
+  } catch (error) {
+    swallow(error, "an explicit --settings file does not read");
+    return null;
+  }
+}
+
+/** All settings `env` maps a Claude Code pass reads: ambient files plus explicit `--settings` arguments. */
+function allSettingsEnvs(
+  env: Env,
+  cwd: string,
+  argv?: readonly string[],
+): Array<Record<string, unknown> | null> {
+  const envs = settingsFiles(env, cwd).map(settingsEnv);
+  if (argv === undefined) return envs;
+  const specs = settingsArgs(argv);
+  if (specs === null) return [...envs, null];
+  return [...envs, ...specs.map((spec) => settingsArgEnv(spec, cwd))];
+}
+
+/**
  * Whether a Claude Code pass started in `cwd` may use a custom endpoint
- * or another provider. A setting in the environment or settings files can
- * select the route, and unreadable settings leave it unknown.
+ * or another provider. A setting in the environment, settings files or
+ * explicit `--settings` arguments can select the route, and unreadable
+ * settings leave it unknown.
  */
 export function claudeProviderRouted(
   env: Env = process.env,
   cwd: string = process.cwd(),
+  argv?: readonly string[],
 ): boolean {
   if (Object.entries(env).some(([name, value]) => routesElsewhere(name, value)))
     return true;
-  return settingsFiles(env, cwd).some((path) => {
-    const read = settingsEnv(path);
-    return (
+  return allSettingsEnvs(env, cwd, argv).some(
+    (read) =>
       read === null ||
-      Object.entries(read).some(([name, value]) => routesElsewhere(name, value))
-    );
-  });
+      Object.entries(read).some(([name, value]) =>
+        routesElsewhere(name, value),
+      ),
+  );
 }
 
 /**
- * Whether every settings file a pass started in `cwd` reads leaves the
+ * Whether every settings source a pass started in `cwd` reads leaves the
  * subscription endpoint and the client's own alias resolution in place: none
  * sets a custom endpoint, a provider switch or a model mapping, and each
  * present one reads.
  */
-function settingsKeepSubscription(env: Env, cwd: string): boolean {
-  return settingsFiles(env, cwd).every((path) => {
-    const read = settingsEnv(path);
-    return (
+function settingsKeepSubscription(
+  env: Env,
+  cwd: string,
+  argv?: readonly string[],
+): boolean {
+  return allSettingsEnvs(env, cwd, argv).every(
+    (read) =>
       read !== null &&
       !Object.entries(read).some(
         ([name, value]) =>
           routesElsewhere(name, value) || mapsModel(name, value),
-      )
-    );
-  });
+      ),
+  );
+}
+
+/** Environment variables withheld from a `--version` probe so live account state and credentials stay untouched. */
+const PROBE_ENV_OMIT =
+  /^(CLAUDE_CONFIG_DIR|CLAUDECODE|CLAUDE_CODE_.*|ANTHROPIC_.*|DRIVE_PR_.*|JIG_.*|ORCA_.*|CONDUCTOR_.*|OP_.*|GH_TOKEN|GITHUB_TOKEN|XDG_(CONFIG|DATA|STATE)_HOME)$/i;
+
+/** A scrubbed environment for `--version` discovery without live account directories or credentials. */
+function probeEnv(env: Env): Env {
+  const out: Env = {};
+  for (const [key, value] of Object.entries(env))
+    if (value !== undefined && !PROBE_ENV_OMIT.test(key)) out[key] = value;
+  if (process.platform !== "win32")
+    out.CLAUDE_CONFIG_DIR = "/dev/null/jig-version-probe";
+  return out;
 }
 
 /** The longest a `--version` probe of the pass's executable may run. */
@@ -184,7 +259,7 @@ const VERSION_PROBE_MS = 750;
 function reportedVersion(program: string, env: Env, cwd: string): string {
   const ran = spawnSync(program, ["--version"], {
     cwd,
-    env,
+    env: probeEnv(env),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: VERSION_PROBE_MS,
@@ -211,6 +286,7 @@ export function claudeModelIds(
   program: string | undefined,
   env: Env = process.env,
   cwd: string = process.cwd(),
+  argv?: readonly string[],
 ): boolean {
   if (
     program === undefined ||
@@ -220,7 +296,7 @@ export function claudeModelIds(
     Object.entries(env).some(
       ([name, value]) => routesElsewhere(name, value) || mapsModel(name, value),
     ) ||
-    !settingsKeepSubscription(env, cwd)
+    !settingsKeepSubscription(env, cwd, argv)
   )
     return false;
   const minimum = CLAUDE_MODEL_ID_MIN_VERSION.split(".").map(Number) as [

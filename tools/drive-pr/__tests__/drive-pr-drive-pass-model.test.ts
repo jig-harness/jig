@@ -907,6 +907,87 @@ describe("Claude model choices at launch", () => {
     expect(launchedModels(argv)).toEqual(["opus", "opus"]);
   });
 
+  it("keeps the family alias on both passes when --settings selects a gateway", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "drive-pass-settings-gw-"));
+    const gateway = join(dir, "gateway.json");
+    writeFileSync(
+      gateway,
+      JSON.stringify({
+        env: { ANTHROPIC_BASE_URL: "https://gw.example.test" },
+      }),
+    );
+    try {
+      const defaults = await runRedCiDrive(["--settings", gateway], {
+        JIG_PROVIDER_IDENTITY: "",
+        JIG__routing__subagents__ci_repair: '{"claude-code":"opus"}',
+      });
+      expect(launchedModels(defaults.argv)).toEqual(["sonnet", "opus"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the command's pin through CI repair when --settings selects a gateway", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "drive-pass-settings-pin-"));
+    const gateway = join(dir, "gateway.json");
+    writeFileSync(
+      gateway,
+      JSON.stringify({
+        env: { ANTHROPIC_BASE_URL: "https://gw.example.test" },
+      }),
+    );
+    try {
+      const pinned = await runRedCiDrive(
+        ["--model", "opus", "--settings", gateway],
+        {
+          ...rearm,
+          JIG_PROVIDER_IDENTITY: "",
+          JIG__routing__subagents__ci_repair: '{"claude-code":"sonnet"}',
+        },
+      );
+      expect(launchedModels(pinned.argv)).toEqual(["opus", "opus"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the family alias when --pass-args passes a --settings gateway", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "drive-pass-args-settings-"));
+    const gateway = join(dir, "gateway.json");
+    writeFileSync(
+      gateway,
+      JSON.stringify({
+        env: { ANTHROPIC_BASE_URL: "https://gw.example.test" },
+      }),
+    );
+    try {
+      const fromPassArgs = await runDrive(
+        ROUND_READY,
+        [
+          "--dry-run",
+          "--no-head-sync",
+          "--bots-only",
+          "--pass-args",
+          `--settings ${gateway}`,
+          "--",
+          ...CLAUDE_PASS,
+        ],
+        undefined,
+        {
+          env: {
+            DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
+            ...COMPATIBLE_CLAUDE,
+          },
+        },
+      );
+      expect(wouldRun(fromPassArgs.stderr)).toContain(
+        `claude --model sonnet --settings ${gateway} -p`,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("launches a caller's dated snapshot as written", async () => {
     const snapshot = "claude-opus-5-5-20260101";
     const { argv, log } = await runRedCiDrive([`--model=${snapshot}`], {

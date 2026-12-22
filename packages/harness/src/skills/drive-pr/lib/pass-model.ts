@@ -378,9 +378,11 @@ function keepProviderPin(
   harness: AgentHarness,
   model: string | undefined,
   provider: string | undefined,
+  argv: readonly string[],
 ): boolean {
   const possibleClaudeProvider =
-    harness.runtime === PASS_RUNTIME && claudeProviderRouted();
+    harness.runtime === PASS_RUNTIME &&
+    claudeProviderRouted(process.env, process.cwd(), argv);
   if (
     model === undefined ||
     !PASS_MODEL_PATTERN.test(model) ||
@@ -436,7 +438,7 @@ export function ciRepairPassModel(
   // The dispatcher pins the account's model in argv. A custom Claude
   // endpoint or provider can also be selected outside a profiled account, in
   // the environment or in the account's or checkout's settings.
-  if (commandNamesModel && keepProviderPin(harness, own?.value, provider))
+  if (commandNamesModel && keepProviderPin(harness, own?.value, provider, argv))
     return argv;
   if (cell === undefined) return argv;
   const model = modelForPass(harness.runtime, cell.model, modelIds);
@@ -793,7 +795,9 @@ export function effectivePassAt(
   stage: Stage | undefined,
   provider = pinnedProvider(),
   overlay = readOptionalOverlay,
-  modelIds = provider === undefined ? claudeModelIds(argv[0]) : false,
+  modelIds = provider === undefined
+    ? claudeModelIds(argv[0], process.env, process.cwd(), argv)
+    : false,
 ): EffectivePass {
   return effectivePass(
     argv,

@@ -578,7 +578,7 @@ describe("arm-drive.ts", () => {
     expect(answer.argv.slice(1, 3)).toEqual(["--cwd", answer.tree ?? ""]);
   });
 
-  it("gives a compatible subscription client the catalog id for the default model", async () => {
+  it("keeps the family alias in the armed command even when the arming session has a compatible client", async () => {
     const tree = scratchTree();
     const run = await runArm(tree, ["42", "--mode", "print"], {
       ...CLAUDE,
@@ -587,11 +587,8 @@ describe("arm-drive.ts", () => {
     });
     expectSpawnExit(run, 0);
     const answer = report(run);
-    expect([answer.status, answer.model]).toEqual([
-      "print",
-      "claude-sonnet-5-5",
-    ]);
-    expect(answer.command).toContain("claude --model claude-sonnet-5-5 -p");
+    expect([answer.status, answer.model]).toEqual(["print", "sonnet"]);
+    expect(answer.command).toContain("claude --model sonnet -p");
   });
 
   it("in an OpenCode session arms OpenCode's pass in the background, on the model OpenCode chooses, never in a tab", async () => {

@@ -77,7 +77,12 @@ export function repairCommand(context: DriveRoundContext): string[] | number {
       context.routingStage,
       undefined,
       context.passCommandNamesModel,
-      claudeModelIds(context.agent[0]),
+      claudeModelIds(
+        context.agent[0],
+        process.env,
+        process.cwd(),
+        context.agent,
+      ),
     );
   } catch (error) {
     return stopFinalCi(

@@ -105,8 +105,6 @@ import {
   defaultHarness,
   harnessFor,
 } from "../../../../../plugin/shared/agent-harness/index.ts";
-import { claudeModelIds } from "../../../../../plugin/shared/agent-harness/claude-code.ts";
-import { runtimeModel } from "../../../../../plugin/shared/model-families.ts";
 import {
   type ArmDriveMode,
   armDriveSetting,
@@ -280,19 +278,15 @@ const PASS_FLAGS = new Set(["--pass-model", "--pass-args"]);
 
 /** The model a failed report's command is built on when the configured one could not be read. */
 function fallbackModel(vendor: HarnessName): ArmModel {
-  if (vendor !== "claude")
-    return {
-      model: null,
-      source: `${harnessFor(vendor).label}'s own choice, since the configured model could not be read`,
-    };
-  return {
-    model: runtimeModel(
-      PASS_RUNTIME,
-      DEFAULT_PASS_MODEL,
-      claudeModelIds(harnessFor(vendor).program),
-    ),
-    source: "the default, since the configured model could not be read",
-  };
+  return vendor === "claude"
+    ? {
+        model: DEFAULT_PASS_MODEL,
+        source: "the default, since the configured model could not be read",
+      }
+    : {
+        model: null,
+        source: `${harnessFor(vendor).label}'s own choice, since the configured model could not be read`,
+      };
 }
 
 /**
@@ -400,16 +394,18 @@ function passModel(flag: string | undefined, vendor: HarnessName): ArmModel {
       ? { model: null, source: `${harness.label}'s own choice` }
       : resolveModelValue(flag, "--pass-model", undefined, harness.runtime);
   }
-  const modelIds = claudeModelIds(harness.program);
+  // Keep Claude family aliases at arm time: a terminal tab starts a fresh
+  // login shell whose launcher and account can differ, so `drive.ts` resolves
+  // catalog IDs in the environment that actually launches the pass.
   return flag === undefined
-    ? configuredPassModel(undefined, undefined, undefined, modelIds)
+    ? configuredPassModel(undefined, undefined, undefined, false)
     : resolveModelValue(
         flag,
         "--pass-model",
         undefined,
         PASS_RUNTIME,
         undefined,
-        modelIds,
+        false,
       );
 }
 
