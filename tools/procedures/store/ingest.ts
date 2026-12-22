@@ -111,7 +111,9 @@ function putStudy(
  * Keep one text of a study. Records that share a text share its row, retained
  * for the latest of them whichever arrived first and known from the earliest.
  * A record dated at or before an expiry's cutoff never brings bytes with it,
- * however late it arrives; a later one does. A replay repairs a damaged copy.
+ * however late it arrives; a later one does, live only from its own time so
+ * views before it still see the expired copy as expired. A replay repairs a
+ * damaged copy.
  */
 function keepText(
   db: Database,
@@ -119,13 +121,19 @@ function keepText(
 ): boolean {
   const held = db
     .query(
-      "SELECT at, first_at, content FROM bundles WHERE study = ? AND digest = ?",
+      "SELECT at, first_at, content, content_first_at FROM bundles WHERE study = ? AND digest = ?",
     )
     .get(text.study, text.digest) as {
     at: string;
     first_at: string;
     content: string | null;
+    content_first_at: string | null;
   } | null;
+  const horizon = db
+    .query("SELECT expired_through, expired_at FROM store_meta")
+    .get() as { expired_through: string | null; expired_at: string | null };
+  const textStale =
+    horizon.expired_through !== null && text.at <= horizon.expired_through;
   const damaged =
     held?.content != null && sha256Hex(held.content) !== text.digest;
   if (damaged)
@@ -136,34 +144,69 @@ function keepText(
   const at = damaged && held.at > text.at ? held.at : text.at;
   const firstAt =
     held !== null && held.first_at < text.at ? held.first_at : text.at;
-  const horizon = db
-    .query("SELECT expired_through, expired_at FROM store_meta")
-    .get() as { expired_through: string | null; expired_at: string | null };
   const stale =
     horizon.expired_through !== null && at <= horizon.expired_through;
-  db.query(
-    `INSERT INTO bundles (study, digest, at, first_at, size, content, expired_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (study, digest) DO UPDATE
-     SET at = excluded.at, content = excluded.content,
-         expired_at = excluded.expired_at
-     WHERE excluded.at > bundles.at`,
-  ).run(
-    text.study,
-    text.digest,
-    at,
-    firstAt,
-    Buffer.byteLength(text.content),
-    stale ? null : text.content,
-    stale ? horizon.expired_at : null,
-  );
-  const written = inserted(db);
-  const earlier = db
-    .query(
-      "UPDATE bundles SET first_at = ? WHERE study = ? AND digest = ? AND first_at > ?",
-    )
-    .run(firstAt, text.study, text.digest, firstAt).changes;
-  return written || earlier > 0;
+  const heldContentFirstAt =
+    held === null || held.content === null
+      ? null
+      : (held.content_first_at ?? held.first_at);
+  const contentFirstAt = stale
+    ? null
+    : heldContentFirstAt === null
+      ? text.at
+      : !textStale && text.at < heldContentFirstAt
+        ? text.at
+        : heldContentFirstAt;
+  if (held === null || damaged) {
+    db.query(
+      `INSERT INTO bundles (study, digest, at, first_at, size, content, expired_at, content_first_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      text.study,
+      text.digest,
+      at,
+      firstAt,
+      Buffer.byteLength(text.content),
+      stale ? null : text.content,
+      stale ? horizon.expired_at : null,
+      contentFirstAt,
+    );
+    return true;
+  }
+  let changed = false;
+  if (at > held.at) {
+    db.query(
+      `UPDATE bundles
+       SET at = ?, content = ?, expired_at = ?, content_first_at = ?
+       WHERE study = ? AND digest = ?`,
+    ).run(
+      at,
+      stale ? null : text.content,
+      stale ? horizon.expired_at : null,
+      contentFirstAt,
+      text.study,
+      text.digest,
+    );
+    changed = true;
+  }
+  if (firstAt < held.first_at) {
+    db.query(
+      "UPDATE bundles SET first_at = ? WHERE study = ? AND digest = ?",
+    ).run(firstAt, text.study, text.digest);
+    changed = true;
+  }
+  if (
+    !stale &&
+    heldContentFirstAt !== null &&
+    contentFirstAt !== null &&
+    contentFirstAt < heldContentFirstAt
+  ) {
+    db.query(
+      "UPDATE bundles SET content_first_at = ? WHERE study = ? AND digest = ?",
+    ).run(contentFirstAt, text.study, text.digest);
+    changed = true;
+  }
+  return changed;
 }
 
 function putBundle(db: Database, record: BundleRecord): Result {

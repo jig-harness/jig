@@ -142,26 +142,32 @@ interface BundleRow {
   study: string;
   digest: string;
   content: string | null;
+  content_first_at: string;
 }
 
 /**
  * Every bundle first recorded by the instant, its bytes checked against its
- * digest. Which bytes are there is as it is now: expired text cannot come
- * back, so no view shows it as evidence.
+ * digest. Which bytes are there is as it is now, except that bytes restored
+ * after expiry count only from when they were recorded again: expired text
+ * cannot come back to an earlier view, so no view before it shows them as
+ * evidence.
  */
 function bundleFacts(db: Database, asOf: string): BundleFact[] {
   const facts: BundleFact[] = [];
   const rows = db
     .query(
-      "SELECT study, digest, content FROM bundles WHERE first_at <= ? ORDER BY study, digest",
+      `SELECT study, digest, content, COALESCE(content_first_at, first_at) AS content_first_at
+       FROM bundles
+       WHERE first_at <= ?
+       ORDER BY study, digest`,
     )
     .iterate(asOf) as IterableIterator<BundleRow>;
-  for (const { study, digest, content } of rows)
+  for (const { study, digest, content, content_first_at } of rows)
     facts.push({
       study,
       digest,
       state:
-        content === null
+        content === null || content_first_at > asOf
           ? "expired"
           : sha256Hex(content) === digest
             ? "present"
@@ -179,9 +185,12 @@ function bundleText(
 ): string | null {
   const row = db
     .query(
-      "SELECT content FROM bundles WHERE study = ? AND digest = ? AND first_at <= ?",
+      `SELECT content FROM bundles
+       WHERE study = ? AND digest = ?
+         AND first_at <= ?
+         AND COALESCE(content_first_at, first_at) <= ?`,
     )
-    .get(study, digest, asOf) as { content: string | null } | null;
+    .get(study, digest, asOf, asOf) as { content: string | null } | null;
   const content = row?.content ?? null;
   return content !== null && sha256Hex(content) === digest ? content : null;
 }

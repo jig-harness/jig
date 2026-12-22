@@ -76,4 +76,10 @@ CREATE TABLE study_tokens (
   study TEXT NOT NULL
 );`,
   },
+  {
+    additive: true,
+    sql: `
+ALTER TABLE bundles ADD COLUMN content_first_at TEXT;
+UPDATE bundles SET content_first_at = first_at WHERE content IS NOT NULL;`,
+  },
 ];
