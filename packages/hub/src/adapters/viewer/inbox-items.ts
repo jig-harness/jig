@@ -8,6 +8,7 @@ import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
 import {
+  holdIdOf,
   inboxSubjectId,
   mergeReadyInboxId,
   mergeReadyOccurrence,
@@ -54,10 +55,10 @@ interface RankedItem {
 }
 
 /** Clip text cleanly to the contract's 256-character summary limit. */
-function clipSummary(text: string): string {
+function clipSummary(text: string, max = MAX_SUMMARY): string {
   const clean = text.replace(/\s+/g, " ").trim();
-  if (clean.length <= MAX_SUMMARY) return clean;
-  return `${clean.slice(0, MAX_SUMMARY - 1).trimEnd()}…`;
+  if (clean.length <= max) return clean;
+  return `${clean.slice(0, max - 1).trimEnd()}…`;
 }
 
 /** Plain-language name of the work item for an Inbox summary. */
@@ -343,6 +344,32 @@ function humanMergeBlockerEntry(
   };
 }
 
+function refusalHoldEntry(
+  work: WorkItem,
+  repoId: string,
+): RankedItem | undefined {
+  const hold = work.refusalHold;
+  if (!hold) return undefined;
+  if (!work.open && work.settled?.settlement.outcome !== "merged")
+    return undefined;
+  const inboxId = holdIdOf(hold.requestId, "hub");
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "budget-exhausted",
+      summary: `${clipSummary(
+        `Publication refused — ${hold.reason} (${itemName(work)}`,
+        MAX_SUMMARY - 1,
+      )})`,
+      createdAtMs: Math.max(0, work.changedAtMs),
+    },
+  };
+}
+
 function exhaustedEntry(
   work: WorkItem,
   repoId: string,
@@ -479,6 +506,7 @@ export function createInboxItems({
       storage.hasLiveMergeWish(work.workId, work.item, nowMs);
     return [
       publicationEntry(work, repoId, hostVisible, nowMs),
+      refusalHoldEntry(work, repoId),
       questionEntry(work, repoId),
       roundEntry(work, repoId),
       followupEntry(work, repoId),

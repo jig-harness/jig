@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { isSourceHookExemption } from "@jig/protocol/protected-paths";
-import { PublicationProblem, Unanswered } from "./problem.ts";
+import { person, PublicationProblem, Unanswered } from "./problem.ts";
 import type { PublisherSettings } from "./settings.ts";
 
 const run = promisify(execFile);
@@ -169,8 +169,8 @@ export function gitRepository(
   ) {
     const { code, stdout } = await git(args, extra);
     if (code !== 0)
-      throw new PublicationProblem(
-        "person",
+      throw person(
+        "git-command-failed",
         `This host's git could not ${args[0]} (exit code ${code})`,
       );
     return stdout.trim();
@@ -239,11 +239,7 @@ export function gitRepository(
       LOCAL_MS,
       [...paths].map((path) => `${path}\0`).join(""),
     );
-    if (code !== 0)
-      throw new PublicationProblem(
-        "person",
-        "This host's git could not read the attributes of the files in conflict",
-      );
+    if (code !== 0) throw person("git-attributes-failed");
     const widths = stdout
       .split("\0")
       .filter((_, at) => at % 3 === 2)
@@ -260,11 +256,7 @@ export function gitRepository(
     const { code, stdout } = await git([
       ...["grep", "-I", "-z", "--full-name", "-E", "-e", pattern, tree],
     ]);
-    if (code > 1)
-      throw new PublicationProblem(
-        "person",
-        "This host's git could not look for conflict markers",
-      );
+    if (code > 1) throw person("git-conflict-markers-failed");
     return stdout
       .split("\n")
       .filter(Boolean)
@@ -312,11 +304,7 @@ export function gitRepository(
       ...[head, base],
     ]);
     const { tree: own, conflicts } = readMerge(merged.stdout);
-    if (merged.code > 1 || !SHA.test(own))
-      throw new PublicationProblem(
-        "person",
-        "This host's git could not merge the base branch itself",
-      );
+    if (merged.code > 1 || !SHA.test(own)) throw person("git-merge-failed");
     await requireResolved([head, base, tree], conflicts);
     const changed = await changes(own, tree);
     const [headChanges, baseChanges] = [
@@ -377,10 +365,7 @@ export function gitRepository(
     await done(["init", "--quiet", "--bare", directory]);
     const ref = `refs/heads/${baseBranch}`;
     if ((await git(["check-ref-format", ref])).code !== 0)
-      throw new PublicationProblem(
-        "person",
-        "The base branch has no valid name",
-      );
+      throw person("base-branch-invalid");
     const fetched = await remote([
       "fetch",
       "--quiet",
@@ -417,11 +402,7 @@ export function gitRepository(
         return;
       }
       const within = await git(["merge-base", "--is-ancestor", baseSha, BASE]);
-      if (within.code !== 0)
-        throw new PublicationProblem(
-          "person",
-          "The base branch does not contain the commit the attempt started from",
-        );
+      if (within.code !== 0) throw person("base-missing-commit");
     },
 
     /** Fetch a private snapshot so another round cannot change its policy ref. */

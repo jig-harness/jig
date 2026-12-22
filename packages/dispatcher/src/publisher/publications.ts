@@ -19,7 +19,7 @@ import type {
   WorkResultRequest,
 } from "@jig/protocol/contract";
 import type { ChangedFile } from "./git.ts";
-import { PublicationProblem } from "./problem.ts";
+import { person, PublicationProblem } from "./problem.ts";
 import { digestOf, type Proposal, type PublicationClaim } from "./proposal.ts";
 import type { PublisherSettings } from "./settings.ts";
 
@@ -309,8 +309,8 @@ export function openPublications(root: string) {
       // Cut short, so it is damaged as well.
     }
     if (!valid(value))
-      throw new PublicationProblem(
-        "person",
+      throw person(
+        "record-damaged",
         `This host's record of the publication is damaged at ${path}`,
       );
     return value;
@@ -346,6 +346,8 @@ export function openPublications(root: string) {
       },
       /** Whether the Hub has answered that it holds the proposal. */
       proposed: (id: string) => read(folder, "proposed", isApproval)?.id === id,
+      /** Whether the Hub has answered that of any proposal of the attempt. */
+      toldEarlier: () => read(folder, "proposed", isApproval) !== undefined,
       propose: (id: string) => write(folder, "proposed", { id }),
       approved(id: string) {
         const approval = read(folder, "approval", isApproval);
@@ -389,8 +391,8 @@ export function openPublications(root: string) {
     if (finished) return finished;
     // An attempt can end with nothing to publish, as with a question.
     if (publication.ended()) return undefined;
-    throw new PublicationProblem(
-      "person",
+    throw person(
+      "record-missing",
       `This host's record of the publication is missing at ${join(publication.folder, "prepared.json")}`,
     );
   }

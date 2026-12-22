@@ -121,7 +121,7 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
     label: "Publication refused",
     ask: (name) => `Release ${name}?`,
     why: "Its host could not publish the result and a person has to decide. The Hub holds this work until then.",
-    next: "Read why in Work first. After you press Release, this hold ends and any other hold or stop stays. If none is left, the Hub may offer this work to a host again.",
+    next: "After you press Release, this hold ends and any other hold or stop stays. If none is left, the Hub may offer this work to a host again.",
   },
   round: {
     label: "Repair handed off",
@@ -164,6 +164,14 @@ function parts(summary: string) {
   const named = /^(PR #\d+|\S+) · (.+)$/s.exec(name);
   return { lead, ref: named?.[1] ?? name, title: named?.[2] };
 }
+
+/** Why the host refused to publish, where the item says so. */
+export const refusalOf = (item: ViewerInboxItem): string | undefined =>
+  kindOf(item) === "refused"
+    ? /^Publication refused — (.+?) \((?:PR #\d+|\S+)(?: · .+)?\)$/s.exec(
+        item.summary,
+      )?.[1]
+    : undefined;
 
 export function titleOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);

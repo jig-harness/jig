@@ -9,7 +9,7 @@ import type { PublicationPreview } from "@jig/protocol/contract";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { digestOf } from "./proposal.ts";
 import type { ChangedFile, gitRepository } from "./git.ts";
-import { PublicationProblem } from "./problem.ts";
+import { person } from "./problem.ts";
 import type { Prepared, Publication } from "./publications.ts";
 import type { PublisherSettings } from "./settings.ts";
 
@@ -209,10 +209,7 @@ export async function requireUnguarded(
   }
   const own = await ownFiles(git, prepared, round?.merges);
   if (protectedPaths(own, await git.publicationPolicy()).length > 0)
-    throw new PublicationProblem(
-      "person",
-      "The base branch protects a changed file since the proposal was prepared",
-    );
+    throw person("protected-file-added");
 }
 
 export function previewOf(

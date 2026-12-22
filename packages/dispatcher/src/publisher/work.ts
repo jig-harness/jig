@@ -8,7 +8,7 @@ import type {
 } from "./effects.ts";
 import { comparisonMoved } from "./prepare-round.ts";
 import { linearRateRefusal } from "../effects/ledger.ts";
-import { PublicationProblem, Unanswered } from "./problem.ts";
+import { person, PublicationProblem, Unanswered } from "./problem.ts";
 import type { PublicationClaim } from "./proposal.ts";
 import type { Ended, Publication, Waiting } from "./publications.ts";
 import type { ResumeRequest } from "./publish.ts";
@@ -83,8 +83,7 @@ const HELD: Record<"hold" | "hub", Cause> = {
   hub: { for: "hub", reason: "The hub has not renewed the lease" },
 };
 
-export const person = (reason: string) =>
-  new PublicationProblem("person", reason);
+export { person };
 
 /** What an effect waits for that the hub did not admit. */
 function waitsToStart(
@@ -106,7 +105,10 @@ function waitsToStart(
   // this one, and counts those that cost one.
   if (!reported || UNHEARD.has(code))
     return { for: "hub", reason: `${what}: the hub has not answered` };
-  throw person(`The hub does not admit it: ${what} (${code})`);
+  throw person(
+    "hub-unadmitted",
+    `The hub does not admit it: ${what} (${code})`,
+  );
 }
 
 /** What an effect that is not done waits for before it is asked for again.
@@ -126,7 +128,10 @@ function waitsOn(
       const { reason } = outcome.proof as { reason?: string };
       if (reason && comparisonMoved(reason))
         throw new PublicationProblem("failed", reason);
-      throw person(`${what} was refused: ${reason ?? "no reason given"}`);
+      throw person(
+        "write-refused",
+        `${what} was refused: ${reason ?? "no reason given"}`,
+      );
     }
     case "uncertain":
       // Only the destination or the owner can say. After "not applied" the
@@ -137,7 +142,7 @@ function waitsOn(
       };
     case "absent":
     case "waiting-for-person":
-      throw person(`${what} did not succeed`);
+      throw person("write-failed", `${what} did not succeed`);
     case "not-started":
       return waitsToStart(effect, outcome, what);
   }
@@ -308,7 +313,7 @@ export async function carryOut(
   }
   if (request.claim.round)
     throw new PublicationProblem("failed", "The pull request keeps changing");
-  throw person("The issue changed while the attempt worked on it");
+  throw person("issue-changed");
 }
 
 /** Look for an effect whose answer was lost. It may still be on its way, so

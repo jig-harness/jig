@@ -8,7 +8,7 @@ import {
   earlierLineOf,
   isVouched,
 } from "@jig/protocol/earlier-line";
-import { PublicationProblem, Unanswered } from "./problem.ts";
+import { person, PublicationProblem, Unanswered } from "./problem.ts";
 import { rememberOAuthScopes } from "./workflow-right.ts";
 
 const ANSWER_BYTES = 4 << 20;
@@ -193,8 +193,8 @@ export function githubForge(api: string, repo: string, token: () => string) {
       if (typeof name !== "string" || typeof branch !== "string" || !branch)
         throw new Unanswered("GitHub did not describe the repository");
       if (name.toLowerCase() !== repo)
-        throw new PublicationProblem(
-          "person",
+        throw person(
+          "forge-repo-mismatch",
           `GitHub answers for another repository than ${repo}`,
         );
       return branch;
@@ -208,10 +208,7 @@ export function githubForge(api: string, repo: string, token: () => string) {
         shown.number !== prNumber ||
         !matches(shown, branch, baseBranch)
       )
-        throw new PublicationProblem(
-          "person",
-          "The pull request no longer uses the recorded base and head branches",
-        );
+        throw person("pull-branches-changed");
     },
 
     /** The pull request of this branch, whatever its state. */

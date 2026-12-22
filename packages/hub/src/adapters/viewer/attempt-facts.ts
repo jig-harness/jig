@@ -220,6 +220,14 @@ function resultText(work: WorkItem): string[] {
   ];
 }
 
+function refusalOf(work: WorkItem, hostVisible: boolean): string | undefined {
+  return (
+    (hostVisible ? work.attempt?.refusal : undefined) ??
+    work.attempt?.publicationRefusal ??
+    work.refusalHold?.reason
+  );
+}
+
 const askedText = (work: WorkItem) =>
   `${capital(nameOf(work))}${agentOf(work)} asked a person${work.attempt?.question ? " and waits for the answer" : ""}.`;
 
@@ -230,7 +238,7 @@ function endText(
 ): string[] {
   const followupSummary = hostVisible && work.attempt?.followupSummary;
   if (followupSummary) return followupSummary.split("\n");
-  const refusal = hostVisible ? work.attempt?.refusal : undefined;
+  const refusal = refusalOf(work, hostVisible);
   if (terminal === "failed" && isFollowup(work))
     return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];
   if (refusal) return [refusal];
@@ -243,6 +251,9 @@ function endText(
   ];
 }
 
+const unattemptedText = ({ refusalHold }: WorkItem): string[] =>
+  refusalHold ? [refusalHold.reason] : [];
+
 /** Where the newest attempt stands. */
 function attemptStateText(
   work: WorkItem,
@@ -250,7 +261,7 @@ function attemptStateText(
   hostVisible: boolean,
 ): string[] {
   const { attempt } = work;
-  if (!attempt) return [];
+  if (!attempt) return unattemptedText(work);
   const { terminal, leaseExpiresAtMs, publication } = attempt;
   const name = nameOf(work);
   if (terminal !== null) return endText(work, terminal, hostVisible);

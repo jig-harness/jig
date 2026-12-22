@@ -1,7 +1,7 @@
 // Scope: what the publisher says in a pull request's review: one reply to each
 // thread a round answered, and the resolution its owner allows. A reply carries
 // a hidden mark, so that one whose answer was lost is found and never repeated.
-import { PublicationProblem, Unanswered } from "./problem.ts";
+import { person, Unanswered } from "./problem.ts";
 
 const ANSWER_BYTES = 16 << 20;
 const DEADLINE_MS = 20_000;
@@ -156,8 +156,5 @@ export function githubThreads(api: string, repo: string, token: () => string) {
 /** Only branches that Jig's hosts name are ever moved. */
 export function requireOwnBranch(branch: string): void {
   if (!/^jig\/issue-[A-Za-z0-9-]+$/.test(branch))
-    throw new PublicationProblem(
-      "person",
-      "The round's branch is not one that a host of Jig made",
-    );
+    throw person("round-branch-foreign");
 }

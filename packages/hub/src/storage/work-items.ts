@@ -2,7 +2,10 @@
 // and the holds and stops in force. A read names the repositories it may see
 // first; an item outside them is found no more than one that does not exist.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
-import { publicationRefusals } from "@jig/protocol/publication-preview";
+import {
+  publicationRefusals,
+  UNKNOWN_PUBLICATION_REFUSAL,
+} from "@jig/protocol/publication-preview";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
@@ -50,6 +53,8 @@ export interface WorkAttempt {
   readonly executionPlace?: string;
   readonly runnerChoice?: string;
   readonly refusal?: string;
+  /** Safe catalog refusal message from a Hub refusal hold (visible to any repository viewer). */
+  readonly publicationRefusal?: string;
   readonly followupSummary?: string;
   /** What it asked a person, while the answer is awaited. */
   readonly question?: {
@@ -89,6 +94,13 @@ export interface WorkItem {
   readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  /** Active Hub-written refusal hold (`actor='hub'`, `request_id LIKE 'refused:%'`),
+   * still in force until a person releases it. */
+  readonly refusalHold?: {
+    readonly requestId: string;
+    readonly attempt?: number;
+    readonly reason: string;
+  };
   /** Those of them that a release of this work can lift. Absent while nothing
    * blocks the work, and empty when only a related control does. */
   readonly holds?: readonly WorkHold[];
@@ -192,6 +204,12 @@ const isOpen = sql`(i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND i
 
 const BOUNDED_CODE = /^[a-z][a-z0-9-]{0,31}$/;
 
+function refusalMessage(code: string | null): string {
+  if (code && Object.hasOwn(publicationRefusals, code))
+    return publicationRefusals[code as keyof typeof publicationRefusals];
+  return UNKNOWN_PUBLICATION_REFUSAL;
+}
+
 export function workItemOperations(db: Queries, now: () => number) {
   const { sourceItem } = sourceItemOperations(db);
 
@@ -207,6 +225,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       model: string | null;
       execution_place: string | null;
       runner_choice: string | null;
+      refusal_hold_id: string | null;
       refusal: string | null;
       host_refusal: string | null;
       followup_summary: string | null;
@@ -228,10 +247,18 @@ export function workItemOperations(db: Queries, now: () => number) {
           coalesce(json_extract(a.proposal,'$.checkoutRefusal'),json_extract(a.proposal,'$.roundRefusal'),
             json_extract(a.proposal,'$.questionRefusal')) AS host_refusal,
           json_extract(a.proposal,'$.followupSummary') AS followup_summary,
+          (SELECT c.request_id FROM control_request AS c
+            WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
+            AND c.request_id LIKE 'refused:%'
+            AND (json_extract(c.arguments,'$.attempt')=a.attempt_no
+              OR (c.arguments='{}' AND a.terminal='refused'))
+            ORDER BY c.rowid DESC LIMIT 1) AS refusal_hold_id,
           (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
             WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
-            AND c.request_id LIKE 'refused:%' AND json_extract(c.arguments,'$.attempt')=a.attempt_no
-            LIMIT 1) AS refusal
+            AND c.request_id LIKE 'refused:%'
+            AND (json_extract(c.arguments,'$.attempt')=a.attempt_no
+              OR (c.arguments='{}' AND a.terminal='refused'))
+            ORDER BY c.rowid DESC LIMIT 1) AS refusal
         FROM attempt AS a
         WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
     );
@@ -246,13 +273,11 @@ export function workItemOperations(db: Queries, now: () => number) {
       storedInteger(row.generation, "authority generation", 1),
     );
     const agentRun = agentRunOf(db, workId, number);
+    const publicationRefusal =
+      row.refusal_hold_id !== null ? refusalMessage(row.refusal) : undefined;
+    const refusal = row.host_refusal ?? publicationRefusal;
     const question =
       row.terminal === ASKED ? openQuestion(db, workId) : undefined;
-    const refusal =
-      row.host_refusal ??
-      Object.entries(publicationRefusals).find(
-        ([code]) => code === row.refusal,
-      )?.[1];
     const executionPlace =
       typeof row.execution_place === "string" &&
       BOUNDED_CODE.test(row.execution_place)
@@ -271,6 +296,7 @@ export function workItemOperations(db: Queries, now: () => number) {
           ? {}
           : { runnerChoice: row.runner_choice }),
         ...(refusal ? { refusal } : {}),
+        ...(publicationRefusal ? { publicationRefusal } : {}),
         ...(row.followup_summary
           ? { followupSummary: row.followup_summary }
           : {}),
@@ -487,6 +513,40 @@ export function workItemOperations(db: Queries, now: () => number) {
     ...(repair.newest ? { newest: repair.newest } : {}),
   });
 
+  /** Active Hub-written refusal hold for this work, including legacy `{}` rows. */
+  function refusalHoldField(
+    workId: string,
+    records: RecordedWork | undefined,
+  ): Pick<WorkItem, "refusalHold"> {
+    if (records && !records.controlled(workId)) return {};
+    const row = first<{
+      request_id: string;
+      attempt_no: bigint | null;
+      refusal: string | null;
+    }>(
+      db,
+      sql`SELECT request_id,
+          json_extract(arguments,'$.attempt') AS attempt_no,
+          json_extract(arguments,'$.refusal') AS refusal
+        FROM control_request
+        WHERE p='work' AND target=${workId} AND action='hold' AND actor='hub'
+          AND request_id LIKE 'refused:%' AND disposition IS NULL
+        ORDER BY rowid DESC LIMIT 1`,
+    );
+    if (!row) return {};
+    const attempt =
+      row.attempt_no !== null
+        ? storedInteger(row.attempt_no, "refusal hold attempt", 1)
+        : undefined;
+    return {
+      refusalHold: {
+        requestId: row.request_id,
+        ...(attempt !== undefined ? { attempt } : {}),
+        reason: refusalMessage(row.refusal),
+      },
+    };
+  }
+
   function load(
     workId: string,
     ref: SourceItemRef,
@@ -524,6 +584,7 @@ export function workItemOperations(db: Queries, now: () => number) {
           )
         : {}),
       ...controlsOf(workId, target, nowMs, records),
+      ...refusalHoldField(workId, records),
       ...issueHold(item, sourceOpen, records),
     };
   }

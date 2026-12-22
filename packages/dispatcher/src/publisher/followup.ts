@@ -9,7 +9,7 @@ import { parseLinearWorkId } from "./linear.ts";
 import type { githubForge } from "./forge.ts";
 import type { FollowupTracker } from "./linear-tracker.ts";
 import { type Marks, marksOf } from "./marks.ts";
-import { PublicationProblem, StateStays } from "./problem.ts";
+import { person, PublicationProblem, StateStays } from "./problem.ts";
 import {
   digestOf,
   type Proposal,
@@ -92,11 +92,7 @@ function filingOf(
   ]
     .filter(Boolean)
     .join("\n\n");
-  if (body.length > TEXT_LIMIT)
-    throw new PublicationProblem(
-      "person",
-      "The combined deferrals are too long to file",
-    );
+  if (body.length > TEXT_LIMIT) throw person("deferrals-too-long");
   return { action: "create-followup", title: first.title, body, mark };
 }
 
