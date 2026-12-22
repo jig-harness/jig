@@ -20,18 +20,24 @@
 // fake `gh` sees the command line its test wrote. Children inherit it. A test
 // of the budget supplies its own governor (`setForgeGovernor`).
 //
+// Removes the variables a drive or one of its passes carries from every test
+// process: the drive's `DRIVE_PR_*` family, the pass's `JIG_DRIVE_PASS_*`
+// family and the launch, turn-budget and outbound-caller variables. A test
+// that needs one sets it itself. Inherited command shims stay on `PATH`.
+// scripts/test.ts also scrubs before launching Bun: Bun's implicit child
+// environment retains startup values.
 // Removes the repository-routing variables a git hook may export from the
-// environment tests pass to children. scripts/test.ts also scrubs before
-// launching Bun: Bun's implicit child environment retains startup values.
+// environment tests pass to children.
 import { afterEach, beforeEach } from "bun:test";
 import { LEAKY_GIT_ENV } from "../plugin/shared/guarded-git-spawn.ts";
 import { markRunningTests } from "./test-helpers/windows-skip.ts";
-import { normalizePathKey } from "./test-env.ts";
+import { deletePassEnv, normalizePathKey } from "./test-env.ts";
 
 if (process.platform === "win32") normalizePathKey(process.env);
 for (const key of Object.keys(process.env))
   if (LEAKY_GIT_ENV.some((name) => name === key.toUpperCase()))
     delete process.env[key];
+deletePassEnv(process.env);
 delete process.env.GITHUB_ACTIONS;
 delete process.env.ORCA_CLI_COMMAND;
 delete process.env.ORCA_CLI_BIN_DIR;
