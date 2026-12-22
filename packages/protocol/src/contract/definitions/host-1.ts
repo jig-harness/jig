@@ -266,6 +266,13 @@ export const hostPart1 = {
               maxItems: 32,
             }),
           ),
+          mayAsk: Type.Optional(Type.Literal(true)),
+          answers: Type.Optional(
+            Type.Array(Type.Ref("common.schema.json#/$defs/answeredQuestion"), {
+              minItems: 1,
+              maxItems: 2,
+            }),
+          ),
           requiredConnectors: Type.Optional(
             Type.Array(
               Type.Ref("common.schema.json#/$defs/connectorProfileId"),
@@ -719,6 +726,7 @@ export const hostPart1 = {
           publicationEvents: Type.Optional(Type.Literal(true)),
           // The host takes work on pull requests that Jig did not open.
           takenOverPulls: Type.Optional(Type.Literal(true)),
+          questions: Type.Optional(Type.Literal(true)),
           ackedStreamSeq: Type.Optional(
             Type.Ref("common.schema.json#/$defs/nonNegSeq"),
           ),

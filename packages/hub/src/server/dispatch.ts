@@ -36,6 +36,7 @@ import {
   replyTraceId,
   withoutAccountReasons,
   withoutHostCapacityReason,
+  withoutHubQuestions,
   withoutTokenRenewals,
   viewerRowFields,
   withoutWorkRanOn,
@@ -336,9 +337,12 @@ async function dispatchMessage(
   const withAccounts = request.accountReasons
     ? withPlace
     : withoutAccountReasons(withPlace);
-  const reply = request.tokenRenewals
+  const withQuestions = request.hubQuestions
     ? withAccounts
-    : withoutTokenRenewals(withAccounts);
+    : withoutHubQuestions(withAccounts);
+  const reply = request.tokenRenewals
+    ? withQuestions
+    : withoutTokenRenewals(withQuestions);
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {
@@ -435,6 +439,7 @@ async function authenticateRequest(
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
+    hubQuestions: headers.get("x-jig-hub-questions") === "1",
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",

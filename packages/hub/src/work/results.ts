@@ -7,6 +7,7 @@ import { reply } from "../identity/joins.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
 import type { Decision } from "../storage/connection.ts";
+import { questionFits } from "../storage/question-record.ts";
 
 function refusal({ code }: Extract<Decision, { ok: false }>): RequestRefusal {
   switch (code) {
@@ -28,7 +29,7 @@ function refusal({ code }: Extract<Decision, { ok: false }>): RequestRefusal {
 export function resultHandlers(
   context: IdentityContext,
 ): Record<"work.result", HubHandler> {
-  const { hub, now } = context;
+  const { hub, now, dashboardApprovalHosts = [] } = context;
   return {
     async "work.result"({ principal, message }) {
       if (!isWorkResultRequest(message))
@@ -40,7 +41,8 @@ export function resultHandlers(
       if (
         payload.usage?.tokenBreakdown.some(
           ({ startedAtMs, endedAtMs }) => endedAtMs < startedAtMs,
-        )
+        ) ||
+        ("question" in payload && !questionFits(payload.question))
       )
         throw new RequestRefusal("invalid-request");
       const recorded = await hub.recordWorkResult({
@@ -49,6 +51,7 @@ export function resultHandlers(
         nowMs: now(),
         id: message.id,
         result: payload,
+        verifiedHosts: dashboardApprovalHosts,
       });
       if (!recorded.ok) throw refusal(recorded);
       return reply(context, message, "work.result.recorded", recorded.value);

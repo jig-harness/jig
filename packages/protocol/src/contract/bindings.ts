@@ -39,7 +39,7 @@ const PRIVILEGED = ["host", "local", "webhooks", "internal", "outbound"];
 /** Decisions only a person's dashboard session may make or read. */
 const DASHBOARD_ONLY = [
   ...["OP-VIEW-16", "OP-VIEW-17", "OP-VIEW-18"],
-  ...["OP-VIEW-19", "OP-VIEW-20", "OP-VIEW-21"],
+  ...["OP-VIEW-19", "OP-VIEW-20", "OP-VIEW-21", "OP-VIEW-22"],
 ];
 
 /** The intake an integration runtime reports; a dispatcher never sends it. */
@@ -153,6 +153,7 @@ export const REQUIRED_CAPABILITIES: Readonly<
   "OP-VIEW-19": ["work.operate"],
   "OP-VIEW-20": ["work.read"],
   "OP-VIEW-21": ["work.operate"],
+  "OP-VIEW-22": ["work.operate"],
 };
 
 /**

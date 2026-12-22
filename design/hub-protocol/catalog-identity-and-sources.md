@@ -719,6 +719,10 @@ and disables the corresponding action. Never infer permission from a field.
   12-hex decision digest through redaction. Never reconstruct it from
   displayed text or truncate the hub's question digest to obtain it.
   When a framing cannot safely be shown in full, send only a summary.
+  A question that an agent asked through the Hub carries `answerTo: "hub"`
+  and is answered with `OP-VIEW-22`. Clients request these items with
+  `X-Jig-Hub-Questions: 1`; others get nothing of them, because an older
+  dashboard would send the answer to the forge.
 
 For `OP-VIEW-14`, resolve identities against the configured provider, never
 against a supplied URL or command. Recheck the live target including both
@@ -1050,3 +1054,17 @@ contains no host ID.
 - **Transport / Route & Proof:** `POST /feed/work/dispatch` (`feed`/`auth`).
 - **Limits, Timeouts & Retries:** 4 KiB request, 10s deadline. Safe retry with the same `idempotencyKey`.
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `stale-revision`, `work-stopped`, `effect-forbidden`, `exclusivity-held`, `attempt-closed`, `budget-exhausted`, `key-reused`, `quarantine-active`, `dependency-unavailable`, `rate-limited`, `hub-busy`, `recovery-paused`, `deadline-passed`, `internal-defect`.
+
+### `OP-VIEW-22` — `work.answer` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · one question that an agent asked about one issue
+- **Permission:** A human dashboard principal with scoped `work.operate` and `work.read` covering the issue's repository. A bearer credential cannot answer.
+- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The named occurrence is the question that waits and has the named digest. The option is one of its options. The issue is as it was asked about, apart from its state, assignee, labels and priority. The host that asked passes the isolation check of `OP-VIEW-19`.
+- **State transition / Durable decision point:** Records the option, the note, the actor and the time with the attempt that asked, lifts that question's own hold and stores a keyed receipt, all in the work partition. A hold or stop that a person placed stays. An option whose `next` is `hold` or `person` leaves the work held in the name of the person who chose it, until a person releases it. The next offer of the work carries the answer.
+- **Allowed effects:** None on the forge or the tracker. The option is data for the next agent and widens nothing that its attempt may do.
+- **Transport / Route & Proof:** `POST /feed/work/answer` (`feed`/`auth`).
+- **Limits, Timeouts & Retries:** 8 KiB request, note of at most 1000 characters, 5s deadline. Safe retry with the same `idempotencyKey`. `hub-busy` while a change of the issue is announced and not read yet.
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `not-found`, `stale-revision`, `effect-forbidden`, `grant-stale`, `key-reused`, `rate-limited`, `hub-busy`, `recovery-paused`, `internal-defect`.

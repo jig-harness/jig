@@ -531,6 +531,20 @@ export const hostPart2 = {
     },
     { additionalProperties: false },
   ),
+  workResultQuestionPayload: Type.Object(
+    {
+      idempotencyKey: Type.Ref("common.schema.json#/$defs/subjectId"),
+      workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+      attempt: Type.Ref("common.schema.json#/$defs/posSeq"),
+      leaseId: Type.Ref("common.schema.json#/$defs/hex128"),
+      resultKind: Type.Literal("terminal"),
+      outcome: Type.Literal("asked"),
+      evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
+      question: Type.Ref("common.schema.json#/$defs/parkedDecision"),
+      ...resultDetails,
+    },
+    { additionalProperties: false },
+  ),
   workResultRequest: Type.Object(
     {
       kind: Type.Literal("work.result"),
@@ -539,6 +553,7 @@ export const hostPart2 = {
       payload: OneOf([
         Type.Ref("#/$defs/workResultProposalPayload"),
         Type.Ref("#/$defs/workResultTerminalPayload"),
+        Type.Ref("#/$defs/workResultQuestionPayload"),
       ]),
     },
     { additionalProperties: false },
