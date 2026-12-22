@@ -13,6 +13,7 @@ export type Outcome =
   | "refused"
   | "finding"
   | "unverified"
+  | "gone"
   | "failed";
 export interface Resource {
   id: string;
@@ -20,7 +21,8 @@ export interface Resource {
   details?: unknown;
 }
 export interface Proof {
-  state: "dead" | "live" | "finding" | "unverified";
+  /** `gone`: the resource was deleted since the inventory, so nothing is left to collect. */
+  state: "dead" | "live" | "finding" | "unverified" | "gone";
   reason: string;
   /** Missing creator coordination is an explicit collection veto. */
   reportOnly?: string;

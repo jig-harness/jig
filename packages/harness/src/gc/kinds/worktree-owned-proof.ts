@@ -4,8 +4,11 @@ import {
   ok,
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
+import { swallow } from "../../../../../plugin/shared/errors.ts";
 import { processWorktreeIdle } from "../process-worktrees.ts";
-import type { Proof } from "../types.ts";
+import type { Proof, Resource } from "../types.ts";
+import { goneProof } from "../vanished.ts";
+import { onDisk } from "./worktree-guard.ts";
 import {
   orcaLiveness,
   runtimeWorktreeProof,
@@ -92,5 +95,30 @@ export async function withOrcaEvidence(
       reason: `${proved.proof.reason}; Orca also lists it, and its registry shows no agent or live terminal in it`,
     },
     identity: proved.identity,
+  };
+}
+
+/**
+ * `prove` for resources whose id is a worktree's path, answering `gone` when
+ * that path is deleted before or during the proof, whatever the proof then
+ * said or threw. A resource `early` settles needs no worktree on the disk.
+ */
+export function whileOnDisk(
+  early: (resource: Resource) => Proof | Promise<Proof> | null,
+  prove: (resource: Resource) => Promise<Proof>,
+): (resource: Resource) => Promise<Proof> {
+  const gone = goneProof("worktree root");
+  return async (resource) => {
+    const settled = early(resource);
+    if (settled !== null) return settled;
+    if (!onDisk(resource.id)) return gone;
+    try {
+      const proof = await prove(resource);
+      return onDisk(resource.id) ? proof : gone;
+    } catch (error) {
+      if (onDisk(resource.id)) throw error;
+      swallow(error, "the worktree was deleted during its proof");
+      return gone;
+    }
   };
 }

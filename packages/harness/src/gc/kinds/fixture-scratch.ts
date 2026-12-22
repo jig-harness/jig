@@ -17,6 +17,7 @@ import {
 } from "../../shared/test-fixture-registry.ts";
 import { currentMs, parseMs } from "../../../../../plugin/shared/time.ts";
 import type { Proof } from "../types.ts";
+import { unlessVanished } from "../vanished.ts";
 
 /** Keep platform diagnostics before converting an outcome to a receipt's reason. */
 export function recordFixtureFailure(failure: Failure): string {
@@ -44,17 +45,27 @@ function newestEntry(
       for (const directory of directories) {
         if (currentMs() > deadline)
           return failed("timed-out", "Scratch idle scan exceeded its deadline");
-        const stat = lstatSync(directory);
+        const stat = unlessVanished(() => lstatSync(directory));
+        // An entry deleted during the walk is skipped, and is activity now.
+        if (stat === null) {
+          newest = currentMs();
+          continue;
+        }
         newest = Math.max(newest, stat.mtimeMs);
         if (!stat.isDirectory()) continue;
-        for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const entries = unlessVanished(() =>
+          readdirSync(directory, { withFileTypes: true }),
+        );
+        if (entries === null) newest = currentMs();
+        for (const entry of entries ?? []) {
           if (currentMs() > deadline)
             return failed(
               "timed-out",
               "Scratch idle scan exceeded its deadline",
             );
           const path = join(directory, entry.name);
-          newest = Math.max(newest, lstatSync(path).mtimeMs);
+          const changed = unlessVanished(() => lstatSync(path).mtimeMs);
+          newest = Math.max(newest, changed ?? currentMs());
           if (entry.isDirectory()) directories.push(path);
         }
       }

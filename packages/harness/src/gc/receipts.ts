@@ -160,6 +160,7 @@ function isResourceRecord(value: unknown): boolean {
       "refused",
       "finding",
       "unverified",
+      "gone",
       "failed",
     ].includes(value.outcome)
   );

@@ -22,6 +22,7 @@ import {
 } from "../../../../../plugin/shared/outcome.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import type { CollectionKind, Proof, Resource } from "../types.ts";
+import { goneProof, unlessVanished } from "../vanished.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import {
   fixtureRegistryScopes,
@@ -140,6 +141,7 @@ function legacyFixtureVeto(legacy: Proof | null): Proof | null {
   if (
     legacy === null ||
     legacy.state === "dead" ||
+    legacy.state === "gone" ||
     (legacy.state === "finding" &&
       legacy.reason === "scratch scope has no owner record")
   )
@@ -150,6 +152,8 @@ function legacyFixtureVeto(legacy: Proof | null): Proof | null {
  * Walk without following links; a scope is live when ANY nested owner lives.
  * A walk past its deadline fails `timed-out`, and an owner record that is no
  * file fails `unreadable-owner`: the kind records either as unverified.
+ * A root deleted since the inventory is `gone`; an entry deleted during the
+ * walk is skipped, and counts as activity now.
  */
 export function scratchProof(
   root: string,
@@ -158,17 +162,26 @@ export function scratchProof(
   now = currentMs(),
   deadline = currentMs() + 30_000,
 ): Outcome<Proof, "timed-out" | "unreadable-owner"> {
+  const top = unlessVanished(() => lstatSync(root));
+  if (top === null) return ok(goneProof("scratch root"));
   if (rows === null)
     return ok({ state: "unverified", reason: "process table unavailable" });
-  if (lstatSync(root).isSymbolicLink())
+  if (top.isSymbolicLink())
     return ok({ state: "finding", reason: "scratch root is a symbolic link" });
   let owners = 0;
   const ownerRoots: string[] = [];
   let newest = 0;
   let live = false;
   let unknown = false;
+  const seen = (changed: number | null): void => {
+    newest = Math.max(newest, changed ?? now);
+  };
   const inspectOwner = (path: string): void => {
-    const owner = readScratchOwner(path);
+    const owner = unlessVanished(() => readScratchOwner(path));
+    if (owner === null) {
+      seen(null);
+      return;
+    }
     owners++;
     ownerRoots.push(path);
     const current = rows.find((row) => row.pid === owner.pid);
@@ -185,12 +198,18 @@ export function scratchProof(
   const walk = (path: string): ScanFailure | null => {
     const entering = late();
     if (entering) return entering;
-    newest = Math.max(newest, lstatSync(path).mtimeMs);
-    for (const entry of readdirSync(path, { withFileTypes: true })) {
+    const opened = unlessVanished(() => ({
+      changed: lstatSync(path).mtimeMs,
+      entries: readdirSync(path, { withFileTypes: true }),
+    }));
+    seen(opened?.changed ?? null);
+    for (const entry of opened?.entries ?? []) {
       const passed = late();
       if (passed) return passed;
       const child = join(path, entry.name);
-      newest = Math.max(newest, lstatSync(child).mtimeMs);
+      const changed = unlessVanished(() => lstatSync(child).mtimeMs);
+      seen(changed);
+      if (changed === null) continue;
       if (entry.name === SCRATCH_OWNER_FILE) {
         if (!entry.isFile())
           return failed(
@@ -207,6 +226,8 @@ export function scratchProof(
   };
   const walked = walk(root);
   if (walked) return walked;
+  const remaining = unlessVanished(() => readdirSync(root));
+  if (remaining === null) return ok(goneProof("scratch root"));
   if (live)
     return ok({
       state: "live",
@@ -220,7 +241,7 @@ export function scratchProof(
       details: { ownerRoots },
     });
   // A nested scope cannot supply the missing registration of its parent.
-  if (!readdirSync(root).includes(SCRATCH_OWNER_FILE))
+  if (!remaining.includes(SCRATCH_OWNER_FILE))
     return ok({
       state: "finding",
       reason: "scratch scope has no owner record",
