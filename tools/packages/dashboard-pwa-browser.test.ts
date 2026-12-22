@@ -15,7 +15,7 @@ import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { buildPackage } from "./build-package.ts";
 import { enrollmentScratch, FRONT_SECRET } from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
-import { openWork } from "./hub-work-fixture.ts";
+import { ISSUE, keepIssue, openWork } from "./hub-work-fixture.ts";
 
 // Callbacks passed to `page.evaluate` run in Chromium, not Bun.
 declare const document: BrowserWindow["document"];
@@ -206,6 +206,12 @@ async function openRelayStack(
     relay,
     dashboardOrigin: origin,
     serviceWorker,
+  });
+  await keepIssue(hub, ISSUE, scratch.clock.now(), {
+    title: "Fix the widget",
+    issueLabels: ["bug"],
+    assignee: "person-1",
+    workflowState: "in-progress",
   });
   assert(hub.listeners.auth);
   const assets = await openFrontSocket(
