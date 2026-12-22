@@ -43,6 +43,8 @@ export interface AccountRefusal {
   readonly untilMs: number;
   readonly deadline: Deadline;
   readonly windows: readonly QuotaWindow[];
+  /** The configured quota-reader binding associated with this refusal. */
+  readonly source?: string;
 }
 
 interface AccountState {
@@ -66,6 +68,33 @@ function remaining(deadline: Deadline | undefined, now: number) {
   if (deadline.boot !== boot || deadline.started > now)
     return deadline.duration;
   return Math.max(0, deadline.duration - (now - deadline.started));
+}
+
+function combineWait(
+  saved: AccountRefusal,
+  prior: AccountRefusal | undefined,
+  at: number,
+): AccountRefusal {
+  if (!prior || remaining(prior.deadline, at) === 0)
+    return { ...saved, deadline: rearm(saved.deadline, at) };
+  const later =
+    remaining(prior.deadline, at) > remaining(saved.deadline, at)
+      ? prior
+      : saved;
+  const { source, ...next } = saved;
+  const windows = new Map(
+    [...prior.windows, ...saved.windows].map((window) => [
+      `${window.group ?? ""}:${window.name}`,
+      window,
+    ]),
+  );
+  return {
+    ...next,
+    untilMs: later.untilMs,
+    deadline: rearm(later.deadline, at),
+    windows: [...windows.values()],
+    ...(source && prior.source === source && { source }),
+  };
 }
 
 function waitLength(reset: number | undefined, now: number) {
@@ -136,17 +165,21 @@ export function accountWaits(storage?: Storage, elapsed = elapsedMs) {
       runner: Runner;
       credential: string | undefined;
       windows: readonly QuotaWindow[];
+      source: string;
     }[],
     wall: number,
   ) {
     if (!storage || get(key).revision !== 0) return;
-    const old = accounts.flatMap(({ runner, credential, windows }) => {
+    const old = accounts.flatMap(({ runner, credential, windows, source }) => {
       const reading = readLegacy(storage, runner, credential);
-      return reading && reading.untilMs > wall ? [{ ...reading, windows }] : [];
+      return reading && reading.untilMs > wall
+        ? [{ ...reading, windows, source }]
+        : [];
     });
     if (!old.length) return;
     const untilMs = Math.max(...old.map((entry) => entry.untilMs));
     const atMs = Math.max(...old.map((entry) => entry.atMs));
+    const [source, other] = new Set(old.map((entry) => entry.source));
     const wait: AccountRefusal = {
       key,
       revision: 0,
@@ -154,6 +187,7 @@ export function accountWaits(storage?: Storage, elapsed = elapsedMs) {
       untilMs,
       deadline: deadline(waitLength(untilMs, wall)),
       windows: old.flatMap((entry) => entry.windows),
+      ...(source && !other && { source }),
     };
     write(key, {
       revision: 1,
@@ -168,6 +202,7 @@ export function accountWaits(storage?: Storage, elapsed = elapsedMs) {
     atMs: number,
     reset: number | undefined,
     windows: readonly QuotaWindow[],
+    source?: string,
   ): AccountRefusal {
     const duration = waitLength(reset, atMs);
     return {
@@ -177,6 +212,7 @@ export function accountWaits(storage?: Storage, elapsed = elapsedMs) {
       untilMs: atMs + duration,
       deadline: deadline(duration),
       windows,
+      ...(source && { source }),
     };
   }
 
@@ -185,31 +221,11 @@ export function accountWaits(storage?: Storage, elapsed = elapsedMs) {
     const current = get(key);
     if (current.revision !== saved.revision) return;
     const strikes = Math.min(current.strikes + 1, retryDelays.length);
-    const prior = current.wait;
     const at = now();
-    const held = prior && remaining(prior.deadline, at) > 0;
-    const later =
-      held && remaining(prior.deadline, at) > remaining(saved.deadline, at)
-        ? prior
-        : saved;
     write(key, {
       revision: current.revision + 1,
       strikes,
-      wait: {
-        ...saved,
-        untilMs: later.untilMs,
-        deadline: rearm(later.deadline, at),
-        windows: held
-          ? [
-              ...new Map(
-                [...prior.windows, ...saved.windows].map((window) => [
-                  `${window.group ?? ""}:${window.name}`,
-                  window,
-                ]),
-              ).values(),
-            ]
-          : saved.windows,
-      },
+      wait: combineWait(saved, current.wait, at),
       pace: rearm(
         { ...saved.deadline, duration: retryDelay(strikes) + tick },
         at,

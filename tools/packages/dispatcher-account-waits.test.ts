@@ -589,6 +589,83 @@ describe("dispatcher account waits", () => {
     expect(runners.start(gemini, "second")).toBe(false);
   });
 
+  test("a peer's other quota source cannot clear the shared execution sign-in's wait", async () => {
+    const state = mkdtempSync(join(scratch, "quota-source-"));
+    const execution = join(state, "sign-in.env");
+    writeFileSync(execution, `${CLAUDE_SIGN_IN}=synthetic-execution\n`);
+    const scope = (name: string) => {
+      const dir = join(state, name);
+      mkdirSync(dir);
+      writeFileSync(
+        join(dir, ".credentials.json"),
+        JSON.stringify({
+          claudeAiOauth: { accessToken: name, expiresAt: nowMs + 86_400_000 },
+        }),
+        { mode: 0o600 },
+      );
+      return dir;
+    };
+    const runner = {
+      ...claude,
+      signIn: execution,
+      quotaSource: scope("refused"),
+    };
+    const peer = { ...runner, name: "peer", quotaSource: scope("other") };
+    const ownReading = join(state, "own-reading");
+    const reading = join(state, "reading");
+    const reset = nowMs + 86_400_000;
+    let time = nowMs;
+    const healthy = () =>
+      writeFileSync(
+        reading,
+        JSON.stringify({
+          schema: "jig-runner-limits/v1",
+          state: "ok",
+          reason: "Available",
+          resetsAtMs: null,
+          readAtMs: time,
+          windows: ["short", "weekly"].map((name) => ({
+            name,
+            usedPercent: 0,
+            resetsAtMs: reset,
+          })),
+        }),
+      );
+    const runners = openRunners({
+      config: {
+        harness: harness(
+          `[ "$CLAUDE_CODE_OAUTH_TOKEN" != refused ] || [ -e "${ownReading}" ] || exit 1; cat "${reading}"`,
+        ),
+        runners: [runner, peer],
+        state,
+        instance: "test",
+      },
+      unitSignIn: {},
+      clock: { ...clock, now: () => time },
+      elapsed: () => time - nowMs,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    runners.learn(runner, {
+      kind: "refused",
+      code: "budget-exhausted",
+      reason: "Spent",
+      retryAtMs: reset,
+    });
+    time += 240_001;
+    healthy();
+    await runners.refreshBudgets(signal);
+    expect(runners.canLaunch(runner)).toBe(false);
+    expect(runners.canLaunch(peer)).toBe(false);
+
+    time += 240_001;
+    writeFileSync(ownReading, "");
+    healthy();
+    await runners.refreshBudgets(signal);
+    expect(runners.canLaunch(runner)).toBe(true);
+    expect(runners.canLaunch(peer)).toBe(true);
+  });
+
   test("one trial serves every alias, with growing intervals even across restart", () => {
     const peer = { ...codex, name: "same-account" };
     const state = mkdtempSync(join(scratch, "trial-"));

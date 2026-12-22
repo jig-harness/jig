@@ -244,6 +244,7 @@ export function openRunners(options: RunnersOptions) {
         runner,
         credential: credentials.get(runner),
         windows: quotaWindows(runner),
+        source: keyOf(runner),
       })),
       clock.now(),
     );
@@ -601,7 +602,7 @@ export function openRunners(options: RunnersOptions) {
     const seen = await seeLimits(runner, env, signal);
     if (seen && !signal.aborted) {
       readings.set(key, seen);
-      reconcileLimit(account, prior, seen);
+      reconcileLimit(account, key, prior, seen);
     }
     if (seen) budgets.remember(runner, seen, seen.readAtMs || atMs);
     const why = signal.aborted ? undefined : noReadingOf(runner, seen);
@@ -616,10 +617,12 @@ export function openRunners(options: RunnersOptions) {
 
   function reconcileLimit(
     key: string,
+    source: string,
     wait: ReturnType<typeof waits.get>["wait"],
     seen: Look,
   ) {
-    if (!wait || !seen.readAtMs || seen.readAtMs <= wait.atMs) return;
+    if (wait?.source !== source || !seen.readAtMs || seen.readAtMs <= wait.atMs)
+      return;
     if (!hasQuotaRoom(seen, wait.windows, clock.now())) return;
     waits.clear(key, wait);
     reportPeers(key, "The account is waiting for its next trial");
@@ -680,6 +683,7 @@ export function openRunners(options: RunnersOptions) {
           at,
           retryAtMs,
           windows,
+          keyOf(runner),
         );
         return { code, reason, runner: runner.name, account };
       }

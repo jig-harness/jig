@@ -29,7 +29,12 @@ import {
   StillRunning,
 } from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
-import { accountWaitKey, quotaWindows, reportLimit } from "./quotas.ts";
+import {
+  accountDigest,
+  accountWaitKey,
+  quotaWindows,
+  reportLimit,
+} from "./quotas.ts";
 import { SIGN_IN_VARS, signInFile } from "./runners.ts";
 import { openSlots } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
@@ -176,6 +181,7 @@ function clearLimit(config: HostConfig, name?: string) {
       runner: each,
       credential: signInFile(each, unitSignIn),
       windows: quotaWindows(each),
+      source: accountDigest(each, unitSignIn),
     })),
     clock.now(),
   );
