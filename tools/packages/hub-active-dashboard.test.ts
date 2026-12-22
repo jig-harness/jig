@@ -114,3 +114,30 @@ test("active pages keep the same compact watch cursor over a large backlog", asy
   expect(watch.status).toBe(200);
   expect(watch.payload).toMatchObject({ updates: [], removals: [] });
 });
+
+test("the roster uses the viewer's configured forge login for its repository owner", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const own = "issue:github.com:1001:13";
+  await hub.admin.allowViewer({ ...terms, forgeLogins: { sample: "alice" } });
+  await keepIssue(hub, ISSUE, scratch.clock.now(), {
+    assignee: "bob",
+    workflowState: "in-progress",
+  });
+  await keepIssue(hub, own, scratch.clock.now(), {
+    assignee: "Alice",
+    workflowState: "in-progress",
+  });
+  const result = await askSnapshot(
+    hub,
+    {},
+    { ...asAlice, "x-jig-active-work": "1" },
+  );
+  expect(result.status).toBe(200);
+  expect(ids((result.payload as unknown as Snapshot).rows)).toEqual(
+    expect.arrayContaining([own, PULL]),
+  );
+  expect(ids((result.payload as unknown as Snapshot).rows)).not.toContain(
+    ISSUE,
+  );
+});

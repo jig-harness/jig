@@ -35,6 +35,7 @@ export function dashboardRoster(
     const read = storage.dashboardGroups(within, visible, {
       principalId: access.principalId,
       identities: access.workIdentities ?? [],
+      forgeLogins: access,
       everyone: false,
       repositoryNames: names,
       pickupLabels,
