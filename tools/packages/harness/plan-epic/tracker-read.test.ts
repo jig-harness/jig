@@ -229,7 +229,8 @@ describe("listOpenEpics", () => {
       epic("ENG-5", { state: memoryState("done") }),
       memoryIssue("ENG-7", { labels: ["bug"] }),
     ]);
-    expect(await listOpenEpics(t, SETTINGS)).toEqual(["ENG-2", "ENG-9"]);
+    const epics = await listOpenEpics(t, SETTINGS);
+    expect(epics.map((e) => e.identifier)).toEqual(["ENG-2", "ENG-9"]);
     expect(t.reads[0]).toBe("reach ");
   });
 

@@ -76,6 +76,7 @@ import { stateChangeOperations } from "./state-change.ts";
 import { claimOperations } from "./claim.ts";
 import { gitHubAttachments } from "./attachments.ts";
 import { reportOperations } from "./reports.ts";
+import { epicOutlines, whole } from "./epic-reads.ts";
 import {
   ADD_RELATES_TO,
   legacyTargets,
@@ -461,20 +462,56 @@ export function gitHubTracker(client: Client): Tracker {
         "unresolved",
         `issue ${key} does not exist`,
       );
-    const all = [
-      ...dependencies(found.raw, key),
-      ...duplicates(found.raw, found.issue),
-      ...nativeRelated(found.raw, key),
-      ...legacyRelated(
-        (
-          await comments(key, undefined, {
-            verify: (c) => legacyTargets(c.body).length > 0,
-          })
-        ).comments,
-      ),
+    const legacy = legacyRelated(
+      (
+        await comments(key, undefined, {
+          verify: (c) => legacyTargets(c.body).length > 0,
+        })
+      ).comments,
+    );
+    return distinct([...nativeRelations(found.raw, found.issue), ...legacy]);
+  }
+
+  /** The relations GitHub itself holds, from a node read with `RELATIONS`. */
+  function nativeRelations(
+    raw: Record<string, unknown>,
+    issue: GhIssue,
+  ): IssueRelation[] {
+    return [
+      ...dependencies(raw, issue.key),
+      ...duplicates(raw, issue),
+      ...nativeRelated(raw, issue.key),
     ];
+  }
+
+  function distinct(all: IssueRelation[]): IssueRelation[] {
     const ids = all.map((r) => `${r.type} ${r.issue}`);
     return all.filter((_, i) => ids.indexOf(ids[i] as string) === i);
+  }
+
+  /**
+   * Every relation of a node read with `RELATIONS` and its comments; `null`
+   * when a list has a further page, or a comment holds a legacy link, whose
+   * author's permission `relations` verifies.
+   */
+  function wholeRelations(
+    raw: Record<string, unknown>,
+    issue: GhIssue,
+  ): IssueRelation[] | null {
+    const lists = [
+      raw.relatesTo,
+      raw.blockedBy,
+      raw.blocking,
+      raw.timelineItems,
+      raw.comments,
+    ];
+    if (!lists.every(whole)) return null;
+    const linked = onePage(raw.comments, `${issue.key}.comments`).some(
+      (c) =>
+        legacyTargets(str(record(c, "comment").body, "comment.body")).length >
+        0,
+    );
+    return linked ? null : distinct(nativeRelations(raw, issue));
   }
 
   /**
@@ -702,7 +739,15 @@ export function gitHubTracker(client: Client): Tracker {
       await client.transport(M.deleteComment, { id });
     },
 
-    ...reportOperations(client, { comments, children }),
+    ...reportOperations(client, {
+      comments,
+      children,
+      relations: {
+        fields: `${RELATIONS} comments(first: ${PAGE}) { pageInfo { hasNextPage } nodes { body } }`,
+        of: wholeRelations,
+      },
+    }),
+    epicOutlines: epicOutlines(client),
     ...assignerOperations(client),
     ...stateChangeOperations(client),
     ...claimOperations(client),
