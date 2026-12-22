@@ -579,6 +579,10 @@ describe("an inventory", () => {
     30_000 + 450 * 300,
   );
 
+  // Setup writes the 64 maximum-sized rows through durable source reads and
+  // took 10-23 s under 4x CPU contention; submission took 1-9 s and the final
+  // sweep 1 ms, so the fixture rather than a Hub stall accounts for the time.
+  // The 60 s budget covers setup and removal on a loaded runner.
   test("removes many rows in writes that the recovery log has room for", async () => {
     using scratch = enrollmentScratch();
     const logged: number[] = [];
@@ -647,7 +651,7 @@ describe("an inventory", () => {
     const largest = Math.max(...logged);
     expect(largest).toBeGreaterThan(7 * 1024 * 1024);
     expect(largest).toBeLessThan(9 * 1024 * 1024);
-  }, 30_000);
+  }, 60_000);
 
   test("a snapshot its provider signed deletes what it leaves out, an unproven one nothing", async () => {
     using scratch = enrollmentScratch();
