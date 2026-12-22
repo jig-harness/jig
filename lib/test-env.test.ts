@@ -153,16 +153,20 @@ test("pass sanitization keeps the command search path intact", () => {
 function passProbe(scratch: string) {
   const shims = join(scratch, "shims");
   mkdirSync(shims);
-  const shim = join(shims, process.platform === "win32" ? "git.exe" : "git");
+  const command = "jig-test-pass-command";
+  const shim = join(
+    shims,
+    process.platform === "win32" ? `${command}.exe` : command,
+  );
   writeFileSync(shim, "", { mode: 0o755 });
   const childProbe = join(scratch, "pass-env-child.ts");
   writeFileSync(
     childProbe,
     `const names = ${JSON.stringify(CARRIED_PASS_KEYS)};
-const git = Bun.which("git");
+const executable = Bun.which(${JSON.stringify(command)});
 console.log(JSON.stringify({
   leaked: Object.keys(process.env).filter((key) => names.includes(key.toUpperCase())),
-  git,
+  executable,
 }));
 `,
   );
@@ -173,13 +177,13 @@ console.log(JSON.stringify({
       import { expect, test } from "bun:test";
       import { expectSpawnExit } from ${JSON.stringify(join(import.meta.dir, "test-helpers/expect-spawn-exit.ts"))};
       const names = ${JSON.stringify(CARRIED_PASS_KEYS)};
-      test("pass variables are gone and git still resolves to the shim", () => {
+      test("pass variables are gone and the command still resolves to the shim", () => {
         expect(Object.keys(process.env).filter((key) => names.includes(key.toUpperCase()))).toEqual([]);
         const result = Bun.spawnSync(
           [process.execPath, ${JSON.stringify(childProbe)}],
           process.env.PROBE_EXPLICIT_ENV === "1" ? { env: { ...process.env } } : {});
         expectSpawnExit(result, 0);
-        expect(JSON.parse(result.stdout.toString())).toEqual({ leaked: [], git: ${JSON.stringify(shim)} });
+        expect(JSON.parse(result.stdout.toString())).toEqual({ leaked: [], executable: ${JSON.stringify(shim)} });
       });
     `,
   );
