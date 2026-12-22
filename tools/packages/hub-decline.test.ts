@@ -338,6 +338,7 @@ test("a harness that missed its handshake gets the issue again from the same hos
   await expect(offers.dispatch(ISSUE)).rejects.toEqual(
     refusal("tool-mismatch"),
   );
+  expect(PASSING_DECLINE_MS).toBe(300_000);
   offers.scratch.advance(PASSING_DECLINE_MS - 1);
   await expect(offers.dispatch(ISSUE)).rejects.toEqual(
     refusal("tool-mismatch"),
