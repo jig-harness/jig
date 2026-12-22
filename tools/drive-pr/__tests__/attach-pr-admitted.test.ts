@@ -10,7 +10,9 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -137,6 +139,18 @@ describe("a pull request head pushed since the admission", () => {
     expectNotBegun(c, tree, moved);
   });
 
+  test("is refused with DRIVE_PR_ATTACH=off although the tree is still at the admitted commit", () => {
+    const c = admittedClone();
+    const tree = c.tree("wt1");
+    c.git(tree, "checkout", "-q", "--detach", c.head);
+    c.env.DRIVE_PR_ATTACH = "off";
+    const moved = pushElsewhere(c);
+    const r = drive(c, tree);
+    expectRefused(r, "drive.ts");
+    expect(r.stderr).toContain(moved.slice(0, 12));
+    expectNotBegun(c, tree, moved);
+  });
+
   test("is refused from the proof the admission itself wrote", async () => {
     const estate = new Estate();
     estate.registry(await records(UNMANAGED));
@@ -175,6 +189,68 @@ describe("a worktree that is not the admitted commit", () => {
     expectRefused(r, "drive.ts");
     expect(r.stderr).toContain(".config/jig.yaml");
     expectNotBegun(c, tree, c.head);
+  });
+
+  /** A clone in a local run admitted at a head that carries `text` as its configuration, and a tree there. */
+  function configuredClone(text: string): {
+    c: Clone;
+    tree: string;
+    file: string;
+    head: string;
+  } {
+    const c = admittedClone();
+    const tree = c.tree("wt1");
+    c.git(tree, "switch", "-q", "feature");
+    const file = join(tree, ".config", "jig.yaml");
+    mkdirSync(join(tree, ".config"), { recursive: true });
+    writeFileSync(file, text);
+    c.git(tree, "add", "-A");
+    c.git(tree, "commit", "-qm", "configure");
+    c.git(tree, "push", "-q", "origin", "feature");
+    const head = c.git(tree, "rev-parse", "HEAD");
+    launch(c, head);
+    return { c, tree, file, head };
+  }
+
+  for (const bit of ["--assume-unchanged", "--skip-worktree"])
+    test(`is refused with a configuration file git status hides under ${bit}`, () => {
+      const { c, tree, file, head } = configuredClone("{}\n");
+      c.git(tree, "update-index", bit, ".config/jig.yaml");
+      writeFileSync(file, "{ }\n");
+      expect(c.git(tree, "status", "--porcelain")).toBe("");
+      const r = drive(c, tree);
+      expectRefused(r, "drive.ts");
+      expect(r.stderr).toContain(".config/jig.yaml");
+      expectNotBegun(c, tree, head);
+      rmSync(file);
+      expectRefused(drive(c, tree), "drive.ts without the file");
+      expectNotBegun(c, tree, head);
+      writeFileSync(file, "{}\n");
+      expectSpawnExit(c.attach(tree, "42"), 0, "attach with the file restored");
+    });
+
+  test.skipIf(process.platform === "win32")(
+    "is refused with a link to the same configuration that git status hides",
+    () => {
+      const { c, tree, file, head } = configuredClone("{}\n");
+      c.git(tree, "update-index", "--skip-worktree", ".config/jig.yaml");
+      const elsewhere = join(c.root, "elsewhere.yaml");
+      writeFileSync(elsewhere, "{}\n");
+      rmSync(file);
+      symlinkSync(elsewhere, file);
+      expect(c.git(tree, "status", "--porcelain")).toBe("");
+      expectRefused(drive(c, tree), "drive.ts");
+      expectNotBegun(c, tree, head);
+    },
+  );
+
+  test("is admitted when only its checkout's line endings differ", () => {
+    const { c, tree, file } = configuredClone("{}\n");
+    c.git(tree, "config", "core.autocrlf", "true");
+    rmSync(file);
+    c.git(tree, "checkout", "-q", "--", ".config/jig.yaml");
+    expect(readFileSync(file, "utf8")).toBe("{}\r\n");
+    expectSpawnExit(c.attach(tree, "42"), 0, "attach");
   });
 
   test("is refused as it stands with DRIVE_PR_ATTACH=off", () => {

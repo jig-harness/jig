@@ -17,7 +17,7 @@ import {
 import { join } from "node:path";
 import { openRegularFile, readRegular, readRegularSync } from "./bounded.ts";
 import { Dependencies } from "./dependencies.ts";
-import { digestOf } from "./digest.ts";
+import { blobSha1, digestOf } from "./digest.ts";
 import {
   type ExcludeKey,
   excludeProblem,
@@ -316,12 +316,6 @@ function treeShaOf(commit: Buffer): string | undefined {
   const match = /^tree ([0-9a-f]{40})$/.exec(line);
   return match?.[1];
 }
-
-/** The SHA-1 of a blob of `bytes`, as a git tree names it. */
-const blobSha1 = (bytes: Buffer): string =>
-  createHash("sha1")
-    .update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes]))
-    .digest("hex");
 
 interface FileDigest {
   readonly digest?: string;

@@ -1,4 +1,4 @@
-import { isLaunchId } from "../../../../local/launch-proof.ts";
+import { isLaunchId } from "../../../../shared/launch-id.ts";
 import { isOptionalDrivenBranch } from "./driven-branch.ts";
 import { isOptionalTakeovers } from "./takeover.ts";
 import { isOptionalDecisions } from "./decisions.ts";

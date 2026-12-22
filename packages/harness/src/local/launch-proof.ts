@@ -5,6 +5,7 @@
 // skills' scripts read it without the rest of the proof.
 import { ok, type Outcome, refuse } from "../refusal.ts";
 import { closed, listOf, parseJson, type Read, text, whole } from "../shape.ts";
+import { LAUNCH_ID } from "../shared/launch-id.ts";
 
 /** What a local run gives the tool it starts. */
 export const LAUNCH_PROOF = "JIG_LOCAL_RUN_PROOF";
@@ -26,11 +27,6 @@ const REPOSITORY = closed({
   identity: text(/^\P{Cc}+$/u),
   heads: listOf(PULL_HEAD),
 });
-
-/** What one launch's ID looks like: a random UUID. */
-const LAUNCH_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-export const isLaunchId = (value: unknown): value is string =>
-  typeof value === "string" && LAUNCH_ID.test(value);
 
 const PROOF = closed({
   /** Tells two runs apart that proved the same thing. */

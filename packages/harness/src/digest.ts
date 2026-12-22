@@ -1,6 +1,7 @@
 // Scope: the two byte forms the trust chain is built on: a SHA-256 digest
 // written `sha256:<hex>`, and canonical JSON (object keys sorted, no
-// whitespace), the form a release signature covers.
+// whitespace), the form a release signature covers; and the SHA-1 git names a
+// blob by.
 import { createHash } from "node:crypto";
 import { readSync } from "node:fs";
 import { type Checkpoint, checkPoint } from "./time.ts";
@@ -38,3 +39,9 @@ export function canonicalJson(value: unknown): string {
     .map((key) => `${JSON.stringify(key)}:${canonicalJson(fields[key])}`)
     .join(",")}}`;
 }
+
+/** The SHA-1 of a blob of `bytes`, as a git tree names it. */
+export const blobSha1 = (bytes: Buffer): string =>
+  createHash("sha1")
+    .update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes]))
+    .digest("hex");

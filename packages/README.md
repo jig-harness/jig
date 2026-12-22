@@ -950,7 +950,8 @@ commit each named pull request was admitted at. Until the drive has begun,
 `drive-pr`'s placement, its attach and `drive.ts` refuse with
 `authority-unverified` (exit `2`) when the pull request's head is another
 commit, or when the worktree is: with commits of its own on top, or with a
-`.config/jig.yaml` that is not the commit's. Placement then creates no
+`.config/jig.yaml` that is not the commit's, read from the disk whatever
+`git status` says of it. Placement then creates no
 tree, no pass starts and nothing is pushed. `DRIVE_PR_ATTACH=off` attaches nothing and
 is held to the same check; `--dry-run`, which starts no pass, is not. A drive
 armed in an Orca tab is handed the proof with its command. Once the drive has

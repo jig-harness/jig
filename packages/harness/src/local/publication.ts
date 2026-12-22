@@ -115,6 +115,7 @@ class Publisher {
   readonly #launch: Outcome<LaunchProof | undefined>;
   readonly #known = new Map<number, string>();
   readonly #idsBySlug = new Map<string, number>();
+  readonly #launched: LaunchProof["repositories"];
   readonly #launchPulls: readonly Remote[];
 
   #installed: Outcome<Installed> | undefined;
@@ -122,13 +123,13 @@ class Publisher {
   constructor(at: GuardPlace) {
     this.#at = at;
     this.#launch = launchProof(at.env[LAUNCH_PROOF]);
-    const repositories = this.#launch.ok
+    this.#launched = this.#launch.ok
       ? (this.#launch.value?.repositories ?? [])
       : [];
-    this.#launchPulls = repositories.flatMap(({ owner, name, heads }) =>
+    this.#launchPulls = this.#launched.flatMap(({ owner, name, heads }) =>
       heads.map(({ pull }) => ({ host: GITHUB, owner, name, pull })),
     );
-    for (const repo of repositories) {
+    for (const repo of this.#launched) {
       this.#known.set(repo.id, repo.identity);
       this.#idsBySlug.set(slug(repo), repo.id);
     }
@@ -216,8 +217,7 @@ class Publisher {
     if (!this.#launch.ok) return this.#launch;
     const fromLaunch = this.#at.env[LAUNCH_PROOF] !== undefined;
     const byId = new Map(proofs.map((proof) => [proof.id, proof]));
-    for (const { id, owner, name, heads } of this.#launch.value?.repositories ??
-      []) {
+    for (const { id, owner, name, heads } of this.#launched) {
       const fresh = byId.get(id)?.heads ?? [];
       if (
         heads.some(

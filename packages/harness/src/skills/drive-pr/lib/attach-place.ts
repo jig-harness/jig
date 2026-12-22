@@ -268,8 +268,7 @@ async function createTree(
     ["rev-parse", "--verify", `refs/remotes/${remote}/${branch}^{commit}`],
     `the fetched '${branch}'`,
   );
-  if (held !== undefined)
-    refuseFor(commitProblem(pr, held, tip, "its branch now"));
+  refuseFor(commitProblem(pr, held, tip, "its branch now"));
   mkdirSync(dir, { recursive: true });
   // Checking out a large repository can outlast a local git call's deadline;
   // it is bounded like the fetch before it.
