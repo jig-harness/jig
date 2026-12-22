@@ -843,7 +843,6 @@ function classifySignalText(combined: string): Refusal | undefined {
       "effect-forbidden",
       `antigravity permission refusal: ${safe.slice(0, 320)}`,
     );
-  // The agent had started: the attempt is spent, and the runner is skipped.
   if (AUTH_RE.test(safe))
     return refuse(
       "unauthorized",

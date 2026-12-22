@@ -1,6 +1,7 @@
 // Scope: whether a runner can work now. One whose account has reached its limit
 // or whose sign-in failed is passed over until it may work again, so that no
 // attempt is spent on it. The reason goes to the log and to the Hub.
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,12 +19,12 @@ import {
   accountDigest,
   activeWindows,
   DEFAULT_LIMIT_MS,
+  isResetTime,
   type Look,
-  outsideLimit,
   quotaSignIn,
-  reportLimit,
   reserveReached,
   sharedQuota,
+  storedLimits,
 } from "./quotas.ts";
 import { runnerModelTier, scoutPickupRefusal } from "./runner-model.ts";
 
@@ -111,12 +112,22 @@ function signInFile(
 }
 
 /** Changes whenever the owner, or the harness, renews the sign-in. */
-function stampOf(runner: Runner, unitSignIn: Env): string {
+function stampOf(runner: Runner, unitSignIn: Env): string | undefined {
   const file = signInFile(runner, unitSignIn);
-  if (!file) return "";
-  const { mtimeMs = 0, ino = 0 } =
-    statSync(file, { throwIfNoEntry: false }) ?? {};
-  return `${ino}:${mtimeMs}`;
+  if (!file) {
+    if (isCodexRunner(runner.kind)) return "unit";
+    return createHash("sha256")
+      .update(JSON.stringify(CLAUDE_UNIT_VARS.map((name) => unitSignIn[name])))
+      .digest("hex");
+  }
+  try {
+    const { mtimeMs = 0, ino = 0 } =
+      statSync(file, { throwIfNoEntry: false }) ?? {};
+    return `${ino}:${mtimeMs}`;
+  } catch (error) {
+    if (error instanceof Error && "code" in error) return undefined;
+    throw error;
+  }
 }
 
 function optionalHttpsUrl(raw: string | undefined): string | undefined {
@@ -192,18 +203,38 @@ export function openRunners(options: RunnersOptions) {
   for (const runner of config.runners) reportModelPolicy(runner, log);
   const shared = sharedQuota(clock);
   const keyOf = (runner: Runner) => accountDigest(runner, unitSignIn);
+  const { state, instance } = config;
+  const storage = state && instance ? { state, instance } : undefined;
+  const limits = storage && storedLimits(storage);
   const budgets = accountBudgets(config.runners, {
-    ...(config.state && config.instance
-      ? { storage: { state: config.state, instance: config.instance } }
-      : {}),
+    ...(storage ? { storage } : {}),
     unitSignIn,
     log,
   });
-  const skips = new Map<Runner, Skip & { readonly stamp: string }>();
+  const skips = new Map<Runner, Skip & { readonly stamp?: string }>();
 
   const skippedRunners = () =>
     [...skips.values()].map(({ stamp: _, ...skip }) => skip);
   const tell = () => changed(skippedRunners());
+
+  function rememberSkip(
+    runner: Runner,
+    why: Skip["why"],
+    reason: string,
+    untilMs: number,
+    stamp?: string,
+  ) {
+    const { name } = runner;
+    skips.set(runner, {
+      runner: name,
+      why,
+      untilMs,
+      ...(stamp === undefined ? {} : { stamp }),
+    });
+    const until = Temporal.Instant.fromEpochMilliseconds(untilMs).toString();
+    log("runner-skipped", { runner: name, why, reason, until });
+    tell();
+  }
 
   function skip(
     runner: Runner,
@@ -216,23 +247,22 @@ export function openRunners(options: RunnersOptions) {
     const untilMs = Math.ceil(
       Math.min(Math.max(resetsAtMs, nowMs + shortestMs), nowMs + LONGEST_MS),
     );
-    const { name } = runner;
-    const stamp = stampOf(runner, unitSignIn);
-    skips.set(runner, { runner: name, why, untilMs, stamp });
-    const until = Temporal.Instant.fromEpochMilliseconds(untilMs).toString();
-    log("runner-skipped", { runner: name, why, reason, until });
-    tell();
-    return untilMs;
+    rememberSkip(
+      runner,
+      why,
+      reason,
+      untilMs,
+      why === "sign-in" ? stampOf(runner, unitSignIn) : undefined,
+    );
   }
 
   /** Whether the runner is not passed over, or no longer. */
   function isUsable(runner: Runner): boolean {
     const skipped = skips.get(runner);
     if (!skipped) return true;
-    // A renewed sign-in mends a failed one. It does not end a limit.
-    const isMended =
-      skipped.why === "sign-in" &&
-      stampOf(runner, unitSignIn) !== skipped.stamp;
+    const stamp =
+      skipped.stamp === undefined ? undefined : stampOf(runner, unitSignIn);
+    const isMended = stamp !== undefined && stamp !== skipped.stamp;
     if (clock.now() < skipped.untilMs && !isMended) return false;
     skips.delete(runner);
     log("runner-back", { runner: runner.name });
@@ -242,12 +272,24 @@ export function openRunners(options: RunnersOptions) {
 
   function canLaunch(runner: Runner): boolean {
     const usable = isUsable(runner);
-    const skipped = skips.get(runner);
-    const { state, instance } = config;
-    const external =
-      state && instance ? outsideLimit({ state, instance }, runner) : undefined;
-    if (external === undefined || external <= clock.now()) return usable;
-    if (external > (skipped?.untilMs ?? 0))
+    if (!limits) return usable;
+    const external = limits.outside(runner);
+    const credential = signInFile(runner, unitSignIn);
+    const stamp = stampOf(runner, unitSignIn);
+    const saved =
+      stamp === undefined ? 0 : limits.learnedUntil(runner, credential, stamp);
+    const untilMs = Math.max(external, saved);
+    if (untilMs <= clock.now()) return usable;
+    if (untilMs <= (skips.get(runner)?.untilMs ?? 0)) return false;
+    if (saved > external)
+      rememberSkip(
+        runner,
+        "limit",
+        "A run reported the account limit",
+        saved,
+        stamp,
+      );
+    else
       skip(
         runner,
         "limit",
@@ -403,7 +445,10 @@ export function openRunners(options: RunnersOptions) {
 
   const measuredAt = new Map<string, number>();
   /** The accounts whose last read brought nothing, and the sign-in it used. */
-  const unanswered = new Map<string, { why: NoReading; stamp: string }>();
+  const unanswered = new Map<
+    string,
+    { why: NoReading; stamp: string | undefined }
+  >();
   function whyUnread(runner: Runner): NoReading {
     if (skips.get(runner)?.why === "sign-in") return "sign-in-ended";
     return unanswered.get(keyOf(runner))?.why ?? "not-read-yet";
@@ -440,14 +485,21 @@ export function openRunners(options: RunnersOptions) {
     return seen;
   }
 
-  function learnLimit(runner: Runner, untilMs: number) {
-    const { state, instance } = config;
-    if (!state || !instance) return;
-    try {
-      reportLimit({ state, instance }, runner, clock.now(), untilMs);
-    } catch {
-      log("runner-limit-not-saved", { runner: runner.name });
+  function learnLimit(runner: Runner, reason: string, resetsAtMs?: number) {
+    const nowMs = clock.now();
+    const stamp = stampOf(runner, unitSignIn);
+    const credential = signInFile(runner, unitSignIn);
+    let untilMs = resetsAtMs ?? nowMs + UNKNOWN_MS;
+    if (!isResetTime(untilMs) || untilMs <= nowMs)
+      untilMs = nowMs + SHORTEST_MS;
+    if (limits && stamp !== undefined) {
+      try {
+        untilMs = limits.remember(runner, credential, stamp, untilMs);
+      } catch {
+        log("runner-limit-not-saved", { runner: runner.name });
+      }
     }
+    rememberSkip(runner, "limit", reason, untilMs, stamp);
   }
 
   /** Whether to read the account when nothing starts on it. A sign-in that may
@@ -541,8 +593,8 @@ export function openRunners(options: RunnersOptions) {
       if (answer.kind !== "refused") return;
       const why = WHY[answer.code];
       if (!why) return;
-      const untilMs = skip(runner, why, answer.reason, answer.retryAtMs);
-      if (why === "limit") learnLimit(runner, untilMs);
+      if (why === "limit") learnLimit(runner, answer.reason, answer.retryAtMs);
+      else skip(runner, why, answer.reason, answer.retryAtMs);
     },
   };
 }
