@@ -384,6 +384,37 @@ test("a catalog without the site area is an error, never an empty review", () =>
   expect(() => plan(root, "main")).toThrow("no `website` area");
 });
 
+test("planning reads a commit range whose git log exceeds the default 1 MiB spawnSync buffer", () => {
+  const { root, git } = scratch("large-log");
+  // 16 commits with an 80 KiB subject each push git log past the 1 MiB default
+  // spawnSync maxBuffer without creating thousands of files or exceeding OS argv limits.
+  const msgPath = join(root, ".git", "large-subject.txt");
+  const subject = `docs: ${"x".repeat(80 * 1024)}`;
+  writeFileSync(msgPath, `${subject}\n`);
+  const count = 16;
+  for (let i = 0; i < count; i++) {
+    writeFileSync(join(root, "README.md"), `rev ${i}\n`);
+    git("add", "README.md");
+    git(
+      "-c",
+      "user.email=test@example.com",
+      "-c",
+      "user.name=Test",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-q",
+      "--no-verify",
+      "-F",
+      msgPath,
+    );
+  }
+  git("update-ref", "refs/remotes/origin/main", "refs/heads/main");
+  const result = plan(root, "main");
+  expect(result.commits).toHaveLength(count);
+  expect(result.commits.every((c) => c.kind === "content")).toBe(true);
+});
+
 test("a missing or malformed record is an error, never an empty plan", () => {
   const { root } = scratch("malformed");
   writeFileSync(join(root, RECORD), 'date: "2026-01-01"\n');

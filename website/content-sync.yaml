@@ -2,5 +2,5 @@
 # website-update skill (.claude/skills/website-update/SKILL.md) with
 # `bun scripts/website-sync.ts --advance <commit>`; its next run reviews the
 # commits after this one.
-commit: 92279e51be6256d3e17a2bdb062718b833e7097e
+commit: d3c7a40d0f5ee676e51221f2add02e06d07b6de8
 date: "2026-10-15"
