@@ -18,13 +18,21 @@ import type {
 } from "./linear-settings.ts";
 import { LinearRateLimited, person, Unanswered } from "./problem.ts";
 import { linearFollowupOperations } from "./linear-followup.ts";
+import {
+  type LinearJson as Json,
+  linearEpochMs as epochMs,
+  linearNodes as nodesOf,
+  linearObj as obj,
+  linearStr as str,
+  sendLinearMutation,
+  verifyLinearTeam,
+} from "./linear-graphql.ts";
 import type { Written } from "./tracker.ts";
 
 type SnapshotTracker = NonNullable<WorkerSnapshotFile["tracker"]>;
 type SnapshotComment = NonNullable<SnapshotTracker["comments"]>[number];
 type SnapshotLink = NonNullable<SnapshotTracker["links"]>[number];
 type SnapshotAttachment = NonNullable<SnapshotTracker["attachments"]>[number];
-type Json = Readonly<Record<string, unknown>>;
 
 const DEADLINE_MS = 20_000;
 const UNDO_READ_MS = 5_000;
@@ -295,23 +303,6 @@ const COMMENT_MUTATION = `mutation JigLinearComment($id: String!, $issueId: Stri
   }
 }`;
 
-const obj = (value: unknown): Json =>
-  typeof value === "object" && value !== null ? (value as Json) : {};
-const nodesOf = (value: unknown): readonly Json[] => {
-  const nodes = obj(value).nodes;
-  return Array.isArray(nodes) ? nodes.map(obj) : [];
-};
-const str = (value: unknown): string =>
-  typeof value === "string" ? value : "";
-
-function epochMs(value: unknown): number {
-  try {
-    return Temporal.Instant.from(str(value)).epochMilliseconds;
-  } catch {
-    throw new Unanswered("Linear did not report a valid timestamp");
-  }
-}
-
 function parseStates(value: unknown): LinearWorkflowState[] {
   return nodesOf(value).flatMap((node) => {
     const id = str(node.id);
@@ -528,25 +519,18 @@ export function linearClient(
     teamId: string,
     itemId: string,
   ) {
-    if (answer.status !== 200 || answer.hasErrors || !answer.data)
-      throw new ProgramFailed(
-        `Linear refused to read issue ${itemId} (status ${answer.status})`,
-      );
-    if (str(obj(answer.data.organization).id) !== organizationId)
-      throw new ProgramFailed(
-        "The Linear token belongs to another organization",
-      );
-    const team = obj(answer.data.team);
-    if (str(team.id) !== teamId)
-      throw new ProgramFailed(
-        `Linear team ${teamId} is not visible in organization ${organizationId}`,
-      );
+    const { team, viewer } = verifyLinearTeam(
+      answer,
+      organizationId,
+      teamId,
+      `issue ${itemId}`,
+    );
     const node = nodesOf(team.issues)[0];
     if (!node || str(node.id) !== itemId)
       throw new ProgramFailed(
         `Linear issue ${itemId} does not belong to team ${teamId}`,
       );
-    return { team, node, viewer: obj(answer.data.viewer) };
+    return { team, node, viewer };
   }
 
   function buildSnapshotIssue(
@@ -707,22 +691,15 @@ export function linearClient(
     nested: "issue" | "comment",
     signal?: AbortSignal,
   ): Promise<Written> {
-    if (signal?.aborted)
-      throw new ProgramFailed("Stopped before the Linear write");
-    // A stop waits for the answer: a write cut off under way may have happened,
-    // and only a person could settle it.
-    const answer = await graphql(query, variables);
-    if (answer.status >= 400 && answer.status < 500 && answer.status !== 408)
-      return { refused: answer.status };
-    if (answer.status !== 200 || answer.hasErrors || !answer.data)
-      throw new Unanswered(
-        `Linear mutation answer was ambiguous (status ${answer.status})`,
-      );
-    const result = obj(answer.data[field]);
-    if (result.success === false) return { refused: 400 };
-    if (result.success !== true)
-      throw new Unanswered("Linear mutation did not confirm success");
-    const record = obj(result[nested]);
+    const sent = await sendLinearMutation(
+      graphql,
+      query,
+      variables,
+      field,
+      signal,
+    );
+    if ("refused" in sent) return sent;
+    const record = obj(sent.result[nested]);
     return { revision: epochMs(record.updatedAt) };
   }
 

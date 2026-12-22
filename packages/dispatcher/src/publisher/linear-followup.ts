@@ -1,11 +1,20 @@
 // Scope: filing a Linear follow-up issue and finding it again by its hidden
 // mark. The issue goes in the source issue's team, in triage or backlog,
-// unassigned and with no label, and is related to the source issue.
+// unassigned and with no label, and is related to the source issue before the
+// filing counts as complete.
 import { ProgramFailed } from "../host/process.ts";
+import {
+  type LinearGraphql,
+  type LinearJson,
+  linearEpochMs,
+  linearNodes,
+  linearObj,
+  linearStr,
+  sendLinearMutation,
+  verifyLinearTeam,
+} from "./linear-graphql.ts";
 import { Unanswered } from "./problem.ts";
 import type { ObservedWrite, Written } from "./tracker.ts";
-
-type Json = Readonly<Record<string, unknown>>;
 
 interface LinearFollowupState {
   readonly id: string;
@@ -17,19 +26,9 @@ interface FollowupRead {
   readonly teamStates: readonly LinearFollowupState[];
 }
 
-type Graphql = (
-  query: string,
-  variables: Record<string, unknown>,
-  limits?: { readonly signal?: AbortSignal; readonly timeoutMs?: number },
-) => Promise<{
-  readonly status: number;
-  readonly data?: Json;
-  readonly hasErrors: boolean;
-}>;
-
 interface LinearFollowupOptions {
   readonly organizationId: string;
-  readonly graphql: Graphql;
+  readonly graphql: LinearGraphql;
   readonly readIssue: (
     teamId: string,
     itemId: string,
@@ -39,6 +38,13 @@ interface LinearFollowupOptions {
       readonly timeoutMs?: number;
     },
   ) => Promise<FollowupRead>;
+}
+
+interface FoundFollowup {
+  readonly id: string;
+  readonly url: string;
+  readonly revision: number;
+  readonly related: boolean;
 }
 
 const ISSUE_CREATE_MUTATION = `mutation JigLinearCreateFollowup($input: IssueCreateInput!) {
@@ -57,28 +63,25 @@ const FILED_QUERY = `query JigHostLinearFiled($team: String!, $mark: String!) {
   team(id: $team) {
     id
     issues(first: 50, includeArchived: true, filter: { description: { containsIgnoreCase: $mark } }) {
-      nodes { id identifier url description updatedAt }
+      nodes {
+        id
+        identifier
+        url
+        description
+        updatedAt
+        relations(first: 50) {
+          nodes { type relatedIssue { id } }
+          pageInfo { hasNextPage }
+        }
+        inverseRelations(first: 50) {
+          nodes { type issue { id } }
+          pageInfo { hasNextPage }
+        }
+      }
       pageInfo { hasNextPage }
     }
   }
 }`;
-
-const obj = (value: unknown): Json =>
-  typeof value === "object" && value !== null ? (value as Json) : {};
-const nodesOf = (value: unknown): readonly Json[] => {
-  const nodes = obj(value).nodes;
-  return Array.isArray(nodes) ? nodes.map(obj) : [];
-};
-const str = (value: unknown): string =>
-  typeof value === "string" ? value : "";
-
-function epochMs(value: unknown): number {
-  try {
-    return Temporal.Instant.from(str(value)).epochMilliseconds;
-  } catch {
-    throw new Unanswered("Linear did not report a valid timestamp");
-  }
-}
 
 /** The workflow state for a filed follow-up: triage when the team has it,
  * otherwise backlog. */
@@ -91,82 +94,119 @@ function resolveFollowupState(
   );
 }
 
+const hasMorePages = (connection: unknown): boolean =>
+  linearObj(linearObj(connection).pageInfo).hasNextPage === true;
+
+/** Whether `node` has a `related` relation with `relatedIssueId` in either direction. */
+function isRelatedTo(node: LinearJson, relatedIssueId: string): boolean {
+  const forward = linearNodes(node.relations).some(
+    (rel) =>
+      linearStr(rel.type) === "related" &&
+      linearStr(linearObj(rel.relatedIssue).id) === relatedIssueId,
+  );
+  if (forward) return true;
+  const inverse = linearNodes(node.inverseRelations).some(
+    (rel) =>
+      linearStr(rel.type) === "related" &&
+      linearStr(linearObj(rel.issue).id) === relatedIssueId,
+  );
+  if (inverse) return true;
+  if (hasMorePages(node.relations) || hasMorePages(node.inverseRelations))
+    throw new Unanswered(
+      "Linear follow-up issue has more relations than one page",
+    );
+  return false;
+}
+
+const observedFollowup = ({
+  revision,
+  url,
+}: Pick<FoundFollowup, "revision" | "url">): ObservedWrite => ({
+  revision,
+  ...(url ? { url } : {}),
+});
+
 export function linearFollowupOperations({
   organizationId,
   graphql,
   readIssue,
 }: LinearFollowupOptions) {
-  async function sendMutation(
-    query: string,
-    variables: Record<string, unknown>,
-    field: "issueCreate" | "issueRelationCreate",
-    signal?: AbortSignal,
-  ): Promise<{ readonly refused: number } | { readonly result: Json }> {
-    if (signal?.aborted)
-      throw new ProgramFailed("Stopped before the Linear write");
-    const answer = await graphql(query, variables);
-    if (answer.status >= 400 && answer.status < 500 && answer.status !== 408)
-      return { refused: answer.status };
-    if (answer.status !== 200 || answer.hasErrors || !answer.data)
-      throw new Unanswered(
-        `Linear mutation answer was ambiguous (status ${answer.status})`,
-      );
-    const result = obj(answer.data[field]);
-    if (result.success === false) return { refused: 400 };
-    if (result.success !== true)
-      throw new Unanswered("Linear mutation did not confirm success");
-    return { result };
-  }
-
-  async function filed(
+  async function findFiled(
     teamId: string,
+    relatedIssueId: string,
     mark: string,
-    _sinceMs: number,
     signal?: AbortSignal,
-  ): Promise<ObservedWrite | undefined> {
+  ): Promise<FoundFollowup | undefined> {
     const answer = await graphql(
       FILED_QUERY,
       { team: teamId, mark },
       signal && { signal },
     );
-    if (answer.status !== 200 || answer.hasErrors || !answer.data)
-      throw new ProgramFailed(
-        `Linear refused to read issues of team ${teamId} (status ${answer.status})`,
-      );
-    if (str(obj(answer.data.organization).id) !== organizationId)
-      throw new ProgramFailed(
-        "The Linear token belongs to another organization",
-      );
-    const team = obj(answer.data.team);
-    if (str(team.id) !== teamId)
-      throw new ProgramFailed(
-        `Linear team ${teamId} is not visible in organization ${organizationId}`,
-      );
-    const node = nodesOf(team.issues).find((issue) =>
-      str(issue.description).includes(mark),
+    const { team } = verifyLinearTeam(
+      answer,
+      organizationId,
+      teamId,
+      `issues of team ${teamId}`,
     );
-    if (!node) return undefined;
-    const url = str(node.url).trim();
-    return {
-      revision: epochMs(node.updatedAt),
-      ...(url ? { url } : {}),
-    };
+    const matches = linearNodes(team.issues).filter((issue) =>
+      linearStr(issue.description).includes(mark),
+    );
+    if (matches.length === 0) {
+      if (hasMorePages(team.issues))
+        throw new Unanswered(
+          "Linear returned more matching issues than one page",
+        );
+      return undefined;
+    }
+    const evaluated = matches.map((node) => {
+      const id = linearStr(node.id);
+      if (!id)
+        throw new Unanswered("Linear did not report the filed follow-up issue");
+      return {
+        id,
+        url: linearStr(node.url).trim(),
+        revision: linearEpochMs(node.updatedAt),
+        related: isRelatedTo(node, relatedIssueId),
+      };
+    });
+    const related = evaluated.find((one) => one.related);
+    if (related) return related;
+    if (hasMorePages(team.issues))
+      throw new Unanswered(
+        "Linear returned more matching issues than one page",
+      );
+    return evaluated[0];
   }
 
-  async function createFollowup(
+  async function filed(
+    teamId: string,
+    relatedIssueId: string,
+    mark: string,
+    _sinceMs: number,
+    signal?: AbortSignal,
+  ): Promise<ObservedWrite | undefined> {
+    const found = await findFiled(teamId, relatedIssueId, mark, signal);
+    return found?.related ? observedFollowup(found) : undefined;
+  }
+
+  async function ensureIssue(
     teamId: string,
     relatedIssueId: string,
     title: string,
     body: string,
+    mark: string,
     signal?: AbortSignal,
-  ): Promise<Written> {
+  ): Promise<FoundFollowup | { readonly refused: number }> {
+    const existing = await findFiled(teamId, relatedIssueId, mark, signal);
+    if (existing) return existing;
     const read = await readIssue(teamId, relatedIssueId, {
       openOnly: false,
       ...(signal && { signal }),
     });
     const state = resolveFollowupState(read.teamStates);
     if (!state) return { refused: 400 };
-    const made = await sendMutation(
+    const made = await sendLinearMutation(
+      graphql,
       ISSUE_CREATE_MUTATION,
       {
         input: {
@@ -180,29 +220,59 @@ export function linearFollowupOperations({
       "issueCreate",
       signal,
     );
-    if ("refused" in made) return { refused: made.refused };
-    const issue = obj(made.result.issue);
-    const id = str(issue.id);
-    const url = str(issue.url).trim();
+    if ("refused" in made) return made;
+    const issue = linearObj(made.result.issue);
+    const id = linearStr(issue.id);
+    const url = linearStr(issue.url).trim();
     if (!id || !url)
       throw new Unanswered("Linear did not report the filed follow-up issue");
-    const related = await sendMutation(
+    return {
+      id,
+      url,
+      revision: linearEpochMs(issue.updatedAt),
+      related: false,
+    };
+  }
+
+  async function createFollowup(
+    teamId: string,
+    relatedIssueId: string,
+    title: string,
+    body: string,
+    mark: string,
+    signal?: AbortSignal,
+  ): Promise<Written> {
+    const target = await ensureIssue(
+      teamId,
+      relatedIssueId,
+      title,
+      body,
+      mark,
+      signal,
+    );
+    if ("refused" in target) return target;
+    if (target.related) return observedFollowup(target);
+    const related = await sendLinearMutation(
+      graphql,
       RELATION_CREATE_MUTATION,
       {
         input: {
           issueId: relatedIssueId,
-          relatedIssueId: id,
+          relatedIssueId: target.id,
           type: "related",
         },
       },
       "issueRelationCreate",
       signal,
     );
-    if ("refused" in related)
+    if ("refused" in related) {
+      const rechecked = await findFiled(teamId, relatedIssueId, mark, signal);
+      if (rechecked?.related) return observedFollowup(rechecked);
       throw new ProgramFailed(
         `Linear refused to relate the filed follow-up (status ${related.refused})`,
       );
-    return { revision: epochMs(issue.updatedAt), url };
+    }
+    return observedFollowup(target);
   }
 
   return { filed, createFollowup };

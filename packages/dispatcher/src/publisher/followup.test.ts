@@ -417,6 +417,29 @@ test("what a Linear merge leaves for later is filed and linked in its comment", 
   });
 });
 
+test("a Linear retry keeps newly discovered deferrals when an earlier try filed an issue", async () => {
+  const item = { sourceInstanceId: "org", itemId: "12" };
+  const { filed } = marksOf(scratch, REPO, 41, MERGE);
+  const { actions, body, leftOut, writes } = await prepare(
+    [
+      {
+        ...item,
+        action: "create-followup",
+        title: "Second",
+        comment: "Found later.",
+      },
+      { ...item, action: "comment", comment: "Merged." },
+    ],
+    { issueWorkId: "issue:org:team:12", marks: [filed("First")] },
+  );
+  expect(actions).toEqual(["comment"]);
+  expect(body).toContain("Left for later, and not filed as an issue:");
+  expect(body).toContain("### Second\n\nFound later.");
+  expect(writes[0]).toBeDefined();
+  expect("filedLink" in (writes[0] ?? {})).toBe(false);
+  expect(leftOut).toContainEqual(expect.stringContaining('"Second"'));
+});
+
 const PARKING = `issue_tracker:
   states: { in_progress: "state:doing", ops_pending: "state:ops-pending" }
 `;

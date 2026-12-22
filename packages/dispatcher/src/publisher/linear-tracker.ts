@@ -17,6 +17,7 @@ import { type PublisherSettings, tokenUse } from "./settings.ts";
 import {
   githubMergeReader,
   githubTracker,
+  type ObservedWrite,
   type Tracker,
   type Written,
 } from "./tracker.ts";
@@ -110,13 +111,18 @@ function linearFollowupTracker(
       client.commented(teamId, number, mark),
 
     filed: (mark: string, sinceMs: number, signal?: AbortSignal) =>
-      client.filed(teamId, mark, sinceMs, signal),
+      client.filed(teamId, itemId, mark, sinceMs, signal),
 
     comment: (number: string, body: string, mark: string): Promise<Written> =>
       client.comment(teamId, number, body, mark),
 
-    file: (title: string, body: string): Promise<Written> =>
-      client.createFollowup(teamId, itemId, title, body),
+    file: (
+      title: string,
+      body: string,
+      mark: string,
+      signal?: AbortSignal,
+    ): Promise<Written> =>
+      client.createFollowup(teamId, itemId, title, body, mark, signal),
 
     canPark: (number: string, state: string) =>
       client.canPark(teamId, number, state),
@@ -221,7 +227,21 @@ export function followupTrackerFor(
   };
 }
 
-export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
+export type FollowupTracker = Omit<
+  Tracker,
+  "issue" | "close" | "comment" | "filed" | "file"
+> & {
+  readonly filed: (
+    mark: string,
+    sinceMs: number,
+    signal?: AbortSignal,
+  ) => Promise<ObservedWrite | undefined>;
+  readonly file: (
+    title: string,
+    body: string,
+    mark: string,
+    signal?: AbortSignal,
+  ) => Promise<Written>;
   readonly comment: (
     number: string,
     body: string,

@@ -261,6 +261,7 @@ async function carryTrackerWrite(
       },
       guard?.beforeReserve,
     );
+    if (!written) await work.pause.answered(seen);
     return { ...(written ? { written } : {}) };
   } catch (error) {
     const why = error instanceof PublicationProblem && stays ? stays : error;
@@ -273,6 +274,34 @@ const escapeLinkText = (text: string) => text.replace(/[\\[\]]/g, "\\$&");
 
 const filedLink = (title: string, url: string) =>
   `Left for later, filed as [${escapeLinkText(title)}](${url}).`;
+
+function commentWithFiledLink(
+  write: TrackerWrite,
+  filedUrl: string | undefined,
+): TrackerWrite {
+  if (write.action !== "comment" || !write.filedLink || !filedUrl) return write;
+  const { block, title } = write.filedLink;
+  return {
+    ...write,
+    body: write.body.replace(block, () => filedLink(title, filedUrl)),
+  };
+}
+
+function refusedFilingNote(
+  write: TrackerWrite,
+  followup: PreparedFollowup,
+  error: unknown,
+): string | undefined {
+  if (write.action !== "create-followup") return undefined;
+  if (!(error instanceof PublicationProblem)) return undefined;
+  if (publicationRefusalCode(error.message) !== "write-refused")
+    return undefined;
+  const hasFallback = followup.writes.some(
+    (one) => one.action === "comment" && one.filedLink,
+  );
+  if (!hasFallback) return undefined;
+  return `create-followup: "${write.title}" was not filed: ${error.message}`;
+}
 
 /** Make the writes of a follow-up in order. A reverted merge closes nothing. */
 export async function carryFollowup(
@@ -287,9 +316,7 @@ export async function carryFollowup(
     ...(leftOut.length ? { leftOut } : {}),
     ...(undone ? { undone } : {}),
   });
-  let filedUrl = followup.priorWrites?.find(
-    ({ action }) => action === "create-followup",
-  )?.url;
+  let filedUrl: string | undefined;
   for (const receipt of followup.priorWrites ?? [])
     work.publication.recordFollowup(receipt);
   // Legacy preparations can contain several filings. A fresh preparation
@@ -303,16 +330,7 @@ export async function carryFollowup(
       "Prepare the follow-up again to combine its deferrals",
     );
   for (const write of followup.writes) {
-    const actual =
-      write.action === "comment" && write.filedLink && filedUrl
-        ? {
-            ...write,
-            body: write.body.replace(
-              write.filedLink.block,
-              filedLink(write.filedLink.title, filedUrl),
-            ),
-          }
-        : write;
+    const actual = commentWithFiledLink(write, filedUrl);
     try {
       const result = await carryTrackerWrite(
         work,
@@ -325,20 +343,9 @@ export async function carryFollowup(
       if (write.action === "create-followup" && result.written?.url)
         filedUrl = result.written.url;
     } catch (error) {
-      if (
-        write.action === "create-followup" &&
-        followup.writes.some(
-          (one) => one.action === "comment" && one.filedLink,
-        ) &&
-        error instanceof PublicationProblem &&
-        publicationRefusalCode(error.message) === "write-refused"
-      ) {
-        leftOut.push(
-          `create-followup: "${write.title}" was not filed: ${error.message}`,
-        );
-        continue;
-      }
-      throw error;
+      const note = refusedFilingNote(write, followup, error);
+      if (!note) throw error;
+      leftOut.push(note);
     }
   }
   return ended();

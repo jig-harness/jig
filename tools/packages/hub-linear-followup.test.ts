@@ -3,12 +3,15 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { marksOf } from "../../packages/dispatcher/src/publisher/marks.ts";
+import { publisherDirectory } from "../../packages/dispatcher/src/publisher/publications.ts";
 import {
   HOST_PACKAGE,
   openE2eWorld,
   runChildHost,
 } from "./hub-linear-e2e-world.ts";
 import {
+  makeLinearIssue,
   REPO,
   REPO_ID,
   seedLinearPickup,
@@ -32,10 +35,10 @@ async function mergedPull(world: World) {
   expectSpawnExit(pickup, 0, "pickup child");
   const [pull] = world.forge.pulls;
   if (!pull) throw new Error("No pull request was opened");
-  world.tracker.merge(pull.number, "squash");
+  const mergeSha = world.tracker.merge(pull.number, "squash");
   await world.recordMergedPr(pull.number);
   await world.offerFollowup(pull.number);
-  return { issue, pull, common };
+  return { issue, pull, mergeSha, common };
 }
 
 test("a Linear follow-up files one related issue without pickup labels and links it in the comment", async () => {
@@ -138,4 +141,212 @@ test("a refused Linear filing leaves the comment listing what was left and the r
   expect(row.summary).toContain("Left out: create-followup");
   expect(row.summary).toContain("was not filed");
   expect(row.summary).toContain("Linear answered 400");
+}, 60_000);
+
+async function waitForEscalated(
+  world: World,
+  finished: Promise<unknown>,
+  timeoutMs = 15_000,
+): Promise<string> {
+  const deadline = performance.now() + timeoutMs;
+  let ended = false;
+  void finished.then(() => {
+    ended = true;
+  });
+  while (performance.now() < deadline) {
+    const [reservationId] = world.hub.hub.escalatedEffects();
+    if (reservationId) return reservationId;
+    if (ended)
+      throw new Error(
+        "Host finished without escalating the incomplete Linear filing",
+      );
+    await Bun.sleep(25);
+  }
+  throw new Error("Timed out waiting for escalated Linear filing effect");
+}
+
+async function resolveEscalatedAbsent(world: World, reservationId: string) {
+  const described = world.hub.hub.describedEffect(reservationId);
+  if (!described) throw new Error(`Unknown reservation ${reservationId}`);
+  const result = await world.hub.hub.resolveEffect({
+    reservationId,
+    invocationId: described.invocationId,
+    operatorId: "operator",
+    externalCheckSummary: "Linear shows the issue without its relation.",
+    senderExclusionProof: "The previous host attempt stopped.",
+    destinationExclusionProof: "No relation exists on Linear.",
+    decision: "absent",
+  });
+  expect(result.ok).toBe(true);
+}
+
+test("a host killed after issueCreate reconciles the missing relation without filing a second issue", async () => {
+  await using world = await openE2eWorld(false);
+  const { issue, common } = await mergedPull(world);
+  let pid: number | undefined;
+  let killed = false;
+  world.linear.setOnAfterIssueCreate(() => {
+    if (killed || pid === undefined) return;
+    killed = true;
+    process.kill(pid, "SIGKILL");
+  });
+  const first = await runChildHost(
+    { ...common, mode: "followup", followupComment: "Merged." },
+    { onSpawn: (child) => (pid = child.pid) },
+  );
+  expect(killed).toBe(true);
+  expect(first.killed).toBe(true);
+  world.linear.setOnAfterIssueCreate(undefined);
+  expect(world.linear.mutations.createIssues).toBe(1);
+  expect(world.linear.mutations.relationCreates).toBe(0);
+  expect(issue.relations).toEqual([]);
+
+  let child: Bun.Subprocess | undefined;
+  const resumed = runChildHost(
+    { ...common, mode: "recover", maxSleepMs: 25 },
+    { onSpawn: (proc) => (child = proc) },
+  );
+  try {
+    const reservationId = await waitForEscalated(world, resumed);
+    expect(world.linear.mutations.commentCreates).toBe(0);
+    expect(issue.relations).toEqual([]);
+
+    await resolveEscalatedAbsent(world, reservationId);
+    const outcome = await resumed;
+    expectSpawnExit(
+      outcome,
+      0,
+      "followup recovery after relation reconciliation",
+    );
+  } catch (error) {
+    child?.kill("SIGKILL");
+    await resumed.catch(() => undefined);
+    throw error;
+  }
+  expect(world.linear.mutations.createIssues).toBe(1);
+  expect(world.linear.mutations.relationCreates).toBe(1);
+  expect(world.linear.mutations.commentCreates).toBe(1);
+  expect(world.linear.mutations.settleStateUpdates).toBe(1);
+  const filed = [...world.linear.issues.values()].find(
+    (one) => one.title === "Deferred item",
+  );
+  expect(filed).toBeDefined();
+  expect(issue.relations).toContainEqual(
+    expect.objectContaining({ type: "related", issueId: filed?.id }),
+  );
+  expect(issue.comments.at(-1)?.body).toContain(filed?.url ?? "");
+  expect(issue.state.name).toBe("Done");
+}, 60_000);
+
+test("a refused Linear relation creation is not treated as applied and reconciles on retry", async () => {
+  await using world = await openE2eWorld(false);
+  const { issue, common } = await mergedPull(world);
+  world.linear.answerEarly((query) =>
+    query.includes("issueRelationCreate")
+      ? Response.json({ data: { issueRelationCreate: { success: false } } })
+      : undefined,
+  );
+  let child: Bun.Subprocess | undefined;
+  const running = runChildHost(
+    {
+      ...common,
+      mode: "followup",
+      followupComment: "Merged.",
+      maxSleepMs: 25,
+    },
+    { onSpawn: (proc) => (child = proc) },
+  );
+  try {
+    const reservationId = await waitForEscalated(world, running);
+    expect(world.linear.mutations.createIssues).toBe(1);
+    expect(world.linear.mutations.relationCreates).toBe(0);
+    expect(world.linear.mutations.commentCreates).toBe(0);
+    expect(issue.relations).toEqual([]);
+
+    world.linear.answerEarly(undefined);
+    await resolveEscalatedAbsent(world, reservationId);
+    const outcome = await running;
+    expectSpawnExit(outcome, 0, "followup after relation retry");
+  } catch (error) {
+    child?.kill("SIGKILL");
+    await running.catch(() => undefined);
+    throw error;
+  }
+  expect(world.linear.mutations.createIssues).toBe(1);
+  expect(world.linear.mutations.relationCreates).toBe(1);
+  const filed = [...world.linear.issues.values()].find(
+    (one) => one.title === "Deferred item",
+  );
+  expect(issue.relations).toContainEqual(
+    expect.objectContaining({ type: "related", issueId: filed?.id }),
+  );
+  expect(issue.comments.at(-1)?.body).toContain(filed?.url ?? "");
+  expect(issue.state.name).toBe("Done");
+}, 60_000);
+
+test("a lost response after Linear relation creation still settles and links the filed issue", async () => {
+  await using world = await openE2eWorld(false);
+  const { issue, common } = await mergedPull(world);
+  let dropped = false;
+  world.linear.setAfterRelationResponse(() => {
+    if (dropped) return undefined;
+    dropped = true;
+    return Response.json({ errors: [{ message: "lost" }] }, { status: 500 });
+  });
+  const outcome = await runChildHost({
+    ...common,
+    mode: "followup",
+    followupComment: "Merged.",
+  });
+  expectSpawnExit(outcome, 0, "followup with lost relation reply");
+  expect(dropped).toBe(true);
+  expect(world.linear.mutations.createIssues).toBe(1);
+  expect(world.linear.mutations.relationCreates).toBe(1);
+  const filed = [...world.linear.issues.values()].find(
+    (one) => one.title === "Deferred item",
+  );
+  expect(filed).toBeDefined();
+  expect(issue.comments.at(-1)?.body).toContain(filed?.url ?? "");
+  expect(issue.comments.at(-1)?.body).not.toContain("not filed as an issue");
+  expect(issue.state.name).toBe("Done");
+}, 60_000);
+
+test("a Linear follow-up retry preserves newly discovered deferrals when a prior issue already exists", async () => {
+  await using world = await openE2eWorld(false);
+  const { issue, pull, mergeSha, common } = await mergedPull(world);
+  const marks = marksOf(
+    publisherDirectory(world.stateDir),
+    REPO,
+    pull.number,
+    mergeSha,
+  );
+  const prior = makeLinearIssue("lin-900", {
+    identifier: "ENG-900",
+    title: "Earlier deferral",
+    description: `Earlier work.\n\n${marks.filed("Earlier deferral")}`,
+    inverseRelations: [
+      {
+        type: "related",
+        issueId: issue.id,
+        identifier: issue.identifier,
+        title: issue.title,
+        url: issue.url,
+        teamId: TEAM_A,
+      },
+    ],
+  });
+  world.linear.issues.set(prior.id, prior);
+  const outcome = await runChildHost({
+    ...common,
+    mode: "followup",
+    followupComment: "Merged retry.",
+  });
+  expectSpawnExit(outcome, 0, "followup retry with prior Linear filing");
+  expect(world.linear.mutations.createIssues).toBe(0);
+  expect(world.linear.mutations.commentCreates).toBe(1);
+  const comment = issue.comments.at(-1)?.body ?? "";
+  expect(comment).toContain("Left for later, and not filed as an issue:");
+  expect(comment).toContain("### Deferred item\n\nLeft for later.");
+  expect(comment).not.toContain(prior.url);
+  expect(issue.state.name).toBe("Done");
 }, 60_000);

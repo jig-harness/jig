@@ -216,6 +216,12 @@ export function startStandInLinearServer(
   let onAfterFollowupFile:
     | ((details: { readonly issueId: string }) => Promise<void> | void)
     | undefined;
+  let onAfterIssueCreate:
+    | ((details: { readonly issueId: string }) => Promise<void> | void)
+    | undefined;
+  let afterRelationResponse:
+    | ((details: { readonly issueId: string }) => Response | undefined)
+    | undefined;
   let keepsHiddenText = true;
   let onBeforeRead: (() => void) | undefined;
 
@@ -465,6 +471,7 @@ export function startStandInLinearServer(
     };
     issues.set(id, found);
     mutations.createIssues += 1;
+    await onAfterIssueCreate?.({ issueId: found.id });
     return Response.json({
       data: {
         organization: { id: org.orgId },
@@ -518,6 +525,8 @@ export function startStandInLinearServer(
     source.updatedAt = nextIso();
     mutations.relationCreates += 1;
     await onAfterFollowupFile?.({ issueId: source.id });
+    const override = afterRelationResponse?.({ issueId: source.id });
+    if (override) return override;
     return Response.json({
       data: {
         organization: { id: org.orgId },
@@ -680,6 +689,20 @@ export function startStandInLinearServer(
               url: issue.url,
               description: issue.description,
               updatedAt: issue.updatedAt,
+              relations: {
+                nodes: issue.relations.map((r) => ({
+                  type: r.type,
+                  relatedIssue: { id: r.issueId },
+                })),
+                pageInfo: { hasNextPage: false },
+              },
+              inverseRelations: {
+                nodes: issue.inverseRelations.map((r) => ({
+                  type: r.type,
+                  issue: { id: r.issueId },
+                })),
+                pageInfo: { hasNextPage: false },
+              },
             })),
             pageInfo: { hasNextPage: false },
           },
@@ -767,6 +790,12 @@ export function startStandInLinearServer(
     },
     setOnAfterFollowupFile(fn: typeof onAfterFollowupFile) {
       onAfterFollowupFile = fn;
+    },
+    setOnAfterIssueCreate(fn: typeof onAfterIssueCreate) {
+      onAfterIssueCreate = fn;
+    },
+    setAfterRelationResponse(fn: typeof afterRelationResponse) {
+      afterRelationResponse = fn;
     },
     async [Symbol.asyncDispose]() {
       await server.stop(true);
