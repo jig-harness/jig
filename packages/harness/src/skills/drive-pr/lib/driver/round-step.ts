@@ -96,8 +96,9 @@ async function stopHitlParked(
     "  verified repository writer. Once every one is answered, re-arm: the re-arm unparks",
   );
   console.error("  them and hands the answers to the first round:");
+  const rearm = context.rearmAgent ?? context.agent;
   console.error(
-    `    ${armCommand(driveTs, context.pr, passBotsOnly(context.agent), "", context.agent)}`,
+    `    ${armCommand(driveTs, context.pr, passBotsOnly(rearm), "", rearm, context.passModel)}`,
   );
   // A park is a finished drive too, and the one whose cost a human is
   // about to weigh by hand — so it gets the same economy block the

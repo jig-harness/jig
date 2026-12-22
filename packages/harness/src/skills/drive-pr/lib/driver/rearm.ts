@@ -91,9 +91,10 @@ export { humanVerdictNotice, NOTICE_MAX } from "./human-answer-notice.ts";
 /**
  * The arm command, in the drive's own mode, for a person to copy: with the
  * drive's own pass command when `agent` holds it (the driver passes the
- * command it runs, whose `--model` names the pass model), else the documented
- * Claude Code one with its pass role, to which `drive.ts` adds the configured
- * model.
+ * command with decided pass arguments and only a model the caller named,
+ * never a synthesized default, plus `passModel` as `--pass-model` when set),
+ * else the documented Claude Code one with its pass role, to which `drive.ts`
+ * adds the configured model.
  */
 export function armCommand(
   driveTs: string,
@@ -101,14 +102,19 @@ export function armCommand(
   botsOnly: boolean,
   extra = "",
   agent: readonly string[] = [],
+  passModel?: string,
 ): string {
   const mode = botsOnly ? " --bots-only" : "";
+  const modelFlag =
+    agent.length > 0 && passModel !== undefined
+      ? ` --pass-model ${shellQuote(passModel)}`
+      : "";
   const pinned = pinsEmptyPassArgs(agent) ? " --pass-args ''" : "";
   const pass =
     agent.length > 0
       ? agent.map(shellQuote).join(" ")
       : defaultPass(pr, botsOnly);
-  return `${scriptCommand(driveTs)} ${pr}${extra}${pinned}${mode} -- ${pass}`;
+  return `${scriptCommand(driveTs)} ${pr}${extra}${modelFlag}${pinned}${mode} -- ${pass}`;
 }
 
 /** The default harness's documented pass command, as a printed command line (`claude -p "<prompt>"`). */
@@ -129,11 +135,17 @@ export function quotaRefusal(
   state: DriveState | null,
   agent: string[],
   windowReopened: boolean,
+  passModel?: string,
 ): number | undefined {
   if (state === null) return undefined;
   return (
-    admitQuotaRearm(state, agent, windowReopened, Temporal.Now.instant()) ??
-    undefined
+    admitQuotaRearm(
+      state,
+      agent,
+      windowReopened,
+      Temporal.Now.instant(),
+      passModel,
+    ) ?? undefined
   );
 }
 
@@ -182,6 +194,7 @@ function admitQuotaRearm(
   agent: string[],
   windowReopened: boolean,
   now: Temporal.Instant,
+  passModel?: string,
 ): number | null {
   const park = state.quotaPark;
   if (park === null) return null;
@@ -204,7 +217,7 @@ function admitQuotaRearm(
     );
     return null;
   }
-  return rearmByAccount(state, park, agent);
+  return rearmByAccount(state, park, agent, passModel);
 }
 
 /**
@@ -216,6 +229,7 @@ function rearmByAccount(
   state: DriveState,
   park: NonNullable<DriveState["quotaPark"]>,
   agent: string[],
+  passModel?: string,
 ): number | null {
   const pr = String(state.pr);
   const identity = resolveAccountIdentity(agent);
@@ -239,7 +253,7 @@ function rearmByAccount(
     "whose pass bills another account, or after the reset. --window-reopened only if a person",
     "knows the window has reopened: an agent never passes it.",
     `The wall belongs to account ${wall ?? "unrecorded"}. From a session whose pass bills another account:`,
-    `  ${armCommand(driveTs, pr, passBotsOnly(agent), "", agent)}`,
+    `  ${armCommand(driveTs, pr, passBotsOnly(agent), "", agent, passModel)}`,
   ])
     console.error(line);
   return QUOTA_PARKED_EXIT;

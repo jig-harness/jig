@@ -163,6 +163,10 @@ export async function verifyCarriedBacklog(
         backlogVerificationTimeoutSeconds(),
       ),
     () => stopAtWallClock(context),
+    {
+      agent: context.rearmAgent ?? context.agent,
+      passModel: context.passModel,
+    },
   );
   if (!result.dispatched) {
     await releaseBacklogVerification(context.pr, witness.head);

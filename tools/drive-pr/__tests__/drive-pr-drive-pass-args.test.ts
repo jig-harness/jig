@@ -220,14 +220,7 @@ describe("the pass arguments", () => {
 
   it("prints a re-arm command that carries the words, and running it keeps them after the setting is gone", async () => {
     const printed = await parkedRearm(["claude", "-p", PROMPT], SETTING);
-    expect(printed.agent).toEqual([
-      "claude",
-      "--model",
-      "sonnet",
-      ...BYPASS,
-      "-p",
-      PROMPT,
-    ]);
+    expect(printed.agent).toEqual(["claude", ...BYPASS, "-p", PROMPT]);
     const again = await dryRun(printed.agent, printed.flags);
     expect(wouldRun(again.stderr)).toBe(
       `claude --model sonnet --permission-mode bypassPermissions -p ${PROMPT}`,

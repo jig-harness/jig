@@ -228,6 +228,7 @@ export async function runRepairPass(
   ci: RepairCi = {},
   deadlineSec: number | (() => number) = passTimeoutSeconds(),
   stopBeforeSpawn?: () => Promise<number> | null,
+  rearm?: { agent: string[]; passModel?: string | undefined },
 ): Promise<RepairDispatch> {
   // One more refresh, immediately before THIS spawn — not only at the PRIOR
   // pass's exit, below: the only other call in this function ran AFTER
@@ -362,7 +363,13 @@ export async function runRepairPass(
     res,
     task,
     { since: passStartedAt, snapshot: preexisting, prepared },
-    { pr, agent, identity, mailboxCheckpoint },
+    {
+      pr,
+      agent: rearm?.agent ?? agent,
+      passModel: rearm?.passModel,
+      identity,
+      mailboxCheckpoint,
+    },
   );
   if (signedOut !== null)
     return { dispatched: false, resumed: false, code: signedOut };

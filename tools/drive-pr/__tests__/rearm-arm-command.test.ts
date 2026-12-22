@@ -39,4 +39,24 @@ describe("armCommand", () => {
       `bun /s/drive.ts 7 --bots-only -- claude -p "${passPrompt("claude", 7)}"`,
     );
   });
+
+  it("carries --pass-model before -- when set alongside a pass command, and omits it on fallback", () => {
+    expect(
+      armCommand(
+        "/s/drive.ts",
+        "7",
+        true,
+        " --take-over",
+        ["claude", "-p", "/jig:drive-pr --bots-only 7"],
+        "opus",
+      ),
+    ).toBe(
+      "bun /s/drive.ts 7 --take-over --pass-model opus --pass-args '' --bots-only -- claude -p '/jig:drive-pr --bots-only 7'",
+    );
+    expect(
+      armCommand("/s/drive.ts", "7", true, " --take-over", [], "opus"),
+    ).toBe(
+      `bun /s/drive.ts 7 --take-over --bots-only -- claude -p "${passPrompt("claude", 7)}"`,
+    );
+  });
 });

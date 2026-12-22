@@ -177,6 +177,7 @@ async function stateUnderLocks(
   pr: string,
   agent: string[],
   windowReopened: boolean,
+  passModel?: string,
 ): Promise<DriveState | number> {
   const state = await readDriveState(pr);
   if (state === null)
@@ -184,7 +185,7 @@ async function stateUnderLocks(
       1,
       `drive.ts: cannot read PR #${pr}'s drive state now that its locks are held; refusing to pick the drive up without it`,
     );
-  return quotaRefusal(state, agent, windowReopened) ?? state;
+  return quotaRefusal(state, agent, windowReopened, passModel) ?? state;
 }
 
 /** What `main` learns of the drive as it starts, for what follows its end. */
@@ -241,10 +242,13 @@ async function drive(ctx: DriveContext): Promise<number> {
   const { maxRounds, dryRun, botsOnly, passTimeout, forward } = options;
   const { takeOver, windowReopened } = options;
   // The pass command as it runs, its model and extra arguments decided
-  // (`pass-model.ts`, `pass-args.ts`): every later use of it — the rounds, a
-  // re-arm or takeover command printed for a person — carries both.
+  // (`pass-model.ts`, `pass-args.ts`). Printed re-arm and takeover commands
+  // carry `rearmAgent` (decided pass arguments without a synthesized default
+  // model) plus `--pass-model` when set, so re-arming preserves whether the
+  // original pass command pinned a model.
   const pass = decidePass(options.agent, options.passModel, options.passArgs);
   const agent = pass.argv;
+  const rearmAgent = pass.args.argv;
   // Whether the command as given named a model (the dispatcher's provider
   // pin). The decided command always carries one — `effectivePassAt` adds the
   // configured default to a command that named none — so a CI-repair pass
@@ -326,7 +330,7 @@ async function drive(ctx: DriveContext): Promise<number> {
   const state = await readDriveState(pr);
   const refusal =
     validatePassCommand(explicitPr, withoutModel(options.agent), botsOnly) ??
-    quotaRefusal(state, agent, windowReopened);
+    quotaRefusal(state, rearmAgent, windowReopened, options.passModel);
   if (refusal !== undefined) return refusal;
 
   // What this driver publishes about itself into its lock claims — the answer
@@ -410,8 +414,12 @@ async function drive(ctx: DriveContext): Promise<number> {
   const hold = async (lock: DriveLock): Promise<void> => {
     // A refusal names the holder's doctor verdict, and the takeover command
     // when a takeover would be admitted.
-    await explainingRefusal(lock, driveTs, botsOnly, { pr, agent }, () =>
-      acquireAfterPendingPass(lock, pr),
+    await explainingRefusal(
+      lock,
+      driveTs,
+      botsOnly,
+      { pr, agent: rearmAgent, passModel: options.passModel },
+      () => acquireAfterPendingPass(lock, pr),
     );
     held.push(lock);
     lockResources.use(
@@ -427,7 +435,7 @@ async function drive(ctx: DriveContext): Promise<number> {
     pr,
     { tree: treeLock, pr: prLock },
     () => hold(treeLock),
-    armCommand(driveTs, pr, botsOnly, "", agent),
+    armCommand(driveTs, pr, botsOnly, "", rearmAgent, options.passModel),
   );
   // Renewal starts the moment the first lock is held, and runs on its own
   // timer for the rest of the drive — a claim must stay fresh DURING the
@@ -577,7 +585,12 @@ async function drive(ctx: DriveContext): Promise<number> {
 
   // Picking the drive up from its durable state: a quota wall another
   // account may pass, a takeover, parked items a person has answered.
-  const current = await stateUnderLocks(pr, agent, windowReopened);
+  const current = await stateUnderLocks(
+    pr,
+    rearmAgent,
+    windowReopened,
+    options.passModel,
+  );
   if (typeof current === "number") return current;
   // The pull request's drive ledger next: seed this clone's state from it,
   // refuse to drive beside another clone's driver, claim the drive where
@@ -587,7 +600,14 @@ async function drive(ctx: DriveContext): Promise<number> {
     ledger,
     plan,
     current,
-    armCommand(driveTs, pr, botsOnly, " --take-over", agent),
+    armCommand(
+      driveTs,
+      pr,
+      botsOnly,
+      " --take-over",
+      rearmAgent,
+      options.passModel,
+    ),
   );
   // Ownership and the seeded state are durable before this driver publishes;
   // every later exit attempts its stopped ledger under the same ownership.
@@ -663,6 +683,8 @@ async function drive(ctx: DriveContext): Promise<number> {
           keepDraft,
           dryRun,
           agent,
+          rearmAgent,
+          passModel: options.passModel,
           routingStage: pass.stage,
           passModelOverride: options.passModel !== undefined,
           passCommandNamesModel: commandNamesModel,

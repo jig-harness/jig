@@ -610,10 +610,11 @@ export async function holdTreeAroundTakeover(
     await stopWedgedHolder(plan, pr, locks.pr, rearm);
 }
 
-/** The PR this driver was armed for, and the pass command it runs. */
+/** The PR this driver was armed for, and the pass command it prints on re-arm. */
 export interface OwnPass {
   pr: string;
   agent: readonly string[];
+  passModel?: string | undefined;
 }
 
 /**
@@ -655,6 +656,7 @@ async function explainHolder(
       botsOnly,
       " --take-over",
       pr === own.pr ? own.agent : [],
+      pr === own.pr ? own.passModel : undefined,
     ),
   );
 }

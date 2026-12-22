@@ -71,7 +71,6 @@ export async function afterTakeover(
 }
 
 export function repairCommand(context: DriveRoundContext): string[] | number {
-  if (context.passModelOverride) return context.agent;
   try {
     return ciRepairPassModel(
       context.agent,
@@ -85,6 +84,7 @@ export function repairCommand(context: DriveRoundContext): string[] | number {
         process.cwd(),
         context.agent,
       ),
+      context.passModelOverride,
     );
   } catch (error) {
     return stopFinalCi(
@@ -239,6 +239,12 @@ export async function runChargedRepair(
     failingNames,
     context.mailboxCheckpoint,
     told,
+    undefined,
+    undefined,
+    {
+      agent: context.rearmAgent ?? context.agent,
+      passModel: context.passModel,
+    },
   );
   // The pass's own pre-spawn checkpoint resumed a pause (re-gate from the
   // top) or ended the drive (stop, pause timeout, unreadable, a takeover):

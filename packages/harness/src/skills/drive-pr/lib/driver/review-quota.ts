@@ -243,11 +243,13 @@ export async function handleQuotaBlock(
   );
   console.error(`  ${describeQuota(block)}`);
   console.error(`  evidence read from ${block.source}`);
+  const rearm = context.rearmAgent ?? context.agent;
   if (plan.action === "sleep") {
     if (sleepUnusableReason !== undefined)
       return await parkOnWall(block, sleepUnusableReason, {
         pr: context.pr,
-        agent: context.agent,
+        agent: rearm,
+        passModel: context.passModel,
         identity: wallIdentity(context),
         mailboxCheckpoint: context.mailboxCheckpoint,
       });
@@ -255,7 +257,8 @@ export async function handleQuotaBlock(
   }
   return await parkOnWall(block, plan.why, {
     pr: context.pr,
-    agent: context.agent,
+    agent: rearm,
+    passModel: context.passModel,
     identity: wallIdentity(context),
     mailboxCheckpoint: context.mailboxCheckpoint,
   });

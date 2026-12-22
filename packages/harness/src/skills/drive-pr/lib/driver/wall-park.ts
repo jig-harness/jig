@@ -18,6 +18,8 @@ export interface WallStop {
   pr: string;
   /** The pass command, for the re-arm the stop prints. */
   agent: string[];
+  /** Explicit `--pass-model` override, carried before `--` in printed re-arms. */
+  passModel?: string | undefined;
   /** The account the pass that met the wall billed, resolved as it was spawned. */
   identity: AccountIdentity;
   mailboxCheckpoint: () => Promise<number | "resumed" | "clear">;
@@ -70,7 +72,7 @@ export async function parkOnWall(
       : "  Do not re-arm on that account before the reset; a pass billing ANOTHER account may pick it up now:",
   );
   console.error(
-    `    ${armCommand(driveTs, stop.pr, passBotsOnly(stop.agent), "", stop.agent)}`,
+    `    ${armCommand(driveTs, stop.pr, passBotsOnly(stop.agent), "", stop.agent, stop.passModel)}`,
   );
   // Record the park BEFORE this process exits: once this
   // returns, nothing refreshes this drive's claim any further, and

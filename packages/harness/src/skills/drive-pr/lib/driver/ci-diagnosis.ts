@@ -374,6 +374,12 @@ export async function diagnoseCi(
       names,
       context.mailboxCheckpoint,
       { ...channel, diagnosisReport: report, diagnosisHead: head },
+      undefined,
+      undefined,
+      {
+        agent: context.rearmAgent ?? context.agent,
+        passModel: context.passModel,
+      },
     );
     if (driverRuntime.compromised !== "") return await afterTakeover(context);
     if (!result.dispatched) {

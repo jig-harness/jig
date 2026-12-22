@@ -152,6 +152,13 @@ async function attemptConflictRepair(
     "conflict-resolve",
     base,
     context.mailboxCheckpoint,
+    undefined,
+    undefined,
+    undefined,
+    {
+      agent: context.rearmAgent ?? context.agent,
+      passModel: context.passModel,
+    },
   );
   // Same mailbox handling as the CI-repair call site above — see its
   // own comments for why.
