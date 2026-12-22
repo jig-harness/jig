@@ -299,6 +299,39 @@ function isOptInClause(cell: string, index = 0): boolean {
   return /\bopt-in\b/i.test(clause);
 }
 
+/** The hub a "Run by" cell names, opt-in when its clause says so. */
+function hubActor(optIn: boolean, isMerge: boolean): Actor {
+  if (!optIn) return { kind: "tool", name: "hub", note: "runs the station" };
+  return {
+    kind: "tool",
+    name: "hub",
+    note: isMerge
+      ? "merges an eligible certified head under an approved opt-in policy"
+      : "runs under an approved opt-in policy",
+    mode: "opt-in",
+  };
+}
+
+/** The dispatcher a "Run by" cell names, opt-in when its clause says so. */
+function dispatcherActor(optIn: boolean, isMerge: boolean): Actor {
+  if (!optIn)
+    return {
+      kind: "tool",
+      name: "dispatcher",
+      note: "starts the repository's follow-up command",
+      href: "/adopt/plugin/#the-dispatcher",
+    };
+  return {
+    kind: "tool",
+    name: "dispatcher",
+    note: isMerge
+      ? "in release v0.442.6, merges an eligible certified head under an approved opt-in policy"
+      : "runs under an approved opt-in policy",
+    href: "/adopt/plugin/#the-dispatcher",
+    mode: "opt-in",
+  };
+}
+
 /** One actor a "Run by" cell's match names. */
 function actorFromMatch(
   m: RegExpMatchArray,
@@ -320,35 +353,9 @@ function actorFromMatch(
       note: "the plugin's followup skill unless the repository names its own; started by a person or the dispatcher",
       href: "/factory/line/#line",
     };
-  const optIn = isOptInClause(cell, m.index);
-  if (m[0] === "[hub]")
-    return {
-      kind: "tool",
-      name: "hub",
-      note: optIn
-        ? isMerge
-          ? "merges an eligible certified head under an approved opt-in policy"
-          : "runs under an approved opt-in policy"
-        : "runs the station",
-      ...(optIn ? { mode: "opt-in" as const } : {}),
-    };
+  if (m[0] === "[hub]") return hubActor(isOptInClause(cell, m.index), isMerge);
   if (m[0] === "[dispatcher]")
-    return optIn
-      ? {
-          kind: "tool",
-          name: "dispatcher",
-          note: isMerge
-            ? "in release v0.442.6, merges an eligible certified head under an approved opt-in policy"
-            : "runs under an approved opt-in policy",
-          href: "/adopt/plugin/#the-dispatcher",
-          mode: "opt-in",
-        }
-      : {
-          kind: "tool",
-          name: "dispatcher",
-          note: "starts the repository's follow-up command",
-          href: "/adopt/plugin/#the-dispatcher",
-        };
+    return dispatcherActor(isOptInClause(cell, m.index), isMerge);
   const name = m[1] ?? m[3] ?? "";
   const agent = m[2] === "agents" || name === "review-arbiter";
   return {

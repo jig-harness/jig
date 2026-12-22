@@ -39,6 +39,9 @@ const rows = new Map<string, Actor>();
 for (const c of columns) for (const a of c.actors) if (!rows.has(key(a))) rows.set(key(a), rowActor(a));
 const ordered = [...rows.entries()].sort(([, a], [, b]) => RANK[a.kind] - RANK[b.kind]);
 const cell = (c: Column, k: string) => c.actors.find((a) => key(a) === k);
+/** The policy a marked cell is tagged with: an opt-in tool, or a person by default. */
+const cellMode = (at: Actor | undefined): "opt-in" | "default" | undefined =>
+  at?.kind === "tool" && at.mode === "opt-in" ? "opt-in" : at?.kind === "person" && at.mode === "default" ? "default" : undefined;
 const columnHref = (c: Column) => (c.id === "band" ? "#station-band" : `#station-${c.id}`);
 type Todo = Extract<Actor, { kind: "todo" }>;
 const todoMark = (t: Todo) => (isRoadmapGroup(t.item) ? t.item[0] : t.item);
@@ -82,17 +85,15 @@ function cellLabel(row: Actor, at: Actor, c: Column): string {
               <th scope="row">{a.kind === "todo" ? <span class="todo-head"><StatusMark kind="todo" size={13} />on the roadmap</span> : <ActorChip actor={a.kind === "tool" ? a : { ...a, note: undefined }} />}</th>
               {columns.map((c) => {
                 const at = cell(c, k);
-                const optIn = at?.kind === "tool" && at.mode === "opt-in";
-                const isDefault = at?.kind === "person" && at.mode === "default";
+                const mode = cellMode(at);
                 return (
-                  <td class:list={[c.part, { on: !!at, band: c.id === "band", "opt-in": optIn, default: isDefault }]} title={optIn || isDefault ? at.note : undefined}>
+                  <td class:list={[c.part, { on: !!at, band: c.id === "band", "opt-in": mode === "opt-in", default: mode === "default" }]} title={mode ? at?.note : undefined}>
                     {at?.kind === "todo" ? (
                       <a class="item" href={roadmapHref(at.item)} title={at.text}>{todoMark(at)}</a>
                     ) : at ? (
                       <>
                         <StatusMark kind={at.kind} size={13} />
-                        {optIn && <span class="mode-tag" aria-hidden="true">opt-in</span>}
-                        {isDefault && <span class="mode-tag" aria-hidden="true">default</span>}
+                        {mode && <span class="mode-tag" aria-hidden="true">{mode}</span>}
                       </>
                     ) : null}
                     {at && <span class="vh">{cellLabel(a, at, c)}</span>}
