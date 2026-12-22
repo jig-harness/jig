@@ -409,18 +409,25 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
         const inboxTabText =
           (await page.locator('nav a[href="#inbox"]').textContent()) ?? "";
         expect(inboxTabText).toContain("5");
-        const colorOf = (stage: string) =>
-          page
-            .locator(`.inbox-stage[data-stage="${stage}"]`)
-            .first()
-            .evaluate(
-              (el) =>
-                (
-                  globalThis as unknown as {
-                    getComputedStyle(node: unknown): { color: string };
-                  }
-                ).getComputedStyle(el).color,
-            );
+        // A repaint between the look-up and the read leaves a node without a
+        // style, so the read looks again until one has it.
+        const colorOf = async (stage: string) => {
+          const read = await page.waitForFunction(
+            (name) => {
+              const { document, getComputedStyle } = globalThis as unknown as {
+                document: { querySelector(selector: string): unknown };
+                getComputedStyle(node: unknown): { color: string };
+              };
+              const node = document.querySelector(
+                `.inbox-stage[data-stage="${name}"]`,
+              );
+              return node ? getComputedStyle(node).color : "";
+            },
+            stage,
+            { timeout: 5_000 },
+          );
+          return String(await read.jsonValue());
+        };
         const stageColors = {
           needsCheck: await colorOf("Needs check"),
           waiting: await colorOf("Waiting"),
