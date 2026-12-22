@@ -237,19 +237,28 @@ function perform(
   }
 }
 
+const configOption = { config: { type: "string" } } as const;
+const runnerOption = { ...configOption, runner: { type: "string" } } as const;
+const limitOption = { ...runnerOption, reset: { type: "string" } } as const;
+
+function optionsFor(
+  command: Command,
+): typeof configOption & Partial<Omit<typeof limitOption, "config">> {
+  switch (command) {
+    case "report-limit":
+      return limitOption;
+    case "clear-limit":
+      return runnerOption;
+    default:
+      return configOption;
+  }
+}
+
 export async function host(command: Command, args: string[]) {
   try {
     const { config, runner, reset } = parseArgs({
       args,
-      options: {
-        config: { type: "string" },
-        ...(command === "report-limit" || command === "clear-limit"
-          ? ({ runner: { type: "string" } } as const)
-          : {}),
-        ...(command === "report-limit"
-          ? ({ reset: { type: "string" } } as const)
-          : {}),
-      },
+      options: optionsFor(command),
     }).values;
     if (!config)
       throw new EnrollmentFailure(

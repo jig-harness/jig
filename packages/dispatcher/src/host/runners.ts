@@ -188,6 +188,17 @@ const isLook = (value: unknown): value is Look => {
   );
 };
 
+function observedLook(seen: Look, startedAtMs: number): Look {
+  // A harness can reuse quota evidence from before this invocation.
+  const readAtMs = seen.readAtMs ?? startedAtMs;
+  return {
+    ...seen,
+    readAtMs: Number.isSafeInteger(readAtMs)
+      ? Math.min(readAtMs, startedAtMs)
+      : 0,
+  };
+}
+
 export interface RunnersOptions {
   readonly config: Pick<HostConfig, "harness" | "runners"> &
     Partial<Pick<HostConfig, "state" | "instance">>;
@@ -282,16 +293,17 @@ export function openRunners(options: RunnersOptions) {
     tell();
   }
 
+  function savedLimit(runner: Runner, stamp: string | undefined) {
+    if (stamp === undefined) return undefined;
+    return limits?.learned(runner, signInFile(runner, unitSignIn), stamp);
+  }
+
   function canLaunch(runner: Runner): boolean {
     const usable = isUsable(runner);
     if (!limits) return usable;
     const external = limits.outside(runner);
-    const credential = signInFile(runner, unitSignIn);
     const stamp = stampOf(runner, unitSignIn);
-    const learned =
-      stamp === undefined
-        ? undefined
-        : limits.learned(runner, credential, stamp);
+    const learned = savedLimit(runner, stamp);
     const saved = learned?.untilMs ?? 0;
     const untilMs = Math.max(external, saved);
     if (untilMs <= clock.now()) return usable;
@@ -345,14 +357,7 @@ export function openRunners(options: RunnersOptions) {
       );
       if (isLook(said)) {
         limitsFailures.delete(runner);
-        // A harness can reuse a provider reading from before this invocation.
-        const readAtMs = said.readAtMs ?? startedAtMs;
-        return {
-          ...said,
-          readAtMs: Number.isSafeInteger(readAtMs)
-            ? Math.min(readAtMs, startedAtMs)
-            : 0,
-        };
+        return observedLook(said, startedAtMs);
       }
       limitsUnavailable(
         runner,
@@ -533,12 +538,8 @@ export function openRunners(options: RunnersOptions) {
     seen: Look,
   ) {
     const nowMs = clock.now();
-    const credential = signInFile(runner, unitSignIn);
     const skip = skips.get(runner);
-    const persisted =
-      stamp === undefined
-        ? undefined
-        : limits?.learned(runner, credential, stamp);
+    const persisted = savedLimit(runner, stamp);
     const observed = skip?.stamp === stamp ? skip?.learned : undefined;
     const learned =
       observed && observed.refusedAtMs > (persisted?.refusedAtMs ?? -1)
@@ -552,7 +553,7 @@ export function openRunners(options: RunnersOptions) {
       !hasQuotaRoom(runner, seen, learned, nowMs)
     )
       return;
-    if (persisted) limits?.clear(runner, credential);
+    if (persisted) limits?.clear(runner, signInFile(runner, unitSignIn));
     if (skip?.learned) back(runner);
     canLaunch(runner);
   }
@@ -597,17 +598,12 @@ export function openRunners(options: RunnersOptions) {
   /** Whether to read the account when nothing starts on it. A sign-in that may
    * not read its usage is asked once, and again when its file changes. */
   function canRefreshBudget(runner: Runner): boolean {
-    if (runner.kind === "opencode") {
-      const stamp = stampOf(runner, unitSignIn);
-      const learned =
-        stamp === undefined
-          ? undefined
-          : limits?.learned(runner, signInFile(runner, unitSignIn), stamp);
+    if (runner.kind === "opencode")
       return (
         skips.get(runner)?.learned !== undefined ||
-        (learned?.untilMs ?? 0) > clock.now()
+        (savedLimit(runner, stampOf(runner, unitSignIn))?.untilMs ?? 0) >
+          clock.now()
       );
-    }
     if (!canTrackBudget(runner)) return false;
     if (
       runner.quotaSource ||
