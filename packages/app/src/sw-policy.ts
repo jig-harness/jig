@@ -62,6 +62,19 @@ export const BUILD_QUERY_MESSAGE = "JIG_SW_BUILD";
 /** Response header sent on `/sw.js` when the Hub switches the worker off. */
 export const SERVICE_WORKER_OFF_HEADER = "x-jig-service-worker";
 
+/** Response header sent on `viewer.hello` naming the served build or `"off"`. */
+export const RELAY_BUILD_HEADER = "x-jig-relay-build";
+
+/** Parses `X-Jig-Relay-Build` into a validated build name or `"off"`. */
+export function parseServedRelayBuild(
+  value: string | null | undefined,
+): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.toLowerCase() === "off") return "off";
+  return isRelayBuildCache(trimmed) ? trimmed : undefined;
+}
+
 /** Minimal static HTML returned only when a navigation request cannot reach the Hub. */
 export const OFFLINE_NAVIGATION_HTML = [
   "<!doctype html>",

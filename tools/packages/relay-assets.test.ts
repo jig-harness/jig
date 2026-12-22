@@ -15,6 +15,7 @@ import {
   openHub,
   ORIGIN,
 } from "./hub-enrollment-fixture.ts";
+import { terms } from "./hub-viewer-requests.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 
 const root = join(import.meta.dirname, "../..");
@@ -219,15 +220,23 @@ test("a newer Hub still loads and serves an older 8-file Relay artifact", async 
     await using hub = await openHub(scratch, "hub", {
       relay: loadRelay(legacyDir, legacyDigest),
     });
-    const { auth } = hub.listeners;
-    if (!auth) throw new TypeError("This Hub serves no page");
+    await hub.admin.allowViewer(terms);
+    const { auth, feed } = hub.listeners;
+    if (!auth || !feed) throw new TypeError("This Hub serves no page");
     const unix = join(scratch.directory, "front-legacy.sock");
     const front = createFront({
       hubUrl: auth.origin,
       dashboardOrigin: ORIGIN,
       secret: FRONT_SECRET,
     });
+    const feedUnix = join(scratch.directory, "front-legacy-feed.sock");
+    const feedFront = createFront({
+      hubUrl: feed.origin,
+      dashboardOrigin: ORIGIN,
+      secret: FRONT_SECRET,
+    });
     await new Promise<void>((resolve) => front.listen(unix, resolve));
+    await new Promise<void>((resolve) => feedFront.listen(feedUnix, resolve));
     try {
       const headers = {
         "X-Forwarded-Host": new URL(ORIGIN).host,
@@ -237,11 +246,79 @@ test("a newer Hub still loads and serves an older 8-file Relay artifact", async 
       expect(page.status).toBe(200);
       const sw = await fetch("http://localhost/sw.js", { unix, headers });
       expect(sw.status).toBe(404);
+      const hello = await fetch("http://localhost/feed/hello", {
+        unix: feedUnix,
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "viewer.hello",
+          v: 1,
+          id: "hello-legacy-1",
+          payload: { clientKind: "browser", protocolVersions: [1] },
+        }),
+      });
+      expect(hello.status).toBe(200);
+      expect(hello.headers.get("x-jig-relay-build")).toBe("off");
+    } finally {
+      front.closeAllConnections();
+      front.close();
+      feedFront.closeAllConnections();
+      feedFront.close();
+    }
+  } finally {
+    rmSync(legacyDir, { recursive: true, force: true });
+  }
+});
+
+test("viewer.hello names the served dashboard build or off when service workers are disabled", async () => {
+  const swText = readFileSync(join(out, "sw.js"), "utf8");
+  const expectedBuild = /\bjig-relay-[a-f0-9]{24}\b/.exec(swText)?.[0];
+  expect(expectedBuild).toMatch(/^jig-relay-[a-f0-9]{24}$/);
+  if (!expectedBuild) throw new Error("Expected relay build name in sw.js");
+
+  for (const [serviceWorker, expected] of [
+    [true, expectedBuild],
+    [false, "off"],
+  ] as const) {
+    using scratch = enrollmentScratch();
+    await using hub = await openHub(scratch, "hub", {
+      relay: loadRelay(out, digest),
+      serviceWorker,
+    });
+    await hub.admin.allowViewer(terms);
+    const { feed } = hub.listeners;
+    if (!feed) throw new TypeError("This Hub serves no feed");
+    const unix = join(
+      scratch.directory,
+      `front-hello-${String(serviceWorker)}.sock`,
+    );
+    const front = createFront({
+      hubUrl: feed.origin,
+      dashboardOrigin: ORIGIN,
+      secret: FRONT_SECRET,
+    });
+    await new Promise<void>((resolve) => front.listen(unix, resolve));
+    try {
+      const reply = await fetch("http://localhost/feed/hello", {
+        unix,
+        method: "POST",
+        headers: {
+          "X-Forwarded-Host": new URL(ORIGIN).host,
+          "Tailscale-User-Login": "alice@example.com",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          kind: "viewer.hello",
+          v: 1,
+          id: `hello-build-${String(serviceWorker)}`,
+          payload: { clientKind: "browser", protocolVersions: [1] },
+        }),
+      });
+      expect(reply.status).toBe(200);
+      expect(reply.headers.get("x-jig-relay-build")).toBe(expected);
     } finally {
       front.closeAllConnections();
       front.close();
     }
-  } finally {
-    rmSync(legacyDir, { recursive: true, force: true });
   }
 });

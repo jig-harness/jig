@@ -37,6 +37,7 @@ import { indexedRecords } from "./view-store-idb.ts";
 import { destinations } from "./shortcuts.ts";
 import {
   clearDashboardServiceWorkerCache,
+  notifyDashboardFeedState,
   registerDashboardServiceWorker,
   updateDashboardServiceWorker,
 } from "./sw-register.ts";
@@ -694,6 +695,7 @@ function syncWorkerAfterState(
     next.problem?.includes("(version-incompatible)")
   )
     void updateDashboardServiceWorker();
+  notifyDashboardFeedState(prior, next);
 }
 
 const root =
