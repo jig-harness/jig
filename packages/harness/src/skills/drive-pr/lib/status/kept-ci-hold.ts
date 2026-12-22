@@ -1,15 +1,23 @@
 /** Surface a stopped drive's kept CI-hold reason and release command in `drive-status.ts`. */
 import { readLock } from "../lock-listing.ts";
-import { type StopCiHold, stopCiHold } from "../state/events.ts";
+import { swallow } from "../../../../../../../plugin/shared/errors.ts";
+import { stopCiHold } from "../state/events.ts";
+import { releaseHoldCommand } from "../state/stop-ci-hold-record.ts";
 import { readStateSnapshot } from "../state/snapshot.ts";
 import { peekResolvedStateDir } from "../state/store.ts";
 import type { StatusReport } from "./status-report.ts";
+
+/** Why a stopped drive kept its CI hold, and the guarded command that releases it. */
+export interface KeptCiHoldStatus {
+  reason: string;
+  command: string;
+}
 
 /** The verdict's optional fields: present only when the read produced them. */
 export function optionalVerdictFields(
   report: StatusReport,
   rateLimit: { until: string; reason: string } | null,
-  ciHoldKept: StopCiHold | null = null,
+  ciHoldKept: KeptCiHoldStatus | null = null,
 ) {
   return {
     ...(report.failure === undefined ? {} : { failure: report.failure }),
@@ -31,14 +39,24 @@ export function unreadAdvisory<Drift>(drift: Drift | null) {
 
 /**
  * The kept CI-hold record of a stopped drive for `pr`, when its durable state
- * still holds an unreleased `ciHold` and no live driver owns the PR.
+ * still holds an unreleased `ciHold` and no live driver owns the PR. Advisory:
+ * a state directory that cannot be read yields `null`, never a lost verdict.
  */
 export async function readKeptCiHoldStatus(
   pr: string,
   state?: string,
-): Promise<StopCiHold | null> {
+): Promise<KeptCiHoldStatus | null> {
   if (state === "PR_NOT_OPEN" || process.env.DRIVE_PR_TARGET !== undefined)
     return null;
+  try {
+    return await readKeptCiHold(pr);
+  } catch (error) {
+    swallow(error, "the kept CI hold could not be read");
+    return null;
+  }
+}
+
+async function readKeptCiHold(pr: string): Promise<KeptCiHoldStatus | null> {
   const stateDir = await peekResolvedStateDir();
   if (stateDir === null) return null;
   if (readLock(stateDir, "pr", pr).state === "live") return null;
@@ -46,5 +64,8 @@ export async function readKeptCiHoldStatus(
   if (!snapshot.ok) return null;
   const hold = snapshot.state.ciHold;
   if (hold === null || hold.phase === "released") return null;
-  return stopCiHold(snapshot.state.events);
+  const kept = stopCiHold(snapshot.state.events);
+  return kept === null
+    ? null
+    : { reason: kept.reason, command: releaseHoldCommand(pr, kept) };
 }

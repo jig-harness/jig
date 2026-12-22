@@ -379,8 +379,6 @@ export async function attachCiHold(
   if (doctor.ciHold.kept !== undefined)
     doctor.reason += `; CI hold kept: ${doctor.ciHold.kept.reason}`;
   if (doctor.ciHold.recovery !== null) doctor.recovery = doctor.ciHold.recovery;
-  else if (doctor.ciHold.kept !== undefined && doctor.recovery === null)
-    doctor.recovery = doctor.ciHold.kept.command;
 }
 
 export async function ciHoldDoctor(

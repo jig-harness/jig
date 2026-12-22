@@ -53,6 +53,12 @@ import {
 } from "../../../../../../../plugin/shared/time.ts";
 import { probeStopOf } from "../status/probe-stop.ts";
 import { recordCiAction } from "./ci-actions.ts";
+import {
+  isStopCiHold,
+  releaseHoldCommand,
+  type StopCiHold,
+  stopCiHoldOf,
+} from "./stop-ci-hold-record.ts";
 
 import { EVENT_CAUSES } from "./ledger-values.ts";
 export type EventKind = keyof typeof EVENT_CAUSES | "stop";
@@ -82,52 +88,8 @@ export interface DriveEvent {
   finish?: unknown;
   /** On a stall's `stop`: how its passes finished (`StallReasons`). The ledger's shape leaves it open, so a reader takes it only when it is one (`stopReasons`). */
   reasons?: unknown;
-  /** On a `stop` that kept an active CI hold: why it was kept and the guarded release command (`stopCiHold`). */
+  /** On a `stop` that kept an active CI hold: why, and what its guarded release must name (`StopCiHold`). */
   ciHold?: unknown;
-}
-
-/** Why a stop kept an active CI hold, and the one command that releases it. */
-export interface StopCiHold {
-  reason: string;
-  command: string;
-}
-
-/** The longest kept-hold reason a stop event keeps. */
-export const STOP_CI_HOLD_REASON_MAX = 512;
-
-/** The longest release command a stop event keeps. */
-export const STOP_CI_HOLD_COMMAND_MAX = 1024;
-
-function isStopCiHold(v: unknown): v is StopCiHold {
-  return (
-    isRecord(v) &&
-    typeof v.reason === "string" &&
-    v.reason.length > 0 &&
-    v.reason.length <= STOP_CI_HOLD_REASON_MAX &&
-    !/[\r\n]/.test(v.reason) &&
-    typeof v.command === "string" &&
-    v.command.length > 0 &&
-    v.command.length <= STOP_CI_HOLD_COMMAND_MAX &&
-    !/[\r\n]/.test(v.command)
-  );
-}
-
-/** Cut `text` to one line of at most `max` characters. */
-function oneLineMax(text: string, max: number): string {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
-}
-
-/** Normalize a kept CI-hold record for a stop event; `undefined` when empty or unusable. */
-export function stopCiHoldOf(
-  value: { reason: string; command: string } | null | undefined,
-): StopCiHold | undefined {
-  if (value === null || value === undefined) return undefined;
-  const kept = {
-    reason: oneLineMax(value.reason, STOP_CI_HOLD_REASON_MAX),
-    command: oneLineMax(value.command, STOP_CI_HOLD_COMMAND_MAX),
-  };
-  return isStopCiHold(kept) ? kept : undefined;
 }
 
 /**
@@ -148,15 +110,51 @@ export function stopCiHold(
   return isStopCiHold(stop.ciHold) ? stop.ciHold : null;
 }
 
-/** The ledger summary's line for a stopped drive whose last stop kept a CI hold; `null` when none. */
+/** What the summary lines read of a ledger's driver. */
+interface SummaryDriver {
+  state: string;
+  exit?: number | null;
+  started?: string;
+  retained?: unknown;
+}
+
+/** The kept CI hold of the driver a ledger names, once it ended: stopped, or left running with its locks kept. */
+function endedCiHold(
+  events: readonly DriveEvent[] | undefined,
+  driver: SummaryDriver,
+): StopCiHold | null {
+  if (driver.state === "stopped")
+    return stopCiHold(events, driver.exit ?? null);
+  if (driver.retained === undefined) return null;
+  // A driver that kept its locks records a stop only when it kept a hold, so the last one may be an earlier run's.
+  const stop = lastStopEvent(events ?? []);
+  return parseMs(stop?.at ?? "") >= parseMs(driver.started ?? "")
+    ? stopCiHold(events)
+    : null;
+}
+
+/** Whether the forge shows `command` byte for byte in a code span, and it holds nothing a report redacts. */
+function postable(command: string): boolean {
+  return (
+    !/[`&<>]|\s{2}|[^ -~]/.test(command) &&
+    withoutMentions(command) === command &&
+    redactReportText(command) === command
+  );
+}
+
+/** The ledger summary's line for a drive that ended and kept a CI hold; `null` when none. */
 function stopCiHoldSummary(
   events: readonly DriveEvent[] | undefined,
-  driver: { state: string; exit?: number | null },
+  driver: SummaryDriver,
+  pr: number,
 ): string | null {
-  const kept =
-    driver.state === "stopped" ? stopCiHold(events, driver.exit ?? null) : null;
+  const kept = endedCiHold(events, driver);
   if (kept === null) return null;
-  return `CI hold kept: ${withoutMentions(kept.reason)} — release with \`${withoutMentions(kept.command)}\``;
+  const command = releaseHoldCommand(String(pr), kept);
+  const release = postable(command)
+    ? `release with \`${command}\``
+    : "the drive's handoff file and drive-status.ts name the release command";
+  return `CI hold kept: ${withoutMentions(kept.reason)} — ${release}`;
 }
 
 /** One stalled pass's finish, as a stall's stop keeps it. */
@@ -331,15 +329,16 @@ function stopFinishSummary(
   return `Every stalled pass ended \`${finish.state}\`: ${withoutMentions(finish.reason)}`;
 }
 
-/** The summary lines for a stopped drive's last stop: how its passes finished, the reasons they recorded, and any kept CI hold. */
+/** The summary lines for an ended drive's last stop: how its passes finished, the reasons they recorded, and any kept CI hold. */
 export function stopSummaries(
   events: readonly DriveEvent[] | undefined,
-  driver: { state: string; exit?: number | null },
+  driver: SummaryDriver,
+  pr: number,
 ): string[] {
   return [
     stopFinishSummary(events, driver),
     stopReasonsSummary(events, driver),
-    stopCiHoldSummary(events, driver),
+    stopCiHoldSummary(events, driver, pr),
   ].filter((s): s is string => s !== null);
 }
 
@@ -357,10 +356,7 @@ function redactedStopCiHold(event: DriveEvent): DriveEvent {
   if (event.ciHold === undefined) return event;
   const { ciHold, ...rest } = event;
   const kept = isStopCiHold(ciHold)
-    ? stopCiHoldOf({
-        reason: redactReportText(ciHold.reason),
-        command: redactReportText(ciHold.command),
-      })
+    ? stopCiHoldOf({ ...ciHold, reason: redactReportText(ciHold.reason) })
     : undefined;
   return kept === undefined ? rest : { ...rest, ciHold: kept };
 }

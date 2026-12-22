@@ -7,7 +7,7 @@
  * | returned exit | stopped, naming the exit |
  * | thrown refusal or crash the process survives | stopped, naming none |
  * | catchable signal, the pass tree seen to end | stopped, naming none, within `SIGNAL_STOP_MS` |
- * | locks kept, since a pass may still act | running, saying so (`retained`) |
+ * | locks kept, since a pass may still act | running, saying so (`retained`), and a kept CI hold |
  * | another clone took the drive over | left alone: it is the successor's |
  *
  * A stop that could not be written (a spent forge limit, a full disk) keeps
@@ -85,10 +85,10 @@ const SIGNAL_STOP_MS = 10_000;
 /** How many times that write is tried within it: a repeated signal cancels the forge call in flight. */
 const SIGNAL_STOP_ATTEMPTS = 3;
 
-/** How far a driver's last ledger write has come; `stopping` names the exit it publishes. */
+/** How far a driver's last ledger write has come; `stopping` and `retaining` name the exit the driver ends with. */
 type LastWrite =
-  | { at: "open" | "retaining" | "done" }
-  | { at: "stopping"; exit: number | null };
+  | { at: "open" | "done" }
+  | { at: "stopping" | "retaining"; exit: number | null };
 
 /** Why a ledger is left running by a driver that ended: what its readers are told. */
 const RETAINED =
@@ -337,9 +337,9 @@ export function ledgerSettlement(
     if (driverRuntime.retainedPassStop) return await settleScanStop(code);
     const driver = ledgerDriverFromEnv();
     if (driver !== null && held.length === 0) {
-      last = { at: "retaining" };
+      last = { at: "retaining", exit: code };
       await beat.stop();
-      await leaveRunning(pr, driver);
+      await leaveRunning(pr, driver, () => recordKeptHold(code));
       last = { at: "done" };
       return code;
     }
@@ -385,6 +385,18 @@ export function ledgerSettlement(
       ...stallStopDetails(code),
       driverRuntime.stopCiHold,
     );
+
+  /**
+   * Record the CI hold a driver that keeps its locks leaves behind. Its ledger
+   * stays running, so this stop event is the only place the reason survives
+   * the process; without a kept hold it records nothing.
+   */
+  const recordKeptHold = async (code: number | null): Promise<void> => {
+    if (driverRuntime.stopCiHold === null || (await recordStop(code))) return;
+    console.error(
+      `ledger: PR #${pr}'s kept CI hold is not in the drive state: its stop could not be recorded.`,
+    );
+  };
 
   const recordProjectionLimit = async (
     limit: ForgeLimit,
@@ -481,8 +493,14 @@ export function ledgerSettlement(
     const driver = ledgerDriverFromEnv();
     if (driver === null || driverRuntime.displaced) return;
     // Locks given up before the signal stay so, whatever it saw end.
-    if (!witnessed || held.length === 0 || cut.at === "retaining")
-      return await leaveRunning(pr, driver);
+    if (!witnessed || held.length === 0 || cut.at === "retaining") {
+      const code = cut.at === "retaining" ? cut.exit : null;
+      return await leaveRunning(pr, driver, async () => {
+        const kept = { dryRun, locksRetained: true, signal: true };
+        await settleStopCiHold(pr, code, kept);
+        await recordKeptHold(code);
+      });
+    }
     const { personStop } = personStopFor(await resolveStateDir(), pr, started);
     if (personStop !== undefined) return;
     await settleStopCiHold(pr, null, {
@@ -568,15 +586,17 @@ function updateRetained(
   }
 }
 
-/** Tell the ledger's readers that this driver ended and kept its locks. */
+/** Tell the ledger's readers that this driver ended and kept its locks, and, through `recordKeptHold`, any CI hold it kept. */
 async function leaveRunning(
   pr: string,
   driver: LedgerDriverEnv,
+  recordKeptHold: () => Promise<void>,
 ): Promise<void> {
   const stateDir = await resolveStateDir();
   // Kept on this host before the attempt, so the decision survives a write
   // that does not land: the next `--stop` or `--doctor` publishes it.
   const saved = updateRetained(stateDir, pr, driver.started, true);
+  await recordKeptHold();
   const code = await writeRetainedHandoff(pr, driver, RETAINED);
   const next = afterHandoff(code);
   if (next === "refused") {

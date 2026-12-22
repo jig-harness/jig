@@ -35,7 +35,8 @@
  */
 import { scriptCommand } from "../scripts.ts";
 import type { ProbeStop } from "../status/probe-stop.ts";
-import type { StallReasons, StopCiHold, StopFinish } from "../state/events.ts";
+import type { StallReasons, StopFinish } from "../state/events.ts";
+import type { StopCiHold } from "../state/stop-ci-hold-record.ts";
 import {
   fail,
   shellQuote,

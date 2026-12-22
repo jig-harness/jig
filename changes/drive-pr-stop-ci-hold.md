@@ -10,7 +10,9 @@ release: patch
   stops release a drive-owned hold on the current head through the guarded
   `ci-hold.ts release`; stops that must keep the hold (such as an adopted or
   interrupted hold, a merge conflict, a spent forge rate limit, signal
-  shutdown, retained locks, a short-horizon automatic re-arm, or a failed
-  release) record the reason and the one guarded release command in the stop
-  record and surface both in the drive ledger, handoff, `drives --doctor`, and
-  `drive-status.ts`. **Consumer action:** none.
+  shutdown, a person's `drives --stop`, retained locks, a short-horizon
+  automatic re-arm, or a failed release) record the reason in the stop record.
+  The drive ledger, handoff, and `drive-status.ts` show it with the one guarded
+  release command; `drives --doctor` shows the reason, and recommends a release
+  only when its own checks establish that one is safe. **Consumer action:**
+  none.

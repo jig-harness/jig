@@ -46,10 +46,10 @@ interface DriverRuntime {
    */
   stopLimitedUntil: string | null;
   /**
-   * Why this stop kept an active CI hold, and the one command that releases
-   * it (`stop-ci-hold.ts`); `null` when no hold was kept.
+   * Why this stop kept an active CI hold, and what its guarded release must
+   * name (`stop-ci-hold.ts`); `null` when no hold was kept.
    */
-  stopCiHold: import("../state/events.ts").StopCiHold | null;
+  stopCiHold: import("../state/stop-ci-hold-record.ts").StopCiHold | null;
   /**
    * The vendors whose usage-limit scan of the last failed pass was cut short
    * before it found a wall (`DetectOpts.onScanTruncated`); empty when every

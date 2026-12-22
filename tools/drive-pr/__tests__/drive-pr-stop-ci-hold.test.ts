@@ -226,7 +226,8 @@ describe.skipIf(skipLongDriveFixture)(
       const expectedArgs = `release 999 --expect-head ${scratchClean.head} --expect-transition LE_1`;
       expect(stop?.ciHold).toMatchObject({
         reason: expect.stringContaining("adopted"),
-        command: expect.stringContaining(expectedArgs),
+        head: scratchClean.head,
+        transition: "LE_1",
       });
 
       const status = await runHelper("drive-status.ts", dir, stateDir, [
@@ -267,17 +268,23 @@ describe.skipIf(skipLongDriveFixture)(
           doctor: {
             reason: string;
             recovery: string | null;
-            ciHold?: { kept?: { reason: string; command: string } };
+            ciHold?: {
+              recovery: string | null;
+              kept?: { reason: string; head: string; transition: string };
+            };
           };
         }>;
       };
       const row = doctorJson.rows.find((entry) => entry.key === "999");
       expect(row?.doctor.ciHold?.kept).toMatchObject({
         reason: expect.stringContaining("adopted"),
-        command: expect.stringContaining(expectedArgs),
+        head: scratchClean.head,
+        transition: "LE_1",
       });
       expect(row?.doctor.reason).toContain("adopted");
-      expect(row?.doctor.recovery).toContain(expectedArgs);
+      // The diagnosis refused a release, so the kept record offers none either.
+      expect(row?.doctor.ciHold?.recovery).toBeNull();
+      expect(row?.doctor.recovery ?? "").not.toContain("--expect-head");
 
       const handoff = join(dir, "handoff", "pr-drive-999.md");
       expect(existsSync(handoff)).toBe(true);
@@ -415,10 +422,10 @@ describe.skipIf(skipLongDriveFixture)(
       expect(liveLabels(dir)).toContain("ci:hold");
       const saved = await readSavedState(stateDir);
       const stop = lastStopEvent(saved.events ?? []);
-      const expectedArgs = `release 999 --expect-head ${scratchClean.head} --expect-transition LE_1`;
       expect(stop?.ciHold).toMatchObject({
         reason: expect.stringContaining("release was not confirmed"),
-        command: expect.stringContaining(expectedArgs),
+        head: scratchClean.head,
+        transition: "LE_1",
       });
     }, 30_000);
 
@@ -449,10 +456,10 @@ describe.skipIf(skipLongDriveFixture)(
       const saved = await readSavedState(stateDir);
       expect(saved.ciHold).toMatchObject({ phase: "held", eventId: "LE_1" });
       const stop = lastStopEvent(saved.events ?? []);
-      const expectedArgs = `release 999 --expect-head ${scratchClean.head} --expect-transition LE_1`;
       expect(stop?.ciHold).toMatchObject({
         reason: expect.stringContaining("conflicts with its base"),
-        command: expect.stringContaining(expectedArgs),
+        head: scratchClean.head,
+        transition: "LE_1",
       });
     }, 30_000);
   },

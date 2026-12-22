@@ -163,7 +163,7 @@ const event = s.union([
     finish: s.optional(s.unknown()),
     // A stall's passes' tally: read through `stopReasons`.
     reasons: s.optional(s.unknown()),
-    // A kept CI hold on stop: `{ reason, command }`, read through `stopCiHold`.
+    // A kept CI hold on stop: `{ reason, head, transition }`, read through `stopCiHold`.
     ciHold: s.optional(s.unknown()),
   }),
 ]);

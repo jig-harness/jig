@@ -303,11 +303,18 @@ active hold while the driver still owns the pull request:
   [`CI_INFRA_PERSISTED`](../../../protocol/drive-exits.md)). If the live head
   cannot be read or the guarded release is not confirmed, the stop falls back
   to the kept-hold record below without changing the drive's exit code.
-- **Kept with reason and release command** in the drive's stop record — and
-  shown in the drive ledger, the handoff file, `drives --doctor`, and
-  `drive-status.ts` (`ciHoldKept` in `--json`, and standard error in plain
-  mode): when locks are retained over an unwitnessed pass, on signal shutdown,
-  when the forge rate limit is spent
+- **Kept with a reason** in the drive's stop record, beside the head and label
+  transition its release must name. The handoff file and `drive-status.ts`
+  (`ciHoldKept` in `--json`, and standard error in plain mode) show the reason
+  and the guarded release command built from that record; so does the drive
+  ledger, unless the command holds text a comment would alter or redact, when
+  it points to those two instead. `drives --doctor` shows the reason but never
+  takes its recovery command from the record: it recommends a release only
+  when its own evidence establishes one. A hold is kept when locks are retained
+  over an unwitnessed pass (the stop record is then written although the ledger
+  stays running), on signal shutdown, on a person's `--stop` (which records it
+  as it publishes the stop), when settling the hold fails unexpectedly, when
+  the forge rate limit is spent
   ([`FORGE_RATE_LIMITED`](../../../protocol/drive-exits.md) or a fenced forge
   limit), when the check-runs listing could not be read whole
   ([`CHECK_RUNS_UNREADABLE`](../../../protocol/drive-exits.md)), when the pull

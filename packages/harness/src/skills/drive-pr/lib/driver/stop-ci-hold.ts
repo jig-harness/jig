@@ -10,8 +10,9 @@
  *     (merged/closed), and ownership-loss/refusal stops (`TAKEN_OVER`,
  *     `SINGLE_INSTANCE_LOCK`, `DRIVE_HELD_BY_OTHER_WORKTREE`, or a compromised
  *     or displaced driver).
- *   - Keep (record the reason and the one guarded release command on the stop
- *     event so the ledger, handoff and status output show both): locks
+ *   - Keep (record the reason, and the head and transition the one guarded
+ *     release command names, on the stop event so the ledger, handoff and
+ *     status output show both): locks
  *     retained over an unwitnessed pass, signal shutdown, `FORGE_RATE_LIMITED`
  *     (or a fenced forge rate limit), `CHECK_RUNS_UNREADABLE`, `PR_CONFLICTING`,
  *     short-horizon automatic re-arm stops (`NOT_SETTLED`, `WORKTREE_UNCLEAN`,
@@ -27,24 +28,27 @@
  *     `MAILBOX_PAUSE_TIMEOUT`, `REVIEW_SKIPPED`, `CI_REPAIR_SPENT`,
  *     `CI_INFRA_PERSISTED`). If the live head cannot be read or the guarded
  *     release is not confirmed, fall back to recording the kept-hold reason
- *     and exact release command without changing the stop's exit code.
+ *     and what its release must name without changing the stop's exit code.
  */
 import { holdLabelPolicy } from "../../../../../../../plugin/shared/drive/ci-policy.ts";
-import {
-  isGitSha,
-  shellQuote,
-} from "../../../../../../../plugin/shared/drive/cli.ts";
 import {
   ciHoldTimeoutSeconds,
   run,
 } from "../../../../../../../plugin/shared/drive/proc.ts";
 import { attempt } from "../../../../../../../plugin/shared/outcome.ts";
+import { failureText } from "../../../../shared/failure-text.ts";
 import { fencedForgeLimit } from "../../../../../../../plugin/shared/outbound/forge-limit-seen.ts";
 import { readPrSnapshot } from "../ci-hold-state.ts";
-import { scriptArgv, scriptCommand } from "../scripts.ts";
-import { type StopCiHold, stopCiHoldOf } from "../state/events.ts";
+import { scriptArgv } from "../scripts.ts";
 import type { CiHoldState, DriveState } from "../state/schema.ts";
 import { readStateSnapshot } from "../state/snapshot.ts";
+import {
+  holdFallbackHead,
+  holdTransitionId,
+  releaseHoldCommand,
+  type StopCiHold,
+  stopCiHoldOf,
+} from "../state/stop-ci-hold-record.ts";
 import { peekResolvedStateDir } from "../state/store.ts";
 import { READY_FAILURE_CI_HOLD } from "../status/probe-stop.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
@@ -95,120 +99,74 @@ const KEEP_REASONS: ReadonlyMap<number, string> = new Map([
   ],
 ]);
 
+/** Stops that leave the hold alone: convergence settled it, or it is another driver's or a closed pull request's. */
+const IGNORED_STOPS: ReadonlySet<number | null> = new Set([
+  DRIVE_EXIT.CONVERGED,
+  DRIVE_EXIT.PR_NOT_OPEN,
+  DRIVE_EXIT.TAKEN_OVER,
+  DRIVE_EXIT.SINGLE_INSTANCE_LOCK,
+  DRIVE_EXIT.DRIVE_HELD_BY_OTHER_WORKTREE,
+]);
+
+/** Why the way the drive ended keeps its hold; `undefined` when it does not. */
+function endingKeepReason(input: StopCiHoldInput): string | undefined {
+  if (input.locksRetained)
+    return "a pass whose termination could not be witnessed may still act on this pull request";
+  if (input.signal)
+    return "the driver was stopped by a signal before it could release the CI hold";
+  if (input.rateLimited) return KEEP_REASONS.get(DRIVE_EXIT.FORGE_RATE_LIMITED);
+  return input.code === null ? undefined : KEEP_REASONS.get(input.code);
+}
+
+/** Why the hold itself must stay, whatever ended the drive; `undefined` when it need not. */
+function holdKeepReason(hold: CiHoldState): string | undefined {
+  if (hold.phase === "acquiring")
+    return "the drive could not verify which label transition its interrupted CI hold acquisition created";
+  return hold.phase !== "released" && hold.adopted === true
+    ? "the drive kept an adopted CI hold that was not added by this drive"
+    : undefined;
+}
+
+/** The reason of a stop that already failed a CI-hold release. */
+function failedReleaseReason(
+  probe: StopCiHoldInput["stopProbe"],
+): string | undefined {
+  const failed =
+    probe?.state === READY_FAILURE_CI_HOLD ||
+    (probe?.state === "FINAL_CI_FAILURE" &&
+      probe.reason.startsWith("ci-hold.ts release:"));
+  return failed ? probe?.reason : undefined;
+}
+
 /** Decide once whether a stop releases, keeps, or ignores an active CI hold. */
 export function stopCiHoldPolicy(input: StopCiHoldInput): StopCiHoldAction {
-  if (input.dryRun) return { action: "ignore" };
-  if (input.hold === null || input.hold.phase === "released")
+  const { hold } = input;
+  if (input.dryRun || hold === null || hold.phase === "released")
     return { action: "ignore" };
-  if (
-    input.code === DRIVE_EXIT.CONVERGED ||
-    input.code === DRIVE_EXIT.PR_NOT_OPEN
-  )
+  if (input.ownershipLost || IGNORED_STOPS.has(input.code))
     return { action: "ignore" };
-  if (
-    input.ownershipLost ||
-    input.code === DRIVE_EXIT.TAKEN_OVER ||
-    input.code === DRIVE_EXIT.SINGLE_INSTANCE_LOCK ||
-    input.code === DRIVE_EXIT.DRIVE_HELD_BY_OTHER_WORKTREE
-  )
-    return { action: "ignore" };
-  if (input.locksRetained)
-    return {
-      action: "keep",
-      reason:
-        "a pass whose termination could not be witnessed may still act on this pull request",
-    };
-  if (input.signal)
-    return {
-      action: "keep",
-      reason:
-        "the driver was stopped by a signal before it could release the CI hold",
-    };
-  if (input.rateLimited)
-    return {
-      action: "keep",
-      reason:
-        "the forge rate limit is spent, so the drive did not send a CI hold release before the reset",
-    };
-  if (input.code !== null) {
-    const kept = KEEP_REASONS.get(input.code);
-    if (kept !== undefined) return { action: "keep", reason: kept };
-  }
-  if (input.hold.phase === "acquiring")
-    return {
-      action: "keep",
-      reason:
-        "the drive could not verify which label transition its interrupted CI hold acquisition created",
-    };
-  if (input.hold.adopted === true)
-    return {
-      action: "keep",
-      reason:
-        "the drive kept an adopted CI hold that was not added by this drive",
-    };
-  if (input.stopProbe?.state === READY_FAILURE_CI_HOLD)
-    return { action: "keep", reason: input.stopProbe.reason };
-  if (
-    input.stopProbe?.state === "FINAL_CI_FAILURE" &&
-    input.stopProbe.reason.startsWith("ci-hold.ts release:")
-  )
-    return { action: "keep", reason: input.stopProbe.reason };
-  return { action: "release" };
-}
-
-/** The compare-and-set transition id carried by an active hold, when known. */
-export function holdTransitionId(hold: CiHoldState): string | null {
-  if (hold.phase === "held") return hold.eventId;
-  if (hold.phase === "releasing") return hold.heldEventId;
-  return null;
-}
-
-/** Best locally-known PR head for a release command when no live read is made. */
-export function holdFallbackHead(
-  hold: CiHoldState,
-  state?: Pick<DriveState, "attemptsHead" | "lastCountedHead">,
-): string | null {
-  if (state !== undefined && isGitSha(state.attemptsHead))
-    return state.attemptsHead;
-  if (state !== undefined && isGitSha(state.lastCountedHead))
-    return state.lastCountedHead;
-  if (hold.phase === "releasing" || hold.phase === "acquiring")
-    return hold.head;
-  if (hold.phase === "held") return hold.addedAtHead;
-  return null;
-}
-
-/** The single guarded command that releases a kept CI hold. */
-export function releaseHoldCommand(
-  pr: string,
-  head: string | null,
-  transition: string | null,
-  releaseScript: string = ciHold,
-): string {
-  const args = [
-    "release",
-    pr,
-    "--expect-head",
-    head ?? "<head>",
-    ...(transition === null ? [] : ["--expect-transition", transition]),
-  ];
-  return `${scriptCommand(releaseScript)} ${args.map(shellQuote).join(" ")}`;
+  const reason =
+    endingKeepReason(input) ??
+    holdKeepReason(hold) ??
+    failedReleaseReason(input.stopProbe);
+  return reason === undefined
+    ? { action: "release" }
+    : { action: "keep", reason };
 }
 
 function recordKeptHold(
   pr: string,
   label: string | null,
   reason: string,
-  head: string | null,
+  head: string,
   transition: string | null,
 ): StopCiHold | null {
-  const command = releaseHoldCommand(pr, head, transition);
-  const kept = stopCiHoldOf({ reason, command }) ?? null;
+  const kept = stopCiHoldOf({ reason, head, transition }) ?? null;
   driverRuntime.stopCiHold = kept;
   if (kept !== null) {
     const named = label === null ? "CI hold" : `CI hold '${label}'`;
     console.error(`drive.ts: keeping ${named} on PR #${pr}: ${kept.reason}`);
-    console.error(`  Release: ${kept.command}`);
+    console.error(`  Release: ${releaseHoldCommand(pr, kept)}`);
   }
   return kept;
 }
@@ -228,9 +186,27 @@ function mayReadPrForKeep(
   );
 }
 
+interface ActiveHold {
+  hold: CiHoldState;
+  state: DriveState;
+}
+
+/** The CI hold this clone's state records as not yet released, if any. */
+async function activeHold(pr: string): Promise<ActiveHold | null> {
+  const stateDir = await peekResolvedStateDir();
+  if (stateDir === null) return null;
+  const stored = readStateSnapshot(stateDir, pr);
+  if (!stored.ok) return null;
+  const { state } = stored;
+  return state.ciHold === null || state.ciHold.phase === "released"
+    ? null
+    : { hold: state.ciHold, state };
+}
+
 /**
  * Settle any active CI hold before recording a stop event. Never throws and
- * never changes the stop's exit code.
+ * never changes the stop's exit code: a failure no step expected is reported,
+ * and kept as the hold's reason once the hold itself was read.
  */
 export async function settleStopCiHold(
   pr: string,
@@ -239,15 +215,38 @@ export async function settleStopCiHold(
 ): Promise<StopCiHold | null> {
   driverRuntime.stopCiHold = null;
   if (opts.dryRun) return null;
+  let active: ActiveHold | null = null;
+  try {
+    active = await activeHold(pr);
+    return active === null
+      ? null
+      : await settleActiveHold(pr, code, opts, active);
+  } catch (error) {
+    const reason = `settling the CI hold failed: ${failureText(error)}`;
+    console.error(`drive.ts: PR #${pr}: ${reason}`);
+    if (
+      active === null ||
+      driverRuntime.compromised !== "" ||
+      driverRuntime.displaced
+    )
+      return null;
+    const { hold, state } = active;
+    return recordKeptHold(
+      pr,
+      null,
+      reason,
+      holdFallbackHead(hold, state),
+      holdTransitionId(hold),
+    );
+  }
+}
 
-  const stateDir = await peekResolvedStateDir();
-  if (stateDir === null) return null;
-  const stored = readStateSnapshot(stateDir, pr);
-  if (!stored.ok) return null;
-  const state = stored.state;
-  const hold = state.ciHold;
-  if (hold === null || hold.phase === "released") return null;
-
+async function settleActiveHold(
+  pr: string,
+  code: number | null,
+  opts: { dryRun: boolean; locksRetained: boolean; signal: boolean },
+  { hold, state }: ActiveHold,
+): Promise<StopCiHold | null> {
   const ownershipLost =
     driverRuntime.compromised !== "" || driverRuntime.displaced;
   const decision = stopCiHoldPolicy({
@@ -262,8 +261,6 @@ export async function settleStopCiHold(
   });
   if (decision.action === "ignore") return null;
 
-  const transition = holdTransitionId(hold);
-  const fallbackHead = holdFallbackHead(hold, state);
   const labelRead = attempt("config", "read ci.hold_label", () =>
     holdLabelPolicy(),
   );
@@ -271,29 +268,56 @@ export async function settleStopCiHold(
     const reason = labelRead.ok
       ? "ci.hold_label is not configured, so the drive cannot release the recorded CI hold"
       : `could not read ci.hold_label configuration: ${labelRead.failure.reason}`;
-    return recordKeptHold(pr, null, reason, fallbackHead, transition);
+    return recordKeptHold(
+      pr,
+      null,
+      reason,
+      holdFallbackHead(hold, state),
+      holdTransitionId(hold),
+    );
   }
-  const holdLabel = labelRead.value;
+  return decision.action === "keep"
+    ? await keepHold(
+        pr,
+        labelRead.value,
+        decision.reason,
+        { hold, state },
+        mayReadPrForKeep(code, opts, hold),
+      )
+    : await releaseHold(pr, labelRead.value, { hold, state });
+}
 
-  if (decision.action === "keep") {
-    let head = fallbackHead;
-    if (mayReadPrForKeep(code, opts, hold)) {
-      const snap = await readPrSnapshot(pr, holdLabel);
-      if (snap.ok) {
-        if (snap.value.state !== "OPEN" || !snap.value.held) return null;
-        head = snap.value.head;
-      }
-    }
-    return recordKeptHold(pr, holdLabel, decision.reason, head, transition);
+/** Record why the hold stays, on the live head when it may be read; nothing when the live label is already gone. */
+async function keepHold(
+  pr: string,
+  holdLabel: string,
+  reason: string,
+  { hold, state }: ActiveHold,
+  mayRead: boolean,
+): Promise<StopCiHold | null> {
+  let head = holdFallbackHead(hold, state);
+  const snap = mayRead ? await readPrSnapshot(pr, holdLabel) : null;
+  if (snap?.ok === true) {
+    if (snap.value.state !== "OPEN" || !snap.value.held) return null;
+    head = snap.value.head;
   }
+  return recordKeptHold(pr, holdLabel, reason, head, holdTransitionId(hold));
+}
 
+/** Release the hold on the live head through the guarded script, or record why it stays. */
+async function releaseHold(
+  pr: string,
+  holdLabel: string,
+  { hold, state }: ActiveHold,
+): Promise<StopCiHold | null> {
+  const transition = holdTransitionId(hold);
   const snap = await readPrSnapshot(pr, holdLabel);
   if (!snap.ok) {
     return recordKeptHold(
       pr,
       holdLabel,
       `could not read the pull request head to release the CI hold: ${snap.failure.reason}`,
-      fallbackHead,
+      holdFallbackHead(hold, state),
       transition,
     );
   }

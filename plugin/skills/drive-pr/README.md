@@ -343,9 +343,11 @@ stops or parks before convergence, it either releases its own hold on the
 current head through the guarded release (for parks such as `HITL_PARKED` and
 `QUOTA_PARKED`, error exits, and person-facing stops) or keeps it for a stated
 reason (for example an adopted or interrupted hold, a merge conflict, a spent
-forge rate limit, a signal shutdown, retained locks, or a short-horizon
-re-arm) and records both that reason and the one guarded release command in
-the stop record, ledger, handoff, `drives --doctor`, and `drive-status.ts`
+forge rate limit, a signal shutdown, a person's `--stop`, retained locks, or a
+short-horizon re-arm) and records that reason in the stop record. The ledger,
+handoff, and `drive-status.ts` show it with the one guarded release command;
+`drives --doctor` shows the reason, and names a release only when its own
+checks establish that one is safe
 ([states.md § CI between review rounds](references/states.md#ci-between-review-rounds)).
 The label is a CI cost setting, not a way to steer the drive: a label the
 drive has no record of, because an earlier run lost track of it, a drive that
