@@ -12,10 +12,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
+  miseTrustedWith,
   oneLine,
+  parseMiseList,
   promisorRemotes,
   SCRUBBED_ENV,
   scrubbedEnv,
@@ -114,6 +116,34 @@ describe("scrubbedEnv", () => {
   it("names the Jira OAuth token and its broker command", () => {
     expect(SCRUBBED_ENV).toContain("JIRA_BEARER_TOKEN");
     expect(SCRUBBED_ENV).toContain("JIRA_TOKEN_COMMAND");
+  });
+});
+
+describe("miseTrustedWith", () => {
+  it("adds the copy beside every directory mise already trusts", () => {
+    expect(miseTrustedWith(["/a", "/b"], "/copy/tree")).toBe(
+      ["/a", "/b", "/copy/tree"].join(delimiter),
+    );
+    expect(miseTrustedWith([], "/copy/tree")).toBe("/copy/tree");
+  });
+
+  it("trusts nothing when a path holds the list's separator, which would split it", () => {
+    expect(miseTrustedWith(["/a"], `/home${delimiter}x/tmp/tree`)).toBeNull();
+    expect(miseTrustedWith([`/a${delimiter}b`], "/copy/tree")).toBeNull();
+  });
+});
+
+describe("parseMiseList", () => {
+  it("reads the array mise prints, and nothing as an empty list", () => {
+    expect(parseMiseList('["/a", "/b c"]\n')).toEqual(["/a", "/b c"]);
+    expect(parseMiseList("[]\n")).toEqual([]);
+    expect(parseMiseList("\n")).toEqual([]);
+  });
+
+  it("refuses an answer that is not a list of paths", () => {
+    expect(parseMiseList("not toml [")).toBeNull();
+    expect(parseMiseList("[1, 2]")).toBeNull();
+    expect(parseMiseList('"/a"')).toBeNull();
   });
 });
 

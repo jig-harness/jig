@@ -208,9 +208,10 @@ export function recordCheck(
 export type CommandRunner = (spec: RepoCommand) => Promise<RepoCommandResult>;
 
 /**
- * Run `arm`'s check command from `root` with the run's facts on its
- * standard input, and read its verdict. Every way it does not answer is
- * `unread`, with the reason.
+ * Run `arm`'s check command from `root`, a copy of the integration branch's
+ * files (`withPolicyTree`), with the run's facts on its standard input, and
+ * read its verdict. Every way it does not answer is `unread`, with the
+ * reason.
  */
 export async function runCheck(
   arm: RepoArm & { checkCommand: string },
@@ -233,6 +234,7 @@ export async function runCheck(
     stdin: JSON.stringify(facts),
     timeoutSec: timeout.seconds,
     name,
+    policyTree: true,
   });
   if (result.kind === "failed")
     return unread(
