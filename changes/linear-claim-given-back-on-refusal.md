@@ -1,3 +1,3 @@
 ### Fixed
 
-- A Linear issue whose attempt is refused for any reason gives its state and assignee back when a person has not changed them, comments why the work was refused, and still returns the runner's budget after a budget refusal.
+- When an agent refuses a Linear issue, the issue gets its earlier state and assignee back unless a person has changed them, and one comment says why the work was refused, also when the host restarts in between. A refusal because the runner's budget is used up also gives the issue back and returns that budget, but adds no comment.

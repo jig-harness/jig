@@ -2222,7 +2222,13 @@ the Hub reads only the other.
   third in a row does, and the issue then waits for a person. A host that is
   killed during a claim keeps what the claim wrote on disk, so the next host
   puts it back too; the attempt is not spent either, and the next offer
-  claims the issue again.
+  claims the issue again. An agent that refuses the work has the claim taken
+  back in the same way, which does cost the attempt, and the issue gets one
+  comment with the reason, also when its team has no `claim`. A refusal because
+  the runner's budget is used up adds no comment and costs no attempt. The host
+  keeps a refusal on disk until then, so the next host finishes it after a
+  kill. When Linear does not take the comment, the host logs
+  `refusal-not-commented` with the reason of the refusal.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 

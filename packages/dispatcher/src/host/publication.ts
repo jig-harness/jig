@@ -42,6 +42,7 @@ import {
 import { pause } from "./lease.ts";
 import {
   claimLinearIssue,
+  commentRefusal,
   observeLinearClaim,
   undoLinearClaim,
   workerMayHaveStarted,
@@ -272,28 +273,40 @@ export function hostEffects(
             );
           }
         },
-        async undoClaim(grant, record, ended, why) {
+        async undoClaim(grant, record, ended, refusal) {
           const { workId, attempt } = grant;
-          const options = (why ?? {}) as {
-            readonly afterWorker?: boolean;
-            readonly reason?: string;
-          };
           const tries = ledger.history(workId, attempt);
+          if (!refusal && workerMayHaveStarted(tries)) return true;
           const written = writtenClaim(record, tries);
-          if (written.revision === undefined) return;
-          if (!options.afterWorker && workerMayHaveStarted(tries)) return;
-          const left = await undoLinearClaim(
-            settings,
-            grant,
-            written,
-            ended,
-            options.afterWorker ? options.reason : undefined,
-          );
-          log(left ? "claim-left" : "claim-undone", {
-            workId,
-            attempt,
-            ...left,
+          if (written.revision !== undefined) {
+            const left = await undoLinearClaim(
+              settings,
+              grant,
+              written,
+              ended,
+              refusal?.holds,
+            );
+            log(left ? "claim-left" : "claim-undone", {
+              workId,
+              attempt,
+              ...left,
+            });
+          }
+          // A team without a claim configured is told of the refusal as well.
+          if (refusal?.reason === undefined) return true;
+          const { reason, holds } = refusal;
+          const missing = await commentRefusal(settings, grant, ended, {
+            reason,
+            holds,
           });
+          if (missing)
+            log("refusal-not-commented", {
+              workId,
+              attempt,
+              refusal: reason,
+              reason: missing.reason,
+            });
+          return !missing?.mayRetry;
         },
         claim: (offer, grant, signal, record, save) =>
           claimLinearIssue({
