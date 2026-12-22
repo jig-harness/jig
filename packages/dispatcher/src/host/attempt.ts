@@ -15,7 +15,9 @@ import {
   executionDetails,
   type FinishPorts,
   finishExecution,
+  keepAnswer,
   questionsOf,
+  type UndoClaim,
 } from "./finished.ts";
 import {
   type Answer,
@@ -127,8 +129,8 @@ interface Assignment {
   ) => Promise<Evidence>;
   /** Optional idempotent tracker claim before taking the initial snapshot. */
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
-  /** Take that claim back, because no agent starts. */
-  readonly undoClaim?: (ended: AbortSignal, why?: unknown) => Promise<void>;
+  /** Take that claim back, because no agent starts or the attempt was refused. */
+  readonly undoClaim?: UndoClaim;
   readonly claim?: ClaimRecord;
   /** Its time starts when this is called. */
   readonly order: (
@@ -207,9 +209,8 @@ export interface HostPorts extends FinishPorts {
     readonly undoClaim: (
       grant: Grant,
       record: ClaimRecord,
-      ended: AbortSignal,
-      why?: unknown,
-    ) => Promise<void>;
+      ...why: Parameters<UndoClaim>
+    ) => ReturnType<UndoClaim>;
   };
   /** Files of the dashboard's merges that no agent may reach. */
   readonly mergePrivatePaths?: readonly string[];
@@ -260,7 +261,6 @@ export function hostAttempts(
   const readGithubIssue = issueReads(config, withHolds);
   /** The runner each offered issue names. A changed issue is a new offer. */
   const wishes = new Map<string, { wish: string | undefined; route: Route }>();
-
   const rootOf = ({ leaseId }: Grant) => join(config.attempts, leaseId);
   const workspaceOf = (offer: Offer, grant: Grant) =>
     attemptWorkspace(
@@ -499,8 +499,8 @@ export function hostAttempts(
         ? {
             beforeRead: (signal: AbortSignal) =>
               linear.claim(offer, grant, signal, record, save),
-            undoClaim: (ended: AbortSignal, why?: unknown) =>
-              linear.undoClaim(grant, record, ended, why),
+            undoClaim: (...why: Parameters<UndoClaim>) =>
+              linear.undoClaim(grant, record, ...why),
             claim: record,
           }
         : {}),
@@ -842,7 +842,7 @@ export function hostAttempts(
       beforeHandOver,
     }).catch(async (error: unknown) => {
       if (error !== prevented) {
-        await assignment.undoClaim?.(signal, error);
+        await assignment.undoClaim?.(signal, undefined, lease.live);
         throw error;
       }
       if (refusal) await refusal();
@@ -850,7 +850,7 @@ export function hostAttempts(
       return undefined;
     });
     if (!started) {
-      await assignment.undoClaim?.(signal);
+      await assignment.undoClaim?.(signal, undefined, lease.live);
       // Only the Hub knows whether a launch was admitted, and then it counts.
       return assignment.undoClaim && signal.reason === "host-shutdown"
         ? "source-ineligible"
@@ -872,7 +872,7 @@ export function hostAttempts(
       mismatch || signal.aborted
         ? { kind: "ended" }
         : await answerOrHalt(session, order, refresh, halt, clock.now);
-    if (answer.kind === "asked") ports.asked?.({ offer, grant }, answer);
+    keepAnswer(ports, slot, { offer, grant }, answer, assignment.claim);
     const exitCode = await session.end();
     const elapsedMs = clock.now() - beganAtMs;
     runners.learn(runner, answer);

@@ -1,6 +1,7 @@
 // Scope: idempotent Linear pickup claim (state move and/or assignee) through
-// the host's shared effect ledger, taking a claim back that ends before an agent
-// starts, plus recovery observation without a prepared publication record.
+// the host's shared effect ledger, taking a claim back when an attempt ends
+// before an agent starts or is refused after it, plus recovery observation
+// without a prepared publication record.
 import type { EffectTry, Step } from "../effects/journal.ts";
 import { type EffectLedger, linearRateRefusal } from "../effects/ledger.ts";
 import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
@@ -292,6 +293,28 @@ export async function claimLinearIssue(options: ClaimOptions): Promise<void> {
  * other end another attempt may already work on the issue. */
 const STILL_HELD = new Set<unknown>(["work-stopped", "host-shutdown"]);
 
+/** Whether an attempt still has its lease. Asked right before a write. */
+export type Holds = () => boolean | Promise<boolean>;
+
+/** Whether an attempt may still write to its issue after `ended`, and not
+ * wait for an answer. */
+const mayWriteNow = (ended: AbortSignal) =>
+  !ended.aborted || STILL_HELD.has(ended.reason);
+
+/** Whether an attempt may still write to its issue after its last read of the
+ * issue. `live` answers from the last lease check and the clock, without
+ * waiting, so the check does not open a window for a person's change. */
+const mayStillWrite = (ended: AbortSignal, live: () => boolean = () => true) =>
+  mayWriteNow(ended) && live();
+
+/** Whether an attempt may still write to its issue. `holds` can wait, and
+ * `ended` is read after it, because it may come while the lease is asked
+ * about. */
+const mayWrite =
+  (ended: AbortSignal, holds: Holds = () => true) =>
+  async () =>
+    (await holds()) && mayWriteNow(ended);
+
 /** Take back what a claim wrote, unless somebody has changed the issue since.
  * The attempt still holds the issue, and its ledger admits one write of each
  * kind, so this one asks for no admission. It repeats nothing: whatever stops
@@ -301,7 +324,8 @@ export async function undoLinearClaim(
   { workId }: Pick<Grant, "workId">,
   { before, claimed = {}, state, revision }: ClaimRecord,
   ended: AbortSignal,
-  _why?: unknown,
+  holds?: Holds,
+  live?: () => boolean,
 ): Promise<{ readonly state: string; readonly reason: string } | undefined> {
   const work = parseLinearWorkId(workId);
   const org = work && settings.linear?.[work.organizationId];
@@ -323,7 +347,8 @@ export async function undoLinearClaim(
       before,
       claimed,
       revision,
-      () => !ended.aborted || STILL_HELD.has(ended.reason),
+      mayWrite(ended, holds),
+      () => mayStillWrite(ended, live),
     );
     return shown === "undone"
       ? undefined

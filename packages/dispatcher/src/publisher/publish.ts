@@ -909,8 +909,7 @@ export function createPublisher(options: PublisherOptions) {
     },
 
     /** Close an attempt at the hub that has nothing to publish. */
-    fail: (request: CloseRequest, reason: string) =>
-      finish(request, () => ({ state: "failed", reason })),
+    fail: (request: CloseRequest, end: Ended) => finish(request, () => end),
 
     questions,
 
