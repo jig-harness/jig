@@ -339,7 +339,12 @@ describe("comparing two audits", () => {
 
   test("levels are compared", () => {
     expect(result.levels).toEqual([
-      { module: "M1 gates", prior: "none", current: "none" },
+      {
+        module: "M1 gates",
+        prior: "none",
+        current: "none",
+        currentCatalog: "none",
+      },
     ]);
   });
 
@@ -361,7 +366,12 @@ criteria:
       "2026-10-12",
     ).levels;
     expect(levels).toEqual([
-      { module: "M9 later", prior: null, current: "none" },
+      {
+        module: "M9 later",
+        prior: null,
+        current: null,
+        currentCatalog: "none",
+      },
     ]);
   });
 });

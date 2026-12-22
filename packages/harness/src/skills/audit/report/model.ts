@@ -1019,7 +1019,12 @@ export function sinceIntro(
   return `${LABEL.sinceIntro} ${prior?.date ?? ""} (${LABEL.pluginWord} ${prior?.plugin_version ?? ""}): ${stillOpen} ${count("unchanged")} ${LABEL.unchangedMet}.`;
 }
 
-/** Modules whose level differs from the prior audit's; `compare` lists the levels in module order. */
+/**
+ * Modules whose level differs from the prior audit's over the prior audit's
+ * criteria; `compare` lists the levels in module order. Each row also carries
+ * the level under today's full catalog so the table can show it separately
+ * when added criteria change a module's standing.
+ */
 export function levelChanges(
   c: Comparison,
   modules: readonly Module[],
@@ -1028,6 +1033,8 @@ export function levelChanges(
   module: string;
   prior: string;
   current: string;
+  currentCatalog: string;
+  differsToday: boolean;
   move: Move;
 }[] {
   return c.levels.flatMap((l, i) => {
@@ -1040,6 +1047,8 @@ export function levelChanges(
             module: moduleTitle(m),
             prior: attainedWord(l.prior),
             current: attainedWord(l.current),
+            currentCatalog: attainedWord(l.currentCatalog),
+            differsToday: l.current !== l.currentCatalog,
             move: moveOf(l.prior, l.current),
           },
         ];
