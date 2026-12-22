@@ -159,8 +159,11 @@ describe("the time left to a deadline", () => {
     const { deadlineMs } = checkOf(deadlineOf(prompt.at(-1) as string));
     expect(await leftAt(deadlineMs, NOW_MS)).toBe(1800);
     expect(await leftAt(deadlineMs, NOW_MS + 60_000)).toBe(1740);
+    // Rounded up: still positive a millisecond before the deadline.
+    expect(await leftAt(deadlineMs, NOW_MS + 1_799_999)).toBe(1);
     expect(await leftAt(deadlineMs, NOW_MS + 1_800_000)).toBe(0);
-    expect(await leftAt(deadlineMs, NOW_MS + 1_800_001)).toBe(-1);
+    expect(await leftAt(deadlineMs, NOW_MS + 1_800_001)).toBe(0);
+    expect(await leftAt(deadlineMs, NOW_MS + 1_801_000)).toBe(-1);
   });
 
   it.skipIf(skipsOnWindows("git-bash", "the line's command is run by sh"))(

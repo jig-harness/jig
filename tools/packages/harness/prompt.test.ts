@@ -24,12 +24,17 @@ const deadlineAtMs = Date.UTC(2026, 0, 2, 3, 4, 5);
 
 const MERGED = { mergeSha: "a".repeat(40), owedArms: ["tracker"] };
 
-const told = (kind: string, procedure = "do-item", places = {}): string =>
+const told = (
+  kind: string,
+  procedure = "do-item",
+  places = {},
+  endsAtMs = deadlineAtMs,
+): string =>
   orderPrompt(
     {
       kind,
       payload: {
-        execution: { procedure, deadlineAtMs },
+        execution: { procedure, deadlineAtMs: endsAtMs },
         ...(kind === "followup.execute" ? MERGED : {}),
       },
     } as unknown as Order,
@@ -194,14 +199,24 @@ describe("how an agent is told to work", () => {
   test.skipIf(skipsOnWindows("git-bash", "a managed worker's shell is POSIX"))(
     "the check of the time left prints seconds, and none once the time is up",
     () => {
-      const command = /`(echo \$\(\( [^`]+)`/.exec(told("ci.repair"))?.[1];
-      // `date` answers from a pinned clock: 90 seconds before the end, then 5 after it.
-      for (const left of [90, -5]) {
+      const endSec = deadlineAtMs / 1000;
+      // The end, what a pinned `date` answers, and what is left. An end within
+      // a second is still ahead when `date` first shows that second.
+      for (const [endsAtMs, dateSec, left] of [
+        [deadlineAtMs, endSec - 90, 90],
+        [deadlineAtMs, endSec, 0],
+        [deadlineAtMs, endSec + 5, -5],
+        [deadlineAtMs + 1, endSec, 1],
+        [deadlineAtMs + 999, endSec, 1],
+        [deadlineAtMs + 999, endSec + 1, 0],
+      ] as const) {
+        const prompt = told("ci.repair", "fix-ci", {}, endsAtMs);
+        const command = /`(echo \$\(\( [^`]+)`/.exec(prompt)?.[1];
         const child = Bun.spawnSync(
           [
             "sh",
             "-c",
-            `date() { [ "$*" = "-u +%s" ] && echo ${deadlineAtMs / 1000 - left}; }\n${command}`,
+            `date() { [ "$*" = "-u +%s" ] && echo ${dateSec}; }\n${command}`,
           ],
           { stdout: "pipe", stderr: "pipe" },
         );
