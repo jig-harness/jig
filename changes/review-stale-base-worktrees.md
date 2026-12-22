@@ -1,3 +1,7 @@
+---
+release: patch
+---
+
 ### Fixed
 
 - Review setup and `jig gc` preserve a review session between commands.
@@ -14,3 +18,6 @@
   to retry while a review command is active. It ends an idle session on
   request. Setup also removes Git registrations for missing
   review sessions and reports Git removal errors so cleanup can be retried.
+- On Linux, the check for processes working in a worktree no longer calls the
+  worktree busy because of a process that has ended but that its parent has
+  yet to collect.

@@ -223,20 +223,29 @@ function sortCwdErrors(
  * Reads `/proc/self/status` and `/proc/<pid>/status` for every pid argument in
  * one shell invocation without spawning `cat` or any child process inside the
  * loop. Emits only `CapPrm:` and `NStgid:` lines per section with an explicit
- * return code (`0` read, `1` vanished, `2` exists but unreadable).
+ * return code (`0` read, `1` ended, `2` exists but unreadable). A process that
+ * ended stays listed until its parent collects it: it holds no working
+ * directory, and the kernel refuses to list its mounts. It counts as ended only
+ * once no thread is left, since a first thread that exits shows the same state
+ * while the others work on.
  * Run as `sh -c <probe> sh <pid>...`.
  */
 const STATUS_PROBE = `read_proc_status() {
   f=$1
   seen=0
+  dead=0
+  threads=
   if {
     while IFS= read -r line || [ -n "$line" ]; do
       seen=1
       case "$line" in
         CapPrm:*|NStgid:*) printf '%s\\n' "$line" ;;
+        State:?[ZX]*) dead=1 ;;
+        Threads:?*) threads=\${line#Threads:?} ;;
       esac
     done
   } 2>/dev/null < "$f"; then
+    [ "$dead" = 1 ] && case "$threads" in 0|1) return 1 ;; esac
     [ "$seen" = 1 ] && return 0
   fi
   [ -e "$f" ] && return 2 || return 1
