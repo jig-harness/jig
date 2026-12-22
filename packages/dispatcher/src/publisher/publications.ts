@@ -60,10 +60,19 @@ export type TrackerWrite =
       readonly body: string;
       readonly mark: string;
     }
-  | { readonly action: "state-transition"; readonly state: string };
+  | {
+      readonly action: "state-transition";
+      readonly state: string;
+      /** The issue stays open in `state`, because an operator step is owed.
+       * The names are those of the tracker's other open states, which it
+       * leaves. Absent when the issue closes. */
+      readonly parks?: readonly string[];
+    };
 
 export interface FollowupReceipt {
   readonly action: TrackerWrite["action"];
+  /** The state that an issue was left open in. */
+  readonly parkedIn?: string;
   readonly url?: string;
 }
 
@@ -79,6 +88,9 @@ export interface PreparedFollowup {
   readonly writes: readonly TrackerWrite[];
   readonly priorWrites?: readonly FollowupReceipt[];
   readonly issueUrl?: string;
+  /** The label that keeps an issue open. It and the operator checklist are read
+   * once more before the issue closes. Absent when the ops check settled them. */
+  readonly manualOpsLabel?: string;
   /** What was asked for and this host does not do, and what the agent could
    * not settle. */
   readonly leftOut: readonly string[];
@@ -263,7 +275,8 @@ const isFollowupReceipt = (value: unknown): value is FollowupReceipt =>
   (value.action === "create-followup" ||
     value.action === "comment" ||
     value.action === "state-transition") &&
-  (!has(value, "url") || typeof value.url === "string");
+  (!has(value, "url") || typeof value.url === "string") &&
+  (!has(value, "parkedIn") || typeof value.parkedIn === "string");
 
 const isEnded = (value: unknown): value is EndedAt =>
   has(value, "end", "endedAtMs") &&

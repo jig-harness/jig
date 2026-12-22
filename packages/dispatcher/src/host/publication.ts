@@ -40,6 +40,7 @@ import {
   type ReleaseReason,
 } from "./hub.ts";
 import { pause } from "./lease.ts";
+import { askOpsCheck } from "./ops-check.ts";
 import {
   claimLinearIssue,
   observeLinearClaim,
@@ -217,6 +218,7 @@ export function hostEffects(
       },
     },
     report,
+    askOpsCheck: askOpsCheck(config),
     dashboardDecision: (prepared) => decisions.get(keyOf(prepared)),
     now,
     sleep,

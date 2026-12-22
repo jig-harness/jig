@@ -3,12 +3,12 @@
  * configuration reader (`shared/consumer.ts`), never from the file directly.
  */
 
-import { splitCommandWords } from "../../../shared/command-words.ts";
 import {
   readConfig,
   withSource,
 } from "../../../../../../plugin/shared/consumer.ts";
 import { JigError } from "../../../../../../plugin/shared/errors.ts";
+import { opsCheckWords } from "../../../../../../plugin/shared/ops-check.ts";
 import { isRecord } from "./model.ts";
 
 export const DEFAULT_MAX_PLAN_AGE_DAYS = 30;
@@ -70,28 +70,11 @@ class SettingError extends JigError<"plan-epic-setting"> {
   }
 }
 
-/** The words of the ops check command, from a command line or a list of words. */
-function commandWords(command: unknown): string[] {
-  let words: string[];
-  if (typeof command === "string") {
-    const split = splitCommandWords(command);
-    if (!split.ok)
-      throw new SettingError(
-        `plan_epic.ops_check_command has an ${split.failure.reason}`,
-      );
-    words = split.value;
-  } else if (
-    Array.isArray(command) &&
-    command.every((w) => typeof w === "string")
-  )
-    words = command as string[];
-  else
-    throw new SettingError(
-      "plan_epic.ops_check_command must be a command line or a list of words",
-    );
-  if (words.length === 0)
-    throw new SettingError("plan_epic.ops_check_command must name a program");
-  return words;
+/** The words of the ops check command, or null; throws on a value that names none. */
+function commandWords(command: unknown): string[] | null {
+  const words = opsCheckWords(command);
+  if (!words.ok) throw new SettingError(words.failure.reason);
+  return words.value;
 }
 
 function planAgeDays(value: unknown): number {
@@ -172,10 +155,8 @@ function parse(values: Record<string, unknown>): PlanEpicSettings {
       throw new SettingError(
         `plan_epic.${key} is not a setting (known: ${[...KNOWN].join(", ")})`,
       );
-  const command = section.ops_check_command;
   return {
-    opsCheckCommand:
-      command === undefined || command === null ? null : commandWords(command),
+    opsCheckCommand: commandWords(section.ops_check_command),
     maxPlanAgeDays: planAgeDays(section.max_plan_age_days),
     scope: parseScope(section.scope),
   };

@@ -2,7 +2,7 @@
 // follows, what carries a mark, a new comment or issue, and closing an issue.
 import { issueOfBranch } from "@jig/protocol/attempt-branch";
 import { githubApi, object } from "./forge.ts";
-import { person, Unanswered } from "./problem.ts";
+import { person, StateStays, Unanswered } from "./problem.ts";
 
 const PAGE = 100;
 
@@ -27,6 +27,20 @@ const observed = (shown: Json): ObservedWrite => ({
   revision: momentOf(shown.updated_at),
   ...(typeof shown.html_url === "string" ? { url: shown.html_url } : {}),
 });
+
+/** What a finished issue's state is called here. */
+const CLOSED = "closed";
+
+/** GitHub compares label names in any case. */
+const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+const labelsOf = ({ labels }: Json): string[] =>
+  Array.isArray(labels)
+    ? labels.flatMap((label) => {
+        const name = typeof label === "string" ? label : object(label).name;
+        return typeof name === "string" ? [name] : [];
+      })
+    : [];
 
 /** How many commits GitHub counts in a pull request, if it says so. */
 export const commitsOf = ({
@@ -82,17 +96,61 @@ export function githubTracker(
     throw new Unanswered(`GitHub answered ${status} to the issue`);
   }
 
-  async function issue(number: string) {
+  async function issue(number: string, targetState?: string) {
     const shown = object(readable(await ask(`/issues/${number}`)));
     if (
       String(shown.number) !== number ||
       (shown.pull_request && number !== takenFor)
     )
       throw person("issue-missing");
-    return { ...observed(shown), isClosed: shown.state === "closed" };
+    const labels = labelsOf(shown);
+    const isClosed = shown.state === "closed";
+    return {
+      ...observed(shown),
+      isClosed,
+      labels,
+      body: typeof shown.body === "string" ? shown.body : "",
+      ...(targetState === undefined || targetState === CLOSED
+        ? {}
+        : {
+            inTargetState:
+              !isClosed && labels.some((name) => isSame(name, targetState)),
+          }),
+    };
+  }
+
+  /** Leave an open issue in the state that the label `state` stands for, and
+   * take the labels of the states it `replaces` away. */
+  async function park(
+    number: string,
+    state: string,
+    replaces: readonly string[],
+  ): Promise<Written> {
+    const before = await issue(number);
+    if (before.isClosed)
+      throw new StateStays(
+        "The issue was closed meanwhile, so it stays closed",
+      );
+    const added = await ask(`/issues/${number}/labels`, { labels: [state] });
+    if (added.status >= 400 && added.status < 500 && added.status !== 408)
+      return { refused: added.status };
+    if (added.status !== 200)
+      throw new Unanswered(`GitHub answered ${added.status} to the label`);
+    // The label just added counts as the furthest state, so one that stays
+    // behind changes nothing.
+    for (const name of before.labels)
+      if (!isSame(name, state) && replaces.some((one) => isSame(one, name)))
+        await ask(
+          `/issues/${number}/labels/${encodeURIComponent(name)}`,
+          undefined,
+          "DELETE",
+        );
+    return await issue(number);
   }
 
   return {
+    park,
+
     /** The merge as GitHub shows it, and the issue it was made for. */
     async merge(prNumber: number, mergeSha: string) {
       const pull = object(readable(await ask(`/pulls/${prNumber}`)));

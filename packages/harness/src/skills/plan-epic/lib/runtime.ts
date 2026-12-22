@@ -13,8 +13,11 @@ import {
   issueKeysOrNull,
 } from "../../../../../../plugin/shared/tracker/keys.ts";
 import { executionPlanBlock } from "../../../shared/pickup/execution-plan-block.ts";
-import { runOpsCheck, type OpsRunner } from "./ops-check.ts";
-import type { OpsCheck } from "./model.ts";
+import {
+  type OpsCheck,
+  type OpsRunner,
+  runOpsCheck,
+} from "../../../../../../plugin/shared/ops-check.ts";
 import { defaultStartEvidence, type StartEvidence } from "./start-evidence.ts";
 import { type PlanEpicSettings, planEpicSettings } from "./settings.ts";
 import {

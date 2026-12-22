@@ -118,6 +118,7 @@ interface TrackerIssue {
   readonly body: string;
   state: "open" | "closed";
   state_reason?: string;
+  labels?: { name: string }[];
   readonly created_at: string;
   updated_at: string;
 }
@@ -255,6 +256,23 @@ function scriptedForge(headOf: (branch: string) => string) {
       };
       script.issueComments.push(created);
       return Response.json(created, { status: 201 });
+    }
+    const labels = /\/issues\/(\d+)\/labels(?:\/(.+))?$/.exec(pathname);
+    const labelled = script.issues.find(
+      ({ number }) => number === Number(labels?.[1]),
+    );
+    if (labels && labelled) {
+      const removed = decodeURIComponent(labels[2] ?? "");
+      const added =
+        request.method === "POST"
+          ? ((await request.json()) as { labels: string[] }).labels
+          : [];
+      labelled.labels = [
+        ...(labelled.labels ?? []).filter(({ name }) => name !== removed),
+        ...added.map((name) => ({ name })),
+      ];
+      labelled.updated_at = nextIso();
+      return Response.json(labelled.labels);
     }
     if (/\/issues\/7\/events$/.test(pathname))
       return Response.json(script.issueEvents);
@@ -475,6 +493,7 @@ export interface Changes {
   readonly forge?: PublisherOptions["settings"]["forge"];
   readonly report?: PublisherOptions["report"];
   readonly dashboardDecision?: PublisherOptions["dashboardDecision"];
+  readonly askOpsCheck?: PublisherOptions["askOpsCheck"];
 }
 
 /** One host with one attempt that has ended its work. */
@@ -659,6 +678,7 @@ export function publisherScratch() {
       forge,
       report,
       dashboardDecision,
+      askOpsCheck,
     }: Changes = {}) {
       publisher = createPublisher({
         instanceId: "hub",
@@ -666,6 +686,7 @@ export function publisherScratch() {
         settings: { ...settings(changed), ...(forge ? { forge } : {}) },
         effects,
         ...(dashboardDecision ? { dashboardDecision } : {}),
+        ...(askOpsCheck ? { askOpsCheck } : {}),
         report:
           report ??
           ((result) => {

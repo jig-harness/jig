@@ -253,6 +253,12 @@ function withinPickupClaim(workId: string, target: TrackerTarget): boolean {
   return target.action === "state-transition" && target.targetState.length > 0;
 }
 
+/** Whether a follow-up may ask for this state. On GitHub it is `closed`, or the
+ * label that an issue waits under for an operator step. Only a person reopens. */
+export const mayMoveTo = (source: string, state: string): boolean =>
+  state.length > 0 &&
+  !(source === "github.com" && /^(re)?open(ed)?$/i.test(state));
+
 /** A follow-up launches nothing but a follow-up, pushes nothing, and writes to
  * the tracker only what is listed here, on the issue whose change was merged.
  * A pickup attempt for an external tracker (such as Linear) may also perform
@@ -278,9 +284,7 @@ export function withinFollowup(
     case "comment":
       return true;
     case "state-transition":
-      return issue.sourceInstanceId === "github.com"
-        ? target.targetState === "closed"
-        : target.targetState.length > 0;
+      return mayMoveTo(issue.sourceInstanceId, target.targetState);
     case "create-followup":
       return !target.assignee && !target.labels?.length;
     case "assign":

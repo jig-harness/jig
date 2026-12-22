@@ -1749,6 +1749,29 @@ releases them. The publisher makes these writes in order:
    `Part of` it, was merged into another branch than the recorded base, or when
    somebody reopened the issue after the merge.
 
+An issue that still owes a step outside the code doesn't close. The publisher
+moves it to the repository's `ops_pending` state, and the comment lists what is
+owed. It reads the rules from `.config/jig.yaml` on the managed base branch:
+
+- Where [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md) is set,
+  its answer alone decides. The issue closes only on complete, with evidence,
+  which the comment quotes. The host runs the command in a checkout of that
+  branch, prepared and isolated as [an agent's workspace](../../plugin/CONFIGURATION.md#workspace)
+  is, but without any network. A command that needs one gives no answer there,
+  and the issue waits.
+- Elsewhere the label `issue_tracker.labels.manual_ops`, or an unticked box
+  under the issue's `Operator Checklist` or `Manual Steps` heading, keeps it
+  open. Both are read again just before the issue closes.
+
+On GitHub the state is a label, and the publisher takes the label of the
+earlier state away. It doesn't move an issue on a Projects board, which then
+stays where it is, open and with the comment. A Linear team without the state
+holds the issue in its `in_review` state. When the configuration can't be read,
+the issue stays open. Update the Hub before its hosts: an older Hub doesn't
+admit the move of a GitHub issue. A closing word in a pull request makes GitHub
+close the issue at the merge, and the follow-up reopens nothing, so an agent is
+told to write `Refs` for such an issue.
+
 The agent has read text of strangers. So in what it writes, a mention notifies
 nobody, only links and references into the repository itself work, and hidden
 text shows.
@@ -3397,8 +3420,8 @@ and the same applied effect is never reserved again. A repair round gets one
 launch, one push to the branch of its pull request and one reply to each thread
 it was offered, which it may also resolve after the reply. The follow-up of a
 merge gets one launch, and pushes nothing. With a recorded proposal it may write
-to the issue of that merge: comment once, close it once, and file one issue for
-each title. The Hub refuses every other kind of effect. A pull request needs a settled push of its
+to the issue of that merge: comment once, close it or leave it waiting for an
+operator step once, and file one issue for each title. The Hub refuses every other kind of effect. A pull request needs a settled push of its
 branch. Its proof names the repository, both branches and the head commit, and
 the Hub compares them with the reservation and that push. An attempt pushes to, and opens a pull request
 from, only a branch that it claimed. The Hub does not yet store the repository

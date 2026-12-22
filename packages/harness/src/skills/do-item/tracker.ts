@@ -75,7 +75,9 @@
  *
  * `transition … --post-merge` marks the post-merge rule's move: a move to
  * `done` is refused (exit 3, nothing written) when `do_item.post_merge_state`
- * is not `done`. Without the flag, a person's direct move still works.
+ * is not `done`, or while the open issue owes an operator step
+ * (`operator-steps.ts`); that refusal names `moveTo`, the state to park it in,
+ * and the open `steps`. Without the flag, a person's direct move still works.
  * `post-merge` prints that policy: `{ state, closer, closing }`, `closing`
  * being the closing comment's sentence on who closes the item, or `null`.
  *
@@ -231,6 +233,7 @@ import {
   policySnapshot,
 } from "../../../../../plugin/shared/repo-command.ts";
 import { reviewedBranchOf } from "../../shared/drive/default-branch.ts";
+import { owedBeforeClosing } from "./lib/owed-before-closing.ts";
 
 const USAGE = `usage:
   jig skill do-item tracker children <issue-key>
@@ -668,6 +671,18 @@ const OPERATIONS: Record<string, Operation> = {
         }
       }
       const tracker = openTracker();
+      if (flags.has("--post-merge") && state === "done") {
+        const owed = await owedBeforeClosing(
+          tracker,
+          key as string,
+          readOverlay(),
+          ownTrackerConfig().labels.manualOps,
+        );
+        if (owed) {
+          console.error(owed.refused);
+          return { issue: key, state, ...owed };
+        }
+      }
       const issue =
         tracker.adapter === "jira"
           ? await tracker.getIssue(key as string)

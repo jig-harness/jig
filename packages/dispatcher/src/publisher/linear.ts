@@ -721,6 +721,8 @@ export function linearClient(
         revision: read.updatedAtMs,
         url: read.issue.url,
         issueKey: read.issueKey,
+        labels: read.issue.labels,
+        body: read.issue.body ?? "",
       };
     },
 

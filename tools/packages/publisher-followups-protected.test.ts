@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { renameSync } from "node:fs";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { BRANCH, Killed, publisherScratch } from "./publisher-fixture.ts";
+import { BRANCH, Killed, publisherScratch, REPO } from "./publisher-fixture.ts";
 import {
   POLICY,
   protecting,
@@ -183,4 +183,93 @@ test("the result names what the follow-up left out", async () => {
   expect(host.reports.at(-1)?.summary).toContain(
     'Left out: create-followup: "Deferred item" has no assignee',
   );
+});
+
+const PARKING = `issue_tracker:
+  states: { in_review: "state:in-review", ops_pending: "state:ops-pending" }
+`;
+
+test.each(["", "killBefore", "killAfter"] as const)(
+  "a manual-ops issue moves to ops-pending once and stays open %s",
+  async (when) => {
+    await using host = publisherScratch();
+    const { request } = followupRequest(host, { policy: PARKING });
+    const [issue] = host.forge.issues;
+    Object.assign(issue ?? {}, {
+      labels: [{ name: "manual-ops" }, { name: "state:in-review" }],
+    });
+    const move = "tracker.write:state-transition";
+    if (when) {
+      host.effects[when] = move;
+      await expect(host.start().publish(request)).rejects.toThrow(Killed);
+      host.effects[when] = undefined;
+      let looks = 0;
+      host.onWait(() => {
+        if (++looks === 8) host.effects.decideAbsent(move);
+      });
+    }
+    expect(await host.start().publish(request)).toMatchObject(published);
+    expect(issue?.state).toBe("open");
+    expect(issue?.labels).toEqual([
+      { name: "manual-ops" },
+      { name: "state:ops-pending" },
+    ]);
+    expect(host.forge.issueComments).toHaveLength(1);
+    expect(host.forge.issueComments[0]?.body).toContain(
+      "stays open in state:ops-pending",
+    );
+    expect(host.effects.effects.at(-1)?.target).toMatchObject({
+      action: "state-transition",
+      targetState: "state:ops-pending",
+    });
+    const summary = host.reports.at(-1)?.summary;
+    expect(summary).toContain("Left open in state:ops-pending");
+    expect(summary).not.toContain("Closed");
+  },
+);
+
+test("the ops check of the base branch is asked before the issue closes", async () => {
+  for (const [answer, state] of [
+    [{ status: "complete", evidence: "Run 5" }, "closed"],
+    [{ status: "incomplete", evidence: null }, "open"],
+    [undefined, "open"],
+  ] as const) {
+    await using host = publisherScratch();
+    const { request, mergeSha } = followupRequest(host, {
+      policy: `${PARKING}plan_epic: { ops_check_command: [bun, ops.ts] }\n`,
+    });
+    const asked: object[] = [];
+    const askOpsCheck = async (question: object) => {
+      asked.push(question);
+      return answer as NonNullable<typeof answer>;
+    };
+    const publisher = host.start(answer ? { askOpsCheck } : {});
+    expect(await publisher.publish(request)).toMatchObject(published);
+    expect(host.forge.issues[0]?.state).toBe(state);
+    if (answer)
+      expect(asked).toMatchObject([
+        {
+          repo: REPO,
+          baseSha: mergeSha,
+          command: ["bun", "ops.ts"],
+          key: "#7",
+        },
+      ]);
+  }
+});
+
+test("a step that comes to be owed before the close keeps the issue open", async () => {
+  await using host = publisherScratch();
+  const { request } = followupRequest(host);
+  host.effects.beforeHandOver = () => {
+    if (host.effects.slots.length === 2)
+      Object.assign(host.forge.issues[0] ?? {}, {
+        body: "## Manual steps\n\n- [ ] Rotate the key",
+      });
+  };
+  expect(await host.start().publish(request)).toMatchObject({
+    ...published,
+    undone: expect.stringContaining("owe an operator step"),
+  });
+  expect(host.forge.issues[0]?.state).toBe("open");
 });

@@ -364,7 +364,8 @@ JSON line, `{"complete": true, "evidence": "<text>"}` or `{"complete": false,
 propose a closure of a child waiting on an operator step, as an approval row.
 Any other answer (`false`, an empty or malformed line, a non-zero exit, a
 timeout) keeps the child open and is reported by `lint`. With no command, the
-planner never closes such a child.
+planner never closes such a child. The post-merge move to `done` asks the same
+command about each merged issue.
 
 ## Sweep
 

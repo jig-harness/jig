@@ -563,7 +563,12 @@ at `ops_pending`), and put `closing`, the sentence on who closes it, in the
 closing comment. Every post-merge move passes `--post-merge`
 (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker transition "<KEY>" <state> --post-merge`),
 so the script refuses a move to `done` the setting forbids (exit 3, nothing
-written): report the refusal and leave the issue where it is. On the Linear
+written): report the refusal and leave the issue where it is. It refuses the
+same way while an open issue owes an operator step: it carries `manual-ops`, its
+`Operator Checklist` or `Manual Steps` section has an unticked box, or
+`plan_epic.ops_check_command`, where set, does not answer complete with
+evidence. That output has `moveTo: "ops_pending"`: move the issue there with
+`--post-merge` and comment its `refused` reason and `steps`. On the Linear
 native transport (`mcp__linear__save_issue`), move it to `done` only when that
 output's `state` is `done`. A person's own `transition` without the flag still
 works. This applies to each sub-issue, to the follow-up after the merge, and

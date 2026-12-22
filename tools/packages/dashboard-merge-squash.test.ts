@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { unshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
+import { closingRules } from "../../packages/dispatcher/src/publisher/operator-steps.ts";
 import { prepareFollowup } from "../../packages/dispatcher/src/publisher/followup.ts";
 import { gitRepository } from "../../packages/dispatcher/src/publisher/git.ts";
 import {
@@ -876,11 +877,8 @@ test("follow-up and revert check work for a squashed merge commit", async () => 
         return Response.json([]);
       },
     });
-    const tracker = githubTracker(
-      trackerServer.url.origin,
-      "sample/widgets",
-      () => "fake-token",
-    );
+    const { origin } = trackerServer.url;
+    const tracker = githubTracker(origin, "sample/widgets", () => "fake-token");
     const prepared = await prepareFollowup(
       {
         workId: PULL,
@@ -920,6 +918,7 @@ test("follow-up and revert check work for a squashed merge commit", async () => 
       filesDir,
       {
         tracker,
+        rules: async () => closingRules("", false),
         managedBase: "main",
         directory: trackerDir,
         origin: "https://github.com",

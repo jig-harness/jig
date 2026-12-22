@@ -25,6 +25,7 @@ import {
   takenBy,
   writeOf,
 } from "./followup.ts";
+import { type AskOpsCheck, followupPlaces } from "./followup-places.ts";
 import { githubForge, type ShownPull } from "./forge.ts";
 import { gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
 import { pullMark } from "./marks.ts";
@@ -110,6 +111,8 @@ export interface PublisherOptions {
     prepared: Prepared,
     previousDecision: string | undefined,
   ) => (Disposable & { readonly signal: AbortSignal }) | undefined;
+  /** Runs a repository's ops check. Without it no such check is complete. */
+  readonly askOpsCheck?: AskOpsCheck;
   readonly now: () => number;
   /** Returns at once when `signal` ends. */
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<unknown>;
@@ -207,22 +210,14 @@ export function createPublisher(options: PublisherOptions) {
     const { workId, attempt, followup } = claim;
     const common = { workId, attempt, repo, forge: settings.forge, baseBranch };
     if (followup) {
-      const dest = followupTrackerFor(settings, repo, followup, tokenOf(repo));
-      const { prNumber } = followup;
-      const place = {
-        ...dest,
-        directory,
-        origin: settings.forge.git,
-        managedBase: baseBranch,
-        isTaken: takenBy(forge, followup),
-        isReverted: (mergedInto: string) =>
-          onBase(repo, mergedInto, baseSha, (copy) =>
-            copy.isReverted(baseSha, prNumber),
-          ),
-      };
+      const place = followupPlaces(request, followup, baseBranch, options, {
+        forge,
+        token: tokenOf(repo),
+        onBranch: (branch, read) => onBase(repo, branch, baseSha, read),
+      });
       const prepared = await prepareFollowup(
         claim,
-        prNumber,
+        followup.prNumber,
         proposal,
         files,
         place,

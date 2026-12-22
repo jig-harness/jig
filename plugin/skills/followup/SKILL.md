@@ -222,9 +222,9 @@ reconciliation.
    For every archived closing link, record an outstanding required move as `unread`, skip writes, and continue checking its epic.
 3. **Status**: move each writable item to its plan's `state` with
    `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker transition <KEY> <state> --post-merge`,
-   which refuses a move to done the setting forbids; report a refusal and
-   leave the item where it is. Never reopen an item the merge closed to
-   park it in `ops_pending` when the plan's `state` is `done`. When the move
+   which refuses a move to done the setting forbids; report a refusal and leave the item where it is,
+   unless it prints `moveTo: "ops_pending"` (an operator step is owed): move it there and comment `refused` and `steps`.
+   Never reopen an item the merge closed to park it in `ops_pending` when the plan's `state` is `done`. When the move
    to `ops_pending` prints `skipped` (the tracker names no such state),
    hold the item in `in_review` instead, as `do-item`'s `manual-ops` rule
    says. An item that

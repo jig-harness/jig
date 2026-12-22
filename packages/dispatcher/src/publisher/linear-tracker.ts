@@ -115,6 +115,8 @@ function linearFollowupTracker(
         revision: state.revision,
         targetState: state.targetStateName,
         issueKey: state.issueKey,
+        labels: state.labels,
+        body: state.body,
         ...(state.url ? { url: state.url } : {}),
       };
     },
@@ -131,6 +133,15 @@ function linearFollowupTracker(
       client.comment(teamId, number, body, mark),
 
     file: async (): Promise<Written> => ({ refused: 400 }),
+
+    park: (number: string, state: string): Promise<Written> =>
+      client.applyState(teamId, number, state, (read) => {
+        if (read.isClosed)
+          throw new StateStays(
+            "The issue was closed meanwhile, so it stays closed",
+          );
+        return undefined;
+      }),
 
     close(number: string, targetState?: string): Promise<Written> {
       const target = targetState ?? route.team.settleState ?? "Done";
@@ -224,6 +235,8 @@ export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
     readonly targetState?: string;
     readonly issueKey?: string;
     readonly url?: string;
+    readonly labels: readonly string[];
+    readonly body: string;
   }>;
   readonly close: (number: string, targetState?: string) => Promise<Written>;
 };
