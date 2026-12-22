@@ -489,6 +489,22 @@ exec cat "$f"`,
       });
     };
     const hubClient = hostHub(host.state, clock);
+    /** Told once the next renewal's answer has been acted on. */
+    let renewalHeard: (() => void) | undefined;
+    const hostHubClient: typeof hubClient = {
+      ...hubClient,
+      async renew(grant) {
+        try {
+          return await hubClient.renew(grant);
+        } finally {
+          const heard = renewalHeard;
+          renewalHeard = undefined;
+          if (heard) setImmediate(heard);
+        }
+      },
+    };
+    /** Runs while the host reports the agent's end, before the Hub answers. */
+    let exiting: (() => Promise<void>) | undefined;
     const slots = openSlots(
       join(stateDir, "slots"),
       join(stateDir, "slot.json"),
@@ -521,6 +537,7 @@ exec cat "$f"`,
           : { state: "refused" };
       },
       async exited() {
+        await exiting?.();
         return {};
       },
       async recover() {
@@ -532,7 +549,7 @@ exec cat "$f"`,
     const attempts = hostAttempts(
       {
         config,
-        hub: hubClient,
+        hub: hostHubClient,
         slots,
         ledger,
         async finish({ answer }) {
@@ -620,6 +637,15 @@ exec cat "$f"`,
       terminalsOf,
       launches: () => launches,
       finished: () => finished,
+      whileExiting(run: () => Promise<void>) {
+        exiting = run;
+      },
+      /** Resolves once the next renewal's answer has been acted on. */
+      renewal() {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        renewalHeard = resolve;
+        return promise;
+      },
       answers,
       async [Symbol.asyncDispose]() {
         await hub[Symbol.asyncDispose]();
@@ -755,6 +781,34 @@ exec cat "$f"`,
     expect(world.ghCalls()).toBe(3);
     // The Hub acts on the hold. The read for the running agent still answers.
     expect(JSON.stringify(world.answers)).toContain("worker.evidence.updated");
+    expect(world.terminalsOf()).toEqual(["released:completed"]);
+  });
+
+  test("an agent that ended keeps its result while its end waits for a Hub that was away past its lease", async () => {
+    await using world = await openHostWorld({}, [baseIssue, baseIssue]);
+    let taken: Awaited<ReturnType<typeof world.attempts.take>> | undefined;
+    world.whileExiting(async () => {
+      // The Hub is away for ten minutes as the agent ends. The lease is asked
+      // about again before the report of the end gets its answer.
+      world.hubScratch.advance(10 * 60_000);
+      if (typeof taken !== "object" || !("renewNow" in taken))
+        throw new Error("expected a taken attempt");
+      const renewed = world.renewal();
+      taken.renewNow();
+      await renewed;
+    });
+    taken = await world.attempts.take(await world.nextOffer());
+    expect(typeof taken).toBe("object");
+    if (typeof taken === "object" && "ended" in taken) await taken.ended;
+    expect(world.launches()).toBe(1);
+    expect(world.events).not.toContainEqual(
+      expect.objectContaining({ event: "stopping" }),
+    );
+    expect(world.finished()).toBe(1);
+    // The stub's answer is handed on as it came.
+    expect(world.answers).toMatchObject([
+      { reason: "stub-ran: worker.evidence.updated" },
+    ]);
     expect(world.terminalsOf()).toEqual(["released:completed"]);
   });
 
