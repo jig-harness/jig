@@ -1004,94 +1004,89 @@ describe("the guide", () => {
   );
 
   run(
-    "keeps no more positions in memory than its bound when going Back through saved entries",
+    "restores every unsaved position left by more than twenty immediate Backs on Forward",
     async () => {
       const ctx = await (browser as Browser).newContext({
         viewport: { width: 1440, height: 900 },
       });
-      // The cache is private to the sheet's script; its order list is the only array that receives history keys, so its largest length is the cache's size.
+      // Hold the router's delayed save while Back and Forward run so a slow
+      // tick cannot persist the fresh offsets before the traversal completes.
       await ctx.addInitScript(`(() => {
-        const push = Array.prototype.push, key = /^[0-9a-z]+\\.\\d+\\.[0-9a-z]{1,4}$/;
-        window.__keysHeld = 0;
-        Array.prototype.push = function (...a) {
-          const n = push.apply(this, a);
-          if (a.length === 1 && typeof a[0] === 'string' && key.test(a[0])) window.__keysHeld = Math.max(window.__keysHeld, n);
-          return n;
+        const origSet = window.setTimeout.bind(window);
+        const origClear = window.clearTimeout.bind(window);
+        let nextId = 1;
+        const held = new Map();
+        window.__holdSaveTimer = false;
+        window.setTimeout = function (fn, ms, ...args) {
+          if (window.__holdSaveTimer && ms === 150) {
+            const id = -nextId++;
+            held.set(id, () => fn(...args));
+            return id;
+          }
+          return origSet(fn, ms, ...args);
+        };
+        window.clearTimeout = function (id) {
+          if (held.delete(id)) return;
+          return origClear(id);
         };
       })()`);
       const { page } = await open(true, 1440, ctx);
-      await page.evaluate(`(async () => {
+      const result = await page.evaluate(`(async () => {
         const all = [...document.querySelectorAll('a[href^="#d-"]')];
         const links = all.filter((l, i) => all.findIndex((m) => m.getAttribute('href') === l.getAttribute('href')) === i).slice(0, 2);
         if (links.length < 2) throw new Error('two distinct links needed');
-        for (let i = 0; i < 60; i++) {
+        const count = 25;
+        const stale = [];
+        for (let i = 0; i < count; i++) {
+          stale[i] = 100 + i;
           const moved = new Promise((r) => addEventListener('hashchange', r, { once: true }));
           links[i % links.length].click();
           await moved;
-          window.scrollTo({ top: 100 + i, left: 0, behavior: 'instant' });
+          window.scrollTo({ top: stale[i], left: 0, behavior: 'instant' });
         }
-        window.__keysHeld = 0;
-        // Each link click saved the entry it left, so every position is already in its state: leaving one by Back leaves nothing that only memory holds.
-        for (let i = 0; i < 40; i++) {
-          const moved = new Promise((r) => addEventListener('popstate', r, { once: true }));
-          history.back();
-          await moved;
-          await new Promise((r) => requestAnimationFrame(r));
+        // Wait for the last entry's initial offset to commit to history.state.
+        const deadline = Date.now() + 2000;
+        while ((history.state && history.state.y) !== stale[count - 1]) {
+          if (Date.now() > deadline) throw new Error('initial history.state did not save');
+          await new Promise((r) => setTimeout(r, 10));
         }
-      })()`);
-      expect(
-        await page.evaluate(
-          () => (window as unknown as { __keysHeld: number }).__keysHeld,
-        ),
-      ).toBeLessThanOrEqual(21);
-      await ctx.close();
-    },
-  );
-
-  run(
-    "keeps no more positions in memory than its bound when links branch history after an immediate Back",
-    async () => {
-      const ctx = await (browser as Browser).newContext({
-        viewport: { width: 1440, height: 900 },
-      });
-      await ctx.addInitScript(`(() => {
-        const push = Array.prototype.push, key = /^[0-9a-z]+\\.\\d+\\.[0-9a-z]{1,4}$/;
-        window.__keysHeld = 0;
-        Array.prototype.push = function (...a) {
-          const n = push.apply(this, a);
-          if (a.length === 1 && typeof a[0] === 'string' && key.test(a[0])) window.__keysHeld = Math.max(window.__keysHeld, n);
-          return n;
-        };
-      })()`);
-      const { page } = await open(true, 1440, ctx);
-      await page.evaluate(`(async () => {
-        const all = [...document.querySelectorAll('a[href^="#d-"]')];
-        const links = all.filter((l, i) => all.findIndex((m) => m.getAttribute('href') === l.getAttribute('href')) === i).slice(0, 3);
-        if (links.length < 3) throw new Error('three distinct links needed');
-        const other = () => links.find((l) => l.getAttribute('href') !== location.hash);
-        const follow = async (l) => {
+        window.__holdSaveTimer = true;
+        // Scroll each entry to a fresh position and go Back immediately; held
+        // save timers keep the stale history.state offsets intact.
+        const expected = [];
+        const backStateY = [];
+        for (let i = count - 1; i >= 0; i--) {
+          const y = 1200 + i * 10;
+          expected[i] = y;
+          backStateY[i] = history.state && history.state.y;
           const moved = new Promise((r) => addEventListener('hashchange', r, { once: true }));
-          l.click();
-          await moved;
-        };
-        for (let i = 0; i < 40; i++) {
-          const l = other();
-          await follow(l);
-          // Scroll and go Back before the delayed save: the entry left holds its position only in memory.
-          const back = new Promise((r) => addEventListener('popstate', r, { once: true }));
-          window.scrollTo({ top: 200 + i, left: 0, behavior: 'instant' });
+          window.scrollTo({ top: y, left: 0, behavior: 'instant' });
           history.back();
-          await back;
-          await new Promise((r) => requestAnimationFrame(r));
-          // A new link discards that forward entry from history, so its position can never be saved.
-          await follow(l);
+          await moved;
         }
+        const forwardStateY = [];
+        const restored = [];
+        for (let i = 0; i < count; i++) {
+          const moved = new Promise((r) => addEventListener('hashchange', r, { once: true }));
+          history.forward();
+          await moved;
+          forwardStateY.push(history.state && history.state.y);
+          await new Promise((r) => requestAnimationFrame(r));
+          restored.push(window.scrollY);
+        }
+        window.__holdSaveTimer = false;
+        return { stale, backStateY, forwardStateY, expected, restored };
       })()`);
-      expect(
-        await page.evaluate(
-          () => (window as unknown as { __keysHeld: number }).__keysHeld,
-        ),
-      ).toBeLessThanOrEqual(21);
+      const out = result as {
+        stale: number[];
+        backStateY: (number | null)[];
+        forwardStateY: (number | null)[];
+        expected: number[];
+        restored: number[];
+      };
+      expect(out.backStateY).toEqual(out.stale);
+      expect(out.forwardStateY).toEqual(out.stale);
+      expect(out.restored).toEqual(out.expected);
       await ctx.close();
     },
   );
