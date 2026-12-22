@@ -171,28 +171,30 @@ hourly inventory scans (`SCAN_MS`, `readOpen`, plus PR 1's closure check).
 `jig hub webhooks add <public address>` adds them later: writes intent first,
 makes the secret, enables the loopback webhook listener, restarts the hub,
 lists repo hooks matching `<public address>/webhooks/github` before creating
-one (preventing duplicates after a crash), subscribes to `issues`,
-`issue_comment`, `pull_request`, `pull_request_review`,
-`pull_request_review_comment`, `pull_request_review_thread`, `check_run`,
-`check_suite` and `status` with a one-time management token (not kept), stores
-hook IDs and verifies delivery. Reachability is the person's (reverse proxy,
-tunnel or Tailscale Funnel). `jig hub webhooks remove` asks for a fresh token,
-confirms remote deletion before dropping IDs (preserving retry), then cleans up.
+one (matching recorded ID, or updating secret/events rather than blindly
+adopting an unknown hook), subscribes to `issues`, `issue_comment`,
+`pull_request`, `pull_request_review`, `pull_request_review_comment`,
+`pull_request_review_thread`, `check_run`, `check_suite` and `status` with a
+one-time token (not kept), stores hook IDs and verifies delivery. Reachability
+is the person's (reverse proxy, tunnel or Tailscale Funnel). `jig hub webhooks
+remove` asks for a fresh token, confirms remote deletion before dropping IDs
+(preserving retry), then cleans up.
 
 ## Run again, upgrade, repair, remove, more machines
 
 One setup lock guards `/etc/jig-hub/install.json` (intended and verified
-state, never secrets). Write intent before each step, verify actual state on
-retry, skip unchanged state, and refuse unmanaged files, accounts or manual
-edits without overwriting. Keep the signing key and recovery log; enable work
-only after binding, grants, enrollment and the live agent check pass.
+state, never secrets). Write intent before each step, verify state on retry,
+skip unchanged state, and refuse unmanaged files, accounts or edits. Keep the
+key and recovery log; enable work only after binding, grants, enrollment and
+the live agent check pass; apply scope reductions and verify revocation before
+enabling new scope (recover a committed join by ID or revoke before retry).
 
 | Command | What it does | What it keeps |
 | --- | --- | --- |
 | `jig hub install`, again | No-op when unchanged; reconciles changed answers (repository, concurrency, Tailscale) and renews an expiring 90-day grant or host key (within its 14-day window) | Everything |
 | `jig hub open` / `status` | Mints a one-time dashboard sign-in link (`open`); shows services, sockets, quarantine, 90-day expiry warnings and polling cadence (`status`) | |
 | `jig hub repair` | Rechecks modes, owners, units, binding and grant against the record and restarts; sends a lost database to [back up and restore](../packages/hub/README.md#back-up-and-restore) | Key, log, data |
-| `jig hub upgrade --release <folder>` | Verifies signed successor and compatibility, backs up, drains, swaps release (sockets stay held), resumes | Old release and backup |
+| `jig hub upgrade --release <folder>` | Verify tested transition and host compatibility; back up, drain, swap (sockets stay held), verify handover and readiness, resume; use recovery when storage prevents return | Old release and backup |
 | `jig hub uninstall` | Revokes the machine, removes services, sockets and release folders | Data, key, log, accounts, unpublished work |
 | `jig hub uninstall --purge` | After repo-name confirmation (and fresh webhook token if hooks exist): confirms remote hook removal before dropping IDs, then removes data and accounts | Nothing; GitHub tokens deleted at GitHub |
 
@@ -295,6 +297,5 @@ One-time local sign-in over a per-user systemd socket needs a short ADR.
 
 ## Left out
 
-Internet exposure by default; a GitHub App (stays the path for webhooks
-across many repositories); a release date (releases are paused, and v0.442.6
-of the old line remains the published release).
+Internet exposure by default; a GitHub App (stays the path for multi-repo
+webhooks); a release date (releases stay paused; v0.442.6 remains published).
