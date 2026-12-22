@@ -18,6 +18,7 @@ import {
   isRelayCacheName,
   OFFLINE_NAVIGATION_HTML,
   resolvePushClickUrl,
+  SERVICE_WORKER_OFF_HEADER,
   STATIC_ICON_PATHS,
   shouldCacheAsset,
   shouldServeOfflineNavigation,
@@ -55,6 +56,7 @@ interface ExtendableEventLike {
 
 interface FetchEventLike extends ExtendableEventLike {
   readonly request: Request;
+  readonly resultingClientId?: string;
   respondWith(response: Response | Promise<Response>): void;
 }
 
@@ -96,6 +98,7 @@ interface WindowClientLike {
 
 interface ClientsLike {
   claim(): Promise<void>;
+  get?(id: string): Promise<WindowClientLike | undefined>;
   matchAll?(options?: {
     readonly type?: string;
     readonly includeUncontrolled?: boolean;
@@ -104,6 +107,7 @@ interface ClientsLike {
 }
 
 interface RegistrationLike {
+  unregister?(): Promise<boolean>;
   showNotification(
     title: string,
     options?: NotificationOptionsLike,
@@ -459,13 +463,47 @@ function navigate(
   build?: string,
 ) {
   if (url.searchParams.has("token")) return;
-  const cached =
-    build &&
-    !url.search &&
-    (url.pathname === "/" || url.pathname === "/relay.html");
+  const cached = build && isDashboardPage(url);
+  if (cached && event.resultingClientId)
+    event.waitUntil(
+      checkRecovery(worker, event.resultingClientId).catch(() => undefined),
+    );
   event.respondWith(
     openNavigation(worker, event.request, cached ? build : undefined),
   );
+}
+
+function isDashboardPage(url: URL): boolean {
+  return (
+    !url.search && (url.pathname === "/" || url.pathname === "/relay.html")
+  );
+}
+
+/** Recovery needs only the server header, even with no working page script and
+ * no successful browser worker update. The cached navigation keeps going. */
+async function checkRecovery(
+  worker: WorkerGlobalLike,
+  id: string,
+): Promise<void> {
+  const registration = worker.registration;
+  if (!registration?.unregister) return;
+  const response = await worker.fetch(
+    new Request(new URL("/sw.js", worker.location.origin), {
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "error",
+      signal: AbortSignal.timeout(6_000),
+    }),
+  );
+  const disabled =
+    response.ok && response.headers.get(SERVICE_WORKER_OFF_HEADER) === "off";
+  await response.body?.cancel();
+  if (!disabled) return;
+  const page = await worker.clients.get?.(id);
+  await deleteCaches(worker);
+  await registration.unregister();
+  if (!page || !sameOriginClient(page, worker.location.origin)) return;
+  if (isDashboardPage(new URL(page.url))) await page.navigate?.(page.url);
 }
 
 async function activate(

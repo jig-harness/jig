@@ -105,8 +105,14 @@ async function phonePictures(page: Page) {
 async function openServeProxy(
   assetsSocket: () => string,
   feedSocket: () => string,
+  mayUpdateWorker: () => boolean,
 ) {
   const server = createServer((incoming, reply) => {
+    if (incoming.headers["service-worker"] === "script" && !mayUpdateWorker()) {
+      reply.writeHead(503);
+      reply.end();
+      return;
+    }
     const headers: Record<string, string> = {};
     for (let i = 0; i < incoming.rawHeaders.length; i += 2) {
       const k = incoming.rawHeaders[i]?.toLowerCase() ?? "";
@@ -237,9 +243,11 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
 
     let assetsSocket = "";
     let feedSocket = "";
+    let mayUpdateWorker = true;
     const proxy = await openServeProxy(
       () => assetsSocket,
       () => feedSocket,
+      () => mayUpdateWorker,
     );
     const serve = async (
       target: typeof scratch,
@@ -532,6 +540,9 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
       expect((await scriptError).message).toContain("Unexpected token");
       expect(await page.locator("#relay").textContent()).toBe("");
+      // The active worker must be able to recover this page even if the
+      // browser's worker-script update has not succeeded.
+      mayUpdateWorker = false;
 
       const firstBrowser = await chromium.launch(browserLaunchOptions());
       try {

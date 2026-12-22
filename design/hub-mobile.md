@@ -116,9 +116,10 @@ worse:
    `X-Jig-Service-Worker: off` and a tiny self-unregistering worker (no
    `fetch` handler) that calls `skipWaiting()`, deletes every `jig-relay-`
    Cache Storage bucket and calls `registration.unregister()`. New pages see
-   the header and skip registration; the browser's worker update check retrieves the kill switch even if the
-   old dashboard code cannot run. It clears Relay's caches, unregisters
-   the worker and reopens its ordinary dashboard windows.
+   the header and skip registration. The active worker also checks this
+   header when it starts a page from the device. The switch clears Relay's
+   caches, unregisters the worker and reopens the dashboard even when its
+   script cannot run.
 5. **Backward and forward compatibility.** The Hub and `packages/app` ship
    together as one digested release set (an older Hub binary verifies only the
    pre-PWA artifact layout, so upgrade Hub and app together). Across a browser
