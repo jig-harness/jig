@@ -9,11 +9,7 @@ import type {
   WorkListRequest,
 } from "@jig/protocol/contract";
 import type { PushSubscribeRequest } from "@jig/protocol/web-push";
-import {
-  currentApproval,
-  mergeDeadline,
-  ServerClock,
-} from "./merge-evidence.ts";
+import { ServerClock } from "./merge-evidence.ts";
 import {
   diagnostic,
   diagnosticDetail,
@@ -48,12 +44,15 @@ import {
   scopeMatches,
   checkPage,
   pause,
-  replyServerTime,
+  retryPause,
+  ifServed,
   readable,
   type ScopeStamp,
   INBOX_PAGES_MAX,
   healthPages,
 } from "./viewer-rules.ts";
+import { AnswerAge, isFresh } from "./answer-age.ts";
+import { expiryDelay } from "./viewer-expiry.ts";
 import { deviceNow } from "./wall-time.ts";
 
 export type { LiveState };
@@ -95,6 +94,7 @@ const SESSION_MS = 5_000;
 export class LiveViewer {
   readonly #protocol: ViewerProtocol;
   readonly #clock: ServerClock;
+  readonly #age = new AnswerAge();
   readonly #listeners = new Set<(state: LiveState) => void>();
   #authority: Authority | undefined;
   #grantUntil = 0;
@@ -114,6 +114,8 @@ export class LiveViewer {
   #healthSeq = 0;
   #loop: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  /** Ends the wait before the next try of a feed that failed. */
+  #nudge = new AbortController();
   readonly #start: KeptStart;
   #restoring: Promise<void> | undefined;
   #staged: Staged | undefined;
@@ -156,9 +158,14 @@ export class LiveViewer {
     return () => this.#listeners.delete(listener);
   }
 
+  /** Follows the feed, or stops. Said again of a page that already follows it,
+   * it tries at once instead of after the wait that follows a failure. */
   setActive(active: boolean): void {
     if (active) {
-      if (this.#loop && !this.#loop.signal.aborted) return;
+      if (this.#loop && !this.#loop.signal.aborted) {
+        this.#nudge.abort();
+        return;
+      }
       this.#begin();
       return;
     }
@@ -295,14 +302,12 @@ export class LiveViewer {
     };
     let cursor = resumed?.cursor;
     for (let page = 0; page < pageLimit; page += 1) {
-      const { reply, sent } = await this.#snapshotPage(load, cursor);
+      const { reply, asked } = await this.#snapshotPage(load, cursor);
       signal.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
-      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
-      const result = pages.add(
-        reply.payload,
-        replyServerTime(reply.payload, reply.meta?.serverTimeMs),
-      );
+      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, asked.mark);
+      const made = this.#age.date(reply.payload, asked);
+      const result = pages.add(reply.payload, made);
       if (typeof result !== "string") {
         if (resumable) this.#staged = undefined;
         return result;
@@ -351,7 +356,7 @@ export class LiveViewer {
     while (true) {
       try {
         this.#assertRetryReady();
-        const sent = this.#clock.mark();
+        const asked = this.#age.ask();
         const reply = await this.#protocol.read(
           "viewer.snapshot",
           {
@@ -363,7 +368,7 @@ export class LiveViewer {
           signal,
         );
         load.waits = 0;
-        return { reply, sent };
+        return { reply, asked };
       } catch (error) {
         const failure = pageFailure(error, load, cursor);
         if (!failure) throw error;
@@ -373,11 +378,9 @@ export class LiveViewer {
         }
         this.#recordRefusal(error);
         this.#disconnected(error);
-        // Without a wait named by the Hub, each refusal doubles the pause.
-        const backoff = Math.min(20_000, 500 * 2 ** Math.min(load.waits, 6));
         load.waits += 1;
         const remaining = this.#retryUntilLocal - this.#clock.mark();
-        await pause(Math.max(backoff, remaining), signal);
+        await this.#pauseAfter(load.waits, remaining, signal);
         signal.throwIfAborted();
         this.#phase = "catching-up";
         this.#problem = undefined;
@@ -581,14 +584,8 @@ export class LiveViewer {
       return reply.payload as Answer<N>;
     } catch (error) {
       this.#recordRefusal(error);
-      if (
-        !active.aborted &&
-        scopeEpoch === this.#scopeEpoch &&
-        error instanceof ViewerError &&
-        lostAuthority.has(error.code)
-      ) {
+      if (this.#authorityLost(error, active, scopeEpoch))
         this.reauthenticate(diagnostic(error, "Hub authorization changed."));
-      }
       throw error;
     }
   }
@@ -631,18 +628,30 @@ export class LiveViewer {
     });
   }
 
+  /** The wait after a failure, which a person who comes back cuts short. */
+  #pauseAfter(failures: number, askedMs: number, signal: AbortSignal) {
+    this.#nudge = new AbortController();
+    return retryPause(failures, askedMs, signal, this.#nudge.signal);
+  }
+
   async #follow(signal: AbortSignal, waitMs: number): Promise<void> {
     let failures = 0;
     let restarted = false;
+    let reuseGrant = false;
     if (waitMs > 0) await pause(waitMs, signal);
     while (!signal.aborted) {
       try {
-        await this.#consume(signal, () => {
+        await this.#consume(signal, reuseGrant, () => {
           failures = 0;
           restarted = false;
         });
+        // Check the clock after the first old answer. If the feed stays
+        // behind, retry it under the same grant until calibration is due.
+        reuseGrant = this.#age.canReuseGrant(failures);
+        await this.#pauseAfter(++failures, 0, signal);
       } catch (error) {
         if (signal.aborted) return;
+        reuseGrant = false;
         this.#recordRefusal(error);
         // The Hub is there and only asks for a new start, so start at once. One
         // that asks again before it has served anything gets a pause.
@@ -652,14 +661,8 @@ export class LiveViewer {
         }
         failures += 1;
         this.#disconnected(error);
-        const delay = Math.min(20_000, 500 * 2 ** Math.min(failures - 1, 6));
-        await pause(
-          Math.max(
-            delay * (0.5 + Math.random() / 2),
-            error instanceof ViewerError ? (error.retryMs ?? 0) : 0,
-          ),
-          signal,
-        );
+        const asked = error instanceof ViewerError ? (error.retryMs ?? 0) : 0;
+        await this.#pauseAfter(failures, asked, signal);
       }
     }
   }
@@ -692,46 +695,63 @@ export class LiveViewer {
     return true;
   }
 
-  async #consume(signal: AbortSignal, onCommit: () => void): Promise<void> {
-    const authority = await this.#hello(signal);
+  async #consume(
+    signal: AbortSignal,
+    reuseGrant: boolean,
+    onCommit: () => void,
+  ): Promise<void> {
+    const authority = await this.#session(signal, reuseGrant);
     const capabilities = authority.capabilities;
-    if (!this.#view || this.#superseded || this.#view.listed !== undefined) {
-      const snapshot = await this.#snapshot(authority, signal).catch(
-        (error: unknown) => {
-          // Without a route for it, the Hub answers as for any unknown path.
-          if (error instanceof ViewerError && error.code === "not-found")
-            return undefined;
-          throw error;
-        },
-      );
-      signal.throwIfAborted();
-      if (!snapshot)
-        return await this.#followList(capabilities, signal, onCommit);
-      this.#healthSeq = snapshot.streamSeq;
-      this.#superseded = false;
-      this.#partial = false;
-      this.#progress = undefined;
-      this.#start.replaced();
-      // What changed since is still to come, so these rows are only as of now.
-      this.#confirmedAtMs = deviceNow();
-      this.#commit(snapshot, "catching-up");
-    }
-    let caughtUp = false;
+    if (!this.#resumes && !(await this.#replace(authority, signal)))
+      return await this.#followList(capabilities, signal, onCommit);
+    // An old answer confirms nothing and leaves the next poll unheld.
+    let fresh = false;
+    const opened = this.#clock.mark();
     while (!signal.aborted) {
       const previous = this.#view;
       if (!previous) throw new ViewerError("cursor-expired");
       const started = this.#clock.mark();
-      const next = await this.#batch(previous, capabilities, caughtUp, signal);
+      const next = await this.#batch(previous, capabilities, fresh, signal);
       signal.throwIfAborted();
       const merged = this.#mergeHealth(next, previous);
       const dataChanged = this.#changed(merged);
-      caughtUp ||= !dataChanged;
-      this.#commit(merged, caughtUp ? "live" : "catching-up", caughtUp);
-      if (caughtUp) onCommit();
-      if (caughtUp && !dataChanged && this.#clock.mark() - started < 250) {
+      fresh = this.#show(merged);
+      if (!fresh) return;
+      // One answer alone does not yet show a Hub that stopped starting over.
+      if (!dataChanged || this.#clock.mark() - opened >= SESSION_MS) onCommit();
+      if (!dataChanged && this.#clock.mark() - started < 250)
         await pause(250, signal);
-      }
     }
+  }
+
+  /** Shows an answer: live when it is fresh, else as rows nobody confirms. */
+  #show(view: CommittedView): boolean {
+    const fresh = isFresh(view.madeAtMs ?? 0);
+    this.#current = fresh;
+    this.#commit(view, fresh ? "live" : "catching-up", fresh);
+    return fresh;
+  }
+
+  /** Whether the Hub can say what changed since the rows here. */
+  get #resumes(): boolean {
+    return !!this.#view && !this.#superseded && this.#view.listed === undefined;
+  }
+
+  /** Reads a new snapshot in place of the rows here. False where the Hub
+   * serves no feed. */
+  async #replace(authority: Authority, signal: AbortSignal): Promise<boolean> {
+    const snapshot = await ifServed(this.#snapshot(authority, signal));
+    signal.throwIfAborted();
+    if (!snapshot) return false;
+    this.#healthSeq = snapshot.streamSeq;
+    this.#superseded = false;
+    this.#partial = false;
+    this.#progress = undefined;
+    this.#start.replaced();
+    // What changed since is still to come: they are as of when they were made.
+    this.#confirmedAtMs = snapshot.madeAtMs;
+    this.#commit(snapshot, "catching-up");
+    return true;
   }
 
   /** A Hub that serves no feed yet still lists its newest work. */
@@ -743,7 +763,7 @@ export class LiveViewer {
     let seen = "";
     while (!signal.aborted) {
       this.#assertRetryReady();
-      const sent = this.#clock.mark();
+      const asked = this.#age.ask();
       const reply = await this.#protocol.read(
         "work.list",
         { limit: 50 },
@@ -751,7 +771,7 @@ export class LiveViewer {
         signal,
       );
       signal.throwIfAborted();
-      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
+      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, asked.mark);
       const { items, page } = reply.payload;
       const next = JSON.stringify(items);
       const rows =
@@ -759,26 +779,25 @@ export class LiveViewer {
           ? this.#view.rows
           : new Map(items.map((row) => [row.workId, row]));
       seen = next;
-      this.#commit(
-        {
-          cursor: "",
-          streamSeq: page.watermarkRevision,
-          rows,
-          inbox: noInbox,
-          health: noHealth,
-          listed: page.totalEstimate ?? items.length,
-        },
-        "live",
-        true,
-      );
+      const fresh = this.#show({
+        cursor: "",
+        madeAtMs: this.#age.date(reply.payload, asked).madeAtMs,
+        streamSeq: page.watermarkRevision,
+        rows,
+        inbox: noInbox,
+        health: noHealth,
+        listed: page.totalEstimate ?? items.length,
+      });
+      if (!fresh) return;
       onCommit();
       await pause(LIST_MS, signal);
     }
   }
 
-  async #hello(signal: AbortSignal): Promise<Authority> {
+  async #session(signal: AbortSignal, reuseGrant: boolean): Promise<Authority> {
+    if (reuseGrant && this.#authority) return this.#authority;
     this.#assertRetryReady();
-    const sent = this.#clock.mark();
+    const asked = this.#age.ask();
     const reply = await this.#protocol.read(
       "viewer.hello",
       {
@@ -796,7 +815,8 @@ export class LiveViewer {
     if (this.#authority && !scopeMatches(this.#authority, next)) this.#forget();
     this.#authority = next;
     this.#grantUntil = next.grantExpiresAtMs;
-    this.#checkStamp(next, reply.meta?.serverTimeMs, sent);
+    this.#checkStamp(next, reply.meta?.serverTimeMs, asked.mark);
+    this.#age.restart(next, asked);
     if (!next.capabilities.includes("work.read"))
       throw new ViewerError("outside-scope");
     this.#phase = "catching-up";
@@ -834,7 +854,8 @@ export class LiveViewer {
     };
     while (true) {
       this.#assertRetryReady();
-      const sent = this.#clock.mark();
+      const held = payload.waitMs !== 0;
+      const asked = this.#age.ask();
       const reply = await this.#protocol.read(
         "viewer.changes",
         payload,
@@ -842,11 +863,8 @@ export class LiveViewer {
         signal,
       );
       signal.throwIfAborted();
-      this.#checkStamp(
-        reply.payload,
-        reply.meta?.serverTimeMs,
-        payload.waitMs === 0 ? sent : undefined,
-      );
+      const sent = held ? undefined : asked.mark;
+      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
       const part = reply.payload;
       if (
         part.scopeInvalidation &&
@@ -856,10 +874,7 @@ export class LiveViewer {
       }
       if (part.reset || part.scopeInvalidation)
         throw new ViewerError("cursor-expired");
-      const next = parts.add(
-        part,
-        replyServerTime(part, reply.meta?.serverTimeMs),
-      );
+      const next = parts.add(part, this.#age.date(part, asked, held));
       if ("rows" in next) return next;
       this.#phase = "catching-up";
       this.#emit();
@@ -922,14 +937,14 @@ export class LiveViewer {
     if (this.#changed(view)) this.#dataVersion += 1;
     this.#view = view;
     if (confirmed) {
-      this.#current = true;
-      this.#confirmedAtMs = deviceNow();
+      const at = deviceNow();
+      this.#confirmedAtMs = Math.min(at, view.madeAtMs ?? at);
       this.#start.keep(
         view,
         this.#authority,
         this.#grantUntil,
         this.#confirmedAtMs,
-        this.#clock.now(),
+        this.#clock.now() - at + this.#confirmedAtMs,
       );
     }
     this.#phase = phase;
@@ -968,21 +983,12 @@ export class LiveViewer {
       }
     }
     if (!this.#authority) return;
-    let next = this.#grantUntil;
-    for (const row of this.#view?.rows.values() ?? []) {
-      const readiness = mergeDeadline(row);
-      const approval = currentApproval(row)?.expiresAtMs;
-      if (readiness !== undefined && readiness > state.now)
-        next = Math.min(next, readiness);
-      if (approval != null && approval > state.now)
-        next = Math.min(next, approval);
-    }
     this.#timer = setTimeout(
       () => {
         if (this.#clock.now() >= this.#grantUntil) this.reauthenticate();
         else this.#emit();
       },
-      Math.min(2_147_483_647, Math.max(0, Math.ceil(next - state.now))),
+      expiryDelay(state.view?.rows.values() ?? [], this.#grantUntil, state.now),
     );
   }
 }
