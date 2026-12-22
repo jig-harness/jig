@@ -1,3 +1,7 @@
+---
+release: minor
+---
+
 ### Changed
 
 - **A release lifts one hold.** Releasing work used to lift every hold and stop
