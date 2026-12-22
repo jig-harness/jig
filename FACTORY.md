@@ -403,7 +403,7 @@ platform can supply it:
 
 - **Parallel workspaces**: many agents on one machine without colliding
   ([M12](modules/M12-parallel-agent-ergonomics/)). A team installs the plugin
-  once per machine. It needs no setup per workspace in a tool that starts
+  once per machine user. It needs no setup per workspace in a tool that starts
   sessions with the user's own agent configuration: Herdr, Orca, Conductor
   and others. A runner with its own configuration directory, a container, or
   a tool without plugin support needs
