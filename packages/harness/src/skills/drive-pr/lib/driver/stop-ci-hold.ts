@@ -38,7 +38,14 @@ import {
 import { attempt } from "../../../../../../../plugin/shared/outcome.ts";
 import { failureText } from "../../../../shared/failure-text.ts";
 import { fencedForgeLimit } from "../../../../../../../plugin/shared/outbound/forge-limit-seen.ts";
-import { readPrSnapshot } from "../ci-hold-state.ts";
+import type { PrSnapshot } from "../ci-hold.ts";
+import {
+  exactReleaseOf,
+  readHoldTransitions,
+  readPrSnapshot,
+  settleInterruptedRelease,
+  writeCiState,
+} from "../ci-hold-state.ts";
 import { scriptArgv } from "../scripts.ts";
 import type { CiHoldState, DriveState } from "../state/schema.ts";
 import { readStateSnapshot } from "../state/snapshot.ts";
@@ -298,10 +305,59 @@ async function keepHold(
   let head = holdFallbackHead(hold, state);
   const snap = mayRead ? await readPrSnapshot(pr, holdLabel) : null;
   if (snap?.ok === true) {
-    if (snap.value.state !== "OPEN" || !snap.value.held) return null;
+    const racedRelease =
+      hold.phase === "releasing" && hold.raceDetected === true;
+    if (snap.value.state !== "OPEN" || (!snap.value.held && !racedRelease))
+      return null;
     head = snap.value.head;
   }
   return recordKeptHold(pr, holdLabel, reason, head, holdTransitionId(hold));
+}
+
+type ReleasingHold = Extract<CiHoldState, { phase: "releasing" }>;
+
+/** Reconcile an interrupted release whose live label is absent without ever mutating a label. */
+async function reconcileAbsentReleasing(
+  pr: string,
+  holdLabel: string,
+  hold: ReleasingHold,
+  live: PrSnapshot,
+): Promise<StopCiHold | null> {
+  const timeline = await readHoldTransitions(pr, holdLabel);
+  if (!timeline.ok) {
+    return recordKeptHold(
+      pr,
+      holdLabel,
+      `could not read the label timeline to reconcile an interrupted CI hold release: ${timeline.failure.reason}`,
+      live.head,
+      hold.heldEventId,
+    );
+  }
+  const transitions = timeline.value;
+  const latest = transitions.at(-1) ?? null;
+  const heldIndex = transitions.findIndex((t) => t.id === hold.heldEventId);
+  const successor =
+    heldIndex >= 0 && transitions.length === heldIndex + 2 ? latest : null;
+  if (hold.head === live.head && successor?.event === "unlabeled") {
+    await writeCiState(pr, exactReleaseOf(successor, live.head, hold));
+    return null;
+  }
+  const settled = await settleInterruptedRelease(
+    pr,
+    hold,
+    live,
+    latest,
+    live.head,
+    hold.head === live.head,
+  );
+  if (settled.outcome === "released") return null;
+  return recordKeptHold(
+    pr,
+    holdLabel,
+    "an interrupted CI hold release is not visible in the timeline yet",
+    live.head,
+    hold.heldEventId,
+  );
 }
 
 /** Release the hold on the live head through the guarded script, or record why it stays. */
@@ -321,12 +377,17 @@ async function releaseHold(
       transition,
     );
   }
-  if (snap.value.state !== "OPEN" || !snap.value.held) return null;
+  if (snap.value.state !== "OPEN") return null;
   if (driverRuntime.compromised !== "" || driverRuntime.displaced) {
     console.error(
       `drive.ts: ownership moved to another driver — not releasing CI hold '${holdLabel}' on PR #${pr}.`,
     );
     return null;
+  }
+  if (!snap.value.held) {
+    if (hold.phase !== "releasing") return null;
+    if (hold.raceDetected !== true)
+      return await reconcileAbsentReleasing(pr, holdLabel, hold, snap.value);
   }
 
   const liveHead = snap.value.head;

@@ -214,6 +214,115 @@ describe("settleStopCiHold", () => {
     expect(release).not.toHaveBeenCalled();
   });
 
+  it("invokes ci-hold.ts to reconcile a raced releasing hold even when the live label is absent", async () => {
+    watch(console, "error").mockImplementation(() => undefined);
+    watch(store, "peekResolvedStateDir").mockResolvedValue("/state");
+    watch(snapshots, "readStateSnapshot").mockReturnValue({
+      ok: true,
+      state: {
+        ...freshState(42),
+        ciHold: {
+          phase: "releasing",
+          raceDetected: true,
+          heldEventId: "LE_1",
+          addedAtHead: SHA,
+          heldActor: "drive-user",
+          heldCreatedAt: "2026-09-10T10:00:00Z",
+          head: SHA,
+          actor: "drive-user",
+          createdAt: "2026-09-10T10:01:00Z",
+          checkRunWatermark: 100,
+        },
+      },
+    });
+    watch(policy, "holdLabelPolicy").mockReturnValue("ci:hold");
+    watch(holdReads, "readPrSnapshot").mockResolvedValue({
+      ok: true,
+      value: { state: "OPEN", head: SHA, held: false },
+    });
+    const release = watch(proc, "run").mockResolvedValue({
+      code: 4,
+      stdout: "",
+      stderr: "ci-hold: ownership changed during removal",
+      timedOut: false,
+      bufferExceeded: false,
+      spawnFailed: false,
+      stderrTail: "ci-hold: ownership changed during removal",
+    });
+    expect(
+      await settleStopCiHold("42", DRIVE_EXIT.INDETERMINATE, opts),
+    ).toEqual({
+      reason: expect.stringContaining("release was not confirmed"),
+      head: SHA,
+      transition: "LE_1",
+    });
+    expect(release).toHaveBeenCalledTimes(1);
+    const argv = release.mock.calls[0]?.[0] as string[];
+    expect(argv).toContain("--expect-transition");
+    expect(argv).toContain("LE_1");
+  });
+
+  it("reconciles an ordinary interrupted releasing hold when the label is absent without spawning release", async () => {
+    watch(console, "error").mockImplementation(() => undefined);
+    watch(store, "peekResolvedStateDir").mockResolvedValue("/state");
+    watch(snapshots, "readStateSnapshot").mockReturnValue({
+      ok: true,
+      state: {
+        ...freshState(42),
+        ciHold: {
+          phase: "releasing",
+          heldEventId: "LE_1",
+          addedAtHead: SHA,
+          heldActor: "drive-user",
+          heldCreatedAt: "2026-09-10T10:00:00Z",
+          head: SHA,
+          actor: "drive-user",
+          createdAt: "2026-09-10T10:01:00Z",
+          checkRunWatermark: 100,
+        },
+      },
+    });
+    watch(policy, "holdLabelPolicy").mockReturnValue("ci:hold");
+    watch(holdReads, "readPrSnapshot").mockResolvedValue({
+      ok: true,
+      value: { state: "OPEN", head: SHA, held: false },
+    });
+    watch(holdReads, "readHoldTransitions").mockResolvedValue({
+      ok: true,
+      value: [
+        {
+          id: "LE_1",
+          event: "labeled",
+          actor: "drive-user",
+          createdAt: "2026-09-10T10:00:00Z",
+        },
+        {
+          id: "LE_2",
+          event: "unlabeled",
+          actor: "drive-user",
+          createdAt: "2026-09-10T10:01:30Z",
+        },
+      ],
+    });
+    const write = watch(holdReads, "writeCiState").mockResolvedValue(undefined);
+    const release = watch(proc, "run").mockRejectedValue(
+      new Error("unexpected release"),
+    );
+    expect(
+      await settleStopCiHold("42", DRIVE_EXIT.INDETERMINATE, opts),
+    ).toBeNull();
+    expect(release).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledWith(
+      "42",
+      expect.objectContaining({
+        phase: "released",
+        eventId: "LE_2",
+        head: SHA,
+        source: "drive",
+      }),
+    );
+  });
+
   it("keeps the hold when the live transition changes before release runs", async () => {
     watch(console, "error").mockImplementation(() => undefined);
     watch(store, "peekResolvedStateDir").mockResolvedValue("/state");
