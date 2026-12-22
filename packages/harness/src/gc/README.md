@@ -104,11 +104,10 @@ as `read`) look the same in the process table, and Orca's reports do not say
 which of the two a terminal is in, so gc never treats such a shell as idle.
 When every listed process is a login shell directly under an Orca terminal
 host, holds only its working directory, sleeps in the foreground of its
-terminal and has no child process, the reason names them by process id and
+terminal and has no live child process, the reason names them by process ID and
 command line, so a person can check their terminals and close the idle ones.
-The reason names at most five shells and counts the rest ("and 2 more"); a
-later run names those once the first are closed. A run after the last one
-closes finds no holder.
+The reason names at most five shells and counts the rest. After closing idle
+terminals, run the report again to see which processes still hold the tree.
 
 ### Ignored content
 
