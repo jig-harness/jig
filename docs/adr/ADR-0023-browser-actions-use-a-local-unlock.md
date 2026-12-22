@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The overview's acts are writes the person's browser makes as the person, on the path of ADR-0019, widened to the overview's acts, with a confirmation for each, no merge sent by a phone's browser, an optional unlock that keeps the stored token encrypted through WebAuthn's key-derivation extension, and a scoped exception to the outbound-call rule for what a browser cannot record on a host"
 lifecycle: permanent
-version: "1.2"
-last_updated: 2026-12-20
+version: "1.3"
+last_updated: 2026-12-22
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -316,3 +316,14 @@ label (`jig:hub-pickup`) on the GitHub issue from the browser.
 - **What stays unchanged.** Labels added on GitHub by other actors remain
   picked up by the Hub's own reads and evaluator unchanged. Other browser acts
   keep their ADR-0019 / ADR-0023 path and outbound-call rules.
+
+### 2026-12-22 — the Hub takes the answer to a hosted agent's question (v1.3)
+
+Touches the Decision section. The answer to a question that a hosted agent
+returned as the result of its attempt goes from the dashboard to the Hub
+([ADR-0036](ADR-0036-an-agent-asks-through-a-question-result-and-the-hub-takes-the-answer.md)).
+It needs the person's dashboard session and the origin and cross-site request
+checks. It also needs hosts whose agents are verified to be unable to reach the
+dashboard, as publishing from it does. It writes nothing on GitHub or in the
+tracker. Every other browser act keeps its path, the answer to a decision that a
+drive parked included.

@@ -22,6 +22,7 @@ import {
   isOpenPull,
   readinessOf,
 } from "./merge-facts.ts";
+import { boundedQuestions, questionItem } from "./question-card.ts";
 import type { BoundRepository } from "./work-rows.ts";
 
 /** Maximum Inbox items carried in one snapshot or batch part by the contract. */
@@ -168,6 +169,19 @@ function publicationEntry(
       createdAtMs: Math.max(0, publication.askedAtMs ?? work.changedAtMs),
     },
   };
+}
+
+function questionEntry(work: WorkItem, repoId: string): RankedItem | undefined {
+  const item = work.open ? questionItem(work, repoId) : undefined;
+  return (
+    item && {
+      rank: 1,
+      item: {
+        ...item,
+        summary: clipSummary(`An agent asks a question: ${itemName(work)}`),
+      },
+    }
+  );
 }
 
 function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
@@ -465,6 +479,7 @@ export function createInboxItems({
       storage.hasLiveMergeWish(work.workId, work.item, nowMs);
     return [
       publicationEntry(work, repoId, hostVisible, nowMs),
+      questionEntry(work, repoId),
       roundEntry(work, repoId),
       followupEntry(work, repoId),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
@@ -510,7 +525,9 @@ export function createInboxItems({
           (a.item.inboxId < b.item.inboxId ? -1 : 1),
       );
       return {
-        items: entries.slice(0, MAX_INBOX).map(({ item }) => item),
+        items: boundedQuestions(
+          entries.slice(0, MAX_INBOX).map(({ item }) => item),
+        ),
         truncated: entries.length > MAX_INBOX,
       };
     },

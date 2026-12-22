@@ -37,6 +37,7 @@ import { createTakeOver } from "./take-over.ts";
 import { connectSources } from "./sources.ts";
 import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
+import { answerActions } from "../viewer/answer-actions.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
 import { deliveredUsageHandler } from "../viewer/delivered-usage.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
@@ -298,6 +299,12 @@ async function serve(
     }),
     ...feed.handlers,
     ...publicationActions({
+      ...views,
+      repositoryOf,
+      verifiedHosts: identityOptions.dashboardApprovalHosts,
+      generation: identityOptions.instance.generation,
+    }),
+    ...answerActions({
       ...views,
       repositoryOf,
       verifiedHosts: identityOptions.dashboardApprovalHosts,

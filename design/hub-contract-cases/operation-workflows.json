@@ -32,6 +32,7 @@
     "OP-VIEW-19": ["skill:operator"],
     "OP-VIEW-20": ["skill:operator"],
     "OP-VIEW-21": ["skill:operator"],
+    "OP-VIEW-22": ["skill:operator"],
     "OP-VIEW-15": ["cli:dispatch capacity"],
     "OP-VIEW-01": ["skill:operator"],
     "OP-VIEW-02": ["skill:operator"],

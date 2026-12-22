@@ -1,5 +1,9 @@
+import { strict as assert } from "node:assert";
 import { describe, expect, test } from "bun:test";
+import { createGraphqlTransport } from "../../packages/hub/src/adapters/sources/graphql-transport.ts";
 import { memoryScratchRoot } from "../design/memory-scratch.ts";
+import { startDeadline } from "../../packages/hub/src/core/clock.ts";
+import { governedCall } from "../../packages/hub/src/core/governed-call.ts";
 import {
   createHarness,
   TRACKER,
@@ -39,8 +43,20 @@ const targets = Array.from({ length: 40 }, (_, index) => {
 const headOf = (number: number) => number.toString(16).padStart(40, HEAD[0]);
 
 /** `broken` is what GitHub refuses of a query for several pulls at once. */
-function standIn(delayMs = 0, broken?: "batch" | "slow batch" | "one pull") {
+function standIn(
+  delayMs = 0,
+  failure?:
+    | "batch"
+    | "slow batch"
+    | "one pull"
+    | "server fault"
+    | "resource limit",
+  onBatch?: () => void,
+) {
+  let broken = failure;
   const governed = createHarness({ capacity: 1_200 });
+  const overrides = new Map<number, Record<string, unknown>>();
+  const movedOnCompare = new Map<number, string>();
   const facts = (number: number) =>
     pullData({
       number,
@@ -50,6 +66,7 @@ function standIn(delayMs = 0, broken?: "batch" | "slow batch" | "one pull") {
       headRef: { target: { oid: headOf(number), statusCheckRollup: null } },
       baseRef: { target: { oid: BASE, file: null } },
       reviewThreads: { ...list([]), totalCount: 0 },
+      ...overrides.get(number),
     });
   const identity = {
     databaseId: REPO_ID,
@@ -58,6 +75,20 @@ function standIn(delayMs = 0, broken?: "batch" | "slow batch" | "one pull") {
   };
   let requests = 0;
   let comparisons = 0;
+  let faults = 0;
+  const faultyTransport = createGraphqlTransport({
+    source: "github",
+    key: TRACKER,
+    token: () => "sample-token",
+    requestId: () => uniqueRequestId("budget-http"),
+    clock: governed.clock,
+    budget: governed.budget,
+    store: governed.store,
+    async fetch() {
+      faults++;
+      return new Response(null, { status: 502 });
+    },
+  });
   const reader = createGithubReader({
     forgeId: FORGE,
     repositories: [REPOSITORY],
@@ -67,7 +98,8 @@ function standIn(delayMs = 0, broken?: "batch" | "slow batch" | "one pull") {
     requestId: () => uniqueRequestId("budget"),
     comparisonFiles: true,
     tracksReadiness: () => true,
-    async transport({ operation, query, variables }) {
+    async transport(request) {
+      const { operation, query, variables } = request;
       requests++;
       if (delayMs > 0) await governed.clock.advance(delayMs);
       if (operation === "JigCompareFiles") {
@@ -78,6 +110,17 @@ function standIn(delayMs = 0, broken?: "batch" | "slow batch" | "one pull") {
           files: [],
         });
       }
+      if (operation === "JigPullComparison") {
+        const number = Number(variables.number);
+        const head = movedOnCompare.get(number);
+        if (head) {
+          movedOnCompare.delete(number);
+          overrides.set(number, {
+            headRefOid: head,
+            headRef: { target: { oid: head, statusCheckRollup: null } },
+          });
+        }
+      }
       const aliases = [
         ...query.matchAll(/(pull\d+): pullRequest\(number: (\d+)\)/g),
       ];
@@ -87,6 +130,11 @@ function standIn(delayMs = 0, broken?: "batch" | "slow batch" | "one pull") {
         await governed.clock.advance(10_001);
         return refused("invalid-reply");
       }
+      if (aliases.length > 0) onBatch?.();
+      const names = aliases.map(([, , number]) => Number(number));
+      const hasBrokenPull = names.includes(2) || variables.number === 2;
+      if (hasBrokenPull && broken === "server fault")
+        return faultyTransport.send(request);
       const failed = aliases.length > 0 && broken === "one pull";
       const data = {
         repository: {
@@ -102,6 +150,19 @@ function standIn(delayMs = 0, broken?: "batch" | "slow batch" | "one pull") {
           ...(failed ? { pull1: null } : {}),
         },
       };
+      if (broken === "resource limit" && hasBrokenPull) {
+        const field =
+          aliases.find(([, , number]) => number === "2")?.[1] ?? "pullRequest";
+        return success(
+          {
+            repository: {
+              ...data.repository,
+              [field]: { ...facts(2), title: null },
+            },
+          },
+          [{ type: "RESOURCE_LIMIT", path: ["repository", field, "title"] }],
+        );
+      }
       return failed
         ? success(data, [{ path: ["repository", "pull1"] }])
         : success(data);
@@ -109,7 +170,15 @@ function standIn(delayMs = 0, broken?: "batch" | "slow batch" | "one pull") {
   });
   return {
     reader,
+    overrides,
+    movedOnCompare,
+    failWith: (mode: typeof broken) => {
+      broken = mode;
+    },
     clock: governed.clock,
+    faults: () => faults,
+    governed,
+    faultyTransport,
     counts: () => ({ comparisons, requests }),
   };
 }
@@ -142,7 +211,8 @@ test("40 open pulls stay inside the hourly budget with fresh evidence", async ()
     for (const { partition, target, number } of targets)
       expect(storage.sourceItem(partition, target)).toMatchObject({
         headSha: headOf(number),
-        readinessExpiresAtMs: nowMs() + 120_000,
+        // Drafts stay on show past the slower poll.
+        readinessExpiresAtMs: nowMs() + 420_000,
       });
     await clock.advance(90_000);
   }
@@ -213,6 +283,266 @@ test.each([
   },
 );
 
+test("a delivery during the shared read is read again in the same pass", async () => {
+  using database = openIntakeStorage();
+  const { storage } = database;
+  const batch = targets.slice(0, 3);
+  const moved = targets[1];
+  assert(moved);
+  const { reader, clock, counts } = standIn(0, undefined, () => {
+    deliver(storage, moved);
+  });
+  const refresher = createSourceRefresher({
+    storage,
+    readers: [
+      {
+        ...reader,
+        async read(target, signal, priority) {
+          return priority === "repair"
+            ? reader.read(target, signal, priority)
+            : unread("budget-exhausted", clock.wallMs() + 3_000_000);
+        },
+      },
+    ],
+    nowMs: clock.wallMs,
+  });
+  expect(
+    await refresher.refreshBatch(batch, (idle) =>
+      reader.readPulls(REPOSITORY.repositoryId, idle),
+    ),
+  ).toEqual(batch.map(() => ({ kind: "refreshed" })));
+  expect(storage.sourceItem(moved.partition, moved.target)).toMatchObject({
+    headSha: headOf(moved.number),
+  });
+  expect(counts()).toEqual({ comparisons: 3, requests: 8 });
+});
+
+test.each(["budget-exhausted", "quota-wait"] as const)(
+  "a background %s does not hold a pending repair read",
+  async (reason) => {
+    using database = openIntakeStorage();
+    const { storage } = database;
+    const { reader, clock } = standIn();
+    const refresher = createSourceRefresher({
+      storage,
+      readers: [reader],
+      nowMs: clock.wallMs,
+    });
+    deliver(storage, PULL);
+    const retryAtMs = clock.wallMs() + 60_000;
+    expect(
+      await refresher.refreshBatch([PULL], async () => [
+        unread(reason, retryAtMs),
+      ]),
+    ).toEqual([{ kind: "unread", reason, holdUntilAtMs: retryAtMs }]);
+    expect(
+      await refresher.refreshPending(PULL.partition, { limit: 1 }),
+    ).toMatchObject([{ target: PULL.target, result: { kind: "refreshed" } }]);
+  },
+);
+
+test("a comparison that moves during a shared read is read again in the same pass", async () => {
+  using database = openIntakeStorage();
+  const { storage } = database;
+  const { reader, clock, movedOnCompare, counts } = standIn();
+  const batch = targets.slice(0, 3);
+  const moved = batch[1];
+  assert(moved);
+  const head = "e".repeat(40);
+  movedOnCompare.set(moved.number, head);
+  const refresher = createSourceRefresher({
+    storage,
+    readers: [reader],
+    nowMs: clock.wallMs,
+  });
+  expect(
+    await refresher.refreshBatch(batch, (idle) =>
+      reader.readPulls(REPOSITORY.repositoryId, idle),
+    ),
+  ).toEqual(batch.map(() => ({ kind: "refreshed" })));
+  expect(storage.sourceItem(moved.partition, moved.target)).toMatchObject({
+    headSha: head,
+    // A draft without a finding is quiet: two minutes past its slower poll.
+    readinessExpiresAtMs: clock.wallMs() + 420_000,
+  });
+  expect(counts()).toEqual({ comparisons: 4, requests: 10 });
+});
+
+test.each(["server fault", "resource limit"] as const)(
+  "a pull that repeatedly hits a %s leaves its neighbors readable",
+  async (broken) => {
+    using database = openIntakeStorage();
+    const { storage } = database;
+    const { reader, clock, faults, failWith, overrides } = standIn();
+    const refresher = createSourceRefresher({
+      storage,
+      readers: [reader],
+      nowMs: clock.wallMs,
+    });
+    const batch = targets.slice(0, 3);
+    const poll = (items: readonly SourceTarget[]) =>
+      refresher.refreshBatch(items, (idle) =>
+        reader.readPulls(REPOSITORY.repositoryId, idle),
+      );
+    for (const { number } of batch)
+      overrides.set(number, {
+        isDraft: false,
+        mergeable: "MERGEABLE",
+        reviewDecision: null,
+      });
+    expect(await poll(batch)).toEqual(batch.map(() => ({ kind: "refreshed" })));
+    await clock.advance(90_000);
+    failWith(broken);
+    const first = poll(batch);
+    // The batch fails, then the pull alone, then its repeat.
+    for (let step = 0; step < 4; step++) await clock.advance(500);
+    expect(await first).toMatchObject([
+      { kind: "refreshed" },
+      {
+        kind: "unread",
+        holdUntilAtMs: expect.any(Number),
+        reason: broken === "server fault" ? "server-fault" : "incomplete-read",
+      },
+      { kind: "refreshed" },
+    ]);
+    // The batch once, and the pull alone with one repeat.
+    if (broken === "server fault") expect(faults()).toBe(3);
+
+    await clock.advance(90_000);
+    const due = storage.pullsToRead(
+      PULL.partition,
+      "example-owner/sample",
+      clock.wallMs(),
+      ["person-501"],
+    );
+    expect(due.map(({ target }) => target)).toEqual([
+      '["pull",1]',
+      '["pull",3]',
+    ]);
+    expect(await poll(due)).toEqual([
+      { kind: "refreshed" },
+      { kind: "refreshed" },
+    ]);
+  },
+);
+
+test("an outage that another read meets holds the pull reads too", async () => {
+  const { reader, governed, faultyTransport, counts } = standIn();
+  const { clock } = governed;
+  const request = {
+    operation: "JigIssues",
+    query: "query JigIssues { viewer { login } }",
+    variables: {},
+    destination: "https://api.github.com/graphql",
+  };
+  const listing = governedCall(governed, {
+    key: TRACKER,
+    cost: 1,
+    deadline: startDeadline(clock, { allowancesMs: [10_000] }),
+    requestId: uniqueRequestId("listing"),
+    send: ({ deadline }) => faultyTransport.send({ ...request, deadline }),
+  });
+  for (let step = 0; step < 4; step++) await clock.advance(500);
+  expect(await listing).toMatchObject({ ok: false });
+  expect(
+    await reader.readPulls(REPOSITORY.repositoryId, targets.slice(0, 2)),
+  ).toMatchObject([
+    { ok: false, failure: { code: "breaker-open" } },
+    { ok: false, failure: { code: "breaker-open" } },
+  ]);
+  expect(counts().requests).toBe(0);
+});
+
+test("one server fault on the read of a single pull is repeated at once", async () => {
+  const { clock, budget, store } = createHarness({ capacity: 10 });
+  let sent = 0;
+  const { send } = createGraphqlTransport({
+    source: "github",
+    key: TRACKER,
+    token: () => "sample-token",
+    requestId: () => uniqueRequestId("single-http"),
+    clock,
+    budget,
+    store,
+    async fetch() {
+      sent++;
+      return sent === 1
+        ? new Response(null, { status: 502 })
+        : Response.json({ data: { repository: null } });
+    },
+  });
+  const answer = send({
+    operation: "JigPullReadiness",
+    query: "query JigPullReadiness { viewer { login } }",
+    variables: {},
+    destination: "https://api.github.com/graphql",
+    deadline: startDeadline(clock, { allowancesMs: [10_000] }),
+  });
+  await clock.advance(0);
+  await clock.advance(1_000);
+  expect(await answer).toMatchObject({ kind: "success" });
+  expect(sent).toBe(2);
+});
+
+test("drafts and pulls waiting for review poll less often, but a check delivery makes its pull due immediately", async () => {
+  using database = openIntakeStorage();
+  const { storage } = database;
+  const { reader, clock, overrides } = standIn();
+  const [draft, active, quiet] = targets;
+  if (!draft || !active || !quiet) throw new Error("Missing test pulls");
+  overrides.set(active.number, {
+    isDraft: false,
+    mergeable: "MERGEABLE",
+    reviewDecision: null,
+  });
+  overrides.set(quiet.number, { isDraft: false });
+  const refresher = createSourceRefresher({
+    storage,
+    readers: [reader],
+    nowMs: clock.wallMs,
+  });
+  const polls = () =>
+    storage.pullsToRead(
+      PULL.partition,
+      "example-owner/sample",
+      clock.wallMs(),
+      ["person-501"],
+    );
+  const lister = createPullLister({
+    targets: polls,
+    reader,
+    refresher,
+    onDefect: ({ cause }) => {
+      throw new Error(cause);
+    },
+  });
+  await refresher.refreshBatch([draft, active, quiet], (idle) =>
+    reader.readPulls(REPOSITORY.repositoryId, idle),
+  );
+  await clock.advance(90_000);
+  expect(polls().map(({ target }) => target)).toEqual([active.target]);
+
+  const check = {
+    partition: draft.partition,
+    target: JSON.stringify(["commit", headOf(draft.number)]),
+  };
+  deliver(storage, check);
+  expect(
+    storage.pendingSourceRefreshes(PULL.partition, 10, clock.wallMs()),
+  ).toContainEqual({
+    partition: draft.partition,
+    target: draft.target,
+    holdUntilAtMs: null,
+  });
+  expect(polls().map(({ target }) => target)).toContain(draft.target);
+  const signal = new AbortController().signal;
+  expect(await lister.list(REPOSITORY.repositoryId, signal)).toMatchObject({
+    read: 2,
+  });
+  await clock.advance(5 * 60_000);
+  expect(polls().map(({ target }) => target)).toContain(quiet.target);
+});
+
 describe("a managed pull's repair read with the background share spent", () => {
   /** Only pull 2 is the Hub's own, and only its reads may use the reserve. */
   function open() {
@@ -251,16 +581,59 @@ describe("a managed pull's repair read with the background share spent", () => {
       wait: (ms: number) => {
         nowMs += ms;
       },
-      pass: () => refresher.refreshPending(PULL.partition, { limit: 10 }),
+      pass: (limit = 10) => refresher.refreshPending(PULL.partition, { limit }),
     };
   }
+
+  test("pages past a page of background work its spent quota skips", async () => {
+    using database = openIntakeStorage();
+    const { storage } = database;
+    const asked: string[] = [];
+    const refresher = createSourceRefresher({
+      storage,
+      nowMs: () => CLOCK_MS,
+      readers: [
+        {
+          subjectOf: () => ({
+            kind: "repository",
+            forgeId: FORGE,
+            ownerId: REPOSITORY.ownerId,
+            repoId: REPOSITORY.repositoryId,
+          }),
+          isManaged: ({ target }: SourceTarget) => target === '["pull",501]',
+          async read({ target }) {
+            asked.push(target);
+            return target === '["pull",501]'
+              ? { ok: true, value: { kind: "absent", authorityGeneration: 1 } }
+              : unread("budget-exhausted", CLOCK_MS + 3_000_000);
+          },
+        } as Partial<SourceReader> as SourceReader,
+      ],
+    });
+    for (let number = 1; number <= 501; number += 1)
+      deliver(storage, {
+        partition: PULL.partition,
+        target: JSON.stringify(["pull", number]),
+      });
+    expect(
+      await refresher.refreshPending(PULL.partition, { limit: 10 }),
+    ).toContainEqual({
+      partition: PULL.partition,
+      target: '["pull",501]',
+      result: { kind: "absent" },
+    });
+    expect(asked).toContain('["pull",501]');
+  });
 
   test("does not wait behind another pull's background read", async () => {
     const hub = open();
     using _ = hub;
     for (const number of [1, 2]) deliver(hub.storage, hub.pull(number));
+    expect(await hub.pass(1)).toMatchObject([
+      { target: '["pull",2]', result: { kind: "absent" } },
+    ]);
     await hub.pass();
-    expect(hub.asked).toEqual(['["pull",1]', '["pull",2]']);
+    expect(hub.asked).toEqual(['["pull",2]', '["pull",1]']);
   });
 
   test("still uses the reserve after a short hold ended", async () => {

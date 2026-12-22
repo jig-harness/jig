@@ -23,7 +23,8 @@ export type NoHost =
   | "outside-scope"
   /** Each host that may serve it has not connected with its present grant. */
   | "grant-unavailable"
-  /** Each of those is too old for a pull request that was handed over. */
+  /** Each of those is too old for a pull request that was handed over, or for
+   * work whose agent has to be told what a person answered. */
   | "hosts-outdated"
   /** Each host that may serve it has no free slot now, or no runner. */
   | "hosts-busy";
@@ -40,6 +41,8 @@ type Storage = Pick<
   | "expiredOfferTurns"
   | "declinedHosts"
   | "takesOverPulls"
+  | "carriesQuestions"
+  | "hasAnswers"
 >;
 
 /** The hosts as they are now. An offer is chosen for in its own turn, since
@@ -92,9 +95,12 @@ export function hostChoice(storage: Storage, nowMs: number) {
       (host) => loadOf(host.hostId).ready && present(host),
     );
     if (!connected.length) return { why: "grant-unavailable" };
-    const ready = takenOver
-      ? connected.filter(({ hostId }) => storage.takesOverPulls(hostId))
-      : connected;
+    const answers = workId !== undefined && storage.hasAnswers(workId);
+    const ready = connected.filter(
+      ({ hostId }) =>
+        (!takenOver || storage.takesOverPulls(hostId)) &&
+        (!answers || storage.carriesQuestions(hostId)),
+    );
     if (!ready.length) return { why: "hosts-outdated" };
     const declined =
       workId === undefined ? undefined : storage.declinedHosts(workId, serving);

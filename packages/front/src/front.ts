@@ -63,6 +63,8 @@ const PASSED = [
   "x-jig-account-reasons",
   "x-jig-csrf",
   "x-jig-host-capacity-reason",
+  "x-jig-hub-questions",
+  "x-jig-inbox-replaced",
   "x-jig-instance-id",
   "x-jig-token-renewals",
   "x-jig-merge-wait-reason",

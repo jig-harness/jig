@@ -52,6 +52,7 @@ import {
   type IssueSource,
   takeTurns,
 } from "../../packages/hub/src/program/issue-offers.ts";
+import { answerActions } from "../../packages/hub/src/viewer/answer-actions.ts";
 import { publicationActions } from "../../packages/hub/src/viewer/publication-actions.ts";
 import { workDispatchActions } from "../../packages/hub/src/viewer/work-dispatch.ts";
 import {
@@ -149,6 +150,10 @@ function rolloutStart(rollout?: Rollout) {
     },
   };
 }
+
+const verifiedHostsOf = (options: {
+  dashboardApprovalHosts?: readonly string[];
+}) => options.dashboardApprovalHosts ?? [];
 
 export async function openHub(
   scratch: Scratch,
@@ -345,6 +350,12 @@ export async function openHub(
             verifiedHosts: options.dashboardApprovalHosts,
           })
         : {}),
+      ...answerActions({
+        ...views,
+        repositoryOf,
+        generation: config.instance.generation,
+        verifiedHosts: verifiedHostsOf(options),
+      }),
       ...(options.dispatchSource
         ? workDispatchActions({
             hub,

@@ -220,6 +220,9 @@ function resultText(work: WorkItem): string[] {
   ];
 }
 
+const askedText = (work: WorkItem) =>
+  `${capital(nameOf(work))}${agentOf(work)} asked a person${work.attempt?.question ? " and waits for the answer" : ""}.`;
+
 function endText(
   work: WorkItem,
   terminal: string,
@@ -232,6 +235,7 @@ function endText(
     return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];
   if (refusal) return [refusal];
   if (hostVisible && isPublished(work)) return resultText(work);
+  if (hostVisible && terminal === "asked") return [askedText(work)];
   return [
     hostVisible && SHORT_CODE.test(terminal)
       ? `${capital(nameOf(work))}${agentOf(work)} ended: ${terminal}.`

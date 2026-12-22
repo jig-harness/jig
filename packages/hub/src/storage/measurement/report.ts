@@ -68,7 +68,7 @@ function runDetails(result: WorkResult): Fields {
     outcome: result.outcome,
     resultKind: result.resultKind,
     evidenceRevision: result.evidenceRevision,
-    patchDigest: result.patchDigest,
+    patchDigest: "patchDigest" in result ? result.patchDigest : undefined,
     artifactDigests: result.artifactDigests,
     run: runEvidence && stated(run),
     execution: executionMeta && stated(execution),
