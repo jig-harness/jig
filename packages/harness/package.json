@@ -3,9 +3,22 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "dependencies": {
-    "@jig/protocol": "workspace:*"
+  "bin": {
+    "jig": "./src/main.ts"
   },
+  "dependencies": {
+    "@jig/hub": "workspace:*",
+    "@jig/protocol": "workspace:*",
+    "@optique/core": "1.3.6"
+  },
+  "bundledSources": [
+    "lib/retry",
+    "plugin/.claude-plugin",
+    "plugin/runtime",
+    "plugin/shared",
+    "plugin/skills/audit",
+    "plugin/skills/red-team/references"
+  ],
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",
     "build": "bun ../../tools/packages/task.ts build",

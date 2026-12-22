@@ -6,16 +6,16 @@
  *
  * A process id alone does not name a process, so the owner is the process
  * with that id *and* that start
- * (`plugin/shared/orca-workspace/process-start.ts`).
+ * (`packages/harness/src/shared/orca-workspace/process-start.ts`).
  */
 import { hostname } from "node:os";
-import { processStart } from "../../plugin/shared/orca-workspace/process-start.ts";
+import { processStart } from "../../packages/harness/src/shared/orca-workspace/process-start.ts";
 import { type Context, HerdrError } from "./runner.ts";
 
 export {
   processAlive,
   processStart,
-} from "../../plugin/shared/orca-workspace/process-start.ts";
+} from "../../packages/harness/src/shared/orca-workspace/process-start.ts";
 
 /** This process's start, read once: it never changes. */
 let ownStart: string | null = null;

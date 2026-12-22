@@ -31,26 +31,19 @@ requirement, on an older Git.
 
 The semantic tier runs [review lenses](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md):
 single checks, each one Markdown file. The plugin ships seed lenses in
-[`lenses/`](lenses/), each the review form of one rule a Jig module states
+[`shared/review-lenses/lenses/`](../../shared/review-lenses/lenses/), each the review form of one rule a Jig module states
 (`jig.swallowed-failure`, for M15's rule that no failure is swallowed); a
 repository adds its own in the folder `review.lenses.dir` names. A lens runs
 only when the diff gives it something to check, and the summary's `Lenses:`
 line says why each of the others was skipped. Each runs as its own reviewer
 with fresh context, and its findings are at most warnings until a lens is
 promoted to blocking on measured precision. Each seed lens ships with eval
-fixtures in [`lenses/fixtures/`](lenses/fixtures/): a diff it must flag and
+fixtures in [`lenses/fixtures/`](https://github.com/jig-harness/jig/tree/hub-1.0/tools/packages/harness/review/fixtures): a diff it must flag and
 one it must stay quiet on, run live before the lens ships.
 
-On a host that configures [`jig worker`](../../README.md#running-isolated-workers)
-roles, the lens reviewers and a plan's design reviewer run as one parallel
-read-only worker run instead of the session's own subagents: the role
-`review` for routine reviews, whatever model the review's routing
-resolved, and `review-high-risk` for high-risk ones, which stay with the
-session unless the host configures that role on the model the review
-resolved. A role
-the host does not have or refuses sends the review back to its own
-reviewers, and the summary says which way each pass ran
-([references/worker.md](references/worker.md)).
+Lens reviewers and a plan's design reviewer run natively as one subagent per
+brief. When the harness has no subagent tool, the review uses its
+non-interactive agent command or performs the pass in the session.
 
 A configured validation plan runs through Bun's portable shell. A command
 that explicitly requires another shell still requires that shell to be

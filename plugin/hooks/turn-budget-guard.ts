@@ -408,16 +408,13 @@ async function warning(
     remaining <= 0
       ? "The configured budget is reached or passed. The next round-trip may abort the session."
       : `About ${remaining} agentic turns remain in the configured budget. At the cap, the runtime aborts the session mid-action.`;
-  const driveState = join(
-    import.meta.dir,
-    "..",
-    "skills",
-    "drive-pr",
-    "scripts",
-    "drive-state.ts",
-  );
-  const handoff = existsSync(driveState)
-    ? `Under /jig:drive-pr that is \`bun ${shellWord(driveState)} handoff <PR>\`, whose file is the successor's only resumption point; otherwise a short note where the successor session reads first.`
+  const skill = join(import.meta.dir, "..", "skills", "drive-pr", "SKILL.md");
+  const { skillArgv } = await import("../shared/skill-program.ts");
+  const command = skillArgv("drive-pr", "drive-state", ["handoff"])
+    .map(shellWord)
+    .join(" ");
+  const handoff = existsSync(skill)
+    ? `Under /jig:drive-pr that is \`${command} <PR>\`, whose file is the successor's only resumption point; otherwise a short note where the successor session reads first.`
     : "A short note where the successor session reads first.";
   return [
     `${usage} ${urgency}`,

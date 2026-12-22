@@ -1,7 +1,7 @@
 /**
  * A model provider's refusal, as a harness's program reports it, read as one
  * of the closed failure classes (design/outbound-calls.md § Model providers).
- * Jig sends no model request itself, so it reads what the program printed or
+ * Jig makes no model request itself, so it reads what the program printed or
  * wrote to its transcript, in the program's own error forms only, each at the
  * start of a line: `API Error: 429 …` from Claude Code, `ERROR: … last status:
  * 429` or `ERROR: unexpected status 402` from Codex, OpenCode's error event
@@ -49,9 +49,6 @@ export interface ProviderRefusal {
   /** One line a person reads: the status, the class and the reset clause. */
   evidence: string;
 }
-
-/** The shortest wait after a rate limit whose answer named no reset: the library's. */
-export const PROVIDER_RETRY_MS = 60_000;
 
 /** The furthest a named reset is believed: one further out is held to this bound, never shortened below it. */
 const LONGEST_NAMED_WAIT_MS = 8 * 24 * 3_600_000;

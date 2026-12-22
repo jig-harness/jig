@@ -1,0 +1,420 @@
+// Scope: bring stale targets up to date. Each is read again through its
+// trusted reader and committed against the fence taken before the read, so an
+// answer older than the newest delivery is never kept. A read that gives no
+// facts leaves a coverage gap instead of silence.
+import type {
+  CapturedTarget,
+  CoverageGapReason,
+  RecoveredHubStorage,
+  SourceTarget,
+  StorageRefusal,
+} from "../storage/index.ts";
+import { faultKind } from "./defect.ts";
+import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
+import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
+import type { StoragePort } from "./storage-port.ts";
+import { targetNamespace } from "./targets.ts";
+
+export type RefreshStorage = StoragePort<
+  | "captureSourceTarget"
+  | "recordTrustedRead"
+  | "recordTrustedAbsence"
+  | "pendingSourceRefreshes"
+  | "recordCoverageGap"
+> & {
+  readonly recordRepoHoldLabels?: RecoveredHubStorage["recordRepoHoldLabels"];
+} & DrainStorage;
+
+export interface RefreshOptions extends WorkNotice {
+  readonly storage: RefreshStorage;
+  readonly readers: readonly SourceReader[];
+  /** The most reads one refresh makes when the source keeps moving. */
+  readonly maxReads?: number;
+}
+
+export type RefreshResult =
+  | { readonly kind: "refreshed" }
+  /** The source does not have the item and the Hub keeps no row of it. */
+  | { readonly kind: "absent" }
+  /** No facts changed. A coverage gap names the reason, unless a newer delivery
+   * overtook the read, which then is still due. */
+  | {
+      readonly kind: "unread";
+      readonly reason: CoverageGapReason;
+      readonly holdUntilAtMs: number | null;
+    }
+  /** The storage could not take the answer, nor a gap. */
+  | { readonly kind: "refused"; readonly code: StorageRefusal };
+
+export type RefreshPass = readonly (SourceTarget & {
+  readonly result: RefreshResult;
+})[];
+
+export interface SourceRefresher {
+  /** Read one target again. Calls during a read share its result. */
+  refresh(
+    target: SourceTarget,
+    signal?: AbortSignal,
+    priority?: "pickup",
+  ): Promise<RefreshResult>;
+  /** Capture all targets before a shared read, then settle each fenced answer. */
+  refreshBatch(
+    targets: readonly SourceTarget[],
+    read: (
+      targets: readonly SourceTarget[],
+    ) => Promise<readonly ReadOutcome<TargetAnswer>[]>,
+  ): Promise<readonly RefreshResult[]>;
+  /** Read a target once, if `captured` is still its newest evidence, and keep
+   * the answer only while that holds. Undefined when it moved. */
+  refreshUnmoved(
+    captured: CapturedTarget,
+    signal?: AbortSignal,
+    priority?: "pickup",
+  ): Promise<RefreshResult | undefined>;
+  /** Commit an answer read since `captured`, or the gap it leaves. Undefined
+   * when a newer delivery overtook it. */
+  settle(
+    captured: CapturedTarget,
+    answer: ReadOutcome<TargetAnswer>,
+  ): Promise<RefreshResult | undefined>;
+  /** One pass over the targets whose read is due. The storage leaves out those
+   * whose hold has not ended. A spent quota ends the pass for its owner's. */
+  refreshPending(
+    partition: string,
+    options: { readonly limit: number; readonly signal?: AbortSignal },
+  ): Promise<RefreshPass>;
+}
+
+const MAX_READS = 3;
+const MAX_PENDING = 500;
+/** The longest a target waits before it is read again, whatever was named. */
+const MAX_HOLD_MS = 3_600_000;
+
+/** How long a target waits when the failure names no time. Another read of it
+ * would only meet the same answer. A newer delivery ends the wait. */
+const HOLD_MS: Partial<Record<CoverageGapReason, number>> = {
+  "access-missing": MAX_HOLD_MS,
+  defect: MAX_HOLD_MS,
+  "incomplete-read": MAX_HOLD_MS,
+  "invalid-reply": MAX_HOLD_MS,
+  "key-unregistered": MAX_HOLD_MS,
+  "not-visible": MAX_HOLD_MS,
+  "outside-scope": MAX_HOLD_MS,
+  "quota-wait": 300_000,
+};
+
+function holdFor(
+  reason: CoverageGapReason,
+  named: number | null,
+  nowMs: number,
+): number | null {
+  if (named !== null) return Math.min(named, nowMs + MAX_HOLD_MS);
+  const wait = HOLD_MS[reason];
+  return wait === undefined ? null : nowMs + wait;
+}
+
+const keyOf = ({ partition, target }: SourceTarget) =>
+  JSON.stringify([partition, target]);
+
+const unlessOvertaken = (result: RefreshResult) =>
+  result.kind === "refused" && result.code === "stale-evidence"
+    ? undefined
+    : result;
+
+/** A newer delivery left the target due, so no gap may speak for it. */
+const OVERTAKEN: RefreshResult = {
+  kind: "unread",
+  reason: "stale-evidence",
+  holdUntilAtMs: null,
+};
+
+/** One more read with the same credential would only meet the same spent quota. */
+const isSpent = (result: RefreshResult) =>
+  result.kind === "unread" &&
+  (result.reason === "quota-wait" || result.reason === "budget-exhausted");
+
+export function createSourceRefresher(
+  options: RefreshOptions,
+): SourceRefresher {
+  const { storage, readers, nowMs } = options;
+  const maxReads = options.maxReads ?? MAX_READS;
+  const inFlight = new Map<string, Promise<RefreshResult>>();
+
+  /** Leave the gap of a read. One that names the fence it was captured at is
+   * refused as `stale-evidence` once a newer delivery has moved it, because the
+   * gap would hold that delivery back too. */
+  async function leaveGap(
+    item: SourceTarget | CapturedTarget,
+    reason: CoverageGapReason,
+    named: number | null,
+  ): Promise<RefreshResult> {
+    const { partition, target } = item;
+    const observedAtMs = nowMs();
+    const holdUntilAtMs = holdFor(reason, named, observedAtMs);
+    const decision = await storage.recordCoverageGap({
+      partition,
+      target,
+      reason,
+      holdUntilAtMs,
+      observedAtMs,
+      ...("watermark" in item ? { watermark: item.watermark } : {}),
+    });
+    return decision.ok
+      ? { kind: "unread", reason, holdUntilAtMs }
+      : { kind: "refused", code: decision.code };
+  }
+
+  /** An item without a row is settled by its absence. Only a completed scan may
+   * remove a row, so absence is a gap where one is kept. */
+  async function settleAbsence(
+    captured: CapturedTarget,
+  ): Promise<RefreshResult | undefined> {
+    const decision = await storage.recordTrustedAbsence({
+      captured,
+      verifiedAtMs: nowMs(),
+    });
+    if (decision.ok) return { kind: "absent" };
+    if (decision.code === "stale-evidence") return undefined;
+    return decision.code === "revision-conflict"
+      ? unlessOvertaken(await leaveGap(captured, "not-visible", null))
+      : { kind: "refused", code: decision.code };
+  }
+
+  async function keepHoldLabels(
+    found: Extract<TargetAnswer, { readonly kind: "found" }>,
+  ): Promise<void> {
+    const holds = found.repoHoldLabels;
+    if (holds)
+      await storage.recordRepoHoldLabels?.(
+        holds.repositoryId,
+        holds.holdLabels,
+        holds.observedAtMs,
+      );
+  }
+
+  async function settle(
+    captured: CapturedTarget,
+    answer: ReadOutcome<TargetAnswer>,
+  ): Promise<RefreshResult | undefined> {
+    if (!answer.ok) {
+      const { partition } = captured;
+      const { code, holdUntilAtMs, cause } = answer.failure;
+      if (cause !== undefined)
+        options.onDefect?.({ stage: "read", partition, cause });
+      return unlessOvertaken(await leaveGap(captured, code, holdUntilAtMs));
+    }
+    if (answer.value.kind === "absent") return await settleAbsence(captured);
+    const { sourceUpdatedAtMs, coverage, reads, links, pullReadiness } =
+      answer.value;
+    const decision = await storage.recordTrustedRead({
+      captured,
+      sourceUpdatedAtMs,
+      coverage,
+      reads,
+      ...(pullReadiness ? { pullReadiness } : {}),
+      ...(links.length === 0 ? {} : { links }),
+    });
+    if (decision.ok) {
+      await keepHoldLabels(answer.value);
+      return { kind: "refreshed" };
+    }
+    return decision.code === "stale-evidence"
+      ? undefined
+      : { kind: "refused", code: decision.code };
+  }
+
+  const readerOf = (target: SourceTarget) =>
+    readers.find((candidate) =>
+      candidate.subjectOf(target.partition, targetNamespace(target)),
+    );
+
+  /** Whose credential reads a target. The owners of one forge share a tracker
+   * partition, and each has a quota of its own. */
+  function quotaOf(target: SourceTarget): string {
+    const { partition } = target;
+    const subject = readerOf(target)?.subjectOf(
+      partition,
+      targetNamespace(target),
+    );
+    return subject?.kind === "repository" ? subject.repoId : partition;
+  }
+
+  /** Read until an answer holds. A comparison that moved between two pages and
+   * a delivery that landed during the read both ask for another read. */
+  async function readAndSettle(
+    target: SourceTarget,
+    signal: AbortSignal | undefined,
+    began: (captured: CapturedTarget) => void,
+    priority?: "pickup" | "repair",
+  ): Promise<RefreshResult> {
+    const reader = readerOf(target);
+    if (!reader) return await leaveGap(target, "outside-scope", null);
+    let moved: CoverageGapReason = "stale-evidence";
+    let readAt: SourceTarget | CapturedTarget = target;
+    for (let reads = 0; reads < maxReads; reads += 1) {
+      const { partition } = target;
+      const captured = await storage.captureSourceTarget({
+        partition,
+        target: target.target,
+      });
+      began(captured);
+      const answer = await reader.read(target, signal, priority);
+      if (!answer.ok && answer.failure.code === "source-moved") {
+        moved = "source-moved";
+        // An older judgment cannot survive a comparison known to have moved,
+        // even while another governed read is in flight.
+        if (answer.failure.retireReadiness)
+          await leaveGap(captured, moved, null);
+        readAt = captured;
+        continue;
+      }
+      const result = await settle(captured, answer);
+      if (result) return result;
+      moved = "stale-evidence";
+      readAt = target;
+    }
+    return unlessOvertaken(await leaveGap(readAt, moved, null)) ?? OVERTAKEN;
+  }
+
+  /** Read once, for as long as `captured` is the newest evidence. */
+  async function readUnmoved(
+    captured: CapturedTarget,
+    signal: AbortSignal | undefined,
+    priority?: "pickup",
+  ): Promise<RefreshResult | undefined> {
+    const reader = readerOf(captured);
+    if (!reader) return await leaveGap(captured, "outside-scope", null);
+    const { partition, target } = captured;
+    const now = await storage.captureSourceTarget({ partition, target });
+    return now.watermark === captured.watermark
+      ? await settle(
+          captured,
+          await reader.read({ partition, target }, signal, priority),
+        )
+      : undefined;
+  }
+
+  /** Run one read, tell the work partition of its facts, and leave a gap where
+   * it fails. */
+  async function attempt<Result extends RefreshResult | undefined>(
+    target: SourceTarget | CapturedTarget,
+    run: (began: (captured: CapturedTarget) => void) => Promise<Result>,
+  ): Promise<Result | RefreshResult> {
+    const { partition } = target;
+    let failing = target;
+    try {
+      const result = await run((captured) => {
+        failing = captured;
+      });
+      if (result?.kind === "refreshed" || result?.kind === "absent")
+        await notifyWork(options, partition);
+      return result;
+    } catch (error) {
+      const cause = faultKind(error);
+      options.onDefect?.({ stage: "refresh", partition, cause });
+      return (
+        unlessOvertaken(await leaveGap(failing, "defect", null)) ?? OVERTAKEN
+      );
+    }
+  }
+
+  function share(
+    target: SourceTarget,
+    run: Parameters<typeof attempt<RefreshResult>>[1],
+    priority?: "pickup" | "repair",
+  ): Promise<RefreshResult> {
+    const key = priority ? `${keyOf(target)} ${priority}` : keyOf(target);
+    const running = inFlight.get(key);
+    if (running !== undefined) return running;
+    const started = attempt(target, run).finally(() => inFlight.delete(key));
+    inFlight.set(key, started);
+    return started;
+  }
+
+  function refresh(
+    target: SourceTarget,
+    signal?: AbortSignal,
+    priority?: "pickup" | "repair",
+  ) {
+    return share(
+      target,
+      (began) => readAndSettle(target, signal, began, priority),
+      priority,
+    );
+  }
+
+  async function refreshBatch(
+    targets: readonly SourceTarget[],
+    read: Parameters<SourceRefresher["refreshBatch"]>[1],
+  ) {
+    const idle = targets.filter((target) => !inFlight.has(keyOf(target)));
+    if (idle.length === 0) return [];
+    const captured = Promise.all(
+      idle.map((target) => storage.captureSourceTarget(target)),
+    );
+    const answers = captured.then(() => read(idle));
+    // When capture itself fails, no attempt reaches the shared read.
+    void answers.catch(() => undefined);
+    return Promise.all(
+      idle.map((target, index) =>
+        share(target, async (began) => {
+          const known = (await captured)[index];
+          if (!known) return OVERTAKEN;
+          began(known);
+          const answer = (await answers)[index];
+          return (answer && (await settle(known, answer))) ?? OVERTAKEN;
+        }),
+      ),
+    );
+  }
+
+  /** A managed target uses the reserve, so another one's spent share says
+   * nothing about it. */
+  function laneOf(pending: SourceTarget) {
+    const priority = readerOf(pending)?.isManaged?.(pending)
+      ? ("repair" as const)
+      : undefined;
+    return {
+      priority,
+      quota: `${quotaOf(pending)}:${priority ?? "background"}`,
+    };
+  }
+
+  return {
+    refresh,
+    refreshBatch,
+    refreshUnmoved: (captured, signal, priority) =>
+      attempt(captured, () => readUnmoved(captured, signal, priority)),
+    settle,
+    async refreshPending(partition, { limit, signal }) {
+      const results: RefreshPass[number][] = [];
+      const passed = new Set<string>();
+      const spent = new Set<string>();
+      /** Those that are due and that this pass has not come to yet. */
+      async function due(size: number) {
+        const page = await storage.pendingSourceRefreshes(
+          partition,
+          Math.min(size, MAX_PENDING),
+          nowMs(),
+        );
+        return page.filter(({ target }) => !passed.has(target));
+      }
+      for (let page = await due(limit); page.length > 0; ) {
+        for (const { target } of page) {
+          if (signal?.aborted || results.length === limit) return results;
+          passed.add(target);
+          const pending = { partition, target };
+          const { priority, quota } = laneOf(pending);
+          // It would only meet the same spent quota as the one before it.
+          if (spent.has(quota)) continue;
+          const result = await refresh(pending, signal, priority);
+          results.push({ ...pending, result });
+          if (isSpent(result)) spent.add(quota);
+        }
+        // Another owner's may stand behind those of a spent quota.
+        page = spent.size > 0 ? await due(limit + passed.size) : [];
+      }
+      return results;
+    },
+  };
+}

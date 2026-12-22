@@ -69,7 +69,7 @@ export function saysGaveUp(text: string): boolean {
 }
 
 /** The most of a check run's output summary an observation keeps; `summaryGaveUp` reads the whole summary first. */
-export const CHECK_SUMMARY_LIMIT = 2000;
+const CHECK_SUMMARY_LIMIT = 2000;
 
 /**
  * A check run's output summary, at most `CHECK_SUMMARY_LIMIT` characters,

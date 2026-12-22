@@ -183,7 +183,6 @@ const environment: HarnessEnvironment = {
 };
 
 const capabilities: HarnessCapabilities = {
-  sessionId: "minted",
   turnCap: true,
   bypassOptIn: false,
   hostArgsAt: "launch",
@@ -311,7 +310,6 @@ export const claudeCode: AgentHarness = {
   environment,
   accountIdentity,
   wallReader: NAME,
-  sessionIdIn: () => null,
   transcript,
   subagentTranscripts,
   usage: claudeCodeUsage,

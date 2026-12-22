@@ -15,7 +15,7 @@ import {
   readUsage,
   usageUrl,
   type UsageWindows,
-} from "../outbound/opencode-go-usage.ts";
+} from "../../../packages/harness/src/shared/outbound/opencode-go-usage.ts";
 import { isoFromMs, parseMs } from "../time.ts";
 
 const KEY = "sk-go-0123456789abcdef-secret";

@@ -146,6 +146,8 @@ const PACKAGE_FORMS = [
   /^bun run (?:check|build)$/,
   /^bun scripts\/(?:change-areas|check-context-budget|check-supply-chain-lockstep)\.ts(?: [\w^/-]+)*$/,
   /^bun tools\/formal\/check-formal\.ts --check$/,
+  // The proof-routing step: it only lists the changed catalog's name.
+  /^git diff --name-only [\w./^-]+(?: [\w./^-]+)*$/,
 ];
 /** What may stand before a command: a word or bracket of the shell, a variable, or `sudo`. */
 const LEAD = /^(?:(?:if|then|else|fi|!|\{|\}|\w+=\S*|sudo)(?:\s+|$))+/;

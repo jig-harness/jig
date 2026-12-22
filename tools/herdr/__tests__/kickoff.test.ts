@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   acquireClaim,
+  issueFileName,
   type KickoffOptions,
   kickoff,
   promptToken,
@@ -108,6 +109,14 @@ function withReceipt(table: Record<string, Answer>, line: string | null) {
   if (line !== null) writeReceipt(ctx, A, "0", line);
   return ctx;
 }
+
+describe("issueFileName", () => {
+  test("names a bare issue number's file by its digits and leaves other keys intact", () => {
+    expect(issueFileName("#123")).toBe("issue-123");
+    expect(issueFileName("ABC-1")).toBe("ABC-1");
+    expect(issueFileName("#0")).toBe("#0");
+  });
+});
 
 describe("the transcript token", () => {
   test("is the prompt's first line, matched as itself", () => {

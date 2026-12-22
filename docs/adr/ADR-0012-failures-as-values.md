@@ -38,30 +38,27 @@ is inside. Neither the code nor the reason is parsed from the other.
 
 Under `plugin/` this holds as follows:
 
-- **The dispatcher and resource collection** (`plugin/dispatch/`,
-  `plugin/gc/`) throw nothing but a `Defect`, the usage exit
-  (`ExitError(USAGE_EXIT, …)`, exit 2, for a command the running copy
-  refuses to run) and a rethrow of what a `catch` caught. Their defect
-  boundaries are the dispatcher tick, each repository's turn in it, and
-  each stage of that turn's `--apply` (its launch stages, its nudges, its
-  notifications, its close), so a defect in one stage leaves the others'
-  launches standing; and, in resource collection, the runner around each
-  kind's inventory, proof and removal. A failed configuration read stops a
+- **Resource collection** (`packages/harness/src/gc/`) throws nothing but a `Defect`, the
+  usage exit (`ExitError(USAGE_EXIT, …)`, exit 2, for a command the running
+  copy refuses to run) and a rethrow of what a `catch` caught. Its defect
+  boundaries are the runner around each kind's inventory, proof and removal.
+  A failed configuration read stops a
   collection run before it collects anything, and the run's receipt names
   the failure's code and reason.
-- **The shared code and the `jig` command's runtime** (`plugin/shared/`,
-  `plugin/runtime/`, `plugin/jig.ts`) return outcomes from the edges the
-  dispatcher, resource collection and the lifecycle verbs call, such as the
+- **The shared code and the launchers' runtime** (`plugin/shared/`,
+  `plugin/runtime/`) return outcomes from the edges
+  resource collection and the lifecycle verbs call, such as the
   scheduler's reads and writes and the Orca port. A bug there is a
   `Defect`. A failure that still travels as a throw does so to a catch that
-  handles it, in the skill scripts or inside these modules (the harness
-  commands an upgrade runs, the scheduler's helpers, the collection locks),
+  handles it, in the skill scripts or inside these modules (the agent-tool
+  commands `jig doctor` runs, the collection locks, and the scheduler's helpers
+  in `packages/harness/src/gc/scheduler/`, which the check leaves out),
   as an error class built on one base, `JigError`
   ([plugin/shared/outcome.ts](../../plugin/shared/outcome.ts)), which
   carries the same `code` and `cause` an outcome's failure does. The
   launcher keeps its own classes: earlier releases copy it out to run on
   its own, so it imports nothing of the plugin's.
-- **The lifecycle verbs** report a component's failure as an outcome and
+- **The lifecycle verbs** report a failure as an outcome and
   exit with its code; a refused command line stays the usage exit.
 - **The skill scripts** under `plugin/skills/` are not under the rule: they
   keep their own error handling, and bringing them under it is an item of
@@ -101,8 +98,8 @@ Under `plugin/` this holds as follows:
 ## Extraction (decisions-become-checks)
 
 [`scripts/check-throws.ts`](../../scripts/check-throws.ts), which `bun run
-gates` runs, reads the syntax of every file under `plugin/dispatch/`,
-`plugin/gc/` and `plugin/hub/` and fails on any `throw` that is not `throw new Defect(…)`,
+gates` runs, reads the syntax of every TypeScript file under `packages/harness/src/gc/`,
+outside `__tests__` and `vendor`, and fails on any `throw` that is not `throw new Defect(…)`,
 `throw new ExitError(USAGE_EXIT, …)` or a rethrow of the enclosing `catch`
 clause's binding. A defect boundary catches what is thrown; it does not
 throw, so the boundaries need no exception of their own. The shared code,

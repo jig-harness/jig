@@ -9,7 +9,7 @@
  * consumer did with it, or `null` where none was asked: that a value was read
  * does not show that it does anything.
  */
-import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
+import { byCodeUnit } from "../../../plugin/shared/code-unit-order.ts";
 import { isRecord } from "../../../lib/record.ts";
 import { attempt } from "../../../plugin/shared/outcome.ts";
 import { beyondJson, canonicalJson } from "../canonical.ts";

@@ -1,19 +1,18 @@
 /**
  * The decisions the tick frames for the line's needs: each passes the check
  * a drive's park passes, recommends by the facts, keeps its digest while its
- * facts stand, and is answered by a `jig send` command that names its
- * station's address, its key and the framing's digest.
+ * facts stand, and identifies its
+ * decision class.
  */
 import { describe, expect, it } from "bun:test";
 import { actOfClass } from "../acts.ts";
-import { decisionDigest } from "../decisions/digest.ts";
+import { decisionDigest } from "../../../packages/harness/src/shared/decisions/digest.ts";
 import { checkParkedDecision } from "../decisions/park.ts";
 import {
   frameStationDecision,
   STATION_CLASSES,
   type StationFacts,
   stationOptionId,
-  stationSendCommand,
 } from "../decisions/station.ts";
 
 const EVERY: StationFacts[] = [
@@ -183,41 +182,6 @@ describe("frameStationDecision", () => {
     expect(
       frameStationDecision(inherited).decision.call.options.map((o) => o.id),
     ).toEqual(["rearm", "hold"]);
-  });
-});
-
-describe("stationSendCommand", () => {
-  it("names the address, the key, the form and the digest", () => {
-    const answer = { address: "followup@example-org/web#12" };
-    expect(
-      stationSendCommand(
-        answer,
-        "followup",
-        { form: "approve" },
-        "3fa9c2d1e0b4",
-      ),
-    ).toBe(
-      "jig send followup@example-org/web#12 answer followup --approve --decision 3fa9c2d1e0b4",
-    );
-    expect(
-      stationSendCommand(
-        { address: "pickup@example-org/web#ENG-4" },
-        "pickup",
-        { form: "choose", option: "Release the claim" },
-        "3fa9c2d1e0b4",
-        "after the release, not before",
-      ),
-    ).toBe(
-      "jig send pickup@example-org/web#ENG-4 answer pickup --choose 'Release the claim' --note 'after the release, not before' --decision 3fa9c2d1e0b4",
-    );
-    expect(
-      stationSendCommand(answer, "followup", {
-        form: "choose",
-        option: "Don't run",
-      }),
-    ).toBe(
-      "jig send followup@example-org/web#12 answer followup --choose 'Don'\\''t run'",
-    );
   });
 });
 

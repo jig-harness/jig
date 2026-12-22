@@ -1,0 +1,255 @@
+// Scope: the bar at the top of every page: the tabs with what waits behind
+// them, the connection, and the controls that are not a page of work.
+import { choice, h, link, nameMenu } from "./dom.ts";
+import { icon, type IconName, logo } from "./icons.ts";
+import type { LiveState } from "./live-viewer.ts";
+import { relayHref, type Section } from "./routes.ts";
+
+const tabs = [
+  ["work", "Work"],
+  ["merge", "Merge"],
+  ["inbox", "Inbox"],
+  ["queue", "Queue"],
+  ["health", "Health"],
+] as const satisfies readonly (readonly [Section & IconName, string])[];
+type Tab = (typeof tabs)[number][0];
+
+const phaseText: Record<LiveState["phase"], string> = {
+  connecting: "Connecting",
+  "catching-up": "Syncing",
+  live: "Live",
+  busy: "Hub busy",
+  offline: "Offline",
+  unavailable: "Access unavailable",
+};
+
+export interface FrameState {
+  readonly section: Section;
+  /** The record that Work and Merge both open. */
+  readonly workId: string | undefined;
+  readonly phase: LiveState["phase"];
+  /** A Hub without feeds serves Work alone. */
+  readonly listed: boolean;
+  readonly ready: number;
+  readonly decisions: number;
+  readonly decisionsPartial?: boolean;
+  readonly capacityWaiting?: boolean;
+  /** A host the viewer may see stopped calling the Hub. */
+  readonly hostSilent?: boolean;
+}
+
+function setCurrent(node: HTMLAnchorElement, current: boolean): void {
+  if (current) node.setAttribute("aria-current", "page");
+  else node.removeAttribute("aria-current");
+}
+
+/** Why Health carries its sign. */
+const healthSays = ({ hostSilent, capacityWaiting }: FrameState) => [
+  ...(hostSilent ? ["A host is silent"] : []),
+  ...(capacityWaiting ? ["Work waits for account capacity"] : []),
+];
+
+/** The sign on Health, and what it says to a screen reader. */
+function showHealthSign(count: HTMLElement, says: readonly string[]): void {
+  const text = says.join(". ");
+  if (count.dataset.says === text) return;
+  count.dataset.says = text;
+  count.hidden = !text;
+  count.replaceChildren(
+    ...(text ? ["!", h("span", "sr-only", ` ${text}`)] : []),
+  );
+}
+
+function showCount(
+  count: HTMLElement,
+  number: number,
+  words: string,
+  partial?: boolean,
+): void {
+  count.hidden = number === 0;
+  if (number === 0) {
+    if (count.hasChildNodes()) count.replaceChildren();
+    return;
+  }
+  const label = partial ? `${number}+` : String(number);
+  const description = partial
+    ? " items shown. Some waiting items may be missing."
+    : words;
+  if (count.textContent !== label + description)
+    count.replaceChildren(label, h("span", "sr-only", description));
+}
+
+export class Frame {
+  readonly root: HTMLElement;
+  readonly find = h("button", "app-tool search-button", icon("search", 19));
+  readonly #tabs = new Map<
+    Tab,
+    { node: HTMLAnchorElement; count: HTMLElement }
+  >();
+  readonly #phase = h("span", "connection");
+
+  constructor(profile: HTMLElement, shortcut: string) {
+    const brand = h("a", "brand", logo());
+    brand.href = "#work";
+    brand.setAttribute("aria-label", "Jig Relay home");
+    const nav = h("nav", "relay-nav");
+    nav.setAttribute("aria-label", "Relay");
+    for (const [section, label] of tabs) {
+      const count = h("b", `count ${section}`);
+      if (section === "health") count.hidden = true;
+      const node = link("", relayHref(section));
+      node.append(icon(section, 19), label, count);
+      nav.append(node);
+      this.#tabs.set(section, { node, count });
+    }
+    this.#phase.setAttribute("role", "status");
+    const keys = h("kbd", "", shortcut);
+    keys.setAttribute("aria-hidden", "true");
+    this.find.type = "button";
+    this.find.title = "Search";
+    this.find.setAttribute("aria-label", "Search");
+    this.find.setAttribute("aria-keyshortcuts", "Control+k Meta+k");
+    this.find.append(keys);
+    this.root = h(
+      "header",
+      "app-bar",
+      h(
+        "div",
+        "app-strip",
+        brand,
+        nav,
+        h("div", "app-controls", this.#phase, this.find, profile),
+      ),
+    );
+  }
+
+  update(state: FrameState): void {
+    const { section, workId, phase, listed } = state;
+    const shown = section === "epic" ? "work" : section;
+    const waiting: Partial<Record<Tab, readonly [number, string]>> = {
+      merge: [state.ready, " ready to merge"],
+      inbox: [
+        state.decisions,
+        state.decisions === 1 ? " item waiting" : " items waiting",
+      ],
+    };
+    for (const [name, { node, count }] of this.#tabs) {
+      node.hidden = listed && name !== "work";
+      setCurrent(node, name === shown);
+      if (name === "health") {
+        showHealthSign(count, healthSays(state));
+        continue;
+      }
+      const [number, words] = waiting[name] ?? [0, ""];
+      showCount(
+        count,
+        number,
+        words,
+        name === "inbox" && state.decisionsPartial,
+      );
+    }
+    this.#linkLists(shown, workId);
+    this.find.hidden = listed;
+    const text = phaseText[phase];
+    if (this.#phase.textContent !== text) this.#phase.textContent = text;
+    this.#phase.dataset.phase = phase;
+  }
+
+  /** Each list opens the item that stands open in the other one. The tab of the
+   * list itself leads back to it. */
+  #linkLists(shown: string, workId: string | undefined): void {
+    for (const [name, other] of [
+      ["work", "merge"],
+      ["merge", "work"],
+    ] as const) {
+      const tab = this.#tabs.get(name);
+      if (tab)
+        tab.node.href = relayHref(name, shown === other ? workId : undefined);
+    }
+  }
+}
+
+/** Beside the title of Work: what waits for a person, and where to go for it. */
+export class QuickLinks {
+  readonly root = h("div", "quick-links");
+  readonly #ready = h("b", "");
+  readonly #decisions = h("b", "");
+  readonly #decide = h(
+    "a",
+    "quick-link decide",
+    icon("inbox", 18),
+    this.#decisions,
+    h("span", "", "Open decisions"),
+    icon("arrow", 15),
+  );
+
+  constructor() {
+    const merge = h(
+      "a",
+      "quick-link",
+      icon("merge", 18),
+      this.#ready,
+      h("span", "", "Ready to merge"),
+      icon("arrow", 15),
+    );
+    merge.href = relayHref("merge");
+    this.root.append(merge, this.#decide);
+  }
+
+  update(ready: number, decisions: number, decideAt: string): void {
+    this.#ready.textContent = String(ready);
+    this.#decisions.textContent = String(decisions);
+    this.#decide.href = decideAt;
+  }
+}
+
+const themes = { system: "System", light: "Light", dark: "Dark" } as const;
+type Theme = keyof typeof themes;
+
+export function themeControl(signal: AbortSignal): HTMLElement {
+  const control = h(
+    "select",
+    "",
+    ...Object.entries(themes).map(([value, label]) => choice(value, label)),
+  );
+  nameMenu(control, "Theme");
+  const sign = h("span", "");
+  const root = h("label", "theme-control", sign, control);
+  const scheme = matchMedia("(prefers-color-scheme: dark)");
+  const url = new URL(location.href);
+  let saved: string | null = null;
+  let note = "";
+  try {
+    saved = localStorage.getItem("jig-theme");
+  } catch {
+    note = ". Theme storage unavailable. Changes apply to this visit.";
+  }
+  const value = url.searchParams.get("theme") ?? saved;
+  control.value = value === "dark" || value === "light" ? value : "system";
+  const apply = () => {
+    const chosen = control.value as Theme;
+    document.documentElement.dataset.theme =
+      chosen === "system" ? (scheme.matches ? "dark" : "light") : chosen;
+    root.title = `Theme · ${themes[chosen]}${note}`;
+    sign.replaceChildren(icon(chosen, 16));
+  };
+  control.addEventListener(
+    "change",
+    () => {
+      const current = new URL(location.href);
+      current.searchParams.delete("theme");
+      history.replaceState(history.state, "", current);
+      try {
+        localStorage.setItem("jig-theme", control.value);
+        note = "";
+      } catch {
+        note = ". Theme could only be saved for this visit.";
+      }
+      apply();
+    },
+    { signal },
+  );
+  scheme.addEventListener("change", apply, { signal });
+  apply();
+  return root;
+}

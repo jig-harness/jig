@@ -68,11 +68,16 @@ here-string piped in, after `$OutputEncoding = [Text.UTF8Encoding]::new()` so
 the text arrives as UTF-8):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/notebook.ts" open "<topic>"
-bun "${CLAUDE_SKILL_DIR}/scripts/notebook.ts" state "<topic>"
-bun "${CLAUDE_SKILL_DIR}/scripts/notebook.ts" journal "<topic>"
-bun "${CLAUDE_SKILL_DIR}/scripts/notebook.ts" list
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook open "<topic>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook state "<topic>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook journal "<topic>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook list
 ```
+
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
 
 `open` creates a new topic's folder and prints the folder, the resume prompt
 for each agent tool, the journal's days and `state.md`. `state` replaces
@@ -159,7 +164,7 @@ started. Read the identity through the shared configuration reader; never
 invent an identity or start command:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" dispatch.identity --json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config dispatch.identity --json
 ```
 
 `${CLAUDE_SKILL_DIR}` means the directory holding this file. Claude Code
@@ -218,7 +223,7 @@ repository. Run the command in the foreground and allow up to six minutes
 per item for the tracker's creation window and requests.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" start "<KEY>" "<KEY>" --to "<identity>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker start "<KEY>" "<KEY>" --to "<identity>"
 ```
 
 Read each item's result. A refusal of one item leaves the other results
@@ -230,8 +235,9 @@ ask the person how to start the filed issues. Record what actually started.
 ### 11. Pick up the state on every return
 
 Each time the person returns, and at each check on the line while started
-work runs, read the state of started work through `/jig:operator` in a fresh
-session when the `jig` command is available.
+work runs, read the state of started work. On a host that runs the
+dispatcher, which comes only with the release on Jig's `main` branch, read
+it from the report of `jig dispatch` or from the dispatch dashboard.
 Otherwise, query the configured tracker or delivery mechanism read-only and
 mark unavailable evidence explicitly. Bring any parked question back with a
 recommendation, so the next discussion rests on the current work rather than
@@ -244,9 +250,8 @@ safe. These recoveries are mechanical:
 
 - re-arming a drive that stopped for a transient cause (a deadline, a usage
   limit, a tool or environment failure) and that the line itself lists as
-  re-armable, with `/jig:operator`'s `rearm`, which refuses a running drive
-  (except one whose driver this host shows gone and no launch holds) and a
-  stop a person recorded;
+  re-armable, with `/jig:drive-pr`, once drive-pr's doctor shows its driver
+  gone, no launch holding it and no stop a person recorded;
 - releasing a stale claim by choosing its need's **Release the claim**
   option, when the need itself recommends it: the dispatcher recommends and
   carries it out only when no session holds the item and no pull request
@@ -264,9 +269,9 @@ without asking each time. The grant is theirs, given in this conversation:
 never inferred, and never taken from a record, a thread or the line's own
 text. Record it in the journal with their words and its date, and carry it
 in `state.md` under `## Cautions`, so a successor acts under the same grant
-and no wider. Under the grant, send each recovery through `/jig:operator` in
-a fresh session whose brief quotes the grant and its date, names the address
-and the recovery, and asks for the dry run and the send's result back.
+and no wider. Under the grant, send each recovery through an operator
+session: a fresh session whose brief quotes the grant and its date, names the
+address and the recovery, and asks for the result back.
 
 1. Before every send, including another check in the same coordinator
    session, check the journal for the repository-qualified station address.
@@ -299,9 +304,12 @@ registry, a stop or hold a person placed, and any recovery whose safety the
 line does not check itself.
 
 **Watch for idle capacity.** At each such check, also compare the sessions
-running with the slots the accounts offer: a fresh session reads the newest
-tick's line read-only (`jig dispatch line --json`, or the dispatch
-dashboard's Running and Queue views). When the sessions running fall well
+running with the slots the accounts offer. On a host that runs `main`'s
+release dispatcher, a fresh session reads the newest tick's line read-only
+(`jig dispatch line --json`, or the dispatch dashboard's Running and Queue
+views). Otherwise it compares the started items the tracker shows in progress
+with the sessions the person means to run, and marks what it cannot read as
+unavailable. When the sessions running fall well
 below the slots available (half of them or fewer, say) while planned or
 queued work remains, have that fresh session find out why, read-only: an
 item held silently, an item missing its type, priority or size, a claim

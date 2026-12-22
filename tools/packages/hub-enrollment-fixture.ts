@@ -1,0 +1,618 @@
+// Scope: whole Hubs for the enrollment tests, each with its own database,
+// recovery log, key and listeners, plus the real host client that talks to
+// them. Both sides share one clock, so a test can move three months.
+import { Database } from "bun:sqlite";
+import { strict as assert } from "node:assert";
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  type KeyObject,
+  randomBytes,
+} from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type {
+  HostClock,
+  HubPin,
+} from "../../packages/protocol/src/hub-client.ts";
+import {
+  joinHub,
+  type JoinRequest,
+} from "../../packages/dispatcher/src/enrollment/join.ts";
+import { hostLifecycle } from "../../packages/dispatcher/src/enrollment/lifecycle.ts";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import type { Enrollment } from "../../packages/protocol/src/enrollment-file.ts";
+import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
+import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
+import type { HubIdentityOptions } from "../../packages/hub/src/identity/context.ts";
+import { createHubIdentity } from "../../packages/hub/src/identity/index.ts";
+import type { IntakeDefect } from "../../packages/hub/src/intake/index.ts";
+import {
+  type ConnectorIntakeOptions,
+  connectConnectors,
+} from "../../packages/hub/src/program/connectors.ts";
+import { hostFeed } from "../../packages/hub/src/offers/feed.ts";
+import {
+  EMPTY_RECOVERY_CHECKPOINT,
+  type HostedRecoveryLog,
+} from "../../packages/hub/src/recovery-log/port.ts";
+import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
+import type { HubHandler } from "../../packages/hub/src/server/types.ts";
+import {
+  type HubRecoveryOptions,
+  type RecoveredHubStorage,
+  recoverHubStorage,
+} from "../../packages/hub/src/storage/index.ts";
+import { provision } from "../../packages/hub/src/storage/program.ts";
+import {
+  type InTurn,
+  type IssueSource,
+  takeTurns,
+} from "../../packages/hub/src/program/issue-offers.ts";
+import { publicationActions } from "../../packages/hub/src/viewer/publication-actions.ts";
+import { workDispatchActions } from "../../packages/hub/src/viewer/work-dispatch.ts";
+import {
+  type FeedReadOptions,
+  feedReads,
+} from "../../packages/hub/src/viewer/feed-reads.ts";
+import { deliveredUsageHandler } from "../../packages/hub/src/viewer/delivered-usage.ts";
+import { healthTotalsHandler } from "../../packages/hub/src/viewer/health-totals.ts";
+import { healthUseHandler } from "../../packages/hub/src/viewer/health-use.ts";
+import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
+import type { SourcesConfig } from "../../packages/hub/src/program/sources-config.ts";
+import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
+import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
+import {
+  openOptionalPushStore,
+  optionalPushHandlers,
+  pushCleanupHooks,
+  type PushRuntimeConfig,
+  startOptionalPushDelivery,
+} from "../../packages/hub/src/push/runtime.ts";
+import {
+  workReadHandlers,
+  type WorkReadOptions,
+} from "../../packages/hub/src/viewer/work-reads.ts";
+import {
+  keyFingerprint,
+  type SignedComponents,
+  signHostRequest,
+  wirePublicKey,
+} from "../../packages/protocol/src/host-proof.ts";
+import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
+
+const systemNow = () => Temporal.Now.instant().epochMilliseconds;
+const HOST_PACKAGE = "c".repeat(64);
+const HUB_PACKAGE = "b".repeat(64);
+const MANIFEST = "a".repeat(64);
+export const FRONT_SECRET = "f".repeat(32);
+export const ORIGIN = "https://hub.example.test";
+const listener = { hostname: "127.0.0.1", port: 0 };
+
+/** The same bytes for the same seed, so two Hubs can name everything alike. */
+function seededRandom(seed: string) {
+  let draw = 0;
+  return (size: number) => {
+    draw += 1;
+    return createHash("sha512")
+      .update(`${seed}:${draw}`)
+      .digest()
+      .subarray(0, size);
+  };
+}
+
+/** Time stands still until a test advances it, unless it is the real time. */
+export function enrollmentScratch({ realTime = false } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "jig-enrollment-"));
+  let nowMs = 1_800_000_000_000;
+  let advancedMs = 0;
+  const clock: HostClock = {
+    now: realTime ? systemNow : () => nowMs,
+    sleep: () => Promise.resolve(),
+  };
+  return {
+    directory,
+    clock,
+    elapsedMs: () => advancedMs,
+    advance(ms: number) {
+      nowMs += ms;
+      if (ms > 0) advancedMs += ms;
+    },
+    [Symbol.dispose]: () => rmSync(directory, { recursive: true, force: true }),
+  };
+}
+
+export type Scratch = ReturnType<typeof enrollmentScratch>;
+
+/** These cases start after a new Hub's first six minutes: a deadline long past
+ * stands for a first start that is over. */
+function endFirstStartHold(databasePath: string) {
+  using db = new Database(databasePath, { readwrite: true });
+  db.run("UPDATE instance_root SET quarantine_until=1");
+}
+
+type Rollout = NonNullable<Parameters<typeof createHubIdentity>[0]["rollout"]> &
+  Pick<NonNullable<HubRecoveryOptions["start"]>, "cleanStop">;
+
+/** What one start of a Hub does when it takes part in rolling upgrades. */
+function rolloutStart(rollout?: Rollout) {
+  return {
+    rollout,
+    recovery: rollout ? { start: rollout } : {},
+    async settle(hub: RecoveredHubStorage) {
+      if (rollout) assert((await hub.settleHubStart(rollout.hubDigest)).ok);
+    },
+  };
+}
+
+export async function openHub(
+  scratch: Scratch,
+  instanceId: string,
+  options: {
+    readonly seed?: string;
+    readonly dashboardApprovalHosts?: readonly string[];
+    readonly signingKey?: KeyObject;
+    readonly hostPackage?: string;
+    readonly recovery?: Pick<HubRecoveryOptions, "log" | "coordinator">;
+    readonly offeredTarget?: Parameters<
+      typeof createHubIdentity
+    >[0]["offeredTarget"];
+    /** Overrides the live feed when a test scripts offer delivery. */
+    readonly feed?: HubHandler;
+    readonly withoutDeclines?: boolean;
+    readonly status?: (handle: HubHandler) => HubHandler;
+    readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
+    /** What the configuration says about connectors, and the Hub's readers. */
+    readonly connectors?: Partial<
+      Pick<ConnectorIntakeOptions, "config" | "sources" | "clock">
+    >;
+    /** The repositories bound to this Hub. */
+    readonly repositories?: WorkReadOptions["repositories"];
+    /** What the Hub reads of GitHub when an owner decides an effect. */
+    readonly forge?: HubIdentityOptions["forge"];
+    /** The address people open, when a test needs another than `ORIGIN`. */
+    readonly dashboardOrigin?: string;
+    readonly merge?: Omit<
+      NonNullable<Parameters<typeof createHubIdentity>[0]["merge"]>,
+      "repositories"
+    >;
+    /** The page's files, as the Hub loads them from the built app. */
+    readonly relay?: ReadonlyMap<string, Uint8Array>;
+    /** When false, `/sw.js` serves the self-unregistering kill switch. */
+    readonly serviceWorker?: boolean;
+    /** The label that makes this Hub offer an issue by itself. */
+    readonly githubPickupLabel?: string;
+    /** The pickup labels that the storage knows from the configuration. */
+    readonly pickupLabels?: readonly string[];
+    /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
+    readonly dispatchSource?: IssueSource | (() => IssueSource | undefined);
+    /** What Health says of the sources, for a Hub that reads them. */
+    readonly sourceHealth?: (
+      hub: RecoveredHubStorage,
+    ) => Parameters<typeof feedReads>[0]["sourceHealth"];
+    readonly inTurn?: InTurn;
+    /** What each start of a Hub that takes part in rolling upgrades runs. */
+    readonly rollout?: () => Rollout;
+    /** Leave the Hub's initial recovery quarantine active. */
+    readonly quarantine?: boolean;
+    /** Optional Web Push configuration (enabled when VAPID key is provided). */
+    readonly push?: PushRuntimeConfig;
+    /** Optional configured sources for token renewal alarms in Web Push. */
+    readonly sources?: SourcesConfig;
+    /** Optional repository icon store for browser viewer feeds. */
+    readonly repoIcons?: FeedReadOptions["repoIcons"];
+  } = {},
+) {
+  const { dashboardOrigin = ORIGIN } = options;
+  const config = {
+    databasePath: join(scratch.directory, `${instanceId}.sqlite`),
+    instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
+    pickupLabels: options.pickupLabels ?? [],
+  };
+  provision(config);
+  if (!options.quarantine) endFirstStartHold(config.databasePath);
+  const anchor = openLocalRecoveryAnchor(
+    join(scratch.directory, `${instanceId}.anchor`),
+    { instanceId, partitions: ["directory", "work"] },
+  );
+  const signingKey =
+    options.signingKey ?? generateKeyPairSync("ed25519").privateKey;
+  const random = seededRandom(options.seed ?? instanceId);
+
+  function hostOverrides(handlers: Readonly<Record<string, HubHandler>> = {}) {
+    const status = handlers["host.status"];
+    return {
+      ...(options.feed ? { "host.feed": options.feed } : {}),
+      ...(status && options.status
+        ? { "host.status": options.status(status) }
+        : {}),
+    };
+  }
+
+  function hostHandlers(handlers: Readonly<Record<string, HubHandler>> = {}) {
+    const { "work.decline": _, ...earlierHost } = handlers;
+    return options.withoutDeclines ? earlierHost : handlers;
+  }
+
+  async function start(
+    port = 0,
+    reason: "reconcile" | "restore" = "reconcile",
+  ) {
+    const coordinator = options.recovery?.coordinator ?? anchor;
+    const starting = rolloutStart(options.rollout?.());
+    const fence = await coordinator.readCoordinator(instanceId);
+    assert(fence.ok);
+    const log = options.recovery?.log ?? anchor;
+    const recovered = await recoverHubStorage(config, {
+      log: options.wrapLog?.(log) ?? log,
+      coordinator,
+      expectedFence: fence.value,
+      reason,
+      now: scratch.clock.now,
+      ...starting.recovery,
+    });
+    assert(recovered.ok, JSON.stringify(recovered));
+    const hub = recovered.value;
+    await starting.settle(hub);
+    assert((await hub.resumeGrants()).ok);
+    const repositories = options.repositories ?? [];
+    const { repositoryOf } = createRecoveredWorkProjection({
+      storage: hub,
+      repositories,
+      now: scratch.clock.now,
+    });
+    const pushStore = openOptionalPushStore(
+      config.databasePath,
+      instanceId,
+      options.push,
+    );
+    let pushDelivery: PushDeliveryHandle | undefined;
+    const getPushDelivery = () => pushDelivery;
+    const identityOptions = {
+      hub,
+      instance: config.instance,
+      signingKey,
+      dashboardOrigin,
+      now: scratch.clock.now,
+      frontSecret: FRONT_SECRET,
+      ...(options.forge ? { forge: options.forge } : {}),
+      random,
+      rollout: starting.rollout,
+      ...(options.dashboardApprovalHosts
+        ? { dashboardApprovalHosts: options.dashboardApprovalHosts }
+        : {}),
+      ...(options.repositories ? { repositoryOf } : {}),
+      offeredTarget: options.offeredTarget ?? hub.offeredTarget,
+      merge: {
+        repositories,
+        ...options.merge,
+      },
+      githubPickupLabel: options.githubPickupLabel,
+      ...pushCleanupHooks(pushStore, getPushDelivery),
+    };
+    const identity = await createHubIdentity(identityOptions);
+    const hostOffers = hostFeed(identityOptions);
+    const defects: IntakeDefect[] = [];
+    const connectors = connectConnectors({
+      config: { repositories: [], snapshotKeys: [] },
+      sources: undefined,
+      clock: { ...createSystemClock(), wallMs: scratch.clock.now },
+      ...options.connectors,
+      storage: hub,
+      onDefect: (defect) => defects.push(defect),
+    });
+    const views = {
+      hub,
+      viewers: identity.viewers,
+      repositories,
+      now: scratch.clock.now,
+    };
+    const feed = feedReads({
+      ...views,
+      sourceHealth: options.sourceHealth?.(hub),
+      ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
+    });
+    const viewReads = {
+      ...workReadHandlers(views),
+      ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),
+      ...healthTotalsHandler(views),
+      ...deliveredUsageHandler(views),
+      ...healthUseHandler(views),
+      ...workRoundsHandler(views),
+      ...optionalPushHandlers({
+        ...views,
+        config: options.push,
+        store: pushStore,
+        getDelivery: getPushDelivery,
+      }),
+      ...feed.handlers,
+      ...(options.dashboardApprovalHosts
+        ? publicationActions({
+            ...views,
+            repositoryOf,
+            generation: config.instance.generation,
+            verifiedHosts: options.dashboardApprovalHosts,
+          })
+        : {}),
+      ...(options.dispatchSource
+        ? workDispatchActions({
+            hub,
+            viewers: identity.viewers,
+            source: options.dispatchSource,
+            clock: { wallMs: scratch.clock.now },
+            random,
+            inTurn: options.inTurn ?? takeTurns(),
+          })
+        : {}),
+    };
+    const head = EMPTY_RECOVERY_CHECKPOINT;
+    const started = await startHub({
+      instanceId,
+      recoveryEpoch: hub.fence.recoveryEpoch,
+      startup: {
+        expectedManifestDigest: MANIFEST,
+        expectedPackageDigest: HUB_PACKAGE,
+        packageDigest: HUB_PACKAGE,
+        compatiblePackageDigests: [options.hostPackage ?? HOST_PACKAGE],
+        schemaVersion: HUB_SCHEMA_VERSION,
+        recovery: {
+          local: head,
+          anchor: head,
+          recoveryEpoch: hub.fence.recoveryEpoch,
+          quarantineEndsAtMs: null,
+        },
+      },
+      listeners: {
+        host: { ...listener, port },
+        webhooks: listener,
+        feed: listener,
+        auth: listener,
+      },
+      authMode: "both",
+      dashboardOrigin,
+      signingKey,
+      ...(options.relay ? { relay: options.relay } : {}),
+      serviceWorker: options.serviceWorker,
+      authority: hub,
+      auth: identity.auth,
+      handlers: {
+        ...identity.handlers,
+        host: {
+          ...hostHandlers(identity.handlers.host),
+          ...hostOffers.handlers,
+          ...connectors.handlers,
+          ...hostOverrides(identity.handlers.host),
+        },
+        feed: { ...identity.handlers.feed, ...viewReads },
+        auth: { ...identity.handlers.auth, ...viewReads },
+      },
+      onDefect: ({ cause }) => {
+        console.error(cause);
+      },
+      now: scratch.clock.now,
+    });
+    assert(started.ok, JSON.stringify(started));
+    const notices = connectors.start();
+    const sysClock = createSystemClock();
+    const pushClock = {
+      ...sysClock,
+      wallMs: scratch.clock.now,
+      monotonicMs: () => sysClock.monotonicMs() + scratch.elapsedMs(),
+    };
+    pushDelivery = startOptionalPushDelivery({
+      instanceId,
+      dashboardOrigin,
+      recoveryEpoch: hub.fence.recoveryEpoch,
+      storage: hub,
+      repositories,
+      sources: options.sources,
+      clock: pushClock,
+      config: options.push,
+      defaultCoalesceMs: 20,
+      store: pushStore,
+    });
+    return {
+      hub,
+      identity,
+      hostOffers,
+      feed,
+      server: started.value,
+      notices,
+      defects,
+      pushStore,
+      pushDelivery,
+    };
+  }
+
+  let running = await start();
+  async function stop() {
+    if (running.pushDelivery) await running.pushDelivery.stop();
+    running.pushStore?.close();
+    running.hostOffers.stop();
+    running.feed[Symbol.dispose]();
+    await running.server.stop(1_000);
+    await running.notices[Symbol.asyncDispose]();
+    assert.deepEqual(running.defects, []);
+    if (options.recovery) await running.hub.stop();
+    else running.hub[Symbol.dispose]();
+  }
+  return {
+    config,
+    anchor,
+    get hub(): RecoveredHubStorage {
+      return running.hub;
+    },
+    get push() {
+      const store = running.pushStore;
+      const delivery = running.pushDelivery;
+      return store && delivery
+        ? {
+            store,
+            flush: () => delivery.flush(),
+          }
+        : undefined;
+    },
+    get admin() {
+      return running.identity.administration;
+    },
+    get handlers() {
+      return running.identity.handlers;
+    },
+    get feed() {
+      return running.feed;
+    },
+    get viewers() {
+      return running.identity.viewers;
+    },
+    get listeners() {
+      return running.server.listeners;
+    },
+    get pin(): HubPin {
+      return {
+        hubUrl: running.server.listeners.host.origin,
+        instanceId,
+        hubKeyFingerprint: keyFingerprint(
+          wirePublicKey(createPublicKey(signingKey)),
+        ),
+      };
+    },
+    async restart(
+      port = 0,
+      reason?: "reconcile" | "restore",
+      whileStopped?: () => void | Promise<void>,
+    ) {
+      await stop();
+      await whileStopped?.();
+      running = await start(port, reason);
+    },
+    async [Symbol.asyncDispose]() {
+      await stop();
+      anchor[Symbol.dispose]();
+    },
+  };
+}
+
+/** The fingerprints a host displays reach the administrator another way. */
+export const ignore = () => undefined;
+
+export type TestHub = Awaited<ReturnType<typeof openHub>>;
+
+export const scope = { repositories: ["sample/widgets"], queues: ["default"] };
+
+export const request: JoinRequest = {
+  role: "dispatcher",
+  hostKind: "shared",
+  totalSlots: 4,
+  label: "runner",
+  scope,
+};
+
+/** Every request of an enrolled host as the wire carries it, unsent. */
+export function signedBy(
+  enrollment: Enrollment,
+  hub: HubPin,
+  clock: Pick<HostClock, "now">,
+  path: string,
+  message: object,
+  changed: Partial<SignedComponents> = {},
+) {
+  const body = JSON.stringify(message);
+  const createdSec = Math.floor(clock.now() / 1_000);
+  const components: SignedComponents = {
+    "@method": "POST",
+    "@authority": new URL(hub.hubUrl).host,
+    "@path": path,
+    "@query": "?",
+    "content-digest": `sha-256=:${createHash("sha256").update(body).digest("base64")}:`,
+    "x-jig-instance-id": enrollment.instanceId,
+    "x-jig-credential-id": enrollment.credentialId,
+    "x-jig-incarnation": enrollment.incarnation,
+    "x-jig-authority-generation": "1",
+    "x-jig-recovery-epoch": "0",
+    ...changed,
+  };
+  const signature = signHostRequest(
+    components,
+    {
+      createdSec,
+      expiresSec: createdSec + 30,
+      nonce: randomBytes(16).toString("base64url"),
+    },
+    createPrivateKey(enrollment.privateKey),
+  );
+  const headers = Object.fromEntries(
+    Object.entries(components).filter(([name]) => !name.startsWith("@")),
+  );
+  return async () => {
+    const response = await fetch(`${hub.hubUrl}${path}`, {
+      method: "POST",
+      body,
+      headers: {
+        "Content-Type": "application/json",
+        ...headers,
+        ...signature,
+      },
+    });
+    const reply = (await response.json()) as {
+      kind: string;
+      payload: { code?: string };
+    };
+    return { status: response.status, ...reply };
+  };
+}
+
+export const hello = (previousIncarnation?: string) => ({
+  kind: "host.hello",
+  v: 1,
+  id: "hello",
+  payload: {
+    hostMode: "dispatcher",
+    packageDigest: `sha256:${HOST_PACKAGE}`,
+    protocolVersions: [1],
+    capabilities: [],
+    ownerEligible: false,
+    ...(previousIncarnation ? { previousIncarnation } : {}),
+  },
+});
+
+/** A host with its own private directory and the program's own client. */
+export function openHost(
+  scratch: Scratch,
+  hub: TestHub,
+  name = "host",
+  hostPackage = HOST_PACKAGE,
+) {
+  const state = openEnrollmentState(
+    join(scratch.directory, name),
+    hub.pin.instanceId,
+  );
+  return {
+    state,
+    ...hostLifecycle(state, hostPackage, scratch.clock),
+    /** Join and let the administrator approve what the host displays. */
+    join: (
+      asked: JoinRequest = request,
+      approval: Partial<Parameters<TestHub["admin"]["approve"]>[0]> = {},
+    ) => {
+      const clock: HostClock = {
+        ...scratch.clock,
+        async sleep() {
+          const [pending] = hub.admin
+            .joins()
+            .filter(({ status }) => status === "pending");
+          if (pending)
+            await hub.admin.approve({
+              ...pending,
+              ownerEligible: true,
+              actor: "operator",
+              ...approval,
+            });
+        },
+      };
+      return joinHub(hub.pin, asked, state, ignore, clock);
+    },
+  };
+}

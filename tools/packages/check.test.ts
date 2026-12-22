@@ -37,13 +37,27 @@ function check(dir: string, ...args: string[]) {
   return checkIn(dir, "", ...args);
 }
 
-function checkIn(dir: string, ci: string, ...args: string[]) {
+function checkIn(
+  dir: string,
+  ci: string,
+  ...args: string[]
+): ReturnType<typeof checkWith> {
+  return checkWith(dir, ci, {}, ...args);
+}
+
+/** Run the command with `CI` and `extra` variables set as given. */
+function checkWith(
+  dir: string,
+  ci: string,
+  extra: Record<string, string>,
+  ...args: string[]
+) {
   const { CI: _inherited, ...rest } = process.env;
   const run = Bun.spawnSync(
     [process.execPath, join(dir, "tools", "packages", "check.ts"), ...args],
     {
       cwd: dir,
-      env: ci === "" ? rest : { ...rest, CI: ci },
+      env: { ...(ci === "" ? rest : { ...rest, CI: ci }), ...extra },
       stdout: "pipe",
       stderr: "pipe",
       timeout: 200_000,
@@ -142,7 +156,7 @@ describe.skipIf(
       const run = check(ws, "--base", "main", "--all");
       expectSpawnExit(run, 0, "check");
       expect(run.text).toContain("running everything (--all was given)");
-      expect(run.text).toContain("18 required task(s) complete and current");
+      expect(run.text).toContain("21 required task(s) complete and current");
     },
     SLOW,
   );
@@ -222,6 +236,46 @@ describe.skipIf(
   );
 
   test(
+    "the base is the pull request's, unless --base names another",
+    () => {
+      branch("pr-base");
+      const display = join(ws, "packages", "app", "src", "display.ts");
+      writeFileSync(
+        display,
+        readFileSync(display, "utf8").replace("Dashboard", "Overview"),
+      );
+      commitAll(ws, "edit the app");
+      // The pull request's base already holds the app edit, so against it no
+      // package is affected; against `main` the app is. A local branch spelled
+      // `origin/hub-1.0` sits on `main` and must not stand in for the
+      // remote-tracking ref.
+      git(ws, ["update-ref", "refs/remotes/origin/hub-1.0", "HEAD"]);
+      git(ws, ["update-ref", "refs/heads/origin/hub-1.0", "main"]);
+      const named = checkWith(ws, "", { DRIVE_PR_BASE_BRANCH: "hub-1.0" });
+      expectSpawnExit(named, 0, "the named base");
+      expect(named.text).not.toContain("not compared with a base");
+      expect(named.text).toContain("packages: no package is affected");
+      const againstMain = check(ws, "--base", "main");
+      expectSpawnExit(againstMain, 0, "the default branch");
+      expect(againstMain.text).toMatch(/^packages: selected @jig\/app$/m);
+      const missing = checkWith(ws, "", { DRIVE_PR_BASE_BRANCH: "no-such" });
+      expectSpawnExit(missing, 0, "a base that is not there");
+      expect(missing.text).toContain("not compared with a base");
+      expect(missing.text).toContain("origin/no-such");
+      const explicit = checkWith(
+        ws,
+        "",
+        { DRIVE_PR_BASE_BRANCH: "no-such" },
+        "--base",
+        "main",
+      );
+      expectSpawnExit(explicit, 0, "an explicit base");
+      expect(explicit.text).not.toContain("not compared with a base");
+    },
+    SLOW,
+  );
+
+  test(
     "a base from before the boundary map passes under CI",
     () => {
       git(ws, ["checkout", "-q", "main"]);
@@ -247,7 +301,7 @@ describe.skipIf(
       expectSpawnExit(ci, 0, "CI");
       expect(ci.text).toContain("HEAD is the merge base");
       expect(ci.text).toContain("running everything");
-      expect(ci.text).toContain("18 required task(s) complete and current");
+      expect(ci.text).toContain("21 required task(s) complete and current");
       const local = checkIn(ws, "", "--base", "main");
       expectSpawnExit(local, 0, "local");
       expect(local.text).not.toContain("HEAD is the merge base");

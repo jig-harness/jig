@@ -345,7 +345,7 @@ optional prose before exporting.
 
 | Implementation | Joined evidence | Coverage |
 | --- | --- | --- |
-| Jig `drive-pr/scripts/fractal-metrics.ts` (GitHub) | Replay and clone-local events, joined to the scoreboard's merged-PR cohort; each PR counts once | The report states conflicted, observed-clean and unknown PRs; a recorded force-push prevents a clean classification |
+| Jig `packages/harness/src/skills/drive-pr/fractal-metrics.ts` (GitHub) | Replay and clone-local events, joined to the scoreboard's merged-PR cohort; each PR counts once | The report states conflicted, observed-clean and unknown PRs; a recorded force-push prevents a clean classification |
 | Another forge or event backend | The repository's adapter joins the same records to its forge's merged-PR list | Preserve the same unknown classification, coverage floor and whole-cohort bounds; backend adapters beyond the shipped scoreboard are future work |
 
 The metric's query name in the registry is a wiring example; register it

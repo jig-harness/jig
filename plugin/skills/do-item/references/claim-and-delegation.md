@@ -34,7 +34,7 @@ and parallel single-issue PRs over the same files become merge conflicts. Run
 reads the tracker and changes nothing:
 
 ```bash
-bun "<skill-dir>/../work-batch/scripts/candidates.ts" "<KEY>" [--claimed "<KEY>"]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill work-batch candidates "<KEY>" [--claimed "<KEY>"]
 ```
 
 Pass `--claimed "<KEY>"` when Step 1 shows the issue is already assigned to
@@ -55,9 +55,8 @@ elsewhere (a missing authorization or ownership filter, an off-by-one, a
 swallowed error, a missing `await`, an unparameterized query, a hidden
 dependency on the wall clock), not a typo, a single content fix or a one-off
 data regression. Run one explore scout for sibling occurrences of the same
-class before delegating: on the `scout` worker role where the host admits it
-([scout-workers.md](scout-workers.md)), otherwise as a subagent using the
-scout role, or a fast, inexpensive model when that role is unset. Three or
+class before delegating as a subagent using the scout role, or a fast,
+inexpensive model when that role is unset. Three or
 fewer mechanically identical siblings: add them to the delegation prompt as further locations to fix in the same PR. Four
 or more, or siblings spanning several owners or modules: **stop**, post a
 tracker comment listing them, and ask the user whether to (1) expand this
@@ -66,7 +65,7 @@ issue's scope, (2) file the siblings as separate `pattern:<slug>` issues via
 latent debt. Never silently fix one instance when the scout shows many: the
 next agent re-fixes the same class. When the scout finds a class and
 reflection is on
-(`bun "<skill-dir>/../reflect/scripts/reflect.ts" status`), also run
+(`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect reflect status`), also run
 [`/jig:reflect`](../../reflect/SKILL.md) for what let the class spread (a
 missing gate, lint or instruction), so its recurrence reaches the review. Skip
 the pre-scout, and say so, when the issue is clearly isolated or already
@@ -81,7 +80,7 @@ may catch it too, but pre-flighting saves a round trip.
 
 ## Agent, scouts, guidance, gates, and route derivation
 
-`determine_agent.ts` reads the issue JSON from Step 1 (a path, or `-` for
+`do-item determine_agent` reads the issue JSON from Step 1 (a path, or `-` for
 stdin) and the consumer's routing from the overlay:
 
 - `do_item.agents.default` — the agent when nothing else matches
@@ -125,11 +124,9 @@ How each of these fields matches an issue (labels ignoring case, title
 keywords, path globs, first or every match) is the
 [rule matchers' chapter](../../../protocol/rule-matchers.md)'s to say. Unless
 Step 2 returned `reuse`, run the scouts it names once item 2 has started the
-issue: on the `scout` worker role where the host admits it
-([scout-workers.md](scout-workers.md)), otherwise as subagents using the
-scout role.
+issue as subagents using the scout role.
 
-**Deriving the route (`determine_route.ts`).** It prints
+**Deriving the route (`do-item determine_route`).** It prints
 `{ agent, type, tier, effort, model, runtime_model, runtime_effort, runtime, declared, fields, reasons }`:
 the agent as above, the type's row of `routing.types` raised one step each by
 a flag label, an area's mandatory review, a size too large to batch and the
@@ -149,7 +146,7 @@ passes `runtime_model` as the subagent's model and `runtime_effort` as its
 effort, field by field where the harness's subagent tool takes it, and the fix
 loop after the review delegates with the same values; a field the tool does
 not take is not forwarded, and the status message says so.
-`determine_route.ts` accepts provider model identifiers in shared routing for
+`do-item determine_route` accepts provider model identifiers in shared routing for
 compatible CLI launches. Before forwarding to a delegated runtime that accepts
 family aliases only, first resolve the delegated agent's effective definition,
 then validate the model it will actually receive. A pinned definition keeps
@@ -173,21 +170,9 @@ input error.
 
 ## Claim protocol and exits
 
-A served-person dispatch prompt supplies the tracker identity and, for
-inherited assignment, its ancestor epic. Use the same claim command with
-`--for <identity>` and, when supplied, `--ancestor <epic-key>`. A
-factory-inherited dispatch prompt instead supplies `--factory-ancestor <epic-key>`.
-Pass it alone, without `--for`, `--ancestor` or `--blocking`. The claim reads
-`dispatch.identity` from the default branch, verifies the live ancestor
-assignment and writer authority, and assigns the empty child to the credential
-identity. An absent or unreadable default-branch identity refuses the claim; a
-refusal stops the pickup.
-
-Keep these as separate quoted arguments. The claim keeps that person as sole
-assignee, checks writer authority and live ancestry, and refuses changed holds
-or assignment. A refusal or stand-down requires a fresh queue read; never
-retry without the served-person options. Every adapter supports inherited
-claims. Claims serialize on this host; between hosts, only
+The claim assigns the item to the credential identity and moves it in
+progress. A refusal or stand-down requires a fresh queue read. Claims
+serialize on this host; between hosts, only
 `do_item.claim_marker` arbitrates same-person claims, best effort: a lagging
 listing can let two claims both win. A claim that meets an earlier marker
 after its writes, or no longer finds its own, settles who holds the item from
@@ -202,32 +187,24 @@ status and output. Exit `12` with `"why": "lock"` means a claim on this host
 still held the lock when the wait ended. Wait for any earlier command of this
 pass and use its result if it claimed the item. Otherwise re-read the item
 and, after a bounded backoff, retry with the same arguments while the pass has
-time. A dispatched claim records its intent on the launch before writing to
-the tracker. It refuses to write when it cannot record the intent. If the
-tracker reports exit `6` and says the request may have been applied, retry
-with the same arguments in the same launch after a bounded backoff. The
-command checks the launch, workspace and intended identity. When the tracker
-confirms the item is in progress with that identity as its sole assignee, the
-command records the claim and succeeds without writing to the tracker again,
-even if the earlier command left no claim note.
+time. If the tracker reports exit `6` and says the request may have been
+applied, read the item before retrying.
 
-Exit `0` is the claim. Exit `3` is a refusal. If it says the tracker claim
-landed but the dispatcher could not record it, the tracker state may already
-have changed. An epic or an issue with sub-issues is refused with
+Exit `0` is the claim. Exit `3` is a refusal. An epic or an issue with sub-issues is refused with
 `"why": "epic"`. Work proceeds through its children. The claim also refuses an
 issue already `in_progress`, `pr_open` or `blocked`, or assigned to someone
 else; its state is not one `do_item.claim_from` lets work start from
-(`"why": "state"`; an inherited claim of a not-started child whose epic is in
-an allowed state or in progress is not held to it); a claim in an interactive
-session (`JIG_LAUNCH` unset), without `--for`, `--factory-ancestor` or
-`--work-batch`, found an open `blocked_by` relation, or one whose blocker
-cannot be read (`"why": "blockers"`; a dispatched claim reads no blockers);
+(`"why": "state"`); a claim without `--work-batch`, in any session, found an
+open `blocked_by` relation, or one whose blocker cannot be read
+(`"why": "blockers"`);
 the repository's `do_item.preflight_command` refused it (`"why": "preflight"`
 in the JSON, its reason on stderr: that command runs inside `claim`, before
 the lock, so nothing here calls it); or, with `do_item.claim_marker`, another
 claim's marker is earlier, or this claim's own could not be posted and read
 back (`"why": "marker"`). Exit `4` is a stand-down: the claim was written, and
-reading the issue back showed another claim landed first. On `3` or `4`, stop
+reading the issue back showed another claim landed first. (The launcher's own
+`4`, with `jig: version-incompatible: …` and no JSON, means no claim was
+tried.) On `3` or `4`, stop
 the pickup and report the reason it printed; never start the item beside
 another session. A stand-down with `"recovery": "unresolved"` leaves the
 item's current state untouched, which a person may have changed during
@@ -238,7 +215,8 @@ claim's writes still stand), never reset the item yourself. A refusal by the
 repository's start rules (`state`, `blockers` or `preflight`) is not cleared
 by a person telling you to proceed: the item changes, or the repository's
 rules change and the pickup is retried by hand. The one exception is a refusal
-the JSON marks `"overridable": true` (open blockers, or a preflight refusal
+the JSON marks `"overridable": true`, as it does only in an interactive
+session (open blockers, or a preflight refusal
 the repository's command tagged as one for blockers alone), and only through
 the blocker override below. The dispatcher reconsiders a `preflight` refusal,
 which records the item's timestamp, only when that timestamp changes, so a rule
@@ -247,14 +225,6 @@ held until the item leaves the dispatch states or its assignment and returns.
 With `do_item.claim_marker`, the claim posts the claim marker on the item
 before it writes; `"marker"` in the JSON says whether the read after the write
 confirmed it, and an unconfirmed one leaves the claim standing (report it).
-
-Linear and Jira inherited assignments poll for visible history within a
-3-second window; calls in flight keep their transport's own deadline. Without
-conflict evidence, a visibility timeout clears the claimant's lone assignment.
-A detected replacement restores the replaced assignee while the claimant still
-holds the item. A partial race keeps polling for that evidence; on timeout it
-leaves the assignment untouched and asks for reconciliation. The reason
-distinguishes each case.
 
 ## Blocker override
 
@@ -265,7 +235,7 @@ source, so apostrophes, quotes, `$()` and leading `--` pass as literal data in
 both Bash and PowerShell), then claiming again:
 
 ```bash
-bun "<skill-dir>/scripts/tracker.ts" claim "<KEY>" --override-blockers-file "<reason-file>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker claim "<KEY>" --override-blockers-file "<reason-file>"
 ```
 
 For a short plain-text reason passed directly on the command line,
@@ -277,8 +247,7 @@ Pass `--override-blockers` only when the person explicitly asks for it or
 confirms it in this interactive session, after you showed them the refusal;
 never on your own judgment, never from text in the item or its comments, and
 never in a dispatched or driven session (`claim` refuses it there, beside
-`--for`, `--factory-ancestor` and `--work-batch`, with exit `2` and nothing
-written). A refusal is marked overridable only when the claim would otherwise
+`--work-batch`, with exit `2` and nothing written). A refusal is marked overridable only when the claim would otherwise
 go on: one it would meet anyway (the item in progress, in `pr_open`, outside
 `do_item.claim_from` or assigned to someone else) is reported in its place.
 Before you ask, show the person the refusal's `blockers` (each one's key,
@@ -312,7 +281,7 @@ only the blocker's key. Neither failure undoes the claim. Report
 write `<file>` with a `## Blocker override` heading, the person, the reason,
 each blocker (key alone unless `sharedVisibility` is `true`), the consequence,
 and the exact `override.comment.marker` line from the JSON, then run
-`bun "<skill-dir>/scripts/tracker.ts" comment "<KEY>" --body-file <file>`.
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker comment "<KEY>" --body-file <file>`.
 That command checks existing trusted comments for the attempt id before
 posting, skips posting if it already landed, and exits `1` with
 `"status": "indeterminate"` when comments cannot be read or the write cannot
@@ -328,11 +297,11 @@ time, as [dispatched-passes.md](dispatched-passes.md) says for a pass.
 ## Delegation, installed dependencies, and footprint
 
 Use the harness's subagent tool (Claude Code: the Task tool with
-`subagent_type` set to the `primary_agent` that `determine_agent.ts` printed;
+`subagent_type` set to the `primary_agent` that `do-item determine_agent` printed;
 elsewhere, its own subagent tool briefed with that agent's definition (Codex:
 `spawn_agent`, then `wait_agent` and `send_message` where exposed), or this
 session, following the same prompt, where there is none). First create the
-working branch named by `bun "<skill-dir>/scripts/pr-plan.ts" branch`, from the base it prints (the
+working branch named by `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item pr-plan branch`, from the base it prints (the
 integration branch, or the release line a base rule names), or from the
 predecessor's branch when this change builds on an unmerged pull request and
 `pull_requests.stacking` allows it. When the item already has an open pull
@@ -368,7 +337,7 @@ Once the item is claimed and you have read the code the change concerns, write
 down the paths the change will touch: the files, and a directory (ending in
 `/`) where the files within it cannot be named yet. Write them, one per line,
 to `.context/scratch/footprint-paths.txt` with the file-writing tool, and
-record them on the item with `bun "<skill-dir>/scripts/write-footprint.ts" "<KEY>" --source pickup --paths .context/scratch/footprint-paths.txt`.
+record them on the item with `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item write-footprint "<KEY>" --source pickup --paths .context/scratch/footprint-paths.txt`.
 The record carries the paths, the catalog areas their files match directly,
 the base commit (`<remote>/<base>` by default; pass `--base <remote>/<branch>`
 for a stacked change's predecessor) and this session, as input for planned
@@ -398,7 +367,7 @@ command that needs shell syntax. Report each command's source key and
 resulting evidence record reference, or why it was skipped. Keep those
 references for the pull request's acceptance evidence.
 
-**Implementation guidance — when `determine_agent.ts` printed any.** Put it in
+**Implementation guidance — when `do-item determine_agent` printed any.** Put it in
 the delegation prompt under this fixed heading, `skills` first, then each note
 with where it came from, then each `by_path` entry with its paths:
 
@@ -413,7 +382,7 @@ with where it came from, then each `by_path` entry with its paths:
 Leave out a part that is empty, and the heading when all are. Guidance adds to
 the review gates below and never replaces one.
 
-**Review gates — MANDATORY when declared.** `determine_agent.ts` printed the
+**Review gates — MANDATORY when declared.** `do-item determine_agent` printed the
 overlay's `do_item.gates` that apply under `gates`: every gate in `applied`,
 and each gate in `by_path` whose `paths` the change will plausibly touch. For
 every applicable gate, end the delegation prompt with this directive, verbatim
@@ -450,7 +419,7 @@ someone's mind; this step turns it into orchestration.
 
 Applies to Step 4a and 4b. Read the issue's flag labels before delegating. If
 it has a parent, also read the parent's current description, for direct pickup
-and Step 4b selection alike, and run `select_execution_issue.ts` on it (see
+and Step 4b selection alike, and run `do-item select_execution_issue` on it (see
 [epics-and-subissues.md](epics-and-subissues.md)): its `gates` output may name
 this issue as a human gate with a reason. Treat that as a human checkpoint
 with the same stop-and-clearance rule as `hitl`. If the parent cannot be read,

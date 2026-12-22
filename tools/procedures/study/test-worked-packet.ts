@@ -15,7 +15,7 @@ const commit = (letter: string) => letter.repeat(40);
 
 const finding = (over: Partial<Finding> & Pick<Finding, "id">): Finding => ({
   kind: "default",
-  scope: "progress_review.enabled",
+  scope: "receipts",
   cause: "stale-default",
   evidence: ["R", "S"],
   claim: "The reference says on. Omission disables review.",

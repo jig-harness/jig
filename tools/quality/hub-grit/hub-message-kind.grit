@@ -1,0 +1,23 @@
+// Flags a message kind that is not lowercase words separated by dots
+// (`pr.changed`) when it is a string literal passed as the first argument of
+// an envelope builder (RequestEnvelope, ReplyEnvelope). The builders are how
+// the protocol blueprint states a kind (`design/hub-protocol/typebox-blueprint.md`);
+// a hand-written schema's `kind: Type.Literal(...)` is not read, since a
+// `kind` discriminant need not be a message kind and no part of the schema
+// tells the two apart. A segment after the first may join words with a hyphen
+// (`repo.default-branch-moved`), as the frozen kinds do; the first segment
+// names a family and stays one word. A kind held in a variable is not
+// followed, and a builder is read under the name the design gives it, so one
+// imported under another name is not followed.
+or {
+  `RequestEnvelope($kind, $...)`,
+  `ReplyEnvelope($kind, $...)`
+} as $call where {
+  $kind <: string(),
+  $kind <: not r"^[\"'`][a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*)*[\"'`]$",
+  register_diagnostic(
+    span = $kind,
+    message = "jig/hub-message-kind: spell a message kind as lowercase words separated by dots (pr.changed). design/hub-interfaces.md, Field names and operation names: “Spell message kinds as lowercase words separated by dots (`pr.changed`).”",
+    severity = "error"
+  )
+}

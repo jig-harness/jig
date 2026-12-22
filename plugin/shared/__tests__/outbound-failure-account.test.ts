@@ -3,7 +3,7 @@ import { OutboundError, outboundFailure } from "../outbound/failure.ts";
 import {
   GitHubApiError,
   unwrapResponse,
-} from "../../skills/do-item/scripts/lib/tracker/github/transport.ts";
+} from "../../../packages/harness/src/shared/tracker/github/transport.ts";
 
 describe("a failure's account through the exception", () => {
   it("keeps the account on an OutboundError and its failure", () => {

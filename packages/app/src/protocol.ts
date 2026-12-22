@@ -1,0 +1,386 @@
+import {
+  type ErrorEnvelope,
+  VIEWER_ICONS_ACCEPT,
+  WORK_TIMING_ACCEPT,
+} from "@jig/protocol/contract";
+import type { BrowserCalls } from "@jig/protocol/bindings/browser";
+import {
+  type AudienceBinding,
+  createClient,
+  type Wire,
+} from "@jig/protocol/binding-runtime";
+import {
+  HEALTH_DELIVERIES_ROUTE,
+  type HealthDeliveriesReply,
+  type HealthDeliveriesRequest,
+} from "@jig/protocol/delivered-usage";
+import {
+  HEALTH_TOTALS_ROUTE,
+  type HealthTotalsReply,
+  type HealthTotalsRequest,
+} from "@jig/protocol/health-totals";
+import {
+  HEALTH_USE_ROUTE,
+  type HealthUseReply,
+  type HealthUseRequest,
+} from "@jig/protocol/health-use";
+import {
+  WORK_ROUNDS_ROUTE,
+  type WorkRoundsReply,
+  type WorkRoundsRequest,
+} from "@jig/protocol/work-rounds";
+import {
+  ROLLOUT_STATUS_ROUTE,
+  type RolloutStatusReply,
+  type RolloutStatusRequest,
+} from "@jig/protocol/rolling-upgrade-viewer";
+import {
+  PUSH_ROUTES,
+  type PushConfigReply,
+  type PushConfigRequest,
+  type PushSubscribeReply,
+  type PushSubscribeRequest,
+  type PushUnsubscribeReply,
+  type PushUnsubscribeRequest,
+} from "@jig/protocol/web-push";
+
+/** What the dashboard asks: the contract's browser calls, rollout, totals, and Web Push. */
+export type ViewerCalls = BrowserCalls & {
+  "rollout.status": {
+    request: RolloutStatusRequest;
+    reply: RolloutStatusReply | ErrorEnvelope;
+  };
+  "health.totals": {
+    request: HealthTotalsRequest;
+    reply: HealthTotalsReply | ErrorEnvelope;
+  };
+  "health.deliveries": {
+    request: HealthDeliveriesRequest;
+    reply: HealthDeliveriesReply | ErrorEnvelope;
+  };
+  "health.use": {
+    request: HealthUseRequest;
+    reply: HealthUseReply | ErrorEnvelope;
+  };
+  "work.rounds": {
+    request: WorkRoundsRequest;
+    reply: WorkRoundsReply | ErrorEnvelope;
+  };
+  "push.config": {
+    request: PushConfigRequest;
+    reply: PushConfigReply | ErrorEnvelope;
+  };
+  "push.subscribe": {
+    request: PushSubscribeRequest;
+    reply: PushSubscribeReply | ErrorEnvelope;
+  };
+  "push.unsubscribe": {
+    request: PushUnsubscribeRequest;
+    reply: PushUnsubscribeReply | ErrorEnvelope;
+  };
+};
+
+type Route =
+  | "viewer.hello"
+  | "viewer.snapshot"
+  | "viewer.changes"
+  | "work.list"
+  | "work.show"
+  | "merge.show"
+  | "work.publication.show"
+  | "host.capacity"
+  | "receipt.get"
+  | "thread.get"
+  | "request.show"
+  | "rollout.status"
+  | "health.totals"
+  | "health.deliveries"
+  | "health.use"
+  | "work.rounds"
+  | "viewer.token.list"
+  | "push.config"
+  | Mutation;
+
+/** Calls that change Hub state, which carry the session's synchronizer token. */
+export type Mutation =
+  | "work.dispatch"
+  | "merge.wish"
+  | "merge.withdraw"
+  | "work.publication.decide"
+  | "work.retry"
+  | "work.hold"
+  | "work.release"
+  | "work.stop"
+  | "viewer.token.issue"
+  | "viewer.token.revoke"
+  | "push.subscribe"
+  | "push.unsubscribe";
+
+type Reply<N extends Route> = Exclude<ViewerCalls[N]["reply"], ErrorEnvelope>;
+
+const limits: Record<
+  Route,
+  readonly [timeoutMs: number, responseBytes: number]
+> = {
+  "viewer.hello": [5_000, 16_384],
+  "viewer.snapshot": [5_000, 4_194_304],
+  "viewer.changes": [40_000, 4_194_304],
+  "work.list": [5_000, 1_048_576],
+  "work.show": [5_000, 1_048_576],
+  "merge.show": [5_000, 1_048_576],
+  "merge.wish": [5_000, 16_384],
+  "merge.withdraw": [5_000, 16_384],
+  "work.publication.show": [2_000, 1_048_576],
+  "work.publication.decide": [5_000, 16_384],
+  "work.dispatch": [10_000, 16_384],
+  "host.capacity": [2_000, 1_048_576],
+  "receipt.get": [2_000, 524_288],
+  "thread.get": [5_000, 1_048_576],
+  "request.show": [2_000, 32_768],
+  "rollout.status": [5_000, 1_048_576],
+  "health.totals": [5_000, 1_048_576],
+  "health.deliveries": [5_000, 1_048_576],
+  "health.use": [5_000, 1_048_576],
+  "work.rounds": [5_000, 1_048_576],
+  "viewer.token.list": [2_000, 1_048_576],
+  "viewer.token.issue": [2_000, 65_536],
+  "viewer.token.revoke": [2_000, 16_384],
+  "work.retry": [5_000, 16_384],
+  "work.hold": [5_000, 16_384],
+  "work.release": [5_000, 16_384],
+  "work.stop": [5_000, 16_384],
+  "push.config": [5_000, 16_384],
+  "push.subscribe": [5_000, 16_384],
+  "push.unsubscribe": [5_000, 16_384],
+};
+
+export class ViewerError extends Error {
+  readonly code: string;
+  readonly traceId: string | undefined;
+  readonly retryMs: number | undefined;
+
+  constructor(
+    code: string,
+    traceId?: string,
+    retryMs?: number,
+    cause?: unknown,
+  ) {
+    super(code, { cause });
+    this.code = code;
+    this.traceId = traceId;
+    this.retryMs = retryMs;
+  }
+}
+
+/** The Hub said no, or was never asked: it recorded nothing. */
+export class ViewerRefusal extends ViewerError {}
+
+export type ViewerTransport = (
+  wire: Wire,
+  headers: Headers,
+  signal: AbortSignal,
+) => Promise<Response>;
+
+function send(
+  wire: Wire,
+  headers: Headers,
+  signal: AbortSignal,
+): Promise<Response> {
+  return fetch(wire.path, {
+    method: wire.method,
+    body: wire.body,
+    credentials: "same-origin",
+    redirect: "error",
+    cache: "no-store",
+    headers,
+    signal,
+  });
+}
+
+export async function boundedBody(
+  response: Response,
+  limit: number,
+): Promise<string> {
+  if (!response.body) return "";
+  let bytes = 0;
+  let body = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of response.body) {
+    bytes += chunk.byteLength;
+    if (bytes > limit) throw new ViewerError("payload-too-large");
+    body += decoder.decode(chunk, { stream: true });
+  }
+  return body + decoder.decode();
+}
+
+export function randomHex(bytes: number): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (n) =>
+    n.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+/** Codes the Hub may send although it recorded the change or still may. */
+const inconclusive: ReadonlySet<string> = new Set([
+  "deadline-passed",
+  "internal-defect",
+  "recovery-paused",
+]);
+
+function refusalOf(answer: ErrorEnvelope, unauthorized: boolean): ViewerError {
+  const { meta, payload } = answer;
+  const Failure = inconclusive.has(payload.code) ? ViewerError : ViewerRefusal;
+  return new Failure(
+    unauthorized ? "unauthorized" : payload.code,
+    meta?.traceId ?? payload.traceId,
+    payload.retryMs ?? meta?.retryMs ?? undefined,
+  );
+}
+
+function unreadable(
+  result: { readonly code: string },
+  unauthorized: boolean,
+  unseen: boolean,
+): ViewerError {
+  const code = unauthorized ? "unauthorized" : result.code;
+  const Failure = unseen ? ViewerRefusal : ViewerError;
+  return new Failure(code, undefined, undefined, result);
+}
+
+/** The browser binding with optional rollout and Web Push routes, refused as
+ * every other call is. */
+function withExtensions({
+  name,
+  routes,
+}: AudienceBinding<BrowserCalls>): AudienceBinding<ViewerCalls> {
+  const refusals = (routes["viewer.hello"]?.replies ?? []).filter(
+    ({ kind }) => kind === "error",
+  );
+  const extend = <R extends { readonly replies: readonly unknown[] }>(
+    route: R,
+  ) => ({
+    ...route,
+    replies: [...route.replies, ...refusals],
+  });
+  return {
+    name,
+    routes: {
+      ...routes,
+      [ROLLOUT_STATUS_ROUTE.name]: extend(ROLLOUT_STATUS_ROUTE),
+      [HEALTH_TOTALS_ROUTE.name]: extend(HEALTH_TOTALS_ROUTE),
+      [HEALTH_DELIVERIES_ROUTE.name]: extend(HEALTH_DELIVERIES_ROUTE),
+      [HEALTH_USE_ROUTE.name]: extend(HEALTH_USE_ROUTE),
+      [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
+      "push.config": extend(PUSH_ROUTES["push.config"]),
+      "push.subscribe": extend(PUSH_ROUTES["push.subscribe"]),
+      "push.unsubscribe": extend(PUSH_ROUTES["push.unsubscribe"]),
+    },
+  };
+}
+
+/** Only the feed's replies may carry icons. */
+const acceptOf = (kind: Route) =>
+  kind === "viewer.snapshot" || kind === "viewer.changes"
+    ? VIEWER_ICONS_ACCEPT
+    : WORK_TIMING_ACCEPT;
+
+export class ViewerProtocol {
+  readonly #transport: ViewerTransport;
+  readonly #binding: AudienceBinding<ViewerCalls>;
+
+  constructor(
+    binding: AudienceBinding<BrowserCalls>,
+    transport: ViewerTransport = send,
+  ) {
+    this.#binding = withExtensions(binding);
+    this.#transport = transport;
+  }
+
+  async read<N extends Route>(
+    kind: N,
+    payload: ViewerCalls[N]["request"]["payload"],
+    capabilities: readonly string[],
+    signal: AbortSignal,
+    csrfToken?: string,
+    onHeaders?: (headers: Headers) => void,
+  ): Promise<Reply<N>> {
+    const [timeoutMs, responseBytes] = limits[kind];
+    const id = `r-${randomHex(16)}`;
+    const headers = new Headers({
+      accept: acceptOf(kind),
+      "x-jig-account-reasons": "1",
+      "x-jig-host-capacity-reason": "1",
+      "x-jig-token-renewals": "1",
+      "x-jig-work-ran-on": "1",
+      "x-jig-work-run-facts": "1",
+      "x-jig-merge-wait-reason": "1",
+      "content-type": "application/json",
+      traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
+    });
+    if (csrfToken !== undefined) headers.set("x-jig-csrf", csrfToken);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+    let status: number | undefined;
+    let answerHeaders: Headers | undefined;
+    let asked = false;
+    const client = createClient(
+      this.#binding,
+      { versions: [1], capabilities },
+      async (wire) => {
+        asked = true;
+        const response = await this.#transport(wire, headers, deadline);
+        status = response.status;
+        answerHeaders = response.headers;
+        return boundedBody(response, responseBytes);
+      },
+      { listener: "auth" },
+    );
+    const request = { kind, v: 1, id, payload } as ViewerCalls[N]["request"];
+    const result = await client.call(kind, request);
+    deadline.throwIfAborted();
+    const unauthorized = status === 401 || status === 403;
+    if (!result.ok)
+      throw unreadable(result, unauthorized, unauthorized || !asked);
+    const answer = result.message;
+    const unaddressed = answer.kind === "error" && !answer.replyTo;
+    if (answer.replyTo !== id && !unaddressed)
+      throw new ViewerError("invalid-reply");
+    if (answer.kind === "error")
+      // A refused change names its own reason and keeps the session.
+      throw refusalOf(answer, unauthorized && csrfToken === undefined);
+    if (status === undefined || status < 200 || status >= 300)
+      throw new ViewerError(unauthorized ? "unauthorized" : "invalid-reply");
+    if (answerHeaders) onHeaders?.(answerHeaders);
+    return answer as Reply<N>;
+  }
+}
+
+function refusalReason(cause: unknown): string | undefined {
+  if (typeof cause !== "object" || cause === null) return undefined;
+  if (!("ok" in cause) || cause.ok !== false) return undefined;
+  if (!("reason" in cause) || typeof cause.reason !== "string")
+    return undefined;
+  return cause.reason;
+}
+
+export function diagnosticDetail(error: unknown): string | undefined {
+  // A refusal reason is fixed text except the JSON parser message, which
+  // can echo the reply; keep only the route and fixed description.
+  if (!(error instanceof ViewerError)) return undefined;
+  const reason = refusalReason(error.cause);
+  if (reason === undefined) return undefined;
+  const parser = ": the message is not JSON";
+  const at = reason.indexOf(parser);
+  const safe = at === -1 ? reason : reason.slice(0, at + parser.length);
+  return `${error.code}: ${safe}`;
+}
+
+export function diagnostic(error: unknown, fallback: string): string {
+  // Keep reply bodies, request details and browser exception messages out
+  // of diagnostics. A trace ID or failure class is safe to show.
+  if (error instanceof ViewerError)
+    return `${fallback} (${error.code})${error.traceId ? ` Trace ${error.traceId}.` : ""}`;
+  if (error instanceof DOMException && error.name === "TimeoutError")
+    return `${fallback} Request timed out.`;
+  return error instanceof TypeError
+    ? `${fallback} Connection failed.`
+    : fallback;
+}

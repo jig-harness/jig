@@ -9,7 +9,7 @@ import { basename, isAbsolute, join } from "node:path";
 import {
   type ChangeAreaCatalog,
   loadCatalogFile,
-} from "../../../../plugin/skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+} from "../../../../plugin/shared/change-areas/change-areas-catalog.ts";
 import { reasonedEntries, repoPath } from "../../../../lib/findings.ts";
 import { isRecord } from "../../../../lib/record.ts";
 import {

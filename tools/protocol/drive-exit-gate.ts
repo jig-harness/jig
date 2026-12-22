@@ -9,7 +9,7 @@ export function checkDriveExitChapter(
   const result = Bun.spawnSync(
     [
       process.execPath,
-      join(root, "plugin/skills/drive-pr/__tests__/protocol-check.ts"),
+      join(root, "tools/drive-pr/__tests__/protocol-check.ts"),
     ],
     {
       cwd: root,

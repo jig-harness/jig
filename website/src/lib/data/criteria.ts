@@ -28,7 +28,7 @@ const KEYS = new Set([
 
 /**
  * One criteria entry, held to the audit's own contract for it (its loader,
- * plugin/skills/audit/scripts/lib/criteria.ts, is the test oracle). A
+ * packages/harness/src/skills/audit/lib/criteria.ts, is the test oracle). A
  * malformed entry fails the build: published as it stands, a misspelled
  * `requires` would read as the weaker rung, a dropped entry as a criterion the
  * audit does not check, and an empty `observe` as a criterion with nothing to

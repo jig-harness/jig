@@ -1,0 +1,321 @@
+import { createPrivateKey, type KeyObject } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { readTrustRoot } from "@jig/protocol/rolling-upgrade";
+import {
+  DEFAULT_PUSH_TERM_DAYS,
+  MAX_PUSH_TERM_DAYS,
+} from "@jig/protocol/web-push";
+import { parseRecoveryConnection } from "../recovery-log/postgres.ts";
+import {
+  bindAddress,
+  isId,
+  isNonNegativeInteger,
+  isOrigin,
+} from "../server/startup.ts";
+import type { HubListener } from "../server/types.ts";
+import { ConfigurationError, exact, path } from "./fields.ts";
+import { readConnectors } from "./connectors-config.ts";
+import { readSecretFile } from "./secret-file.ts";
+import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
+import type { RolloutTrust } from "../storage/rollout-files.ts";
+import {
+  readRepositories,
+  readSources,
+  readSourceSecrets,
+  type SourceSecrets,
+  registrySources,
+} from "./sources-config.ts";
+
+function digest(value: unknown): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value))
+    throw new ConfigurationError("Invalid digest");
+  return value;
+}
+/** The host packages the release manifest lists beside this Hub. */
+function digests(value: unknown): readonly string[] {
+  if (!Array.isArray(value) || value.length > 64)
+    throw new ConfigurationError("Invalid package digests");
+  return value.map(digest);
+}
+function address(value: unknown, listener: HubListener) {
+  exact(value, ["hostname", "port"]);
+  const { hostname, port } = value;
+  if (typeof hostname !== "string" || typeof port !== "number")
+    throw new ConfigurationError("Invalid listener address");
+  return bindAddress({ hostname, port }, listener);
+}
+
+/** Long enough that nobody who reaches the feed address can guess it. */
+function readFrontSecret(file: string): string {
+  const secret = readSecretFile(file).trim();
+  if (secret.length < 32 || !/^[\x21-\x7e]+$/.test(secret))
+    throw new ConfigurationError("Invalid front secret");
+  return secret;
+}
+
+export function readConfig(file: string, command: "provision"): ProvisionConfig;
+export function readConfig(file: string, command: "start"): Config;
+export function readConfig(
+  file: string,
+  command: "start" | "provision",
+): ProvisionConfig | Config {
+  const input: unknown = JSON.parse(readFileSync(file, "utf8"));
+  const config = readBase(input);
+  // Provisioning only touches the Hub's own files, so it reads no secret.
+  if (command === "provision") return config;
+  return readSecrets(input as Record<string, unknown>, config);
+}
+
+function dashboardHosts(value: unknown): readonly string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 64 || !value.every(isId))
+    throw new ConfigurationError("Invalid dashboardApprovalHosts");
+  return value;
+}
+
+function serviceWorkerOption(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== "boolean")
+    throw new ConfigurationError("Invalid serviceWorker");
+  return value;
+}
+
+/** Days a device keeps its notices without a visit through the trusted front.
+ * A Hub that trusts no front gives no device a term. */
+function pushTerm(value: unknown, trustsFront: boolean): number {
+  const days = value === undefined ? DEFAULT_PUSH_TERM_DAYS : value;
+  if (!isNonNegativeInteger(days) || days < 1 || days > MAX_PUSH_TERM_DAYS)
+    throw new ConfigurationError("Invalid pushFrontTermDays");
+  return trustsFront ? days : 0;
+}
+
+const HOUR = 3_600_000;
+
+/** The keys whose signed release files this Hub believes. A Hub that names none
+ * takes part in no rolling upgrade. */
+function readRollout(value: unknown): RolloutTrust | undefined {
+  if (value === undefined) return undefined;
+  exact(value, ["trustRoots", "revocationMaxAgeHours"]);
+  const { trustRoots, revocationMaxAgeHours: hours } = value;
+  if (!Array.isArray(trustRoots) || !trustRoots.length || trustRoots.length > 8)
+    throw new ConfigurationError("Invalid rollout trustRoots");
+  if (!isNonNegativeInteger(hours) || hours < 1 || hours > 24 * 30)
+    throw new ConfigurationError("Invalid rollout revocationMaxAgeHours");
+  const roots = trustRoots.map((written: unknown) => {
+    const read = readTrustRoot(typeof written === "string" ? written : "");
+    if (!read.ok)
+      throw new ConfigurationError(
+        `Invalid rollout trust root: ${read.reason}`,
+      );
+    return read.root;
+  });
+  return { roots, revocationMaxAgeMs: hours * HOUR };
+}
+
+/** The fields that only some Hubs have, apart from those every Hub needs. */
+function splitFields(value: unknown) {
+  if (!value || typeof value !== "object")
+    throw new ConfigurationError("Missing or unknown configuration field");
+  // A Hub that reads no source, or serves no private connector, leaves the
+  // field out.
+  const {
+    sources: sourceFields,
+    connectors,
+    dashboardApprovalHosts,
+    serviceWorker,
+    pushFrontTermDays,
+    rollout,
+    ...input
+  } = value as Record<string, unknown>;
+  const sources =
+    sourceFields === undefined ? undefined : readSources(sourceFields);
+  // Only a Hub that trusts a front needs the secret that proves it.
+  const trustsFront = "authMode" in input && input.authMode !== "hub";
+  // The log is one file, or a PostgreSQL database that two roles connect to.
+  const recoveryFields =
+    "recoveryLogPath" in input
+      ? ["recoveryLogPath"]
+      : ["recoveryUrlFile", "recoveryOperatorUrlFile"];
+  return {
+    sources,
+    connectors: readConnectors(connectors, readRepositories(sources)),
+    input,
+    recoveryFields,
+    dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
+    serviceWorker: serviceWorkerOption(serviceWorker),
+    pushFrontTermDays: pushTerm(pushFrontTermDays, trustsFront),
+    rollout: readRollout(rollout),
+    trustsFront,
+  };
+}
+
+function readBase(value: unknown) {
+  const {
+    sources,
+    connectors,
+    input,
+    recoveryFields,
+    trustsFront,
+    dashboardApprovalHosts,
+    serviceWorker,
+    pushFrontTermDays,
+    rollout,
+  } = splitFields(value);
+  exact(input, [
+    ...(trustsFront ? ["frontSecretFile"] : []),
+    "instanceId",
+    "generation",
+    "databasePath",
+    "signingKeyFile",
+    ...recoveryFields,
+    "authMode",
+    "dashboardOrigin",
+    "listeners",
+    "shutdownMs",
+    "expectedPackageDigest",
+    "compatiblePackageDigests",
+    "expectedManifestDigest",
+    "relayPath",
+    "expectedRelayDigest",
+  ]);
+  const {
+    instanceId,
+    generation,
+    authMode,
+    dashboardOrigin,
+    listeners,
+    shutdownMs,
+  } = input;
+  if (
+    !isId(instanceId) ||
+    !isNonNegativeInteger(generation) ||
+    generation === 0 ||
+    (authMode !== "both" && authMode !== "front" && authMode !== "hub") ||
+    typeof dashboardOrigin !== "string" ||
+    !isOrigin(dashboardOrigin) ||
+    !isNonNegativeInteger(shutdownMs) ||
+    shutdownMs < 1 ||
+    shutdownMs > 2_147_483_647
+  )
+    throw new ConfigurationError("Invalid Hub configuration");
+  exact(
+    listeners,
+    authMode === "front"
+      ? ["webhooks", "feed", "host"]
+      : ["webhooks", "feed", "host", "auth"],
+  );
+  const expectedManifestDigest = digest(input.expectedManifestDigest);
+  const signingKeyFile = path(input.signingKeyFile);
+  const config = {
+    signingKeyFile,
+    storage: {
+      databasePath: path(input.databasePath),
+      instance: {
+        instanceId,
+        generation,
+        manifestDigest: expectedManifestDigest,
+      },
+      registrySources: registrySources(sources),
+      pickupLabels: [
+        sources?.github?.pickupLabel,
+        sources?.linear?.pickupLabel,
+      ].filter((label) => label !== undefined),
+    },
+    recoveryLogPath:
+      input.recoveryLogPath === undefined
+        ? undefined
+        : path(input.recoveryLogPath),
+    expectedManifestDigest,
+    expectedPackageDigest: digest(input.expectedPackageDigest),
+    compatiblePackageDigests: digests(input.compatiblePackageDigests),
+    expectedRelayDigest: digest(input.expectedRelayDigest),
+    relayPath: path(input.relayPath),
+    shutdownMs,
+    sources,
+    dashboardApprovalHosts,
+    pushFrontTermDays,
+    rollout,
+    connectors,
+    server: {
+      instanceId,
+      authMode,
+      dashboardOrigin,
+      serviceWorker,
+      listeners: {
+        webhooks: address(listeners.webhooks, "webhooks"),
+        feed: address(listeners.feed, "feed"),
+        host: address(listeners.host, "host"),
+        ...(authMode === "front"
+          ? {}
+          : { auth: address(listeners.auth, "auth") }),
+      },
+    },
+  } as const;
+  // Provisioning opens none of these, but still requires well-formed paths.
+  for (const field of [
+    "signingKeyFile",
+    ...recoveryFields,
+    ...(trustsFront ? ["frontSecretFile"] : []),
+  ])
+    path(input[field]);
+  return config;
+}
+
+/** Read the two connections of a log in PostgreSQL. */
+function readConnections(input: Record<string, unknown>): RecoverySource {
+  const recoveryUrlFile = path(input.recoveryUrlFile);
+  const recoveryOperatorUrlFile = path(input.recoveryOperatorUrlFile);
+  // The operator role only advances the fence at start. Its connection string
+  // is read where it is used and not kept in the configuration.
+  const readOperatorUrl = () => {
+    const url = readSecretFile(recoveryOperatorUrlFile).trim();
+    parseRecoveryConnection(url);
+    return url;
+  };
+  const url = readSecretFile(recoveryUrlFile).trim();
+  parseRecoveryConnection(url);
+  readOperatorUrl();
+  return { url, readOperatorUrl };
+}
+
+function readSecrets(
+  input: Record<string, unknown>,
+  config: ProvisionConfig,
+): Config {
+  const signingKey = createPrivateKey(readSecretFile(config.signingKeyFile));
+  if (signingKey.asymmetricKeyType !== "ed25519")
+    throw new ConfigurationError("Invalid signing key");
+  const vapidKey = loadOptionalVapidKey(config.signingKeyFile);
+  const { recoveryLogPath } = config;
+  const recovery = recoveryLogPath
+    ? { logPath: recoveryLogPath }
+    : readConnections(input);
+  const { authMode } = config.server;
+  return {
+    ...config,
+    signingKey,
+    ...(vapidKey ? { vapidKey } : {}),
+    recovery,
+    ...(authMode === "hub"
+      ? {}
+      : { frontSecret: readFrontSecret(path(input.frontSecretFile)) }),
+    sourceSecrets:
+      config.sources === undefined
+        ? undefined
+        : readSourceSecrets(config.sources),
+  };
+}
+
+/** Where the Hub finds its recovery log. */
+export type RecoverySource =
+  | { readonly logPath: string }
+  | { readonly url: string; readonly readOperatorUrl: () => string };
+
+export type ProvisionConfig = ReturnType<typeof readBase>;
+export interface Config extends ProvisionConfig {
+  readonly signingKey: KeyObject;
+  readonly vapidKey?: VapidKeyPair;
+  readonly frontSecret?: string;
+  readonly recovery: RecoverySource;
+  readonly sourceSecrets: SourceSecrets | undefined;
+}

@@ -15,8 +15,8 @@ import {
   scanCwds,
   type AsyncProbeRun,
   type ProbeRun,
-} from "../process-cwd.ts";
-import type { RunResult } from "../orca-workspace/runner.ts";
+} from "../../../packages/harness/src/shared/process-cwd.ts";
+import type { RunResult } from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
 
 const TOP = "/w/holder";
 const result = (status: number, stdout: string, stderr = ""): RunResult => ({
@@ -299,7 +299,7 @@ describe("detachedCarriers", () => {
           stderr: "pipe",
         });
         return {
-          status: r.exitCode,
+          status: r.exitCode ?? 1,
           stdout: r.stdout.toString(),
           stderr: r.stderr.toString(),
         };

@@ -20,7 +20,7 @@ import {
 test("the counting subprocess uses only repository configuration", () => {
   const root = mkdtempSync(join(tmpdir(), "stats-config-"));
   try {
-    const scripts = join(root, "plugin/skills/code-stats/scripts");
+    const scripts = join(root, "packages/harness/src/skills/code-stats");
     mkdirSync(scripts, { recursive: true });
     writeFileSync(
       join(root, ".env"),

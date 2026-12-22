@@ -1,4 +1,4 @@
-# After every merge to main, writes the change notes under changes/ into
+# Paused (see `on:`). When it runs, writes the change notes under changes/ into
 # CHANGELOG.md and, when a note asks for a release, moves both plugin
 # manifests to the next version; once the release commit's gates pass, tags
 # it `v<version>` (docs/adr/ADR-0004-change-notes-released-after-the-merge.md).
@@ -28,7 +28,7 @@
 #
 # Tags come after verification: every time a gates run on main completes, and
 # every six hours as a backstop, `tag-plan` finds each released version
-# without its tag (plugin/skills/changelog/scripts/tag.ts) and `tag-push` tags
+# without its tag (packages/harness/src/skills/changelog/tag.ts) and `tag-push` tags
 # the commit that released it once that commit's required checks passed. A
 # cancelled check is run again once, with this workflow's own token granted
 # Actions write in `tag-plan` alone; a releasing commit whose checks failed is
@@ -36,12 +36,21 @@
 # `latest` release channel to the newest tagged version (channels.yml).
 name: release
 
+# Releases are paused: there is no push trigger, and a run started by hand only
+# tags a release that main already holds, so the notes wait under changes/.
+# The next release is the smaller plugin, whose skills run the standalone
+# harness. ADR-0004 (v1.6) keeps that plugin off the release channels, and a
+# machine without the harness that installs it from `latest` has no working
+# skill or scheduled job. Putting `push: branches: [main]` back is not enough to
+# resume: the `latest` job below moves the channel to whatever version is
+# tagged. First keep it from a version of the smaller plugin, or have ADR-0004
+# say otherwise.
 on:
-  push:
-    branches: [main]
   workflow_run:
     workflows: [gates]
     types: [completed]
+    # The run's head branch: gates also runs on pushes to hub-1.0, the
+    # hosted-Hub program's integration branch, and those start no tag job.
     branches: [main]
   schedule:
     - cron: "23 */6 * * *"
@@ -54,12 +63,12 @@ permissions:
 # still there, and a newer tag run waiting replaces an older one, since it
 # plans from a newer state.
 concurrency:
-  group: release-${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'release' || 'tag' }}
+  group: release-${{ github.event_name == 'push' && 'release' || 'tag' }}
   cancel-in-progress: false
 
 jobs:
   release:
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:

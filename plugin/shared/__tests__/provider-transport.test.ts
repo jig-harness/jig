@@ -6,7 +6,7 @@ import {
   hasProviderTransportReset,
   TRANSPORT_BUDGET_SPENT,
   transportBudgetSpent,
-} from "../outbound/provider-transport.ts";
+} from "../../../packages/harness/src/shared/outbound/provider-transport.ts";
 import { parseMs } from "../time.ts";
 
 const AT = parseMs("2026-12-15T09:00:00.000Z");

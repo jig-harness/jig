@@ -103,7 +103,6 @@ describe("OpenCode's registration", () => {
       subagents: true,
       usage: true,
       classifyStop: true,
-      sessionId: "printed",
       bypassOptIn: true,
       slashCommands: false,
       signInProbe: false,
@@ -407,14 +406,6 @@ describe("an OpenCode launch's environment", () => {
 });
 
 describe("OpenCode's printed events", () => {
-  it("name the session", () => {
-    expect(opencode.sessionIdIn(`${event("step_start", {})}\n`)).toBe(SESSION);
-    expect(
-      opencode.sessionIdIn('{"type":"text","sessionID":"../x"}'),
-    ).toBeNull();
-    expect(opencode.sessionIdIn("plain text")).toBeNull();
-  });
-
   it("report the tokens and cost of every finished step", () => {
     const text = [
       event("step_start", {}),

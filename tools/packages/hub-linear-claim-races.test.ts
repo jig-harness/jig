@@ -1,0 +1,512 @@
+// Scope: what else can happen while a Linear pickup is claimed and launched: a
+// person's change that the Hub's facts do not show, a read that never comes, a
+// lost lease, and a restart of the Hub or the host.
+import { describe, expect, spyOn, test } from "bun:test";
+import { randomBytes } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
+import { pauseForSwitch } from "../../packages/dispatcher/src/host/pause.ts";
+import type { Grant } from "../../packages/dispatcher/src/host/hub.ts";
+import type { ClaimRecord } from "../../packages/dispatcher/src/host/linear-claim.ts";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { createPickups } from "../../packages/hub/src/program/pickups.ts";
+import {
+  after,
+  type ClaimWorld,
+  ID,
+  openClaimWorld,
+  released,
+  WORK_ID,
+} from "./hub-linear-claim-world.ts";
+import { type StandInLinearIssue, VIEWER_A } from "./hub-linear-e2e-fixture.ts";
+import { HOST_PACKAGE, runChildHost } from "./hub-linear-e2e-world.ts";
+
+const updatedAt = "2026-12-20T11:00:00.000Z";
+const TODO = { id: "st-todo", name: "Todo", type: "unstarted" } as const;
+const PROGRESS = {
+  id: "st-progress",
+  name: "In Progress",
+  type: "started",
+} as const;
+
+const until = async (seen: () => boolean) => {
+  for (const end = Date.now() + 20_000; !seen(); await sleep(5))
+    if (Date.now() > end) throw new Error("It did not happen in time");
+};
+const logged = (world: ClaimWorld, name: string) =>
+  world.host.events.some(({ event }) => event === name);
+
+describe("a person's change that arrives during the claim", () => {
+  test("the agent gets the text as it is when the launch had to wait", async () => {
+    await using world = await openClaimWorld();
+    let reads = 0;
+    after(world, "claim-assign", () => {
+      world.linear.setOnBeforeRead(() => {
+        reads += 1;
+        if (reads !== 1) return;
+        // Right after the host's read for the agent, before its launch.
+        queueMicrotask(() =>
+          setTimeout(() => {
+            Object.assign(world.issue, { description: "New text", updatedAt });
+          }, 5),
+        );
+      });
+      return world.announceAndRead(1_500);
+    });
+    await world.host.takeNewest();
+    expect(world.host.agentRan()).toBe(true);
+    expect(world.host.issueText()).toBe("New text");
+  }, 30_000);
+
+  test("a new title ends the claim, and the next one gives the agent the new text", async () => {
+    await using world = await openClaimWorld();
+    const changed = { title: "Other work", description: "New text", updatedAt };
+    after(world, "claim-state", async () => {
+      Object.assign(world.issue, changed);
+      await world.announceAndRead();
+    });
+    await world.host.takeNewest();
+    expect(world.host.agentRan()).toBe(false);
+    expect(world.issue).toMatchObject(changed);
+    expect(world.remaining()).toBe(1);
+    await world.offerPickup(ID);
+    await world.host.takeNewest();
+    expect(world.host.agentRan()).toBe(true);
+    expect(world.host.issueText()).toBe("New text");
+  }, 30_000);
+
+  const acts: [string, "claim-state" | "claim-assign", object][] = [
+    ["removes the pickup label", "claim-state", { labels: [] }],
+    ["removes the pickup label", "claim-assign", { labels: [] }],
+    ["removes the assignee", "claim-assign", { assignee: null }],
+    // The issue then shows again what the Hub offered it on.
+    ["puts it back", "claim-assign", { state: TODO, assignee: null }],
+  ];
+  test.each(acts)(
+    "no agent starts when a person %s after the %s write",
+    async (_what, kind, act) => {
+      await using world = await openClaimWorld();
+      after(world, kind, async () => {
+        Object.assign(world.issue, act, { updatedAt });
+        await world.announceAndRead();
+      });
+      await world.host.takeNewest();
+      expect(world.host.agentRan()).toBe(false);
+      expect(world.issue).toMatchObject(act);
+    },
+    30_000,
+  );
+
+  const early: [string, Partial<StandInLinearIssue>][] = [
+    ["takes it", { assignee: { id: "user-p", displayName: "A person" } }],
+    ["holds it", { labels: ["ready-for-hub", "jig:hold"] }],
+    ["moves it", { state: TODO }],
+  ];
+  test.each(early)(
+    "no agent starts when a person %s and the Hub reads it before the host reports its write",
+    async (_what, act) => {
+      await using world = await openClaimWorld();
+      after(world, "claim-state", async () => {
+        Object.assign(world.issue, act, { updatedAt });
+        await world.announce();
+        await world.pollLinear();
+      });
+      await world.host.takeNewest();
+      expect(world.host.agentRan()).toBe(false);
+      expect(world.issue).toMatchObject({ ...act, updatedAt });
+    },
+    30_000,
+  );
+});
+
+describe("a claim that cannot go on", () => {
+  test.each(["claim-state", "claim-assign"] as const)(
+    "ends when the read of the %s write never comes, and starts again after it",
+    async (kind) => {
+      await using world = await openClaimWorld();
+      const real = performance.now.bind(performance);
+      let ahead = 0;
+      using _clock = spyOn(performance, "now").mockImplementation(
+        () => real() + ahead,
+      );
+      after(world, kind, async () => {
+        await world.announce();
+        setTimeout(() => (ahead = 180_000), 1_000);
+      });
+      const taken = await world.host.start();
+      await Promise.race([
+        taken.ended,
+        sleep(15_000).then(() => {
+          world.host.shutdown.abort();
+          throw new Error("The claim hangs");
+        }),
+      ]);
+      expect(world.host.agentRan()).toBe(false);
+      expect(released(world)).toMatchObject({ reason: "source-ineligible" });
+      expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+      ahead = 0;
+      expect(world.remaining()).toBe(1);
+      await world.offerPickup(ID);
+      await world.host.takeNewest();
+      expect(world.host.agentRan()).toBe(true);
+    },
+    40_000,
+  );
+
+  test("gives back the state that a person chose just before the claim's write", async () => {
+    const backlog = {
+      id: "st-back",
+      name: "Backlog",
+      type: "backlog",
+    } as const;
+    await using world = await openClaimWorld({ state: backlog });
+    let reads = 0;
+    world.linear.answerEarly((query) => {
+      // The host reads the issue before the claim, and again before it writes.
+      if (query.includes("JigHostLinearIssue")) reads += 1;
+      if (reads === 3 && query.includes("JigHostLinearIssue"))
+        Object.assign(world.issue, { state: TODO });
+      return undefined;
+    });
+    after(world, "claim-state", () => {
+      world.host.shutdown.abort();
+    });
+    await world.host.takeNewest();
+    expect(world.issue.state).toEqual(TODO);
+  }, 30_000);
+
+  test("changes nothing in Linear once another attempt may hold the issue", async () => {
+    await using world = await openClaimWorld();
+    let grant: Parameters<typeof world.host.hub.release>[0] | undefined;
+    const { claim } = world.host.hub;
+    using _claims = spyOn(world.host.hub, "claim").mockImplementation(
+      async (asked) => (grant = await claim(asked)),
+    );
+    after(world, "claim-assign", () => world.announce());
+    const taken = await world.host.start();
+    await until(() => world.linear.mutations.assignUpdates === 1);
+    if (!grant) throw new Error("Nothing was granted");
+    await world.host.hub.release(grant, "host-shutdown");
+    taken.renewNow();
+    await taken.ended;
+    expect(world.host.agentRan()).toBe(false);
+    expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
+    expect(logged(world, "claim-left")).toBe(true);
+  }, 30_000);
+
+  test("costs no attempt when the Hub restarts before the launch", async () => {
+    await using world = await openClaimWorld();
+    const real = globalThis.fetch;
+    let isDown = false;
+    using _net = spyOn(globalThis, "fetch").mockImplementation(((
+      url: string,
+      init?: RequestInit,
+    ) =>
+      isDown && String(url).includes("/v1/effect")
+        ? Promise.reject(new TypeError("Unable to connect"))
+        : real(url, init)) as typeof fetch);
+    after(world, "claim-assign", async () => {
+      await world.announce();
+      setTimeout(() => (isDown = true), 1_000);
+      setTimeout(() => (isDown = false), 6_000);
+    });
+    await world.host.takeNewest();
+    expect(world.host.agentRan()).toBe(false);
+    await world.pollLinear();
+    expect(world.remaining()).toBe(1);
+  }, 40_000);
+});
+
+test("a claim cut short by a rate limit gives the state and assignee back when its next try never comes", async () => {
+  await using world = await openClaimWorld();
+  world.linear.answerEarly((query) =>
+    query.includes("JigLinearAssign")
+      ? new Response(null, { status: 429, headers: { "Retry-After": "30" } })
+      : undefined,
+  );
+  let resume: (() => void) | undefined;
+  after(world, "claim-state", () => {
+    resume = pauseForSwitch(world.host.config.pauseFile);
+  });
+  try {
+    const taken = await world.host.start();
+    await Promise.race([
+      taken.ended,
+      sleep(15_000).then(() => {
+        world.host.shutdown.abort();
+        throw new Error("The claim hangs");
+      }),
+    ]);
+  } finally {
+    resume?.();
+  }
+  expect(world.host.agentRan()).toBe(false);
+  expect(released(world)).toMatchObject({ reason: "tracker-rate-limited" });
+  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+  expect(logged(world, "claim-undone")).toBe(true);
+}, 30_000);
+
+test("a host that is killed after a claim's first write puts the claim back before the next offer", async () => {
+  await using world = await openClaimWorld();
+  const { ports } = world.host;
+  const { offer, grant } = await world.host.claimNewest();
+  const slot = ports.slots.open();
+  const record: ClaimRecord = {};
+  const save = () =>
+    slot.write({ phase: "granted", offer, grant, claim: record });
+  save();
+  const killed = new AbortController();
+  after(world, "claim-state", () => killed.abort());
+  await expect(
+    ports.linear?.claim(offer, grant, killed.signal, record, save),
+  ).rejects.toThrow("Stopped");
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: null });
+  const stop = new AbortController();
+  const next = runHost(
+    { ...ports, takeOver: world.host.takeOver },
+    stop.signal,
+  );
+  await until(() => released(world) !== undefined);
+  stop.abort();
+  await next;
+  expect(released(world)).toMatchObject({ reason: "source-ineligible" });
+  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+  expect(logged(world, "claim-undone")).toBe(true);
+  await world.pollLinear();
+  expect(world.remaining()).toBe(1);
+  await world.offerPickup(ID);
+  await world.host.takeNewest();
+  expect(world.host.agentRan()).toBe(true);
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
+  expect(world.linear.mutations.stateUpdates).toBe(3);
+  expect(world.linear.mutations.assignUpdates).toBe(2);
+}, 40_000);
+
+/** Claim in a slot as a host that is killed after the state write, then start
+ * the next host and wait until it has given the attempt back. */
+async function killedAfterState(
+  world: ClaimWorld,
+  {
+    endsAtMs,
+    beforeRestart,
+    unsaved = false,
+    launched = false,
+  }: {
+    readonly endsAtMs?: number;
+    readonly beforeRestart?: (grant: Grant) => Promise<unknown>;
+    /** The host dies after Linear took the write and before it saved the answer. */
+    readonly unsaved?: boolean;
+    /** The host dies once it wrote that it launches, before any worker started. */
+    readonly launched?: boolean;
+  } = {},
+) {
+  const { ports } = world.host;
+  const { offer, grant } = await world.host.claimNewest();
+  const slot = ports.slots.open();
+  const record: ClaimRecord = {};
+  const saved = { ...grant, ...(endsAtMs === undefined ? {} : { endsAtMs }) };
+  const save = () => {
+    if (unsaved && record.revision !== undefined) return;
+    slot.write({ phase: "granted", offer, grant: saved, claim: record });
+  };
+  save();
+  const killed = new AbortController();
+  after(world, "claim-state", () => killed.abort());
+  await expect(
+    ports.linear?.claim(offer, grant, killed.signal, record, save),
+  ).rejects.toThrow("Stopped");
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: null });
+  if (launched)
+    slot.write({ phase: "launched", offer, grant: saved, claim: record });
+  await beforeRestart?.(grant);
+  const stop = new AbortController();
+  const next = runHost(
+    { ...ports, takeOver: world.host.takeOver },
+    stop.signal,
+  );
+  await until(() => released(world) !== undefined);
+  stop.abort();
+  await next;
+}
+
+test("a killed host's claim is put back after the grant's first end while the Hub still counts the attempt as its host's", async () => {
+  await using world = await openClaimWorld();
+  await killedAfterState(world, { endsAtMs: 0 });
+  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+  expect(logged(world, "claim-undone")).toBe(true);
+}, 40_000);
+
+test("a killed host's claim is put back when it died launching before any worker started", async () => {
+  await using world = await openClaimWorld();
+  await killedAfterState(world, { launched: true });
+  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+  expect(logged(world, "claim-undone")).toBe(true);
+}, 40_000);
+
+test("a killed host's claim stays once the Hub released the attempt", async () => {
+  await using world = await openClaimWorld();
+  await killedAfterState(world, {
+    beforeRestart: (grant) => world.host.hub.release(grant, "host-shutdown"),
+  });
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: null });
+  expect(logged(world, "claim-undone")).toBe(false);
+  expect(world.linear.mutations.stateUpdates).toBe(1);
+}, 40_000);
+
+test("a killed host's claim is put back when Linear took its write and the host never saved the answer", async () => {
+  await using world = await openClaimWorld();
+  await killedAfterState(world, { unsaved: true });
+  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+  expect(logged(world, "claim-undone")).toBe(true);
+}, 40_000);
+
+test("a claim whose answer was lost leaves the claimant that a person assigned before recovery read the issue", async () => {
+  await using world = await openClaimWorld();
+  const { ports } = world.host;
+  const { offer, grant } = await world.host.claimNewest();
+  const slot = ports.slots.open();
+  const record: ClaimRecord = {};
+  const save = () =>
+    slot.write({ phase: "granted", offer, grant, claim: record });
+  save();
+  const killed = new AbortController();
+  // Linear takes the state write, its answer is lost, and a person assigns.
+  world.linear.answerEarly((query) => {
+    if (!query.includes("mutation JigLinearUpdateState")) return undefined;
+    world.linear.answerEarly(undefined);
+    Object.assign(world.issue, {
+      state: PROGRESS,
+      assignee: VIEWER_A,
+      updatedAt,
+    });
+    killed.abort();
+    return new Response(null, { status: 502 });
+  });
+  await expect(
+    ports.linear?.claim(offer, grant, killed.signal, record, save),
+  ).rejects.toThrow();
+  const stop = new AbortController();
+  const next = runHost(
+    { ...ports, takeOver: world.host.takeOver },
+    stop.signal,
+  );
+  await until(() => released(world) !== undefined);
+  stop.abort();
+  await next;
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
+  expect(logged(world, "claim-left")).toBe(true);
+}, 40_000);
+
+test.each([
+  ["state", { state: { id: "st-review", name: "In Review", type: "started" } }],
+  ["assignee", { assignee: { id: "user-p", displayName: "A person" } }],
+] as const)(
+  "a claim left over after a kill leaves the %s a person set in the meantime",
+  async (_what, act) => {
+    await using world = await openClaimWorld();
+    const { ports } = world.host;
+    const { offer, grant } = await world.host.claimNewest();
+    const slot = ports.slots.open();
+    const record: ClaimRecord = {};
+    const save = () =>
+      slot.write({ phase: "granted", offer, grant, claim: record });
+    save();
+    const killed = new AbortController();
+    after(world, "claim-state", () => killed.abort());
+    await expect(
+      ports.linear?.claim(offer, grant, killed.signal, record, save),
+    ).rejects.toThrow("Stopped");
+    Object.assign(world.issue, act, { updatedAt });
+    const stop = new AbortController();
+    const next = runHost(
+      { ...ports, takeOver: world.host.takeOver },
+      stop.signal,
+    );
+    await until(() => released(world) !== undefined);
+    stop.abort();
+    await next;
+    expect(world.issue).toMatchObject(act);
+    expect(logged(world, "claim-left")).toBe(true);
+  },
+  40_000,
+);
+
+test("a follow-up makes both its writes while the Hub has yet to read each of them", async () => {
+  await using world = await openClaimWorld();
+  const child = { configFile: world.hostConfigFile, hostPackage: HOST_PACKAGE };
+  // From the claim to the pull request, every write is announced as well.
+  world.linear.setOnAfterMutation(() => world.announceAndRead());
+  const pickup = await runChildHost({
+    ...child,
+    mode: "pickup",
+    patchFile: world.patchFile,
+  });
+  expectSpawnExit(pickup, 0, "pickup child");
+  const [pull] = world.forge.pulls;
+  if (!pull) throw new Error("No pull request was opened");
+  world.tracker.merge(pull.number, "squash");
+  await world.recordMergedPr(pull.number);
+  await world.offerFollowup(pull.number);
+  world.linear.setOnAfterMutation(() => world.announce());
+  const followup = await runChildHost({
+    ...child,
+    mode: "followup",
+    followupComment: "Merged.",
+  });
+  expectSpawnExit(followup, 0, "followup child");
+  expect(world.issue.state.name).toBe("Done");
+  expect(world.issue.comments.at(-1)?.body).toContain(`/pull/${pull.number}`);
+  expect(world.linear.mutations).toMatchObject({
+    commentCreates: 1,
+    settleStateUpdates: 1,
+    claimStateUpdates: 1,
+    assignUpdates: 1,
+  });
+}, 60_000);
+
+test("an issue left In Progress starts by itself after a retry, and not while it is held", async () => {
+  await using world = await openClaimWorld({ state: PROGRESS });
+  // As a host leaves it that ends before the launch and spends the attempt.
+  const { grant } = await world.host.claimNewest();
+  const { hub } = world.host;
+  await hub.release(grant, "refused-before-launch");
+  const source = world.intake.issues;
+  if (!source) throw new Error("No source is configured");
+  const pickups = createPickups({
+    storage: world.storage,
+    clock: {
+      wallMs: () => Temporal.Now.instant().epochMilliseconds,
+      sleep: async () => "elapsed",
+    },
+    source,
+    inTurn: (run: () => unknown) => run(),
+    label: undefined,
+    random: randomBytes,
+  } as never);
+  const offered = async () => {
+    await pickups.evaluate(AbortSignal.timeout(5_000));
+    const found = world.storage.workItem(WORK_ID, ["1001"]);
+    return found !== undefined;
+  };
+  const change = async (labels: string[], second: number) => {
+    Object.assign(world.issue, {
+      labels,
+      updatedAt: `2026-12-20T11:00:0${second}.000Z`,
+    });
+    await world.announce();
+    await world.pollLinear();
+  };
+  expect(world.remaining()).toBe(0);
+  await change(["ready-for-hub", "jig:hold"], 1);
+  await expect(world.grantRetry(WORK_ID)).rejects.toThrow("work-held");
+  expect(world.remaining()).toBe(0);
+  await change(["ready-for-hub"], 2);
+  await offered();
+  expect(world.remaining()).toBe(0);
+  await world.grantRetry(WORK_ID);
+  await offered();
+  await world.host.takeNewest();
+  expect(world.host.agentRan()).toBe(true);
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
+  expect(world.linear.mutations.stateUpdates).toBe(0);
+}, 40_000);

@@ -1,0 +1,446 @@
+{
+  "$comment": "tools/design/replay-hub-release.ts writes this record; do not edit it by hand.",
+  "tag": "v0.442.5",
+  "commit": "09af1be78d28dfd3ad3fda7ebf79c725a465720a",
+  "digest": "a5086dfb92a4cd41068a0ea9a981c4943b4dfc4cfbacdcaf3eb873ac8a04d898",
+  "files": 2489,
+  "runner": "bun scripts/test.ts ./<area>/ in the release's own tree, installed outside the checkout",
+  "bun": "1.4.4",
+  "installMs": 297,
+  "runs": [
+    {
+      "area": "dashboard",
+      "testFiles": 78,
+      "tests": 852,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "failures": [],
+      "cold": {
+        "wallMs": 103376,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      },
+      "warm": {
+        "testFiles": 78,
+        "tests": 852,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 105656,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      }
+    },
+    {
+      "area": "plugin/ask",
+      "testFiles": 17,
+      "tests": 135,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "failures": [],
+      "cold": {
+        "wallMs": 42667,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      },
+      "warm": {
+        "testFiles": 17,
+        "tests": 135,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 43174,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      }
+    },
+    {
+      "area": "plugin/dispatch",
+      "testFiles": 522,
+      "tests": 5727,
+      "failed": 0,
+      "skipped": 5,
+      "exit": 0,
+      "failures": [],
+      "cold": {
+        "wallMs": 434238,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      },
+      "warm": {
+        "testFiles": 522,
+        "tests": 5727,
+        "failed": 0,
+        "skipped": 5,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 421633,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      }
+    },
+    {
+      "area": "plugin/hub",
+      "testFiles": 69,
+      "tests": 723,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "failures": [],
+      "cold": {
+        "wallMs": 13007,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      },
+      "warm": {
+        "testFiles": 69,
+        "tests": 723,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 13882,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      }
+    },
+    {
+      "area": "plugin/send",
+      "testFiles": 18,
+      "tests": 154,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "failures": [],
+      "cold": {
+        "wallMs": 51939,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      },
+      "warm": {
+        "testFiles": 18,
+        "tests": 154,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 52099,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      }
+    },
+    {
+      "area": "plugin/worker",
+      "testFiles": 10,
+      "tests": 136,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "failures": [],
+      "cold": {
+        "wallMs": 8543,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      },
+      "warm": {
+        "testFiles": 10,
+        "tests": 136,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 8590,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      }
+    }
+  ],
+  "workflows": [
+    {
+      "id": "cli:worker",
+      "deletion": "#3654",
+      "disposition": "replayed",
+      "areas": ["plugin/send", "plugin/ask", "plugin/worker"]
+    },
+    {
+      "id": "cli:worker run",
+      "deletion": "#3654",
+      "disposition": "replayed",
+      "areas": ["plugin/send", "plugin/ask", "plugin/worker"]
+    },
+    {
+      "id": "cli:worker check",
+      "deletion": "#3654",
+      "disposition": "replayed",
+      "areas": ["plugin/send", "plugin/ask", "plugin/worker"]
+    },
+    {
+      "id": "cli:ask",
+      "deletion": "#3654",
+      "disposition": "replayed",
+      "areas": ["plugin/send", "plugin/ask", "plugin/worker"]
+    },
+    {
+      "id": "cli:send",
+      "deletion": "#3654",
+      "disposition": "replayed",
+      "areas": ["plugin/send", "plugin/ask", "plugin/worker"]
+    },
+    {
+      "id": "cli:dispatch",
+      "deletion": "#3657",
+      "disposition": "retired",
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements"
+    },
+    {
+      "id": "cli:hub",
+      "deletion": "#3655",
+      "disposition": "replayed",
+      "areas": ["plugin/hub"]
+    },
+    {
+      "id": "cli:dispatch result",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "cli:dispatch report",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "cli:dispatch release-owed",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "cli:dispatch marker",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "cli:dispatch labels",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "cli:dispatch check",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "cli:dispatch dashboard",
+      "deletion": "#3656",
+      "disposition": "replayed",
+      "areas": ["dashboard", "plugin/dispatch"]
+    },
+    {
+      "id": "cli:dispatch log",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "cli:dispatch line",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "cli:dispatch clear",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "cli:dispatch attach",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "cli:dispatch probe",
+      "deletion": "#3657",
+      "disposition": "retired",
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements"
+    },
+    {
+      "id": "cli:dispatch local",
+      "deletion": "#3657",
+      "disposition": "retired",
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements"
+    },
+    {
+      "id": "cli:dispatch sweeps",
+      "deletion": "#3657",
+      "disposition": "retired",
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements"
+    },
+    {
+      "id": "cli:dispatch capacity",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "cli:hub serve",
+      "deletion": "#3655",
+      "disposition": "replayed",
+      "areas": ["plugin/hub"]
+    },
+    {
+      "id": "cli:hub join",
+      "deletion": "#3655",
+      "disposition": "replayed",
+      "areas": ["plugin/hub"]
+    },
+    {
+      "id": "cli:hub approve",
+      "deletion": "#3655",
+      "disposition": "replayed",
+      "areas": ["plugin/hub"]
+    },
+    {
+      "id": "cli:hub leave",
+      "deletion": "#3655",
+      "disposition": "replayed",
+      "areas": ["plugin/hub"]
+    },
+    {
+      "id": "cli:hub revoke",
+      "deletion": "#3655",
+      "disposition": "replayed",
+      "areas": ["plugin/hub"]
+    },
+    {
+      "id": "cli:hub status",
+      "deletion": "#3655",
+      "disposition": "replayed",
+      "areas": ["plugin/hub"]
+    },
+    {
+      "id": "cli:hub backup",
+      "deletion": "#3655",
+      "disposition": "replayed",
+      "areas": ["plugin/hub"]
+    },
+    {
+      "id": "cli:hub rotate",
+      "deletion": "#3655",
+      "disposition": "replayed",
+      "areas": ["plugin/hub"]
+    },
+    {
+      "id": "cli:hub rotate webhook",
+      "deletion": "#3655",
+      "disposition": "replayed",
+      "areas": ["plugin/hub"]
+    },
+    {
+      "id": "cli:hub release-owner",
+      "deletion": "#3655",
+      "disposition": "retired",
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements"
+    },
+    {
+      "id": "dispatcher:drive-commands",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:station-answers",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:parked-decision-resume",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:drive-arm-takeover",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:steer-nudges",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:stale-followup-release",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:forge-claims",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:tracker-claims",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:draft-and-ready",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:stalled-pickup-retry",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:batch-pickups",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:release-tag",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:red-base",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:steward-records",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    },
+    {
+      "id": "dispatcher:owner-notices-and-duties",
+      "deletion": "#3657",
+      "disposition": "replayed",
+      "areas": ["plugin/dispatch"]
+    }
+  ]
+}

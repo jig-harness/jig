@@ -14,8 +14,9 @@ moves `last_updated` with the body, keeps approved pages free of review
 [scars](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), and makes a
 deferral name the tracker item that carries it. This skill runs each of those
 gates over the tree, flags drafts nobody finished, and lists the documents the
-project should have and does not. The gates themselves live in `scripts/`,
-one folder each, so a repository's hooks and CI run the same code. The human's
+project should have and does not. The gates themselves are scripts of the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
+so a repository's hooks and CI run the same code. The human's
 page is [README.md](README.md).
 
 ### Paths and working directory
@@ -28,6 +29,11 @@ would expand the unset variable to an empty string.
 Run every command from the root of the repository whose docs you are
 checking. Never `cd` into the skill directory.
 
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
+
 ## Not this skill
 
 - **Removing scars** from a page: the pass reports them; `/jig:descar`
@@ -38,7 +44,7 @@ checking. Never `cd` into the skill directory.
 ## 1. Run the pass
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/docs.ts" --json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill docs docs --json
 ```
 
 It detects everything it needs and reads the `docs` section of the
@@ -97,7 +103,7 @@ Work in this order, and tell the user what you changed and what you left:
    mean" hint when it fits; never add a value to the schema to make an error
    go away unless the user asks.
 3. **Index drift**: regenerate, never edit by hand:
-   `bun "${CLAUDE_SKILL_DIR}/scripts/index/regenerate.ts"`. It reads the
+   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill docs regenerate`. It reads the
    report's `root` from the configuration itself, so never type the root
    into the command. Stage `INDEX.md` and `.orphans.md` together.
 4. **`last_updated` not advanced**: set it to today's date in Coordinated
@@ -125,9 +131,9 @@ give the CI and hook wiring:
 
 | Gate | Script |
 |------|--------|
-| Frontmatter valid | `scripts/frontmatter-check/frontmatter-check.ts` |
-| Index and orphan report fresh | `scripts/index/generate-index.ts`, with `--check` |
-| `last_updated` advanced | `scripts/stale-last-updated/stale-last-updated.ts` |
-| Generator date stamping | `scripts/stamp/frontmatter-stamp.ts` (a library) |
-| No scars in promoted docs | `scripts/scar-lint/check-descarring-scars.ts` |
-| A deferral names a live item | `scripts/deferral-references/check-deferrals.ts` |
+| Frontmatter valid | `skill docs frontmatter-check` |
+| Index and orphan report fresh | `skill docs generate-index`, with `--check` |
+| `last_updated` advanced | `skill docs stale-last-updated` |
+| Generator date stamping | [`frontmatter-stamp.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/docs/stamp/README.md) (a library) |
+| No scars in promoted docs | `skill docs check-descarring-scars` |
+| A deferral names a live item | `skill docs check-deferrals` |

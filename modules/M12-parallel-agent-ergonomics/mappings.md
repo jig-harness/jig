@@ -15,15 +15,17 @@ convention. Run the resource-lock script from a pinned Jig checkout, keeping
 `plugin/shared/` at its relative path for the shared lock and process cleanup
 registry. Point one variable at the module in that checkout and build
 paths from it, exactly as the other modules do. The change-note commands
-ship inside the plugin; run them from its installed cache with the consumer
-repository as the working directory.
+ship in the standalone harness: run `jig skill changelog check` or
+`jig skill changelog release` with the consumer repository as the working
+directory. In continuous integration, use the pinned
+[`jig changelog` action](../../plugin/skills/changelog/action.yml).
 
 | Utility | Runs where | Signal it reads |
 |---------|-----------|-----------------|
 | `reference/port-allocator/allocate-port.ts` | worktree-create hook and/or the dev script | worktree id (arg or `WORKTREE_ID`), range via `PORT_BASE`/`PORT_SPAN` |
 | `reference/resource-lock/with-resource-lock.ts` | around heavy local gate commands (build, test, e2e) | lock via `LOCK_NAME`/`--lock`; slots and admission via `LOCK_SLOTS`, `LOCK_STATIC_SLOTS`, `LOCK_TARGET_UTIL`, `LOCK_RUN_COST`, `LOCK_MIN_MEM_GB`; the machine to itself via `--exclusive`; bypass via `CI`/`RESOURCE_LOCK_BYPASS` |
-| [`changelog/scripts/release.ts`](../../plugin/skills/changelog/scripts/release.ts) | on the integration branch after every merge, one run at a time | the repository's `changelog:` configuration (notes directory, changelog, version files) |
-| [`changelog/scripts/check.ts`](../../plugin/skills/changelog/scripts/check.ts) | in the branch gates | the base's `changelog:` configuration, plus `--base` |
+| [`changelog/release.ts`](../../packages/harness/src/skills/changelog/release.ts) | on the integration branch after every merge, one run at a time | the repository's `changelog:` configuration (notes directory, changelog, version files) |
+| [`changelog/check.ts`](../../packages/harness/src/skills/changelog/check.ts) | in the branch gates | the base's `changelog:` configuration, plus `--base` |
 | `reference/quiet-run/quiet-run.ts` | around each gate command an agent runs (a `test:quiet` script, or a runtime hook) | `--name` per part, `--tail` for the lines a green run shows |
 | `reference/worktree-namespace/namespace-for-worktree.ts` | the migration or dev command, and the create hook | the worktree's branch (arg or `WORKTREE_ID`), `--prefix`, `--max-length` |
 | `reference/worktree-namespace/find-stale-namespaces.ts` | the owner's reap command, before any drop | the inventory via `--inventory`, `git worktree list --porcelain` via `--live`, `--owner`, `--production` (required) |
@@ -39,7 +41,7 @@ point differs per tool.
 |---------|-------------------|-------------------|-------|
 | plain `git worktree` | a wrapper script/alias around `git worktree add` | a wrapper around `git worktree remove` that changes into the worktree being removed, runs the remove hook there, and removes the worktree only when it succeeds | git itself has no add/remove hook event; the wrapper is the seam |
 | Herdr | Jig's Herdr plugin ([`tools/herdr/plugin`](../../tools/herdr/README.md#the-worktree-hooks)) answers `worktree.created` by running `.config/worktree-hooks/create` inside the worktree the event names (`data.worktree.path` in `HERDR_PLUGIN_EVENT_JSON`); `tools/herdr/workspace.ts open` waits for it before starting an agent, and runs it itself where the plugin is not installed | `tools/herdr/workspace.ts remove` resolves the worktree, runs `.config/worktree-hooks/remove` inside it and parks its reflection findings on the machine that holds it, and removes it through `herdr worktree remove` only when both succeed | Herdr runs a plugin's commands in the plugin's own directory, so a create hook that read its working directory would give every worktree the same identity and port slot; `worktree.removed` fires after the checkout is gone, so it can only notify, never park |
-| Orca | the [Orca workspace tool](../../tools/orca/README.md)'s `open` (the launcher's `orca` provider) runs `.config/worktree-hooks/create` inside the new worktree once its branch is named, before the agent starts, and marks the run in the worktree's git directory so it runs once; a worktree created in the Orca app runs Orca's own setup hook instead (Settings → Repository, or `scripts.setup` in the repository's `orca.yaml`), which can name the same file | `tools/orca/workspace.ts remove` runs `.config/worktree-hooks/remove` inside the worktree, parks its reflection findings when the clone is on this machine, and removes it through `orca worktree rm` only when both succeed; Orca's own delete runs an `orca.yaml` archive hook only when asked (`--run-hooks`) and has no other pre-remove point | Orca names a new branch after the worktree under its own prefix, so the tool renames it before the hook runs; Orca reads the branch from git and follows |
+| Orca | the [Orca workspace tool](../../tools/orca/README.md)'s `open` runs `.config/worktree-hooks/create` inside the new worktree once its branch is named, before the agent starts, and marks the run in the worktree's git directory so it runs once; a worktree created in the Orca app runs Orca's own setup hook instead (Settings → Repository, or `scripts.setup` in the repository's `orca.yaml`), which can name the same file | `tools/orca/workspace.ts remove` runs `.config/worktree-hooks/remove` inside the worktree, parks its reflection findings when the clone is on this machine, and removes it through `orca worktree rm` only when both succeed; Orca's own delete runs an `orca.yaml` archive hook only when asked (`--run-hooks`) and has no other pre-remove point | Orca names a new branch after the worktree under its own prefix, so the tool renames it before the hook runs; Orca reads the branch from git and follows |
 | Worktrunk | a blocking `pre-start` hook in the repository's `.config/wt.toml` (`pre-start = ".config/worktree-hooks/create"`); Worktrunk runs it inside the new worktree, before any `post-start` hook runs | a blocking `pre-remove` hook (`pre-remove = ".config/worktree-hooks/remove"`) runs inside the worktree being removed, before it is deleted; its failure aborts the removal, so unsent reflection findings are parked or the worktree stays, provided the hook ran | Worktrunk asks before it first runs a repository's project hooks, and again when one changes; declining skips every project command for the operation and the removal continues, so the hook must be approved before the first removal and after each change to it, because a refusal is not a removal veto and deletes the git directory holding unsent findings; `post-remove` runs in the primary worktree after the checkout is gone, so it can only notify, never park |
 | [T3 Code](https://t3.codes/) — watched | a script in the repository's `t3.json` with `"runOnWorktreeCreate": true` and `"command": ".config/worktree-hooks/create"`; T3 Code runs it inside the new worktree (with `T3CODE_PROJECT_ROOT` and `T3CODE_WORKTREE_PATH` set), which a thread has only when it runs in a worktree (the New worktree mode in the app, or `t3 thread start --worktree`), once the script is imported into the project's actions (Settings → Projects → Actions), and `"async": false` holds the agent until the hook exits | none: T3 Code offers no point before a worktree is removed, so a wrapper runs `.config/worktree-hooks/remove` inside the worktree, parks its unsent reflection findings, and removes it only when both succeed (the repository writes that wrapper, as for plain `git worktree`); set the project's automatic worktree cleanup to Off, since a cleanup policy removes worktrees without the hook | T3 Code runs a `t3.json` script only once someone imports it on each T3 Code server that opens the project, so the file is the shared declaration and the import a step each server takes; a `runOnSettle` script runs each time a thread is settled (moved to the finished shelf, by a person or automatically), not before a removal, and cannot veto one; worktrees isolate files, not ports or databases: the create hook's port slot covers ports, and a [per-worktree data namespace](#per-worktree-data-namespaces) covers databases; Jig ships no T3 Code provider, and its revisit conditions are assessed below |
 | [Rex](https://www.superlogical.com/rex/docs) — watched | no worktree concept: a wrapper would create the worktree, run its create hook inside it, then open a Rex session in it | a wrapper would run the remove hook inside the worktree, park its unsent reflection findings, and remove it only when both succeed | Jig ships no Rex provider; its [program status](../../GLOSSARY.md) and provider revisit conditions are assessed below |
@@ -71,9 +73,10 @@ Reconsider a provider when each prerequisite can be checked:
   currently relies on Tailscale identity or a private connection such as an
   SSH socket forward while fuller authentication is planned.
 
-The first integration would be a [workspace provider](../../GLOSSARY.md) for
-the [launcher](../../tools/launcher/README.md#providers). The dispatcher's
-[session runtime](../../GLOSSARY.md) would follow only once Jig supplies the
+The first integration was planned as a [workspace provider](../../GLOSSARY.md)
+for the workspace launcher, which the `hub-1.0` cutover removed (that plan
+holds on `main` only). On this line the integration point is the dispatcher's
+[session runtime](../../GLOSSARY.md), which would follow only once Jig supplies the
 subscription-account binding itself: Rex's operating-system accounts do not
 provide the subscription-account roster and session binding the dispatcher
 needs ([ADR-0011](../../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)).
@@ -125,9 +128,10 @@ Reconsider a provider when each prerequisite can be checked:
 - Jig's plugin skills and hooks are confirmed to load in its threads, under
   each provider instance's configuration directory.
 
-The first integration would be a workspace provider for the
-[launcher](../../tools/launcher/README.md#providers). The dispatcher's
-[session runtime](../../GLOSSARY.md) would follow once its account usage is
+The first integration was planned as a workspace provider for the workspace
+launcher, which the `hub-1.0` cutover removed (that plan holds on `main`
+only). On this line the integration point is the dispatcher's
+[session runtime](../../GLOSSARY.md), which would follow once its account usage is
 readable and the dispatcher's subscription-account binding
 ([ADR-0011](../../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md))
 can map onto its provider instances.
@@ -339,11 +343,11 @@ The invariant: a repository working in parallel measures where its merges
 conflict, and each hotspot is removed at its cause or kept by a recorded
 decision. This works across ecosystems because the evidence is in git.
 
-Run the plugin command from its installed cache, with the repository as the
-working directory (`<skill-dir>` is the installed `resolve-conflicts` skill):
+Run the command of the standalone harness (a separately installed `jig`), with
+the repository as the working directory:
 
 ```sh
-bun <skill-dir>/scripts/history.ts --days 30 --json > <scratch>/merge-conflicts.json
+jig skill resolve-conflicts history --days 30 --json > <scratch>/merge-conflicts.json
 ```
 
 | Source | What it observes | Limit to retain with the report |
@@ -360,7 +364,7 @@ the reported cause: derive counts, move release versions after the merge,
 or keep entries in separate files; an overlapping change still needs a
 decision about the work itself. Record the hotspot's cause, remedy or keep
 decision, reason and revisit condition in the repository's learning loop.
-With Jig's reflection on, `bun <skill-dir>/../reflect/scripts/reflect.ts hotspots <scratch>/merge-conflicts.json`
+With Jig's reflection on, `jig skill reflect reflect hotspots <scratch>/merge-conflicts.json`
 notes each hotspot as a reflection finding whose class is its cause; the
 reflection's escalation and review then record the remedy, or a keep
 decision: a dismissal whose reason says the cause is kept on purpose and
@@ -371,20 +375,18 @@ partial report as proof that the cause is gone.
 ## Machine resource collection schedules
 
 The invariant is a daily report and a weekly collection, with explicit
-executable paths and environment. The installed plugin copy owns the command;
-a worktree checkout cannot host a job that may remove that checkout.
-`jig install gc` previews the repository bounds and installs on
-confirmation (`--yes`); the first install, before the plugin's `jig` command
-is on `PATH`, runs from the installed copy as
-`bun --no-env-file --config=<plugin>/gc/bunfig.toml <plugin>/jig.ts install`.
-See [the command](../../plugin/gc/README.md) for its configuration, proof
+executable paths and environment. The installed standalone harness owns the command and the job runs its
+program; a worktree checkout cannot host a job that may remove that checkout.
+`jig gc install` previews the repository bounds and installs on
+confirmation (`--yes`).
+See [the command](../../packages/harness/src/gc/README.md) for its configuration, proof
 requirements and rollout limits.
 
 | Platform scheduler | Installed file or entry | Cadence | See the last run | Remove |
 |--------------------|-------------------------|---------|------------------|--------|
-| macOS launchd | `~/Library/LaunchAgents/dev.jig.gc.plist` | `StartCalendarInterval.Hour`, from machine `gc.hour` | `jig status gc`; `launchctl print gui/<uid>/dev.jig.gc`; collection receipts | `jig uninstall gc --machine --yes` |
-| Linux systemd user timer | `~/.config/systemd/user/jig-gc.service` and `jig-gc.timer` | `OnCalendar`, from machine `gc.hour` | `jig status gc`; `systemctl --user status jig-gc.timer`; `journalctl --user -u jig-gc.service`; receipts | `jig uninstall gc --machine --yes` |
-| cron fallback | Current user's crontab, marked `# jig-gc` | Daily hour field from machine `gc.hour` | `jig status gc`; collection receipts; scheduler's own mail or logs | `jig uninstall gc --machine --yes` |
+| macOS launchd | `~/Library/LaunchAgents/dev.jig.gc.plist` | `StartCalendarInterval.Hour`, from machine `gc.hour` | `jig status`; `launchctl print gui/<uid>/dev.jig.gc`; collection receipts | `jig gc install --uninstall --machine --yes` |
+| Linux systemd user timer | `~/.config/systemd/user/jig-gc.service` and `jig-gc.timer` | `OnCalendar`, from machine `gc.hour` | `jig status`; `systemctl --user status jig-gc.timer`; `journalctl --user -u jig-gc.service`; receipts | `jig gc install --uninstall --machine --yes` |
+| cron fallback | Current user's crontab, marked `# jig-gc` | Daily hour field from machine `gc.hour` | `jig status`; collection receipts; scheduler's own mail or logs | `jig gc install --uninstall --machine --yes` |
 
 The command chooses collection on machine `gc.collect_day` or under
 `gc.min_free_bytes` pressure; other daily runs report. Removing one repository
@@ -394,7 +396,7 @@ Worktree collection through a workspace runtime: Orca is the runtime
 supported so far. It applies on a machine whose `gc.orca.command` names Orca;
 the runtime's agent registry stands in for the opener's lock, an agent that has
 not finished or an unreadable registry keeps the worktree, and the removal goes
-through Orca. See [the Orca binding](../../plugin/gc/README.md#worktrees-orca-manages).
+through Orca. See [the Orca binding](../../packages/harness/src/gc/README.md#worktrees-orca-manages).
 
 ## Repository visual icons
 
@@ -420,7 +422,7 @@ Recommended layout:
 
 | Consumer | How it discovers the icon | Notes |
 |----------|---------------------------|-------|
-| Jig dispatch dashboard and hub | Auto-detects the first valid SVG or PNG (≤ 64 KiB) across `favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`, `public/apple-touch-icon.png`, `favicon.png`, `public/favicon.png`, `icon.svg`, `public/icon.svg`, `icon.png`, `public/icon.png`, `logo.svg`, `public/logo.svg`, `logo.png`, `public/logo.png`; `repository.icon` overrides | Embedded in `LineRepo.icon` as a base64 `data:` address and rendered beside the repository name on cards, repository lists, filter chips and enrolled hub hosts |
+| Jig's dispatch dashboard and hub (`main`'s release) | Auto-detects the first valid SVG or PNG (≤ 64 KiB) across `favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`, `public/apple-touch-icon.png`, `favicon.png`, `public/favicon.png`, `icon.svg`, `public/icon.svg`, `icon.png`, `public/icon.png`, `logo.svg`, `public/logo.svg`, `logo.png`, `public/logo.png`; `repository.icon` overrides | Embedded in `LineRepo.icon` as a base64 `data:` address and rendered beside the repository name on cards, repository lists, filter chips and enrolled hub hosts |
 | Conductor | Scans `public/apple-touch-icon.png`, `apple-touch-icon.png`, `public/favicon.svg`, `favicon.svg`, `public/favicon.png`, `public/icon.png`, `public/logo.png` first, in that order | The list is the first candidates, not the whole order: the current full order, including root `favicon.png` and `assets/icon.png`, is in [Conductor's FAQ](https://www.conductor.build/docs/faq#where-does-conductor-get-the-repo-icon). Keeping both `favicon.svg` and `apple-touch-icon.png` covers Conductor and SVG-first consumers together |
 | Orca and other multi-repo workspaces | Scans conventional root/public/assets icon and favicon files; falls back to the forge owner's avatar when none matches | Check the workspace's own candidate list: raster-only versions of Orca's scanner look for `favicon.png` and other names and skip `apple-touch-icon.png`, so a `favicon.png` twin (or the workspace's manual repository setup) avoids falling back to the shared organisation avatar |
 | Exposed web pages and docs sites | `<link rel="icon" type="image/svg+xml" href="/favicon.svg">` and `<link rel="apple-touch-icon" href="/apple-touch-icon.png">` | Reuse the same source file; when the site reads from a subfolder (such as `website/public/`), check the root twin against it as an M2 derived file |

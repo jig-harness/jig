@@ -26,10 +26,14 @@ export function allowedDirs(
     if (seen.has(pkgName)) return true;
     seen.add(pkgName);
     dirs.add(pkg.dir);
+    for (const source of pkg.bundledSources ?? []) dirs.add(source);
     return pkg.deps.every(visit);
   };
   return visit(name) ? [...dirs].sort() : undefined;
 }
+
+/** The attribute a bundler appends to a file imported as text (`with { type: 'text' }`). */
+const IMPORT_ATTRIBUTE = / with \{ type: '[a-z]+' \}$/;
 
 /**
  * The bundler's input paths as paths relative to `root`, with forward
@@ -44,7 +48,9 @@ export function rootRelative(
   flavor: Pick<typeof nodePath, "relative" | "resolve"> = nodePath,
 ): string[] {
   return inputs.map((input) =>
-    flavor.relative(root, flavor.resolve(cwd, input)).replaceAll("\\", "/"),
+    flavor
+      .relative(root, flavor.resolve(cwd, input.replace(IMPORT_ATTRIBUTE, "")))
+      .replaceAll("\\", "/"),
   );
 }
 

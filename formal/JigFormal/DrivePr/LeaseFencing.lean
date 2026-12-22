@@ -1,9 +1,9 @@
 /-
   Drive-PR Session Lease, Tree Lease, Rollback & Stop-Ownership Model
   Formalizes `plugin/shared/liveness.ts` (`isStale`, `fence`),
-  `plugin/skills/drive-pr/scripts/lib/state/lease-records.ts` (`isMine`,
+  `packages/harness/src/skills/drive-pr/lib/state/lease-records.ts` (`isMine`,
   `isRecycledPid`, `sameAdmission`, `leaseAlive`),
-  `plugin/skills/drive-pr/scripts/lib/state/lease-tree.ts` (`treeIsMine`,
+  `packages/harness/src/skills/drive-pr/lib/state/lease-tree.ts` (`treeIsMine`,
   `rollbackTreeLease`), `lease-admission.ts`, `lease-fence.ts`, and
   `stop-ownership.ts`.
   Zero external dependencies (Init only).
@@ -120,7 +120,7 @@ def isStale (expiresAtMs : Option Nat) (nowMs : Nat) (verdict : Option LivenessV
     | none => false
     | some exp => decide (nowMs ≥ exp)
 
-/-- Matches `leaseAlive(l)` in `plugin/skills/drive-pr/scripts/lib/state/lease-records.ts`. -/
+/-- Matches `leaseAlive(l)` in `packages/harness/src/skills/drive-pr/lib/state/lease-records.ts`. -/
 def leaseAlive (holder : HolderKind) (lastSeenMs : Option Nat) (staleWindowMs nowMs : Nat)
     (verdict : LivenessVerdict) : Bool :=
   match lastSeenMs with

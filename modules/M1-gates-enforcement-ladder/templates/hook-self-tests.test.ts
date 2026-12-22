@@ -21,7 +21,7 @@ function tool(name: string): string {
   return path;
 }
 
-type Run = { status: number; stderr: string; dir: string };
+type Run = { status: number | null; stderr: string; dir: string };
 
 function run(
   files: Record<string, string>,

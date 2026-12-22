@@ -181,4 +181,4 @@ if ((${#missing[@]})); then
   fi
 fi
 verify_source || exit 1
-exec bun --no-env-file --config "$root/plugin/gc/bunfig.toml" "$root/tools/plugin/bootstrap.ts" ${setup_args[@]+"${setup_args[@]}"}
+exec bun --no-env-file --config "$root/plugin/runtime/bunfig.toml" "$root/tools/plugin/bootstrap.ts" ${setup_args[@]+"${setup_args[@]}"}

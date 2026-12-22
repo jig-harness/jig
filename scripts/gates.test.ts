@@ -28,11 +28,12 @@ import {
   PR_SUITE,
   PR_TRIGGERS,
   nightlyEnvAllowed,
+  runnerAllowed,
   runsEveryShard,
   type SuiteContract,
   suiteRunner,
-  type WorkflowContract,
   WEBSITE_STEP,
+  type WorkflowContract,
 } from "./gates-workflow-contract.ts";
 
 // Filter after merging overrides, including Windows' case-insensitive spelling.
@@ -1219,7 +1220,8 @@ const onlyKeys = (value: object, allowed: Set<string>) =>
 function suiteJobShapeAllowed(job: SuiteJob, contract: SuiteContract) {
   if (
     !onlyKeys(job, SUITE_JOB_KEYS) ||
-    !nightlyEnvAllowed(job.env, "job", contract.nightly)
+    !nightlyEnvAllowed(job.env, "job", contract.nightly) ||
+    !runnerAllowed(job, contract)
   )
     return false;
   if (job.if !== contract.if || job.needs !== contract.needs) return false;
@@ -1517,17 +1519,18 @@ test("a suite the catalog marks separate without a CI job of its own fails the w
   if (gc?.validation === undefined) throw new Error("no gc validation");
   gc.validation.separateSuite = true;
   const suites = separateSuites(doc);
-  expect(suites).toContain("plugin/gc/**");
+  const tests = "tools/packages/harness/gc/";
+  expect(suites).toContain(`${tests}**`);
   const workflow = load(
     readFileSync(join(root, ".github/workflows/gates.yml"), "utf8"),
   ) as SuiteWorkflow;
   const [job, contract] = suiteRunner(
     "gates.yml",
     "gate-set",
-    "plugin/gc/**",
+    `${tests}**`,
     PR_TRIGGERS,
   );
-  expect(workflowRunsSuite(workflow, job, "plugin/gc/", contract)).toBe(false);
+  expect(workflowRunsSuite(workflow, job, tests, contract)).toBe(false);
 });
 
 test("every suite the gate job leaves out runs in a CI job of its own or a selected step", async () => {
@@ -1566,7 +1569,6 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
   const nightly = read("nightly.yml");
   const nightlyMatrixJobs: Record<string, string> = {
     "website/**": "website",
-    "dashboard/browser/**": "dashboard-browser-suite",
   };
   for (const suite of SEPARATE_SUITES.filter(
     (s) => !POSIX_ONLY_SUITES.includes(s),
@@ -1601,15 +1603,15 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
     ),
   ).toBe(false);
   // Protocol exit-contract check stays in gate-set; `gates` waits for all separate jobs.
-  const required = [
+  expect(jobs.gates?.needs).toEqual([
     "areas",
     "gate-set",
     "drive-pr-suite",
-    "dashboard-browser-suite",
+    "procedures-suite",
     "formal-proofs",
     "packages",
-  ];
-  expect(jobs.gates?.needs).toEqual(required);
+    "mirror-runner",
+  ]);
 });
 
 test("the workflow selects jobs by area names the change-area catalog defines", async () => {
@@ -1631,7 +1633,6 @@ test("the workflow selects jobs by area names the change-area catalog defines", 
     }
   ).jobs;
   expect(jobs["drive-pr-suite"]?.if).toContain('"drive-pr"');
-  expect(jobs["dashboard-browser-suite"]?.if).toContain('"dashboard-browser"');
   expect(jobs["gate-set"]?.needs).toBe("areas");
 });
 

@@ -106,7 +106,7 @@ export const DEFAULT_PARK_CLASSES: readonly string[] = [
  * decision is parked under, and `structural-churn`, the drive's own brake,
  * which must be able to park whatever the repository lists.
  */
-export const KEPT_CLASSES = [
+const KEPT_CLASSES = [
   "escalated",
   "human-decision",
   "human-thread",

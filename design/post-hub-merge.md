@@ -8,7 +8,7 @@ The maintainer needs to see precisely why a particular change qualified.
 Proposed extension to [plan](plan.md) item 33 and
 [#3851](https://github.com/jig-harness/jig/issues/3851) after activation.
 The [dispatcher](../GLOSSARY.md) already evaluates a
-[repository policy](../plugin/dispatch/lib/merge-policy.ts) on the current
+[repository policy](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/merge-policy.ts) on the current
 main line. The syntax below is a design example only. No rights or defaults
 change. The hosted implementation must demonstrate equivalent enforcement
 before using these rules.

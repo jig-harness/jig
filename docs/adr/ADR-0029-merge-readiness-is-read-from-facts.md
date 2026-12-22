@@ -161,7 +161,7 @@ The forces:
 
 ## Implementation
 
-The predicate is `plugin/skills/drive-pr/scripts/lib/merge-ready.ts`
+The predicate is `packages/harness/src/skills/drive-pr/lib/merge-ready.ts`
 (`routeOf`, the facts route's `settled` fact), the verdict beside the
 ledger is `plugin/dispatch/lib/readiness.ts`, the board read's candidates
 and kept cards are `plugin/dispatch/lib/board.ts`, and the label and its

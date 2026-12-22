@@ -2,16 +2,21 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { artifactProblems, installAndRun } from "./artifact-check.ts";
+import {
+  artifactProblems,
+  EXTRA_MODULES,
+  installAndRun,
+} from "./artifact-check.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const MANIFEST = {
@@ -76,6 +81,20 @@ describe.skipIf(
     );
   });
 
+  test("an installed harness cannot import a plugin module", () => {
+    const dir = artifact(
+      undefined,
+      'await import("../plugin/shared/runtime.ts");',
+      {
+        ...MANIFEST,
+        name: "@jig/harness",
+      },
+    );
+    expect(
+      artifactProblems(dir, { expectedPackage: "@jig/harness" }).join("\n"),
+    ).toContain("imports ../plugin/shared/runtime.ts");
+  });
+
   test("a third-party import is rejected; a built-in is not", () => {
     const bad = artifact(
       undefined,
@@ -87,6 +106,65 @@ describe.skipIf(
       'import { sep } from "node:path";\nconsole.log(sep);\n',
     );
     expect(artifactProblems(fine)).toEqual([]);
+  });
+
+  test("only the Hub can import the SQLite types its storage uses", () => {
+    const manifest = { ...MANIFEST, name: "@jig/hub" };
+    const options = { expectedPackage: "@jig/hub" };
+    const sqlite = 'import { Database as Db, SQLiteError } from "bun:sqlite";';
+    const hub = artifact(undefined, sqlite + GOOD, manifest);
+    expect(artifactProblems(hub, options)).toEqual([]);
+    expect(artifactProblems(hub).join(" ")).toContain("bun:sqlite");
+    expect(
+      artifactProblems(artifact(undefined, sqlite + GOOD), options).join(" "),
+    ).toContain("bun:sqlite");
+    for (const program of [
+      'import { Database, constants } from "bun:sqlite";',
+      'import * as db from "bun:sqlite";',
+      'export { Database } from "bun:sqlite";',
+      'await import("bun:sqlite");',
+    ]) {
+      expect(
+        artifactProblems(artifact(undefined, program, manifest), options).join(
+          " ",
+        ),
+      ).toContain("bun:sqlite");
+    }
+  });
+
+  test("the Hub artifact can import its listener while offline execution still denies binds", () => {
+    const manifest = { ...MANIFEST, name: "@jig/hub" };
+    const options = { expectedPackage: "@jig/hub" };
+    const start = 'import { createServer } from "node:http";\n';
+    const passive = artifact(undefined, start + GOOD, manifest);
+    expect(artifactProblems(passive, options)).toEqual([]);
+    const bundled = artifact(
+      undefined,
+      start.replace("node:http", "http") + GOOD,
+      manifest,
+    );
+    expect(artifactProblems(bundled, options)).toEqual([]);
+    expect(artifactProblems(passive).join("\n")).toContain("node:http");
+    const network = artifact(
+      undefined,
+      `${start}try { createServer().listen(0, "127.0.0.1"); } catch {}\n${GOOD}`,
+      manifest,
+    );
+    expect(installAndRun(network, root).problems.join("\n")).toContain(
+      "http.Server.listen",
+    );
+    for (const program of [
+      'import { request } from "node:http";',
+      'import * as http from "node:http";',
+      'export { createServer } from "node:http";',
+      'await import("node:http");',
+    ]) {
+      expect(
+        artifactProblems(artifact(undefined, program, manifest), options).join(
+          "\n",
+        ),
+      ).toContain("node:http");
+    }
   });
 
   test("a build tool is rejected, in an import and in the manifest", () => {
@@ -329,6 +407,76 @@ describe.skipIf(
     const dir = artifact(
       undefined,
       `import { spawnSync } from "node:child_process";\ntry { spawnSync("true"); } catch {}\nconsole.log(JSON.stringify({ package: "@jig/probe" }));\n`,
+    );
+    expect(installAndRun(dir, root).problems.join("\n")).toMatch(/spawnSync/);
+  });
+
+  test("the harness and the dispatcher alone may import what starts a program, and nothing else more", () => {
+    const problems = (name: unknown, program: string): string =>
+      artifactProblems(
+        artifact(undefined, program, { ...MANIFEST, name }),
+      ).join("\n");
+    const starts =
+      'import { spawn } from "node:child_process";\nconsole.log(typeof spawn);\n';
+    const loads = 'console.log(typeof require("child_process").spawn);\n';
+    for (const program of [starts, loads]) {
+      for (const name of ["@jig/harness", "@jig/dispatcher"])
+        expect(problems(name, program)).toBe("");
+      for (const name of [
+        "@jig/probe",
+        "@jig/hub",
+        "@jig/harness-2",
+        "constructor",
+        undefined,
+      ])
+        expect(problems(name, program)).toContain("child_process; only these");
+    }
+    for (const module of ["node:tls", "node:dgram", "node:vm", "bun:ffi"])
+      expect(
+        problems(
+          "@jig/harness",
+          `import * as extra from "${module}";\nconsole.log(extra);\n`,
+        ),
+      ).toContain(`imports ${module}`);
+    expect(EXTRA_MODULES.get("@jig/harness")?.modules).toEqual(
+      expect.arrayContaining(["async_hooks", "bun:sqlite"]),
+    );
+    // The Hub holds its listening sockets, the harness an isolated agent's way
+    // to its model, and the dispatcher an isolated install's way to the public
+    // registry; no other package may open one.
+    const listens =
+      'import { createServer } from "node:net";\nconsole.log(createServer);\n';
+    for (const name of ["@jig/hub", "@jig/harness", "@jig/dispatcher"])
+      expect(problems(name, listens)).not.toContain("imports node:net");
+    for (const name of ["@jig/probe", "@jig/front"])
+      expect(problems(name, listens)).toContain("imports node:net");
+    // In these two, the one file that is that way.
+    for (const [name, only, module] of [
+      ["harness", ["model-gateway.ts"], "net"],
+      ["harness", ["codex-gateway.ts", "held-hosts.ts"], "https?"],
+      ["harness", ["held-hosts.ts"], "http2"],
+      ["dispatcher", ["host/registry-gateway.ts"], "net"],
+    ] as const) {
+      const sources = resolve(import.meta.dir, `../../packages/${name}/src`);
+      const users = [...new Bun.Glob("**/*.ts").scanSync(sources)].filter(
+        (file) =>
+          new RegExp(`from ["'](?:node:)?${module}["']`).test(
+            readFileSync(join(sources, file), "utf8"),
+          ),
+      );
+      expect(users.toSorted()).toEqual([...only]);
+    }
+    for (const { modules, reason } of EXTRA_MODULES.values()) {
+      expect(modules.length).toBeGreaterThan(0);
+      expect(reason).not.toBe("");
+    }
+  });
+
+  test("a package that may import it still starts nothing in the install test", () => {
+    const dir = artifact(
+      undefined,
+      `import { spawnSync } from "node:child_process";\ntry { spawnSync("true"); } catch {}\nconsole.log(JSON.stringify({ package: "@jig/harness" }));\n`,
+      { ...MANIFEST, name: "@jig/harness" },
     );
     expect(installAndRun(dir, root).problems.join("\n")).toMatch(/spawnSync/);
   });

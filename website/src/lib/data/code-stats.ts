@@ -10,11 +10,11 @@
  */
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { isKind } from "../../../../plugin/skills/code-stats/scripts/lib/model.ts";
+import { isKind } from "../../../../packages/harness/src/skills/code-stats/lib/model.ts";
 
 /** The skill's script, by its path from the repository root. */
 export const CODE_STATS_SCRIPT =
-  "plugin/skills/code-stats/scripts/code-stats.ts";
+  "packages/harness/src/skills/code-stats/code-stats.ts";
 
 /** The report could not be made or is not one this page renders. */
 class CodeStatsReportError extends Error {

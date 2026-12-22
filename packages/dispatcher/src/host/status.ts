@@ -1,0 +1,202 @@
+// Scope: what this host tells the Hub of itself between attempts (OP-HOST-03):
+// its slots, and the runners it passes over. The newest sample replaces the
+// ones before it, so only that one is sent until it arrives.
+import {
+  accountWallReason,
+  type HostStatusRequest,
+} from "@jig/protocol/contract";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import type { HostPorts } from "./attempt.ts";
+import { mayAnswerLater } from "./hub.ts";
+import { pause } from "./lease.ts";
+import type { Runners, Skip } from "./runners.ts";
+import type { Seats } from "./seats.ts";
+
+const RETRY_MS = 5_000;
+const REPORT_MS = 30_000;
+/** As many as one sample may name. */
+const MOST_UNPLACED = 32;
+type Sample = HostStatusRequest["payload"];
+
+/** A grant that is just changing passes. Without another try the Hub would go
+ * on with the last sample, maybe that of a pause that is over. */
+const mayPass = (error: unknown) =>
+  mayAnswerLater(error) ||
+  (error instanceof HubRefusal && error.code === "grant-stale");
+
+export function statusReport(
+  {
+    hub,
+    clock,
+    log,
+    config,
+  }: Pick<HostPorts, "hub" | "clock" | "log" | "config">,
+  seats: Pick<Seats, "counts" | "capacity">,
+  ending: AbortSignal,
+  budgets?: {
+    accounts: Runners["accountBudgets"];
+    blockedUntil: () => number | undefined;
+  },
+) {
+  let paused = config.isPaused();
+  let skipped: readonly Skip[] = [];
+  /** Why no runner takes an offer, by its work, the newest last. */
+  const unplaced = new Map<
+    string,
+    { reason: string; accounts?: readonly string[] }
+  >();
+  const waits = new Map<string, number>();
+  let hasNews = false;
+  let seq = 0;
+  /** What the Hub holds, or nothing while that is not known. */
+  let reported: string | undefined;
+  let sentAtMs = 0;
+  let legacyReported = false;
+  let sending: Promise<void> | undefined;
+
+  function facts(): Omit<Sample, "hostSampleSeq" | "sampledAtMs"> {
+    const counts = seats.counts();
+    const quotaBlockedUntilMs = budgets?.blockedUntil();
+    const accountWalls = skipped
+      .slice(0, 32)
+      .map(({ runner, why, untilMs }) => ({
+        provider: runner,
+        state: "exhausted" as const,
+        // No time ends a failed sign-in. Its owner does.
+        resetsAtMs: why === "limit" ? untilMs : null,
+      }));
+    return {
+      ...counts,
+      ...(paused
+        ? {
+            availableSlots: 0,
+            usableSlots: 0,
+            limitedBy: counts.activeAttempts ? "draining" : "paused",
+          }
+        : seats.capacity()),
+      degraded: paused || skipped.length > 0,
+      ...(budgets ? { accountBudgets: budgets.accounts() } : {}),
+      ...(quotaBlockedUntilMs === undefined ? {} : { quotaBlockedUntilMs }),
+      ...(waits.size
+        ? {
+            quotaWaits: [...waits].map(([workId, untilMs]) => ({
+              workId,
+              untilMs,
+            })),
+          }
+        : {}),
+      accountWalls,
+      ...(unplaced.size
+        ? {
+            unplacedWork: [...unplaced].map(
+              ([workId, { reason, accounts }]) => ({
+                workId,
+                reason: accounts
+                  ? accountWallReason(reason, accountWalls, accounts)
+                  : reason,
+              }),
+            ),
+          }
+        : {}),
+    };
+  }
+
+  async function send() {
+    while (hasNews && !ending.aborted) {
+      hasNews = false;
+      const current = facts();
+      const content = JSON.stringify(current);
+      if (content === reported) continue;
+      // The Hub may take a sample whose answer is lost.
+      reported = undefined;
+      sentAtMs = clock.now();
+      try {
+        await hub.status(
+          {
+            ...current,
+            hostSampleSeq: ++seq,
+            sampledAtMs: sentAtMs,
+          },
+          () => {
+            if (legacyReported) return;
+            legacyReported = true;
+            log("optional-status-fields-refused");
+          },
+        );
+        reported = content;
+      } catch (error) {
+        if (!mayPass(error)) {
+          // The work goes on without it. The feed says if this host may not.
+          log("status-refused", { reason: String(error) });
+          return;
+        }
+        hasNews = true;
+        await pause(RETRY_MS, ending);
+      }
+    }
+  }
+
+  function say(latest: readonly Skip[]) {
+    skipped = latest;
+    hasNews = true;
+    sending ??= Promise.resolve()
+      .then(send)
+      .finally(() => {
+        sending = undefined;
+      });
+  }
+
+  return {
+    say,
+    /** Repeat the last word now and then. The Hub believes a wait for an
+     * account only while it is fresh, and another release of the Hub may have
+     * started meanwhile that takes more fields, or fewer. */
+    refresh() {
+      if (clock.now() - sentAtMs < REPORT_MS) return;
+      reported = undefined;
+      say(skipped);
+    },
+    checkPause() {
+      const current = config.isPaused();
+      if (current === paused) return;
+      paused = current;
+      say(skipped);
+    },
+    /** Tell the Hub why no runner takes the work, or that one does now. False
+     * when it heard the same before. */
+    place(
+      workId: string,
+      reason?: string,
+      untilMs?: number,
+      accounts?: readonly string[],
+    ): boolean {
+      const sameWait = waits.get(workId) === untilMs;
+      waits.delete(workId);
+      if (untilMs !== undefined) waits.set(workId, untilMs);
+      const [oldWait] = waits.keys();
+      if (oldWait !== undefined && waits.size > MOST_UNPLACED)
+        waits.delete(oldWait);
+      const prior = unplaced.get(workId);
+      if (
+        prior?.reason === reason &&
+        prior?.accounts?.join(" ") === accounts?.join(" ") &&
+        sameWait
+      )
+        return false;
+      unplaced.delete(workId);
+      if (reason)
+        unplaced.set(workId, { reason, ...(accounts ? { accounts } : {}) });
+      const [oldest] = unplaced.keys();
+      if (oldest !== undefined && unplaced.size > MOST_UNPLACED)
+        unplaced.delete(oldest);
+      say(skipped);
+      return true;
+    },
+    /** An ending attempt may change draining to paused. */
+    freed() {
+      if (paused || skipped.length > 0) say(skipped);
+    },
+    hasCurrentReport: () => reported === JSON.stringify(facts()),
+    ended: () => sending,
+  };
+}

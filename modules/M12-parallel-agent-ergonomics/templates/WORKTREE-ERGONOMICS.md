@@ -102,7 +102,7 @@ release run at a time on the integration branch writes the notes into the
 changelog, moves the version and deletes the notes; a pull-request check
 fails a malformed note and a direct edit to what that run writes. The
 portable release step and check:
-**[changelog scripts](https://github.com/jig-harness/jig/tree/main/plugin/skills/changelog/scripts)**;
+**[changelog scripts](https://github.com/jig-harness/jig/tree/main/packages/harness/src/skills/changelog)**;
 the tools that do the same per ecosystem (Changesets, towncrier, scriv,
 changie) are in the module's
 **[mappings](https://github.com/jig-harness/jig/blob/main/modules/M12-parallel-agent-ergonomics/mappings.md)**.

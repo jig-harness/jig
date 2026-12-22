@@ -1,0 +1,86 @@
+{
+  "kind": "merge.status",
+  "v": 1,
+  "id": "ms-r1",
+  "replyTo": "ms-1",
+  "payload": {
+    "items": [
+      {
+        "workId": "w7",
+        "repoId": "acme/app",
+        "prNumber": 7,
+        "evidenceRevision": 81,
+        "title": "Cache the price lookup",
+        "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseRef": "main",
+        "button": "none",
+        "whenReady": "on",
+        "waitsFor": [
+          "checks",
+          "merge-check"
+        ],
+        "wish": {
+          "requestId": "req-mw-1",
+          "mode": "when-ready",
+          "stage": "waiting",
+          "askedBy": "octocat",
+          "askedAtMs": 1765900000000,
+          "endsAtMs": 1766504800000,
+          "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "workId": "w8",
+        "repoId": "acme/app",
+        "prNumber": 8,
+        "evidenceRevision": 90,
+        "title": "Retry the export",
+        "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "baseRef": "main",
+        "button": "check-and-merge",
+        "whenReady": "off",
+        "waitsFor": [],
+        "wish": {
+          "requestId": "req-mw-2",
+          "mode": "when-ready",
+          "stage": "ended",
+          "askedBy": "octocat",
+          "askedAtMs": 1765900000000,
+          "endsAtMs": 1766504800000,
+          "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "endReason": "pushed-by-other",
+          "settledAtMs": 1765900500000
+        },
+        "check": {
+          "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+          "verdict": "block",
+          "summary": "The retry sends the export twice.",
+          "checkedAtMs": 1765900400000,
+          "current": false,
+          "findingCount": 1
+        }
+      },
+      {
+        "workId": "w9",
+        "repoId": "acme/app",
+        "prNumber": 9,
+        "evidenceRevision": 12,
+        "title": "Pin the build image",
+        "headSha": "cccccccccccccccccccccccccccccccccccccccc",
+        "baseRef": "main",
+        "button": "merge",
+        "whenReady": "unavailable",
+        "unavailable": "protected-paths",
+        "waitsFor": [],
+        "protectedPaths": {
+          "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "total": 1
+        }
+      }
+    ],
+    "grantRevision": 4,
+    "grantExpiresAtMs": 1765903600000,
+    "serverTimeMs": 1765900600000
+  }
+}

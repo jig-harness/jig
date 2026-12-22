@@ -74,7 +74,7 @@
       "required": true,
       "identifies": false,
       "comparedAs": "exact",
-      "description": "For a command, whether it runs under the command store's rules: read from the default branch alone, run without the tracker and forge tokens, and failed past 65536 bytes of standard output; null for an exit."
+      "description": "For a command, whether it runs under the command store's rules: read from the branch the work merges into alone, run without the tracker and forge tokens, and failed past 65536 bytes of standard output; null for an exit."
     },
     "deadlineSec": {
       "type": "integer",
@@ -110,11 +110,11 @@
       "runBy": "resolve-review-comments, drive-pr, fix-ci, resolve-conflicts, descar",
       "shell": true,
       "given": "Nothing: it runs from the repository root, in the working tree being changed.",
-      "answers": "Exit 0 when every local check the repository runs in this session passes. A repository may run fewer in a session its dispatcher starts, as `gates.dispatch_fast` describes, and leave the rest to CI.",
+      "answers": "Exit 0 when every local check the repository runs in this session passes. A repository may run fewer in a session its dispatcher starts, in a pass of a drive a dispatched session armed, or in a drive's pass whose drive opted in (`JIG_TARGETED_CHECKS` is `1`), as `gates.dispatch_fast` describes, and leave the rest to CI.",
       "commandStore": false,
       "deadlineSec": null,
       "deadlineChangedBy": null,
-      "meaning": "The repository's local checks, run before every push: all of them, except in a session its dispatcher starts, where `gates.dispatch_fast` may leave some to CI. resolve-review-comments refuses to start without it, and it is drive-pr's one local check where `drive.validation_plan_command` is not set."
+      "meaning": "The repository's local checks, run before every push: all of them, except in a session its dispatcher starts, in a pass of a drive a dispatched session armed, and in a drive's pass whose drive opted in (`JIG_TARGETED_CHECKS` is `1`), where a gate command that honours `gates.dispatch_fast` may leave some to CI. resolve-review-comments refuses to start without it, and it is drive-pr's one local check where `drive.validation_plan_command` is not set."
     },
     {
       "kind": "command",
@@ -160,12 +160,40 @@
     },
     {
       "kind": "command",
+      "name": "workspace.setup",
+      "setting": "workspace.setup",
+      "exit": null,
+      "runBy": "dispatch",
+      "shell": true,
+      "given": "Nothing on standard input. Each command runs with `/bin/sh` from the top of an attempt's new worktree, in order, before its agent starts. It finds the system's programs, the worktree and an empty home directory that the commands share, and reaches only the package registries of the repository's lockfiles and those the host allows. No variable, file or sign-in of the host's user is there, and no Git repository.",
+      "answers": "Exit 0 once the worktree is prepared. Any other exit, or a list that runs past its deadline, starts no agent and gives the work back.",
+      "commandStore": false,
+      "deadlineSec": 300,
+      "deadlineChangedBy": "workspace.setup_timeout_minutes",
+      "meaning": "Prepares the worktree of an agent that the hosted Hub's dispatcher starts, in place of the install it derives from the lockfile. It is read from the base commit that the work order names."
+    },
+    {
+      "kind": "exit",
+      "name": "workspace.setup:127",
+      "setting": "workspace.setup",
+      "exit": 127,
+      "runBy": null,
+      "shell": null,
+      "given": null,
+      "answers": null,
+      "commandStore": null,
+      "deadlineSec": null,
+      "deadlineChangedBy": null,
+      "meaning": "The shell did not find a program. The host's journal names it when the command's output does."
+    },
+    {
+      "kind": "command",
       "name": "ci.log_command",
       "setting": "ci.log_command",
       "exit": null,
       "runBy": "fix-ci",
       "shell": true,
-      "given": "One JSON object, `{\"context\", \"target_url\"}`, the failing commit status's context and the page it links to (null when it links to none), on standard input. It runs in a temporary copy of the default branch's files, not in the pull request's working tree.",
+      "given": "One JSON object, `{\"context\", \"target_url\"}`, the failing commit status's context and the page it links to (null when it links to none), on standard input. It runs in a temporary copy of the files of the branch the work merges into, not in the pull request's working tree.",
       "answers": "Exit 0 and the status's failed log on standard output, at most 64 KiB of it.",
       "commandStore": true,
       "deadlineSec": 300,
@@ -193,7 +221,7 @@
       "exit": null,
       "runBy": "do-item, work-batch, dispatch",
       "shell": true,
-      "given": "The item's JSON, as `get_issue.ts` prints it, on standard input. It runs from the repository root before a claim takes its lock or writes anything.",
+      "given": "The item's JSON, as `do-item get_issue` prints it, on standard input. It runs from the repository root before a claim takes its lock or writes anything.",
       "answers": "Exit 0 lets the claim go on.",
       "commandStore": true,
       "deadlineSec": 60,
@@ -221,7 +249,7 @@
       "exit": null,
       "runBy": "followup",
       "shell": true,
-      "given": "The follow-up's merge facts as one JSON object on standard input (`followup.ts facts` prints the same object). Each entry's `check_command` runs from the repository root, as the integration branch's configuration names it.",
+      "given": "The follow-up's merge facts as one JSON object on standard input (`followup followup facts` prints the same object). Each entry's `check_command` runs from the repository root, as the integration branch's configuration names it.",
       "answers": "Exit 0 and one verdict JSON object on standard output, `{\"verdict\": \"owed\"|\"not-owed\"|\"pending\"|\"unread\", \"items\": [...], \"evidence\": \"...\"}`, at most 64 KiB. A run past its deadline, any other exit, or output that is not such an object records the arm `unread` with the reason, never `not-owed`.",
       "commandStore": true,
       "deadlineSec": 60,

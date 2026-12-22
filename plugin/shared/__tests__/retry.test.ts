@@ -7,7 +7,7 @@ import {
   retryAttempts,
   retrySync,
   wait,
-} from "../retry.ts";
+} from "../../../lib/retry/retry.ts";
 
 function clock() {
   let time = 0;

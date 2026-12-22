@@ -12,9 +12,9 @@ import {
 import {
   type Catalog,
   deepestProfile,
-} from "../../../plugin/skills/change-areas/scripts/lib/catalog.ts";
-import { matchSeedAreas } from "../../../plugin/skills/change-areas/scripts/lib/resolve.ts";
-import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
+} from "../../../plugin/shared/change-areas/catalog.ts";
+import { matchSeedAreas } from "../../../plugin/shared/change-areas/resolve.ts";
+import { byCodeUnit } from "../../../plugin/shared/code-unit-order.ts";
 import type { Routing } from "./routing.ts";
 
 /** In the order the groups are listed. */

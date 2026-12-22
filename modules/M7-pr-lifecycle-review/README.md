@@ -191,7 +191,7 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
    metadata names the target, or the repository accepts plain branch chains
    and its tooling walks them. Jig's
    [`do-item`](../../plugin/skills/do-item/SKILL.md) applies the policy with
-   `pr-plan.ts` and refuses a PR that breaks it; the fields are in the
+   its `pr-plan` script and refuses a PR that breaks it; the fields are in the
    [configuration reference](../../plugin/CONFIGURATION.md#pull_requests).
 12. **A post-merge stage: what does the merge still owe?** — merging closes
    the pull request, not the work, and nothing else looks at what a merge
@@ -422,7 +422,7 @@ values and gate commands from its configuration at run time
 |----------------|-----------------------------------|
 | [`resolve-review-comments`](../../plugin/skills/resolve-review-comments/README.md) | The comment-resolution loop (core pieces 5 and 6): walks every unresolved thread to a declared outcome, and its `reply-to-thread.ts` validates the verdict as the reply is written (`--no-outcome` is the opt-out for a reply that is not a verdict) |
 | [`drive-pr`](../../plugin/skills/drive-pr/README.md) | The [PR drive loop](../../GLOSSARY.md) (core piece 7) run unattended: waits for reviewers to settle, stops on a named end state, marks a draft Ready at the point `pull_requests.mark_ready` declares, and never merges |
-| [`do-item`](../../plugin/skills/do-item/SKILL.md) | Opens the pull request under the declared shape policy (core piece 11) through its `pr-plan.ts`, and refuses one that breaks it; its post-merge status rule and mandatory `## Out-of-tree follow-ups` section run the tracker-state and out-of-tree classes of the post-merge stage (core piece 12) |
+| [`do-item`](../../plugin/skills/do-item/SKILL.md) | Opens the pull request under the declared shape policy (core piece 11) through its `pr-plan` script, and refuses one that breaks it; its post-merge status rule and mandatory `## Out-of-tree follow-ups` section run the tracker-state and out-of-tree classes of the post-merge stage (core piece 12) |
 | [`followup`](../../plugin/skills/followup/README.md) | The post-merge stage (core piece 12) in any repository: one verdict with its evidence per class of residual obligation, a settle step that refuses to end a run while a class has no verdict, a preview before the merge, and a fixed authority table a repository can only tighten |
 | [`review`](../../plugin/skills/review/SKILL.md) | The author-side tiered review before pushing (the agent-runtime reviewer in core piece 3) |
 | [Review Arbiter](../../plugin/agents/review-arbiter.md) | Rules on contested findings the triage rubric cannot settle |

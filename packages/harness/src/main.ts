@@ -1,12 +1,404 @@
-// Scope: stand-in for the standalone local harness. It only reports which protocol it was built
-// against, so the build checks have a self-contained artifact to install and
-// run. Real code replaces it (packages/README.md).
+#!/usr/bin/env -S bun --no-env-file
+// Scope: the standalone harness's command line. `jig stdio` speaks the
+// hosted hub's worker protocol with a dispatcher or a plugin; `jig hub`
+// reads and controls managed work through the private viewer origin
+// (harness/README.md); `jig run` starts a skill on unmanaged work without a
+// hub and `jig skill` runs one script. The installation verbs, collection
+// and budget reports are host commands. Help and completion share a frame
+// in `jig-command.ts`.
+// With no argument it reports which protocol it was built against, and
+// `jig protocol-steps` lets the build's checks drive the bindings it holds
+// (packages/README.md).
+import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
+import { cli } from "@jig/protocol/bindings/cli";
+import { mcp } from "@jig/protocol/bindings/mcp";
+import { runSteps, worker } from "@jig/protocol/bindings/worker";
+import manifest from "../package.json";
+import { altersRuntime, MANAGED_MARK } from "./agent-env.ts";
+import { GUARD_COMMAND, guardAttempt } from "./guard.ts";
+import { installRequest, REFRESH_COMMAND } from "./install-args.ts";
+import type { InstallPlace } from "./install.ts";
+import { bunProblem, checkCommandPath } from "./path-command.ts";
+import {
+  driftedTools,
+  managedProblem,
+  type Place,
+  readInstalled,
+  runningHere,
+  installationRevision,
+  stillRecordedRevision,
+} from "./installed.ts";
+import { PROTOCOL } from "./manifest.ts";
+import { jigHome, recordPath } from "./record.ts";
+import {
+  errorName,
+  EXIT,
+  exitCodeOf,
+  guidance,
+  type Refusal,
+  refuse,
+} from "./refusal.ts";
+import type { HostCommand } from "./host-commands.ts";
+import { ISOLATED_COMMAND, runIsolated } from "./isolated-agent.ts";
+import {
+  MERGE_ISOLATION_INSIDE,
+  mergeReachable,
+} from "./merge-isolation-inside.ts";
+import { ORDER_KINDS, verdictProblem } from "./orders.ts";
+import { cwdGitCommonDir, isCommitSha } from "./patch-check.ts";
+import { handInPatchProblem, readHandIn } from "./proposal.ts";
+import type { OrderName } from "./protocol.ts";
+import { stdio } from "./session.ts";
+import { outliveReaders } from "./stdout.ts";
 
-console.log(
-  JSON.stringify({
-    package: "@jig/harness",
-    protocol: PROTOCOL_VERSION,
-    messages: MESSAGE_KINDS.length,
-  }),
+const USAGE = "usage: jig verify [--managed]";
+
+/** A variable this process was given that changes the program that runs. */
+const alteringName = (): string | undefined =>
+  Object.keys(process.env).find(
+    (name) => altersRuntime(name) && process.env[name] !== "",
+  );
+
+const print = (line: string): void => console.log(line);
+
+function refused(refusal: Refusal): number {
+  process.stderr.write(guidance(refusal));
+  return exitCodeOf(refusal.code);
+}
+
+function place(): Place {
+  return {
+    recordPath: recordPath(jigHome(process.env.JIG_HOME)),
+    caller: { cwd: process.cwd(), uid: process.getuid?.() },
+    running: runningHere(),
+  };
+}
+
+/** Loaded only by the commands that refresh: it brings process-wide signal handling, which would end a `run` or `stdio` that answers a stop itself. */
+const machineFiles = () => import("./machine-files.ts");
+
+function installPlace(): InstallPlace {
+  const { caller, running } = place();
+  return { home: jigHome(process.env.JIG_HOME), caller, running };
+}
+
+async function installCommand(args: readonly string[]): Promise<number> {
+  if (process.env[MANAGED_MARK] !== undefined)
+    return refused(
+      refuse("effect-forbidden", "a managed worker installs nothing"),
+    );
+  const request = installRequest(args);
+  if (!request.ok) return refused(request);
+  const at = installPlace();
+  if (request.value.bun !== undefined) {
+    const problem = bunProblem(request.value.bun);
+    if (problem !== undefined)
+      return refused(refuse("invalid-request", problem));
+    const free = checkCommandPath(at.home);
+    if (!free.ok) return refused(free);
+  }
+  const { publishInstallation, printResults, refreshThroughInstalled } =
+    await machineFiles();
+  const record = await publishInstallation(request.value, at);
+  if (!record.ok) return refused(record);
+  const { harness, sequence } = record.value;
+  print(`jig: installed harness ${harness.version}, release ${sequence}`);
+  print(harness.path);
+  // The machine files name this release's program, which a later install prunes.
+  printResults(await refreshThroughInstalled(record.value, request.value.bun));
+  return EXIT.done;
+}
+
+/** Refreshes the machine files from this program, the installed one, and prints the results as JSON. */
+async function refreshCommand(args: readonly string[]): Promise<number> {
+  if (process.env[MANAGED_MARK] !== undefined)
+    return refused(
+      refuse("effect-forbidden", "a managed worker refreshes nothing"),
+    );
+  const [revision, option, bun, ...rest] = args;
+  if (
+    revision === undefined ||
+    rest.length > 0 ||
+    (option !== undefined && (option !== "--bun" || bun === undefined))
+  )
+    return refused(
+      refuse(
+        "invalid-request",
+        `usage: jig ${REFRESH_COMMAND} <revision> [--bun <path>]`,
+      ),
+    );
+  const at = place();
+  const installed = readInstalled(at);
+  if (!installed.ok) return refused(installed);
+  const [drift] = driftedTools(installed.value);
+  if (drift !== undefined) return refused(drift);
+  const { record } = installed.value;
+  if (installationRevision(record) !== revision)
+    return refused(
+      refuse("stale-revision", "the installation changed before the refresh"),
+    );
+  const { refreshMachineFiles } = await machineFiles();
+  const results = await refreshMachineFiles({
+    home: installPlace().home,
+    record,
+    manifest: installed.value.manifest,
+    bun,
+    stillCurrent: () => stillRecordedRevision(at, revision),
+  });
+  print(JSON.stringify(results));
+  return EXIT.done;
+}
+
+/** Checks the installed set again; plugin drift is a note unless managed work is asked about. */
+function verifyCommand(args: readonly string[]): number {
+  const [mode, ...rest] = args;
+  if (rest.length > 0 || (mode !== undefined && mode !== "--managed"))
+    return refused(refuse("invalid-request", USAGE));
+  const installed = readInstalled(place());
+  if (!installed.ok) return refused(installed);
+  const problem =
+    mode === "--managed" ? managedProblem(installed.value) : undefined;
+  if (problem !== undefined) return refused(problem);
+  for (const drift of driftedTools(installed.value))
+    process.stderr.write(`jig: ${drift.reason}; managed work is refused\n`);
+  const { harness, sequence } = installed.value.record;
+  print(`jig: harness ${harness.version}, release ${sequence}: verified`);
+  return EXIT.done;
+}
+
+async function limitsCommand(args: readonly string[]): Promise<number> {
+  const [tool, ...rest] = args;
+  if (tool === undefined || rest.length > 0)
+    return refused(refuse("invalid-request", "usage: jig limits <tool>"));
+  const installed = readInstalled(place());
+  if (!installed.ok) return refused(installed);
+  const { limitsLine } = await import("./limits-command.ts");
+  print(await limitsLine(tool, installed.value, process.env));
+  return EXIT.done;
+}
+
+/** The bindings the harness holds, for the checks that drive an installed program through a file of steps. */
+function stepsCommand(args: readonly string[]): number {
+  const [file] = args;
+  if (file === undefined)
+    return refused(refuse("invalid-request", "protocol-steps needs a file"));
+  const steps = JSON.parse(readFileSync(file, "utf8"));
+  const results = runSteps({ cli, mcp, worker }, steps);
+  print(JSON.stringify({ package: manifest.name, results }));
+  return EXIT.done;
+}
+
+async function mergeProbeInside(args: readonly string[]) {
+  return (await mergeReachable(args)) ? EXIT.refused : EXIT.done;
+}
+
+async function mergeProbe(args: readonly string[]) {
+  const [origin, ...paths] = args;
+  if (!origin || process.env[MANAGED_MARK] !== undefined) return EXIT.malformed;
+  const address = URL.parse(origin);
+  if (address?.protocol !== "https:" || address.origin !== origin)
+    return EXIT.malformed;
+  const { mergeIsolationProbe } = await import("./isolation.ts");
+  if (!(await mergeIsolationProbe(origin, paths))) return EXIT.refused;
+  print("merge isolation verified");
+  return EXIT.done;
+}
+
+function identity(): number {
+  print(
+    JSON.stringify({
+      package: manifest.name,
+      protocol: PROTOCOL_VERSION,
+      messages: MESSAGE_KINDS.length,
+    }),
+  );
+  return EXIT.done;
+}
+
+/** The commands that read their own arguments, whose `--help` the command frame prints. */
+const FRAMED_HELP: readonly string[] = [
+  "install",
+  "verify",
+  "version",
+  "run",
+  "skill",
+  "stdio",
+];
+
+/** Whether `args` ask only for the help of a command the frame lists. */
+const asksForHelp = (args: readonly string[]): boolean =>
+  args.length === 2 &&
+  args[1] === "--help" &&
+  FRAMED_HELP.includes(args[0] ?? "");
+
+/** Runs a host-local command: it needs no hub, plugin or network, so the installed set is not checked on start. */
+async function runHostCommand(
+  name: HostCommand,
+  args: readonly string[],
+): Promise<number> {
+  const { runHostCommand: run } = await import("./host-commands.ts");
+  return run(name, args, place);
+}
+
+function checkHandInExtra(
+  orderKind: OrderName,
+  directory: string,
+  made: import("./artifacts.ts").Collected,
+  commitOrMerge: string | undefined,
+  owedArms: readonly string[],
+): string | undefined {
+  if (commitOrMerge === undefined) return undefined;
+  if (orderKind === "followup.execute")
+    return verdictProblem(commitOrMerge, owedArms, made);
+  if (!made.refs.some((ref) => ref.kind === "patch")) return undefined;
+  const commonDir = cwdGitCommonDir(process.cwd());
+  return commonDir
+    ? handInPatchProblem(
+        orderKind,
+        directory,
+        made,
+        commitOrMerge,
+        commonDir,
+        "/usr/bin/git",
+      )
+    : `not inside a git checkout to check the patch against ${commitOrMerge}`;
+}
+
+function validHandInExtra(
+  kind: OrderName,
+  commitOrMerge: string | undefined,
+  owedArms: readonly string[],
+): boolean {
+  if (commitOrMerge === undefined) return true;
+  if (kind === "followup.execute") return true;
+  return (
+    "patch" in ORDER_KINDS[kind].artifacts &&
+    owedArms.length === 0 &&
+    isCommitSha(commitOrMerge)
+  );
+}
+
+const COMMANDS: Readonly<
+  Record<string, (args: readonly string[]) => number | Promise<number>>
+> = {
+  stdio: () => stdio(place()),
+  "check-handin": ([kind, directory, commitOrMerge, ...owedArms]) => {
+    if (
+      !kind ||
+      !directory ||
+      !Object.hasOwn(ORDER_KINDS, kind) ||
+      !validHandInExtra(kind as OrderName, commitOrMerge, owedArms)
+    )
+      return refused(
+        refuse(
+          "invalid-request",
+          "usage: jig check-handin <order-kind> <output-directory> [<commit> | <merge-sha> <owed-arm>...]",
+        ),
+      );
+    const orderKind = kind as OrderName;
+    const checked = readHandIn(orderKind, directory);
+    if (!checked.ok) return refused(checked);
+    const problem = checkHandInExtra(
+      orderKind,
+      directory,
+      checked.value.made,
+      commitOrMerge,
+      owedArms,
+    );
+    if (problem !== undefined)
+      return refused(refuse("proposal-mismatch", problem));
+    print("Hand-in format is valid.");
+    return EXIT.done;
+  },
+  // Internal: the first program inside a managed agent's isolation.
+  [ISOLATED_COMMAND]: runIsolated,
+  // For the dispatcher: whether a tool's account can take work now.
+  limits: limitsCommand,
+  // What Jig and this installation know about each language model.
+  models: async (args) => {
+    const { runModels } = await import("./models/command.ts");
+    return runModels(args, jigHome(process.env.JIG_HOME));
+  },
+  // Host-managed agent client updates, verification, rollback, pruning and timer units.
+  clients: async (args) => {
+    const { runClientsCommand } = await import("./clients/command.ts");
+    return runClientsCommand(args, place());
+  },
+  hub: async (args) => {
+    const { runHub } = await import("./hub/main.ts");
+    return runHub(args);
+  },
+  run: async (args) => {
+    const { runLocal } = await import("./local/run.ts");
+    return runLocal(args, place());
+  },
+  // A script of a skill, for the skill texts and for the scripts themselves.
+  skill: async (args) => {
+    const { runSkill } = await import("./skills/command.ts");
+    return runSkill(args, place);
+  },
+  // Internal: drive-pr's state reaper, which `jig gc` runs as a child of the harness itself.
+  "reap-state": (args) => runHostCommand("reap-state", args),
+  // Internal: stands by one attempt, and ends what is left of it when its harness is killed.
+  [GUARD_COMMAND]: guardAttempt,
+  gc: (args) => runHostCommand("gc", args),
+  budget: (args) => runHostCommand("budget", args),
+  // Internal: what an install or an upgrade has the program it installed do.
+  [REFRESH_COMMAND]: refreshCommand,
+  install: installCommand,
+  verify: verifyCommand,
+  version: (args) => {
+    if (args.length > 0)
+      return refused(refuse("invalid-request", "usage: jig version"));
+    print(`jig ${manifest.version} (protocol ${PROTOCOL})`);
+    return EXIT.done;
+  },
+  "protocol-steps": stepsCommand,
+  "merge-isolation-probe": mergeProbe,
+  [MERGE_ISOLATION_INSIDE]: mergeProbeInside,
+};
+
+async function main(args: readonly string[]): Promise<number> {
+  outliveReaders();
+  const altering = alteringName();
+  if (altering !== undefined)
+    return refused(
+      refuse(
+        "invalid-request",
+        `${altering} is set, which changes the program that runs; start the harness without it`,
+      ),
+    );
+  const [name, ...rest] = args;
+  if (name === undefined) return identity();
+  if (name === "stdio" && rest.length > 0 && !asksForHelp(args))
+    return refused(refuse("invalid-request", "usage: jig stdio"));
+  const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
+  if (command !== undefined && !asksForHelp(args)) return command(rest);
+  // Help, completion, an unknown command and the verbs that manage the installation.
+  const { runJig } = await import("./jig-command.ts");
+  return runJig(args, { at: place(), install: installPlace() });
+}
+
+/** Where an unexpected error came from; its message may quote what it read, so it is left out. */
+function defect(error: unknown): number {
+  const frames =
+    error instanceof Error
+      ? (error.stack ?? "").split("\n").filter((l) => /^\s+at /.test(l))
+      : [];
+  process.stderr.write(
+    `jig: internal-defect: ${errorName(error)}\n${frames.join("\n")}\n`,
+  );
+  return EXIT.defect;
+}
+
+// Nothing holds the process here: the agent's pipes and the input are closed
+// by whoever opened them, and output still pending is written first.
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (error: unknown) => {
+    process.exitCode = defect(error);
+  },
 );

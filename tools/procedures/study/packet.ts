@@ -13,7 +13,7 @@
  *
  * The key holds no text. It stays when the packet's text expires.
  */
-import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
+import { byCodeUnit } from "../../../plugin/shared/code-unit-order.ts";
 import { digestOf } from "../canonical.ts";
 import type { Disposition, Finding } from "../responses.ts";
 import { normalizeCause, normalizeScope } from "../store/identity.ts";

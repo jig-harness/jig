@@ -19,11 +19,13 @@ import { verifyConfinement } from "./confinement.ts";
 import { examineHost } from "./examination.ts";
 import type { Seam } from "./launch.ts";
 import { DEFAULT_LIMITS } from "./sandbox.ts";
-import { stagePrefix } from "./staging.ts";
+import { STAGE_SCOPE_ENV, stagePrefix } from "./staging.ts";
 import {
   checkOf,
   confinementSuite,
+  newStageScope,
   outputOf,
+  removeStageScope,
   TIMEOUT,
   watchTraces,
 } from "./test-confinement.ts";
@@ -291,25 +293,32 @@ describe("a refused examination leaves no file and no process behind", () => {
     confinedTest(
       name,
       async () => {
-        const nothingLeft = watchTraces();
-        const started = performance.now();
-        const { exitCode, stdout, stderr } = Bun.spawnSync(
-          [process.execPath, "-e", EXAMINER, how],
-          {
-            env: {
-              HOME: homedir(),
-              XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
+        const scope = newStageScope();
+        const nothingLeft = watchTraces(scope);
+        try {
+          const started = performance.now();
+          const { exitCode, stdout, stderr } = Bun.spawnSync(
+            [process.execPath, "-e", EXAMINER, how],
+            {
+              env: {
+                HOME: homedir(),
+                NODE_ENV: "test",
+                XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
+                [STAGE_SCOPE_ENV]: scope,
+              },
+              stdout: "pipe",
+              stderr: "pipe",
+              timeout: TIMEOUT,
             },
-            stdout: "pipe",
-            stderr: "pipe",
-            timeout: TIMEOUT,
-          },
-        );
-        expectSpawnExit({ exitCode, stdout, stderr }, 0);
-        expect(stdout.toString()).toContain(reason);
-        // Nor does it wait for a forgotten process, which lasts for a minute.
-        expect(performance.now() - started).toBeLessThan(45_000);
-        await nothingLeft();
+          );
+          expectSpawnExit({ exitCode, stdout, stderr }, 0);
+          expect(stdout.toString()).toContain(reason);
+          // Nor does it wait for a forgotten process, which lasts for a minute.
+          expect(performance.now() - started).toBeLessThan(45_000);
+          await nothingLeft();
+        } finally {
+          removeStageScope(scope);
+        }
       },
       TIMEOUT,
     );

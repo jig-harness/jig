@@ -1,0 +1,228 @@
+import type { CliCalls } from "@jig/protocol/bindings/cli";
+import type {
+  ErrorEnvelope,
+  ViewerCapability,
+  ViewerHelloReply,
+  ViewerTokenIssuedReply,
+  ViewerTokenListReply,
+} from "@jig/protocol/contract";
+
+export type ViewerFailure = {
+  ok: false;
+  code: ErrorEnvelope["payload"]["code"];
+  reason: string;
+  retryMs?: number;
+  traceId?: string;
+};
+
+export type ViewerResult<T> = { ok: true; value: T } | ViewerFailure;
+export type Awaitable<T> = T | Promise<T>;
+
+export const succeed = <T>(value: T): ViewerResult<T> => ({ ok: true, value });
+export const refuse = (
+  code: ViewerFailure["code"],
+  reason: string,
+): ViewerFailure => ({ ok: false, code, reason });
+
+export type ViewerAudience = "cli" | "mcp";
+export type FleetScope = ViewerHelloReply["payload"]["fleetScope"];
+export type TokenClass = ViewerTokenIssuedReply["payload"]["tokenClass"];
+
+/** The person's forge login, as recorded with the grant: one for every
+ * repository, or one for each repository owner (lower case), never both. */
+export interface ForgeLogins {
+  forgeLogin?: string;
+  forgeLogins?: Readonly<Record<string, string>>;
+}
+
+/** The owner part of `owner/name`. */
+export const repositoryOwner = (repoId: string) =>
+  repoId.slice(0, repoId.indexOf("/"));
+
+/** The person's login for a repository. An owner without one has none, whatever
+ * the logins for other owners are. */
+export function forgeLoginFor(
+  { forgeLogin, forgeLogins }: ForgeLogins,
+  repoId: string,
+): string | undefined {
+  if (!forgeLogins) return forgeLogin;
+  const owner = repositoryOwner(repoId);
+  return Object.hasOwn(forgeLogins, owner) ? forgeLogins[owner] : undefined;
+}
+
+/** Current Directory grant. The digest covers scoped membership beyond repository IDs. */
+export interface LiveViewerGrant extends ForgeLogins {
+  principalId: string;
+  principalKind: "human" | "service";
+  grantRevision: number;
+  expiresAtMs: number;
+  scopeDigest: string;
+  repositories: readonly string[];
+  capabilities: readonly ViewerCapability[];
+  fleetScope: FleetScope;
+}
+
+export interface ViewerTokenRecord {
+  tokenId: string;
+  secretHash: string;
+  principalId: string;
+  tokenClass: TokenClass;
+  label: string;
+  repositories: readonly string[];
+  capabilities: readonly ViewerCapability[];
+  createdAtMs: number;
+  expiresAtMs: number;
+  renewedUntilMs: number;
+  grantRevision: number;
+  revokedAtMs: number | null;
+  clientCorrelationId?: string;
+  predecessorId?: string;
+  rotation?: {
+    successorId: string;
+    grantRevision: number;
+    graceEndsAtMs: number;
+  };
+}
+
+/**
+ * Authoritative Directory transaction. Check cancellation before starting the
+ * recovery append. Once admission is durable, finish the local commit.
+ */
+/** What an admitted request stood on: one grant revision, and the stored
+ * browser session or token that vouched for it, if one did. */
+export interface ViewerProof {
+  readonly grantRevision: number;
+  readonly sessionHash?: string;
+  readonly tokenHash?: string;
+}
+
+export interface ViewerTokenTransaction {
+  grant: LiveViewerGrant;
+  token(tokenId: string): ViewerTokenRecord | undefined;
+  activeCount(nowMs: number): number;
+  listAfter(after: string, limit: number): readonly ViewerTokenRecord[];
+  spent(operation: "issue" | "refresh", key: string): boolean;
+  /** The decision that stores a change refuses when its proof has ended. */
+  issue(
+    record: ViewerTokenRecord,
+    key: string,
+    signal: AbortSignal,
+    proof?: ViewerProof,
+  ): Awaitable<ViewerResult<undefined>>;
+  rotate(
+    prior: ViewerTokenRecord,
+    successor: ViewerTokenRecord,
+    key: string,
+    signal: AbortSignal,
+    proof?: ViewerProof,
+  ): Awaitable<ViewerResult<undefined>>;
+  /** End a token, and at once the grace of every token it replaced. */
+  revoke(
+    tokenId: string,
+    revokedAtMs: number,
+    signal: AbortSignal,
+    proof?: ViewerProof,
+  ): Awaitable<ViewerResult<undefined>>;
+}
+
+export interface ViewerTokenDirectory {
+  /** One consistent directory read, indexed by hash and restricted to viewer credentials. */
+  find(
+    hash: string,
+    signal: AbortSignal,
+  ): Awaitable<
+    ViewerResult<{
+      token: ViewerTokenRecord;
+      grant: LiveViewerGrant;
+      /** Directory membership projected to the intersection of token scope and grant. */
+      teamIds: readonly string[];
+      visibleHostIds: readonly string[];
+    }>
+  >;
+  read<T>(
+    principalId: string,
+    signal: AbortSignal,
+    read: (transaction: ViewerTokenTransaction) => Awaitable<ViewerResult<T>>,
+  ): Promise<ViewerResult<T>>;
+  /** Subscribe before rechecking authorization so a held poll cannot miss a withdrawal. */
+  subscribe(
+    principalId: string,
+    tokenId: string,
+    changed: () => void,
+  ): () => void;
+  write<T>(
+    principalId: string,
+    signal: AbortSignal,
+    decide: (transaction: ViewerTokenTransaction) => Awaitable<ViewerResult<T>>,
+  ): Promise<ViewerResult<T>>;
+}
+
+/** The logins are the forge attribution of a browser session, from its current
+ * grant. */
+export interface ViewerAccess extends ForgeLogins {
+  instanceId: string;
+  principalId: string;
+  principalKind: "human" | "service";
+  audience: ViewerAudience | "browser";
+  grantRevision: number;
+  grantExpiresAtMs: number;
+  scopeDigest: string;
+  repositories: readonly string[];
+  capabilities: readonly ViewerCapability[];
+  fleetScope: FleetScope;
+  teamIds: readonly string[];
+  visibleHostIds: readonly string[];
+  /** The stored browser session that vouches for this access, if one does. */
+  sessionHash?: string;
+}
+
+export interface BearerViewerAccess extends ViewerAccess {
+  audience: ViewerAudience;
+  tokenId: string;
+  tokenHash: string;
+}
+
+/** A viewer as the listener verified it, from a front, a session or a token. */
+export interface ViewerSession {
+  readonly access: ViewerAccess | BearerViewerAccess;
+  /** When this person last proved who they are. */
+  readonly authenticatedAtMs: number;
+  readonly csrfToken?: string;
+}
+
+export interface ViewerReadContext {
+  access: ViewerAccess;
+  /** Cancels held polls on access changes, disconnects, and the request deadline. */
+  signal: AbortSignal;
+}
+
+export type ViewerReadRoute =
+  | "health.check"
+  | "viewer.snapshot"
+  | "viewer.changes"
+  | "work.list"
+  | "work.show"
+  | "receipt.get"
+  | "thread.get"
+  | "host.capacity";
+
+type FramePayload<T> = T extends { payload: infer P } ? P : undefined;
+type Projected<N extends ViewerReadRoute> = Omit<
+  FramePayload<Exclude<CliCalls[N]["reply"], ErrorEnvelope>>,
+  "scopeDigest" | "serverTimeMs" | "grantRevision" | "grantExpiresAtMs"
+>;
+
+/**
+ * The live state reader applies repository and fleet visibility before filtering,
+ * joining, counting or issuing a cursor. Each cursor authenticates the instance,
+ * audience, operation, principal, grant, scope, query and its position.
+ */
+export type ViewerProjection = {
+  [N in ViewerReadRoute]: (
+    payload: FramePayload<CliCalls[N]["request"]>,
+    context: ViewerReadContext,
+  ) => Awaitable<ViewerResult<Projected<N>>>;
+};
+
+export type ViewerTokenMetadata =
+  ViewerTokenListReply["payload"]["items"][number];

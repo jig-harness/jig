@@ -31,9 +31,12 @@
  */
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { errnoCode, JigError, swallow } from "./errors.ts";
+import { jigHome, nonEmpty } from "./jig-home.ts";
 import { load } from "./yaml.ts";
+
+export { jigHome, nonEmpty } from "./jig-home.ts";
 
 /** The repository layer's file, relative to the repository root. */
 export const OVERLAY_RELPATH = ".config/jig.yaml";
@@ -68,14 +71,22 @@ export const PATH_LAYER_SELECTORS: readonly string[] = [
 export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "gates.command",
   "gates.dispatch_fast",
+  "gates.single_file_test_cap",
   "gc.kinds",
   "gc.worktree_roots",
   "gc.scratch_prefixes",
   "gc.regenerable_paths",
   "gc.verified_files",
+  // The hosted Hub's dispatcher reads its section from the base commit alone.
+  "workspace.setup",
+  "workspace.setup_timeout_minutes",
   // The Ready predicate reads the list from the default branch alone.
+  "pull_requests.instructions",
   "pull_requests.trusted_automation",
+  "pull_requests.publish.protected_paths",
   "pull_requests.merge.mode",
+  "pull_requests.merge.check",
+  "pull_requests.merge.method",
   "pull_requests.merge.identity.app_id",
   "pull_requests.merge.identity.installation_id",
   "pull_requests.merge.protected_paths",
@@ -300,22 +311,6 @@ export function isMapping(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null) return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
-}
-
-/**
- * A layer-selection variable's value, or undefined when it is unset or
- * blank: how every such variable (`JIG_HOME`, `JIG_OVERLAY`,
- * `JIG_USER_LAYER`) is read, here and by a reader that selects the layers of
- * another machine from that machine's environment.
- */
-export function nonEmpty(value: string | undefined): string | undefined {
-  return value === undefined || value.trim() === "" ? undefined : value;
-}
-
-/** The Jig home directory: `JIG_HOME`, else `~/.jig`. */
-export function jigHome(env: Env = process.env): string {
-  const explicit = nonEmpty(env.JIG_HOME);
-  return explicit === undefined ? join(homedir(), ".jig") : resolve(explicit);
 }
 
 /** The user layer's file. */
@@ -586,7 +581,7 @@ export function valueAt(
 
 let repositoryOnlyPaths: ReadonlyArray<readonly [string, string[]]> | undefined;
 
-export function refuseRepositoryOnly(
+function refuseRepositoryOnly(
   values: Record<string, unknown>,
   path: string,
 ): void {

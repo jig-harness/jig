@@ -148,7 +148,7 @@ describe("validation_plan", () => {
     ).toEqual({
       kind: "simulated",
       selects: "every-test",
-      legs: 4,
+      legs: 8,
       test_files: { selected: 3, all: 3 },
       profiles: ["area", "deep"],
       separate_suites: ["browser"],
@@ -217,7 +217,7 @@ describe("validation_plan", () => {
     );
     const files = { ...many, [CATALOG]: text };
     const facts = await plan({ "services/billing/bill.ts": EDIT }, files);
-    expect(facts).toMatchObject({ selects: "every-test", legs: 4 });
+    expect(facts).toMatchObject({ selects: "every-test", legs: 8 });
     expect(facts.causes).toEqual([{ cause: "list-too-long", most: 65_536 }]);
     expect(facts.otherwise).toMatchObject({ fallback: "list" });
     const both = await plan(

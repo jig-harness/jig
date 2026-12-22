@@ -1,0 +1,376 @@
+// Scope: what the database knows of the repair rounds of one pull request that
+// the Hub's own work opened or that an owner handed over. A round is an attempt
+// on the pull request itself, so its attempt number is the number of the round.
+import type { ReviewPoint } from "../core/pull-readiness.ts";
+import {
+  type DriveRound,
+  inRepair,
+  nextRound,
+  repairedItself,
+  reviewEvidenceAt,
+  type RoundDecision,
+  type RoundFacts,
+  roundsLike,
+} from "../drives/round.ts";
+import { sql } from "drizzle-orm/sql";
+import { first, type Queries } from "./connection.ts";
+import { blockingControls } from "./controls-in-force.ts";
+import { holdsWork } from "./lapse.ts";
+import { madeEffect, matchesOpeningBase, opensPull } from "./publication.ts";
+import { pullJudgment, readinessFacts } from "./pull-readiness.ts";
+import {
+  earlierLineHold,
+  type Takeover,
+  takeoverOfWork,
+} from "./pull-takeover.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
+import {
+  lastSourceIneligibleAt,
+  pullRepositoryId,
+  repoHoldLabels,
+  SOURCE_INELIGIBLE_COOLDOWN_MS,
+} from "./repo-hold-labels.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import type { SourceItemView } from "./source-model.ts";
+import { sourceItemOf } from "./work-id.ts";
+
+/** An effect that may still act, or whose end only a person can say. */
+const UNSETTLED = sql.raw(
+  "status IN ('possibly-started','running','possibly-sent','escalated')",
+);
+
+interface EarlierRound {
+  readonly attempt: number;
+  readonly round: DriveRound;
+  readonly comparisonRefused: boolean;
+  /** Pre-launch refusal because GitHub showed the pull held or closed. */
+  readonly ineligible: boolean;
+}
+
+function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
+  return db
+    .all<{
+      attempt_no: bigint;
+      round: string;
+      moved: bigint | null;
+      ineligible: bigint;
+    }>(
+      sql`SELECT r.attempt_no,json_extract(o.payload,'$.round') AS round,
+        json_extract(a.proposal,'$.roundComparisonMoved') AS moved,
+        (a.terminal='released:source-ineligible' AND NOT EXISTS (
+          SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
+            AND e.attempt_no=a.attempt_no AND e.effect_kind='launch'
+        )) AS ineligible
+        FROM attempt_recovery AS r
+        JOIN attempt AS a ON a.p=r.p AND a.work_id=r.work_id AND a.attempt_no=r.attempt_no
+        JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+        WHERE r.p='work' AND r.work_id=${workId} AND json_extract(o.payload,'$.round') IS NOT NULL
+        ORDER BY r.attempt_no`,
+    )
+    .map(({ attempt_no, round, moved, ineligible }) => ({
+      attempt: Number(attempt_no),
+      round: parseStoredJson(round) as DriveRound,
+      comparisonRefused: Number(moved) === 1,
+      ineligible: ineligible === 1n,
+    }));
+}
+
+/** The points that a reply was made to. A reply is a comment of its own, so a
+ * thread says something new only once it has more than that one. */
+function answeredPoints(
+  db: Queries,
+  workId: string,
+): ReadonlyMap<string, number> {
+  return new Map(
+    db
+      .all<{ id: string; revision: bigint }>(
+        sql`SELECT json_extract(target_body,'$.threadId') AS id,
+          max(json_extract(target_body,'$.threadRevision')) AS revision
+          FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
+          AND json_extract(target_body,'$.action')='reply-thread' AND ${madeEffect} GROUP BY 1`,
+      )
+      .map(({ id, revision }) => [id, Number(revision) + 1]),
+  );
+}
+
+/** The work behind this pull request, and the branches it was opened or taken
+ * over with. */
+function openings(db: Queries, workId: string, assumed?: Takeover) {
+  const taken = takeoverOfWork(db, workId) ?? assumed;
+  if (taken) return [{ ...taken, work_id: taken.issue }];
+  return db.all<{
+    work_id: string;
+    repo: string;
+    branch: string;
+    baseBranch: string;
+  }>(
+    sql`SELECT DISTINCT e.work_id,lower(json_extract(e.target_body,'$.repo')) AS repo,
+        json_extract(e.target_body,'$.headBranch') AS branch,
+        json_extract(e.target_body,'$.baseBranch') AS baseBranch FROM effect AS e
+      WHERE ${opensPull(workId)}`,
+  );
+}
+
+function isHeld(db: Queries, workId: string, nowMs: number) {
+  if (repoHoldLabels(db, pullRepositoryId(workId)) === null) return true;
+  const order = first<{ target: string }>(
+    db,
+    sql`SELECT target FROM work_order WHERE p='work' AND work_id=${workId}`,
+  );
+  const target = order?.target ?? workId;
+  return blockingControls(db, workId, target, nowMs).length > 0;
+}
+
+/** Whether a round of this pull request began or acted after the last read of
+ * it. What was read may then be what the round changed: the next one would
+ * start from a head that Jig itself moved, or one that a push was just refused
+ * for. One that could not even start would only fail again. */
+function changedSince(
+  db: Queries,
+  workId: string,
+  readAtMs: number,
+  headSha: string,
+  nowMs: number,
+): boolean {
+  const ineligibleAtMs = lastSourceIneligibleAt(db, workId);
+  if (
+    ineligibleAtMs !== undefined &&
+    ineligibleAtMs >= readAtMs &&
+    ineligibleAtMs + SOURCE_INELIGIBLE_COOLDOWN_MS > nowMs
+  )
+    return true;
+  return !!first(
+    db,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND (consumed_ms>=${readAtMs}
+      OR (effect_kind='git.push' AND json_extract(target_body,'$.expectedHeadSha')=${headSha}
+        AND ${madeEffect}))
+      UNION ALL SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND granted_ms>=${readAtMs}
+        AND NOT EXISTS (
+          SELECT 1 FROM event_record e
+          WHERE e.p='work' AND e.family='source-ineligible'
+            AND e.entity=attempt.work_id AND e.revision=attempt.attempt_no
+        ) LIMIT 1`,
+  );
+}
+
+function managedComparison(
+  db: Queries,
+  workId: string,
+  { partition, item: target }: { partition: string; item: string },
+  assumed?: Takeover,
+) {
+  const [opening, ...others] = openings(db, workId, assumed);
+  const item = sourceItemOperations(db).sourceItem(partition, target);
+  const { prNumber, headSha, baseSha } = item ?? {};
+  if (!opening || others.length || !item || !prNumber || !headSha || !baseSha)
+    return undefined;
+  const { repo, branch, baseBranch, work_id: origin } = opening;
+  if (item.approval?.baseRef !== baseBranch || branch === baseBranch)
+    return undefined;
+  return {
+    item,
+    origin,
+    pull: { repo, prNumber, branch, headSha, baseSha, baseBranch },
+  };
+}
+
+/** Where the rounds of a pull request stand, or undefined when it is not one
+ * that this Hub looks after. With `assumed`, as if it had been taken over. */
+export function roundState(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+  assumed?: Takeover,
+) {
+  const ref = sourceItemOf(workId);
+  if (!ref || !workId.startsWith("pull:")) return undefined;
+  const managed = managedComparison(db, workId, ref, assumed);
+  if (!managed) return undefined;
+  const { item, pull, origin } = managed;
+  const { headSha } = pull;
+  const works = [workId, origin];
+  const among = sql`p='work' AND work_id IN (SELECT value FROM json_each(${JSON.stringify(works)}))`;
+  const judgment = pullJudgment(db, item, nowMs);
+  const readAtMs = judgment?.checkedAtMs ?? 0;
+  const { pullLabels, comparison } = item.families;
+  // Without its labels nobody knows whether the pull request is held.
+  const isWhole =
+    !!pullLabels &&
+    !!comparison &&
+    pullLabels.revision >= comparison.revision &&
+    !changedSince(db, workId, readAtMs, headSha, nowMs);
+  const read = isWhole && readinessFacts(db, item, nowMs);
+  const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
+  const rounds = earlierRounds(db, workId);
+  const counted = rounds.filter(({ ineligible }) => !ineligible);
+  const bound = counted.map(({ round }) => round);
+  const facts: RoundFacts = {
+    pull,
+    isOpen: item.state === "open",
+    isDraft: item.isDraft === true,
+    held:
+      isHeld(db, workId, nowMs) ||
+      (judgment?.reasons.includes("hold") ?? false),
+    elsewhere: heldElsewhere(db, workId, item, nowMs, false),
+    working: !!first(
+      db,
+      sql`SELECT 1 FROM attempt WHERE ${among} AND terminal IS NULL`,
+    ),
+    unsettled: !!first(
+      db,
+      sql`SELECT 1 FROM effect WHERE ${among} AND ${holdsWork}`,
+    ),
+    ...(readiness ? { readiness } : {}),
+    answered: answeredPoints(db, workId),
+    rounds: bound,
+  };
+  const decision = nextRound(facts);
+  const refused = counted.some(
+    ({ comparisonRefused, round }) =>
+      comparisonRefused &&
+      round.headSha === pull.headSha &&
+      round.baseSha === pull.baseSha &&
+      (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
+  );
+  const task = counted.at(-1)?.round.task;
+  const newest = task && { task, number: roundsLike(task, bound) };
+  return {
+    ref,
+    rounds: rounds.length,
+    ...(readiness?.reviewPermissionSkipped
+      ? { reviewPermissionSkipped: true as const }
+      : {}),
+    decision:
+      refused && decision.kind === "round"
+        ? ({ kind: "wait", reason: "comparison-refused" } as const)
+        : decision,
+    inRepair: inRepair(facts, decision),
+    ...(newest ? { newest } : {}),
+  };
+}
+
+export interface RoundView {
+  /** How many rounds were started. */
+  readonly rounds: number;
+  readonly decision: RoundDecision;
+  readonly reviewPermissionSkipped?: true;
+  /** What the newest of them does, and its number among those of its kind. */
+  readonly newest?: {
+    readonly task: DriveRound["task"];
+    readonly number: number;
+  };
+}
+
+/** Whether the earlier line keeps the Hub from a pull request that was taken
+ * over. Its own ones carry no record of that line. */
+export function heldElsewhere(
+  db: Queries,
+  workId: string,
+  item: SourceItemView,
+  nowMs: number,
+  mayBeOlder: boolean,
+): boolean {
+  if (!takeoverOfWork(db, workId)) return false;
+  const facts = readinessFacts(db, item, nowMs, mayBeOlder);
+  // Without a current read the work waits for that anyway. Without any read
+  // nobody knows, and a round that runs must not push.
+  return facts ? !!earlierLineHold(facts, item.labels, nowMs) : mayBeOlder;
+}
+
+/** Whether an offered round is still exactly the next one. */
+export function roundStands(
+  db: Queries,
+  workId: string,
+  round: DriveRound,
+  nowMs: number,
+): boolean {
+  const decision = roundState(db, workId, nowMs)?.decision;
+  return (
+    decision?.kind === "round" &&
+    canonicalJson(decision.round) === canonicalJson(round)
+  );
+}
+
+/**
+ * Whether a round that has started may go on. It needs no fresh read: the push
+ * itself is refused when the branch moved. It ends once a read shows a head
+ * that is neither the round's nor its own push, a closed pull request, that
+ * the checks it repairs passed without it, or that the base moved on from the
+ * one it merges. New threads wait for the next round. */
+export function roundRuns(
+  db: Queries,
+  {
+    workId,
+    attempt,
+    round,
+  }: {
+    readonly workId: string;
+    readonly attempt: number;
+    readonly round: DriveRound;
+  },
+): boolean {
+  const ref = sourceItemOf(workId);
+  const item =
+    ref && sourceItemOperations(db).sourceItem(ref.partition, ref.item);
+  if (
+    !ref ||
+    item?.state !== "open" ||
+    !matchesOpeningBase(db, ref, item.approval?.baseRef)
+  )
+    return false;
+  const hasMoved =
+    item.headSha !== round.headSha ||
+    (round.task === "conflict.resolve" && item.baseSha !== round.baseSha);
+  // A push that is on its way or arrived lets the round end its work.
+  if (hasMoved)
+    return !!first(
+      db,
+      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+        AND effect_kind='git.push' AND invocation IS NOT NULL AND (${UNSETTLED} OR ${madeEffect})
+        AND ${item.headSha} IN (${round.headSha},json_extract(target_body,'$.expectedNewHeadSha'))`,
+    );
+  const readiness = readinessFacts(db, item, 0, true);
+  return !readiness || !repairedItself(round, readiness);
+}
+
+/** Whether the pull request carries a label that holds it, or the earlier line
+ * works on it. The round waits then, as it does for a hold in Work, and goes on
+ * once that is over. Without a clock a drive of that line does not end. */
+export function roundHeld(
+  db: Queries,
+  workId: string,
+  nowMs?: number,
+): boolean {
+  if (repoHoldLabels(db, pullRepositoryId(workId)) === null) return true;
+  const ref = sourceItemOf(workId);
+  const item =
+    ref && sourceItemOperations(db).sourceItem(ref.partition, ref.item);
+  if (!item) return false;
+  const policy = readinessFacts(db, item, 0, true)?.policy;
+  return (
+    !!policy?.holdLabels.some((label) => item.labels.includes(label)) ||
+    heldElsewhere(db, workId, item, nowMs ?? 0, true)
+  );
+}
+
+export interface RunningRound {
+  readonly round: DriveRound;
+  readonly evidenceRevision: number;
+}
+
+/** The round that an attempt carries out, if it is one. */
+export function roundOfAttempt(
+  db: Queries,
+  workId: string,
+  attempt: number,
+): DriveRound | undefined {
+  return earlierRounds(db, workId).find((one) => one.attempt === attempt)
+    ?.round;
+}
+
+export const assigned = (
+  { points }: DriveRound,
+  id: string | undefined,
+  revision: number | undefined,
+): ReviewPoint | undefined =>
+  points.find((point) => point.id === id && point.revision === revision);

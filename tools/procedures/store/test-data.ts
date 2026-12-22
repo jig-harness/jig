@@ -30,7 +30,7 @@ function input(id: string, extra: Overrides = {}): Overrides {
     readerVersion: "1",
     repository: REPOSITORY,
     revision: "d1",
-    scope: "progress_review.enabled",
+    scope: "receipts",
     observedAt: "2026-12-16T00:00:00.000Z",
     content: sha(`input ${id}`),
     required: true,
@@ -87,7 +87,7 @@ export function finding(id: string, extra: Overrides = {}): Overrides {
   return {
     id,
     kind: "default",
-    scope: "progress_review.enabled",
+    scope: "receipts",
     cause: "stale-default",
     evidence: ["R", "S"],
     claim: "The reference says on. Omission disables review.",
@@ -202,7 +202,7 @@ export function judgeSettlement(
 
 export const GOAL = {
   effect: "The documented default matches behaviour",
-  scope: "progress_review.enabled",
+  scope: "receipts",
   baseline: {
     value: 4,
     unit: "stale-settings",
@@ -250,7 +250,7 @@ export function recheck(interventionKey: string, extra: Overrides = {}) {
     intervention: interventionKey,
     at: "2026-12-20T00:00:00.000Z",
     revision: "c1",
-    scope: "progress_review.enabled",
+    scope: "receipts",
     source: "live",
     coverage: "complete",
     gap: null,
@@ -371,7 +371,7 @@ export function refusal(store: Store, raw: unknown): string {
 export const FID = findingId(
   REPOSITORY,
   "machine-defaults",
-  "progress_review.enabled",
+  "receipts",
   "stale-default",
 );
 export const KEY = `${FID}|example/app#pr-12`;

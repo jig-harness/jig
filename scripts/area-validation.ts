@@ -18,24 +18,27 @@
 //     job of their own, so the gate set leaves those directories out and the
 //     job runs whenever the whole suite does or a test in it depends on the
 //     change.
-import type { Catalog as SharedCatalog } from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
+import type { Catalog as SharedCatalog } from "../plugin/shared/change-areas/catalog.ts";
 import {
   deepestProfile,
   profileOf,
   profileOrder,
-} from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
+} from "../plugin/shared/change-areas/catalog.ts";
 import {
   type CheckLists,
   defaultValidation,
   foldGenerated,
   type ResolutionContext,
   type ValidationPlan,
-} from "../plugin/skills/change-areas/scripts/lib/emit.ts";
+} from "../plugin/shared/change-areas/emit.ts";
 import {
   applyImpliedClosure,
+  matchSeedAreas,
   matchesGlob,
-} from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
-import { TEST_FILE, type TestReach } from "./test-reach.ts";
+} from "../plugin/shared/change-areas/resolve.ts";
+import { dirsOverlap } from "./gates-narrow.ts";
+import { NO_REACH, TEST_FILE, type TestReach } from "./test-reach.ts";
+import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";
 
 /** One directory step of a path inside the repository: never `.` or `..`. */
 const STEP = String.raw`(?!\.{1,2}/)[A-Za-z0-9._-]+/`;
@@ -52,11 +55,31 @@ export const TEST_PATH = new RegExp(`^(?:${DIR}|${FILE})$`);
 /** The one shape an own-tests command takes: `bun run test ./dir/ …`. */
 export const OWN_TESTS = new RegExp(`^bun run test(?: ${DIR})+$`);
 
-/** How many parallel test legs CI splits a run into at most. */
+/** How many parallel test legs CI splits a narrowed run into at most. */
 export const MAX_SHARDS = 4;
 
-/** About how many test files one CI leg takes before another leg pays off. */
-export const FILES_PER_SHARD = 80;
+/**
+ * How many parallel test legs CI splits the whole suite into. The test legs
+ * are the run's critical path, so the whole suite takes more legs than a
+ * narrowed run, whose legs carry fewer files.
+ */
+export const FULL_SHARDS = 8;
+
+/**
+ * About how many test files one CI leg takes before another leg pays off. A
+ * leg runs four files at once on a four-core runner, and a narrowed run's
+ * files are whole directories, so one leg of 54 files held the build, freeze,
+ * isolation and benchmark suites side by side, and each took two to four times
+ * as long as in a whole-suite leg: timing limits then failed at random.
+ */
+export const FILES_PER_SHARD = 30;
+
+/**
+ * At most this many reached test files in a `validation.narrowReach` separate
+ * suite run directly in the gate-set test legs when the change did not resolve
+ * to that suite itself; more than this starts the suite's own CI job.
+ */
+export const MAX_NARROW_SEPARATE_TESTS = 20;
 
 /**
  * The longest list of test paths a leg carries. It reaches the gate set as an
@@ -65,8 +88,30 @@ export const FILES_PER_SHARD = 80;
  */
 export const MAX_TEST_PATHS_LENGTH = 64 * 1024;
 
-/** A conservative Windows-safe bound for test arguments. */
+/**
+ * A conservative Windows-safe bound for test arguments passed straight to a
+ * spawned process, below the 32,767 characters a Windows command line holds.
+ */
 export const MAX_TEST_COMMAND_PATHS_LENGTH = 24 * 1024;
+
+/**
+ * The longest test command a local plan emits as a shell command. Windows
+ * runs a plan's checks through `cmd.exe /c` (plugin/shared/repo-command.ts),
+ * whose command line holds at most 8191 characters; the bound leaves a
+ * margin below that.
+ */
+export const MAX_TEST_COMMAND_LENGTH = 8000;
+
+/**
+ * The longest the reached test runs of a local plan may be together. The
+ * validation-plan command prints the plan, both check lists carrying the
+ * runs, and a repository command's output holds at most
+ * REPO_COMMAND_MAX_OUTPUT_BYTES; the bound leaves half of it for the rest of
+ * the plan. A longer reach runs the whole gate set instead.
+ */
+export const MAX_REACHED_TESTS_LENGTH = REPO_COMMAND_MAX_OUTPUT_BYTES / 4;
+
+const TEST_COMMAND = "bun run test";
 
 type Area = SharedCatalog["areas"][string];
 
@@ -93,6 +138,50 @@ export function ownTestsProblems(catalog: SharedCatalog): string[] {
       problems.push(
         `${id}: validation.separateSuite names no suite: declare validation.ownTests`,
       );
+    if (
+      area.validation?.narrowReach === true &&
+      area.validation?.separateSuite !== true
+    )
+      problems.push(
+        `${id}: validation.narrowReach applies only to a separateSuite`,
+      );
+  }
+  problems.push(...nestedOwnTestsProblems(catalog));
+  return problems;
+}
+
+/**
+ * An area's own-test directory may not overlap another area's separate suite
+ * in either direction: every gate-set leg skips the suite's directory, and the
+ * suite's job runs only when its own area is owed, so tests in the overlap (a
+ * directory inside the suite, or the suite inside a directory) would run
+ * nowhere. The overlap is allowed when the suite's area lists the overlapping
+ * area in `impliedBy`, since owing that area then owes the suite and its job
+ * runs.
+ */
+function nestedOwnTestsProblems(catalog: SharedCatalog): string[] {
+  const entries = Object.entries(catalog.areas);
+  const suites = entries
+    .filter(([, area]) => area.validation?.separateSuite === true)
+    .flatMap(([id, area]) =>
+      ownTestDirs(area).map((dir) => ({
+        id,
+        dir,
+        impliedBy: area.impliedBy,
+      })),
+    );
+  const problems: string[] = [];
+  for (const [id, area] of entries) {
+    for (const dir of ownTestDirs(area))
+      for (const suite of suites)
+        if (
+          suite.id !== id &&
+          !suite.impliedBy.includes(id) &&
+          dirsOverlap(dir, suite.dir)
+        )
+          problems.push(
+            `${id}: validation.ownTests directory ./${dir} overlaps ${suite.id}'s separate suite ./${suite.dir}, which every gate-set leg skips`,
+          );
   }
   return problems;
 }
@@ -130,11 +219,27 @@ export function separateSuites(catalog: SharedCatalog): string[] {
 }
 
 /**
+ * The separate suites whose reached test files can run in a gate-set test leg
+ * (`validation.narrowReach`), as the same ignore patterns `separateSuites`
+ * names.
+ */
+export function narrowSuites(catalog: SharedCatalog): string[] {
+  const suites = new Set<string>();
+  for (const area of Object.values(catalog.areas))
+    if (
+      area.validation?.separateSuite === true &&
+      area.validation?.narrowReach === true
+    )
+      for (const dir of ownTestDirs(area)) suites.add(`${dir}**`);
+  return [...suites];
+}
+
+/**
  * The areas whose `paths` hold `file`. A generator's source seeds its area
  * for the generator's sake, and the generator's check covers it, so it does
  * not make the file the area's to test.
  */
-function areasOf(file: string, catalog: SharedCatalog): string[] {
+export function areasOf(file: string, catalog: SharedCatalog): string[] {
   return Object.keys(catalog.areas).filter((id) =>
     catalog.areas[id]?.paths.some((glob) => matchesGlob(file, glob)),
   );
@@ -186,27 +291,110 @@ export function untestedFiles(
 }
 
 /**
- * Jig's validation plan: the generic plan, deepened when a changed file no
- * own test covers, with only the generators the change touches. A plan that selects the deepest profile runs that
- * profile's checks alone, since they hold every narrower check and every
- * suite; the seed areas' generators still come first.
+ * The test runs a local plan owes for the reached tests no seed area's own
+ * tests hold, as `bun run test ./path ...` commands each within
+ * MAX_TEST_COMMAND_LENGTH; `[]` when none is owed, and
+ * `undefined` when a path cannot be passed safely or the runs together
+ * outgrow MAX_REACHED_TESTS_LENGTH.
  */
-export function jigValidation(whole: ResolutionContext): ValidationPlan {
+function reachedTestRuns(
+  plan: ValidationPlan,
+  catalog: SharedCatalog,
+  tests: readonly string[],
+): string[] | undefined {
+  const dirs = outermost(
+    plan.sourceAreas.flatMap((id) => ownTestDirs(catalog.areas[id])),
+  );
+  const paths = tests
+    .filter((file) => !dirs.some((dir) => file.startsWith(dir)))
+    .map((file) => `./${file}`);
+  if (paths.some((path) => !TEST_PATH.test(path))) return undefined;
+  const batches: string[][] = [];
+  let length = 0;
+  for (const path of paths) {
+    const last = batches.at(-1);
+    if (
+      last === undefined ||
+      length + 1 + path.length > MAX_TEST_COMMAND_LENGTH
+    ) {
+      batches.push([path]);
+      length = TEST_COMMAND.length + 1 + path.length;
+    } else {
+      last.push(path);
+      length += 1 + path.length;
+    }
+  }
+  const runs = batches.map((batch) => `${TEST_COMMAND} ${batch.join(" ")}`);
+  const total = runs.reduce((sum, run) => sum + run.length, 0);
+  return total > MAX_REACHED_TESTS_LENGTH ? undefined : runs;
+}
+
+/**
+ * The reach with the tests in `skipped` suites (glob patterns, the suites
+ * the gates' test stage leaves out on this platform) dropped, so a local plan
+ * never runs a test file its gates would not.
+ */
+export function withoutSuites(
+  reach: TestReach,
+  skipped: readonly string[],
+): TestReach {
+  return {
+    ...reach,
+    tests: reach.tests.filter(
+      (file) => !skipped.some((glob) => matchesGlob(file, glob)),
+    ),
+  };
+}
+
+/**
+ * Jig's validation plan: the generic plan, deepened when a changed file no
+ * own test covers or every test run loads a changed file (`reach.everyRun`),
+ * with only the generators the change touches. The test files the change
+ * reaches outside the seed areas' own tests (`reach.tests`, the walk CI's
+ * legs use) join both check lists as test runs, split where one run would
+ * grow too long, so a local plan runs what CI would select; a
+ * path that cannot be passed safely, or a reach too long for the printed
+ * plan to hold, deepens the plan instead. A plan that selects the deepest profile runs that profile's checks alone,
+ * since they hold every narrower check and every suite; the seed areas'
+ * generators still come first. `reach` may be a function: it is called only
+ * when the catalog alone leaves the plan short of the deepest profile, so a
+ * plan that needs the whole gate set anyway skips the walk.
+ */
+export function jigValidation(
+  whole: ResolutionContext,
+  reach: TestReach | (() => TestReach) = NO_REACH,
+  generatorAreas?: string[],
+): ValidationPlan {
   const ctx = touchedGenerators(whole);
-  const plan = defaultValidation(ctx);
+  const selected = defaultValidation(ctx);
+  const sources = generatorAreas?.slice().sort() ?? selected.sourceAreas;
+  const plan = generatorAreas
+    ? { ...selected, ...foldGenerated(selected, sources, ctx.catalog) }
+    : selected;
   const deepest = deepestProfile(ctx.catalog);
   if (deepest === undefined) return plan;
   const profiles = new Set(plan.profiles);
   if (untestedFiles(ctx.changedFiles, ctx.catalog).length > 0)
     profiles.add(deepest);
-  if (!profiles.has(deepest)) return plan;
+  if (!profiles.has(deepest)) {
+    const { tests, everyRun } = typeof reach === "function" ? reach() : reach;
+    const reached = reachedTestRuns(plan, ctx.catalog, tests);
+    if (everyRun.length > 0 || reached === undefined) profiles.add(deepest);
+    else if (reached.length === 0) return plan;
+    else
+      return {
+        ...plan,
+        localChecks: [...plan.localChecks, ...reached],
+        verificationChecks: [...plan.verificationChecks, ...reached],
+      };
+  }
   const definition = ctx.catalog.profiles?.[deepest];
   const lists: CheckLists = foldGenerated(
     {
       localChecks: [...(definition?.localChecks ?? [])],
       verificationChecks: [...(definition?.verificationChecks ?? [])],
     },
-    plan.sourceAreas,
+    sources,
     ctx.catalog,
   );
   return {
@@ -236,9 +424,9 @@ export function fullMatrix(): Matrix {
   return {
     include: [
       CHECKS,
-      ...Array.from({ length: MAX_SHARDS }, (_, i) => ({
+      ...Array.from({ length: FULL_SHARDS }, (_, i) => ({
         part: "tests" as const,
-        shard: `${i + 1}/${MAX_SHARDS}`,
+        shard: `${i + 1}/${FULL_SHARDS}`,
       })),
     ],
   };
@@ -305,31 +493,89 @@ function owesWholeSuite(
   return selectsDeepest(plan, catalog) || reach.everyRun.length > 0;
 }
 
+/** The areas `files` resolve to through paths and `impliedBy` closure. */
+function resolvedAreaIds(files: string[], catalog: SharedCatalog): Set<string> {
+  return applyImpliedClosure(matchSeedAreas(files, catalog), catalog);
+}
+
+/**
+ * Separate suites whose reached tests can run directly in the gate-set test
+ * legs instead of starting their own CI jobs: declared `narrowReach`, not
+ * already resolved for the change, overlapping none of the leg's directories
+ * `legDirs` (the gate set keeps such a suite's ignore, `effectiveSkipped`),
+ * and holding at most `MAX_NARROW_SEPARATE_TESTS` reached tests.
+ */
+function narrowedSeparateAreas(
+  resolved: ReadonlySet<string>,
+  catalog: SharedCatalog,
+  reach: TestReach,
+  legDirs: string[],
+): Set<string> {
+  const narrowed = new Set<string>();
+  for (const [id, area] of Object.entries(catalog.areas)) {
+    if (
+      area.validation?.separateSuite !== true ||
+      area.validation?.narrowReach !== true ||
+      resolved.has(id)
+    )
+      continue;
+    const dirs = ownTestDirs(area);
+    if (legDirs.some((leg) => dirs.some((dir) => dirsOverlap(leg, dir))))
+      continue;
+    const hits = reach.tests.filter((file) => isUnder(file, dirs));
+    if (hits.length > 0 && hits.length <= MAX_NARROW_SEPARATE_TESTS)
+      narrowed.add(id);
+  }
+  return narrowed;
+}
+
+/** The explicit test paths carried by `matrix`'s narrowed test legs. */
+function matrixTestPaths(matrix: Matrix): Set<string> {
+  const paths = new Set<string>();
+  for (const leg of matrix.include) {
+    if (leg.part !== "tests" || leg.paths === undefined) continue;
+    for (const path of leg.paths.split(/\s+/)) if (path) paths.add(path);
+  }
+  return paths;
+}
+
 /**
  * The gate-set job's matrix for one change: every shard when the whole suite
  * is owed, otherwise legs for the reached areas' own tests and the dependent
  * test files outside them (as many legs as those files call for, up to
  * `MAX_SHARDS`), and the checks leg alone when no test is selected. A
- * dependent test in a separate suite runs in that suite's job
- * (`ciAreas`). A list of paths a leg cannot carry runs every shard.
- * `countTests` counts the test files under the directories.
+ * dependent test in a separate suite runs in that suite's job (`ciAreas`),
+ * except when the suite is `narrowReach`, was not itself resolved, overlaps
+ * none of the leg's directories, and holds at most
+ * `MAX_NARROW_SEPARATE_TESTS` reached tests, which run in the test legs
+ * instead. A list of paths a leg cannot carry runs every shard.
+ * `countTests` counts the test files under the directories outside the
+ * skipped separate suites' directories, which the leg leaves out.
  */
 export function ciMatrix(
   plan: ValidationPlan,
   files: string[],
   catalog: SharedCatalog,
-  countTests: (dirs: string[]) => number,
+  countTests: (dirs: string[], skipped: string[]) => number,
   reach: TestReach,
 ): Matrix {
   if (owesWholeSuite(plan, catalog, reach)) return fullMatrix();
   const dirs = ciTestDirs(files, catalog);
-  const separate = Object.values(catalog.areas)
-    .filter((area) => area.validation?.separateSuite === true)
-    .flatMap(ownTestDirs);
+  const resolved = resolvedAreaIds(files, catalog);
+  const narrowed = narrowedSeparateAreas(resolved, catalog, reach, dirs);
+  const suites = Object.entries(catalog.areas).filter(
+    ([, area]) => area.validation?.separateSuite === true,
+  );
+  const separate = suites
+    .filter(([id]) => !narrowed.has(id))
+    .flatMap(([, area]) => ownTestDirs(area));
   const dependents = reach.tests.filter(
     (file) => !isUnder(file, dirs) && !isUnder(file, separate),
   );
-  const count = (dirs.length ? countTests(dirs) : 0) + dependents.length;
+  // The leg skips every separate suite under its directories.
+  const skippedDirs = suites.flatMap(([, area]) => ownTestDirs(area));
+  const count =
+    (dirs.length ? countTests(dirs, skippedDirs) : 0) + dependents.length;
   if (count === 0) return { include: [CHECKS] };
   const listed = [...dirs, ...dependents].map((path) => `./${path}`);
   const paths = listed.join(" ");
@@ -354,8 +600,9 @@ export function ciMatrix(
 /**
  * The areas whose CI jobs a change selects: the `resolved` ones and each
  * separate suite that is owed, all of them when the whole suite is and
- * otherwise those holding a test that depends on the change. A `matrix` that
- * fell back to every shard owes them all, as the whole suite does.
+ * otherwise those holding a test that depends on the change and was not
+ * narrowed into `matrix`. A `matrix` that fell back to every shard owes them
+ * all, as the whole suite does.
  */
 export function ciAreas(
   resolved: string[],
@@ -366,17 +613,39 @@ export function ciAreas(
 ): string[] {
   const whole = owesWholeSuite(plan, catalog, reach) || runsWholeSuite(matrix);
   const owed = new Set(resolved);
+  const listed = whole ? new Set<string>() : matrixTestPaths(matrix);
   for (const [id, area] of Object.entries(catalog.areas)) {
     if (area.validation?.separateSuite !== true) continue;
+    if (whole) {
+      owed.add(id);
+      continue;
+    }
     const dirs = ownTestDirs(area);
-    if (whole || reach.tests.some((file) => isUnder(file, dirs))) owed.add(id);
+    const hits = reach.tests.filter((file) => isUnder(file, dirs));
+    if (hits.length === 0) continue;
+    const coveredByMatrix =
+      !owed.has(id) &&
+      area.validation?.narrowReach === true &&
+      hits.length <= MAX_NARROW_SEPARATE_TESTS &&
+      hits.every((file) => listed.has(`./${file}`));
+    if (!coveredByMatrix) owed.add(id);
   }
   return Object.keys(catalog.areas).filter((id) => owed.has(id));
 }
 
-/** The test files among `files` under `dirs`: the count CI's legs split. */
-export function countTestFiles(files: string[], dirs: string[]): number {
+/**
+ * The test files among `files` under `dirs` and outside `skipped`: the count
+ * CI's legs split.
+ */
+export function countTestFiles(
+  files: string[],
+  dirs: string[],
+  skipped: string[] = [],
+): number {
   return files.filter(
-    (file) => TEST_FILE.test(file) && dirs.some((dir) => file.startsWith(dir)),
+    (file) =>
+      TEST_FILE.test(file) &&
+      dirs.some((dir) => file.startsWith(dir)) &&
+      !skipped.some((dir) => file.startsWith(dir)),
   ).length;
 }

@@ -17,13 +17,13 @@ import { Defect, swallow } from "../plugin/shared/errors.ts";
 import {
   fixtureScopeInventory,
   proveFixtureScope,
-} from "../plugin/shared/test-fixture-registry.ts";
+} from "../packages/harness/src/shared/test-fixture-registry.ts";
 
 const TMPDIR = resolve(import.meta.dir, "test-tmpdir.ts");
 const PROBES = resolve(import.meta.dir, "../plugin/shared/process-table.ts");
 const REGISTRY = resolve(
   import.meta.dir,
-  "../plugin/shared/test-fixture-registry.ts",
+  "../packages/harness/src/shared/test-fixture-registry.ts",
 );
 const roots: string[] = [];
 afterEach(() => {

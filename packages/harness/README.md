@@ -1,0 +1,86 @@
+# Hosted Hub commands
+
+The standalone harness provides `jig hub` for inspecting managed work and
+recording operator requests. Use the private viewer origin in `JIG_HUB_URL`
+and supply a scoped viewer credential to `JIG_HUB_TOKEN` through your secret
+manager. Remote connections use HTTPS. Set `JIG_HUB_INSTANCE_ID` to pin the
+profile to a specific Hub instance. Use a human CLI token for operator
+requests and a scoped service token for automated reads.
+
+```sh
+jig hub work list --repo sample/widgets --json
+jig hub work show issue:github.com:1001:12 --json
+jig hub snapshot --views inbox,health --json
+jig hub thread get w7 t4 --json
+jig hub receipt get w7 r3 --json
+jig hub fleet hosts --json
+jig hub work retry w7 --expected-revision 42 --key retry-w7-r42 --json
+jig hub request show r9 --json
+jig hub watch --repo sample/widgets --cursor-file ./work.cursor --jsonl
+```
+
+`jig hub --help` lists the commands and flags. Use `--payload` with a
+JSON object for typed list filters, sorting or other advanced arguments.
+`--json` emits one compact, versioned result. `--jsonl` emits the same
+versioned result on one line for a single call, or a stream of records for
+`watch`. Watch diagnostics go to standard error.
+
+Use `work hold`, `work release`, `work stop` and `work retry` for
+the managed controls formerly sent to a drive. A hold or stop blocks new
+work. A stop also ends an agent that is already running, within about a minute.
+A hold lets it finish, and nothing is published until the hold is released. Use the Hub's Work, Inbox
+and thread reads to check its current state. Answer a parked question at
+its forge or tracker using the decision the source records. See the
+[workflow mapping](../../design/hub-protocol/catalog.md#complete-surviving-dispatcher-action-parity-mapping).
+
+The Hub keeps the text given in `--reason` to explain the request later. Its
+administrator can remove the text. Leave out passwords and personal details.
+A reason has at most 256 characters on `work retry` and `work stop`, and 512
+on `work hold` and `work release`.
+
+## Refused hand-ins
+
+The dispatcher log names the host directory that holds a refused hand-in.
+On the worker host, read `reason.txt` there and match the numbered copies
+to the artifact list in `jig-result.json`. These copies can contain private
+repository material. Each directory holds at most 16 MiB of listed files, and
+the host keeps the newest 20 directories. Delete one after inspection when its
+files are no longer needed. For a failed follow-up, use **Retry follow-up**
+on the dashboard work record, or read its revision and use `work retry`.
+
+## Receipts and watches
+
+Read the work's current evidence revision before sending a request. Set
+`--key` to a stable, caller-chosen idempotency key and keep the arguments
+for any retry. If the reply is lost, the same principal can repeat the
+same operation, key and payload from another client and retrieve the
+original `requestId`. A changed payload for that key fails with
+`409 key-reused`. A `request.recorded` response proves acceptance.
+Use `request show` to follow the request's disposition.
+
+The watch writes its initial snapshot and complete viewer batches in
+order. A split batch can have several records. A non-null cursor on the
+last record commits that batch. The CLI flushes the records to standard
+output before replacing the cursor file. Keep the same repository filter
+when resuming or pass the last committed cursor with `--start-cursor`.
+An expired cursor emits `watch.reset` and loads a fresh snapshot.
+When the grant is withdrawn, the watch exits with code 3 and discards
+its saved cursor. Consumers can see a repeated batch after interruption
+and can checkpoint the committed cursor with their own result.
+
+One person can hold eight polls at a time across their watches and tokens.
+A watch that finds no free slot retries for a while and then exits with code 6.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Read succeeded or the request was durably recorded |
+| 2 | Invalid input or cursor |
+| 3 | Authentication, authorization or instance check failed |
+| 4 | Incompatible protocol version |
+| 5 | Missing work, stale evidence, key reuse or another state conflict |
+| 6 | Rate limit, transport, deadline or service failure |
+
+The viewer token lifecycle supports listing a token's metadata and
+self-revocation from the CLI. Use a human browser session to issue and
+refresh human tokens. A service token is issued by the server's
+administrative command.

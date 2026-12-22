@@ -31,18 +31,18 @@ pass the normal convergence checks run again; leftover state still produces that
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/drive.ts" 123 --bots-only -- claude -p "/jig:drive-pr --bots-only 123"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive 123 --bots-only -- claude -p "/jig:drive-pr --bots-only 123"
 ```
 
 That is Claude Code's pass command. Codex's is the other documented one: it
 names the skill in its prompt, since Codex runs a skill the prompt names:
 
 ```bash
-bun "<skill-dir>/scripts/drive.ts" 123 --bots-only -- codex exec "Use the jig:drive-pr skill: /jig:drive-pr --bots-only 123"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive 123 --bots-only -- codex exec "Use the jig:drive-pr skill: /jig:drive-pr --bots-only 123"
 ```
 
 An arm writes each prompt with the pass role after the invocation
-(`passRole` in `scripts/lib/pass-command.ts`): one round of the drive
+(`passRole` in `harness:skills/drive-pr/lib/pass-command.ts`): one round of the drive
 running on this pull request, under the driver whose id `$DRIVE_PR_SESSION`
 holds, and what finishing the round takes (§ Read first). The invocation
 alone is also an arm's, and an agent that settles its role from its first
@@ -78,7 +78,7 @@ named as that setting's; one that names no model is reported as none), the
 `drives.ts` row names it, and every re-arm or takeover command the driver
 prints carries it. A Codex pass (`codex …`) runs on its own `-m`, else the
 standard tier of `routing.models.codex` (by default `terra`), added after
-`exec` as the model the family names (`gpt-5.6-terra`); `drive.pass_model`
+`exec` as the model the family names (`gpt-6.1-terra`); `drive.pass_model`
 is Claude Code's and is not read for it. An OpenCode pass uses its own
 `-m` or `--model`, which a dispatched drive sets from its account default
 when one is configured. Otherwise the drive uses the first OpenCode
@@ -143,8 +143,8 @@ before. A write it cannot make is reported and the drive goes on.
 
 **The attach.** Once it holds the tree's driver lock and the PR's,
 `drive.ts` attaches the PR to the tree it runs in
-(`scripts/attach-pr.ts`, which you can also run alone:
-`bun "<skill-dir>/scripts/attach-pr.ts" <PR>`). It checks that
+(`harness:skills/drive-pr/attach-pr.ts`, which you can also run alone:
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr attach-pr <PR>`). It checks that
 the drive's remote (`repository.remote`, else `origin`) is the repository
 the PR was read from, fetches the PR's head
 branch from it and checks the branch out when no working tree of the clone
@@ -276,7 +276,7 @@ outlives the session that spawned it, so its console is not where you look:
   not captured — routing it through a pipe would change `run()`'s close
   semantics, and a detached descendant of the pass holding the pipe open
   would wedge the round.
-- **Fleet listing** — `bun "<skill-dir>/scripts/drives.ts"` lists
+- **Fleet listing** — `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives` lists
   every drive lock in this clone's state universe with repository, owner, liveness (by
   exactly the rule recovery uses — `lib/claim.ts`), worktree, start time,
   log path, pass model, permission mode and billing account (the billing identity the pass is
@@ -323,9 +323,8 @@ outlives the session that spawned it, so its console is not where you look:
   advancing, a push landing, a held batch draining, a pass being spawned, or
   a global CI verification landing (`set-verified`'s own `'ci-verified'`
   stamp) — never by the heartbeat timer; see `withProgress` in
-  `lib/state/schema.ts`) and `quotaPark` (recorded by `bun "<skill-dir>/scripts/drive-state.ts"
-  quota-park`, cleared by the next progress event). `bun
-  "<skill-dir>/scripts/drives.ts" --doctor` sweeps every drive in
+  `lib/state/schema.ts`) and `quotaPark` (recorded by `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state
+  quota-park`, cleared by the next progress event). `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --doctor` sweeps every drive in
   the clone — every *lock* `drives.ts` already enumerates, plus every
   lock-less PR state that is either *unreadable* or *actionable* (a recorded
   `quotaPark`, or a non-empty `parked` list) — never every state there is: a
@@ -340,7 +339,7 @@ outlives the session that spawned it, so its console is not where you look:
   `lib/doctor.ts`'s own precedence-order header) — with a recovery command
   where one exists; combines with `--json` (a genuinely different payload
   from plain `--json`, precisely because of the extra rows). Plain
-  `drives.ts`/`bun "<skill-dir>/scripts/drives.ts" --json` (no `--doctor` needed) stay *lock-rows-only*,
+  `drives.ts`/`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --json` (no `--doctor` needed) stay *lock-rows-only*,
   unchanged in kind, but already annotate a stalled *live* row and carry the
   verdict per PR row respectively. The stall threshold defaults to 240
   minutes (`STALL_THRESHOLD_MIN_DEFAULT`, derived from `passTimeoutSeconds()`'s
@@ -352,18 +351,18 @@ outlives the session that spawned it, so its console is not where you look:
   overridable via `DRIVE_PR_STALL_MIN` (floored at the default, ceilinged at
   one week, same clamping shape as `heartbeatStaleMs()`). `--doctor` is
   runnable ad hoc from an interactive session (the same way an operator runs
-  the plain listing or `bun "<skill-dir>/scripts/drives.ts" --here`), or on a periodic cadence from the
+  the plain listing or `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --here`), or on a periodic cadence from the
   machine's own scheduler (cron, launchd, a scheduled task) — a per-machine
   install the skill does not ship.
 
   **A state missing these fields is refused, not migrated** — `DriveState`
   has no optional-and-defaulted tier (see that interface's own header), so an
   older one stops at its next state read with the ordinary "not usable drive
-  state" refusal, naming the PR. `bun "<skill-dir>/scripts/drive-state.ts" reset <PR>` is the recovery;
+  state" refusal, naming the PR. `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state reset <PR>` is the recovery;
   re-arming afterwards restarts the round budget. Defaulting the silence would
   make "never progressed" indistinguishable from "predates the field" — the
   false reading `--doctor` exists to prevent.
-- **State reaping** — `bun "<skill-dir>/scripts/reap-state.ts"`
+- **State reaping** — `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr reap-state`
   (dry-run by default, `--delete` to act) removes files from the clone's
   directory beside the database: a PR's logs, kept answers, notices and arm
   output only when the PR is merged (or gone from GitHub — a genuinely
@@ -384,10 +383,10 @@ outlives the session that spawned it, so its console is not where you look:
   schedule (weekly is enough) from the machine's own scheduler; that
   schedule is what deletes. Resource collection's `tool-state` kind reports
   the same families with receipts across configured clones once a
-  repository lists it in `gc.kinds` and runs `bun --no-env-file --config="<skill-dir>/../../gc/bunfig.toml" "<skill-dir>/../../jig.ts" gc install --repo <repository>`,
+  repository lists it in `gc.kinds` and runs the standalone harness's `jig gc install --repo <repository>`,
   which previews, then the same command with `--yes` to confirm. It never
   passes `--delete`, so keep the reaper's own schedule beside it.
-  The [collection reference](../../../gc/README.md) describes its confirmed
+  The collection reference describes its confirmed
   bounds.
 - **The drive's database** — `lib/state/db.ts`: one SQLite file per
   machine, `~/.local/state/jig/drive-pr/state.sqlite`, every row keyed by
@@ -434,11 +433,15 @@ outlives the session that spawned it, so its console is not where you look:
   ledger written before the envelope still reads. The locks stay per clone:
   the ledger seeds and arbitrates (§ Picking up a stopped drive), it does not
   lock. `DRIVE_PR_LEDGER=off` and `--dry-run` drive without it. A driver
-  stopped by `drives.ts` `--stop` or a signal cannot write its last ledger
-  itself; `--stop` writes it once the driver and its pass tree are witnessed
-  gone, and after a signal stop `--stop` or `--doctor` against the driver
-  record it marked released with its locks does the same, each only while
-  the ledger still names that driver. Under the dispatcher, the driver
+  a signal ends writes its own stop, within 10 seconds, once its pass tree is
+  witnessed gone. `drives.ts` `--stop` publishes a person's stop itself, after
+  the driver and its pass tree are witnessed gone. `--stop` or `--doctor`
+  against the driver record the driver marked released with its locks
+  publishes a stop whose own write did not land. Each writes only while the
+  ledger still names that driver. A driver that keeps its locks says so in
+  its ledger, which stays `running`; a write of that answer that does not
+  land keeps the retained decision on the host, and the next `--stop` or
+  `--doctor` publishes it. Under the dispatcher, the driver
   records Claude Code session ids at spawn and Codex session ids when they
   appear in startup output, for review and repair passes. These passes persist
   acquisition-bound process observations before spawning. After an abrupt
@@ -451,7 +454,7 @@ outlives the session that spawned it, so its console is not where you look:
   dispatch notifies once and includes it in the waiting list. See
   [terminal states](terminal-states.md) for the recovery guards.
 - **The pull request's state label** — where `dispatch.labels.enabled` is
-  on on the default branch (`dispatch/lib/label-config.ts`, as the
+  on on the default branch (`shared/pr-labels/default-branch.ts`, as the
   dispatcher reads it), `drive.ts` labels the pull request through the
   shared projection (`shared/pr-labels/`, `lib/driver/state-labels.ts`)
   after each ledger write of its own that lands (`handoff` tells a write
@@ -492,7 +495,7 @@ outlives the session that spawned it, so its console is not where you look:
   `issue_tracker.states.blocked` is set, the same write moves each item the
   pull request links (`Closes`/`Refs <KEY>`) to `blocked` on a `parked`
   stop, with each park's class and reason, and back to the state it left
-  on `driving` (`do-item/scripts/lib/blocked-move.ts`), under the same
+  on `driving` (`shared/pickup/blocked-move.ts`), under the same
   rules; a pass never moves one.
 - **Relocating the state dir** — `$DRIVE_PR_STATE_DIR` relocates the state
   root: the database and one `<clone-key>/` directory per clone (the hash of
@@ -511,26 +514,14 @@ outlives the session that spawned it, so its console is not where you look:
   driver and any scheduled reaper, move the root whole, then export
   everywhere at once): [README.md § Relocating the state
   dir](../README.md#relocating-the-state-dir).
-- **Session banner** — `bun "<skill-dir>/scripts/drives.ts" --here` reports whether a live driver is
+- **Session banner** — `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --here` reports whether a live driver is
   working the worktree it runs in. Its silence means "checked, and clear"; a
   read failure prints a warning rather than nothing. A repository can run it
   from its agent tool's session-start hook so that a session opening in a
   driven worktree is warned.
-- **Morning report** — `bun "<skill-dir>/scripts/drives.ts" --report [--since <time>] [--json]`
-  is what a person reads after an unattended night: every pull request this
-  clone's state has news of, every open one the signed-in account drove
-  (found through the drive ledger) and every other open one it authored
-  (found by author, for its deferred entries), since the last report
-  (remembered in the state directory only by a report with no `--since`
-  that read everything; the last day for a first one) or
-  `--since` (a time such as `2026-10-29T06:00Z`, or a span such as `12h`). For each: its
-  terminal state and what it means for the person, the provisional
-  decisions first, the takeovers and re-arms, the parked decisions framed in
-  full, the issues filed and the deferred entries not yet filed; then the
-  dispatcher's part and the plugin upgrades the timers ran (`upgrades`).
-  Where timers keep the plugin current, a drive's rounds may span plugin
-  versions: the driver keeps the copy it started with, and each pass runs
-  the copy installed when it starts.
+- **Timers and plugin versions** — where timers keep the plugin current, a
+  drive's rounds may span plugin versions: the driver keeps the copy it
+  started with, and each pass runs the copy installed when it starts.
 
 A [lock refusal](../../../protocol/drive-exits.md) names the holder's pid/host and, when its claim carries
 the diagnostics line, the PR it is driving, its worktree, its log, its
@@ -562,6 +553,30 @@ doctor read also records which read failed. Dispatch reports those read
 failures as **read failed**, tool errors as **tool failed**, and failed gates
 or CI checks as **gates failed**.
 
+**[Targeted local checks](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#targeted-local-checks).** `--targeted-checks` (on `arm-drive.ts` or
+`drive.ts`) opts the drive in to a repository's targeted form of its local
+checks. The driver records the choice with the drive (`targetedChecks` in the
+drive state and, like `roundsGranted`, in the ledger), so a re-arm, a restart
+and a takeover from this or another clone keep it, and hands every pass
+`JIG_TARGETED_CHECKS=1`; a drive that did not opt in has the variable removed
+from every pass, whatever its parent held. Cross-clone persistence needs a
+current writer: an installed copy that predates the field rewrites the ledger
+without `targetedChecks`, and a later clone reads that absence as off, so a
+takeover keeps the choice only while every driver that publishes a new ledger
+generation knows the field. The driver confirms the initial ledger publication
+of a changed choice when mirroring is on and refuses to drive if it did not
+land. `--no-targeted-checks` withdraws a
+recorded opt-in; without either flag the drive keeps what it recorded, else
+off, and both together are a usage error. It never sets or reuses
+`JIG_LAUNCH` or `JIG_DISPATCHED_FROM`. The driver log names the choice and
+where it came from on one line, `drives.ts` lists it, and a `--dry-run`
+records nothing. A gate command honours it under the repository's own setting
+(Jig's `gates.dispatch_fast`) and never in CI. It adds to a dispatcher's
+launch and takes nothing from it: a dispatched drive's passes run the targeted
+form with or without the opt-in. Arming a pull request a live drive already
+holds changes nothing: in a tab, the arm's report names the live drive's own
+choice; a background start is refused on the live drive's lock.
+
 ### Picking up a stopped drive
 
 **exact** — Re-arm or take over only on the states below; the scripts admit or refuse, never your judgement.
@@ -572,7 +587,7 @@ is a **re-arm**: the arm command again, from any session of the clone. These
 stops admit it on a mechanical state:
 
 - **[`QUOTA_PARKED`](../../../protocol/drive-exits.md).** The park records the account the wall
-  belongs to, hashed (`accountHash`, `scripts/lib/identity.ts`); the exit
+  belongs to, hashed (`accountHash`, `harness:skills/drive-pr/lib/identity.ts`); the exit
   names it and prints the command. While the wall is in effect (its reset
   unknown or still ahead), `drive.ts` resolves the account its own pass will
   bill from the pass command and refuses with [`QUOTA_PARKED`](../../../protocol/drive-exits.md) when either account
@@ -629,8 +644,8 @@ stops admit it on a mechanical state:
   consumed and when), and hands the answers to every pass as human verdicts
   (`$DRIVE_PR_PASS_NOTICE`) until one exits `0`, across later re-arms too.
   A comment the drive itself writes (one opening
-  with an outcome token, or carrying a hidden marker other than the record
-  of an answer `jig send` wrote) is never an answer.
+  with an outcome token, or carrying a hidden marker other than an answer's
+  record) is never an answer.
   Read [structured answers](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   under the rules below. Each person's latest answer
   replaces their earlier one. Different choices, different notes, or a
@@ -658,7 +673,7 @@ stops admit it on a mechanical state:
 name. A thread reply may contain just `approve` or `choose <option>`. A line
 `note <key>: <text>` may add a condition of at most 500 characters.
 The whole comment must contain only answers and their notes, apart from
-blank lines, the `jig send` record and identifiable notification quotes.
+blank lines, an answer's record and identifiable notification quotes.
 Other prose, code, HTML, duplicate lines or unmatched quotes make the
 answer free. An unknown option or an approval without a recommendation is
 also free. A note alone answers nothing.
@@ -679,7 +694,7 @@ mark `*` (read as `_`), bold marks, backticks and whitespace, and drops one
 final full stop or exclamation mark.
 Every person's latest structured answer must choose the same option with
 the same note. If all latest answers are free, the pass receives them all
-to interpret. `jig ask` labels answers structured, free or disputed. The
+to interpret. The
 forms, the normalization and the limits are listed in the Protocol's
 [needs and structured answers](../../../protocol/needs-and-answers.md) chapter.
 
@@ -696,7 +711,7 @@ Replacing a driver that still holds its locks is a **takeover**:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/drive.ts" <PR> --take-over --bots-only -- claude -p "/jig:drive-pr --bots-only <PR>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive <PR> --take-over --bots-only -- claude -p "/jig:drive-pr --bots-only <PR>"
 ```
 
 It reads the `drives.ts` doctor verdict for this pull request and limits
@@ -743,10 +758,19 @@ refused with exit `2` too: re-arm without `--take-over`.
 **Across clones** no process can be stopped and no lock is shared, so the
 takeover goes through the drive ledger (§ Running it, *The drive ledger*).
 When no driver of this clone holds the drive and the ledger names a running
-driver in another clone, `--take-over` is admitted only when that ledger's
-heartbeat (the time of its last write) is older than the lease window, the
-doctor's stall threshold (`DRIVE_PR_STALL_MIN`, floor 240 minutes); a fresher
-one gets a [lock refusal](../../../protocol/drive-exits.md). Once it holds its locks the taker posts an
+driver in another clone, `--take-over` is admitted when that ledger's
+heartbeat (the time of its last write or beat) is older than its [lease window](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#lease-window),
+or at once when this host shows that driver's run ended; otherwise it gets a
+[lock refusal](../../../protocol/drive-exits.md) that says when a takeover
+becomes possible. A driver beats every 3 minutes from a timer of its own,
+through every pass, gate and CI poll, quota sleep and mailbox pause, and its
+ledger declares that beat (`beatSeconds`): its window is three beats, 9
+minutes. A ledger that declares none (a release that renews its heartbeat only
+between waits, or a driver that ended and kept its locks) keeps the long
+window, the doctor's stall threshold (`DRIVE_PR_STALL_MIN`, floor 240
+minutes), and so does a driver this host shows still running: its beats are
+not landing, and it is not dead. The doctor's `WEDGED` reading is always the
+long threshold. Once it holds its locks the taker posts an
 append-only claim on the PR (`<!-- drive-pr-takeover-claim -->`: its tree,
 clone, the ledger generation it read, the time), a claim of the shared
 forge-claims module, and reads the claims back, again a few times while the
@@ -754,20 +778,21 @@ listing does not show its own; a read-back that fails, or never lists the
 claim, refuses the takeover with [`INDETERMINATE`](../../../protocol/drive-exits.md). Of the claims on one
 generation the earliest comment id wins, and a later claimant stands down
 with [`TAKEN_OVER`](../../../protocol/drive-exits.md): at once when it sees the earlier claim, and at
-its next round boundary when a lagging read hid it. The winner seeds this clone's
+its next beat or round boundary when a lagging read hid it. The winner seeds this clone's
 state from the ledger, completes the takeover as above, and writes the
-ledger. Every driver reads the claims at each round boundary, and after each
-heartbeat renewal through a quota sleep or mailbox pause, and stops with [`TAKEN_OVER`](../../../protocol/drive-exits.md),
-without another pass, when a claim in force from another clone is newer than
-its own. A plain arm while the ledger names another clone's running driver
-is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../../protocol/drive-exits.md), and the refusal prints the `--take-over` command
-once that driver's heartbeat is past the window. This arbitration holds only
+ledger. Every driver reads the claims at each beat and round boundary, and
+stops with [`TAKEN_OVER`](../../../protocol/drive-exits.md), ending the pass it runs, when a claim in force
+from another clone is newer than its own. A plain arm while the ledger names
+another clone's running driver is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../../protocol/drive-exits.md), and
+the refusal prints the `--take-over` command once that driver's heartbeat is
+past the window; a driver this host shows gone counts as stopped, so the arm
+claims the drive and goes on. This arbitration holds only
 once every driver of a PR runs a plugin version that reads the ledger: an
 older driver writes no heartbeat and reads no claim.
 
 Do not stop a driver that is making progress; take over one that is `WEDGED`
-or dead, or another clone's whose ledger heartbeat is past the lease window,
-with `--take-over`. Where the dispatcher's `rearm` stage runs, it launches
+or dead, or another clone's whose ledger heartbeat is past the lease window or whose
+run this host shows ended, with `--take-over`. Where the dispatcher's `rearm` stage runs, it launches
 that takeover itself for a drive whose ledger heartbeat is past the lease
 window and whose holder this clone's doctor reads `WEDGED` or `DEAD`,
 whoever armed it. Never drive beside a driver whose claim is newer than

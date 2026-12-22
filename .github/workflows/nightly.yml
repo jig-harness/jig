@@ -1,17 +1,16 @@
-# Once a day, the gate set, the drive-pr suite and the dashboard browser
-# suite run on macOS and Windows against main. Pull requests and pushes to
-# main run on Linux only (gates.yml): a run on every platform per change
-# costs several times the Linux run and is the slowest part of it, while what
-# breaks only on macOS or Windows is rare enough that finding it within a day
-# is soon enough.
+# Once a day, the gate set and the drive-pr suite run on macOS and Windows
+# against main. Pull requests and pushes to main and hub-1.0 run on Linux only
+# (gates.yml): a run on every platform per change costs several times the
+# Linux run and is the slowest part of it, while what breaks only on macOS or
+# Windows is rare enough that finding it within a day is soon enough.
 #
 # The website parser tests run in their own job on both platforms, with the
 # website dependencies installed. The drive-pr suite runs in its own jobs, one
-# per platform, split into parallel shards; the dashboard browser suite runs
-# in its own job on both platforms; the do-item suite runs inside the gate
-# set on both. On Windows the gate script leaves out only the POSIX-only
-# and separate suites. Its test legs each take one part of the test files,
-# while the dedicated checks leg runs the non-test gates once.
+# per platform, split into parallel shards; the POSIX-only procedures suite
+# runs in its own job on macOS; the do-item suite runs inside the gate set on
+# both. On Windows the gate script leaves out only the POSIX-only and separate
+# suites. Its test legs each take one part of the test files, while the
+# dedicated checks leg runs the non-test gates once.
 # Before its gates, Windows exercises the documented pickup and drive
 # commands in PowerShell against local fake services. The normal gate set
 # runs the same smoke with native argument arrays.
@@ -32,7 +31,11 @@
 # and what each test step found, and keeps one tracking issue
 # (scripts/nightly/report.ts): a failing run opens it, or comments on it with
 # the run link, the jobs that failed and their new failures; the next passing
-# run comments and closes it. workflow_dispatch runs it on demand, against
+# run comments and closes it. It also audits narrowed CI selection against any
+# unrecorded test or package task failure (and once a week replays recent
+# merged pull requests against their full runs on main), opening or updating
+# the selection-audit tracking issue on a miss (scripts/selection-audit/).
+# workflow_dispatch runs it on demand, against
 # any branch, before merging a change that is likely to break on one of these
 # platforms; a run on another branch leaves the issue alone.
 name: nightly
@@ -75,9 +78,9 @@ jobs:
     # standard image. The checks leg also fits in this budget.
     timeout-minutes: 25
     env:
-      # The drive-pr-suite, drive-pr-suite-windows, dashboard-browser-suite
-      # and website jobs below run the separate suites; on Windows the gate
-      # script also leaves out the POSIX-only suites.
+      # The drive-pr-suite, drive-pr-suite-windows, procedures-suite and
+      # website jobs below run the separate suites; on Windows the gate script
+      # also leaves out the POSIX-only suites.
       JIG_GATES_SKIP_SEPARATE_SUITES: "1"
       # The gate-set part this job runs (scripts/gates.ts); empty, on macOS,
       # runs checks and tests together.
@@ -124,6 +127,7 @@ jobs:
         env:
           JIG_NIGHTLY_BASELINE: .config/nightly-baseline.yaml
           JIG_NIGHTLY_RESULTS: ${{ runner.temp }}/nightly-results
+          JIG_SELECTION_AUDIT_RESULTS: ${{ runner.temp }}/nightly-results/selection-audit
         run: bun run gates
       - name: Keep this job's test results for the report
         if: always()
@@ -165,7 +169,7 @@ jobs:
         env:
           JIG_NIGHTLY_BASELINE: .config/nightly-baseline.yaml
           JIG_NIGHTLY_RESULTS: ${{ runner.temp }}/nightly-results
-        run: bun run test --shard=${{ matrix.shard }}/4 ./plugin/skills/drive-pr/
+        run: bun run test --shard=${{ matrix.shard }}/4 ./tools/drive-pr/
       - name: Keep this job's test results for the report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -217,7 +221,7 @@ jobs:
         env:
           JIG_NIGHTLY_BASELINE: .config/nightly-baseline.yaml
           JIG_NIGHTLY_RESULTS: ${{ runner.temp }}/nightly-results
-        run: bun run test --shard=${{ matrix.shard }}/4 ./plugin/skills/drive-pr/
+        run: bun run test --shard=${{ matrix.shard }}/4 ./tools/drive-pr/
       - name: Keep this job's test results for the report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -231,27 +235,17 @@ jobs:
         shell: pwsh
         run: Get-Content "$env:RUNNER_TEMP/drive-pr-trace.jsonl" -ErrorAction SilentlyContinue
 
-  dashboard-browser-suite:
-    name: dashboard browser suite (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos
-            runner: macos-latest
-          - os: windows
-            runner: windows-latest
-    runs-on: ${{ matrix.runner }}
+  procedures-suite:
+    name: procedures suite (macos)
+    runs-on: macos-latest
     timeout-minutes: 20
     env:
-      JIG_NIGHTLY_JOB: dashboard browser suite (${{ matrix.os }})
+      JIG_NIGHTLY_JOB: procedures suite (macos)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
-      - name: Create the /tmp directory Git Bash expects
-        if: matrix.os == 'windows'
-        shell: pwsh
-        run: New-Item -ItemType Directory -Force -Path "C:\Program Files\Git\tmp" | Out-Null
       - name: Cache Bun packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -261,17 +255,16 @@ jobs:
             bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
-      - name: Run the dashboard browser suite
+      - name: Run the procedures suite
         env:
-          JIG_REQUIRE_BROWSER: "1"
           JIG_NIGHTLY_BASELINE: .config/nightly-baseline.yaml
           JIG_NIGHTLY_RESULTS: ${{ runner.temp }}/nightly-results
-        run: bun run test ./dashboard/browser/
+        run: bun run test ./tools/procedures/
       - name: Keep this job's test results for the report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nightly-results-${{ github.job }}-${{ strategy.job-index }}
+          name: nightly-results-${{ github.job }}
           path: ${{ runner.temp }}/nightly-results
           if-no-files-found: ignore
           retention-days: 7
@@ -319,7 +312,7 @@ jobs:
 
   report:
     name: report
-    needs: [platform-gates, drive-pr-suite, drive-pr-suite-windows, dashboard-browser-suite, website]
+    needs: [platform-gates, drive-pr-suite, drive-pr-suite-windows, procedures-suite, website]
     # Runs whether the jobs passed or failed, but not for a run a newer one
     # cancelled, and only on main: a dispatch against a branch leaves the
     # tracking issue alone. The concurrency group keeps two reports from
@@ -335,6 +328,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Full first-parent history, so the selection audit can reach the
+          # previous verified nightly checkpoint however long the gap was.
+          fetch-depth: 0
           persist-credentials: false
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
       # The reporter's tests load the baseline check's parser.
@@ -356,3 +352,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           JIG_NIGHTLY_DOWNLOAD: ${{ steps.download.outcome }}
         run: bun scripts/nightly/report.ts --results "$RUNNER_TEMP/nightly-results"
+      # Runs even when the report step failed (incomplete or unreadable
+      # results, failed download), which is exactly when the audit is needed.
+      - name: Audit narrowed selection and replay recent PRs weekly
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JIG_SELECTION_AUDIT_DOWNLOAD: ${{ steps.download.outcome }}
+        run: bun scripts/selection-audit/audit.ts --mode nightly --nightly-results "$RUNNER_TEMP/nightly-results"

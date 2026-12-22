@@ -9,8 +9,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { load } from "../lib/vendor/js-yaml.mjs";
-import { chooseBase } from "../plugin/skills/drive-pr/scripts/lib/pr-conventions.ts";
-import { parsePrPolicy } from "../plugin/skills/drive-pr/scripts/lib/pr-policy.ts";
+import { chooseBase } from "../plugin/shared/drive/pr-conventions.ts";
+import { parsePrPolicy } from "../plugin/shared/drive/pr-policy.ts";
 
 const root = join(import.meta.dir, "..");
 const config = load(
@@ -54,12 +54,12 @@ describe("hub program base rule", () => {
     expect(chooseBase(baseRules, ["hub-1.0"], "main").base).toBe("main");
   });
 
-  test("the label taxonomy declares program:hub-1.0, at most one, not required", () => {
+  test("the label taxonomy declares program:hub-1.0, at most one, neither required nor recommended", () => {
     const program = taxonomy.categories.find((c) => c.id === "program");
     expect(program?.prefix).toBe("program:");
     expect(program?.max).toBe(1);
     expect(program?.required).toBeUndefined();
-    expect(program?.recommended).toBeUndefined();
+    expect(program?.recommended).toBe(false);
     expect(program?.labels?.map((l) => l.id)).toContain("hub-1.0");
   });
 });

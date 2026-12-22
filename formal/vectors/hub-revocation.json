@@ -1,0 +1,6 @@
+{
+  "initial": ["reserved", "possibly-started"],
+  "revoked": ["escalated", "escalated"],
+  "firstResolved": ["operator-resolved", "escalated"],
+  "bothResolved": ["operator-resolved", "operator-resolved"]
+}

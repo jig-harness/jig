@@ -1,0 +1,399 @@
+// Scope: direct dashboard dispatch (`OP-VIEW-21`, POST /feed/work/dispatch).
+// Authenticated browser sessions with `work.operate` reach the Hub's offer
+// machinery directly without waiting on the five-minute GitHub listing. When
+// the Hub already holds trusted up-to-date issue evidence and a known base
+// commit, dispatch completes even with the Hub's GitHub read budget exhausted.
+import type { WorkDispatchRequest } from "@jig/protocol/contract";
+import type { HubClock } from "../core/clock.ts";
+import { viewerValue } from "../identity/refusals.ts";
+import { sessionOf } from "../identity/viewer-handlers.ts";
+import type { ViewerSessions } from "../identity/viewer-sessions.ts";
+import type { GithubRepository, ManagedBase } from "../intake/index.ts";
+import { hostChoice } from "../program/host-choice.ts";
+import {
+  type InTurn,
+  type IssueSource,
+  issueWork,
+  pickupTerms,
+  repoName,
+  repositorySubject,
+  trackerBindingMatchesRepository,
+  trackerIssueWork,
+  trackerSubject,
+} from "../program/issue-offers.ts";
+import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
+import type { HubHandler, HubRequest } from "../server/types.ts";
+import type { RecoveredHubStorage } from "../storage/recovered.ts";
+import { sourceItemOf } from "../storage/work-id.ts";
+import { checkAuthority } from "./recovery-authority.ts";
+
+export interface WorkDispatchOptions {
+  readonly hub: RecoveredHubStorage;
+  readonly viewers: Pick<ViewerSessions, "verifyAccess">;
+  readonly source: IssueSource | undefined | (() => IssueSource | undefined);
+  readonly clock: Pick<HubClock, "wallMs">;
+  readonly random: (size: number) => Buffer;
+  readonly inTurn: InTurn;
+}
+
+const READ_MS = 10_000;
+
+function parseGitHubIssueWorkId(
+  workId: string,
+  forgeId: string,
+): { repositoryId: string; number: string } | undefined {
+  const parts = workId.split(":");
+  if (parts.length !== 4 || parts[0] !== "issue" || parts[1] !== forgeId)
+    return undefined;
+  const [, , repositoryId = "", number = ""] = parts;
+  if (!/^[1-9]\d{0,127}$/.test(repositoryId) || !/^[1-9]\d{0,15}$/.test(number))
+    return undefined;
+  return { repositoryId, number };
+}
+
+function dispatchTarget(workId: string, source: IssueSource) {
+  const github = parseGitHubIssueWorkId(workId, source.forgeId);
+  if (github) {
+    const { repositoryId, number } = github;
+    const repository = source.repositories.find(
+      (repo) => repo.repositoryId === repositoryId,
+    );
+    return (
+      repository && {
+        repository,
+        number,
+        issue: issueWork(source.forgeId, repositoryId, number),
+        label: source.pickupLabel,
+        linear: undefined,
+      }
+    );
+  }
+  const [, workspace, teamId, issueId] = workId.split(":");
+  const linear = source.linear;
+  if (
+    !linear ||
+    workspace !== linear.organizationId ||
+    !teamId ||
+    !issueId ||
+    !sourceItemOf(workId) ||
+    !workId.startsWith("issue:")
+  )
+    return undefined;
+  const target = linear.teams.find((team) => team.teamId === teamId);
+  if (!target) return undefined;
+  return {
+    repository: target.repository,
+    number: issueId,
+    issue: trackerIssueWork(workspace, teamId, issueId, {
+      sourceInstanceId: source.forgeId,
+      repositoryId: target.repository.repositoryId,
+    }),
+    label: linear.pickupLabel,
+    linear: {
+      subject: trackerSubject(workspace, teamId),
+      teamId,
+      issueId,
+      labelIssue: linear.labelIssue,
+      startOf: linear.startOf,
+    },
+  };
+}
+
+type DispatchTarget = NonNullable<ReturnType<typeof dispatchTarget>>;
+
+async function boundTarget(
+  source: IssueSource,
+  { repository, linear }: DispatchTarget,
+) {
+  const repo = await source.scope.check(
+    repositorySubject(source, repository),
+    true,
+  );
+  requireServed(repo);
+  if (!linear) return;
+  const team = await source.scope.check(linear.subject, true);
+  requireServed(team);
+  if (
+    !trackerBindingMatchesRepository(
+      team.trackerBinding,
+      source.forgeId,
+      repository,
+    )
+  )
+    throw new RequestRefusal("not-found");
+}
+
+/** A person accepts an issue out of Triage before anyone starts it. The Hub's
+ * evidence keeps Triage as a backlog, so Linear itself is asked. */
+const START_REFUSALS = {
+  triage: "effect-forbidden",
+  taken: "exclusivity-held",
+  closed: "attempt-closed",
+} as const;
+
+async function requireStartable(
+  { linear }: DispatchTarget,
+  signal: AbortSignal,
+) {
+  if (!linear) return;
+  const start = await linear.startOf?.(linear.teamId, linear.issueId, signal);
+  if (start === undefined) throw new RequestRefusal("dependency-unavailable");
+  if (start !== "ready") throw new RequestRefusal(START_REFUSALS[start]);
+}
+
+function requireServed<
+  T extends Awaited<ReturnType<IssueSource["scope"]["check"]>>,
+>(answer: T): asserts answer is Extract<T, { kind: "served" }> {
+  if (answer.kind === "outside") throw new RequestRefusal("not-found");
+  if (answer.kind === "unavailable")
+    throw new RequestRefusal("dependency-unavailable");
+}
+
+async function labelLinear(
+  target: DispatchTarget,
+  write: boolean,
+  signal: AbortSignal,
+): Promise<"confirmed" | "unconfirmed" | undefined> {
+  const { linear } = target;
+  if (!linear) return undefined;
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(2_000)]);
+  try {
+    return (await linear.labelIssue?.(
+      linear.teamId,
+      linear.issueId,
+      write,
+      deadline,
+    ))
+      ? "confirmed"
+      : "unconfirmed";
+  } catch {
+    // The durable offer succeeded. Changing the reply to a refusal would
+    // invite a second dispatch under a new key.
+    return "unconfirmed";
+  }
+}
+
+const DISPATCH_REFUSALS: Readonly<Record<string, RefusalCode>> = {
+  "work-held": "work-stopped",
+  "effect-forbidden": "effect-forbidden",
+  "already-offered": "exclusivity-held",
+  "already-claimed": "exclusivity-held",
+  "publication-unsettled": "exclusivity-held",
+  "attempt-closed": "attempt-closed",
+  "work-completed": "attempt-closed",
+  "already-published": "attempt-closed",
+  "attempts-exhausted": "budget-exhausted",
+  "stale-revision": "stale-revision",
+  "stale-evidence": "stale-revision",
+  "key-reused": "key-reused",
+  "quarantine-active": "quarantine-active",
+  "not-found": "not-found",
+  "not-bound": "not-found",
+  "outside-scope": "outside-scope",
+  "grant-stale": "grant-stale",
+  "deadline-passed": "deadline-passed",
+  "recovery-paused": "recovery-paused",
+};
+
+function mapDispatchRefusal(code: string): RequestRefusal {
+  if (code === "busy") return new RequestRefusal("hub-busy", 1_000);
+  return new RequestRefusal(
+    DISPATCH_REFUSALS[code] ?? "dependency-unavailable",
+  );
+}
+
+function accessFor(request: HubRequest) {
+  const proof = request.listener === "feed" ? "front" : "session";
+  const { access } = sessionOf(request);
+  if (
+    request.principal.kind !== proof ||
+    access.audience !== "browser" ||
+    access.principalKind !== "human" ||
+    (proof === "session" && !access.sessionHash) ||
+    !access.capabilities.includes("work.operate") ||
+    !access.capabilities.includes("work.read")
+  )
+    throw new RequestRefusal("outside-scope");
+  return access;
+}
+
+async function resolveBase(
+  hub: RecoveredHubStorage,
+  source: IssueSource,
+  repository: GithubRepository,
+  signal: AbortSignal,
+  nowMs: number,
+): Promise<ManagedBase> {
+  const base = await source.reader.base(repository, signal);
+  if (base.ok) return base.value;
+  if (source.reader.holdLabels?.(repository.repositoryId) === null)
+    await hub.recordRepoHoldLabels(
+      repository.repositoryId,
+      null,
+      source.reader.holdLabelsObservedAtMs?.(repository.repositoryId) ?? nowMs,
+    );
+  if (base.failure.code === "budget-exhausted") {
+    const known =
+      source.reader.knownBase?.(repository) ??
+      hub.knownRepoBase(
+        source.forgeId,
+        repository.repositoryId,
+        repository.baseBranch,
+      );
+    if (known) return known;
+  }
+  throw new RequestRefusal("dependency-unavailable");
+}
+
+function replyRecorded(
+  replyTo: string,
+  receipt: {
+    readonly requestId: string;
+    readonly requestRevision: number;
+    readonly state: "applied";
+    readonly recordedAtMs: number;
+  },
+  access: ReturnType<typeof accessFor>,
+  nowMs: number,
+  linearPickupLabel?: "confirmed" | "unconfirmed",
+) {
+  return {
+    status: 200,
+    ...(linearPickupLabel ? { linearPickupLabel } : {}),
+    message: {
+      kind: "request.recorded" as const,
+      v: 1 as const,
+      id: crypto.randomUUID(),
+      replyTo,
+      payload: {
+        ...receipt,
+        grantRevision: access.grantRevision,
+        grantExpiresAtMs: access.grantExpiresAtMs,
+        serverTimeMs: nowMs,
+      },
+    },
+  };
+}
+
+export function workDispatchActions(
+  options: WorkDispatchOptions,
+): Readonly<Record<"work.dispatch", HubHandler>> {
+  const { hub, viewers, clock, random, inTurn } = options;
+  const currentSource = () =>
+    typeof options.source === "function" ? options.source() : options.source;
+
+  async function ensureFresh(
+    source: IssueSource,
+    target: { partition: string; target: string },
+    signal: AbortSignal,
+  ) {
+    if (hub.readUpToDate(target)) return;
+    const refreshed = await source.refresher.refresh(target, signal, "pickup");
+    if (refreshed.kind === "absent") throw new RequestRefusal("not-found");
+    if (refreshed.kind === "refused") throw mapDispatchRefusal(refreshed.code);
+    if (refreshed.kind === "unread") throw mapDispatchRefusal(refreshed.reason);
+  }
+
+  return {
+    async "work.dispatch"(request) {
+      const access = accessFor(request);
+      await checkAuthority(hub, request.signal);
+      viewerValue(viewers.verifyAccess(access));
+      const message = request.message as WorkDispatchRequest;
+      const source = currentSource();
+      const target = source && dispatchTarget(message.payload.workId, source);
+      if (!source || !target) throw new RequestRefusal("not-found");
+      const { repository, number, issue, label } = target;
+      const repo = repoName(repository);
+      if (!access.repositories.includes(repo))
+        throw new RequestRefusal("not-found");
+
+      return await inTurn(async () => {
+        const replayed = hub.findViewerDispatchReplay(
+          access.principalId,
+          message,
+        );
+        if (replayed.kind === "conflict")
+          throw new RequestRefusal("key-reused");
+        if (replayed.kind === "prior") {
+          if (
+            !access.repositories.includes(replayed.repoId) ||
+            replayed.repoId !== repo
+          )
+            throw new RequestRefusal("not-found");
+          if (target.linear) await boundTarget(source, target);
+          return replyRecorded(
+            message.id,
+            replayed.receipt,
+            access,
+            clock.wallMs(),
+            await labelLinear(target, false, request.signal),
+          );
+        }
+        if (hub.quarantine().active)
+          throw new RequestRefusal("quarantine-active");
+        await boundTarget(source, target);
+        const free = hub.offerObstacle(issue.work);
+        if (!free.ok) throw mapDispatchRefusal(free.code);
+        const { host } = hostChoice(hub, clock.wallMs()).pick(
+          repo,
+          undefined,
+          issue.work.workId,
+        );
+        if (!host) throw new RequestRefusal("dependency-unavailable");
+        const signal = AbortSignal.any([
+          request.signal,
+          AbortSignal.timeout(READ_MS),
+        ]);
+        await ensureFresh(source, issue.source, signal);
+        await requireStartable(target, signal);
+        const { watermark } = hub.captureSourceTarget(issue.source);
+        if (watermark < 1) throw new RequestRefusal("not-found");
+        const base = await resolveBase(
+          hub,
+          source,
+          repository,
+          signal,
+          clock.wallMs(),
+        );
+        if (base.holdLabels !== undefined)
+          await hub.recordRepoHoldLabels(
+            repository.repositoryId,
+            base.holdLabels,
+            base.holdLabelsObservedAtMs ?? clock.wallMs(),
+          );
+        const offerId = random(16).toString("hex");
+        const decision = await hub.dispatchViewerWork(
+          {
+            ...pickupTerms(issue, host, {
+              offerId,
+              watermark,
+              repo,
+              number,
+              ...base,
+            }),
+            ...(label ? { addedLabel: label } : {}),
+          },
+          {
+            message,
+            access,
+            signal: request.signal,
+            verify: () => viewers.verifyAccess(access),
+          },
+        );
+        if (!decision.ok) throw mapDispatchRefusal(decision.code);
+        return replyRecorded(
+          message.id,
+          decision.receipt,
+          access,
+          clock.wallMs(),
+          await labelLinear(
+            target,
+            viewers.verifyAccess(access).ok,
+            request.signal,
+          ),
+        );
+      });
+    },
+  };
+}

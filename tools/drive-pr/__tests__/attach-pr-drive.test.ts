@@ -1,0 +1,452 @@
+/**
+ * The attach inside a drive: `drive.ts` attaches once it holds the tree's
+ * lock and the pull request's, so a tree another driver holds is never moved
+ * and a second driver of the PR never attaches; `DRIVE_PR_ATTACH` turns it
+ * off; and a round's commit made on a detached tree reaches the pull
+ * request's head branch.
+ */
+import { afterAll, describe, expect, test } from "bun:test";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  branchOf,
+  type Clone,
+  driveState,
+  makeClone,
+  leaveStagedMerge,
+  mergeOpenIn,
+  plantLiveLock,
+  worktreeLock,
+} from "./attach-pr-fixtures.ts";
+
+const clones: Clone[] = [];
+afterAll(() => {
+  for (const c of clones) rmSync(c.root, { recursive: true, force: true });
+});
+function fresh(): Clone {
+  const c = makeClone();
+  clones.push(c);
+  return c;
+}
+
+/** `drive.ts 42` in `tree`, its pass a no-op the arguments name PR 42 to. */
+function drive(c: Clone, tree: string, env: Record<string, string> = {}) {
+  Object.assign(c.env, env);
+  return c.script(tree, "drive.ts", "42", "--", "true", "42");
+}
+
+describe("drive.ts attaches under both its locks", () => {
+  test("and stops on the attach's refusal", () => {
+    const c = fresh();
+    const tree = c.tree("wt1");
+    writeFileSync(join(tree, "scratch.txt"), "left over\n");
+    const r = drive(c, tree);
+    expectSpawnExit(r, 2, "drive.ts");
+    expect(r.stderr).toContain("uncommitted changes");
+  });
+
+  test("and reaches its rounds over a merge left staged at the PR's head", () => {
+    const c = fresh();
+    const tree = c.tree("wt1");
+    c.git(tree, "switch", "-q", "feature");
+    leaveStagedMerge(c, tree);
+    const r = drive(c, tree);
+    // Past the attach: the fake forge answers nothing a gate asks.
+    expect(r.stderr).toContain("attach: PR #42 on 'feature'");
+    expect(r.stderr).not.toContain("uncommitted changes");
+    expect(mergeOpenIn(c, tree)).toBe(true);
+  });
+
+  test("and stops on a merge left staged behind a head that has moved on", () => {
+    const c = fresh();
+    const tree = c.tree("wt1");
+    c.git(tree, "switch", "-q", "feature");
+    leaveStagedMerge(c, tree);
+    const pusher = c.tree("pusher");
+    c.git(pusher, "fetch", "-q", "origin", "feature");
+    c.git(pusher, "checkout", "-q", "--detach", "FETCH_HEAD");
+    c.commit(pusher, "pushed.txt");
+    c.git(pusher, "push", "-q", "origin", "HEAD:feature");
+    const r = drive(c, tree);
+    expectSpawnExit(r, 2, "drive.ts");
+    expect(r.stderr).toContain("uncommitted changes");
+    expect(mergeOpenIn(c, tree)).toBe(true);
+  });
+
+  test("never moving a tree another PR's live driver holds", () => {
+    const c = fresh();
+    const tree = c.tree("wt1");
+    c.git(tree, "switch", "-q", "-c", "other");
+    plantLiveLock(c, worktreeLock(c, tree));
+    const r = drive(c, tree);
+    expectSpawnExit(r, 11, "drive.ts");
+    expect(branchOf(c, tree)).toBe("other");
+  });
+
+  test("leaving the tree as it is when a live driver holds the PR", () => {
+    const c = fresh();
+    const tree = c.tree("wt1");
+    const before = c.git(tree, "rev-parse", "HEAD");
+    plantLiveLock(c, "pr-drive-42");
+    const r = drive(c, tree);
+    expectSpawnExit(r, 11, "drive.ts");
+    // The PR's lock refuses before the attach runs.
+    expect(r.stderr).toContain("already holds the PR #42 lock");
+    expect(r.stderr).not.toContain("attach:");
+    expect(c.git(tree, "rev-parse", "HEAD")).toBe(before);
+  });
+
+  test("ending the drive's restart count when the PR is closed at the attach", () => {
+    const c = fresh();
+    const tree = c.tree("wt1");
+    const bumped = c.script(
+      tree,
+      "drive-state.ts",
+      "deadline-retries",
+      "42",
+      "--set",
+      "bump",
+    );
+    expectSpawnExit(bumped, 0, "drive-state.ts deadline-retries");
+    expect(driveState(c, tree).deadlineRetries).toBe(1);
+    c.pr({ state: "CLOSED" });
+    const r = drive(c, tree);
+    expectSpawnExit(r, 5, "drive.ts");
+    expect(r.stderr).toContain("not OPEN");
+    // A drive of the reopened PR is a new drive, with the whole budget.
+    expect(driveState(c, tree).deadlineRetries ?? 0).toBe(0);
+    // The clear ran as the driver's session, so no lease it took outlives
+    // the driver and blocks the next drive of this tree.
+    const leases = c.script(tree, "drive-state.ts", "lease", "42", "--all");
+    expectSpawnExit(leases, 0, "drive-state.ts lease");
+    expect(JSON.parse(leases.stdout)).toEqual([]);
+  });
+
+  test("reporting a restart count it could not clear, with the command that clears it", () => {
+    const c = fresh();
+    const tree = c.tree("wt1");
+    // A state root that is a plain file: the clear cannot write the state.
+    const notADir = join(c.root, "state-is-a-file");
+    writeFileSync(notADir, "");
+    const restart = join(
+      import.meta.dir,
+      "../../../packages/harness/src/skills/drive-pr/lib/driver/restart.ts",
+    );
+    const r = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `const { clearDeadlineRetries } = await import(${JSON.stringify(restart)});
+         process.exit((await clearDeadlineRetries("42")) ? 0 : 7);`,
+      ],
+      {
+        cwd: tree,
+        env: { ...c.env, DRIVE_PR_STATE_DIR: notADir },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(r, 7, "clearDeadlineRetries");
+    expect(r.stderr.toString()).toContain("clear it before re-arming PR #42: ");
+    expect(r.stderr.toString()).toContain("deadline-retries 42 --set clear");
+  });
+
+  test("refusing a PR number #42's own lock would not key", () => {
+    const c = fresh();
+    const tree = c.tree("wt1");
+    const before = c.git(tree, "rev-parse", "HEAD");
+    plantLiveLock(c, "pr-drive-42");
+    // GitHub reads `042` as #42; a lock keyed `042` would not exclude #42's
+    // live driver.
+    const r = c.script(tree, "drive.ts", "042", "--", "true", "042");
+    expectSpawnExit(r, 2, "drive.ts");
+    expect(r.stderr).toContain("write PR #42 as 42");
+    expect(r.stderr).not.toContain("attach:");
+    expect(c.git(tree, "rev-parse", "HEAD")).toBe(before);
+  });
+});
+
+test("CI repair merges an advanced base before checking the branch", () => {
+  const c = fresh();
+  c.pr({ baseRefName: "main" });
+  c.env.FAKE_GH_REPO = "example/app";
+  const baseTip = c.commit(c.primary, "gate.sh");
+  c.git(c.primary, "push", "-q", "origin", "main");
+  const tree = c.tree("wt1");
+  c.git(tree, "switch", "-q", "feature");
+
+  const ordinary = c.script(tree, "base-sync.ts", "42", "--json");
+  expectSpawnExit(ordinary, 0, "ordinary base-sync");
+  expect(JSON.parse(ordinary.stdout)).toMatchObject({ reason: "no-overlap" });
+
+  c.env.DRIVE_PR_ROUND_TASK = "ci-repair";
+  const repair = c.script(tree, "base-sync.ts", "42", "--json");
+  expectSpawnExit(repair, 0, "CI-repair base-sync");
+  expect(JSON.parse(repair.stdout)).toMatchObject({ action: "merged" });
+  expect(c.git(tree, "rev-parse", "HEAD^2")).toBe(baseTip);
+});
+
+describe("base sync on a clean conflict-resolve round", () => {
+  function advancedBase(content?: string) {
+    const c = fresh();
+    c.pr({ baseRefName: "main" });
+    c.env.FAKE_GH_REPO = "example/app";
+    if (content !== undefined)
+      writeFileSync(join(c.primary, "feature.txt"), content);
+    const baseTip = c.commit(c.primary, "base-only.txt");
+    c.git(c.primary, "push", "-q", "origin", "main");
+    const tree = c.tree("wt1");
+    c.git(tree, "switch", "-q", "feature");
+    const sync = () => c.script(tree, "base-sync.ts", "42", "--json");
+    return { c, tree, baseTip, sync };
+  }
+
+  test("only the repair attempts the conflicting merge and restores the tree", () => {
+    const { c, tree, sync } = advancedBase("from the base\n");
+    const ordinary = sync();
+    expectSpawnExit(ordinary, 0, "ordinary base-sync");
+    expect(JSON.parse(ordinary.stdout).reason).toBe("nothing-to-piggyback");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = sync();
+    expectSpawnExit(repair, 9, "conflict-resolve base-sync");
+    expect(repair.stderr).toContain("/jig:resolve-conflicts Step 1");
+    expect(repair.stderr).toContain("with base main on remote origin");
+    expect(repair.stderr).not.toContain("git merge ");
+    expect(mergeOpenIn(c, tree)).toBe(false);
+    expect(c.git(tree, "rev-parse", "HEAD")).toBe(c.head);
+    expect(c.git(tree, "status", "--porcelain")).toBe("");
+  });
+
+  test("commits a clean merge when both sides added the same file", () => {
+    const { c, tree, baseTip, sync } = advancedBase("feature.txt\n");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = sync();
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(JSON.parse(repair.stdout).action).toBe("merged");
+    expect(c.git(tree, "rev-parse", "HEAD^2")).toBe(baseTip);
+  });
+
+  test("reports the merge even without measured file overlap", () => {
+    const { c, tree } = advancedBase();
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = c.script(tree, "base-sync.ts", "42");
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(repair.stdout).toContain("base-sync: merged");
+    expect(repair.stdout).not.toContain("nothing to merge in");
+  });
+
+  test("refuses to merge a stale base after a failed fetch", () => {
+    const { c, tree, sync } = advancedBase("feature.txt\n");
+    c.git(c.remote, "update-ref", "-d", "refs/heads/main");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = sync();
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(JSON.parse(repair.stdout).reason).toBe("fetch-failed");
+    expect(c.git(tree, "rev-parse", "HEAD")).toBe(c.head);
+  });
+
+  test("discloses the stale measurement a failed fetch left, even under --check", () => {
+    const { c, tree } = advancedBase();
+    // The remote loses `main` once the base was pushed, so the fetch fails
+    // and every number is read off the stale local ref. `--check` stops
+    // before any merge, so the line that says the measurement is stale is
+    // the only thing that says it.
+    c.git(c.remote, "update-ref", "-d", "refs/heads/main");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const check = c.script(tree, "base-sync.ts", "42", "--check");
+    expectSpawnExit(check, 0, "base-sync --check");
+    expect(check.stdout).toContain("fetch FAILED");
+  });
+
+  test("converts the branch's changelog edits before a clean merge", () => {
+    const c = fresh();
+    c.pr({ baseRefName: "main" });
+    c.env.FAKE_GH_REPO = "example/app";
+    // The base carries the changelog skill's configuration.
+    mkdirSync(join(c.primary, ".config"), { recursive: true });
+    writeFileSync(
+      join(c.primary, ".config", "jig.yaml"),
+      "changelog:\n  file: CHANGELOG.md\n",
+    );
+    writeFileSync(
+      join(c.primary, "CHANGELOG.md"),
+      "# Changelog\n\n## [Unreleased]\n",
+    );
+    writeFileSync(
+      join(c.primary, "package.json"),
+      '{"name": "fixture", "version": "1.0.0"}\n',
+    );
+    c.git(c.primary, "add", "-A");
+    c.git(c.primary, "commit", "-qm", "configure the changelog");
+    c.git(c.primary, "push", "-q", "origin", "HEAD:main");
+    const tree = c.tree("wt1");
+    c.git(tree, "switch", "-q", "feature");
+    // The branch brings the base in and then edits Unreleased itself: a
+    // branch that predates the change-note model, which Step 1's conversion
+    // moves into a note before the merge.
+    c.git(tree, "fetch", "-q", "origin", "main");
+    c.git(tree, "merge", "-q", "--no-edit", "origin/main");
+    writeFileSync(
+      join(tree, "CHANGELOG.md"),
+      "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- the feature\n",
+    );
+    c.git(tree, "add", "-A");
+    c.git(tree, "commit", "-qm", "the feature's changelog entry");
+    c.git(tree, "push", "-q", "origin", "feature");
+    // The base advances over a file the branch does not touch, so the merge
+    // itself applies cleanly.
+    const baseTip = c.commit(c.primary, "base-only.txt");
+    c.git(c.primary, "push", "-q", "origin", "main");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = c.script(tree, "base-sync.ts", "42", "--json");
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(JSON.parse(repair.stdout).action).toBe("merged");
+    // The note was committed before the merge, and the branch's changelog
+    // edits are the base's again.
+    expect(c.git(tree, "rev-parse", "HEAD^2")).toBe(baseTip);
+    expect(
+      readdirSync(join(tree, "changes")).some((f) => f.startsWith("feature-")),
+    ).toBe(true);
+    expect(readFileSync(join(tree, "CHANGELOG.md"), "utf8")).not.toContain(
+      "the feature",
+    );
+  });
+
+  test("merges a stacked pull request from where it left its earlier base", () => {
+    const c = fresh();
+    c.pr({ baseRefName: "main" });
+    c.env.FAKE_GH_REPO = "example/app";
+    c.env.JIG_FORGE_BUDGET = "off";
+    const git = (cwd: string, ...args: string[]) => c.git(cwd, ...args);
+    // The stack's branch, and the pull request's on top of it.
+    git(c.primary, "switch", "-q", "-c", "stack");
+    writeFileSync(join(c.primary, "stack.txt"), "stack.txt\n");
+    git(c.primary, "add", "-A");
+    git(c.primary, "commit", "-qm", "the stack's change");
+    const stackTip = git(c.primary, "rev-parse", "HEAD");
+    git(c.primary, "push", "-q", "origin", "stack");
+    git(c.primary, "switch", "-q", "-c", "feature");
+    writeFileSync(join(c.primary, "feature.txt"), "feature.txt\n");
+    git(c.primary, "add", "-A");
+    git(c.primary, "commit", "-qm", "the pull request's change");
+    // The pull request's branch is rebuilt on `stack`, so the fixture's own
+    // `feature` tip is not an ancestor of it.
+    git(c.primary, "push", "-q", "-f", "origin", "feature");
+    git(c.primary, "switch", "-q", "main");
+    // The stack landed on main as one squashed commit.
+    writeFileSync(join(c.primary, "stack.txt"), "stack.txt\n");
+    git(c.primary, "add", "-A");
+    git(c.primary, "commit", "-qm", "stack (#6)");
+    const landed = git(c.primary, "rev-parse", "HEAD");
+    git(c.primary, "push", "-q", "origin", "main");
+    // The forge records the retarget from `stack` onto `main`, and #6 landing
+    // it there as `landed`.
+    c.env.FAKE_GH_GRAPHQL = JSON.stringify({
+      base: "main",
+      retargets: [
+        {
+          previousRefName: "stack",
+          currentRefName: "main",
+          createdAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      landings: [
+        {
+          number: 6,
+          headRefOid: stackTip,
+          mergedAt: "2026-12-01T00:00:00Z",
+          mergeCommit: { oid: landed },
+        },
+      ],
+    });
+    const tree = c.tree("wt1");
+    git(tree, "switch", "-q", "feature");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = c.script(tree, "base-sync.ts", "42", "--json");
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(JSON.parse(repair.stdout).action).toBe("merged");
+    // The merge compared from where this branch left `stack`, and its message
+    // records that base.
+    expect(git(tree, "rev-parse", "HEAD^2")).toBe(landed);
+    expect(git(tree, "log", "-1", "--format=%B")).toContain(
+      "earlier base stack",
+    );
+  });
+});
+
+describe("base-sync.ts over a merge left open", () => {
+  /** A tree on the PR's head branch holding a staged merge, and `base-sync.ts` run in it. */
+  function baseSync(env: Record<string, string>) {
+    const c = fresh();
+    c.pr({ baseRefName: "main" });
+    Object.assign(c.env, { FAKE_GH_REPO: "example/app", ...env });
+    const tree = c.tree("wt1");
+    c.git(tree, "switch", "-q", "feature");
+    leaveStagedMerge(c, tree);
+    const r = c.script(tree, "base-sync.ts", "42");
+    expect(mergeOpenIn(c, tree)).toBe(true);
+    return r;
+  }
+
+  test("sends a conflict-resolve round to finish or restart it", () => {
+    const r = baseSync({ DRIVE_PR_ROUND_TASK: "conflict-resolve" });
+    expectSpawnExit(r, 3, "base-sync.ts");
+    expect(r.stderr).toContain("unconcluded git operation (MERGE_HEAD)");
+    expect(r.stderr).toContain("finish that merge, or abort it and start over");
+  });
+
+  test("tells any other caller to validate and conclude the merge it inherits, or abort it", () => {
+    const r = baseSync({});
+    expectSpawnExit(r, 3, "base-sync.ts");
+    expect(r.stderr).toContain("The round inherits it");
+    expect(r.stderr).toContain("round-plan.ts (it plans an open merge)");
+    expect(r.stderr).toContain("git merge --abort");
+  });
+});
+
+describe("DRIVE_PR_ATTACH", () => {
+  test("off drives the tree as it stands", () => {
+    const c = fresh();
+    const tree = c.tree("wt1");
+    writeFileSync(join(tree, "scratch.txt"), "left over\n");
+    plantLiveLock(c, "pr-drive-42");
+    const r = drive(c, tree, { DRIVE_PR_ATTACH: "off" });
+    // No attach refusal over the dirty tree: the PR lock is what stops it.
+    expectSpawnExit(r, 11, "drive.ts");
+    expect(r.stderr).not.toContain("attach:");
+    expect(branchOf(c, tree)).toBe("");
+  });
+
+  test("refuses a value other than on or off", () => {
+    const c = fresh();
+    const r = drive(c, c.tree("wt1"), { DRIVE_PR_ATTACH: "maybe" });
+    expectSpawnExit(r, 2, "drive.ts");
+    expect(r.stderr).toContain("DRIVE_PR_ATTACH must be on or off");
+  });
+});
+
+describe("a round on a detached tree", () => {
+  test("commits on the detached head and pushes it to the PR's head branch", () => {
+    const c = fresh();
+    const holder = c.tree("holder");
+    c.git(holder, "switch", "-q", "feature");
+    const tree = c.tree("wt1");
+    expectSpawnExit(c.attach(tree, "42"), 0, "attach");
+    const fix = c.commit(tree, "fix.txt");
+    expect(branchOf(c, tree)).toBe("");
+    const pushed = c.script(tree, "guarded-push.ts", "42");
+    expectSpawnExit(pushed, 0, "guarded-push.ts");
+    const remoteHead = c.git(c.remote, "rev-parse", "refs/heads/feature");
+    expect(remoteHead).toBe(fix);
+    // The tree still names its PR: its head descends from the attached one.
+    const rounds = c.script(tree, "drive-state.ts", "rounds");
+    expectSpawnExit(rounds, 0, "drive-state.ts rounds");
+  });
+});

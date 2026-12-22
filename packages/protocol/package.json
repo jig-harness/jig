@@ -4,10 +4,47 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./contract": "./src/contract/entry.ts",
+    "./worker-file-schemas": "./src/worker-file-schemas.ts",
+    "./worker-files": "./src/worker-files.ts",
+    "./host-proof": "./src/host-proof.ts",
+    "./hub-client": "./src/hub-client.ts",
+    "./enrollment-file": "./src/enrollment-file.ts",
+    "./enrollment-failure": "./src/enrollment-failure.ts",
+    "./effect-journal": "./src/effect-journal.ts",
+    "./merge-readiness": "./src/merge-readiness.ts",
+    "./package-digest": "./src/package-digest.ts",
+    "./token-file": "./src/token-file.ts",
+    "./protected-paths": "./src/protected-paths.ts",
+    "./hold-labels": "./src/hold-labels.ts",
+    "./publication-preview": "./src/publication-preview.ts",
+    "./repo-icon": "./src/repo-icon.ts",
+    "./attempt-branch": "./src/attempt-branch.ts",
+    "./hub-mark": "./src/hub-mark.ts",
+    "./earlier-line": "./src/earlier-line.ts",
+    "./rolling-upgrade": "./src/rolling-upgrade/index.ts",
+    "./rolling-upgrade-host": "./src/rolling-upgrade/host-messages.ts",
+    "./rolling-upgrade-viewer": "./src/rolling-upgrade/viewer-messages.ts",
+    "./delivered-usage": "./src/delivered-usage.ts",
+    "./health-totals": "./src/health-totals.ts",
+    "./health-use": "./src/health-use.ts",
+    "./work-rounds": "./src/work-rounds.ts",
+    "./web-push": "./src/web-push.ts",
+    "./bindings/browser": "./src/bindings/browser.ts",
+    "./bindings/host": "./src/bindings/host.ts",
+    "./bindings/integration": "./src/bindings/integration.ts",
+    "./bindings/cli": "./src/bindings/cli.ts",
+    "./bindings/mcp": "./src/bindings/mcp.ts",
+    "./bindings/worker": "./src/bindings/worker.ts",
+    "./bindings/admin": "./src/bindings/admin.ts",
+    "./binding-runtime": "./src/contract/binding-runtime.ts"
   },
   "scripts": {
     "generate": "bun scripts/generate.ts && bun ../../tools/packages/task.ts generate",
     "typecheck": "bun ../../tools/packages/task.ts typecheck"
+  },
+  "dependencies": {
+    "typebox": "1.4.9"
   }
 }

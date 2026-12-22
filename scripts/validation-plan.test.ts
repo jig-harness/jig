@@ -1,8 +1,15 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";
 import { readCatalog } from "./change-areas.ts";
 
 const root = resolve(import.meta.dir, "..");
@@ -40,7 +47,7 @@ test("the configured review command accepts Jig's catalog and runs the full gate
   );
   const result = run(
     root,
-    ".config/jig.yaml\nplugin/skills/drive-pr/scripts/drive.ts\n",
+    ".config/jig.yaml\npackages/harness/src/skills/drive-pr/drive.ts\n",
   );
   expectSpawnExit(result, 0);
   const plan = JSON.parse(result.stdout.toString());
@@ -66,31 +73,126 @@ test("a documentation-only change's plan names no test run", () => {
 });
 
 test("a change to one skill runs that skill's own tests beside the quick gates", () => {
-  const plan = jigPlan("plugin/skills/explain/scripts/sheet.ts");
+  const plan = jigPlan("packages/harness/src/skills/explain/sheet.ts");
   expect(plan.profiles).toEqual(["area"]);
-  // The quick gates hold the typecheck and every generated-file check.
+  // The quick gates hold the typecheck and every generated-file check. The
+  // harness that holds the script has its own checks, and the tests naming its
+  // files elsewhere run too, as CI's legs select them.
   expect(plan.localChecks).toEqual([
     "bun run gates --fast",
-    "bun run test ./plugin/skills/explain/ ./plugin/shared/__tests__/",
+    "bun run test ./tools/packages/harness/explain/ ./plugin/shared/__tests__/",
+    "bun run test ./tools/packages/ ./tools/design/",
+    "bun run test ./tools/packages/",
+    "bun run test ./scripts/area-validation-jig-routing.test.ts ./scripts/validation-plan.test.ts",
   ]);
   expect(plan.verificationChecks).not.toContain("bun run gates");
   expect(plan.verificationChecks).toContain(
-    "bun run test ./plugin/skills/explain/ ./plugin/shared/__tests__/",
+    "bun run test ./tools/packages/harness/explain/ ./plugin/shared/__tests__/",
   );
   // A generator whose source the change touches is owed a run.
-  const dashboard = jigPlan("dashboard/src/main.tsx");
-  expect(dashboard.localChecks[0]).toBe("bun dashboard/build.ts");
-  expect(dashboard.verificationChecks).toContain(
-    "bun dashboard/build.ts --check",
+  const generated = jigPlan("plugin/shared/repo-commands.ts");
+  expect(generated.localChecks).toContain("bun tools/protocol/generate.ts");
+  expect(generated.verificationChecks).toContain(
+    "bun tools/protocol/generate.ts --check",
   );
 });
 
 test("a file no area matches, or code no area's own tests cover, runs the full gates", () => {
-  for (const file of ["stray-file.xyz", "plugin/jig.ts"]) {
-    const plan = jigPlan("plugin/skills/explain/scripts/sheet.ts", file);
+  for (const file of ["stray-file.xyz", "plugin/gc/bunfig.toml"]) {
+    const plan = jigPlan("packages/harness/src/skills/explain/sheet.ts", file);
     expect(plan.profiles).toContain("deep");
     expect(plan.localChecks).toEqual(["bun run gates"]);
     expect(plan.verificationChecks).toEqual(["bun run gates"]);
+  }
+});
+
+test("a change to a shared test preload runs the full gates through the configured command", () => {
+  for (const file of [
+    "lib/test-tmpdir-bun-preload.ts",
+    "lib/test-reap-children-bun-preload.ts",
+  ]) {
+    const plan = jigPlan(file);
+    expect(plan.profiles).toContain("deep");
+    expect(plan.localChecks).toEqual(["bun run gates"]);
+    expect(plan.verificationChecks).toEqual(["bun run gates"]);
+  }
+});
+
+test("a change to a shared module names the tests that reach it outside its own tests", () => {
+  // plugin/shared/evidence-record.ts is exercised by a tools/ test its own
+  // tests do not hold; the plan must name that test, since a dispatched
+  // gates run may narrow its own selection and leave the rest to CI.
+  const plan = jigPlan("plugin/shared/evidence-record.ts");
+  for (const checks of [plan.localChecks, plan.verificationChecks])
+    expect(
+      checks.some(
+        (check) =>
+          check.startsWith("bun run test ") &&
+          check.split(" ").includes("./tools/packages/build.test.ts"),
+      ),
+    ).toBe(true);
+});
+
+test("a shared module reached by more tests than a printed plan can name runs the full gates within a repository command's output", () => {
+  // plugin/shared/outbound/budget.ts reaches well over a thousand tests:
+  // named twice, they would outgrow what a plan reader accepts.
+  const result = run(root, "plugin/shared/outbound/budget.ts\n");
+  expectSpawnExit(result, 0);
+  expect(result.stdout.byteLength).toBeLessThan(REPO_COMMAND_MAX_OUTPUT_BYTES);
+  const plan = JSON.parse(result.stdout.toString()).validation;
+  expect(plan.localChecks).toEqual(["bun run gates"]);
+  expect(plan.verificationChecks).toEqual(["bun run gates"]);
+});
+
+test("a preload whose link target the change deleted runs the full gates through the configured command", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-startup-plan-"));
+  try {
+    mkdirSync(join(dir, ".config"));
+    mkdirSync(join(dir, "lib"));
+    writeFileSync(
+      join(dir, ".config/change-areas.yaml"),
+      `profiles:
+  area: {localChecks: [make quick], verificationChecks: [make quick]}
+  deep: {localChecks: [make all], verificationChecks: [make all]}
+areas:
+  lib:
+    title: Library
+    category: library
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    paths: ['lib/**', 'bunfig.toml']
+    validation: {profile: area, ownTests: "bun run test ./lib/"}
+`,
+    );
+    writeFileSync(
+      join(dir, "bunfig.toml"),
+      '[test]\npreload = ["./lib/preload.ts"]\n',
+    );
+    writeFileSync(join(dir, "lib/target.ts"), "export const x = 1;\n");
+    symlinkSync("target.ts", join(dir, "lib/preload.ts"));
+    for (const args of [
+      ["init", "-q"],
+      ["add", "-A"],
+      [
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-qm",
+        "seed",
+      ],
+    ])
+      expectSpawnExit(Bun.spawnSync(["git", ...args], { cwd: dir }), 0);
+    rmSync(join(dir, "lib/target.ts"));
+    const result = run(dir, "lib/target.ts\n");
+    expectSpawnExit(result, 0);
+    const plan = JSON.parse(result.stdout.toString()).validation;
+    expect(plan.profiles).toContain("deep");
+    expect(plan.localChecks).toEqual(["make all"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -149,3 +251,28 @@ areas:
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+for (const file of [
+  "formal/JigFormal/Obligation.lean",
+  "formal/JigFormal/Obligations.lean",
+  "formal/JigFormal/DrivePr/LeaseFencing.lean",
+  "formal/Main.lean",
+  "plugin/shared/liveness.ts",
+  "plugin/shared/__tests__/liveness.test.ts",
+  "scripts/validation-plan.test.ts",
+  "design/prototypes/relay-dashboard/src/model.test.tsx",
+  "tools/formal/drive-pr-lease-conformance.test.ts",
+  ".github/workflows/gates.yml",
+  "formal/lean-toolchain",
+  "formal/lean-toolchain.sha256",
+  ".claude/skills/proof-review/SKILL.md",
+  ".config/change-areas.yaml",
+]) {
+  test(`proof review is required for ${file} alone`, () => {
+    const result = run(root, `${file}\n`);
+    expectSpawnExit(result, 0);
+    const plan = JSON.parse(result.stdout.toString());
+    expect(plan.areas).toContain("proof-obligations");
+    expect(plan.reviewSkills).toContain("proof-review");
+  });
+}

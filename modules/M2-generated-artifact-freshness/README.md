@@ -185,7 +185,12 @@ human act ([M7](../M7-pr-lifecycle-review/README.md)).
 This is the "every push to the integration branch" row of M13's
 [placement rule](../M13-pipeline-economy/README.md#6-place): an artifact
 with a required drift check keeps it on every pull request, and the run
-after the merge is its backstop. The actions the workflow uses are pinned to immutable revisions
+after the merge is its backstop. When no consumer requires the derived file
+at rest, the module's first preference—do not commit it—removes the
+concurrent-merge staleness class altogether: Jig retired its legacy
+committed dispatch dashboard bundle (`plugin/dispatch/dashboard-page/index.html`)
+on the hosted-hub line so Relay (`packages/app`) builds from source at build
+and release time with no committed HTML bundle. The actions the workflow uses are pinned to immutable revisions
 ([M1](../M1-gates-enforcement-ladder/README.md), third-party automation
 integrity), which M13's
 [workflow-convention lint](../M13-pipeline-economy/reference/workflow-conventions/README.md#pinned-uses)
@@ -286,8 +291,9 @@ so a reviewer applies it where the lint's shape test cannot.
 1. Declare every derived file in the repository once, with its outputs, its
    source, its regenerate command and its check, in one inventory
    ([`templates/generated-files.yaml`](templates/generated-files.yaml), or
-   the change-area catalog's `generated:` entries), and state that derived
-   files are never edited by hand; give each derived file a generated-file
+   the change-area catalog's `generated:` entries). A generated
+   `.generated-tree` output declares every repository file under its
+   directory. State that derived files are never edited by hand; give each derived file a generated-file
    header naming its regenerate command, or, where its format cannot carry
    one (JSON, a vendored file pinned by its hash), say in its inventory
    entry that it is not edited by hand. This is **Lite**.

@@ -87,7 +87,7 @@ edit could not be saved or the saved copy is unreadable, it closes admission
 on every account instead; a directory that accepts no write at all is the
 one case it cannot record for later reads. The machine file must always
 validate.
-[Host-local dispatch settings](../../plugin/CONFIGURATION.md#host-local-dispatch-settings)
+[Host-local dispatch settings](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#host-local-dispatch-settings)
 
 ### 1. A person's profile is host-local, beside the machine file (ruling 1A)
 
@@ -284,7 +284,7 @@ The repository has no decision-rules catalog, so each check below is held
 by the code that implements it, in its own tests:
 
 - **`serve[]` key strictness**: the machine-file reader
-  (`plugin/dispatch/lib/serve-config.ts`) refuses every key but `name`,
+  (`plugin/shared/machine-file/serve-config.ts`) refuses every key but `name`,
   `forge`, `tracker` and, as each ships, `chat.slack` and `profile`. A
   preference key in `serve[]` fails the reader's tests.
 - **One schedule parser**: once `schedule.ts` exists, a check fails any

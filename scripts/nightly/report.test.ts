@@ -16,7 +16,13 @@ afterAll(() => {
   for (const path of temporary) rmSync(path, { recursive: true, force: true });
 });
 
-const job = (name: string, conclusion: string, minutes = 10): Job => ({
+let nextJobId = 1;
+const job = (
+  name: string,
+  conclusion: string,
+  minutes = 10,
+): Job & { id: number } => ({
+  id: nextJobId++,
   name,
   status: "completed",
   conclusion,
@@ -130,7 +136,7 @@ describe("the nightly run's report", () => {
           verdict: "passed",
           stale: [
             {
-              file: "plugin/dispatch/__tests__/a.test.ts",
+              file: "plugin/example/__tests__/a.test.ts",
               name: "notifies `once`",
               issue: "#818",
             },
@@ -141,7 +147,7 @@ describe("the nightly run's report", () => {
     expect(red).toBe(false);
     expect(text).toContain("passed.");
     expect(text).toContain(
-      "Remove these entries from `.config/nightly-baseline.yaml`:\n\n- `plugin/dispatch/__tests__/a.test.ts`: `` notifies `once` `` on macos (#818)",
+      "Remove these entries from `.config/nightly-baseline.yaml`:\n\n- `plugin/example/__tests__/a.test.ts`: `` notifies `once` `` on macos (#818)",
     );
     expect(text).not.toContain("| Job |");
   });
@@ -293,7 +299,12 @@ describe("the nightly run's report", () => {
           stderr: "",
         };
       };
-    const running = { name: "report", status: "in_progress", conclusion: null };
+    const running = {
+      id: 999,
+      name: "report",
+      status: "in_progress",
+      conclusion: null,
+    };
     expect(
       listJobs(listing([job("gates (macos)", "failure"), running]), env).map(
         (j) => j.name,

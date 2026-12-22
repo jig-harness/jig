@@ -78,15 +78,18 @@ with the review.
 | [Threads for the dispatch dashboard](addresses.md) | 42 |
 | [The dispatch dashboard, including required phone access](dispatch-dashboard.md) and the [approved Hub and Dispatch prototype](prototypes/relay-dashboard/README.md) | 42 |
 | [The hub, a shared control plane for many dispatchers](control-plane.md) | 49 |
-| [The hosted hub](hosted-hub.md), with chapters on [interfaces and integrations](hub-interfaces.md), [protocol examples](hub-protocol-examples.md), [communication protocol (Stage 2)](hub-protocol/README.md), [Stage 3b dashboard inputs](hub-protocol/dashboard-ux-inputs.md), [data and deployment](hub-data.md), [reliability](hub-reliability.md) and [verification](hub-verification.md) | 33, 42, 49, proposed extension |
+| [The hosted hub](hosted-hub.md), with chapters on [interfaces and integrations](hub-interfaces.md), [protocol examples](hub-protocol-examples.md), [communication protocol (Stage 2)](hub-protocol/README.md), [Stage 3b dashboard inputs](hub-protocol/dashboard-ux-inputs.md), [data and deployment](hub-data.md), [reliability](hub-reliability.md) and [verification](hub-verification.md), with its [test-only controller inventory](hub-controllers/README.md) | 33, 42, 49, proposed extension |
 | [Expanding the hosted Hub after activation](post-hub.md), with [operations](post-hub-operations.md), [policy](post-hub-policy.md), [merge rules](post-hub-merge.md), [accounts and shared tools](post-hub-providers.md) and [notebooks](post-hub-experience.md) | 33, 42, 49, 59, 60 and 63, proposed extensions |
 | [Rolling upgrades after Hub activation](hub-rolling-upgrades.md) | 49, proposed extension |
 | [Hosted hub technology choices and experiments](hub-stack/README.md) covering [observability](hub-observability.md), [resilience](hub-resilience.md) and [application boundaries](hub-application.md) | 33, 42, 49, proposed extension |
+| [Mobile access and notifications for the hosted Hub](hub-mobile.md) | 33, 42, 49 and 63, PWA shell built; Web Push proposed |
 | [Delivery Units and delivery economics](hub-delivery-units.md) | 49, proposed measurement study |
+| [Merging from the dashboard](merge-from-dashboard.md), with [every state and its words](merge-from-dashboard-words.md) | 33, 42, 49, proposed extension |
 | [Managed review](hub-managed-review.md) | 49 and 60, proposed integration |
 | [Verification of a change](hub-verification-assessment.md) | 49, proposed assessment study |
 | [Quality of a change](hub-quality-assessment.md) | 49, proposed assessment study |
 | [Sharing one account's slots across hosts](hub-slot-pools.md) | 49, proposed extension |
+| [Hosts as capacity, which host takes work and who sees it](hub-hosts-as-capacity.md) | 49, proposed extension |
 | [Enterprise hub authentication and per-contributor dispatch](hub-enterprise-auth.md) | 63 |
 | [Workload identity and isolated execution](hub-workload-identity-research.md) | 49 and 63, research for after cutover |
 | [The line in a team's chat](chat.md) | 54 |

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { verifyPreconditions } from "./check-external-preconditions.ts";
 import type { TrackerPort } from "../modules/M10-environments-deploy/reference/external-preconditions/reconcile.ts";
 import { branchProtection } from "../modules/M10-environments-deploy/reference/external-preconditions/branch-protection.ts";
-import type { GhApi } from "../plugin/skills/changelog/scripts/github-rules.ts";
+import type { GhApi } from "../packages/harness/src/skills/changelog/github-rules.ts";
 
 function tracker() {
   const calls: string[] = [];

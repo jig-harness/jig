@@ -112,4 +112,4 @@ check does not say that it does.
 | `settings-map.ts` | The settings that are probed |
 | `settings-entry.ts`, `settings-reference.ts` | The `configuration_reference` evidence |
 | `settings-closure.ts`, `settings-observed.ts`, `settings-behavior.ts` | The `setting_behavior` evidence |
-| `settings-probe.ts`, `settings-probe-review.ts`, `settings-probe-steward.ts` | The programs that call the past code in the sandbox |
+| `settings-probe.ts`, `settings-probe-schedule.ts` | The programs that call the past code in the sandbox |

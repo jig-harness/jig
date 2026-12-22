@@ -38,14 +38,16 @@ bun tools/review-capacity/study.ts --log <files…> \
 bun tools/review-capacity/study.ts --scenario recovery
 ```
 
-The host keeps the copies in `~/.local/state/jig/dispatch/`. Give the log
+The dispatcher in the frozen release on `main` keeps the copies in
+`~/.local/state/jig/dispatch/`; this checkout has no dispatcher to write
+or print them. Give the log
 from before the release that began logging needs (0.314.0) as well, or the
 study cannot know which needs were already open when its rows begin, and
 judges no pickup clear. Any usage error prints the full option list.
 
 | Option | Default | What it sets |
 | --- | --- | --- |
-| `--log <file>…` | | The log's text copies (`log-<yyyy-mm>.jsonl`, or the output of `jig dispatch log --jsonl`) |
+| `--log <file>…` | | The log's text copies (`log-<yyyy-mm>.jsonl`, or the output of `jig dispatch log --jsonl` run from `main`'s release) |
 | `--scenario <name>` | | A demonstration instead of a log: `growing`, `burst`, `recovery` |
 | `--forge <file>` | none | Forge facts, below |
 | `--from`, `--to` | the fortnight up to the last row | The window |

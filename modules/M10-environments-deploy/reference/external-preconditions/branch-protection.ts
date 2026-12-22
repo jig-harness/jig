@@ -9,8 +9,8 @@ import {
   sourceOf,
   type GhApi,
   type Source,
-} from "../../../../plugin/skills/changelog/scripts/github-rules.ts";
-import { evaluateAccess } from "../../../../plugin/skills/changelog/scripts/release-access.ts";
+} from "../../../../packages/harness/src/skills/changelog/github-rules.ts";
+import { evaluateAccess } from "../../../../packages/harness/src/skills/changelog/release-access.ts";
 import { ghProcess, withinDeadline, type GhTransport } from "./deadline.ts";
 import {
   PreconditionError,

@@ -29,7 +29,7 @@ the merged pull request's description:
 - **No statement**: owed. File the re-evaluation the pull request skipped:
   does `plugin/skills/audit/config-schema.yaml` list each field the merge
   added, do the criteria and their probes still describe the practice, does
-  `plugin/skills/audit/scripts/config-fit.ts` check what the change made checkable.
+  `packages/harness/src/skills/audit/config-fit.ts` check what the change made checkable.
 - **The merge targeted criteria** (it built or changed a practice an
   existing criterion scores): the record `.config/jig-audit.yaml` keeps the
   scores of the commit it audited, so the next audit (`/jig:audit`) is what

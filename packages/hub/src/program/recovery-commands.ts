@@ -1,0 +1,175 @@
+import { isAbsolute } from "node:path";
+import { existsSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createSystemClock } from "../adapters/system-clock.ts";
+import type { LogInput } from "../core/log-record.ts";
+import { subjectKey } from "../core/source-bindings/subjects.ts";
+import { writeBackup } from "../storage/backup.ts";
+import { contention, type Queries } from "../storage/connection.ts";
+import { sourceBindingReads } from "../storage/source-bindings.ts";
+import { measurePackage } from "./artifacts.ts";
+import { type Config, readConfig } from "./config.ts";
+import { checked, diagnostic, primary, Refusal } from "./failure.ts";
+import { connectRecovery, connectRehearsal } from "./recovery.ts";
+import { verifyBindings } from "./restore-bindings.ts";
+import { unconfirmedOwners } from "./source-binding-commands.ts";
+import { configuredSubjects } from "./sources-config.ts";
+
+// Only closed codes, scrubbed causes and names from the operator's own
+// configuration reach this log, so a command prints them as they are.
+const logger = {
+  log: ({ event, fields }: LogInput) =>
+    console.error(JSON.stringify({ event, ...fields })),
+};
+
+const BACKUP_TRIES = 4;
+const BACKUP_RETRY_MS = 200;
+
+function isBackupContention(error: unknown): boolean {
+  const failure = primary(error);
+  if (failure instanceof Refusal)
+    return failure.code === "hub-busy" || failure.code === "log-busy";
+  return contention(failure) !== undefined;
+}
+
+function mapBackupFailure(error: unknown): Refusal {
+  if (isBackupContention(error)) return Refusal.busy(error);
+  const failure = primary(error);
+  return failure instanceof Refusal
+    ? failure
+    : new Refusal("storage-unavailable", error);
+}
+
+async function tryWriteBackup(
+  config: Config,
+  target: string,
+): Promise<Refusal | undefined> {
+  try {
+    await writeBackup(config.storage, target, (copy) =>
+      connectRehearsal(config.recovery, copy, logger),
+    );
+    return undefined;
+  } catch (error) {
+    const failure = mapBackupFailure(error);
+    if (failure.code !== "hub-busy") throw failure;
+    return failure;
+  }
+}
+
+async function writeBackupRetrying(config: Config, target: string) {
+  for (let attempt = 1; attempt <= BACKUP_TRIES; attempt++) {
+    const busy = await tryWriteBackup(config, target);
+    if (!busy) return;
+    if (attempt === BACKUP_TRIES) throw busy;
+    await sleep(BACKUP_RETRY_MS * attempt);
+  }
+}
+
+/** Write a backup that `restore` can open, as a rehearsal proves first. */
+async function backup(config: Config, target: string | undefined) {
+  if (!target || !isAbsolute(target))
+    throw new Refusal(
+      "invalid-configuration",
+      undefined,
+      "give the backup an absolute path",
+    );
+  if (existsSync(target)) throw new Refusal("backup-exists");
+  await writeBackupRetrying(config, target);
+}
+
+/** Which configured sources the restored store will answer for itself. */
+function keptAfter(sources: NonNullable<Config["sources"]>, db: Queries) {
+  const { storedSource } = sourceBindingReads(db);
+  return new Set(
+    configuredSubjects(sources)
+      .filter((subject) => storedSource(subject, 0))
+      .map(subjectKey),
+  );
+}
+
+/** Open the copy at the database path as a backup. Every source binding is
+ * verified first. The new epoch, authority generation and quarantine are
+ * committed before this returns, and it opens no listener. */
+async function restore(config: Config) {
+  const { storage, sources } = config;
+  if (
+    checked("package-incompatible", measurePackage) !==
+    config.expectedPackageDigest
+  )
+    throw new Refusal("package-incompatible");
+  if (!existsSync(storage.databasePath))
+    throw new Refusal("unprovisioned-database");
+  const clock = createSystemClock();
+  let refusedSources: readonly string[] = [];
+  let kept: ReadonlySet<string> = new Set();
+  await using restored = await connectRecovery(
+    config.recovery,
+    storage,
+    clock,
+    logger,
+    "restore",
+    {
+      // The log can hold an owner's first binding that the backup lacks.
+      onRehearsed(db) {
+        if (sources) kept = keptAfter(sources, db);
+      },
+      async beforeFence() {
+        if (!sources) return;
+        refusedSources = await verifyBindings({
+          config: sources,
+          instanceId: storage.instance.instanceId,
+          clock,
+          fetch: (url, init) => fetch(url, init),
+          log: logger.log,
+          keptHere: (subject) => kept.has(subjectKey(subject)),
+        });
+      },
+    },
+  );
+  const { recoveryEpoch, quarantineEndsAtMs } = restored.recovery;
+  const { authorityGeneration } = restored;
+  console.log(
+    JSON.stringify({
+      restored: {
+        recoveryEpoch,
+        authorityGeneration,
+        quarantineEndsAtMs,
+        refusedSources,
+        unconfirmedOwners: sources
+          ? unconfirmedOwners(sources, restored.authority)
+          : [],
+      },
+    }),
+  );
+}
+
+type RecoveryCommand = "backup" | "restore";
+
+export function isRecoveryCommand(
+  name: string | undefined,
+): name is RecoveryCommand {
+  return name === "backup" || name === "restore";
+}
+
+export async function runRecoveryCommand(
+  command: RecoveryCommand,
+  args: readonly string[],
+) {
+  try {
+    const [file, target] = args;
+    if (!file || args.length !== (command === "backup" ? 2 : 1))
+      throw new Refusal(
+        "invalid-configuration",
+        undefined,
+        "expected backup <configuration> <file> or restore <configuration>",
+      );
+    const config = checked("invalid-configuration", () =>
+      readConfig(file, "start"),
+    );
+    if (command === "backup") await backup(config, target);
+    else await restore(config);
+  } catch (error) {
+    console.error(diagnostic(error));
+    process.exitCode = 1;
+  }
+}

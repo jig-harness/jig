@@ -1,0 +1,360 @@
+import { sql } from "drizzle-orm/sql";
+import {
+  changed,
+  first,
+  HubStorageError,
+  identifier,
+  type Queries,
+  refuse,
+  safeInteger,
+  storedInteger,
+  unchanged,
+} from "./connection.ts";
+import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
+import { grantContinues } from "./enrollment-records.ts";
+import { followupOfAttempt, issueControls } from "./followup.ts";
+import {
+  pullRepositoryId,
+  recordSourceIneligible,
+  repoHoldLabels,
+} from "./repo-hold-labels.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import { type CheckedHost, decidedNow, quarantined } from "./records.ts";
+import {
+  checkedGenerationAndGrant,
+  checkReplay,
+  conflict,
+  grantStale,
+  instanceGenerationMatches,
+  type KeyedRequest,
+  replayIdentity,
+  saveReplay,
+} from "./replay.ts";
+import { combinationProblem } from "./rollout-gate.ts";
+import { blockingControls } from "./work.ts";
+import { keepsResult } from "./work-id.ts";
+
+/** How long a granted or renewed work lease lasts without another renewal. */
+export const WORK_LEASE_MS = 300_000;
+
+export interface HeldLease {
+  readonly leaseId: string;
+  readonly workId: string;
+  readonly attempt: number;
+}
+
+export interface LeaseRenewal extends CheckedHost {
+  readonly authorityGeneration: number;
+  readonly leases: readonly HeldLease[];
+}
+
+type LeaseOutcome =
+  | {
+      readonly leaseId: string;
+      readonly status: "renewed";
+      readonly leaseExpiresAtMs: number;
+    }
+  | {
+      readonly leaseId: string;
+      readonly status: "work-stopped";
+      readonly stopReason: "stop" | "round-over";
+    }
+  | {
+      readonly leaseId: string;
+      readonly status: "work-stopped";
+      readonly stopReason: "hold";
+      readonly leaseExpiresAtMs: number;
+    }
+  | {
+      readonly leaseId: string;
+      readonly status:
+        | "lease-lost"
+        | "lease-expired"
+        | "grant-stale"
+        | "incarnation-fenced"
+        | "attempt-closed"
+        | "quarantine-active";
+    };
+
+export interface LeaseRelease extends HeldLease, KeyedRequest {
+  readonly hostId: string;
+  readonly authorityGeneration: number;
+  readonly reason: string;
+  readonly nowMs: number;
+}
+
+interface LeaseReleaseReceipt {
+  readonly leaseId: string;
+  readonly releasedAtMs: number;
+  readonly exclusivityStillHeld: boolean;
+}
+
+interface StoredLease {
+  readonly host_id: string;
+  readonly boot: string;
+  readonly expires_ms: bigint;
+  readonly terminal: string | null;
+  readonly proposal: string | null;
+  readonly target: string;
+  readonly grant_rev: bigint;
+  readonly generation: bigint;
+}
+
+function storedLease(tx: Queries, { leaseId, workId, attempt }: HeldLease) {
+  return first<StoredLease>(
+    tx,
+    sql`SELECT a.host_id,a.boot,a.expires_ms,a.terminal,a.proposal,w.target,r.grant_rev,a.generation FROM attempt AS a
+      JOIN work_order AS w ON w.p=a.p AND w.work_id=a.work_id
+      JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+      WHERE a.p='work' AND a.lease_id=${leaseId} AND a.work_id=${workId} AND a.attempt_no=${attempt}`,
+  );
+}
+
+/** Whether the grant still covers this lease, and the host's packages were tested
+ * together. */
+function renewalMatches(
+  tx: Queries,
+  input: LeaseRenewal,
+  lease: StoredLease,
+  recovering: boolean,
+) {
+  return (
+    checkedGenerationAndGrant(tx, input) &&
+    lease.generation === BigInt(input.authorityGeneration) &&
+    (recovering
+      ? grantContinues(tx, input, lease.grant_rev)
+      : lease.grant_rev === BigInt(input.grantRevision)) &&
+    !combinationProblem(tx, input, "continue")
+  );
+}
+
+function leaseControls(
+  tx: Queries,
+  held: HeldLease,
+  lease: StoredLease,
+  nowMs: number,
+) {
+  const { workId, attempt } = held;
+  const followup = followupOfAttempt(tx, workId, attempt);
+  return [
+    ...blockingControls(tx, workId, lease.target, nowMs),
+    ...(followup
+      ? issueControls(
+          tx,
+          followup,
+          nowMs,
+          repoHoldLabels(tx, pullRepositoryId(workId)),
+        )
+      : []),
+  ];
+}
+
+function markLeaseReleased(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  leaseId: string,
+  reason: string,
+  nowMs: number,
+): void {
+  tx.run(
+    sql`UPDATE attempt SET terminal=${`released:${reason}`} WHERE p='work' AND lease_id=${leaseId}`,
+  );
+  if (reason === "tracker-rate-limited" || reason === "source-ineligible")
+    returnPickupBudget(tx, workId, attempt, reason);
+  if (reason === "source-ineligible" && !hasLaunchEffect(tx, workId, attempt))
+    recordSourceIneligible(tx, workId, attempt, leaseId, nowMs);
+}
+
+/** Extend a lease, or say why it must end. A stop is named before anything that
+ * could pass by itself, because only a person can end it. So does a repair
+ * round that has nothing left to repair, or whose branch moved on. A hold keeps the
+ * lease: the attempt waits, and goes on when the hold is released. A follow-up
+ * obeys what is aimed at the issue it settles as well. */
+function renewed(
+  tx: Queries,
+  input: LeaseRenewal,
+  held: HeldLease,
+): LeaseOutcome {
+  const { leaseId, workId } = held;
+  const { nowMs } = input;
+  const lease = storedLease(tx, held);
+  if (lease?.host_id !== input.hostId) return { leaseId, status: "lease-lost" };
+  if (lease.terminal !== null) return { leaseId, status: "attempt-closed" };
+  const recovering = lease.boot !== input.boot;
+  if (recovering && !(keepsResult(workId) && lease.proposal !== null))
+    return { leaseId, status: "incarnation-fenced" };
+  const controls = leaseControls(tx, held, lease, nowMs);
+  if (controls.includes("stop"))
+    return { leaseId, status: "work-stopped", stopReason: "stop" };
+  const { attempt } = held;
+  const round = roundOfAttempt(tx, workId, attempt);
+  if (round && !roundRuns(tx, { workId, attempt, round }))
+    return { leaseId, status: "work-stopped", stopReason: "round-over" };
+  if (!renewalMatches(tx, input, lease, recovering))
+    return { leaseId, status: "grant-stale" };
+  if (quarantined(tx, nowMs)) return { leaseId, status: "quarantine-active" };
+  // A worker whose lease ran out may still run. A proposal has none any more,
+  // and waits for its owner however long this Hub was away.
+  if (
+    storedInteger(lease.expires_ms, "lease expiry") <= nowMs &&
+    (lease.proposal === null || recovering)
+  )
+    return { leaseId, status: "lease-expired" };
+  const leaseExpiresAtMs = safeInteger(
+    nowMs + WORK_LEASE_MS,
+    "renewed lease expiry",
+  );
+  // A successor can wait on controls and report observations. It takes over
+  // writing only when the Hub admits a write of the recorded result.
+  tx.run(
+    sql`UPDATE attempt SET expires_ms=${leaseExpiresAtMs} WHERE p='work' AND lease_id=${leaseId}`,
+  );
+  return controls.includes("hold") || (round && roundHeld(tx, workId, nowMs))
+    ? { leaseId, status: "work-stopped", stopReason: "hold", leaseExpiresAtMs }
+    : { leaseId, status: "renewed", leaseExpiresAtMs };
+}
+
+/** Free the attempt's targets, unless an effect of it may still act on one.
+ * Settling that effect is then what frees them. */
+function freeTargets(tx: Queries, workId: string, attempt: number): boolean {
+  const held = first(
+    tx,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+      AND status IN ('possibly-started','running','possibly-sent','escalated') LIMIT 1`,
+  );
+  if (held) return false;
+  tx.run(
+    sql`DELETE FROM exclusive_target WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`,
+  );
+  return true;
+}
+
+/** Whether a launch of this attempt was admitted. A launch that was abandoned
+ * was never admitted. */
+function hasLaunchEffect(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+): boolean {
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
+      AND attempt_no=${attempt} AND effect_kind='launch' AND status<>'abandoned' LIMIT 1`,
+  );
+}
+
+/** How often in a row a pickup may end as `source-ineligible` without costing
+ * an attempt. A reason that stays would else offer the issue without end. */
+const FREE_ENDS = 3;
+
+/** Whether this end is one too many of its kind. */
+const endsTooOften = (tx: Queries, workId: string) =>
+  tx
+    .all<{ terminal: string | null }>(
+      sql`SELECT terminal FROM attempt WHERE p='work' AND work_id=${workId}
+        ORDER BY attempt_no DESC LIMIT ${FREE_ENDS}`,
+    )
+    .filter(({ terminal }) => terminal === "released:source-ineligible")
+    .length === FREE_ENDS;
+
+/** Restore the pickup budget only before any launch could have run. A launch
+ * that was abandoned was never admitted. */
+function returnPickupBudget(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  reason: string,
+) {
+  if (
+    !workId.startsWith("issue:") ||
+    (reason === "tracker-rate-limited" &&
+      workId.startsWith("issue:github.com:")) ||
+    hasLaunchEffect(tx, workId, attempt) ||
+    (reason === "source-ineligible" && endsTooOften(tx, workId))
+  )
+    return;
+  tx.run(sql`UPDATE work_order SET remaining=1
+    WHERE p='work' AND work_id=${workId} AND remaining=0`);
+}
+
+function decodeReceipt(value: unknown): LeaseReleaseReceipt {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("leaseId" in value) ||
+    typeof value.leaseId !== "string" ||
+    !("releasedAtMs" in value) ||
+    !("exclusivityStillHeld" in value) ||
+    typeof value.exclusivityStillHeld !== "boolean"
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid release replay receipt",
+    );
+  return {
+    leaseId: value.leaseId,
+    releasedAtMs: storedInteger(value.releasedAtMs, "replayed release time"),
+    exclusivityStillHeld: value.exclusivityStillHeld,
+  };
+}
+
+function checkLease({ leaseId, workId, attempt }: HeldLease) {
+  identifier(leaseId);
+  identifier(workId);
+  safeInteger(attempt, "leased attempt", 1);
+}
+
+export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
+  return {
+    /** Extend each lease that may go on. One that may not never affects another. */
+    renewLeases(request: LeaseRenewal) {
+      request.leases.forEach(checkLease);
+      return mutate("work", ["directory"], (tx) => {
+        const input = decidedNow(request, now);
+        const value = input.leases.map((held) => renewed(tx, input, held));
+        const extended = value.some((outcome) => "leaseExpiresAtMs" in outcome);
+        return { ...(extended ? changed : unchanged), value };
+      });
+    },
+
+    /** End the host's lease. A later incarnation may end what an earlier one
+     * held, so a host that lost its process can give the work back. */
+    releaseLease(request: LeaseRelease) {
+      checkLease(request);
+      const { hostId, leaseId, workId, attempt, reason } = request;
+      const identity = replayIdentity(
+        hostId,
+        "OP-HOST-06",
+        request,
+        { leaseId, workId, attempt, reason },
+        safeInteger(request.nowMs, "release time"),
+      );
+      return mutate(
+        "work",
+        ["directory"],
+        (tx, opId) => {
+          const { nowMs, authorityGeneration } = decidedNow(request, now);
+          if (!instanceGenerationMatches(tx, authorityGeneration))
+            return grantStale;
+          const replay = checkReplay(tx, identity, "work");
+          if (replay.kind === "conflict") return conflict("key-reused");
+          if (replay.kind === "prior")
+            return { ...unchanged, value: decodeReceipt(replay.outcome) };
+          const lease = storedLease(tx, request);
+          if (lease?.host_id !== hostId) return refuse("not-found");
+          if (lease.terminal === null)
+            markLeaseReleased(tx, workId, attempt, leaseId, reason, nowMs);
+          const value: LeaseReleaseReceipt = {
+            leaseId,
+            releasedAtMs: nowMs,
+            exclusivityStillHeld: !freeTargets(tx, workId, attempt),
+          };
+          saveReplay(tx, identity, "work", opId, value);
+          return { ...changed, value };
+        },
+        { retryKey: identity.key },
+      );
+    },
+  };
+}

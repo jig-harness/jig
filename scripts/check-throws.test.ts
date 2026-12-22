@@ -26,17 +26,17 @@ function scratch(files: Record<string, string>): string {
 const lines = (source: string) => throwSites(source).map((s) => s.line);
 
 describe("scope", () => {
-  test("the dispatcher's, resource collection's and the hub's code, never tests or vendored code", () => {
-    expect(inScope("plugin/dispatch/lib/forge.ts")).toBe(true);
-    expect(inScope("plugin/gc/kinds/worktrees.ts")).toBe(true);
-    expect(inScope("plugin/hub/core/unit.ts")).toBe(true);
-    expect(inScope("plugin/hub/component.ts")).toBe(true);
-    expect(inScope("plugin/hub/core/__tests__/fake-ports.ts")).toBe(false);
-    expect(inScope("plugin/dispatch/__tests__/tick.test.ts")).toBe(false);
-    expect(inScope("plugin/gc/vendor/x.ts")).toBe(false);
+  test("resource collection's code, never tests or vendored code", () => {
+    expect(inScope("packages/harness/src/gc/kinds/worktrees.ts")).toBe(true);
+    expect(inScope("packages/harness/src/gc/__tests__/plan.test.ts")).toBe(
+      false,
+    );
+    expect(inScope("packages/harness/src/gc/vendor/x.ts")).toBe(false);
+    expect(inScope("packages/harness/src/gc/scheduler/x.ts")).toBe(false);
     expect(inScope("plugin/shared/proc.ts")).toBe(false);
-    expect(inScope("plugin/skills/drive-pr/scripts/drive.ts")).toBe(false);
-    expect(inScope("plugin/dispatch/dashboard-page/index.html")).toBe(false);
+    expect(inScope("packages/harness/src/skills/drive-pr/drive.ts")).toBe(
+      false,
+    );
   });
 });
 
@@ -130,22 +130,21 @@ export function read(x: number): number {
 
   test("passes when every throw is allowed", () => {
     const dir = scratch({
-      "plugin/dispatch/lib/read.ts": CLEAN,
-      "plugin/gc/plan.ts": "export const plan = 1;\n",
-      "plugin/dispatch/__tests__/read.test.ts": `throw new Error("tests are out of scope");\n`,
+      "packages/harness/src/gc/read.ts": CLEAN,
+      "packages/harness/src/gc/plan.ts": "export const plan = 1;\n",
+      "packages/harness/src/gc/__tests__/read.test.ts": `throw new Error("tests are out of scope");\n`,
     });
     expect(checkThrows(dir)).toBe(0);
   });
 
-  test("fails with a throw added in the dispatcher, resource collection or the hub", () => {
+  test("fails with a throw added in resource collection", () => {
     for (const path of [
-      "plugin/dispatch/lib/read.ts",
-      "plugin/gc/plan.ts",
-      "plugin/hub/core/unit.ts",
+      "packages/harness/src/gc/read.ts",
+      "packages/harness/src/gc/plan.ts",
     ]) {
       const dir = scratch({
-        "plugin/dispatch/lib/read.ts": CLEAN,
-        "plugin/gc/plan.ts": "export const plan = 1;\n",
+        "packages/harness/src/gc/read.ts": CLEAN,
+        "packages/harness/src/gc/plan.ts": "export const plan = 1;\n",
       });
       mkdirSync(dirname(join(dir, path)), { recursive: true });
       writeFileSync(
@@ -159,7 +158,9 @@ export function read(x: number): number {
   test("cannot check without the directories, or with a file that does not parse", () => {
     expect(checkThrows(scratch({ "README.md": "nothing here\n" }))).toBe(2);
     expect(
-      checkThrows(scratch({ "plugin/gc/broken.ts": "export function (\n" })),
+      checkThrows(
+        scratch({ "packages/harness/src/gc/broken.ts": "export function (\n" }),
+      ),
     ).toBe(2);
   });
 

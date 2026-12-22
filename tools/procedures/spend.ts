@@ -62,9 +62,9 @@ import {
   reservePass,
   settleOpenReservation,
   settlePass,
-} from "../../plugin/shared/outbound/provider-budget.ts";
-import { recordPassLedger } from "../../plugin/shared/outbound/provider-cost.ts";
-import { capDay } from "../../plugin/shared/outbound/provider-money.ts";
+} from "../../packages/harness/src/shared/outbound/provider-budget.ts";
+import { recordPassLedger } from "../../packages/harness/src/shared/outbound/provider-cost.ts";
+import { capDay } from "../../packages/harness/src/shared/outbound/provider-money.ts";
 import {
   inTransaction,
   type Migration,

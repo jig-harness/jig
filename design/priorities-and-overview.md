@@ -173,7 +173,7 @@ of new launches. When the local file is invalid, dispatch continues with
 the last valid local settings that still validate against the machine
 file, or with the machine file's values if there are no usable saved
 settings. The configuration reference lists the accepted keys.
-[Host-local dispatch settings](../plugin/CONFIGURATION.md#host-local-dispatch-settings)
+[Host-local dispatch settings](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#host-local-dispatch-settings)
 
 The weights live in the host's **weights file**
 ([glossary](../GLOSSARY.md)), `$JIG_HOME/weights.local.yaml`
@@ -513,7 +513,7 @@ option both clear it. Selection alone sends nothing. These changes arrive
 with the overview design round; existing Needs-you rows do not change now.
 
 The follow-up debt view is a section of the overview, not a separate
-report. Its measures are the ones `plugin/skills/drive-pr/scripts/fractal-metrics.ts`
+report. Its measures are the ones `packages/harness/src/skills/drive-pr/fractal-metrics.ts`
 already computes for a window (`mints_per_day`, `cohort_closure_share`),
 read per week; a week whose source could not be read is shown as unread,
 never as zero.

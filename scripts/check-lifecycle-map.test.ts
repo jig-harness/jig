@@ -42,7 +42,7 @@ test("an owner that is not a skill the plugin ships fails", () =>
 
 test("a jig command the plugin registers resolves, one it does not fails", () => {
   expect(
-    checkLifecycleMap(scratch(repo("`/jig:file-issue` and `jig status`"))),
+    checkLifecycleMap(scratch(repo("`/jig:file-issue` and `jig doctor`"))),
   ).toBe(0);
   expect(
     checkLifecycleMap(scratch(repo("`/jig:file-issue` and `jig nonexistent`"))),

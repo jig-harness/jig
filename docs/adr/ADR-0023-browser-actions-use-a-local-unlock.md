@@ -1,11 +1,11 @@
 ---
 title: "ADR-0023: Browser actions use the person's credential and a local unlock"
 type: adr
-status: approved
-description: "The overview's acts are writes the person's browser makes as the person, on the path of ADR-0019, widened to the overview's acts, with a confirmation for each, no merge on a phone, an optional unlock that keeps the stored token encrypted through WebAuthn's key-derivation extension, and a scoped exception to the outbound-call rule for what a browser cannot record on a host"
+status: amended
+description: "The overview's acts are writes the person's browser makes as the person, on the path of ADR-0019, widened to the overview's acts, with a confirmation for each, no merge sent by a phone's browser, an optional unlock that keeps the stored token encrypted through WebAuthn's key-derivation extension, and a scoped exception to the outbound-call rule for what a browser cannot record on a host"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-11-17
+version: "1.2"
+last_updated: 2026-12-20
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -247,3 +247,72 @@ that no plaintext token is stored while the unlock is on. Review checks
 that the page writes only through the existing request writers and its one
 module per system, and that the host receives no act. The nested dashboard
 instructions link this record when those parts are introduced.
+
+## Amendments
+
+### 2026-12-20 — the hosted Hub's dashboard may ask the Hub to merge (v1.1)
+
+Touches the Decision and Alternatives sections. This record keeps every act on
+the path from the person's browser to the forge, because a host that accepted
+the page's acts would let any process running as the person press them. For one
+act, a merge from the hosted Hub's dashboard, the Hub now takes the request and
+a trusted host carries it out
+([ADR-0003 v1.4](ADR-0003-a-person-merges.md),
+[design](../../design/merge-from-dashboard.md)).
+
+- **What protects the route.** The person's dashboard session, the origin and
+  cross-site request checks, the exact commit shown to the person, and a
+  capability granted for merging. None of them proves that a person is at the
+  device.
+- **The risk above, and its condition.** The route stays off until every host
+  that runs agents has shown that an agent there can neither read the person's
+  session nor reach the dashboard as that person. What remains is a program the
+  person runs under their own account outside Jig. Such a program can already
+  use that person's forge login, so the route gives it no new power.
+- **On a phone.** "No merge on a phone" guarded against a browser that merges by
+  itself, with a token kept on the phone and nothing behind it that checks. Here
+  the press is a request, the owner's host merges after judging everything
+  again, and the phone holds no forge credential. So a person may ask for a
+  merge from a phone as from a computer. A change to protected paths still needs
+  a computer until the Hub can verify a device unlock. The Hub tells a phone by
+  the browser's headers, which a person can change, so this guards against a
+  hurried look and is not proof.
+- **What is unchanged.** A browser that merges with its own token still never
+  does so on a phone, and a phone's token still has no right to merge. Every
+  other act keeps its path and the exception to ADR-0021, since no attested proof
+  enables this route.
+
+### 2026-12-20 — the hosted Hub's dashboard dispatches directly to the Hub (v1.2)
+
+Touches the Decision and Alternatives sections. For hosted GitHub issues,
+Relay's **Dispatch** previously added `jig:hub-pickup` on GitHub alone, leaving
+the Hub to notice the label only on its five-minute listing within its GitHub
+request budget. Dispatch now sends a Hub command (`work.dispatch`,
+`OP-VIEW-21`) directly to the Hub first, and then puts the configured pickup
+label (`jig:hub-pickup`) on the GitHub issue from the browser.
+
+- **Why this is not a Hub forge write.** The Hub records an offer for its
+  enrolled host; it writes nothing to GitHub for this command and receives no
+  browser forge credential. No new credential is kept in the browser.
+- **What protects the route.** The person's authenticated human dashboard
+  session (through the front or auth listener), exact `Origin` and `X-Jig-Csrf`
+  checks, a viewer grant carrying `work.operate` and `work.read` for the
+  issue's repository, `expectedEvidenceRevision`, and keyed idempotency
+  (`idempotencyKey`) serialized on the Hub's offer turn so double clicks and
+  concurrent tabs produce one offer.
+- **Order of command and label, and why.** Relay sends `work.dispatch` to the
+  Hub **first**, and writes `jig:hub-pickup` to GitHub **second** using the
+  person's existing browser token when unlocked. Putting the Hub command first
+  ensures a Relay pickup label never exists without a Hub dispatch behind it
+  (avoiding labels stranded while the Hub's read budget is spent) and ensures a
+  Hub refusal (hold, open blocker, missing `work.operate`, quarantine, already
+  started) writes no label. The cost is that a label failure or absent browser
+  token after Hub acceptance leaves a dispatched issue without the GitHub
+  label; Relay explicitly reports that state and offers to add the label
+  without sending `work.dispatch` again.
+- **The label is not new evidence.** A label change normally ends an offer and
+  its attempt. The Hub keeps the configured pickup label with the offer, so the
+  label that follows ends neither; any other change still does.
+- **What stays unchanged.** Labels added on GitHub by other actors remain
+  picked up by the Hub's own reads and evaluator unchanged. Other browser acts
+  keep their ADR-0019 / ADR-0023 path and outbound-call rules.

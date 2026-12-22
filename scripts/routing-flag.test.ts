@@ -12,14 +12,14 @@ import {
   catalogFacts,
   deriveRoute,
   type RouteFacts,
-} from "../plugin/skills/do-item/scripts/determine_route.ts";
+} from "../packages/harness/src/skills/do-item/determine_route.ts";
 import {
   parseGates,
   resolveGates,
-} from "../plugin/skills/do-item/scripts/lib/gates.ts";
-import { parseRouting } from "../plugin/skills/do-item/scripts/lib/routing.ts";
-import { parseWorkTypes } from "../plugin/skills/do-item/scripts/lib/work-types.ts";
-import { loadCatalogFile } from "../plugin/skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+} from "../packages/harness/src/shared/pickup/gates.ts";
+import { parseRouting } from "../plugin/shared/pickup/routing.ts";
+import { parseWorkTypes } from "../plugin/shared/pickup/work-types.ts";
+import { loadCatalogFile } from "../plugin/shared/change-areas/change-areas-catalog.ts";
 
 const root = join(import.meta.dir, "..");
 const FLAG = "route-complex";
@@ -116,7 +116,7 @@ describe("the routing-only flag", () => {
     const proc = Bun.spawnSync(
       [
         process.execPath,
-        join(root, "plugin/skills/file-issue/scripts/validate-labels.ts"),
+        join(root, "packages/harness/src/skills/file-issue/validate-labels.ts"),
         "--json",
         "feature",
         "small",

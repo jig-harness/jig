@@ -32,8 +32,8 @@ and the audit reports it. A program reading a rule written for a later
 version of this chapter, with a fact it does not know, treats the rule as
 one it cannot evaluate, never as one that matches nothing.
 
-When a skill says why it chose something (the base `pr-plan.ts` prints, a
-reason in a route `determine_route.ts` prints, a gate `determine_agent.ts`
+When a skill says why it chose something (the base `do-item pr-plan` prints, a
+reason in a route `do-item determine_route` prints, a gate `do-item determine_agent`
 applies), it names the setting, the rule and what matched in one wording:
 `pull_requests.base_rules[0], for the item's label hotfix`.
 

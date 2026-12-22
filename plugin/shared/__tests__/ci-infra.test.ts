@@ -9,7 +9,7 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readInfrastructure } from "../ci-infra.ts";
+import { readInfrastructure } from "../../../packages/harness/src/shared/ci-infra.ts";
 
 const DOWNLOAD_504 = readFileSync(
   join(import.meta.dir, "fixtures", "ci-infra", "tool-download-504.log"),

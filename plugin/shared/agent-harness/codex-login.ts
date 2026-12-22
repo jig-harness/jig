@@ -238,7 +238,7 @@ function rawPayloadCreator(line: string): RolloutCreator {
  * `session_meta` record. A record longer than the bytes read is matched
  * field by field in the payload object's own fields.
  */
-export function creatorInHead(head: string): RolloutCreator | null {
+function creatorInHead(head: string): RolloutCreator | null {
   const newline = head.indexOf("\n");
   const line = newline === -1 ? head : head.slice(0, newline);
   try {

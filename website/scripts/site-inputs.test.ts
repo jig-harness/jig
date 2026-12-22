@@ -889,8 +889,8 @@ test("Jig's catalog selects the website for every file the site's build reads", 
   for (const file of [
     "changes/some-change.md",
     "design/plan.md",
-    "plugin/skills/drive-pr/scripts/drive.ts",
-    "plugin/skills/drive-pr/__tests__/drive.test.ts",
+    "packages/harness/src/skills/drive-pr/drive.ts",
+    "tools/drive-pr/__tests__/drive.test.ts",
     "scripts/check-md-links.ts",
   ])
     expect(resolveAreas([file], jig).areas).not.toContain("website");

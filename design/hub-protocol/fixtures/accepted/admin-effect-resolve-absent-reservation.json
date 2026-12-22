@@ -1,0 +1,17 @@
+{
+  "kind": "admin.effect.resolve",
+  "v": 1,
+  "id": "adm-reserved-1",
+  "payload": {
+    "idempotencyKey": "adm:res4:absent-reserved",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0004",
+    "resolution": "operator-resolved",
+    "operatorId": "admin-alice",
+    "decision": "absent",
+    "senderExclusionProof": "Host h1's grant was revoked at 1765900350000, so no invocation could start.",
+    "destinationExclusionProof": "Target ref refs/heads/jig/feat-12 frozen under branch-update ruleset rs-901 and its request window expired with zero commits.",
+    "externalCheckSummary": "Verified sender revocation, destination freeze fence, expired request window and authoritative forge audit log confirming the reservation was never consumed.",
+    "reason": "An unconsumed reservation is absent once both exclusion proofs and the authoritative audit are verified.",
+    "resolvedAtMs": 1765900400000
+  }
+}

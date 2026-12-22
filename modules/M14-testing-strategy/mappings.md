@@ -321,7 +321,7 @@ GitLab CI `script:` list, a Jenkins `sh` step or a CircleCI `run`.
 ## Triage before attribution
 
 The [fresh-base probe](../../GLOSSARY.md) is runner-independent:
-[`fix-ci`'s `probe-base.ts`](../../plugin/skills/fix-ci/scripts/probe-base.ts)
+[`fix-ci`'s `probe-base.ts`](../../packages/harness/src/skills/fix-ci/probe-base.ts)
 takes the base branch, the failing test's name (`--expect`), the JUnit
 report the command writes (`--junit`, with the runner's flag from *Skipped
 is not passed* above) and the command that runs the one failing file,
@@ -369,9 +369,9 @@ that runs a single file:
 | PHPUnit | `phpunit <file>` |
 
 ```bash
-# From the repository whose check failed, with the plugin's skill directory in SKILL
-bun "$SKILL/scripts/probe-base.ts" --base main --setup "bun install --frozen-lockfile" --expect "total rounds to cents" --junit probe.xml -- bun test src/cart/total.test.ts --reporter=junit --reporter-outfile=probe.xml
-bun "$SKILL/scripts/probe-base.ts" --base develop --remote upstream --setup "uv sync" --expect test_total_rounds --junit probe.xml -- uv run pytest tests/test_total.py --junitxml=probe.xml
+# From the repository whose check failed, with the standalone harness installed as jig
+jig skill fix-ci probe-base --base main --setup "bun install --frozen-lockfile" --expect "total rounds to cents" --junit probe.xml -- bun test src/cart/total.test.ts --reporter=junit --reporter-outfile=probe.xml
+jig skill fix-ci probe-base --base develop --remote upstream --setup "uv sync" --expect test_total_rounds --junit probe.xml -- uv run pytest tests/test_total.py --junitxml=probe.xml
 ```
 
 The tracker item that records a deleted stale test is opened with the

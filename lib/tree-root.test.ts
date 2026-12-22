@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExited } from "./test-helpers/expect-spawn-exit.ts";
 import {
+  afterGrace,
   DRAIN_GRACE_MS,
   endWindowsTree,
+  GRACE_TURN_MS,
   ownedTreeCount,
   readBounded,
   spawnRooted,
@@ -180,6 +182,63 @@ test("a descendant that detached itself holds the output no longer than the read
   // output is not complete and no caller may parse it as one.
   expect(stdout.complete).toBe(false);
   expect(Date.now() - started).toBeLessThan(DRAIN_GRACE_MS + 8_000);
+}, 20_000);
+
+// The gate runner runs its repository checks on the thread that reads its
+// stages' output, and one can hold it for longer than the grace. Time in
+// which nothing could be read is not time the command kept the pipe open.
+test("a caller that blocks past the grace still reads the output to its end", async () => {
+  const tree = spawnRooted(
+    bun("process.stdout.write('x'.repeat(100_000)); process.exitCode = 3"),
+    { cwd, stdout: "pipe", stderr: "pipe", timeoutSec: 30 },
+  );
+  const output = readBounded(tree.child.stdout, tree.ended);
+  const end = await tree.ended;
+  tree.end("SIGKILL");
+  const exited = tree.rootExited();
+  // Both graces have started, and neither the pipe's end nor the root's exit
+  // has been delivered yet.
+  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  Bun.sleepSync(DRAIN_GRACE_MS + 500);
+  const stdout = await output;
+  expect(await exited).toBe(true);
+  tree.release();
+  expect(end).toEqual({ code: 3, reported: true });
+  expect(stdout).toEqual({ text: "x".repeat(100_000), complete: true });
+}, 30_000);
+
+test("a block during the grace's last turn does not end it", async () => {
+  const child = Bun.spawn(
+    bun("console.log('up'); setTimeout(() => {}, 30000)"),
+    { cwd, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  // Blocking from a read's delivery, as the gate runner does, puts the timers
+  // ahead of the exit in the event loop's next pass.
+  await child.stdout.getReader().read();
+  const expired = Promise.withResolvers<string>();
+  // One turn, so the first is the last.
+  const stop = afterGrace(GRACE_TURN_MS, () => expired.resolve("expired"));
+  child.kill("SIGKILL");
+  Bun.sleepSync(GRACE_TURN_MS * 10);
+  const first = await Promise.race([
+    child.exited.then(() => "exited"),
+    expired.promise,
+  ]);
+  stop();
+  expect(first).toBe("exited");
+}, 20_000);
+
+test("a grace ends even when every one of its turns is blocked", async () => {
+  let expired = false;
+  const stop = afterGrace(GRACE_TURN_MS * 3, () => {
+    expired = true;
+  });
+  for (let block = 0; block < 20 && !expired; block += 1) {
+    Bun.sleepSync(GRACE_TURN_MS * 2.5);
+    await Bun.sleep(1);
+  }
+  stop();
+  expect(expired).toBe(true);
 }, 20_000);
 
 test.skipIf(process.platform === "win32")(

@@ -20,7 +20,7 @@ import {
   ok,
   type Outcome,
 } from "../../../plugin/shared/outcome.ts";
-import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
+import { byCodeUnit } from "../../../plugin/shared/code-unit-order.ts";
 import type { History } from "../history.ts";
 import { scanStaticImports } from "../resolve/paths.ts";
 

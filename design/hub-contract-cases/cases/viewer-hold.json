@@ -1,0 +1,323 @@
+{
+  "$comment": "Independent contract cases for work.hold (OP-VIEW-10), written by hand from design/hub-protocol/catalog-identity-and-sources.md. Every case starts from the shared state below: viewer v1 may operate on sandbox/app and w7 has a live offer.",
+  "given": {
+    "viewers": {
+      "v1": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765910000000,
+        "operate": ["sandbox/app"]
+      }
+    },
+    "work": {
+      "w7": {
+        "repo": "sandbox/app",
+        "evidenceRevision": 81,
+        "evaluationGeneration": 12,
+        "attempts": 2,
+        "hold": null,
+        "target": {
+          "targetKind": "pr-branch",
+          "prNumber": 7,
+          "branch": "jig/feat-7",
+          "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    },
+    "offers": {
+      "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001": {
+        "workId": "w7",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1",
+        "evaluationGeneration": 12,
+        "state": "live"
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "hold-recorded",
+      "title": "A hold from a viewer who may operate on the repository holds the work, withdraws its live offer, bumps its evaluation and tells the hosts to stop",
+      "operation": {
+        "opId": "OP-VIEW-10",
+        "kind": "work.hold",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-10--workhold-v-1",
+      "catches": ["field-type"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": { "viewerId": "v1", "grantRevision": 11, "via": "cli" },
+      "request": {
+        "body": {
+          "kind": "work.hold",
+          "v": 1,
+          "id": "wh-1",
+          "payload": {
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "idempotencyKey": "hold-w7-1",
+            "reason": "waiting for the schema decision"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "request.recorded",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wh-1",
+          "payload": {
+            "requestId": { "$type": "string", "$as": "request" },
+            "requestRevision": 1,
+            "state": "recorded",
+            "recordedAtMs": 1765900500000,
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765910000000,
+            "serverTimeMs": 1765900500000
+          }
+        },
+        "state": {
+          "work/w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 13,
+            "attempts": 2,
+            "hold": { "$type": "string", "$as": "request" },
+            "target": {
+              "targetKind": "pr-branch",
+              "prNumber": 7,
+              "branch": "jig/feat-7",
+              "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          },
+          "offers/0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001": {
+            "workId": "w7",
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "evaluationGeneration": 12,
+            "state": "cancelled"
+          },
+          "requests/hold-w7-1": {
+            "requestId": { "$type": "string", "$as": "request" },
+            "workId": "w7",
+            "requestRevision": 1,
+            "recordedAtMs": 1765900500000,
+            "request": {
+              "workId": "w7",
+              "expectedEvidenceRevision": 81,
+              "idempotencyKey": "hold-w7-1",
+              "reason": "waiting for the schema decision"
+            }
+          }
+        },
+        "effects": [
+          {
+            "kind": "recovery-log.append",
+            "entry": "work-held",
+            "workId": "w7"
+          },
+          {
+            "kind": "host.feed",
+            "event": "work.stopped",
+            "workId": "w7",
+            "reason": "hold"
+          }
+        ],
+        "forbidden": ["launch"]
+      }
+    },
+    {
+      "id": "hold-without-operate",
+      "title": "A hold from a viewer without work.operate on the repository is refused, holds nothing and tells no host",
+      "operation": {
+        "opId": "OP-VIEW-10",
+        "kind": "work.hold",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-10--workhold-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "viewers": {
+          "v1": {
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765910000000,
+            "operate": ["sandbox/ops"]
+          }
+        }
+      },
+      "caller": { "viewerId": "v1", "grantRevision": 11, "via": "cli" },
+      "request": {
+        "body": {
+          "kind": "work.hold",
+          "v": 1,
+          "id": "wh-2",
+          "payload": {
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "idempotencyKey": "hold-w7-2",
+            "reason": "waiting for the schema decision"
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wh-2",
+          "payload": {
+            "code": "outside-scope",
+            "reason": { "$type": "string" }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "host.feed"]
+      }
+    },
+    {
+      "id": "hold-stale-revision",
+      "title": "A hold written against an older evidence revision is refused and leaves the offer live and the hosts untold",
+      "operation": {
+        "opId": "OP-VIEW-10",
+        "kind": "work.hold",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-10--workhold-v-1",
+      "catches": ["transaction"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": { "viewerId": "v1", "grantRevision": 11, "via": "cli" },
+      "request": {
+        "body": {
+          "kind": "work.hold",
+          "v": 1,
+          "id": "wh-3",
+          "payload": {
+            "workId": "w7",
+            "expectedEvidenceRevision": 80,
+            "idempotencyKey": "hold-w7-3",
+            "reason": "waiting for the schema decision"
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wh-3",
+          "payload": {
+            "code": "stale-revision",
+            "reason": { "$type": "string" }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "host.feed"]
+      }
+    },
+    {
+      "id": "hold-replayed",
+      "title": "Repeating a recorded hold under its key returns the same request and changes nothing",
+      "operation": {
+        "opId": "OP-VIEW-10",
+        "kind": "work.hold",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-10--workhold-v-1",
+      "catches": ["refusal"],
+      "clockMs": 1765900600000,
+      "given": {
+        "work": {
+          "w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 13,
+            "attempts": 2,
+            "hold": "req-w7-hold",
+            "target": {
+              "targetKind": "pr-branch",
+              "prNumber": 7,
+              "branch": "jig/feat-7",
+              "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          }
+        },
+        "offers": {
+          "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001": {
+            "workId": "w7",
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "evaluationGeneration": 12,
+            "state": "cancelled"
+          }
+        },
+        "requests": {
+          "hold-w7-1": {
+            "requestId": "req-w7-hold",
+            "workId": "w7",
+            "requestRevision": 1,
+            "recordedAtMs": 1765900500000,
+            "request": {
+              "workId": "w7",
+              "expectedEvidenceRevision": 81,
+              "idempotencyKey": "hold-w7-1",
+              "reason": "waiting for the schema decision"
+            }
+          }
+        }
+      },
+      "caller": { "viewerId": "v1", "grantRevision": 11, "via": "cli" },
+      "request": {
+        "body": {
+          "kind": "work.hold",
+          "v": 1,
+          "id": "wh-1",
+          "payload": {
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "idempotencyKey": "hold-w7-1",
+            "reason": "waiting for the schema decision"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "request.recorded",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wh-1",
+          "payload": {
+            "requestId": "req-w7-hold",
+            "requestRevision": 1,
+            "state": "recorded",
+            "recordedAtMs": 1765900500000,
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765910000000,
+            "serverTimeMs": 1765900600000
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "host.feed"]
+      }
+    }
+  ]
+}

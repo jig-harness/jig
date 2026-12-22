@@ -167,5 +167,5 @@ if ($Channel) { $setupArgs += @('--channel',$Channel) }
 if ($Claude -and $Codex) { throw 'Choose at most one agent, or neither for both' }
 if ($Claude) { $setupArgs += '--claude' }
 if ($Codex) { $setupArgs += '--codex' }
-& bun --no-env-file --config (Join-Path $root 'plugin/gc/bunfig.toml') (Join-Path $PSScriptRoot 'bootstrap.ts') @setupArgs
+& bun --no-env-file --config (Join-Path $root 'plugin/runtime/bunfig.toml') (Join-Path $PSScriptRoot 'bootstrap.ts') @setupArgs
 exit $LASTEXITCODE

@@ -1,28 +1,13 @@
 /** Two commits are read exactly as they were recorded, and nothing else of the repository can be reached or change the answer. */
 import { afterAll, describe, expect, it } from "bun:test";
-import {
-  chmodSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
-import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { spawnSync } from "../../plugin/shared/guarded-git-spawn.ts";
+import { type History, type ListedFile, openHistory } from "./history.ts";
 import {
-  type ChangedPath,
-  type History,
-  type ListedFile,
-  openHistory,
-} from "./history.ts";
-import {
+  CHANGES,
   type Comparison,
   comparison,
-  GIT_ENV,
   gitIn,
   scratch,
   type ScratchRepo,
@@ -32,15 +17,6 @@ import {
 const repository = "example/app";
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const shared = comparison();
-
-const CHANGES: ChangedPath[] = [
-  { status: "added", path: "a-new-file.txt" },
-  { status: "renamed", path: "docs/unix.md", from: "docs/windows.md" },
-  { status: "deleted", path: "gone.txt" },
-  { status: "type-changed", path: "link.txt" },
-  { status: "modified", path: "plugin/settings.ts" },
-  { status: "renamed", path: "src/new-name.ts", from: "src/old-name.ts" },
-];
 
 async function open(
   gitDir: string,
@@ -504,11 +480,25 @@ describe("readFiles", () => {
     const base = repo.commit("one");
     const blob = repo.git("rev-parse", "HEAD:dir/file");
     repo.git("update-index", "--add", "--cacheinfo", `160000,${base},module`);
+    repo.git(
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `160000,${base},nested/module`,
+    );
     repo.git("update-index", "--add", "--cacheinfo", `120000,${blob},link`);
     const tree = repo.git("write-tree");
     const head = repo.git("commit-tree", tree, "-p", base, "-m", "two");
     const history = await open(repo.gitDir, { base, head });
-    const names = ["dir/file", "large", "link", "module", "module/x", "dir"];
+    const names = [
+      "dir/file",
+      "large",
+      "link",
+      "module",
+      "module/x",
+      "nested/module/subdir/file",
+      "dir",
+    ];
     const got = await history.readFiles("head", [...names, "none"], {
       each: 100,
       together: 100,
@@ -524,6 +514,7 @@ describe("readFiles", () => {
       ["link", "unreadable"],
       ["module", "unreadable"],
       ["module/x", "unreadable"],
+      ["nested/module/subdir/file", "unreadable"],
       ["dir", "unreadable"],
       ["none", "not-found"],
     ]);
@@ -573,6 +564,65 @@ describe("readFiles", () => {
       ok: true,
       value: Buffer.from("a\n"),
     });
+    history.close();
+  });
+
+  it("reads a file beside a requested directory that holds a name not UTF-8", async () => {
+    const repo = scratchRepo();
+    repo.write("dir/file", "a\n");
+    const bad = Buffer.concat([
+      Buffer.from(`${repo.dir}/dir/`),
+      Buffer.from([0x66, 0xff, 0x2e, 0x74]),
+    ]);
+    writeFileSync(bad, "bad\n");
+    const base = repo.commit("one");
+    const head = repo.commit("two");
+    const history = await open(repo.gitDir, { base, head });
+    const got = await history.readFiles("head", ["dir", "dir/file"], most);
+    expect(
+      got.ok &&
+        [...got.value].map(([path, file]) => [
+          path,
+          file.ok ? Buffer.from(file.value).toString() : file.failure.code,
+        ]),
+    ).toEqual([
+      ["dir", "unreadable"],
+      ["dir/file", "a\n"],
+    ]);
+    history.close();
+  });
+
+  it("finds the submodule of every path inside one, however many there are", async () => {
+    const repo = scratchRepo();
+    repo.write("mods/kept", "a\n");
+    const base = repo.commit("one");
+    const names = Array.from({ length: 66 }, (_, i) => `mods/m${i}`);
+    for (const name of names)
+      repo.git(
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        `160000,${base},${name}`,
+      );
+    const tree = repo.git("write-tree");
+    const head = repo.git("commit-tree", tree, "-p", base, "-m", "two");
+    const history = await open(repo.gitDir, { base, head });
+    const paths = names.map((name) => `${name}/x`);
+    const got = await history.readFiles(
+      "head",
+      [...paths, "mods/none/x"],
+      most,
+    );
+    expect(
+      got.ok &&
+        [...got.value].map(([path, file]) => [
+          path,
+          !file.ok && file.failure.code,
+        ]),
+    ).toEqual([
+      ...paths.map((path) => [path, "unreadable"]),
+      ["mods/none/x", "not-found"],
+    ]);
     history.close();
   });
 
@@ -776,134 +826,5 @@ describe("close", () => {
       failure: { code: "unreadable" },
     });
     history.close();
-  });
-});
-
-/** Open and read `shared` in another process started with `env`, whose every git command is `program`. */
-function inAnotherProcess(env: Record<string, string>): unknown {
-  const script = `
-    import { openHistory } from ${JSON.stringify(join(import.meta.dir, "history.ts"))};
-    const got = await openHistory(${JSON.stringify({
-      gitDir: shared.repo.gitDir,
-      repository,
-      base: shared.base,
-      head: shared.head,
-    })});
-    const changes = got.ok ? await got.value.changedPaths() : null;
-    const file = got.ok ? await got.value.readFile("head", "kept.txt", 100) : null;
-    if (got.ok) got.value.close();
-    console.log(JSON.stringify(got.ok
-      ? { version: got.value.gitVersion, changes, kept: file.ok && new TextDecoder().decode(file.value.bytes) }
-      : { code: got.failure.code, reason: got.failure.reason }));
-  `;
-  const dir = scratch("procedures-process");
-  writeFileSync(join(dir, "read.ts"), script);
-  // The hostile variables are what this test is about, so they reach the child through a shell's exports.
-  const exported = Object.entries(env).map(
-    ([name, value]) => `${name}=${value}`,
-  );
-  const result = spawnSync(
-    "env",
-    [...exported, process.execPath, "--no-env-file", join(dir, "read.ts")],
-    { cwd: dir, env: { PATH: GIT_ENV.PATH, TMPDIR: dir } },
-  );
-  expectSpawnExit({ ...result, exitCode: result.status }, 0);
-  return JSON.parse(result.stdout);
-}
-
-describe.skipIf(
-  skipsOnWindows("process-lifecycle", "stands in for git with shell scripts"),
-)("the environment git runs in", () => {
-  /** A `git` first on the search path that runs `script`; `$REAL` is the real one. */
-  function fakeGit(script: string): { PATH: string; dir: string } {
-    const dir = scratch("procedures-fake-git");
-    writeFileSync(
-      join(dir, "git"),
-      `#!/bin/sh\nREAL='${requireUnshimmedGit()}'\n${script}\n`,
-    );
-    chmodSync(join(dir, "git"), 0o755);
-    return { PATH: `${dir}:${GIT_ENV.PATH}`, dir };
-  }
-
-  it("holds only what it names, whatever this process inherited", () => {
-    const fake = fakeGit(
-      `env | cut -d= -f1 | sort -u >> "$(dirname "$0")/names"\nexec "$REAL" "$@"`,
-    );
-    const hostile = scratch("procedures-hostile");
-    writeFileSync(
-      join(hostile, ".gitconfig"),
-      "[diff]\n\trenames = false\n\torderFile = /nonexistent\n",
-    );
-    const got = inAnotherProcess({
-      PATH: fake.PATH,
-      HOME: hostile,
-      XDG_CONFIG_HOME: hostile,
-      GIT_DIR: hostile,
-      GIT_WORK_TREE: hostile,
-      GIT_OBJECT_DIRECTORY: hostile,
-      GIT_REPLACE_REF_BASE: "refs/other/",
-      GIT_GRAFT_FILE: join(hostile, "grafts"),
-      GIT_CONFIG_COUNT: "1",
-      GIT_CONFIG_KEY_0: "diff.orderFile",
-      GIT_CONFIG_VALUE_0: "/nonexistent",
-      GIT_EXTERNAL_DIFF: "false",
-      GIT_LITERAL_PATHSPECS: "0",
-      SYNTHETIC_TOKEN: "inherited",
-    });
-    expect(got).toMatchObject({
-      changes: { ok: true, value: CHANGES },
-      kept: "unchanged\n",
-    });
-    const names = readFileSync(join(fake.dir, "names"), "utf8");
-    // A shell adds its own working directory and nesting to what it was given.
-    const given = [...new Set(names.trim().split("\n"))].filter(
-      (name) => !["PWD", "OLDPWD", "SHLVL", "_"].includes(name),
-    );
-    expect(given.sort()).toEqual([
-      "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-      "GIT_ATTR_NOSYSTEM",
-      "GIT_CONFIG_GLOBAL",
-      "GIT_CONFIG_NOSYSTEM",
-      "GIT_NO_LAZY_FETCH",
-      "GIT_NO_REPLACE_OBJECTS",
-      "GIT_TERMINAL_PROMPT",
-      "LC_ALL",
-      "PATH",
-    ]);
-  });
-
-  it("needs a git that can be told to fetch nothing", () => {
-    const answers = (version: string) =>
-      inAnotherProcess({
-        PATH: fakeGit(
-          `[ "$*" = "version" ] && { echo "${version}"; exit 0; }\nfor a; do [ "$a" = version ] && { echo "${version}"; exit 0; }; done\nexec "$REAL" "$@"`,
-        ).PATH,
-      });
-    expect(answers("git version 2.44.4")).toEqual({
-      code: "unreadable",
-      reason:
-        "example/app: git 2.45 or newer is needed, which can be told to fetch no missing object",
-    });
-    expect(answers("git version 1.99.0")).toMatchObject({ code: "unreadable" });
-    expect(answers("no version")).toMatchObject({ code: "unreadable" });
-    expect(answers("git version 2.45.0")).toMatchObject({ version: "2.45.0" });
-    expect(answers("git version 3.0.0.rc1 (Example 1)")).toMatchObject({
-      version: "3.0.0.rc1",
-    });
-  });
-
-  it("is refused where no temporary repository can be made", () => {
-    const TMPDIR = join(scratch("procedures-no-room"), "none");
-    expect(inAnotherProcess({ TMPDIR })).toEqual({
-      code: "unreadable",
-      reason: "example/app: no temporary repository could be made",
-    });
-  });
-
-  it("is refused where there is no git at all", () => {
-    expect(inAnotherProcess({ PATH: scratch("procedures-empty") })).toEqual({
-      code: "unreadable",
-      reason: "example/app: git could not be run",
-    });
   });
 });

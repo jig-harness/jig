@@ -5,7 +5,7 @@ import {
   hasNoOutcomeMarker,
   LEAVE_OPEN_MARKER,
   NO_OUTCOME_MARKER,
-} from "../reply-markers.ts";
+} from "../../../packages/harness/src/shared/reply-markers.ts";
 
 describe("hasLeaveOpenMarker", () => {
   it("recognizes the marker as the body's own dedicated trailing line", () => {

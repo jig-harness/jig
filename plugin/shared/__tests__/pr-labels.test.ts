@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { failed, ok, type Outcome } from "../outcome.ts";
-import { parseLabelConfig } from "../pr-labels/config.ts";
+import { parseLabelConfig } from "../../../packages/harness/src/shared/pr-labels/config.ts";
 import {
   DEFAULT_LABELS,
   type LabelConfig,
@@ -19,7 +19,7 @@ import {
   type OwnWriter,
   ownWriteLine,
   writeOwnState,
-} from "../pr-labels/write.ts";
+} from "../../../packages/harness/src/shared/pr-labels/write.ts";
 
 const ON: LabelConfig = { enabled: true, prefix: "jig:", onlyLabeled: false };
 const EXITS = { converged: 0, takenOver: 20 };
@@ -131,9 +131,9 @@ describe("a writer's own state label", () => {
       outcome: "refused",
       detail: "'jig:driving' not found",
     });
-    // Accurate with no dispatcher: a tick corrects it only where one runs.
+    // Accurate with no dispatcher: one corrects the label only where it runs.
     expect(ownWriteLine(7, refused)).toContain(
-      "a dispatcher's next tick corrects it where one runs; otherwise `jig dispatch labels --yes` creates a missing label",
+      "create the label if it is missing, or set it by hand; the dispatcher (`main`'s release) corrects it where one runs",
     );
     // A throw is a defect, not a refusal: it reaches the writer's boundary.
     const throwing: OwnForge = {

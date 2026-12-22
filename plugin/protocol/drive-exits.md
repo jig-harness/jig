@@ -84,7 +84,7 @@ person re-arms the drive once the failure is addressed. A repository's `autonomy
 
 ## The states and exits of `drive-status.ts` and `drive.ts`
 
-<!-- protocol:generated source=plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts#TERMINAL_STATES,DRIVE_EXIT -->
+<!-- protocol:generated source=harness:skills/drive-pr/lib/status/terminal-states.ts#TERMINAL_STATES,DRIVE_EXIT -->
 
 | State | Kind | `drive-status.ts` exits | `drive.ts` exits | Ends the drive | Meaning |
 | --- | --- | --- | --- | --- | --- |
@@ -130,7 +130,7 @@ Most of the drive's helper scripts number their exits on their own. An exit
 a caller could mistake for one of the drive's takes a code from this
 numbering instead, and is listed here so that no state or exit is given it.
 
-<!-- protocol:generated source=plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts#TERMINAL_STATES -->
+<!-- protocol:generated source=harness:skills/drive-pr/lib/status/terminal-states.ts#TERMINAL_STATES -->
 
 | State | Kind | Exit | Exited by | Ends the drive | Meaning |
 | --- | --- | --- | --- | --- | --- |
@@ -157,7 +157,7 @@ did not reach is not a tool failure. An exit this table does not list has
 cause `unknown` and a next step a person investigates. A `cause` is absent where the drive did not
 fall short of its goal.
 
-<!-- protocol:generated source=plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts#TERMINAL_STATES.report -->
+<!-- protocol:generated source=harness:skills/drive-pr/lib/status/terminal-states.ts#TERMINAL_STATES.report -->
 
 | State | `drive.ts` exits | The stop's text | `cause` | Next: owner | Next: act | Next: step |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -166,7 +166,7 @@ fall short of its goal.
 | `CONVERGED` | 0 | converged: review evidence covers its head and nothing is left open | — | `person` | `Merge` | Merge the pull request once its required checks pass. |
 | `NOT_SETTLED` | 4 | stopped before the pull request could be judged: it has not settled yet | — | `line` | — | The line drives it again once the pull request settles. |
 | `PR_NOT_OPEN` | 5 | ended: the pull request was merged or closed | — | `none` | — | Nothing is left for the drive; a merge's follow-up settles what the merge owes. |
-| `MAX_ROUNDS` | 6 | used its round budget without converging | `deadline` | `person` | `Investigate` | Read the handoff file for what keeps the review open, then re-arm the drive, which grants it one more round budget (`jig send drive@<repo> <PR> rearm`, or `--rearm-budget` on the arm command), or take the work over. |
+| `MAX_ROUNDS` | 6 | used its round budget without converging | `deadline` | `person` | `Investigate` | Read the handoff file for what keeps the review open, then re-arm the drive, which grants it one more round budget (`--rearm-budget` on the arm command), or take the work over. |
 | `REVIEWER_FAILED` | 7 | stopped: the posting reviewer's check reported a failure | `tool-failed` | `person` | `Investigate` | Look at the reviewer's failed check and have it review the head again (re-run the check) or push a new commit, then re-arm the drive. |
 | `HITL_PARKED` | 8 | parked: a decision waits for a person | `needs-person` | `person` | `Decide` | Answer each parked decision (on its thread, or in a pull-request comment `answer <key>: …`), then re-arm the drive. |
 | `PR_CONFLICTING` | 9 | stopped: it conflicts with its base and has nothing left that the drive can work (work held by a park waits for its answer) | `needs-person` | `person` | `Do` | Merge the base in and resolve the conflicts, then re-arm the drive. |

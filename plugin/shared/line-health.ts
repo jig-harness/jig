@@ -31,7 +31,7 @@
 import { isoFromMs, parseMs } from "./time.ts";
 
 /** The windows the Health view offers. */
-export const HEALTH_WINDOWS = ["yesterday", "7d", "14d"] as const;
+const HEALTH_WINDOWS = ["yesterday", "7d", "14d"] as const;
 export type HealthWindow = (typeof HEALTH_WINDOWS)[number];
 
 /** One row of the outcome log, as far as the figures read it. */

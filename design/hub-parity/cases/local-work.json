@@ -907,7 +907,7 @@
       "workflow": "cli:install",
       "duty": "result",
       "outcome": "ok",
-      "result": "writes each component's timer and the jig command"
+      "result": "records the signed set and writes the machine files"
     },
     {
       "type": "exercise",
@@ -915,7 +915,7 @@
       "workflow": "cli:install",
       "duty": "failure",
       "outcome": "failed",
-      "result": "a component cannot be checked"
+      "result": "the release does not verify"
     },
     {
       "type": "exercise",
@@ -923,7 +923,7 @@
       "workflow": "cli:uninstall",
       "duty": "result",
       "outcome": "ok",
-      "result": "removes what install wrote"
+      "result": "previews, and with --machine --yes removes, the machine files install wrote"
     },
     {
       "type": "exercise",
@@ -931,7 +931,7 @@
       "workflow": "cli:uninstall",
       "duty": "failure",
       "outcome": "failed",
-      "result": "a component cannot be checked"
+      "result": "a machine file cannot be removed"
     },
     {
       "type": "exercise",
@@ -939,7 +939,7 @@
       "workflow": "cli:doctor",
       "duty": "result",
       "outcome": "ok",
-      "result": "checks the machine, plugin, components and configuration"
+      "result": "checks the installed set, each tool's plugin, the jig command, the components and the configuration"
     },
     {
       "type": "exercise",
@@ -947,7 +947,7 @@
       "workflow": "cli:doctor",
       "duty": "failure",
       "outcome": "failed",
-      "result": "a component cannot be checked"
+      "result": "the installed set is not the tested one"
     },
     {
       "type": "exercise",
@@ -987,7 +987,7 @@
       "workflow": "cli:run",
       "duty": "result",
       "outcome": "ok",
-      "result": "runs what each timer runs, now"
+      "result": "runs the requested skill in the current unmanaged checkout"
     },
     {
       "type": "exercise",
@@ -995,7 +995,7 @@
       "workflow": "cli:run",
       "duty": "failure",
       "outcome": "failed",
-      "result": "a component cannot be checked"
+      "result": "the checkout is managed or its ownership cannot be proven"
     },
     {
       "type": "exercise",
@@ -1003,7 +1003,7 @@
       "workflow": "cli:upgrade",
       "duty": "result",
       "outcome": "ok",
-      "result": "the plugin updated in each harness and jobs refreshed"
+      "result": "the signed successor installed and the machine files refreshed"
     },
     {
       "type": "exercise",
@@ -1011,7 +1011,7 @@
       "workflow": "cli:upgrade",
       "duty": "failure",
       "outcome": "failed",
-      "result": "the marketplace is unreachable"
+      "result": "a plugin is not the one the successor's manifest tests"
     },
     {
       "type": "exercise",
@@ -1204,6 +1204,70 @@
       "duty": "failure",
       "outcome": "failed",
       "result": "the shell is not supported"
+    },
+    {
+      "type": "exercise",
+      "at": 149,
+      "workflow": "cli:verify",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "confirms the installed set verifies"
+    },
+    {
+      "type": "exercise",
+      "at": 150,
+      "workflow": "cli:verify",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the installed set does not verify"
+    },
+    {
+      "type": "exercise",
+      "at": 151,
+      "workflow": "cli:version",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "prints the harness's version"
+    },
+    {
+      "type": "exercise",
+      "at": 152,
+      "workflow": "cli:version",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "an argument is not accepted"
+    },
+    {
+      "type": "exercise",
+      "at": 153,
+      "workflow": "cli:stdio",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "answers the worker protocol's requests on standard output"
+    },
+    {
+      "type": "exercise",
+      "at": 154,
+      "workflow": "cli:stdio",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the handshake does not match"
+    },
+    {
+      "type": "exercise",
+      "at": 155,
+      "workflow": "cli:skill",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "runs the named script from the installed harness"
+    },
+    {
+      "type": "exercise",
+      "at": 156,
+      "workflow": "cli:skill",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the script is not listed for the skill"
     }
   ],
   "baseline": {

@@ -56,22 +56,26 @@ routing, storage and signing code out of the protocol and browser graph.
 ## One feed for the whole dashboard
 
 Keep the [Relay interactions](prototypes/relay-dashboard/README.md).
-Use [React](../GLOSSARY.md#react) and
-[TanStack](../GLOSSARY.md#tanstack) Router for navigation, selected
-items and validated shareable filters. Keep cursors, grants and sensitive
-searches out of links. Use Query for scoped read caching, Table for stable
-row identities and column state, and Virtual for long lists. The server
-owns filtering, sorting and keyset paging. Preserve focus by row identity
-across a virtualized update. Use [Base UI](../GLOSSARY.md#base-ui) for
-keyboard and focus behavior and compiled [Tailwind CSS](../GLOSSARY.md#tailwind-css)
-for Relay's styles. The hub serves static files from its tested app build.
+The interactive prototype used [React](../GLOSSARY.md#react),
+[TanStack](../GLOSSARY.md#tanstack), [Base UI](../GLOSSARY.md#base-ui) and
+compiled [Tailwind CSS](../GLOSSARY.md#tailwind-css); the shipped `packages/app`
+dashboard on `hub-1.0` implements the same responsive views in plain TypeScript
+and CSS, with the server owning filtering, sorting and keyset paging and
+preserving focus by row identity across updates. The hub serves static files
+from its tested app build, including the installable
+[mobile PWA shell and Web Push boundary](hub-mobile.md).
 
 1. One controller per active viewer scope owns the
    [snapshot and changes](hub-protocol/catalog-identity-and-sources.md)
    across routes. Key its in-memory Query entry by instance, principal,
    grant revision, scope digest and views. Stage all pages and keep page
-   one's cursor. Suppress independent focus refetches and automatic
-   mutation retries.
+   one's cursor; a load stopped in the middle goes on from the page it
+   reached while the Hub keeps that snapshot. Suppress independent focus
+   refetches and automatic mutation retries. Keep the last confirmed view
+   and its cursor on the device as
+   [ADR-0016 v1.15](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--the-dashboard-keeps-its-last-list-on-the-device-v115)
+   allows: shown at a start as of its time, never evidence for an act,
+   resumed from its cursor after hello confirms the same scope.
 2. Hold one 30-second poll with a longer request deadline. On a split
    revision retain the last committed cursor and request consecutive
    parts by batch identifier and index. Check scope, grant, sequence and
@@ -105,20 +109,28 @@ the checkout. Add negative type checks per audience, inspect bundle
 inputs, and run signed and browser replays against installed artifacts.
 The trial runs separately from that proposed gate.
 
-Keep SQLite for the hub at cutover. For the independent
-[recovery log](hub-storage/anchor.sql), one candidate for teams already
-operating databases is a dedicated PostgreSQL service outside the hub
-machine, backup and administrator boundary. A second file on the same
-host cannot protect against machine loss. The PostgreSQL option costs
-a primary and a standby, independent storage and monitoring, and a
-network round trip plus standby flush while the decision lock is held.
-Losing the required standby stalls new decisions. A small installation
-can instead use another independent append service that proves the
-same atomic comparison, fencing, durable acknowledgement and recovery
-guarantees. Require that protection before enabling consequential
-automation. Standalone harness use stays independent of it.
+Keep SQLite for the hub at cutover. By default the independent
+[recovery log](hub-storage/anchor.sql) will be a second SQLite file on
+the same machine
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-20--the-recovery-log-is-a-sqlite-file-by-default-v113)).
+It is designed to survive crashes, power cuts and a damaged or restored
+database. Losing the disk requires provisioning a new instance until
+there is a synchronous copy on another disk. Never start a Hub from a
+whole-disk or virtual-machine snapshot.
+
+A team already operating databases can use a dedicated PostgreSQL
+service outside the hub machine, backup and administrator boundary.
+That costs a primary and a standby, independent storage and monitoring,
+and a network round trip plus standby flush while the decision lock is
+held. Losing the required standby stalls new decisions. Any other append
+service must prove the same atomic comparison, fencing, durable
+acknowledgement and recovery guarantees. Standalone harness use stays
+independent of the log.
 
 ## Production prerequisites
+
+These apply to a log on a PostgreSQL service. The default file follows
+the rules in the ADR above.
 
 Use a separate operator identity for restore and promotion. Give the
 hub only bounded append and read operations through the recovery

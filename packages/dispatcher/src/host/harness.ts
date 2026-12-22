@@ -1,0 +1,394 @@
+// Scope: one `jig stdio` session, from the host's side: the handshake that
+// proves the installed harness is the one this host was set up for, one order
+// with its answer, and the end of everything the session started.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  type CiProposedReply,
+  type CiRepairOrder,
+  type ConflictProposedReply,
+  type ConflictResolveOrder,
+  isCiProposedReply,
+  type FollowupExecuteOrder,
+  type FollowupProposedReply,
+  isConflictProposedReply,
+  isErrorEnvelope,
+  isFollowupProposedReply,
+  isHarnessHandshakeReply,
+  isPickupProposedReply,
+  isReviewProposedReply,
+  isWorkerEvidenceRefreshRequest,
+  isWorkerRefusedReply,
+  type PickupExecuteOrder,
+  type PickupProposedReply,
+  type ErrorEnvelope,
+  type ReviewProposedReply,
+  type ReviewRespondOrder,
+  type WorkerCancelNotice,
+  type WorkerRefusedReply,
+} from "@jig/protocol/contract";
+import { type HostClock, randomId } from "@jig/protocol/hub-client";
+import {
+  type Group,
+  nameProcess,
+  type ProcessName,
+  ProgramFailed,
+  StillRunning,
+} from "./process.ts";
+
+/** What the harness gets to end its agent after a cancel. */
+export const CLEANUP_MS = 15_000;
+/** And then to end itself, when asked by a signal. */
+const SIGNAL_MS = 5_000;
+const HANDSHAKE_MS = 10_000;
+const FRAME_LIMIT = 1 << 20;
+/** The exit code of a harness that was killed, as a shell gives it. */
+const KILLED = 137;
+
+export interface HarnessRelease {
+  readonly program: string;
+  readonly manifestDigest: string;
+  readonly packageDigest: string;
+}
+
+/** The orders this host gives. */
+export type Order = Pick<
+  | PickupExecuteOrder
+  | ConflictResolveOrder
+  | ReviewRespondOrder
+  | CiRepairOrder
+  | FollowupExecuteOrder,
+  "kind" | "payload"
+>;
+export type Workflow =
+  | "pickup"
+  | "conflict.resolve"
+  | "review.respond"
+  | "ci.repair"
+  | "followup.execute";
+type Attempted = Pick<Order["payload"], "workId" | "attempt">;
+export type CancelReason = WorkerCancelNotice["payload"]["reason"];
+export type Delivery = Order["payload"]["snapshot"];
+export type Proposal = (
+  | PickupProposedReply
+  | ConflictProposedReply
+  | ReviewProposedReply
+  | CiProposedReply
+  | FollowupProposedReply
+)["payload"];
+
+/** What came of an order. */
+export type Answer =
+  | {
+      readonly kind: "proposed";
+      readonly proposal: Proposal;
+    }
+  | {
+      readonly kind: "refused";
+      readonly code: string;
+      readonly reason: string;
+      /** When to try again, if the harness said so. */
+      readonly retryAtMs?: number;
+    }
+  /** The session ended without a word. */
+  | { readonly kind: "ended" };
+
+function refusalOf({ payload, meta }: WorkerRefusedReply | ErrorEnvelope) {
+  const { code, reason } = payload;
+  const { serverTimeMs = 0, retryMs = null } = meta ?? {};
+  return {
+    kind: "refused" as const,
+    code,
+    reason,
+    ...(retryMs === null ? {} : { retryAtMs: serverTimeMs + retryMs }),
+  };
+}
+
+/** The frames of a program's output, one at a time. */
+function frameReader(output: NodeJS.ReadableStream) {
+  const frames: unknown[] = [];
+  let held = "";
+  let isOver = false;
+  let wake: () => void = () => undefined;
+  const finish = () => {
+    isOver = true;
+    wake();
+  };
+  output.setEncoding("utf8");
+  output.on("data", (chunk: string) => {
+    const lines = (held + chunk).split("\n");
+    held = lines.pop() ?? "";
+    try {
+      for (const line of lines) frames.push(JSON.parse(line));
+    } catch {
+      finish();
+    }
+    if (held.length > FRAME_LIMIT) finish();
+    wake();
+  });
+  output.on("close", finish);
+
+  /** The next frame, or undefined once the output ended. */
+  return async (): Promise<unknown> => {
+    while (frames.length === 0 && !isOver) {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      wake = resolve;
+      await promise;
+    }
+    return frames.shift();
+  };
+}
+
+/** `promise`, or undefined after `ms`. */
+async function within<T>(
+  promise: Promise<T>,
+  ms: number,
+): Promise<T | undefined> {
+  const { promise: late, resolve } = Promise.withResolvers<undefined>();
+  const timer = setTimeout(() => resolve(undefined), ms);
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What a lost agent looks like to the harness, which cannot tell the cause. */
+const LOST = ["dependency-unavailable", "proposal-mismatch", "internal-defect"];
+
+/** Name the limit that an attempt without a result met. A limit that the agent
+ * got over, as when only a test run was killed, changes nothing. */
+function nameLimit(answer: Answer, group: Group | undefined): Answer {
+  if (answer.kind === "proposed") return answer;
+  if (answer.kind === "refused" && !LOST.includes(answer.code)) return answer;
+  const met = group?.limitMet();
+  if (!met) return answer;
+  const what =
+    met === "memory"
+      ? "The agent reached its memory limit"
+      : "The agent reached its limit of processes and threads";
+  return {
+    kind: "refused",
+    code: `agent-${met}-limit`,
+    reason: answer.kind === "refused" ? `${what}: ${answer.reason}` : what,
+  };
+}
+
+/** Start the harness in `cwd`. It has no order yet, so it starts nothing.
+ * `signIn` is the agent's, which no other program of this host is given. */
+export async function startHarness(
+  release: HarnessRelease,
+  cwd: string,
+  signIn: Readonly<Record<string, string>> = {},
+  apart?: { readonly group: Group; readonly clock: HostClock },
+  checkoutGit = "/usr/bin/git",
+  extraEnv: Readonly<Record<string, string>> = {},
+) {
+  const { program } = release;
+  const [command = program, ...args] = apart?.group.within(program, [
+    "stdio",
+  ]) ?? [program, "stdio"];
+  const child = spawn(command, args, {
+    cwd,
+    env: {
+      ...process.env,
+      ...extraEnv,
+      ...signIn,
+      JIG_CHECKOUT_GIT: checkoutGit,
+      ...(apart?.group.agentPath && {
+        JIG_ATTEMPT_AGENT_GROUP: apart.group.agentPath,
+      }),
+    },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const { pid } = child;
+  if (pid === undefined) {
+    const [error] = (await once(child, "error")) as [Error];
+    throw new ProgramFailed(`The harness did not start: ${error.message}`);
+  }
+  const next = frameReader(child.stdout);
+  const { promise: exited, resolve } = Promise.withResolvers<number | null>();
+  child.on("exit", (code) => resolve(code));
+  // A harness that is gone says so by its exit.
+  child.stdin.on("error", () => undefined);
+  const name: ProcessName | undefined = nameProcess(pid);
+
+  function send(kind: string, payload: object, replyTo?: string): string {
+    const id = randomId();
+    const frame = {
+      kind,
+      v: 1,
+      id,
+      ...(replyTo === undefined ? {} : { replyTo }),
+      payload,
+    };
+    child.stdin.write(`${JSON.stringify(frame)}\n`);
+    return id;
+  }
+
+  const isProposal = (frame: unknown, { kind }: Order) =>
+    (kind === "pickup.execute" && isPickupProposedReply(frame)) ||
+    (kind === "conflict.resolve" && isConflictProposedReply(frame)) ||
+    (kind === "review.respond" && isReviewProposedReply(frame)) ||
+    (kind === "ci.repair" && isCiProposedReply(frame)) ||
+    (kind === "followup.execute" && isFollowupProposedReply(frame));
+
+  /** Answer the harness's question for what the snapshot says now. */
+  async function refreshed(
+    { workId, attempt }: Attempted,
+    refresh: () => Promise<Delivery>,
+    asked: string,
+  ) {
+    try {
+      const snapshot = await refresh();
+      send("worker.evidence.updated", { workId, attempt, snapshot }, asked);
+    } catch (error) {
+      const said = error instanceof Error ? error.message : "unknown";
+      const reason = said.slice(0, 256);
+      send("error", { code: "dependency-unavailable", reason }, asked);
+    }
+  }
+
+  /** Answer what the harness asks until it answers the order. */
+  async function answer(
+    order: Order,
+    refresh: () => Promise<Delivery>,
+  ): Promise<Answer> {
+    const { workId, attempt } = order.payload;
+    for (;;) {
+      const frame = await next();
+      if (frame === undefined) return { kind: "ended" };
+      if (isWorkerEvidenceRefreshRequest(frame)) {
+        await refreshed(order.payload, refresh, frame.id);
+      } else if (isProposal(frame, order)) {
+        const { payload } = frame as { payload: Proposal };
+        if (payload.workId === workId && payload.attempt === attempt)
+          return { kind: "proposed", proposal: payload };
+      } else if (isWorkerRefusedReply(frame) || isErrorEnvelope(frame)) {
+        return refusalOf(frame);
+      }
+    }
+  }
+
+  return {
+    /** Undefined when this process ended before it could be named. */
+    name,
+
+    /** Why this harness may not run the host's orders, or undefined. */
+    async handshake(workflow: Workflow): Promise<string | undefined> {
+      send("harness.handshake", {
+        expectedManifestDigest: release.manifestDigest,
+        expectedPackageDigest: release.packageDigest,
+        protocolVersion: 1,
+        managedMode: true,
+      });
+      const reply = await within(next(), HANDSHAKE_MS);
+      if (isErrorEnvelope(reply))
+        return `${reply.payload.code}: ${reply.payload.reason}`;
+      if (!isHarnessHandshakeReply(reply))
+        return "The harness did not answer the handshake";
+      const { harnessDigest, supportedWorkflows, ready } = reply.payload;
+      if (harnessDigest !== release.packageDigest)
+        return `The harness is ${harnessDigest}, not the expected build`;
+      return ready && supportedWorkflows.includes(workflow)
+        ? undefined
+        : `The harness does not take ${workflow} orders`;
+    },
+
+    /** Hand over the one order of the session. From here an agent may run. */
+    async run(order: Order, refresh: () => Promise<Delivery>): Promise<Answer> {
+      send(order.kind, order.payload);
+      return nameLimit(await answer(order, refresh), apart?.group);
+    },
+
+    /** Ask the harness to end its agent. `end` waits for that. */
+    cancel(
+      { workId, attempt }: Attempted,
+      reason: CancelReason,
+      nowMs: number,
+    ) {
+      send("worker.cancel", {
+        workId,
+        attempt,
+        reason,
+        cleanupDeadlineAtMs: nowMs + CLEANUP_MS,
+      });
+    },
+
+    /** Wait for the session's end, by force if it must be, and return its exit
+     * code. The harness exits only after it ended what it started. One that was
+     * killed did not, and then only its group can say that nothing still runs. */
+    async end(): Promise<number> {
+      child.stdin.end();
+      let code = await within(exited, CLEANUP_MS + 1_000);
+      if (code === undefined) {
+        child.kill("SIGTERM");
+        code = await within(exited, SIGNAL_MS);
+      }
+      if (code === undefined) {
+        child.kill("SIGKILL");
+        code = await exited;
+      }
+      await apart?.group.clear(apart.clock);
+      if (code === null && apart) return KILLED;
+      if (code === null)
+        throw new StillRunning(
+          "The harness was killed, so its agent may still run",
+        );
+      return code;
+    },
+  };
+}
+
+export type HarnessSession = Awaited<ReturnType<typeof startHarness>>;
+
+/** Why the installed harness may not run this host's orders, or undefined. */
+export async function incompatibility(
+  release: HarnessRelease,
+  cwd: string,
+  workflow: Workflow,
+  signIn?: Readonly<Record<string, string>>,
+): Promise<string | undefined> {
+  try {
+    const session = await startHarness(release, cwd, signIn);
+    const reason = await session.handshake(workflow);
+    await session.end();
+    return reason;
+  } catch (error) {
+    if (error instanceof ProgramFailed) return error.message;
+    if (error instanceof StillRunning) return "The harness did not end";
+    throw error;
+  }
+}
+
+/** What ends an attempt before its answer, and the first reason it was given. */
+export interface Halt {
+  readonly signal: AbortSignal;
+  readonly stop: (reason: CancelReason) => void;
+}
+
+/** Run the order to its answer, or cancel it when the attempt must stop. */
+export async function answerOrHalt(
+  session: HarnessSession,
+  order: Order,
+  refresh: () => Promise<Delivery>,
+  { signal, stop }: Halt,
+  now: () => number,
+): Promise<Answer> {
+  const { promise: halted, resolve } = Promise.withResolvers<Answer>();
+  const cancel = () => {
+    session.cancel(order.payload, signal.reason as CancelReason, now());
+    // A cancelled harness answers nothing more. Its end is waited for.
+    resolve({ kind: "ended" });
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  // The harness keeps the deadline itself. This is for one that does not.
+  const leftMs = order.payload.execution.deadlineAtMs - now() + CLEANUP_MS;
+  const late = setTimeout(() => stop("deadline"), leftMs);
+  try {
+    return await Promise.race([session.run(order, refresh), halted]);
+  } finally {
+    clearTimeout(late);
+    signal.removeEventListener("abort", cancel);
+  }
+}

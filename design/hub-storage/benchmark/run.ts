@@ -1,333 +1,507 @@
-import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+// Read-model benchmark. Drives the real hub storage operations on SQLite and
+// on a PostgreSQL test adapter, rejects any wrong page before a timing is
+// printed, then measures the copy layout against the pin layout.
+//
+//   bun design/hub-storage/benchmark/run.ts [--engine sqlite|postgres]
+//     [--seconds N | --smoke] [--layout copy|pin] [--reverse]
+//     [--inject stale|duplicate|unauthorized|newer]
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
+import { strictOptions } from "../../../lib/cli.ts";
+import { decodeJson, isRecord } from "../../../plugin/shared/guards.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
+import { isolatedPostgres, withCleanup } from "../trial/isolation.ts";
+import { actorResultFields, type ActorConfig } from "./actor.ts";
+import { BenchmarkError } from "./errors.ts";
+import { type Engine, type Fault, faults } from "./layouts.ts";
 import {
-  finishAll,
-  isolatedPostgres,
-  withCleanup,
-} from "../trial/isolation.ts";
-import { type Query, connect } from "./connection.ts";
+  isJournalEvent,
+  type JournalEvent,
+  OracleFault,
+  verifyCoverage,
+  verifyJournal,
+} from "./oracle.ts";
+import { rebuild } from "./project.ts";
+import { openBridge, postgresSchema } from "./postgres.ts";
 import {
-  checkPage,
-  clock,
-  grant,
-  setup,
-  stats,
-  until,
-  write,
-} from "./workload.ts";
+  type ActorResult,
+  type RunReport,
+  environment,
+  markdown,
+  summarize,
+  sum,
+} from "./report.ts";
+import { provisionRows, provisionSqlite, seed } from "./seed.ts";
+import {
+  openStore,
+  postgresRaw,
+  sizeKiB,
+  type Store,
+  type Target,
+} from "./store.ts";
+import { checkRebuilt } from "./rebuilt.ts";
+import { clock } from "./workload.ts";
 
-const seconds = process.argv.includes("--smoke") ? 10 : 60;
-
-type Page = { u: number; mark: number; rev: number; seq: number; seek: string };
-function valid({ mark, u }: Page, round: number) {
-  return `select count(*) from query_snapshot s join access_revision a
- on a.p='directory' and a.subject=s.principal and a.grant_rev=s.grant_rev and a.scope_digest=s.scope_digest
- where a.enabled=1 and s.p='work' and s.watermark=${mark} and s.principal='u${u}' and s.valid_until>${round}`;
-}
-function read(refs: boolean, mark: number, seek = "") {
-  return `select sort_tuple,stable_id,body from query_row q
- ${refs ? "join projection v on v.id=q.stable_id and v.ver=q.ver" : ""}
- where q.p='work' and q.watermark=${mark} ${seek}
- order by sort_tuple,stable_id limit 50`;
-}
-async function size(q: Query, sqlite: boolean) {
-  const names = "'projection','latest','query_row','query_snapshot'";
-  const sql = sqlite
-    ? `select sum(pgsize) from dbstat where name in (select name from sqlite_master where tbl_name in (${names}))`
-    : `select sum(pg_total_relation_size(oid)) from pg_class where relnamespace='public'::regnamespace and relname in (${names})`;
-  return Number((await q(sql))[0]) / 1024;
+interface Options {
+  readonly engines: Engine[];
+  readonly layouts: readonly ("copy" | "pin")[];
+  readonly seconds: number;
+  readonly inject: Fault | undefined;
 }
 
-function measure(q: Query, refs: boolean, sqlite: boolean, base: number) {
-  const begin = sqlite
-    ? "begin immediate"
-    : "begin isolation level repeatable read";
-  const lastReady: number[] = [],
-    first: number[] = [],
-    second: number[] = [],
-    prune: number[] = [],
-    fold: number[] = [];
-  const pruneVersions = `delete from projection where not exists(select 1 from latest l where l.id=projection.id and l.ver=projection.ver)
- ${refs ? "and not exists(select 1 from query_row r where r.stable_id=projection.id and r.ver=projection.ver)" : ""}`;
+const usage =
+  "bun design/hub-storage/benchmark/run.ts [--engine sqlite|postgres] [--seconds N | --smoke] [--layout copy|pin] [--reverse] [--inject stale|duplicate|unauthorized|newer]";
 
+/** The value of an option restricted to a closed set; undefined when absent. */
+function choice<T extends string>(
+  value: string | undefined,
+  allowed: readonly T[],
+  name: string,
+): T | undefined {
+  if (value === undefined) return undefined;
+  const found = allowed.find((a) => a === value);
+  if (!found) throw new BenchmarkError("usage", `unknown ${name}\n${usage}`);
+  return found;
+}
+
+function parseOptions(argv: string[]): Options {
+  const { values } = strictOptions(
+    {
+      args: argv,
+      options: {
+        engine: { type: "string" },
+        seconds: { type: "string" },
+        smoke: { type: "boolean" },
+        reverse: { type: "boolean" },
+        layout: { type: "string" },
+        inject: { type: "string" },
+      },
+    },
+    usage,
+  );
+  if (values.layout !== undefined && values.reverse)
+    throw new BenchmarkError(
+      "usage",
+      `--reverse cannot be combined with --layout\n${usage}`,
+    );
+  if (values.smoke && values.seconds !== undefined)
+    throw new BenchmarkError(
+      "usage",
+      `--smoke cannot be combined with --seconds\n${usage}`,
+    );
+  const engine = choice(
+    values.engine,
+    ["sqlite", "postgres"] as const,
+    "engine",
+  );
+  const layout = choice(values.layout, ["copy", "pin"] as const, "layout");
+  const inject = choice(values.inject, faults, "fault");
+  const seconds = Number(values.seconds ?? (values.smoke ? 10 : 60));
+  if (!Number.isInteger(seconds) || seconds < 2)
+    throw new BenchmarkError(
+      "usage",
+      `--seconds needs an integer of at least 2\n${usage}`,
+    );
+  const both = values.reverse
+    ? (["pin", "copy"] as const)
+    : (["copy", "pin"] as const);
   return {
-    q,
-    refs,
-    sqlite,
-    base,
-    begin,
-    pruneVersions,
-    lastReady,
-    first,
-    second,
-    prune,
-    fold,
-    retained: 0,
-    narrowed: 0,
-    interleaved: 0,
-    rewritten: 0,
-    liveKiB: 0,
+    engines: engine ? [engine] : ["sqlite", "postgres"],
+    layouts: layout ? [layout] : both,
+    seconds,
+    inject,
   };
 }
-type Run = ReturnType<typeof measure>;
 
-async function checkPins(run: Run, round: number) {
-  const { q, refs, pruneVersions, sqlite, base } = run;
-  // Attempt collection with live pins before reading the next page.
-  await q(pruneVersions);
-  if (refs) {
-    const stale = await q(
-      "select count(*) from query_row r join latest l on r.stable_id=l.id join projection v on v.id=r.stable_id and v.ver=r.ver where l.ver<>r.ver",
+const actorPath = join(import.meta.dir, "actor.ts");
+
+interface Child {
+  readonly proc: ReturnType<typeof Bun.spawn>;
+  readonly lines: AsyncIterator<string>;
+}
+
+function spawnActor(cfg: ActorConfig): Child {
+  const proc = Bun.spawn([process.execPath, actorPath, JSON.stringify(cfg)], {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  const input = Readable.fromWeb(proc.stdout as never);
+  return { proc, lines: createInterface({ input })[Symbol.asyncIterator]() };
+}
+
+async function nextLine(child: Child, prefix: string): Promise<string> {
+  for (;;) {
+    const line = await child.lines.next();
+    if (line.done)
+      throw new BenchmarkError(
+        "actor-ended",
+        `an actor ended before sending ${prefix}`,
+      );
+    if (line.value.startsWith(prefix)) return line.value;
+  }
+}
+
+function actorConfigs(
+  base: Omit<ActorConfig, "role" | "index">,
+): ActorConfig[] {
+  const one = (role: ActorConfig["role"], count: number) =>
+    Array.from({ length: count }, (_, index) => ({ ...base, role, index }));
+  return [
+    ...one("writer", 1),
+    ...one("admission", 2),
+    ...one("reader", 5),
+    ...one("maintenance", 1),
+  ];
+}
+
+function readJournal(dir: string): JournalEvent[] {
+  return readdirSync(dir)
+    .filter((f) => f.startsWith("journal-"))
+    .flatMap((f) =>
+      readFileSync(join(dir, f), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => decodeJson(l, isJournalEvent, `journal ${f}`)),
     );
-    run.retained += Number(stale[0]);
+}
+
+interface Env {
+  readonly dir: string;
+  /** Administrative URL of the PostgreSQL container, when one is running. */
+  readonly pgUrl: string | undefined;
+}
+
+/** A fresh, provisioned database for one run, and how to remove it. */
+function prepare(
+  engine: Engine,
+  env: Env,
+  name: string,
+): { target: Target; drop: () => void } {
+  if (engine === "sqlite") {
+    const location = join(env.dir, `${name}.sqlite`);
+    provisionSqlite(location);
+    return { target: { engine, location }, drop: () => undefined };
   }
-  if (round === 1) run.liveKiB = (await size(q, sqlite)) - base;
-}
-
-async function continuation(run: Run, p: Page, round: number) {
-  const { q, refs, second } = run;
-  // A previously issued page remains valid only within its authorization and two-tick expiry.
-  const t = clock();
-  const rows = await q(read(refs, p.mark, p.seek));
-  const revoke = round === 2 && p.u === 0;
-  if (revoke) await q(`begin;${grant(0, 2)}commit`);
-  const allowed = (await q(valid(p, round * 2 - 1)))[0] === "1";
-  assert.equal(allowed, !revoke);
-  if (!allowed) {
-    run.narrowed++;
-    return;
-  }
-  second.push(clock() - t);
-  checkPage(rows, p.u, p.rev, p.seq, 50);
-  const latest = Number(
-    (await q("select applied_seq from partition_head where p='work'"))[0],
-  );
-  if (latest > p.seq) run.rewritten++;
-}
-
-async function expire({ q, pruneVersions, prune }: Run, round: number) {
-  const t = clock();
-  await q(`begin;
- delete from query_snapshot where valid_until<=${round * 2};
- ${pruneVersions};
- commit`);
-  prune.push(clock() - t);
-  assert.equal((await q("select count(*) from query_row"))[0], "0");
-}
-
-async function foldMetrics({ q, fold }: Run, round: number) {
-  const t0 = clock();
-  await q(`begin;
- delete from period_summary;
- insert into period_summary
- select 'work',binding,'day',0,'usage','v1','{}',1,cast(count(*) as text),null
- from observation group by binding;
- commit`);
-  fold.push(clock() - t0);
-  // Compare a scoped total with an independent count of synthesized receipts.
-  if (round >= 2) {
-    const totals =
-      await q(`select sum(cast(stats as integer)) from period_summary union all
-            select sum(cast(stats as integer)) from period_summary x join scope_member m on x.binding=m.resource
-            join access_revision a on m.subject=a.subject and m.grant_rev=a.grant_rev and m.scope_digest=a.scope_digest
-            where m.subject='u0' and m.facet='repo' order by 1 desc`);
-    const n = Number(totals[0]);
-    assert.equal(
-      Number(totals[1]),
-      Array.from({ length: n }, (_, i) => (i % 500) % 30).filter((r) => r >= 4)
-        .length,
+  if (!env.pgUrl)
+    throw new BenchmarkError(
+      "postgres-unavailable",
+      "PostgreSQL is not running",
     );
-  }
-}
-
-async function firstPage(
-  { q, refs, begin, first }: Run,
-  round: number,
-  u: number,
-) {
-  const mark = 10 * round + u;
-  const t = clock();
-  await q(`${begin};
- insert into query_snapshot
- select 'work',subject,grant_rev,scope_digest,'viewer','work.list','priority',${mark},cast(applied_seq as text),${2 * round + 2}
- from access_revision a join partition_head h on h.p='work'
- where a.p='directory' and a.subject='u${u}' and a.enabled=1;
- insert into query_row
- select s.p,s.watermark,cast(v.priority as text),v.id,${refs ? "v.ver" : "v.body"}
- from query_snapshot s join scope_member m on m.p='directory' and m.subject=s.principal
- and m.grant_rev=s.grant_rev and m.scope_digest=s.scope_digest and m.facet='repo'
- join projection v on v.repo=m.resource join latest l on l.id=v.id and l.ver=v.ver
- where s.p='work' and s.watermark=${mark} order by 3,4;
- commit`);
-  const rows = await q(read(refs, mark));
-  const rev = u === 0 && round >= 2 ? 2 : 1;
-  const seq = Number(
-    (
-      await q(
-        `select stream_heads from query_snapshot where p='work' and watermark=${mark}`,
-      )
-    )[0],
-  );
-  const p = { u, mark, seq, rev, seek: "" };
-  assert.equal((await q(valid(p, round * 2)))[0], "1");
-  first.push(clock() - t);
-  await verifySnapshot(q, p, rows);
-  return p;
-}
-
-async function verifySnapshot(q: Query, p: Page, rows: string[]) {
-  const { u, mark, rev, seq } = p;
-  assert.ok(Number.isInteger(seq) && seq >= 0 && seq <= 20 * seconds);
-  const count = checkPage(rows, u, rev, seq, 0);
-  assert.equal(
-    Number(
-      (
-        await q(
-          `select count(*) from query_row where p='work' and watermark=${mark}`,
-        )
-      )[0],
-    ),
-    count,
-  );
-  const last = rows.at(-1)?.split("|");
-  assert.ok(last);
-  p.seek = `and (sort_tuple,stable_id)>('${last[0]}','${last[1]}')`;
-}
-
-async function firstPages(run: Run, round: number) {
-  await foldMetrics(run, round);
-  const queued = clock();
-  const pages: Page[] = [];
-  for (let u = 0; u < 10; u++) pages.push(await firstPage(run, round, u));
-  if (pages.at(-1)?.seq !== pages[0]?.seq) run.interleaved++;
-  run.lastReady.push(clock() - queued);
-
-  return pages;
-}
-
-async function exercise(run: Run, start: number) {
-  await until(start);
-  for (let round = 0; round < seconds; round++) {
-    const pages = await firstPages(run, round);
-    const next = round + 1;
-    await until(start + next * 1000);
-    await checkPins(run, next);
-    for (const page of pages) await continuation(run, page, next);
-    await expire(run, next);
-  }
-}
-async function report(run: Run, engine: string[], output: string) {
-  const {
-    q,
-    refs,
-    sqlite,
-    first,
-    lastReady,
-    second,
-    prune,
-    fold,
-    base,
-    liveKiB,
-    retained,
-    narrowed,
-    rewritten,
-    interleaved,
-  } = run;
-  assert.equal(
-    (await q("select count(*) from observation"))[0],
-    String(20 * seconds),
-  );
-  assert.equal(
-    (await q("select count(distinct host_id) from observation"))[0],
-    "50",
-  );
-  assert.equal(narrowed, 1);
-  assert.ok(rewritten > 0);
-  if (refs) assert.ok(retained > 0);
-  console.log(
-    JSON.stringify({
-      engine,
-      refs,
-      seconds,
-      first: stats(first),
-      group: stats(lastReady),
-      second: stats(second),
-      prune: stats(prune),
-      fold: stats(fold),
-      base,
-      liveKiB,
-      finalKiB: (await size(q, sqlite)) - base,
-      retained,
-      narrowed,
-      rewritten,
-      interleaved,
-      ...JSON.parse(output),
-    }),
-  );
-}
-
-async function run(target: string, refs: boolean) {
-  const { query: q, close } = connect(target);
-  const sqlite = target.endsWith(".sqlite");
+  const admin = openBridge(env.pgUrl);
+  const location = env.pgUrl.replace(/\/postgres$/, `/${name}`);
   try {
-    await setup(q, refs);
-    const engine = await q(
-      sqlite ? "select sqlite_version()" : "select version()",
-    );
-    const base = await size(q, sqlite);
-    const start = Date.now() + 1000;
-    const writer = Bun.spawn(
-      [
-        process.execPath,
-        import.meta.path,
-        "--write",
-        target,
-        String(start),
-        String(seconds),
-      ],
-      { stdout: "pipe", stderr: "inherit" },
-    );
+    admin.exec(`CREATE DATABASE ${name}`);
+    const bridge = openBridge(location);
     try {
-      const runStats = measure(q, refs, sqlite, base);
-      await exercise(runStats, start);
-      const output = await new Response(writer.stdout).text();
-      assert.equal(await writer.exited, 0);
-
-      await report(runStats, engine, output);
+      bridge.exec(postgresSchema());
+      provisionRows(postgresRaw(bridge));
     } finally {
-      if (writer.exitCode === null) {
-        writer.kill();
-        await writer.exited;
-      }
+      bridge.close();
     }
-  } finally {
-    close();
+  } catch (error) {
+    admin.close();
+    throw error;
   }
+  return {
+    target: { engine, location },
+    drop: () => {
+      try {
+        admin.exec(`DROP DATABASE ${name} WITH (FORCE)`);
+      } finally {
+        admin.close();
+      }
+    },
+  };
 }
 
-if (process.argv[2] === "--write") {
-  const target = process.argv[3];
-  assert.ok(target);
-  console.log(
-    JSON.stringify(
-      await write(target, Number(process.argv[4]), Number(process.argv[5])),
-    ),
+const mix = {
+  "source writer changes per second": 20,
+  "admission processes": 2,
+  "reader processes": 5,
+  "viewers per reader": 2,
+  "snapshots per viewer per second": 1,
+  hosts: 50,
+  repositories: 30,
+  "open targets": 500,
+};
+
+/** Bytes the load wrote: SQLite counts the actors' own writes, PostgreSQL the WAL. */
+function bytesWritten(
+  results: ActorResult[],
+  store: Store,
+  lsn: string | undefined,
+): number {
+  if (store.engine === "sqlite")
+    return results.reduce((n, r) => n + r.written, 0);
+  return Number(
+    store.raw.all(
+      "SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), CAST(? AS pg_lsn)) AS d",
+      [lsn],
+    )[0]?.d,
   );
-} else {
+}
+
+async function runOne(
+  engine: Engine,
+  layoutName: "copy" | "pin",
+  opts: Options,
+  env: Env,
+): Promise<RunReport> {
+  const name = `bench_${engine}_${layoutName}_${Date.now()}`;
+  const dir = join(env.dir, name);
+  mkdirSync(dir);
+  const { target, drop } = prepare(engine, env, name);
+  const children: Child[] = [];
+  return await withCleanup(
+    async () => {
+      const base = {
+        target,
+        layout: layoutName,
+        dir,
+        seconds: opts.seconds,
+        inject: opts.inject,
+      };
+      const configs = actorConfigs(base);
+      for (const config of configs) children.push(spawnActor(config));
+      for (const child of children) await nextLine(child, "ready");
+      const store = openStore(target, layoutName);
+      return await withCleanup(
+        async () => {
+          for (const statement of store.layout.ddl()) store.raw.run(statement);
+          const seeded = seed(store);
+          // Autovacuum would gather these within a minute; do not time without them.
+          if (engine === "postgres") store.raw.run("ANALYZE");
+          const lsn =
+            engine === "postgres"
+              ? String(
+                  store.raw.all("SELECT pg_current_wal_lsn()::text AS lsn")[0]
+                    ?.lsn,
+                )
+              : undefined;
+          const baseKiB = store.sizeKiB();
+          const begin = Date.now() + 2000;
+          for (const child of children) {
+            const sink = child.proc.stdin as {
+              write(text: string): unknown;
+              flush(): unknown;
+            };
+            sink.write(`go ${begin}\n`);
+            sink.flush();
+          }
+          const results = await Promise.all(
+            children.map(async (c, i) => {
+              const role = configs[i]?.role;
+              if (role === undefined)
+                throw new Defect("an actor result has no configuration");
+              return decodeJson(
+                (await nextLine(c, "RESULT ")).slice(7),
+                (value): value is ActorResult => isActorResult(value, role),
+                "actor result",
+              );
+            }),
+          );
+          const codes = await Promise.all(children.map((c) => c.proc.exited));
+          if (codes.some((code) => code !== 0))
+            throw new BenchmarkError("actor-failed", "an actor failed");
+          return await verifyAndMeasure(store, results, {
+            seeded,
+            lsn,
+            baseKiB,
+            dir,
+            engine,
+            layoutName,
+            seconds: opts.seconds,
+          });
+        },
+        () => store.close(),
+      );
+    },
+    async () => {
+      for (const child of children) child.proc.kill();
+      await Promise.all(children.map((child) => child.proc.exited));
+      drop();
+    },
+  );
+}
+
+const isNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+const isNumberArray = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every(isNumber);
+const hasKeys = (actual: object, names: readonly string[]) =>
+  Object.keys(actual).length === names.length &&
+  names.every((name) => Object.hasOwn(actual, name));
+const isTimedEntry = (value: unknown): value is { sample: number[] } =>
+  isRecord(value) &&
+  Object.keys(value).length === 1 &&
+  isNumberArray(value.sample);
+
+function isActorResult(
+  value: unknown,
+  role: ActorConfig["role"],
+): value is ActorResult {
+  if (!isRecord(value)) return false;
+  const { timed, extra, busy, written } = value;
+  const want = actorResultFields[role];
+  return (
+    isNumber(busy) &&
+    isNumber(written) &&
+    isRecord(extra) &&
+    hasKeys(extra, want.extra) &&
+    want.extra.every((key) => isNumber(extra[key])) &&
+    isRecord(timed) &&
+    hasKeys(timed, want.timed) &&
+    want.timed.every((key) => isTimedEntry(timed[key]))
+  );
+}
+
+interface Facts {
+  readonly seeded: number;
+  readonly lsn: string | undefined;
+  readonly baseKiB: number;
+  readonly dir: string;
+  readonly engine: Engine;
+  readonly layoutName: string;
+  readonly seconds: number;
+}
+
+/** The oracle runs first; only an accepted run is measured further. */
+async function verifyAndMeasure(
+  store: Store,
+  results: ActorResult[],
+  facts: Facts,
+): Promise<RunReport> {
+  const head = store.head();
+  const bytes = bytesWritten(results, store, facts.lsn);
+  const live = Math.max(...results.map((r) => r.extra.live ?? 0));
+  const events = [
+    ...readJournal(facts.dir),
+    { k: "seed", seq: facts.seeded } as JournalEvent,
+  ];
+  verifyJournal(events, head);
+  verifyCoverage(events, facts.seconds);
+  store.transaction(false, (r) =>
+    store.layout.prune(r, head - 300, Number.MAX_SAFE_INTEGER),
+  );
+  const finalKiB = sizeKiB(store.raw, store.layout.tables);
+  const began = clock();
+  store.transaction(false, (r) => rebuild(store.layout, r, head));
+  const rebuildMs = Number((clock() - began).toFixed(2));
+  checkRebuilt(store, events, head);
+  const counts = {
+    emittedPages: sum(results, "emitted"),
+    suppressedPages: sum(results, "suppressed"),
+    feedReads: sum(results, "feeds"),
+    claims: sum(results, "claims"),
+    staleEvidenceRetries: sum(results, "retries"),
+    duplicateReceipts: sum(results, "duplicates"),
+    busyRetries: results.reduce((n, r) => n + r.busy, 0),
+    workHead: head,
+  };
+  return {
+    engine: facts.engine,
+    layout: facts.layoutName,
+    seconds: facts.seconds,
+    page1: summarize(results, "page1"),
+    page1Work: summarize(results, "page1Work"),
+    page2: summarize(results, "page2"),
+    writerWait: summarize(results, "wait"),
+    admission: summarize(results, "admission"),
+    feedLag: summarize(results, "lag"),
+    prune: summarize(results, "prune"),
+    redaction: summarize(results, "redact"),
+    rebuildMs,
+    bytesWritten: bytes,
+    liveKiB: live,
+    finalKiB,
+    baseKiB: facts.baseKiB,
+    counts,
+  };
+}
+
+async function runAll(
+  opts: Options,
+  env: Env,
+): Promise<{ reports: RunReport[]; environments: unknown[] }> {
+  const reports: RunReport[] = [];
+  const environments: unknown[] = [];
+  for (const layoutName of opts.layouts)
+    for (const engine of opts.engines) {
+      console.error(`running ${engine} ${layoutName} for ${opts.seconds} s`);
+      reports.push(await runOne(engine, layoutName, opts, env));
+    }
+  for (const engine of opts.engines) {
+    const { target, drop } = prepare(
+      engine,
+      env,
+      `env_${engine}_${Date.now()}`,
+    );
+    await withCleanup(
+      async () => {
+        const store = openStore(target, "copy");
+        await withCleanup(
+          async () => {
+            environments.push({
+              target: engine,
+              ...environment(store.raw, mix),
+            });
+          },
+          () => store.close(),
+        );
+      },
+      () => drop(),
+    );
+  }
+  return { reports, environments };
+}
+
+/** Run the benchmark; the report is printed only after every run passed the oracle. */
+async function benchmark(opts: Options) {
   const dir = mkdtempSync(join(homedir(), ".jig-bench-"));
+  let out: { reports: RunReport[]; environments: unknown[] } | undefined;
   await withCleanup(
     async () => {
-      for (const refs of process.argv.includes("--reverse")
-        ? [true, false]
-        : [false, true]) {
-        await finishAll([
-          run(join(dir, `${refs}.sqlite`), refs),
-          isolatedPostgres("bench", (t) => run(t, refs)),
-        ]);
-      }
+      if (opts.engines.includes("postgres"))
+        await isolatedPostgres("bench", async (_name, url) => {
+          out = await runAll(opts, { dir, pgUrl: url });
+        });
+      else out = await runAll(opts, { dir, pgUrl: undefined });
     },
     () => rmSync(dir, { recursive: true, force: true }),
   );
+  if (!out) throw new Defect("the benchmark produced no report");
+  for (const report of out.reports) console.log(JSON.stringify(report));
+  for (const env of out.environments)
+    console.log(JSON.stringify({ environment: env }));
+  console.log(markdown(out.reports));
 }
+
+/** Run the benchmark as a command line: 1 for an oracle fault, 2 for any other. */
+async function benchmarkCli(argv: string[]): Promise<number> {
+  try {
+    await benchmark(parseOptions(argv));
+    return 0;
+  } catch (error) {
+    console.error(
+      error instanceof OracleFault
+        ? error.message
+        : error instanceof Error
+          ? error.message
+          : String(error),
+    );
+    return error instanceof OracleFault ? 1 : 2;
+  }
+}
+
+if (import.meta.main)
+  process.exitCode = await benchmarkCli(process.argv.slice(2));

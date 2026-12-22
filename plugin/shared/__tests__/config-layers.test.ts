@@ -15,7 +15,7 @@ import {
   parseField,
   sourceOf,
 } from "../config-layers.ts";
-import { trackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
+import { trackerConfig } from "../tracker/config.ts";
 import {
   configSource,
   readConfig,
@@ -376,12 +376,7 @@ test("an unparseable flow value names its variable", () => {
 
 const JIG_CONFIG = join(
   import.meta.dirname,
-  "..",
-  "..",
-  "skills",
-  "resolve-review-comments",
-  "scripts",
-  "jig-config.ts",
+  "../../../packages/harness/src/skills/resolve-review-comments/jig-config.ts",
 );
 
 function jigConfig(...args: string[]) {
@@ -746,6 +741,38 @@ test("an error at a key a plain field cannot hold names the layer that set it", 
       ),
     ).message,
   ).toEndWith(join(home, "jig.yaml"));
+});
+
+test("user layer refuses pull_requests.publish.protected_paths while repository layer accepts it", () => {
+  user("pull_requests:\n  publish:\n    protected_paths: ['scripts/**']\n");
+  expect(() => loadLayeredConfig(repo)).toThrow(
+    /pull_requests\.publish\.protected_paths/,
+  );
+  rmSync(join(home, "jig.yaml"));
+  repository(
+    "pull_requests:\n  publish:\n    protected_paths: ['scripts/**']\n",
+  );
+  expect(
+    (
+      loadLayeredConfig(repo).values.pull_requests as {
+        publish: { protected_paths: string[] };
+      }
+    ).publish.protected_paths,
+  ).toEqual(["scripts/**"]);
+});
+
+test("user layer refuses pull_requests.instructions while repository layer accepts it", () => {
+  user("pull_requests:\n  instructions: docs/pr-instructions.md\n");
+  expect(() => loadLayeredConfig(repo)).toThrow(/pull_requests\.instructions/);
+  rmSync(join(home, "jig.yaml"));
+  repository("pull_requests:\n  instructions: docs/pr-instructions.md\n");
+  expect(
+    (
+      loadLayeredConfig(repo).values.pull_requests as {
+        instructions: string;
+      }
+    ).instructions,
+  ).toBe("docs/pr-instructions.md");
 });
 
 test("cached config reads observe rapid same-size overwrites, deletions, env edits, and never cache errors", () => {

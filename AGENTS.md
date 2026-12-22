@@ -79,15 +79,20 @@ Read in order when starting a session:
 
 Details in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-- **One cohesive pull request per piece of work**, against `main`, with
+- **One cohesive pull request per piece of work**, against `main` (hosted
+  hub program work: `hub-1.0`,
+  [ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)), with
   Conventional Commits and—when a Jig user would notice (always for
   `plugin/`)—a [change note](changes/README.md). Never edit `CHANGELOG.md`'s
   open sections or bump the plugin version by hand; the post-merge release
   step does both. Never split related work touching the same files.
-- **Run `bun run gates` before pushing**. Manual sessions use the changed
-  areas by default (`--full` runs the whole set). Dispatched sessions use
-  fast checks and targeted tests when enabled. Fix failures before pushing. Never add
-  `Ratchet-Loosen` without a person's request. Source file size follows
+- **Run `bun run gates` before a manual push**. It uses the changed areas by
+  default (`--full` runs the whole set). In a Hub sandbox, run
+  `bun run gates --fast`, `bun run quality --base <comparison-commit>` with
+  the base named in the order's instructions, and `bun test <paths>` for the
+  affected test files. Leave full gates to CI. Other dispatched sessions use
+  fast checks and targeted tests when enabled. Fix failures before pushing.
+  Never add `Ratchet-Loosen` without a person's request. Source file size follows
   [ADR-0007](docs/adr/ADR-0007-source-file-size-ratchet.md).
 - **Parallel worktrees**: reuse a branch before creating one, never use
   `git stash`, install only with `bun install`.
@@ -96,8 +101,10 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   [delegated merge policy](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
   After merge, [`/jig:followup`](plugin/skills/followup/SKILL.md) settles
   remaining arms (including Jig's `followup.arms` in `.config/jig.yaml`).
-- **File issues through `/jig:file-issue`** (or `tracker.ts create` after
-  `validate-labels.ts --check-tracker`), never `gh issue create`
+- **File issues through `/jig:file-issue`** (or `do-item tracker create` after
+  `validate-labels.ts --check-tracker`). When a hub manages a target and
+  `tracker create` refuses, stop and give the person filing the drafts and
+  printed checks. Only the person files by hand
   ([CONTRIBUTING.md § Filing issues](CONTRIBUTING.md#filing-issues-from-this-repository-maintainers)).
 - **Never edit a derived file by hand**; regenerate it.
 - **Tests** are type-checked, mutate the home directory, working directory or
@@ -130,7 +137,9 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   [ADR-0013](docs/adr/ADR-0013-records-not-a-daemon.md),
   [ADR-0014](docs/adr/ADR-0014-addresses-are-derived-and-requests-are-records.md)
   and [ADR-0016](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
-  (dispatch, requests and hub authority), and
+  (dispatch, requests and hub authority),
+  [ADR-0035](docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)
+  (a hub's source bindings), and
   [ADR-0032](docs/adr/ADR-0032-procedure-permissions.md) (procedure permissions).
 - **HITL (human-in-the-loop) decisions**: publishing/visibility, licence,
   deleting seed material, and anything touching the origin-reference boundary —

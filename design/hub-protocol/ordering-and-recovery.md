@@ -33,7 +33,7 @@ identifier for two purposes or infer authority from a display name.
 | `invocationId` | Layer 3 payload | Dispatcher / trusted publisher | Random 128-bit lowercase hex identifying one single handoff attempt for `effect.consume` | `^[a-f0-9]{32}$` | Single-use; journaled locally before `effect.consume`, burned unused or consumed once |
 | `grantRevision` | Layer 3 payload | Hub directory partition | Opaque strictly increasing integer (`>= 1`) per viewer grant and (separately) per host grant; persisted across restarts | Safe integer `1..9007199254740991` | Monotonic per principal; mirrored to partitions |
 | `scopeDigest` | Layer 3 payload & viewer cursor | Hub directory partition | Canonical `sha256:<hex>` hash of a viewer's sorted effective scope (repositories, hosts, capabilities and future team subtree) | `^sha256:[a-f0-9]{64}$` | Recomputed on every effective-scope change |
-| `authorityGeneration` | Layer 1 header + per-binding target + local work orders | Source owner / protected registry | Strictly increasing integer (`>= 1`) per hub instance / managed source binding; advanced on cutover, restore transfer or mode removal | Safe integer `1..9007199254740991` | Monotonic per source; persisted outside hub backups |
+| `authorityGeneration` | Layer 1 header + per-binding target + local work orders | Source owner / protected registry, or the hub's store | Strictly increasing integer (`>= 1`) per hub instance / managed source binding; advanced on cutover, restore transfer or mode removal | Safe integer `1..9007199254740991` | Monotonic per source; persisted outside hub backups, in the registry or the recovery log |
 | `recoveryEpoch` | Layer 1 header + `POST /v1/epoch` | Hub external recovery anchor | Strictly increasing integer (`>= 0`) per `instanceId`; incremented outside backup set on every restore before opening listeners | Safe integer `0..9007199254740991` | Monotonic per instance; invalidates all pre-restore signed proofs |
 | `incarnation` | Layer 1 header (and grant terms) | Enrolled host / integration runtime | Unique identifier of one local process-state boot; advanced via authenticated `host.hello` restart handshake while fencing prior incarnation | `^[A-Za-z0-9._-]{1,128}$` | Constant while process lives; superseded incarnation is fenced |
 | `cursor` | Layer 3 payload | Hub feed writer | Opaque base64url HMAC-signed token (max 4096 chars) binding `(instanceId, audience, caller, grantRevision, scopeDigest, filters, streamHeads)` | `^[A-Za-z0-9_-]{1,4096}$` | Expires on retention trim, restore or scope change; confers zero authority |
@@ -220,6 +220,17 @@ identifiers and complete reply in one source partition decision,
 including an outcome when every observation was stale. Replaying a
 confirmed append after a crash must restore that exact outcome.
 
+Compare an observation with the stored one at the same source revision
+by its canonical content, leaving out `observedAtMs`: a later re-read
+of an unchanged revision is a repeat. Compare the coverage a connector
+claims, never the coverage the hub stores after a dispute.
+Recognise a repeat before checking history, because the retained
+history can already hold corrections that the replayed revision
+predates. A repeat changes nothing and counts in `ignoredStaleCount`;
+the other observations in the batch are still recorded. Different
+content at an equal revision rejects the whole batch with
+`409 stale-revision`.
+
 For [delivery history](catalog-identity-and-sources.md#delivery-history),
 apply the outer source fence before folding inner events. Key them by
 canonical source, target and event ID. Check that the event kind and
@@ -239,6 +250,8 @@ revision disputes coverage. So does a different merge event ID for
 the same pull. Keep the conflicting observations under retention,
 count at most one merge per canonical pull and withhold affected
 measurements until an authoritative read reconciles the disagreement.
+A repeated claim, and a connector that sends the dropped event again,
+reconcile nothing.
 
 ### Approval replay
 
@@ -274,6 +287,53 @@ event IDs, a digest mismatch, or a completion marker on any page other than
 the final one as `invalid-request`. Withhold all assembled-history conclusions
 until every page and the final marker are present. The marker confirms delivery
 of that snapshot only; every paged slice remains `coverage: "partial"`.
+
+The digest covers neither the head nor the base commit. Accept an unchanged
+history reported again at a new commit, including when the commit moved
+between two of its pages, and record each event once.
+
+Keep the pages of each reporting credential apart. One credential's pages
+never count against, displace or contradict another's, although its newer
+report of the pull supersedes them as below. For each credential, retain at
+most:
+
+| Scope | Pages | Page content |
+| --- | --- | --- |
+| One pull request | 1,024 | 8 MiB |
+| One source partition | 4,096 | 32 MiB |
+
+Past a bound, keep the snapshots that received a page most recently and fit,
+and drop the others whole. Dropping is chosen over refusing the batch because a
+refused page would stop the connector's other reports. A dropped snapshot, or
+one larger than the bound, never yields an assembled history until all its
+pages arrive again within the bound. The observations that carried its pages
+stand with their `partial` coverage.
+
+Release the pages of a snapshot when:
+
+- it completes and its events are recorded; or
+- a newer connector observation of the pull that does not belong to the same
+  snapshot supersedes it. A page that arrives after that observation is
+  held within the same bounds, and is released when its snapshot turns out
+  to be complete but superseded.
+
+Release each page that the Hub received more than 24 hours before a later batch
+that it records for the partition, whatever the age of its snapshot's other
+pages. Before retaining a page, release the abandoned pages of its own history
+first, so that a leftover page cannot refuse its history's reports for longer
+than that. An incomplete snapshot delivered over a longer time needs a fresh
+copy of its released pages.
+
+One batch releases at most 16 MiB of pages, counted as the recovery log records
+them and oldest first. Later batches release the rest. The log keeps every
+released page in the entry of its batch, and an entry past the log's limit
+would pause the Hub. A complete snapshot that its batch may not release whole
+stays retained. It is recorded when one of its pages arrives again in a newer
+report, or is abandoned like any other.
+
+Of a snapshot only partly older than the superseding observation, release the
+older pages and keep the newer ones, which a fresh copy of the others can
+still complete.
 
 Fence each trusted read against newer observations and grant changes.
 A delayed response cannot replace a newer decision. Keep unconfirmed
@@ -328,8 +388,10 @@ transaction before returning `202`/`200`:
   identity and the exact external `target` needed for post-crash verification.
 - **Viewer feed and CLI watch (`OP-VIEW-03`, `OP-VIEW-06`):** Apply all
   `updates` and `removals` (or all parts `1..N` of a split batch) atomically
-  before saving `cursor`. `jig hub watch --cursor-file` flushes stdout before
-  atomically renaming the cursor file.
+  before saving `cursor`. The parts carry consecutive `streamSeq` values, and
+  the final part's is the committed one (rule in `OP-VIEW-03`).
+  `jig hub watch --cursor-file` flushes stdout before atomically renaming the
+  cursor file.
 
 ## Attempt and effect state machines
 
@@ -356,6 +418,7 @@ stateDiagram-v2
   Uncertain --> Closed : effect.reconcile (confirmed-applied / definite-refusal / confirmed-absent)
   Uncertain --> Escalated : effect.escalate / proof invalid
   Escalated --> Closed : Admin CLI operator-resolved
+  Escalated --> Closed : effect.reconcile (confirmed-applied of a write / runtime-fence of a launch)
 ```
 
 **Successive review launches (`OP-WORK-04`).** Only a paged review may
@@ -500,7 +563,11 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
      - `git.push`: `git-push-applied` where `observedCommitSha === expectedNewHeadSha`
        from the reserved `gitPushTarget` (never an arbitrary SHA).
      - `forge.write`: `forge-write-applied` carrying the created/updated
-       `forgeRecordId`.
+       `forgeRecordId`. The proof of a `pr-open` also names the `pullRequest`
+       it found (`repo`, `baseBranch`, `headBranch`, `headCommitSha`). The Hub
+       compares the names with the reservation, and the commit with the last
+       settled `git.push` of the same work to that branch. It reserves no
+       `pr-open` for a branch without such a push.
      - `tracker.write`: `tracker-write-applied` carrying the observed
        `trackerRevision`.
      - `pr.merge`: `pr-merge-applied` carrying both `mergeCommitSha` and
@@ -509,7 +576,13 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        launch exclusivity held); `launch-exited` (`workerRunId`, `exitCode`,
        `zeroLiveProcesses: true`, `exitedAtMs`) moves `running` → `settled`
        (releasing launch exclusivity while leaving the attempt open for
-       publication).
+       publication). A restarted dispatcher that finds the worker gone without
+       having seen it exit reports `exitCode: 255`. One of two things shows
+       that the worker is gone. The same machine has another boot ID. Or the
+       worker was isolated, so that it could not leave the dispatcher's systemd
+       service, and a later run of that service finds no process but its own in
+       the service's control group (version 2) and the groups below it. Any
+       other worker can leave the control group that it was started in.
   2. **`definite-refusal` (`POST /v1/effect/reconcile`):** For authoritative
      synchronous rejection after local handoff on the **same `invocationId`**
      with transport retries disabled (e.g., `git push --force-with-lease`
@@ -580,7 +653,9 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        runtime handle (`workerRunId`, `runtimeHandleId`), explicit OS isolation
        fence (`fenceKind`: `cgroup-exited | job-object-closed |
        process-group-terminated`) barring future starts under that handle,
-       `observedProcesses: 0`, and `terminalExitObservedAtMs`.
+       `observedProcesses: 0`, and `terminalExitObservedAtMs`. The Hub takes it
+       only from its `currentIncarnation`, which must be a later one than the
+       `previousIncarnation` that launched.
      - **(c) For external writes (`destination-fenced-guarantee`):** Strictly
        Hub-verified destination exclusion (`hubVerifiedAtMs`,
        `hubVerificationDigest` issued via `OP-EFF-03` `effect.status`, with
@@ -603,6 +678,10 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        the observed commit SHA, created PR/comment/issue ID, tracker revision,
        merge SHA or runtime exit) alongside `externalCheckSummary`,
        `operatorId`, `reason` and `resolvedAtMs`—never requires absence proofs.
+       The administrator names the commit or the pull request. The Hub reads it
+       at the destination, shows it, and refuses it with
+       `reconciliation-proof-invalid` unless it fits the reservation as a
+       host's proof must.
      - **`decision: "absent"`:** Establishes **both** verified sender exclusion
        (`senderExclusionProof`: host/process dead or credential revoked so no
        queued write can still depart) **and** authoritative absence plus
@@ -614,6 +693,20 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        revocation plus a point-in-time read alone) alongside
        `externalCheckSummary`, `operatorId`, `reason` and `resolvedAtMs`. When
        either proof is inconclusive, the operator keeps exclusivity held.
+       The same attempt may then reserve the absent write again, under a new
+       reservation with the same `effectDigest`. Until that write is made, the
+       Hub refuses any other write of its kind and action.
+
+     Neither decision applies to a launch. The Hub cannot see the host's
+     processes, so only the host's proof ends one.
+
+An `escalated` effect keeps two ways out besides the operator's decision,
+because each proves the outcome beyond doubt: `confirmed-applied` for the exact
+external write, and `runtime-fence` for a launch. The host therefore keeps
+looking at the destination after it has escalated. The Hub refuses every other
+proof of an escalated effect with `409 reconciliation-proof-invalid`. Finding
+nothing at the destination still proves nothing, so the host never repeats an
+escalated write by itself.
 
 ## Host incarnation restart and fencing
 
@@ -676,13 +769,42 @@ manual administrator re-approval:
 
 **Stop/hold propagation and quarantine/outage handling for running workers:**
 
-- When `work.stop` or `work.hold` commits, the hub immediately pushes
+- When `work.stop` commits, the hub immediately pushes
   `work.stopped` on `host.feed` (`OP-HOST-01`) and returns `status: "work-stopped"`
-  on the host's next `lease.renew` (`OP-HOST-05`). Upon receiving either signal
-  (or `lease-lost` / `lease-expired`), the dispatcher sends `worker.cancel`
+  with `stopReason: "stop"` on the host's next `lease.renew` (`OP-HOST-05`).
+  Upon receiving either signal (or `lease-lost` / `lease-expired`), the dispatcher sends `worker.cancel`
   (`OP-WORK-10`) over `stdin` with a bounded cleanup deadline (default 15s),
   force-kills uncooperative workers on cleanup expiry, retains local capacity
   until verified process exit, and reports `work.result (aborted)`.
+- When `work.hold` commits, the next `lease.renew` extends the lease and answers
+  `status: "work-stopped"` with `stopReason: "hold"` and the new
+  `leaseExpiresAtMs`. The running worker finishes. The hub refuses every
+  `effect.reserve` and `effect.consume` of the attempt until `work.release`, so
+  the publisher waits, also between a push and its pull request, and goes on
+  after the release.
+- An attempt whose `work.result (proposed)` is recorded has no worker any more.
+  Its publication waits for approval or a release as long as it takes, and
+  `lease.renew` from the same incarnation extends its lease also after it ran
+  out during a hub outage. The attempt still holds its exclusive targets.
+- A restarted dispatcher can finish the saved publication of an issue with an
+  unexpired lease and a recorded proposal. A dispatcher that stops in order
+  keeps such a lease instead of releasing it. While the attempt has made no
+  push, the successor waits for the approval and may reserve that one push. After
+  the push it confirms the approved commit at the destination and uses the
+  publication mark to find a draft the forge already accepted. To reserve a
+  new draft, it needs the same attempt's proven push.
+- The same holds for a repair round or a follow-up whose agent had ended: the
+  dispatcher keeps the agent's result on disk before it writes anything. The
+  successor first reports that result (`work.result (proposed)`, under the same
+  key) and renews the lease only once the Hub holds it. It may then reserve the
+  round's one push, its replies and resolutions, or the follow-up's tracker
+  writes, each of which the effect journal and the destination show as made or
+  not. A round whose branch moved meanwhile pushes nothing and ends `failed`
+  with the reason.
+- No write of a successor is admitted while an effect of the attempt is
+  unresolved. The reservation binds the lease to the new incarnation for
+  publication only, never for a worker. The Hub checks the grant, evidence and
+  active controls at admission as usual.
 - **During 6-minute quarantine or hub outage:** Because quarantine (6 minutes)
   matches/exceeds the 5-minute lease + 60-second drain, any running worker whose
   lease cannot be renewed before `leaseExpiresAtMs` is **not** silently
@@ -725,14 +847,18 @@ closed until **all six conditions** of the restore-open predicate hold:
    disposition: either **settled** (`confirmed-applied`, `definite-refusal`,
    `confirmed-absent`, `operator-resolved`, or `abandoned`) or **explicitly
    locked/escalated** (`escalated`, holding branch/item exclusivity past
-   quarantine opening). No unexamined outstanding effect may ever silently open
+   quarantine opening). A consumed effect that a host revocation
+   escalated (`OP-ID-09`) reopens nothing until an administrator resolves
+   it. A reservation that was never consumed holds only its target. No unexamined outstanding effect may ever silently open
    for fresh admission.
 6. **Verified and advanced source authority bindings:** Advance
    `authorityGeneration` in the protected forge/tracker mode registry per
    [hosted-hub.md § Recovery](../hosted-hub.md#changing-mode-and-recovering-authority) (`OP-EFF-06`)
    and verify every bound repository and tracker generation (`OP-ID-11`) before
    reopening admissions so pre-restore credentials or stale instances cannot
-   publish under the superseded generation.
+   publish under the superseded generation. A binding in the hub's own store has
+   nothing outside to verify: its owner stays paused after the restore until the
+   operator confirms that no other hub works for it.
 
 ## Grant-revision propagation order
 

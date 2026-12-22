@@ -1,3 +1,4 @@
+import { scriptArgv } from "../../packages/harness/skill-argv.ts";
 import { describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -647,14 +648,7 @@ try {
       JIG_OVERLAY: undefined,
     };
     const noted = Bun.spawnSync(
-      [
-        process.execPath,
-        join(
-          import.meta.dir,
-          "../../../plugin/skills/reflect/scripts/journal.ts",
-        ),
-        "note",
-      ],
+      [process.execPath, ...scriptArgv("reflect", "journal"), "note"],
       {
         cwd: worktree,
         env,

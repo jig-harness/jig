@@ -53,7 +53,7 @@ and retirement of offline fallback for managed work). It builds directly on:
   enrollment (`plugin/hub/core/host-enrollment.ts`), viewer grants
   (`plugin/hub/core/feed-grants.ts`), source feed (`plugin/hub/core/feed-routes.ts`,
   `plugin/hub/core/feed-fold.ts`) and repository owner leases
-  ([control-plane.md](control-plane.md), [plugin/hub/README.md](../plugin/hub/README.md));
+  ([control-plane.md](control-plane.md), [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md));
 - the [dispatch dashboard](../GLOSSARY.md) source-feed visibility classes
   ([dispatch-dashboard.md](dispatch-dashboard.md#a-front-on-a-private-network))
   and the approved Relay dashboard views
@@ -652,7 +652,7 @@ sequenceDiagram
   ephemeral public-key credential sealing (`sealCredentials`), and pinned
   Ed25519 hub fingerprint verification.
 - **Pinned hub identity bootstrap.** Self-enrollment keeps the existing
-  authenticated bootstrap of [plugin/hub/README.md](../plugin/hub/README.md):
+  authenticated bootstrap of [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md):
   `jig hub join` requires the hub fingerprint obtained independently over a
   trusted channel (`--fingerprint`) and verifies every join response's Ed25519
   signature against that pinned fingerprint before printing the
@@ -799,7 +799,7 @@ owner leases.
     and `tick-observe.ts` skip candidates outside `serve[]`, so team-wide
     work is never dispatched.
   - Refuses owner-only stages (`steward`, `notify`) at config validation time
-    so misconfiguration fails fast at `jig dispatch check`.
+    so misconfiguration fails fast at `main`'s release `jig dispatch check`.
   - Emits `ownerClaims.repositories[]` with `{ local: false, running: false }`
     on every `hello` and skips `ownerRepositories` on `/v1/renew`.
 - **End-to-end hub-side `owner_eligible` enforcement.** Self-enrolled hosts
@@ -1471,7 +1471,12 @@ acceptance bar.
   listener and its tunnel remain dedicated exclusively to `/webhooks/<source>`.
 - **Multi-tenant hubs across unrelated organizations.** One hub continues to
   serve one person or one organization, per
-  [control-plane.md](control-plane.md#what-the-hub-is).
+  [control-plane.md](control-plane.md#what-the-hub-is). One person's several
+  organizations and GitHub accounts are one hub's scope, not tenants: the hub
+  holds one credential per GitHub owner (an installation of its GitHub App,
+  or a token of that owner), reads and publishes for each repository with its
+  owner's credential only, and refuses a repository whose owner has none
+  ([ADR-0016 v1.14](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--one-persons-several-github-owners-are-one-hubs-scope-v114)).
 
 ## Review
 

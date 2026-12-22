@@ -8,12 +8,11 @@ update and release the plugin is in [plugin/README.md](../../plugin/README.md).
 - [setup.ts](setup.ts) installs the `jig` plugin for Claude Code and
   Codex (whichever is on `PATH`) from a checkout of this repository, updates
   it when already installed, and with `--check` reports what is installed:
-  the first install, before the plugin's `jig` command is on `PATH`. The
-  work is the plugin's own code
-  ([plugin/runtime/harness.ts](../../plugin/runtime/harness.ts)), which
-  `jig upgrade` and `jig doctor` run once `jig` is installed; this script
-  only reads its arguments. It prints each command it runs and changes only
-  the tools' user-level plugin settings and caches. Each tool command is
+  the first install, before the standalone harness is installed. The harness's [marketplace
+  tooling](../../packages/harness/src/plugin-tools/harness.ts) runs the setup.
+  It logs commands that change state. Upgrading Claude Code's plugin can also
+  refresh project- and local-scope installs and remove entries for directories
+  that are gone. Each tool command is
   limited to `JIG_SETUP_TIMEOUT_SECONDS` (default 300), so a stalled fetch
   fails instead of hanging an image build. A tool that fails is reported
   and the next one still runs. It exits 1 when the plugin is missing or
@@ -45,6 +44,14 @@ update and release the plugin is in [plugin/README.md](../../plugin/README.md).
   objects with it, and the gates and the plugin tests from the working tree.
   `bun tools/plugin/artifact.ts <dir>` writes the working tree's build to a
   new directory, to inspect it or to copy into an image.
+
+- [host-commands-absent.test.ts](host-commands-absent.test.ts) checks that
+  the built artifact holds none of the host commands' files (`jig.ts`, the
+  install, upgrade and doctor modules, the budget and collection code) and
+  that nothing it ships imports one: the standalone harness runs them. It
+  also reads the retired plugin-cache launcher's path from the
+  [protocol catalog](../../design/hub-protocol/catalog.md#explicit-cutover-retirements)
+  and checks that it is gone and that nothing shipped names it.
 
 - [channel.ts](channel.ts) moves the release channels: `status`, `check
   <version>` (the promotion rule, read-only), and `promote`, `rollback` and

@@ -1,0 +1,402 @@
+import {
+  DEFAULT_HOLD_LABELS,
+  holdLabelsFromConfig,
+} from "@jig/protocol/hold-labels";
+import { mergeReadFingerprint } from "@jig/protocol/merge-readiness";
+// The extra fields of the governed pull read. Head checks, mergeability and
+// base-branch policy are selected in the same response as the pull.
+import type {
+  MergePolicy,
+  PullCheck,
+  PullReadinessFacts,
+  ReviewPoint,
+} from "../core/pull-readiness.ts";
+import { object } from "../server/wire.ts";
+import { checkRun, commitStatus } from "./github-facts.ts";
+import type { ReviewPermission } from "./github-review-permission.ts";
+import { reviewedHead, type ReviewWitness } from "./github-review-witness.ts";
+import { members, wholeList } from "./graphql.ts";
+import { commitSha, instantMs, stableId, text, type Json } from "./values.ts";
+
+function strings(value: unknown): readonly string[] | undefined {
+  return Array.isArray(value) &&
+    value.every((item) => typeof item === "string" && item.length > 0)
+    ? value
+    : undefined;
+}
+
+const DEFAULT_POLICY: MergePolicy = {
+  revision: null,
+  dashboardMerge: { protectedGlobs: [], checkRequired: true },
+  requiredChecks: [],
+  reviewerApp: null,
+  reviewerPattern: null,
+  reviewWitness: null,
+  holdLabels: DEFAULT_HOLD_LABELS,
+};
+
+function reviewPattern(
+  app: string | null,
+  pattern: unknown,
+): string | null | undefined {
+  if (app === null && pattern === undefined) return null;
+  const configured =
+    pattern === undefined
+      ? app === "coderabbitai"
+        ? "^CodeRabbit$"
+        : "^ai[ _-]?review(\\s*\\(.+\\))?$"
+      : pattern;
+  if (
+    typeof configured !== "string" ||
+    configured.length > 256 ||
+    !configured.startsWith("^") ||
+    !configured.endsWith("$")
+  )
+    return undefined;
+  const source = configured.replaceAll("[:space:]", "\\s");
+  return new RegExp(source, "i").source;
+}
+
+function reviewWitness(
+  review: Json | undefined,
+  app: string | null,
+): ReviewWitness | undefined {
+  const mode =
+    review?.reviewer_evidence === undefined
+      ? app === "coderabbitai"
+        ? "review_object"
+        : "sticky"
+      : review.reviewer_evidence;
+  const stickyMarker =
+    review?.sticky_marker === undefined
+      ? "<!-- ai-code-review -->"
+      : text(review.sticky_marker, 128);
+  const shaMarker =
+    review?.reviewed_sha_marker === undefined
+      ? "ai-reviewed-sha"
+      : text(review.reviewed_sha_marker, 128);
+  if (
+    (mode !== "sticky" && mode !== "review_object") ||
+    !stickyMarker?.trim() ||
+    !shaMarker?.trim()
+  )
+    return undefined;
+  const bots = Array.isArray(review?.bots) ? review.bots : [];
+  const logins =
+    app === null
+      ? bots.flatMap((bot: unknown) => {
+          const login = text(
+            typeof bot === "string" ? bot : object(bot)?.login,
+            128,
+          );
+          return login ? [login.toLowerCase()] : [];
+        })
+      : [app.toLowerCase()];
+  return { mode, stickyMarker, shaMarker, logins, requireBot: app !== null };
+}
+
+/** The labels that ask the earlier dispatcher line to drive a pull request.
+ * Only checked settings reach this. */
+function driveLabels(root: Json): Pick<MergePolicy, "driveLabels"> {
+  const labels = object(object(root.dispatch)?.labels);
+  if (labels?.enabled !== true) return {};
+  const prefix = labels.prefix === undefined ? "jig:" : String(labels.prefix);
+  return { driveLabels: [`${prefix}drive`, `${prefix}rearm`] };
+}
+
+function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
+  const pulls = object(root.pull_requests);
+  const merge = object(pulls?.merge);
+  if (
+    (root.pull_requests !== undefined && !pulls) ||
+    (pulls?.merge !== undefined && !merge)
+  )
+    return {};
+  const paths =
+    merge?.protected_paths === undefined ? [] : strings(merge.protected_paths);
+  if (!paths || paths.length > 200) return {};
+  return {
+    dashboardMerge: {
+      protectedGlobs: paths,
+      checkRequired: merge?.check !== "none",
+      whenReady: merge?.when_ready === true,
+    },
+  };
+}
+
+function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
+  const root = object(value);
+  if (!root) return undefined;
+  const ci = object(root.ci);
+  const review = object(root.review);
+  if ((root.ci !== undefined && !ci) || (root.review !== undefined && !review))
+    return undefined;
+  const requiredChecks =
+    ci?.required_checks === undefined ? [] : strings(ci.required_checks);
+  const holds = holdLabelsFromConfig(root);
+  const app =
+    review?.reviewer_app === undefined ? null : text(review.reviewer_app, 128);
+  if (!requiredChecks || !holds || app === undefined || app?.trim() === "")
+    return undefined;
+  const pattern = reviewPattern(app, review?.reviewer_check_pattern);
+  if (pattern === undefined) return undefined;
+  const witness = pattern === null ? null : reviewWitness(review, app);
+  if (witness === undefined) return undefined;
+  return {
+    ...dashboardMerge(root),
+    requiredChecks,
+    reviewerApp: app,
+    reviewerPattern: pattern,
+    reviewWitness: witness,
+    holdLabels: holds,
+    ...driveLabels(root),
+  };
+}
+
+function readPolicy(value: unknown): MergePolicy | null {
+  if (value === null) return DEFAULT_POLICY;
+  const blob = object(value);
+  const revision = commitSha(blob?.oid);
+  if (
+    !revision ||
+    blob?.__typename !== "Blob" ||
+    blob.isTruncated !== false ||
+    typeof blob.text !== "string" ||
+    blob.text.length > 256_000
+  )
+    return null;
+  try {
+    const policy = settings(Bun.YAML.parse(blob.text));
+    return policy ? { ...policy, revision } : null;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+function pullCheck(check: Json): PullCheck | undefined {
+  if (check.__typename !== "CheckRun" && check.__typename !== "StatusContext")
+    return undefined;
+  const run =
+    check.__typename === "CheckRun" ? checkRun(check) : commitStatus(check);
+  const { runId: id, status } = run;
+  const name = text(run.checkName, 256);
+  if (!id || !name || !status || typeof check.isRequired !== "boolean")
+    return undefined;
+  const app = object(object(check.checkSuite)?.app)?.slug;
+  return {
+    id,
+    kind: check.__typename,
+    name,
+    app: typeof app === "string" ? app : null,
+    required: check.isRequired,
+    status:
+      status === "passed"
+        ? "passed"
+        : status === "failed" || status === "cancelled"
+          ? "failed"
+          : "pending",
+    startedAtMs: instantMs(check.startedAt ?? check.createdAt) ?? null,
+    reviewSkipped:
+      check.conclusion === "SKIPPED" ||
+      (typeof check.title === "string" &&
+        /^(?:ai )?review (?:paused|skipped)\b/i.test(check.title)),
+  };
+}
+
+function completeThreads(connection: unknown): boolean {
+  const threads = wholeList(
+    members(connection, (thread) => text(thread.id, 128), 100),
+  );
+  return (
+    !!threads &&
+    new Set(threads).size === object(connection)?.totalCount &&
+    threads.length === object(connection)?.totalCount
+  );
+}
+
+const ASSOCIATIONS: readonly unknown[] = ["OWNER", "MEMBER", "COLLABORATOR"];
+
+/** Anybody can comment in a public repository, and may not start work by it.
+ * An app can write to a pull request only where the repository installed it. */
+const mayAsk = ({ authorAssociation, author }: Json): boolean =>
+  ASSOCIATIONS.includes(authorAssociation) ||
+  object(author)?.__typename === "Bot";
+
+/** A thread up to the last comment of somebody who may ask: its revision, 0
+ * when there is none, or undefined when the answer does not say. */
+function askedRevision(comments: Json | undefined): number | undefined {
+  const { totalCount, nodes } = comments ?? {};
+  if (!Number.isSafeInteger(totalCount) || !Array.isArray(nodes))
+    return undefined;
+  const last = nodes.findLastIndex((node) => mayAsk(object(node) ?? {}));
+  return last === -1 ? 0 : Number(totalCount) - (nodes.length - 1 - last);
+}
+
+/** What reviewers ask for at this head, in a fixed order, or null when the
+ * answer leaves a part of it out. `threads` are those of every page. */
+export function reviewPoints(
+  pull: Json,
+  threads: readonly unknown[],
+): readonly ReviewPoint[] | null {
+  const open = threads
+    .map(object)
+    .filter((thread) => thread?.isResolved !== true)
+    .map((thread) => ({
+      id: text(thread?.id, 128),
+      revision: askedRevision(object(thread?.comments)),
+    }))
+    .filter(({ revision }) => revision !== 0);
+  const reviews = wholeList(
+    members(pull.latestOpinionatedReviews, (review) => review, 100),
+  );
+  if (!reviews) return null;
+  // A change request without a text of its own asks for nothing beside its
+  // threads. One of an earlier head may be answered already.
+  const requests = reviews
+    .filter(
+      ({ state, body, commit, ...review }) =>
+        state === "CHANGES_REQUESTED" &&
+        mayAsk(review) &&
+        typeof body === "string" &&
+        body.trim() !== "" &&
+        object(commit)?.oid === pull.headRefOid,
+    )
+    .map(({ id }) => ({ id: text(id, 128), revision: 1 }));
+  const points = [...open, ...requests];
+  return points.every(
+    (point): point is ReviewPoint =>
+      point.id !== undefined &&
+      Number.isSafeInteger(point.revision) &&
+      Number(point.revision) > 0,
+  )
+    ? points.sort((one, other) => (one.id < other.id ? -1 : 1))
+    : null;
+}
+
+type ReviewPermissionEvidence = Pick<
+  PullReadinessFacts,
+  "reviewPermissionPoints" | "reviewPermissionSkipped"
+>;
+
+function permissionCandidate(node: unknown) {
+  const thread = object(node);
+  const id = text(thread?.id, 128);
+  const comments = object(thread?.comments);
+  const revision = comments?.totalCount;
+  const nodes = comments?.nodes;
+  if (
+    thread?.isResolved !== false ||
+    !id ||
+    !Array.isArray(nodes) ||
+    typeof revision !== "number" ||
+    !Number.isSafeInteger(revision) ||
+    revision < nodes.length
+  )
+    return [];
+  const newest = object(nodes.at(-1));
+  return newest &&
+    !mayAsk(newest) &&
+    object(newest.author)?.__typename === "User"
+    ? [{ id, revision, actor: object(newest.reviewActor) }]
+    : [];
+}
+
+/** Qualify only the latest comment of each open thread. The original points
+ * remain available independently of GitHub's permission answer and its age. */
+export async function reviewEvidence(
+  threads: readonly unknown[],
+  permission: ReviewPermission,
+): Promise<ReviewPermissionEvidence> {
+  const allowed: NonNullable<
+    ReviewPermissionEvidence["reviewPermissionPoints"]
+  >[number][] = [];
+  let skipped = false;
+  const candidates = threads.flatMap(permissionCandidate);
+  const start = permission.startAt(candidates.length);
+  for (const { id, revision, actor } of [
+    ...candidates.slice(start),
+    ...candidates.slice(0, start),
+  ]) {
+    const expiresAtMs = await permission.read(actor);
+    if (expiresAtMs === undefined) skipped = true;
+    else allowed.push({ id, revision, expiresAtMs });
+  }
+  return {
+    ...(allowed.length ? { reviewPermissionPoints: allowed } : {}),
+    ...(skipped ? { reviewPermissionSkipped: true } : {}),
+  };
+}
+
+/** Keep the same fingerprint as publishers that do not request the extra author. */
+function fingerprint(pull: Json) {
+  const threads = object(pull.reviewThreads);
+  if (!Array.isArray(threads?.nodes)) return mergeReadFingerprint(pull);
+  const nodes = threads.nodes.map((node: unknown) => {
+    const thread = object(node);
+    const comments = object(thread?.comments);
+    if (!Array.isArray(comments?.nodes)) return node;
+    return {
+      ...thread,
+      comments: {
+        ...comments,
+        nodes: comments.nodes.map((value: unknown) => {
+          const comment = object(value);
+          if (!comment) return value;
+          const { reviewActor: _permissionActor, ...shared } = comment;
+          return shared;
+        }),
+      },
+    };
+  });
+  return mergeReadFingerprint({
+    ...pull,
+    reviewThreads: { ...threads, nodes },
+  });
+}
+
+export function readReadiness(
+  pull: Json,
+  policy: unknown,
+): Omit<PullReadinessFacts, "points" | keyof ReviewPermissionEvidence> {
+  const head = object(object(pull.headRef)?.target);
+  const rollup = head?.statusCheckRollup;
+  const checks = members(object(rollup)?.contexts, pullCheck, 100);
+  const mergeable = pull.mergeable;
+  const parsedPolicy = readPolicy(policy);
+  const mergeSha = commitSha(object(pull.mergeCommit)?.oid);
+  const repositoryId = stableId(object(pull.headRepository)?.databaseId);
+  const name = text(pull.headRefName, 256);
+  return {
+    ...(repositoryId && name ? { headBranch: { name, repositoryId } } : {}),
+    fingerprint: fingerprint(pull),
+    threadsComplete: completeThreads(pull.reviewThreads),
+    checks: rollup === null ? [] : checks.complete ? checks.values : null,
+    policy: parsedPolicy,
+    reviewedHead: reviewedHead(pull, parsedPolicy?.reviewWitness ?? null),
+    mergeable:
+      mergeable === "MERGEABLE" ||
+      mergeable === "CONFLICTING" ||
+      mergeable === "UNKNOWN"
+        ? mergeable
+        : null,
+    mergeState:
+      typeof pull.mergeStateStatus === "string" ? pull.mergeStateStatus : null,
+    ...(pull.state === "MERGED" && mergeSha ? { mergeSha } : {}),
+  };
+}
+
+/** The pull against the tip of its base branch, which a merge would meet.
+ * GitHub's `baseRefOid` stays behind when another pull merges first. */
+export function againstBaseTip(pull: Json): Json {
+  const tip = object(object(pull.baseRef)?.target)?.oid;
+  return pull.state === "OPEN" ? { ...pull, baseRefOid: tip } : pull;
+}
+
+export function comparisonMoved(pull: Json): boolean {
+  if (pull.state !== "OPEN") return false;
+  return (
+    object(object(pull.headRef)?.target)?.oid !== pull.headRefOid ||
+    commitSha(pull.baseRefOid) === undefined
+  );
+}

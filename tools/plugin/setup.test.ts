@@ -1,6 +1,6 @@
 /**
  * `bun tools/plugin/setup.ts` installs, updates and checks the plugin from a
- * checkout, through the plugin's own code (`plugin/runtime/harness.ts`),
+ * checkout, through the harness's marketplace tooling (`packages/harness/src/plugin-tools/harness.ts`),
  * against stand-in `claude` and `codex` commands that log every call.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -19,7 +19,10 @@ import {
   spawnSync,
 } from "../../plugin/shared/guarded-git-spawn.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { DEFAULT_SOURCE, PLUGIN_ID } from "../../plugin/runtime/harness.ts";
+import {
+  DEFAULT_SOURCE,
+  PLUGIN_ID,
+} from "../../packages/harness/src/plugin-tools/harness.ts";
 import { parse } from "./setup.ts";
 
 const env = Object.fromEntries(

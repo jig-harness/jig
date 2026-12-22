@@ -12,7 +12,7 @@ import {
   readEpicAcceptRequest,
   type EpicAcceptanceMetaPayload,
   type WatermarkChildInput,
-} from "../epic-closure.ts";
+} from "../../../packages/harness/src/shared/epic-closure.ts";
 
 const DIGEST_A = `sha256:${"a".repeat(64)}`;
 const DIGEST_B = `sha256:${"b".repeat(64)}`;

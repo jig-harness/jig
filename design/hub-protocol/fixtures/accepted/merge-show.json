@@ -1,0 +1,10 @@
+{
+  "kind": "merge.show",
+  "v": 1,
+  "id": "ms-1",
+  "payload": {
+    "workIds": [
+      "w7"
+    ]
+  }
+}

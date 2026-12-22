@@ -3,23 +3,15 @@
  * the lock's signal handling so a reader can import them without taking on
  * the lock's process-wide handlers. Older lock readers still read the identity.
  */
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  openSync,
-  readSync,
-  readdirSync,
-} from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import {
   decodeIdentity,
-  isAliveSync,
   ownIdentity,
   type ProcessIdentity,
 } from "./liveness.ts";
-import { currentIso, parseMs } from "./time.ts";
+import { currentIso } from "./time.ts";
 import { swallow } from "./errors.ts";
 import { isMapping } from "./config-layers.ts";
 
@@ -110,78 +102,11 @@ export function readLockMetadata(path: string): {
   };
 }
 
-export interface LockWait {
-  pid: number;
-  workspace: string;
-  since: string;
-}
-
 /** The process identity and working directory are captured before waiting. */
 export function encodeLockWait(): string {
   return JSON.stringify({
     ...ownIdentity(),
     workspace: process.cwd(),
     since: currentIso(),
-  });
-}
-
-/** One entry's wait when its file is a live announcement of the pid its name gives; `null` otherwise. */
-function readWait(
-  root: string,
-  entry: string,
-  pid: string,
-  deadline?: number,
-): LockWait | null {
-  if (!/^[1-9][0-9]{0,9}$/.test(pid)) return null;
-  const data = readLockMetadata(join(root, entry));
-  if (
-    data === null ||
-    String(data.identity.pid) !== pid ||
-    data.workspace === null ||
-    data.since === null ||
-    !Number.isFinite(parseMs(data.since))
-  )
-    return null;
-  const live = isAliveSync(data.identity, undefined, deadline);
-  if (!live.ok) {
-    swallow(
-      live.failure,
-      "a waiter's identity could not be checked, so its wait is not attributed",
-    );
-    return null;
-  }
-  if (live.value.state !== "alive") return null;
-  return {
-    pid: data.identity.pid,
-    workspace: data.workspace,
-    since: data.since,
-  };
-}
-
-/** Read only live, attributable announcements; an older announcement has no workspace. `deadline` (`performance.now()` milliseconds) stops the scan and bounds each liveness probe. */
-export function readLockWaits(
-  root: string,
-  lockPath: string,
-  deadline?: number,
-): LockWait[] {
-  let entries: string[];
-  try {
-    entries = readdirSync(root);
-  } catch (error) {
-    swallow(error, "the test lock's wait announcements could not be read");
-    return [];
-  }
-  const prefix = `${basename(lockPath)}.waiting.`;
-  return entries.flatMap((entry): LockWait[] => {
-    if (!entry.startsWith(prefix)) return [];
-    // Out of time: the announcements still unread are not attributed.
-    if (deadline !== undefined && performance.now() >= deadline) return [];
-    try {
-      const wait = readWait(root, entry, entry.slice(prefix.length), deadline);
-      return wait === null ? [] : [wait];
-    } catch (error) {
-      swallow(error, "an unreadable or ended waiter is not attributed");
-      return [];
-    }
   });
 }

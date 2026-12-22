@@ -19,9 +19,11 @@ import {
   realpathSync,
   rmSync,
   existsSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
+import { isBuiltin } from "node:module";
 import { analyze } from "eslint-scope";
 import { parseSync } from "oxc-parser";
 import { isRecord } from "../../lib/record.ts";
@@ -55,6 +57,8 @@ export interface ArtifactOptions {
   expected?: string[];
   /** Paths that must not appear in any file's bytes (the checkout, the build directory). */
   forbiddenPaths?: string[];
+  /** Workspace package that produced the artifact. */
+  expectedPackage?: string;
 }
 
 /**
@@ -89,12 +93,62 @@ export const ALLOWED_MODULES = new Set([
   "zlib",
 ]);
 
+/** What one package may import besides the modules allowed to every one, and why. */
+interface ExtraModules {
+  readonly modules: readonly string[];
+  readonly reason: string;
+}
+
+/** The packages that may import more, by the name in their artifact's manifest. */
+export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
+  [
+    "@jig/hub",
+    {
+      modules: ["net"],
+      reason:
+        "the installed Hub holds its listening sockets from before the recovery fence moves until its servers take them over, which node:http alone cannot do",
+    },
+  ],
+  [
+    "@jig/dispatcher",
+    {
+      modules: ["child_process", "bun:sqlite", "net"],
+      reason:
+        "the dispatcher starts the installed harness, the git and gh that its configuration names by absolute path, and the isolation (bubblewrap) in which the repository's setup commands prepare an attempt's worktree; a locked database file (bun:sqlite) keeps a second one out; that isolation has no network, so the dispatcher passes its connections to the allowed registries on, over a socket file only its user can open (net)",
+    },
+  ],
+  [
+    "@jig/front",
+    {
+      modules: ["http", "https"],
+      reason:
+        "the trusted front listens on a private Unix socket, or serves a name of the owner's over HTTPS on the machine's private-network address, and passes each request on to the Hub's loopback listener",
+    },
+  ],
+  [
+    "@jig/harness",
+    {
+      modules: [
+        ...["child_process", "async_hooks", "bun:sqlite", "net"],
+        ...["http", "https", "http2"],
+      ],
+      reason:
+        "the local harness starts the agent tools, git and gh that its installation record names by absolute path; its governed GitHub transport and its host-local commands keep a caller's name across awaited work (async_hooks) and read the cost ledger and the machine's state databases (bun:sqlite); an isolated agent has no network, so the harness passes its connections to the model's one address on, over a socket file only its user can open (net); for Codex it passes one kind of request on and adds the sign-in that the agent must not see (http, https); for the other tools it answers each allowed host itself over HTTP/1.1 or HTTP/2 and passes on only the requests addressed to that host (http2)",
+    },
+  ],
+]);
+
 /** The module without a `node:` prefix. */
 const moduleName = (specifier: string): string =>
   specifier.startsWith("node:") ? specifier.slice(5) : specifier;
 
-const isAllowed = (specifier: string): boolean =>
-  ALLOWED_MODULES.has(moduleName(specifier));
+/** The modules the package of this name may import. */
+const modulesFor = (name: string | undefined): ReadonlySet<string> =>
+  new Set([
+    ...ALLOWED_MODULES,
+    ...((name === undefined ? undefined : EXTRA_MODULES.get(name))?.modules ??
+      []),
+  ]);
 
 type AstNode = { type: string; [key: string]: unknown };
 
@@ -393,16 +447,16 @@ function builtinCall(callee: AstNode): boolean {
 function callProblem(
   file: string,
   node: AstNode,
-  allowed: string,
+  allowed: ReadonlySet<string>,
 ): string | undefined {
   if (node.type !== "CallExpression" || !isNode(node.callee)) return undefined;
   const args = Array.isArray(node.arguments) ? node.arguments : [];
   if (isLoader(node.callee)) {
     const spec = literalValue(args[0]);
     if (spec === undefined) return computedMessage(file);
-    return isAllowed(spec)
+    return allowed.has(moduleName(spec))
       ? undefined
-      : `${file} requires ${spec}; only these built-in modules may be loaded: ${allowed}`;
+      : `${file} requires ${spec}; only these built-in modules may be loaded: ${[...allowed].join(", ")}`;
   }
   return builtinCall(node.callee) ? computedMessage(file) : undefined;
 }
@@ -412,11 +466,46 @@ function memberProblem(file: string, node: AstNode): string | undefined {
   return isLoaderMember(node) ? computedMessage(file) : undefined;
 }
 
+function hubImports(specifier: string): string[] | undefined {
+  const name = moduleName(specifier);
+  if (name === "http") return ["createServer"];
+  if (name === "dns/promises") return ["lookup"];
+  if (name === "https") return ["request"];
+  if (name === "tls") return ["connect"];
+  if (specifier === "bun:sqlite") return ["Database", "SQLiteError"];
+  return undefined;
+}
+
+function namedImportsOnly(node: AstNode, names: string[]): boolean {
+  return (
+    node.type === "ImportDeclaration" &&
+    Array.isArray(node.specifiers) &&
+    node.specifiers.length > 0 &&
+    node.specifiers.every(
+      (specifier) =>
+        isNode(specifier) &&
+        specifier.type === "ImportSpecifier" &&
+        isNode(specifier.imported) &&
+        typeof specifier.imported.name === "string" &&
+        names.includes(specifier.imported.name),
+    )
+  );
+}
+
 function problemAt(
   file: string,
   node: AstNode,
-  allowed: string,
+  allowed: ReadonlySet<string>,
+  allowHubServer: boolean,
 ): string | undefined {
+  const specifier = literalValue(node.source);
+  const names =
+    allowHubServer && specifier !== undefined && hubImports(specifier);
+  if (names) {
+    return namedImportsOnly(node, names)
+      ? undefined
+      : `${file} may only import the named ${names.join(", ")} from ${specifier}`;
+  }
   if (node.type === "VariableDeclarator") {
     const { id, init } = node;
     return isNode(id) &&
@@ -443,17 +532,18 @@ function staticProblems(
   file: string,
   text: string,
   sourceType: "module" | "commonjs" | undefined,
+  allowed: ReadonlySet<string>,
+  allowHubServer: boolean,
 ): string[] {
   const parsed = parseSync(file, text, { range: true, sourceType });
   if (parsed.errors.length > 0 || !isNode(parsed.program))
     return [
       `${file} cannot be parsed: ${parsed.errors.map((e) => e.message).join("; ")}`,
     ];
-  const allowed = [...ALLOWED_MODULES].join(", ");
   const problems = new Set<string>();
   renameDeclaredNames(parsed.program, parsed.program.sourceType === "module");
   walkAst(parsed.program, (node, parent) => {
-    const problem = problemAt(file, node, allowed);
+    const problem = problemAt(file, node, allowed, allowHubServer);
     if (problem !== undefined) problems.add(problem);
     if (isComputedReach(node) || isUnreadableValue(node, parent))
       problems.add(reachMessage(file));
@@ -493,6 +583,115 @@ function parentDirs(path: string): string[] {
   const out: string[] = [];
   for (let i = 1; i < parts.length; i++) out.push(parts.slice(0, i).join("/"));
   return out;
+}
+
+/** Whether the plugin can load the specifier from its own installed files. */
+function pluginImportAllowed(
+  dir: string,
+  files: ReadonlySet<string>,
+  importer: string,
+  specifier: string,
+): boolean {
+  if (isBuiltin(specifier)) return moduleName(specifier) !== "module";
+  if (specifier === "bun:sqlite") return true;
+  if (!/^\.{1,2}\//.test(specifier)) return false;
+  try {
+    const target = realpathSync(Bun.resolveSync(specifier, dirname(importer)));
+    return files.has(relative(dir, target).split(sep).join("/"));
+  } catch {
+    return false;
+  }
+}
+
+/** Runtime load expressions whose paths Bun's import scan cannot settle. */
+function computedPluginLoads(file: string, text: string): string[] | null {
+  const parsed = parseSync(file, text, { lang: "js", range: true });
+  if (parsed.errors.length || !isNode(parsed.program)) return null;
+  const problems = new Set<string>();
+  renameDeclaredNames(parsed.program, parsed.program.sourceType === "module");
+  walkAst(parsed.program, (node, parent) => {
+    if (
+      isUnreadableValue(node, parent) ||
+      isComputedReach(node) ||
+      isLoaderMember(node) ||
+      (node.type === "VariableDeclarator" &&
+        isNode(node.id) &&
+        node.id.type === "ObjectPattern" &&
+        isNode(node.init) &&
+        isBun(node.init))
+    )
+      problems.add("it uses a runtime module loader outside the import scan");
+    if (
+      node.type === "ImportExpression" &&
+      literalValue(node.source) === undefined
+    )
+      problems.add("it loads a module by a computed path");
+    if (node.type !== "CallExpression" || !isNode(node.callee)) return;
+    if (
+      isLoader(node.callee) &&
+      literalValue((node.arguments as unknown[])[0]) === undefined
+    )
+      problems.add("it loads a module by a computed path");
+    if (builtinCall(node.callee) || isMetaRequire(node.callee))
+      problems.add("it uses a runtime module loader outside the import scan");
+  });
+  return [...problems];
+}
+
+function pluginModuleProblems(
+  dir: string,
+  files: ReadonlySet<string>,
+  importer: string,
+  file: string,
+): string[] {
+  const text = readFileSync(importer, "utf8").replace(/^#!.*/, "");
+  const scanner = new Bun.Transpiler({
+    loader: file.endsWith("x") ? "tsx" : "ts",
+  });
+  try {
+    const problems = computedPluginLoads(file, scanner.transformSync(text));
+    if (problems === null) return ["its runtime imports could not be parsed"];
+    for (const { path } of scanner.scanImports(text)) {
+      if (!pluginImportAllowed(dir, files, importer, path))
+        problems.push(
+          `its runtime import ${path} is outside the plugin artifact`,
+        );
+    }
+    return problems;
+  } catch (error) {
+    return [
+      `its runtime imports could not be scanned: ${error instanceof Error ? error.message : String(error)}`,
+    ];
+  }
+}
+
+/**
+ * The plugin's half of the installed boundary. Its relative imports must
+ * resolve inside the built artifact and all other imports must be built-ins.
+ * The bundled harness's half is enforced by `artifactProblems`.
+ */
+export function pluginArtifactImportProblems(
+  artifact: string,
+  written: readonly string[],
+): { file: string; problem: string }[] {
+  const dir = realpathSync(artifact);
+  const files = new Set(written.filter((path) => path.startsWith("plugin/")));
+  const problems = [];
+  for (const file of files) {
+    if (!/\.(?:[cm]?[jt]sx?)$/.test(file) || /\.d\.[cm]?ts$/.test(file))
+      continue;
+    const importer = join(dir, file);
+    if (!lstatSync(importer).isFile()) {
+      problems.push({
+        file,
+        problem: "the plugin module is not a regular file",
+      });
+      continue;
+    }
+    for (const problem of pluginModuleProblems(dir, files, importer, file))
+      problems.push({ file, problem });
+  }
+  return problems;
 }
 
 /** What is wrong with the artifact in `dir`; empty when it is as it should be. */
@@ -547,13 +746,19 @@ function fileProblems(
   if (file === "package.json") return [...problems, ...manifest.problems];
   if (!/\.(c|m)?js$/.test(file)) return problems;
   const sourceType = file.endsWith(".js") ? manifest.sourceType : undefined;
-  problems.push(...importProblems(file, text));
-  problems.push(...staticProblems(file, text, sourceType));
+  const allowed = modulesFor(manifest.name);
+  const allowHubServer =
+    options.expectedPackage === "@jig/hub" && manifest.name === "@jig/hub";
+  problems.push(...importProblems(file, text, allowed, allowHubServer));
+  problems.push(
+    ...staticProblems(file, text, sourceType, allowed, allowHubServer),
+  );
   return problems;
 }
 
 function checkManifest(text: string): {
   problems: string[];
+  name?: string | undefined;
   sourceType?: "module" | "commonjs" | undefined;
 } {
   let manifest: unknown;
@@ -574,17 +779,26 @@ function checkManifest(text: string): {
     manifest.type === "module" || manifest.type === "commonjs"
       ? manifest.type
       : undefined;
-  return { problems, sourceType };
+  const name = typeof manifest.name === "string" ? manifest.name : undefined;
+  return { problems, sourceType, name };
 }
 
-function importProblems(file: string, text: string): string[] {
+function importProblems(
+  file: string,
+  text: string,
+  allowed: ReadonlySet<string>,
+  allowHubServer: boolean,
+): string[] {
   const problems: string[] = [];
   for (const entry of new Bun.Transpiler({ loader: "js" }).scanImports(
     text.replace(/^#!.*/, ""),
   )) {
-    if (!isAllowed(entry.path))
+    if (
+      !allowed.has(moduleName(entry.path)) &&
+      !(allowHubServer && hubImports(entry.path))
+    )
       problems.push(
-        `${file} imports ${entry.path}; only these built-in modules may be imported: ${[...ALLOWED_MODULES].join(", ")}`,
+        `${file} imports ${entry.path}; only these built-in modules may be imported: ${[...allowed].join(", ")}`,
       );
     if (BUILD_TOOLS.test(entry.path))
       problems.push(`${file} imports the build or proof tool ${entry.path}`);
@@ -692,7 +906,14 @@ function snapshot(dir: string, files: string[]): Record<string, string> {
 export function installAndRun(
   dir: string,
   checkout: string,
-  options: ArtifactOptions & { timeoutMs?: number; file?: string } = {},
+  options: ArtifactOptions & {
+    timeoutMs?: number;
+    file?: string;
+    /** Arguments the program gets before the input's path. */
+    args?: readonly string[];
+    /** Text written beside the install, outside it, whose path is the program's last argument. */
+    input?: string;
+  } = {},
 ): InstallResult {
   const expected = [...(options.expected ?? EXPECTED_FILES)].sort();
   const namedDirs = new Set(expected.flatMap(parentDirs));
@@ -715,6 +936,8 @@ export function installAndRun(
     const log = join(base, "network-denied.log");
     const env = installEnv(base, log);
     mkdirSync(env.PATH as string, { recursive: true });
+    const input = join(base, "input.json");
+    if (options.input !== undefined) writeFileSync(input, options.input);
     const run = Bun.spawnSync(
       [
         process.execPath,
@@ -724,6 +947,8 @@ export function installAndRun(
         "--preload",
         DENY_PRELOAD,
         join(prefix, options.file ?? "main.js"),
+        ...(options.args ?? []),
+        ...(options.input === undefined ? [] : [input]),
       ],
       {
         cwd: prefix,

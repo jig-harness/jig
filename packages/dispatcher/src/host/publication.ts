@@ -1,0 +1,475 @@
+// Scope: what carries out the effects of this host's attempts. The launch, the
+// push, the pull request, the replies and what a follow-up writes to the tracker
+// go through ONE ledger with one journal, so each is made at most once whatever
+// ends this process.
+import type { WorkPublicationApprovedEvent } from "@jig/protocol/contract";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { hubEffects } from "../effects/hub.ts";
+import { openEffectJournal } from "../effects/journal.ts";
+import { effectLedger } from "../effects/ledger.ts";
+import {
+  linearClient,
+  linearRoute,
+  parseLinearWorkId,
+} from "../publisher/linear.ts";
+import { publisherMergeCycle } from "../publisher/merge-send.ts";
+import { privateFiles } from "../publisher/merge-proof.ts";
+import {
+  createPublisher,
+  type PublisherOptions,
+} from "../publisher/publish.ts";
+import { LinearRateLimited, Unanswered } from "../publisher/problem.ts";
+import type { PublicationClaim } from "../publisher/proposal.ts";
+import { publisherDirectory } from "../publisher/publications.ts";
+import { hubResults, measuredResult } from "../publisher/results.ts";
+import {
+  checkTokens,
+  readSettings,
+  tokenUse,
+  SettingsProblem,
+} from "../publisher/settings.ts";
+import type { HostPorts } from "./attempt.ts";
+import type { Finished } from "./finished.ts";
+import type { HostConfig } from "./config.ts";
+import {
+  type HostHub,
+  isDisowned,
+  mayAnswerLater,
+  type ReleaseReason,
+} from "./hub.ts";
+import { pause } from "./lease.ts";
+import {
+  claimLinearIssue,
+  observeLinearClaim,
+  undoLinearClaim,
+  workerMayHaveStarted,
+  writtenClaim,
+} from "./linear-claim.ts";
+import { ProgramFailed, ToolFailed } from "./process.ts";
+import { roundOf } from "./round.ts";
+import { measuredIn } from "./usage.ts";
+
+type Recovery = Omit<
+  Finished,
+  "answer" | "files" | "executionMeta" | "measured"
+>;
+type Held = Pick<Recovery, "offer" | "grant">;
+/** Publishes what an earlier process left, and says how the lease ends when
+ * that is not possible. `proposed` is told once the Hub holds the result, for
+ * it renews no lease of an earlier process before. */
+export type ResumePublication = (
+  held: Held,
+) =>
+  | ((
+      lease: Omit<Recovery, keyof Held> & { readonly proposed: () => void },
+    ) => Promise<ReleaseReason | undefined>)
+  | undefined;
+
+type Effects = Pick<
+  HostPorts,
+  | "ledger"
+  | "finish"
+  | "measure"
+  | "refuses"
+  | "conflictRefusal"
+  | "over"
+  | "outlives"
+  | "linear"
+  | "mergeTick"
+  | "mergePrivatePaths"
+  | "publicationApproved"
+> & { readonly resume: ResumePublication };
+
+/** What the publisher needs to know of a claim. */
+function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
+  const { target } = offer;
+  const { workId, attempt, leaseId, evidenceRevision, authorityGeneration } =
+    grant;
+  const claim = {
+    workId,
+    attempt,
+    leaseId,
+    evidenceRevision,
+    authorityGeneration,
+    repo: offer.repo,
+  };
+  if (target.targetKind === "pickup")
+    return { ...claim, baseSha: target.baseSha, baseBranch: target.baseBranch };
+  if (target.targetKind === "followup") {
+    const { prNumber, mergeSha, baseBranch, issueWorkId, takenOver } = target;
+    return {
+      ...claim,
+      baseSha: mergeSha,
+      baseBranch,
+      followup: {
+        prNumber,
+        ...(issueWorkId ? { issueWorkId } : {}),
+        ...(takenOver ? { takenOver } : {}),
+      },
+    };
+  }
+  const { kind, target: pull } = roundOf(offer) ?? {};
+  return (
+    pull && {
+      ...claim,
+      baseSha: pull.headSha,
+      baseBranch: pull.baseBranch,
+      round: {
+        prNumber: pull.prNumber,
+        branch: pull.branch,
+        comparisonBaseSha: pull.baseSha,
+        ...(kind === "conflict.resolve" ? { merges: pull.baseSha } : {}),
+        ...(pull.takenOver ? { takenOver: pull.takenOver } : {}),
+      },
+    }
+  );
+}
+
+/** Why an answer holds no change to publish. */
+const whyNothing = (
+  answer: Exclude<Finished["answer"], { kind: "proposed" }>,
+) =>
+  answer.kind === "refused"
+    ? `${answer.code}: ${answer.reason}`
+    : "The harness ended without an answer";
+
+/** Throws when the publisher's settings or its token cannot be used, because
+ * work that nobody can publish is better not started. */
+export function hostEffects(
+  config: HostConfig,
+  hostId: string,
+  hub: HostHub,
+  { now }: HostPorts["clock"],
+  log: HostPorts["log"],
+  sleep: PublisherOptions["sleep"] = (
+    ms,
+    signal = new AbortController().signal,
+  ) => pause(ms, signal),
+): Effects {
+  const { instance: instanceId, state } = config;
+  const settings = readSettings(config.publisherFile);
+  checkTokens(settings);
+  if (settings.dashboardApproval) hub.enablePublicationEvents();
+  const decisions = new Map<string, WorkPublicationApprovedEvent>();
+  const approvalWaiters = new Map<
+    string,
+    (event: WorkPublicationApprovedEvent) => void
+  >();
+  const keyOf = ({ workId, attempt }: { workId: string; attempt: number }) =>
+    JSON.stringify([workId, attempt]);
+  const ledger = effectLedger({
+    journal: openEffectJournal(
+      join(state, `${instanceId}.effects.sqlite`),
+      join(state, "guard", `${instanceId}.handed-over`),
+      { instanceId, hostId },
+    ),
+    hub: hubEffects(hub.client, hub.self),
+    identity: () => ({ instanceId, hostId, ...hub.self() }),
+    now,
+    isolatedModels: new Set(
+      (config.runners ?? []).map((runner) => runner.model),
+    ),
+    /** Of a launch the ledger knows itself whether it can still run. */
+    async observe(effect) {
+      const { request } = effect;
+      if (
+        request.effectKind === "tracker.write" &&
+        request.workId.startsWith("issue:")
+      )
+        return await observeLinearClaim(settings, request as ClaimRequest, now);
+      return request.effectKind === "git.push" ||
+        request.effectKind === "forge.write" ||
+        request.effectKind === "tracker.write"
+        ? await publisher.observe({ request } as Published)
+        : undefined;
+    },
+  });
+  /** An effect whose end could not be looked for is named, and the others go
+   * on. */
+  async function recover() {
+    for (const { effect, error } of await ledger.recover())
+      if (error !== undefined) {
+        const { workId, attempt, effectKind } = effect.request;
+        const reason = String(error);
+        log("recovery-failed", { workId, attempt, effectKind, reason });
+      }
+  }
+  const report = hubResults(hub.client, hub.self);
+  const publisher = createPublisher({
+    instanceId,
+    directory: publisherDirectory(state),
+    settings,
+    effects: {
+      /** While the hub takes the agent for running, it admits nothing else of
+       * the attempt. It may have been away when the agent ended. */
+      async perform(lease, effect, handOver, beforeHandOver) {
+        const heard = () =>
+          ledger
+            .history(lease.workId, lease.attempt)
+            .every(({ slot, reported }) => slot !== "launch" || reported);
+        if (!heard()) await recover();
+        return heard()
+          ? await ledger.perform(lease, effect, handOver, beforeHandOver)
+          : { state: "not-started", code: "hub-unreachable", reported: false };
+      },
+    },
+    report,
+    dashboardDecision: (prepared) => decisions.get(keyOf(prepared)),
+    now,
+    sleep,
+    watchApproval(prepared, previousDecision) {
+      const key = keyOf(prepared);
+      const wake = new AbortController();
+      const notify = ({ id, payload }: WorkPublicationApprovedEvent) => {
+        if (
+          id !== previousDecision &&
+          payload.approvalId === prepared.id &&
+          payload.digest === prepared.preview?.digest &&
+          payload.expiresAtMs > now()
+        )
+          wake.abort();
+      };
+      approvalWaiters.set(key, notify);
+      return {
+        signal: wake.signal,
+        [Symbol.dispose]() {
+          if (approvalWaiters.get(key) === notify) approvalWaiters.delete(key);
+        },
+      };
+    },
+    waits: ({ workId, attempt }, cause) =>
+      log("waiting", { workId, attempt, ...cause }),
+  });
+
+  const linearPort: HostPorts["linear"] = settings.linear
+    ? {
+        async readIssue(workId, repo, limits, options) {
+          const checked = linearRoute(settings.linear, workId, repo);
+          if ("refusal" in checked) throw new ProgramFailed(checked.refusal);
+          const { work, org } = checked.route;
+          try {
+            const client = linearClient(
+              work.organizationId,
+              org.endpoint,
+              tokenUse.of(org.tokenFile),
+            );
+            const read = await client.readIssue(work.teamId, work.itemId, {
+              ...options,
+              ...limits,
+            });
+            return read.issue;
+          } catch (error) {
+            if (
+              error instanceof ProgramFailed ||
+              error instanceof LinearRateLimited
+            )
+              throw error;
+            throw new ToolFailed(
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+        },
+        async undoClaim(grant, record, ended, why) {
+          const { workId, attempt } = grant;
+          const tries = ledger.history(workId, attempt);
+          const written = writtenClaim(record, tries);
+          if (written.revision === undefined || workerMayHaveStarted(tries))
+            return;
+          const left = await undoLinearClaim(
+            settings,
+            grant,
+            written,
+            ended,
+            why,
+          );
+          log(left ? "claim-left" : "claim-undone", {
+            workId,
+            attempt,
+            ...left,
+          });
+        },
+        claim: (offer, grant, signal, record, save) =>
+          claimLinearIssue({
+            ...(record ? { record } : {}),
+            ...(save ? { save } : {}),
+            settings,
+            offer,
+            grant,
+            ledger,
+            now,
+            signal,
+            pauseFile: config.pauseFile,
+          }),
+      }
+    : undefined;
+
+  const mergeTick = publisherMergeCycle(config, settings, hub, now, log);
+  /** What no agent may be shown, not even through a tool's own directory. */
+  const privatePaths = [
+    ...(mergeTick && settings.merge
+      ? [
+          ...privateFiles(settings.merge),
+          ...(settings.merge.send
+            ? Object.values(settings.merge.tokenFiles)
+            : []),
+        ]
+      : []),
+    ...Object.values(settings.linear ?? {}).map(({ tokenFile }) => tokenFile),
+  ];
+  const resume: ResumePublication = (held) => {
+    const { grant } = held;
+    const claim = claimOf(held);
+    if (!claim) return undefined;
+    const { workId, attempt, leaseId } = claim;
+    const history = () => ledger.history(workId, attempt);
+    if (!publisher.canResume({ claim }, history())) return undefined;
+    return async (lease) => {
+      const ended = await publisher
+        .resume(
+          {
+            claim,
+            ...lease,
+            // The process that ran the agent left it in the attempt's directory.
+            measured: measuredIn(join(config.attempts, leaseId), grant),
+            lease: () => ({ ...grant, grantRevision: hub.grantRevision() }),
+          },
+          history,
+          recover,
+        )
+        .catch((error: unknown) => {
+          // Thrown on, it would end every process that finds the slot.
+          if (
+            !(error instanceof HubRefusal) ||
+            isDisowned(error) ||
+            mayAnswerLater(error)
+          )
+            throw error;
+          log("unpublished", { workId, attempt, reason: error.code });
+          return "refused" as const;
+        });
+      if (ended === "refused") return "host-shutdown";
+      if (ended?.state === "published")
+        rmSync(join(config.unpublished, leaseId), {
+          recursive: true,
+          force: true,
+        });
+      if (ended) log("finished", { workId, attempt, ...ended });
+      return undefined;
+    };
+  };
+
+  return {
+    ...(linearPort ? { linear: linearPort } : {}),
+    ...(mergeTick ? { mergeTick } : {}),
+    ...(privatePaths.length ? { mergePrivatePaths: privatePaths } : {}),
+    resume,
+    outlives: (held) => !!resume(held),
+    ledger: { ...ledger, recover },
+    async conflictRefusal(offer, grant, signal, afterAdmission) {
+      const claim = claimOf({ offer, grant });
+      if (!claim?.round?.merges) return undefined;
+      const record = await publisher
+        .conflictRefusal({ claim, signal }, afterAdmission)
+        .catch((error: unknown) => {
+          // Another owner's work goes on when this one's token cannot be used.
+          if (error instanceof Unanswered || error instanceof SettingsProblem)
+            throw new ProgramFailed(error.message);
+          throw error;
+        });
+      if (!record) return undefined;
+      return async () => {
+        const ended = await record();
+        if (ended)
+          log("finished", {
+            workId: claim.workId,
+            attempt: claim.attempt,
+            ...ended,
+          });
+      };
+    },
+    refuses(offer) {
+      if (!settings.repositories.includes(offer.repo))
+        return "The publisher's settings do not name the repository";
+      const linearWork =
+        offer.target.targetKind === "pickup" && parseLinearWorkId(offer.workId)
+          ? offer.workId
+          : offer.target.targetKind === "followup" &&
+              offer.target.issueWorkId &&
+              parseLinearWorkId(offer.target.issueWorkId)
+            ? offer.target.issueWorkId
+            : undefined;
+      if (!linearWork) return undefined;
+      const checked = linearRoute(settings.linear, linearWork, offer.repo);
+      return "refusal" in checked ? checked.refusal : undefined;
+    },
+    publicationApproved: (event) => {
+      const key = keyOf(event.payload);
+      decisions.set(key, event);
+      approvalWaiters.get(key)?.(event);
+    },
+    over: ({ workId, attempt }) => {
+      const key = keyOf({ workId, attempt });
+      decisions.delete(key);
+      approvalWaiters.delete(key);
+      publisher.over({ workId, attempt });
+    },
+    async measure(grant, measured) {
+      try {
+        await report(measuredResult(grant, measured));
+      } catch (error) {
+        // The attempt had closed with a report of its own.
+        if (!(error instanceof HubRefusal) || error.code !== "key-reused")
+          throw error;
+      }
+    },
+    async finish(finished) {
+      const claim = claimOf(finished);
+      if (!claim) return;
+      const {
+        answer,
+        grant,
+        executionMeta,
+        measured,
+        files,
+        signal,
+        obstacle,
+        recheck,
+        leaseWake,
+      } = finished;
+      const { workId, attempt } = claim;
+      const ended =
+        answer.kind === "proposed"
+          ? await publisher.publish({
+              claim,
+              proposal: answer.proposal,
+              ...(executionMeta ? { executionMeta } : {}),
+              measured,
+              files,
+              lease: () => grant,
+              obstacle,
+              recheck,
+              ...(leaseWake ? { leaseWake } : {}),
+              signal,
+            })
+          : await publisher.fail(
+              {
+                claim,
+                signal,
+                ...(executionMeta ? { executionMeta } : {}),
+                measured,
+              },
+              whyNothing(answer),
+            );
+      if (ended?.state === "published")
+        rmSync(files, { recursive: true, force: true });
+      else if (answer.kind === "proposed")
+        log("unpublished", { workId, attempt, files });
+      if (ended) log("finished", { workId, attempt, ...ended });
+    },
+  };
+}
+
+type Published = Parameters<ReturnType<typeof createPublisher>["observe"]>[0];
+type ClaimRequest = Parameters<typeof observeLinearClaim>[1];

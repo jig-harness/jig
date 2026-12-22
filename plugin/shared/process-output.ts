@@ -296,7 +296,9 @@ function captureProcessOutput(
     if (options[stream] === "inherit" && observe !== undefined) {
       observed.push(source);
       source.on("data", (chunk: Buffer) => observe(stream, chunk));
-      source.pipe(process[stream], { end: false });
+      source.pipe(stream === "stdout" ? process.stdout : process.stderr, {
+        end: false,
+      });
     } else {
       hasCapturedOutput = true;
       source.setEncoding("utf8");

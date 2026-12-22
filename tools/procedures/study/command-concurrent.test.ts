@@ -4,6 +4,7 @@
 import { describe, expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { sweepEndedStages } from "../staging.ts";
 import { confinementSuite, TIMEOUT } from "../test-confinement.ts";
 import type { Packet } from "./packet.ts";
 import {
@@ -64,6 +65,7 @@ describe("a sealed study", () => {
           );
           second.kill();
           await second.said;
+          sweepEndedStages();
         }
         return respond(name);
       };

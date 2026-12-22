@@ -1,0 +1,97 @@
+# Testing a fresh SQLite Hub
+
+A new Hub needs to recognize its own database before changing it. The
+[schema migration](../../packages/hub/src/storage/schema.ts) runs only on disposable connections
+supplied by tests. It opens no plugin store, provisions no instance and
+grants no authority. The [independent recovery log](anchor.sql) stays
+outside the database and its backups.
+
+## Version boundary
+
+Start with a dedicated connection outside any transaction. Enable foreign
+keys and take the writer lock with `BEGIN IMMEDIATE` before inspecting the
+schema. Only an empty database with zero application and user versions
+can acquire the `JHUB` application ID (hexadecimal `4a485542`). Otherwise
+require that ID, a supported user version and the matching table and index
+definitions. Refuse mismatches without attempting repair or downgrade.
+
+| User version | Schema | Next step |
+| --- | --- | --- |
+| 1 | [Authority](authority.sql) | Add [inventory](inventory.sql) without rewriting existing records |
+| 2 | Authority and inventory | Add the [recovery state](recovery.sql) tables |
+| 3 | Authority, inventory and recovery state | Add the [origin](origin.sql) table, which counts the commits of a run |
+| 4 | Authority, inventory, recovery state and origin | Add the [measurement](measurement.sql) tables, which hold what is left of trimmed evidence, how far the totals are stored and how far purges have come. Add the column `boundary` to `observation` and `charge`, which is null in the rows from before |
+| 5 | All of the above | Rebuild the `effect` table with its rows, so that a reservation that nobody consumed can be escalated and decided |
+| 6 | The same tables | Add [merge wishes](merge-wishes.sql) to the work partition |
+| 7 | All of the above | Add the [rollout](rollouts.sql) tables to the directory partition. They stay empty until an administrator records a [rolling upgrade](../hub-rolling-upgrades.md) |
+| 8 | All of the above | Validate and reopen |
+
+Apply all missing steps and stamp the current version in one transaction.
+On interruption roll back the definitions, identity and version together.
+Each version step is preserved under [migrations](../../packages/hub/src/storage/migrations): a future
+upgrade adds a new step and never edits an earlier one, so every supported
+predecessor keeps its baseline. The current schema inputs
+([authority](authority.sql), [inventory](inventory.sql),
+[recovery state](recovery.sql), [origin](origin.sql),
+[measurement](measurement.sql), [merge wishes](merge-wishes.sql) and
+[rollouts](rollouts.sql)) match the freshly migrated schema.
+
+The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
+version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),
+inject an exception before commit and reopen a serialized image. They also
+remove the unique message index, admit a duplicate, detect it and reject
+the altered schema. The [adapter tests](../../tools/design/hub-storage-adapter.test.ts)
+also race independent writers against a provisioned database and force
+a rollback after the decision has written its state and refresh records.
+The [recovery tests](../../tools/design/hub-storage-recovery.test.ts) exercise
+the serialized append and commit path with a separate durable anchor and
+verify the restored records and signatures. The [admission tests](../../tools/design/hub-storage-admission.test.ts)
+cover decisions that wait for each other, a restarted host and burn proofs
+that are forged, too long or overtaken twice.
+
+## Adapter failure classes
+
+The adapter's mutating operations return a typed `Decision` (with
+`{ ok: false, code: "busy" }` for `SQLITE_BUSY` and `SQLITE_LOCKED`
+contention, carrying the original caught error as a non-enumerable
+`cause`, which may be a wrapper around the native SQLite error). Its read
+operations return their result directly: a partition head, arrays or an
+optional source position. Once a decision may have reached the
+recovery log, a failure pauses the coordinator and returns
+`recovery-paused`. Any other failure throws `HubStorageError` with one
+of these closed codes; when it wraps a driver error the native error is
+`cause`, while caller validation and invalid stored records may have no
+`cause`:
+
+| Code | Meaning |
+| --- | --- |
+| `invalid-input` | Caller arguments outside the storage contract. |
+| `invalid-database` | Failed startup verification, corrupt or invalid stored records (including a stored work offer whose input partition is not a `repo:` or `tracker:` source partition), or SQLite database corruption (`SQLITE_CORRUPT`, `SQLITE_NOTADB`). |
+| `storage-error` | Any other SQLite or driver failure (constraint violation, trigger abort, I/O error, read-only database, full disk, closed connection, or contention on a read method that does not return a `Decision`). |
+
+## From an operation to its SQL check
+
+Use the exact ID and operation or suboperation in the
+[transaction map](operations.md). Its guard and atomic change identify
+the decision boundary. Its class selects the corresponding
+[replay test](../../tools/design/hub-replay.test.ts) below. Each test
+matches the registry's ID, operation or suboperation and class to the
+row's first three columns before running the class's shared SQL example;
+the guard and atomic-change prose is not checked per row. The examples
+isolate the [retention rules](README.md#replay-horizons). They use
+representative keys and synthetic clocks. They do not execute handlers
+or assign Hub storage to local, external or retired routes.
+
+| Class | Lookup and decision under test | Earliest release |
+| --- | --- | --- |
+| R | Read a grant by the access revision primary key without minting a replay record | Stop reuse at the earlier of grant or evidence expiry |
+| S | Advance the source fence by partition and target only on a newer revision | Keep the high-water mark through stale deliveries and restores. Never reuse retired incarnations |
+| S for authenticated webhooks | Insert one delivery event by partition, family, authenticated identity and revision, ignoring changes to the unsigned hint | Seven days after receipt and only after refresh and delivery obligations clear |
+| K | Insert once by caller, operation and retry key across partitions. Compare the digest before returning the outcome. The separate replay_message index guards source message IDs | No fixed end. A null deadline stays outside replay_expiry even after ordinary trimming |
+| A | Insert one spent identity using an event primary key. A repeat cannot return a fresh admission or secret | After both outstanding risk and restore exposure clear |
+| L | Insert once by invocation in a separate local journal | After acknowledgment, dependent proofs and rollback risk clear |
+
+The [lookup checks](check-authority.ts) cover the additional indexes used
+while making decisions. An operation that crosses stores still follows
+the [ordered durable steps](README.md) in its row. No SQLite transaction
+spans the independent stores.

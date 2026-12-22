@@ -115,7 +115,7 @@ the [JSONL](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) format:
 | `change` | Where the finding came from: the repository (its `origin` remote without protocol or `.git`, or, without one, `local/<folder>-<hash>`, the hash taken from the folder's path), the branch, and the pull request and issue when known. The issue is read from the branch name, under the configured tracker's key shape and `pull_requests.branch_name` (`eng-12-retry` names `ENG-12` on Linear, `12-retry` names `#12` on GitHub Issues) |
 | `kind` | `error` (something went wrong or cost time), `opportunity` (something could work better) or `unhelpful-content` ([instruction text that cost context without helping](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)) |
 | `severity` | `high`, `medium` or `low`; for an opportunity or unhelpful content, its priority on the same scale |
-| `class` | A short kebab-case name for the failure shape, not the incident: `narrow-fix-per-round`, `instruction-missing-precondition`. Findings of one class are counted together. Reuse a class from the store or the [class vocabulary](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#class-vocabulary) when it fits. A [conflict hotspot](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s finding takes the cause the merge-conflict history report gave it (`derived`, `structural`, `echo`, `version`, `sequence`, `tally`, `append`, `packed-list`, `adjacent` or `overlap`, as [resolve-conflicts](../resolve-conflicts/SKILL.md#where-past-merges-conflicted-the-history-report) defines them) |
+| `class` | A short kebab-case name for the shape of the finding, a failure or an opportunity to improve, not the incident: `narrow-fix-per-round`, `instruction-missing-precondition`. An owner's `open` or `deferred` findings of one class are counted together ([computed state](#computed-state)). Reuse a class from the store or the [class vocabulary](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#class-vocabulary) when it fits. A [conflict hotspot](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s finding takes the cause the merge-conflict history report gave it (`derived`, `structural`, `echo`, `version`, `sequence`, `tally`, `append`, `packed-list`, `adjacent` or `overlap`, as [resolve-conflicts](../resolve-conflicts/SKILL.md#where-past-merges-conflicted-the-history-report) defines them) |
 | `target` | What the finding is about: `{"scope":"repository","name":"AGENTS.md"}` for the repository's own scaffolding, `{"scope":"tool","tool":"jig","name":"drive-pr"}` for a shared tool |
 | `title`, `description`, `suggested_fix` | What happened and the concrete change that would have prevented it |
 | `time_cost_minutes` | Optional: the time the problem cost |
@@ -309,7 +309,7 @@ business.
 **The conformance suite** checks a store command against all of this:
 
 ```sh
-bun "<skill-dir>/scripts/store-contract.ts" --command "<command> <its options>" [--bulk <events>]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect store-contract --command "<command> <its options>" [--bulk <events>]
 ```
 
 Point the command at a fresh, empty store. The suite appends findings and
@@ -376,7 +376,7 @@ integration's secret as `NOTION_TOKEN`, then create the database under that
 page:
 
 ```sh
-bun "<skill-dir>/scripts/notion-store.ts" init --parent <page id or link>
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect notion-store init --parent <page id or link>
 ```
 
 It creates the database with its properties and views (*All changes*,
@@ -436,7 +436,7 @@ not create.
   yet merged, and otherwise its latest decision, so filters and boards on
   Status work. A property write that fails leaves the events stored and says
   so on standard error; the next append, of any event, or
-  `bun "<skill-dir>/scripts/notion-store.ts" --database <id> repair` recomputes them.
+  `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect notion-store --database <id> repair` recomputes them.
 - **A status changed by hand is kept and surfaced.** The store also writes
   the Status it computed to a property no view shows, *Computed status*.
   Before every property update, `repair` included, a Status that differs from
@@ -547,7 +547,7 @@ the command above).
   next write. The store never closes, reopens, relabels or edits anything
   else. An update that fails leaves the events stored and says so on
   standard error; the next append, of any event, or
-  `bun "<skill-dir>/scripts/github-store.ts" --repository <owner/name> repair`
+  `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect github-store --repository <owner/name> repair`
   recomputes it.
 - **Retries and races are harmless.** `append` reads the store before
   writing and does not write an event whose exact text is already there, so
@@ -600,13 +600,13 @@ Only when reflection is on; when it is off nothing below happens.
 
 | Script | What it does |
 |--------|--------------|
-| `scripts/journal.ts` | `note`, `revise`, `drop`, `unsent`, `park`, `path`: capture in the worktree's journal |
-| `scripts/reflect.ts` | `status`, `gather`, `plan`, `contribute`: the script half of the procedure. `gather` includes seeded classes alongside stored classes. `hotspots` records conflict hotspots in the journal |
-| `scripts/store.ts` | One store operation against the configured store, under its deadline |
-| `scripts/filesystem-store.ts` | The filesystem store, behind the contract |
-| `scripts/notion-store.ts` | The Notion store, behind the contract, with `init` and `repair` |
-| `scripts/github-store.ts` | The GitHub store, behind the contract, with `repair` |
-| `scripts/store-contract.ts` | The conformance suite |
+| `journal.ts` | `note`, `revise`, `drop`, `unsent`, `park`, `path`: capture in the worktree's journal |
+| `reflect.ts` | `status`, `gather`, `plan`, `contribute`: the script half of the procedure. `gather` includes seeded classes alongside stored classes. `hotspots` records conflict hotspots in the journal |
+| `store.ts` | One store operation against the configured store, under its deadline |
+| `filesystem-store.ts` | The filesystem store, behind the contract |
+| `notion-store.ts` | The Notion store, behind the contract, with `init` and `repair` |
+| `github-store.ts` | The GitHub store, behind the contract, with `repair` |
+| `store-contract.ts` | The conformance suite |
 
 ## Left out
 

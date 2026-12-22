@@ -20,9 +20,9 @@ rather than degrading past it.** The threshold is a dial, set per drive:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/drive.ts" 123 --handoff-at 50         # the DEFAULT. alias: careful
-bun "<skill-dir>/scripts/drive.ts" 123 --handoff-at 75         # alias: eager
-bun "<skill-dir>/scripts/drive.ts" 123 --handoff-at never      # continuous. alias: continuous
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive 123 --handoff-at 50         # the DEFAULT. alias: careful
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive 123 --handoff-at 75         # alias: eager
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive 123 --handoff-at never      # continuous. alias: continuous
 ```
 
 `50` is the default because it is the safest point, not the only sensible one.
@@ -53,7 +53,7 @@ short of the cap. Under Codex it counts distinct response ids from token
 usage records since the task-start event and reports the count for information
 ([plugin README § Codex notes](../../../README.md#codex-notes)). Codex has no
 turn cap. Keep working within the pass deadline. **When Claude Code receives
-a wrap-up warning, finish only the step in flight, run `bun "<skill-dir>/scripts/drive-state.ts" handoff
+a wrap-up warning, finish only the step in flight, run `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state handoff
 [PR]`, report, and end the turn** — do not open another triage-fix-validate
 cycle inside that margin. Why the counting is an approximation:
 [terminal-states.md](terminal-states.md) § The turn budget.
@@ -88,8 +88,8 @@ closes — locking only serialises writers against each other, never against the
 process being killed mid-sequence. So treat the file as what it honestly is: an
 **orientation** aid, current as of its last regeneration, not a dispatch
 source. Before acting on anything in it that matters — the held batch above
-all — re-read it fresh: `bun "<skill-dir>/scripts/drive-state.ts" held [PR]` / `bun "<skill-dir>/scripts/drive-state.ts" get [PR]` /
-`bun "<skill-dir>/scripts/drive-state.ts" parked-keys [PR]`. Step 6's `finish-round.ts` already does exactly this for
+all — re-read it fresh: `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state held [PR]` / `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state get [PR]` /
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state parked-keys [PR]`. Step 6's `finish-round.ts` already does exactly this for
 the held batch — it reads `held` back from state, never from memory. The same
 discipline applies to every other field the file displays.
 
@@ -269,13 +269,13 @@ fails. Skip it for a pull request driven from a different worktree, whose
 workspace is not this one.
 
 ```bash
-bun "<skill-dir>/scripts/workspace-pr-link.ts" <PR>
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr workspace-pr-link <PR>
 ```
 
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdin-file followups.md -- bun "<skill-dir>/scripts/announce-merge-ready.ts" [PR]
+bun "<skill-dir>/../../shared/command.ts" --stdin-file followups.md -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr announce-merge-ready [PR]
 ```
 
 It re-checks `drive-status.ts` itself and refuses unless the state is
@@ -331,8 +331,8 @@ trains readers to skip the block where the non-empty case needs their eyes.
 The wording is "safe to merge from the driver's perspective". Marking a PR ready
 and merging it stay human steps.
 
-On top of those gates it asks the Ready predicate (`scripts/lib/merge-ready.ts`,
-the one the dispatcher's tick and `jig ask` place the pull request with) about
+On top of those gates it asks the Ready predicate (`harness:skills/drive-pr/lib/merge-ready.ts`,
+the one the dispatcher's tick places the pull request with) about
 the live head: the forge must witness a review of it (the reviewer app's check
 run, or a person's approval where no app is named), an outside author's pull
 request needs a person's approval (unless its author is a bot the default
@@ -360,7 +360,7 @@ unattended loop has nobody to notice it has stopped (mode 13 in
 | Knob | Default | Bounds |
 |------|---------|--------|
 | `GH_CALL_TIMEOUT` | 30s | one `gh` call, and one page of a head's check-runs listing (the whole listing: four times this) |
-| `DRIVE_PR_HELPER_TIMEOUT` | 120s | one helper subprocess (`bun "<skill-dir>/scripts/drive-status.ts" --once`, `list-unresolved-threads.ts`, `summary-findings.ts`, `resolve-thread.ts`) |
+| `DRIVE_PR_HELPER_TIMEOUT` | 120s | one helper subprocess (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-status --once`, `list-unresolved-threads.ts`, `summary-findings.ts`, `resolve-thread.ts`) |
 | `DRIVE_PR_PUSH_TIMEOUT` | 3600s | the `git push` itself, pre-push gates included |
 | `DRIVE_PR_PASS_TIMEOUT` | 5400s | one whole pass (`--pass-timeout`; `0` disables) |
 | `DRIVE_PR_FOREGROUND_WAIT_TIMEOUT` | 5400s | one command launched through `foreground-wait.ts` (a whole `finish-round.ts`, not just its push); an unusable value is refused at launch |
@@ -439,14 +439,15 @@ A fired deadline is an ordinary non-zero exit, and every caller treats it as an
 never permission to push. Widen a knob if a slow link makes one fire routinely;
 do not remove it.
 
-The deadline is implemented once per script family. `scripts/lib/proc.ts`
+The deadline is implemented once per script family. `shared/drive/proc.ts`
 is the chokepoint for this skill's scripts — the timer runs in the process that
 spawned the child. On Windows, tree enumeration uses the native process
 provider through PowerShell. The
 resolve-review-comments scripts the loop invokes (`await-round.ts`,
 `converge.ts`, `reply-to-thread.ts`, `list-unresolved-threads.ts`,
-`resolve-thread.ts`) are TypeScript too and get the same guarantee from that
-skill's own chokepoints (`lib/gh.ts`, `lib/proc.ts`). Every deadline ends
+`resolve-thread.ts`) are TypeScript too and get the same guarantee from the
+shared chokepoints their scripts import (`shared/review-threads/gh.ts`,
+`shared/drive/proc.ts`). Every deadline ends
 the process **group** on POSIX, or the captured process identities on Windows:
 the caller is waiting on the pipe, not on the command,
 so a surviving descendant keeps it blocked no matter what happened to the
@@ -456,7 +457,7 @@ That group isolation is also why a **cancellation** has to be forwarded rather
 than merely delivered. A deadlined child leads its own group, so a signal sent
 to the driver — `kill <pid>`, a supervisor shutting a worker down — never
 reaches it, and the call runs to completion after the operator believes it was
-cancelled. `lib/proc.ts` installs a `SIGINT`/`SIGTERM`/`SIGHUP` handler
+cancelled. `shared/drive/proc.ts` installs a `SIGINT`/`SIGTERM`/`SIGHUP` handler
 (and `SIGBREAK` on Windows) at import time (the
 only point early enough to run before `drive.ts`'s and `lock.ts`'s own
 handlers, which exit) that TERMs every live group it detached, escalates to
@@ -482,7 +483,7 @@ append a `note` or a `directive`) and `outbox.jsonl` (the drive's side appends
 acknowledgements and responses to it, and the driver an `ack` of each
 directive it acted on). `drive.ts` folds directive state at round
 boundaries. Notes stay in the inbox until a pass chooses to read them with
-`bun "<skill-dir>/scripts/mailbox.ts" check` (§ below); they do not control the drive.
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mailbox check` (§ below); they do not control the drive.
 
 The [mailbox chapter](../../../protocol/mailbox.md) defines the directives,
 message fields and outbox statuses. The examples below choose directives
@@ -501,14 +502,17 @@ session-lease fences, immediately before the actual `git push`: a live
 terminal codes above) before the pre-push hook chain, which can run for tens
 of minutes, even starts. A hold sent *during* that chain is caught by the
 second check: `guarded-push.ts` arms the push it spawns
-(`$DRIVE_PR_HOLD_RECHECK_PR`), and `push-hold-recheck.ts`, run as the last
-command of the repository's `pre-push` hook, re-reads the directive and aborts
-the push before git transfers anything — `guarded-push.ts` then reports
-that as exit `17` too. Neither check holds the mailbox lock across the hook,
-so `bun "<skill-dir>/scripts/mailbox.ts" send` never blocks on a running push. The one window left is
+(`$DRIVE_PR_HOLD_RECHECK_PR`, and `$DRIVE_PR_HOLD_RECHECK_DESTINATION` for
+the push's destination), and `push-hold-recheck.ts`, run as the last
+command of the repository's `pre-push` hook, re-reads the directive and
+re-proves for that destination that the repository is still unmanaged
+(`OP-ID-11`) — the harness form below installs the guard it asks — aborting
+the push before git transfers anything when either check fails;
+`guarded-push.ts` then reports a hold as exit `17` too. Neither check holds the mailbox lock across the hook,
+so `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mailbox send` never blocks on a running push. The one window left is
 git's own gap between the hook exiting and the transfer starting. The second
 check exists only where the repository wires it in: its hook manager runs
-`bun "<skill-dir>/scripts/push-hold-recheck.ts"` after every other `pre-push`
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr push-hold-recheck` after every other `pre-push`
 command, and the hooks are installed in the clone. The script exits before
 reading the mailbox when `$DRIVE_PR_HOLD_RECHECK_PR` is unset (a push nobody
 wrapped). It is unarmed for a push not made through `guarded-push.ts`.
@@ -518,8 +522,8 @@ A hold stays in force until a matching
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/mailbox.ts" send <pr> --kind directive --from <you> --command hold-push
-bun "<skill-dir>/scripts/mailbox.ts" send <pr> --kind directive --from <you> --command resume --target hold-push
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mailbox send <pr> --kind directive --from <you> --command hold-push
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mailbox send <pr> --kind directive --from <you> --command resume --target hold-push
 ```
 
 **`pause` and `stop` control the driver's round loop, from `drive.ts` itself.**
@@ -542,7 +546,7 @@ remain one in-flight phase; use `hold-push` for a push gate. An unreadable
 mailbox stops the drive with exit `1`, never treating unknown directives as
 clear. The pause wait is bounded by `$DRIVE_PR_PAUSE_MAX_SEC` (default 1800
 seconds, valid range 1–86400); on expiry the drive exits `19` and releases its
-locks. A graceful stop exits `18`. `bun "<skill-dir>/scripts/drives.ts" --stop <PR>` sends the live driver a `stop` addressed to
+locks. A graceful stop exits `18`. `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --stop <PR>` sends the live driver a `stop` addressed to
 its generation and marked `now`: the driver cancels its active pass at once,
 acknowledges the stop, and releases its locks only once termination is
 witnessed.
@@ -550,17 +554,17 @@ witnessed.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/mailbox.ts" send <pr> --kind directive --from <you> --command stop --generation <n>
-bun "<skill-dir>/scripts/mailbox.ts" send <pr> --kind directive --from <you> --command stop
-bun "<skill-dir>/scripts/mailbox.ts" send <pr> --kind directive --from <you> --command resume --target stop
-bun "<skill-dir>/scripts/mailbox.ts" outbox <pr>
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mailbox send <pr> --kind directive --from <you> --command stop --generation <n>
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mailbox send <pr> --kind directive --from <you> --command stop
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mailbox send <pr> --kind directive --from <you> --command resume --target stop
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mailbox outbox <pr>
 ```
 
-A pass may run `bun "<skill-dir>/scripts/mailbox.ts" check <pr>` to read unseen notes — optional,
+A pass may run `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mailbox check <pr>` to read unseen notes — optional,
 advisory, and never a reason to change what a round does on its own; it
 exists for a human or orchestrator to leave context a pass can choose to
 read, not to inject instructions a pass must obey. `check` is a pure read
 and acknowledges nothing itself; a pass that wants a note marked seen calls
-`bun "<skill-dir>/scripts/mailbox.ts" ack <pr> --id ID` explicitly, once it has actually acted on it —
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mailbox ack <pr> --id ID` explicitly, once it has actually acted on it —
 see `mailbox.ts`'s own doc comment for why acking is not folded into
 `check` automatically.

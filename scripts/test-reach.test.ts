@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { fileReader, runnableTests, testReach } from "./test-reach.ts";
+import { resolve } from "node:path";
+import { repoFiles } from "../lib/files.ts";
+import {
+  fileReader,
+  runnableTests,
+  testReach,
+  testStartupFiles,
+} from "./test-reach.ts";
 
 const BUNFIG = `[test]
 pathIgnorePatterns = ["**/fixtures/**"]
@@ -201,6 +208,27 @@ test("a document a verifier reads leads to the test that imports the verifier", 
     expect(reach(files, input).tests).toEqual(["tools/design/verify.test.ts"]);
 });
 
+test("any hub design file leads through the contract input set to the freeze test", () => {
+  const files = {
+    "design/hub-protocol/catalog.md": "# Catalog\n",
+    "design/hub-parity/cases/pickup.json": "{}\n",
+    "design/hub-protocol/contract-inputs.json": "{}\n",
+    "tools/design/hub-freeze-inputs.ts":
+      'export const INPUT_SET = "design/hub-protocol/contract-inputs.json";\n',
+    "tools/design/verify-hub-freeze.test.ts":
+      'import "./hub-freeze-inputs.ts";\n',
+    "docs/page.md": "# Page\n",
+  };
+  for (const input of [
+    "design/hub-protocol/catalog.md",
+    "design/hub-parity/cases/pickup.json",
+  ])
+    expect(reach(files, input).tests).toEqual([
+      "tools/design/verify-hub-freeze.test.ts",
+    ]);
+  expect(reach(files, "docs/page.md").tests).toEqual([]);
+});
+
 test("a source outside the verifier directory naming a document does not lead to the tests importing it", () => {
   const files = {
     "design/hub-storage/operations.md": "# Operations\n",
@@ -325,4 +353,71 @@ test("the file reader reads under its root and refuses what is not a file", () =
   expect(read("test-reach.test.ts")).toContain("the file reader reads");
   expect(() => read("no-such-file.ts")).toThrow();
   expect(() => read("../scripts")).toThrow();
+});
+
+// Built in parts so this test file does not name the repository's own package
+// files and add itself to their reach.
+const pkg = (rel: string) => `${"packages"}/${rel}`;
+const schema = `plugin/hub/storage/${"schema"}.ts`;
+
+test("bare or under-qualified file names do not cross the workspace-package boundary, while full paths, spelled directories and imports do", () => {
+  const hubMain = pkg("hub/src/main.ts");
+  const protocolIndex = pkg("protocol/src/index.ts");
+  // Imports carry no extension, so only import resolution can make the edge:
+  // the text matcher needs a file name with one.
+  const files = {
+    [protocolIndex]: "export const v = 1;\n",
+    [hubMain]: "export const h = 1;\n",
+    [pkg("hub/src/unique-pkg.ts")]: "export const u = 1;\n",
+    [schema]: "export const s = 1;\n",
+    "tools/drive-pr/__tests__/bare-main.test.ts": 'const p = "main.ts";\np;\n',
+    "tools/drive-pr/__tests__/src-index.test.ts":
+      'const p = "src/index.ts";\np;\n',
+    "tools/drive-pr/__tests__/bare-unique.test.ts":
+      'const p = "unique-pkg.ts";\np;\n',
+    "website/worker/index.test.ts": 'import "./index.ts";\n',
+    "website/worker/index.ts": "export {};\n",
+    "tools/packages/full-path.test.ts": `const p = "${hubMain}";\np;\n`,
+    "tools/packages/cwd-main.test.ts": `Bun.spawn(["bun", "main.ts"], { cwd: "${pkg("hub/src")}" });\n`,
+    "tools/packages/cwd-root.test.ts": `const at = (d: string, f: string) => d + f;\nat("./${pkg("hub")}/", "src/main.ts");\n`,
+    "tools/packages/cwd-other.test.ts": `Bun.spawn(["bun", "main.ts"], { cwd: "${pkg("protocol/src")}" });\n`,
+    "tools/drive-pr/__tests__/static-import.test.ts": `import "../../../${pkg("hub/src/main")}";\n`,
+    "tools/drive-pr/__tests__/dynamic-import.test.ts": `await import("../../../${pkg("protocol/src/index")}");\n`,
+    [pkg("hub/src/reverse-bare.test.ts")]:
+      'const p = "storage/schema.ts";\np;\n',
+    [pkg("hub/src/reverse-full.test.ts")]: `const p = "${schema}";\np;\n`,
+    [pkg("hub/src/reverse-dir.test.ts")]:
+      'const d = "../../../plugin/hub";\nconst p = "storage/schema.ts";\n',
+    [pkg("hub/src/reverse-import.test.ts")]:
+      `import "../../../${schema.replace(/\.ts$/, "")}";\n`,
+  };
+  expect(reach(files, hubMain).tests).toEqual([
+    "tools/drive-pr/__tests__/static-import.test.ts",
+    "tools/packages/cwd-main.test.ts",
+    "tools/packages/cwd-root.test.ts",
+    "tools/packages/full-path.test.ts",
+  ]);
+  expect(reach(files, protocolIndex).tests).toEqual([
+    "tools/drive-pr/__tests__/dynamic-import.test.ts",
+  ]);
+  expect(reach(files, pkg("hub/src/unique-pkg.ts")).tests).toEqual([]);
+  expect(reach(files, schema).tests).toEqual([
+    pkg("hub/src/reverse-dir.test.ts"),
+    pkg("hub/src/reverse-full.test.ts"),
+    pkg("hub/src/reverse-import.test.ts"),
+  ]);
+});
+
+test("Jig's test startup excludes outbound and records modules and stays within its file ceiling", () => {
+  const root = resolve(import.meta.dir, "..");
+  const startup = testStartupFiles(repoFiles(root), fileReader(root));
+  expect(startup).toBeDefined();
+  expect(
+    startup?.filter(
+      (file) =>
+        file.startsWith("plugin/shared/outbound/") ||
+        file.startsWith("plugin/shared/records/"),
+    ),
+  ).toEqual([]);
+  expect(startup?.length).toBeLessThanOrEqual(52);
 });

@@ -3,7 +3,7 @@
  * ([Jig Exchange](../../../design/exchange.md),
  * [ADR-0032](../../../docs/adr/ADR-0032-procedure-permissions.md)).
  */
-import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
+import { byCodeUnit } from "../../../plugin/shared/code-unit-order.ts";
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
 import { parseMs } from "../../../plugin/shared/time.ts";

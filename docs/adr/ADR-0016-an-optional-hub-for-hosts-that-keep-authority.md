@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.12"
-last_updated: 2026-12-16
+version: "1.15"
+last_updated: 2026-12-21
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -89,7 +89,7 @@ third of a shared credential's spend, and below it the hub waited and the
 per-host fixes came first. The measurement
 ([#1459](https://github.com/jig-harness/jig/issues/1459)) has been taken
 and the first wave is built and documented in
-[plugin/hub/README.md](../../plugin/hub/README.md), with its live
+[plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md), with its live
 acceptance week
 ([#1471](https://github.com/jig-harness/jig/issues/1471)) and its
 correctness tails open
@@ -398,10 +398,10 @@ the sweep and the alarms, and Effect stays declined.
 - One more resident service where the hub runs, upgraded with the plugin.
 - One public path, a tunnel or a platform route to keep, and webhook
   secrets to hold and rotate.
-- One organization identity (a GitHub App) with read access to every
-  enrolled repository, with no repository contents but the changed code that
-  pull-request diffs and patches expose, and one tracker application,
-  kept in one place under an OS user of the hub's own.
+- One forge identity (a GitHub App, installed on each GitHub owner the hub
+  serves) with read access to every enrolled repository, its contents
+  included ([control-plane.md](../../design/control-plane.md)), and one
+  tracker application, kept in one place under an OS user of the hub's own.
 - A person runs the hub: its setup, upgrades before its hosts, daily
   backups of what cannot be rebuilt, yearly rotation of its secrets, and a
   stated recovery after a compromise, in which every host enrolls again.
@@ -454,6 +454,195 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-21 · The dashboard keeps its last list on the device (v1.15)
+
+Touches the [one feed for the whole dashboard](../../design/hub-application.md#one-feed-for-the-whole-dashboard)
+rules, which kept the committed view only in the page's memory. The
+dashboard now also keeps its last confirmed view and that view's cursor in
+the browser's own database
+([IndexedDB](../../GLOSSARY.md#indexeddb)), so a page that starts again
+shows it at once and asks the Hub only for what changed since.
+
+- **What it holds.** The rows, questions and health summary the list shows,
+  the feed cursor, and whose they are (instance, principal, grant revision,
+  scope digest, grant expiry). No credential, synchronizer token, thread,
+  receipt or comment body. The titles of private repositories are in it, so
+  it is cleared at sign-out, when the Hub refuses or narrows the grant, when
+  the person, Hub or scope differs at hello, on `version-incompatible`, and
+  when the person chooses _Forget this device_, which also stops keeping.
+- **What it allows.** Nothing. A kept row is shown as of the time the Hub
+  last confirmed it, and its merge readiness counts as spent until the Hub
+  has said what changed since; every act still waits for a live feed and
+  the owning service's own checks. A cursor from the device is a position
+  the Hub may refuse like any other: then, or when its answer cannot be
+  read, the page reads a new snapshot and shows the kept rows as old until
+  the new ones are whole.
+- **How it is written.** Only confirmed views, at most every 10 seconds and
+  when the page is hidden: a few changes in one transaction, a whole list in
+  steps of 250 rows under a new generation that its head names last, so a
+  page that ends in the middle leaves the previous list whole. Two pages
+  never write into one generation. A list older than 7 days, past its
+  grant's expiry, from a clock set back, in another format or in a row shape
+  the contract refuses is removed unread.
+- **Where it fails.** Private browsing keeps it for the window only; a full
+  disk, an evicted database or a browser without IndexedDB or without
+  [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API)
+  leaves the page as it was. A list the browser will not remove is never
+  shown again: the device stops keeping, and keeps again only once the old
+  list is gone. A removal that takes more than 10 seconds counts as
+  refused. A connection the browser drops, as Safari does for a page in the
+  background, is opened again. A sign-out in one tab stops every open tab
+  writing. A page that cannot store the mark by which it learns of that keeps nothing. Safari removes script-written storage of a site not used for 7 days
+  of browsing unless the page is installed on the home screen. The list
+  belongs to the browser profile: two people sharing one profile behind the
+  same gateway would see each other's last list until hello, so they use
+  _Forget this device_.
+
+The Hub keeps changes for a cursor as long as its last 20,000 decisions and
+2,000 changed items reach. On a day of reading in repositories, 2,000 items
+changed within about 8,000 decisions, about 4 hours, so a night away needs a
+new snapshot; a longer window helps only where most rows did not change.
+
+### 2026-12-21 · One person's several GitHub owners are one hub's scope (v1.14)
+
+Touches _Costs_ above and the scope that
+[design/hub-enterprise-auth.md](../../design/hub-enterprise-auth.md#left-out)
+leaves out. A hub serves one person or one organization. A person whose
+work spans several GitHub owners, such as an employer's organization and
+their own, reached through different GitHub accounts, is still one person:
+one hub with one runner pool serves all of those owners. That is not a
+multi-tenant hub, which serves unrelated organizations or several people
+and stays out of scope.
+
+What keeps the owners apart is the credential, not the hub. Each owner has
+its own: an installation of the hub's one GitHub App on that owner, or a
+token of that owner. A read, a registry read or a publication for a
+repository uses its owner's credential and no other, each credential is its
+own budget and breaker, and a repository whose owner has no credential is
+refused when the configuration is read. Agent runs hold no forge credential
+of any owner. The hub admits only the owners its configuration lists.
+
+### 2026-12-20 · The recovery log is a SQLite file by default (v1.13)
+
+Touches _Share storage behavior across databases_ in the
+[hosted application amendment](#2026-12-16--hosted-application-and-managed-mode-v111)
+and the recovery service in
+[design/hub-application.md](../../design/hub-application.md#deployment-and-recovery).
+The Hub's database is one SQLite file. Its
+[recovery log](../../design/hub-storage/README.md#restore-and-transfer)
+has one built adapter, which needs a PostgreSQL primary and a synchronous
+standby. The design allowed another append service. The installed Hub
+currently needs both servers, which is too much for one person or a
+small team.
+
+The maintainer accepted these limits on 2026-12-20:
+
+- One disk is enough until a copy on a second disk exists, and a Hub is
+  never started from a snapshot of a whole disk or virtual machine.
+- Agents run where they cannot open the log.
+- Every installation is provisioned fresh. No tool moves a log.
+
+**The default log will be a second SQLite file beside the Hub, with no
+database server.** It will implement the existing
+[port](../../packages/hub/src/recovery-log/port.ts) and pass the port's
+contract tests. Tests that damage a closed log will expect its earlier
+refusal as a replaced file, instead of the code for the damaged entry.
+The PostgreSQL adapter stays, chosen by configuration. PostgreSQL will be
+offered to teams for both stores together
+([#3584](https://github.com/jig-harness/jig/issues/3584),
+[#3808](https://github.com/jig-harness/jig/issues/3808)).
+
+A throw-away implementation was tested on 2026-12-20, on one Linux
+machine with ext4 on a solid-state disk:
+
+| Question                                  | Result                                                                                                                                                                                      |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Can an old Hub write after a newer fence? | No, in 120 races, 60 of them with a process that was frozen and then woken. A process frozen while it holds the write lock makes the next start refuse until it ends.                       |
+| Does an acknowledged entry survive?       | Yes, through 300 forced kills and 2,094 simulated states of the disk after a power cut. The simulation keeps what was synced and any part of the rest. With weaker syncing it lost entries. |
+| What does an append cost?                 | 0.9 ms at the 95th percentile, against 3.1 ms for PostgreSQL with its standby on the same disk.                                                                                             |
+| Which tested rollbacks stop a start?      | An older database or an older log. Copying both back as files also stops a start when the file checks are enabled.                                                                          |
+
+Not tested: a real power cut, a network file system, a second physical disk,
+and the installed program on this log. The test ran the Hub's own storage and
+recovery code.
+
+**What the file must enforce, because no server does:**
+
+- Check the fence inside each write transaction and hold the write lock
+  while signing.
+- Use write-ahead logging with full synchronization, and read both
+  settings back at start. Sync the directory after creating the file.
+- Never create a missing log at start. Only provisioning creates one.
+- Record the file's identity (inode and creation time) in the log, and
+  its last own change in a note beside it. Refuse a moved, copied or
+  replaced file at start, and stop a serving Hub at its next append or
+  signature. Without these checks two Hubs served at once, and a copy
+  written over an open log destroyed it. Mark the note before moving the
+  write-ahead log into the main file, or a crash there looks like a copy.
+- Refuse a network file system, and a file that another account owns or
+  can open.
+- Overwrite purged evidence and empty the write-ahead log after a purge.
+  Deleted text otherwise stays in the file.
+- Stop on a full disk, an input or output error, or a missing file, and
+  name the cause and the file.
+
+**What it gives up compared with PostgreSQL and a standby:**
+
+- **Loss of the disk loses the log.** A database backup needs the log to
+  be opened, so it cannot bring the Hub back alone. The operator starts a
+  new instance, enrolls the hosts again and settles open work by hand.
+- **A snapshot of the whole disk or virtual machine rolls back both files
+  unnoticed.** With file checks disabled, the rollback test started with
+  3 of 7 decisions. A whole-disk or virtual-machine snapshot also rolls
+  back the file identity and change records, so the checks cannot detect
+  it. The Hub could start work twice or accept a revoked host. The operator
+  must never start a Hub from such a snapshot. The
+  [recovery model](../../formal/hub/index.json) assumes an independent log.
+- **The Hub's own account can rewrite the log.** The PostgreSQL writer role
+  cannot change an entry. The separation of writer and operator is already
+  weak there, because one account reads both connection files at start. In
+  SQLite the running Hub will hold a handle without the operation that
+  moves the fence, triggers will refuse changed entries, and the file will
+  be private to the service account. This prevents mistakes, not a hostile
+  process under that account. Agents must run where they cannot open it.
+- **A disk that hangs also hangs the Hub**, without the adapter's 5-second
+  limit. The Hub's own database has the same weakness today.
+
+**A second copy will be optional and synchronous.** It will sit on another
+disk, be synced before the answer, and stop the Hub when it fails, as a lost
+standby does. A start will refuse a log that is behind its copy, so the copy
+covers both the lost disk and the rollback of both files. It must not be part
+of the same snapshot. Syncing a second file on the same test disk raised
+append latency at the 95th percentile to 1.4 ms. A copy streamed afterwards
+can lack the last acknowledged entries, so it will not count as protection. Until the copy
+exists, the documentation must promise only: safe against crashes, power cuts
+and a damaged or restored database, on one disk.
+
+**Start fresh instead of moving a log.** Both engines compute the same entry
+digests, and a log copied row by row from PostgreSQL verified in SQLite. A
+supported move still needs a stop, a new fence, verification and tests. The
+only installation will be provisioned anew, so none will be built.
+
+**Alternatives.**
+
+- **Keep PostgreSQL required.** Right for a team that already runs it. It
+  costs a small installation two servers.
+- **PostgreSQL for both stores.** Rejected for now. The Hub's storage makes
+  each decision in a synchronous SQLite transaction, so all of it would
+  change, and a personal Hub would still need a server. That both stores must
+  be separate is no argument against it: the default has two stores as well,
+  and two databases on one server survive the restore of one of them just as
+  two files do. For a team it is the better target, which is why PostgreSQL
+  will cover both.
+- **An append-only text file.** Rejected: evidence must be erasable, and
+  locking, torn writes and checks for duplicates would have to be rebuilt.
+- **No separate log.** Rejected: restoring a backup would silently forget
+  decisions.
+
+**Reverses if** a second person or a customer depends on an installation
+without a second copy, agents must run under the Hub's own account, or the
+Hub must run on two machines at once.
 
 ### 2026-12-16 · Remaining App-covered tick reads served from the hub (v1.12)
 
@@ -555,7 +744,7 @@ requires a separate decision.
 cutover. PostgreSQL for managed databases and larger teams is the first
 infrastructure priority afterward. The [database design](../../design/hub-data.md#database-design)
 covers both before implementation. Define one logical model and named,
-atomic changes through [`StoragePort`](../../plugin/hub/core/storage.ts).
+atomic changes through [`StoragePort`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/storage.ts).
 Give each dialect its own [Drizzle](../../GLOSSARY.md#drizzle) schema,
 operations and migrations. Keep the portability gate and register each
 table under [ADR-0013](ADR-0013-records-not-a-daemon.md). Verify the same safety rules
@@ -723,8 +912,8 @@ new admissions while local work outside managed scope can continue.
 
 ### 2026-12-15 · Hub-native human sign-in, self-enrollment, contributor mode and host-owner feed scope (v1.10)
 
-Reopens `§ When to reopen` (*"A team needs to sign in to the hub without a
-private-network front"*) and touches the Decision's portable core, listener
+Reopens `§ When to reopen` (_"A team needs to sign in to the hub without a
+private-network front"_) and touches the Decision's portable core, listener
 isolation, enrollment, owner duties and source-feed visibility rules. Multi-contributor
 teams operating 20 to 50 engineer workstations alongside headless repository
 owner hosts need browser sign-in without requiring a shared private-network
@@ -802,7 +991,7 @@ design is
   `mode: contributor`), serving only the people listed in their local `serve[]`
   and never acquiring, renewing, or deadlocking repository
   [owner leases](../../GLOSSARY.md#owner-lease) (excluded from `release-owner
-  --to` and `release-owner --undo` acknowledgements); pickup, rearm, and
+--to` and `release-owner --undo` acknowledgements); pickup, rearm, and
   follow-up candidates are filtered to `serve[]` identities rather than added
   to factory and pool lanes. Before self-enrollment is enabled, `hello`,
   `/v1/renew`, `readOwnerRecipient`, and `sealOwnerUndo` refuse
@@ -836,10 +1025,10 @@ design is
   budgets (`budget-counts-v2`) that protect owner hosts on shared quotas.
 - **Standing decisions preserved (`ADR-0013` and `ADR-0028`).**
   [ADR-0013](ADR-0013-records-not-a-daemon.md#when-to-reopen) explicitly names
-  *"a second person acts through a host's dashboard, or needs a scope Jig
-  itself keeps rather than one a private-network front's grant carries"* as a
-  reopening condition answered by *"a small control-plane service with a
-  database, which the hosts write to and a person reads"* decided in ADR-0016.
+  _"a second person acts through a host's dashboard, or needs a scope Jig
+  itself keeps rather than one a private-network front's grant carries"_ as a
+  reopening condition answered by _"a small control-plane service with a
+  database, which the hosts write to and a person reads"_ decided in ADR-0016.
   Accordingly, ADR-0013 stays unchanged: host-local dashboards still keep no
   human accounts or sessions, hub-managed viewer sessions and grants live in
   the hub's directory partition, and every new hub SQLite table registers in

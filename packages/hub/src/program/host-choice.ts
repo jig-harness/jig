@@ -1,0 +1,177 @@
+// Scope: which enrolled host an offer goes to. Each offer names one host, and
+// the storage keeps one claimable offer and one open attempt per work, so two
+// hosts never hold one work. A host is chosen only while its grant names the
+// repository, it has connected with that grant and it reports usable capacity.
+// With several hosts, it also needs a free slot and a recent feed request.
+// An automatic offer gets a shorter window when another host could serve it.
+import type { StoredEnrollment } from "../storage/enrollment-records.ts";
+import type { DeclineReason } from "../storage/offer-declines.ts";
+import type { HostLoad } from "../storage/host-load.ts";
+import type { RecoveredHubStorage } from "../storage/index.ts";
+import { grantedHosts, type InTurn, OFFER_MS } from "./issue-offers.ts";
+
+/** A host asks for its feed at least every 30 s while it runs. */
+const PRESENT_MS = 120_000;
+/** Two normal feed polls, including time to read the issue and claim. */
+const SHARED_OFFER_MS = 60_000;
+
+/** Why no host was chosen, from the least to the most specific. */
+export type NoHost =
+  /** No dispatcher host is enrolled with a grant that has not ended. */
+  | "no-host"
+  /** No such host's grant names the repository. */
+  | "outside-scope"
+  /** Each host that may serve it has not connected with its present grant. */
+  | "grant-unavailable"
+  /** Each of those is too old for a pull request that was handed over. */
+  | "hosts-outdated"
+  /** Each host that may serve it has no free slot now, or no runner. */
+  | "hosts-busy";
+
+export type HostChoice =
+  | { readonly host: StoredEnrollment }
+  | { readonly host?: undefined; readonly why: NoHost | DeclineReason };
+
+type Storage = Pick<
+  RecoveredHubStorage,
+  | "enrollments"
+  | "hostLoads"
+  | "feedAskedAt"
+  | "expiredOfferTurns"
+  | "declinedHosts"
+  | "takesOverPulls"
+>;
+
+/** The hosts as they are now. An offer is chosen for in its own turn, since
+ * another one may take the last free slot meanwhile. */
+export function hostChoice(storage: Storage, nowMs: number) {
+  const hosts = grantedHosts(storage.enrollments(), nowMs);
+  const loads = storage.hostLoads(hosts);
+  const several = hosts.length > 1;
+
+  const loadOf = (hostId: string): HostLoad =>
+    loads.get(hostId) ?? {
+      ready: false,
+      held: 0,
+      running: 0,
+      waiting: 0,
+      capacity: undefined,
+    };
+  const free = (host: StoredEnrollment) => {
+    const { capacity, held, running, waiting } = loadOf(host.hostId);
+    const enrolledFree = host.totalSlots - held;
+    // Claims since the sample also use the reported room. A pause or a
+    // completely exhausted host reports zero until its next update.
+    const reportedFree =
+      capacity?.usableSlots !== undefined
+        ? capacity.usableSlots - running
+        : capacity
+          ? capacity.availableSlots -
+            Math.max(0, held - capacity.activeAttempts)
+          : Infinity;
+    return Math.min(enrolledFree, reportedFree) - waiting;
+  };
+  const servingRepo = (repo: string) =>
+    hosts.filter(({ scope }) => scope.repositories.includes(repo));
+  const present = ({ hostId }: StoredEnrollment) =>
+    !several || (storage.feedAskedAt(hostId) ?? -Infinity) > nowMs - PRESENT_MS;
+
+  /** The host for an offer in `repo`, the one named by `prefer` when it may
+   * take it, else the one with the most free slots. `takenOver` asks for one
+   * that carries on a pull request which was handed over. */
+  function pick(
+    repo: string,
+    prefer?: string,
+    workId?: string,
+    takenOver = false,
+  ): HostChoice {
+    if (!hosts.length) return { why: "no-host" };
+    const serving = servingRepo(repo);
+    if (!serving.length) return { why: "outside-scope" };
+    const connected = serving.filter(
+      (host) => loadOf(host.hostId).ready && present(host),
+    );
+    if (!connected.length) return { why: "grant-unavailable" };
+    const ready = takenOver
+      ? connected.filter(({ hostId }) => storage.takesOverPulls(hostId))
+      : connected;
+    if (!ready.length) return { why: "hosts-outdated" };
+    const declined =
+      workId === undefined ? undefined : storage.declinedHosts(workId, serving);
+    const open = ready.filter(
+      (host) =>
+        !declined?.has(host.hostId) &&
+        ((!several && !loadOf(host.hostId).capacity) || free(host) > 0),
+    );
+    const expired =
+      workId !== undefined && open.length > 1
+        ? storage.expiredOfferTurns(workId)
+        : undefined;
+    const turnOf = (host: StoredEnrollment) => expired?.get(host.hostId) ?? 0;
+    const [host] = open.toSorted(
+      (a, b) =>
+        turnOf(a) - turnOf(b) ||
+        Number(b.hostId === prefer) - Number(a.hostId === prefer) ||
+        free(b) - free(a) ||
+        loadOf(a.hostId).held - loadOf(b.hostId).held ||
+        a.hostId.localeCompare(b.hostId),
+    );
+    return host
+      ? { host }
+      : { why: declined?.values().next().value ?? "hosts-busy" };
+  }
+
+  return {
+    pick,
+    lifetime: (repo: string) =>
+      servingRepo(repo).length > 1 ? SHARED_OFFER_MS : OFFER_MS,
+    /** The repositories that some host may be offered work in now. */
+    servedRepositories(): ReadonlySet<string> {
+      return new Set(
+        hosts
+          .filter((host) => loadOf(host.hostId).ready && present(host))
+          .flatMap(({ scope }) => scope.repositories),
+      );
+    },
+    /** A host that could claim is passed over until it asks for its feed.
+     * That is no decision of the Hub, so whoever waits for it looks again. */
+    awaited: hosts.some((host) => loadOf(host.hostId).ready && !present(host)),
+  };
+}
+
+export type HostChoices = ReturnType<typeof hostChoice>;
+
+/** Choose a host for one offer and record the offer, in one turn, so that no
+ * other offer takes the slot in between. Answers undefined when no host may
+ * take it now, else whether the offer was recorded. */
+export const offerToHost = (
+  {
+    storage,
+    clock,
+    inTurn,
+  }: {
+    readonly storage: Storage;
+    readonly clock: { readonly wallMs: () => number };
+    readonly inTurn: InTurn;
+  },
+  {
+    repo,
+    prefer,
+    workId,
+    takenOver,
+  }: {
+    readonly repo: string;
+    readonly prefer?: string | undefined;
+    readonly workId: string;
+    readonly takenOver?: boolean;
+  },
+  offer: (
+    host: StoredEnrollment,
+    lifetimeMs: number,
+  ) => Promise<{ readonly ok: boolean }>,
+): Promise<boolean | undefined> =>
+  inTurn(async () => {
+    const choices = hostChoice(storage, clock.wallMs());
+    const { host } = choices.pick(repo, prefer, workId, takenOver);
+    return host ? (await offer(host, choices.lifetime(repo))).ok : undefined;
+  });

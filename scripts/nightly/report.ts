@@ -11,18 +11,20 @@
 // Reads GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_SHA and
 // GITHUB_SERVER_URL as a workflow sets them, and GH_TOKEN, a token that may
 // read the run's jobs and write issues.
-import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync } from "node:fs";
 import { cli, strictOptions } from "../../lib/cli.ts";
-import { isRecord } from "../../lib/record.ts";
 import {
   ghProcess,
   type GhTransport,
 } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
-import { NightlyError, PLATFORMS, type TestId } from "./baseline.ts";
+import { NightlyError, type TestId } from "./baseline.ts";
 import type { NightlyResult, StaleEntry } from "./classify.ts";
+import { parseRunJobList, readResults } from "./results.ts";
 import { githubTracking, reconcileTrackingIssue } from "./tracking-issue.ts";
 import { parseMs } from "../../plugin/shared/time.ts";
+import { capItems, cell, code, cutBody, LIST_LIMIT } from "../report-format.ts";
+
+export { code, LIST_LIMIT, readResults };
 
 /** One job of the run, as the run's job listing gives it. */
 export interface Job {
@@ -36,12 +38,6 @@ export interface Job {
 
 /** The conclusions that do not fail a run. */
 const PASSING = new Set(["success", "skipped", "neutral"]);
-
-/** How many tests one list shows before it says how many more there are. */
-export const LIST_LIMIT = 40;
-
-/** GitHub refuses an issue body or comment over 65,536 characters. */
-const BODY_LIMIT = 60_000;
 
 export const TITLE = "The nightly run fails on main";
 
@@ -67,90 +63,11 @@ export function listJobs(
     throw new NightlyError(
       `the run's jobs could not be listed: ${result.stderr}`,
     );
-  const value: unknown = JSON.parse(result.stdout);
-  if (
-    !isRecord(value) ||
-    !Array.isArray(value.jobs) ||
-    value.total_count !== value.jobs.length ||
-    !value.jobs.every(
-      (job) =>
-        isRecord(job) &&
-        typeof job.name === "string" &&
-        typeof job.status === "string",
-    )
-  )
-    throw new NightlyError("the run's job listing is malformed or incomplete");
-  return (value.jobs as Job[]).filter((job) => job.status === "completed");
-}
-
-const isTest = (value: unknown): value is TestId =>
-  isRecord(value) &&
-  typeof value.file === "string" &&
-  typeof value.name === "string";
-
-const isStale = (value: unknown): value is StaleEntry =>
-  isTest(value) && typeof (value as Partial<StaleEntry>).issue === "string";
-
-const VERDICTS = ["passed", "known", "new", "unexplained"];
-
-const isTests = (value: unknown, each: (item: unknown) => boolean) =>
-  Array.isArray(value) && value.every(each);
-
-/** Whether `value` is a whole result as classify.ts writes it. */
-/** Whether a result's lists of tests are each well formed. */
-const listsTests = (value: Record<string, unknown>) =>
-  isTests(value.newFailures, isTest) &&
-  isTests(value.knownFailures, isTest) &&
-  isTests(value.stale, isStale);
-
-function isResult(value: unknown): value is NightlyResult {
-  if (!isRecord(value)) return false;
-  const named = typeof value.job === "string";
-  const where = (PLATFORMS as readonly string[]).includes(
-    String(value.platform),
+  const listed = parseRunJobList(result.stdout);
+  if (!listed.ok) throw new NightlyError(listed.reason);
+  return (listed.jobs as unknown as Job[]).filter(
+    (job) => job.status === "completed",
   );
-  const ended =
-    Number.isInteger(value.status) && VERDICTS.includes(String(value.verdict));
-  const said = value.detail === undefined || typeof value.detail === "string";
-  return named && where && ended && said && listsTests(value);
-}
-
-/** Every result file in `dir`; one that cannot be read is named in `unreadable`. */
-export function readResults(dir: string): {
-  results: NightlyResult[];
-  unreadable: string[];
-} {
-  const results: NightlyResult[] = [];
-  const unreadable: string[] = [];
-  if (!existsSync(dir)) return { results, unreadable };
-  for (const name of readdirSync(dir)
-    .filter((file) => file.endsWith(".json"))
-    .sort()) {
-    try {
-      const value: unknown = JSON.parse(readFileSync(join(dir, name), "utf8"));
-      if (isResult(value)) results.push(value);
-      else unreadable.push(name);
-    } catch {
-      unreadable.push(name);
-    }
-  }
-  return { results, unreadable };
-}
-
-/** The longest name or file path a list shows; more is cut before it is wrapped. */
-const NAME_LIMIT = 300;
-
-/** Text as one Markdown code span, whatever it holds: one line, at most NAME_LIMIT characters, fenced by more backticks than any run in it. */
-function code(text: string): string {
-  const all = text.replace(/\s+/g, " ").trim();
-  const flat = all.length > NAME_LIMIT ? `${all.slice(0, NAME_LIMIT)}...` : all;
-  const longest = Math.max(
-    0,
-    ...(flat.match(/`+/g) ?? []).map((r) => r.length),
-  );
-  const fence = "`".repeat(longest + 1);
-  const pad = flat.startsWith("`") || flat.endsWith("`") ? " " : "";
-  return `${fence}${pad}${flat}${pad}${fence}`;
 }
 
 type Listed = TestId & Partial<StaleEntry> & { platform?: string };
@@ -159,10 +76,7 @@ const line = (test: Listed) =>
   `- ${code(test.file)}: ${code(test.name)}${test.platform ? ` on ${test.platform}` : ""}${test.issue ? ` (${test.issue.replace(/\s+/g, " ")})` : ""}`;
 
 function capped(tests: Listed[]): string[] {
-  const shown = tests.slice(0, LIST_LIMIT).map(line);
-  if (tests.length > LIST_LIMIT)
-    shown.push(`- and ${tests.length - LIST_LIMIT} more`);
-  return shown;
+  return capItems(tests, line);
 }
 
 function minutes(job: Job): string {
@@ -187,9 +101,6 @@ function jobOutcome(job: Job, results: NightlyResult[]): string {
     return `${conclusion}, before its tests reported (see its log)`;
   return `${conclusion}, with no new test failure: another step failed (see its log)`;
 }
-
-const cell = (text: string) =>
-  text.replaceAll("|", "\\|").replaceAll("\n", " ");
 
 export interface ReportInput {
   runUrl: string;
@@ -269,16 +180,14 @@ export function buildReport(input: ReportInput): {
       "",
       `Result files that could not be read: ${input.unreadable.join(", ")}.`,
     );
-  const text = out.join("\n");
   // Cut between lines: each rendered code span sits whole on one line.
-  const cut = text.lastIndexOf("\n", BODY_LIMIT);
   return {
     red,
     incomplete,
-    text:
-      text.length > BODY_LIMIT
-        ? `${text.slice(0, cut > 0 ? cut : BODY_LIMIT)}\n\n(cut short; the run's job summaries hold the rest)`
-        : text,
+    text: cutBody(
+      out.join("\n"),
+      "(cut short; the run's job summaries hold the rest)",
+    ),
   };
 }
 

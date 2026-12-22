@@ -106,7 +106,7 @@ reopen it while retaining its streak and suppression state.
 ### Tracker interface and retry safety
 
 Call the existing
-[`Tracker` interface](../plugin/skills/do-item/scripts/lib/tracker/port.ts)
+[`Tracker` interface](../plugin/shared/tracker/port.ts)
 through its configured adapter. `searchIssues` with `includeClosed: true`,
 followed by `getIssue` and exact fingerprint comparison, locates identity;
 `createIssue`, `updateIssue`, `postComment`, `listComments` and `transition`

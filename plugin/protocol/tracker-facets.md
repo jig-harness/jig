@@ -22,10 +22,10 @@ program reads the canonical value and never parses the place it is kept.
 
 These answers carry the facets:
 
-- **An issue**, as `do-item`'s `get_issue.ts` prints it,
+- **An issue**, as `do-item get_issue` prints it,
   holds `type` and `size`, each a value or `null` for none, and `priority`,
   a number from the table below.
-- **`tracker.ts facet-stores`** prints, for each facet, its store and why
+- **`do-item tracker facet-stores`** prints, for each facet, its store and why
   that store is the one in force. A facet with a store also carries the
   values it keeps; one with none (`store` is `null`) carries no values and,
   where a cause applies, says why in `problem`. On GitHub Issues, a facet
@@ -52,7 +52,7 @@ or, with no taxonomy, its
 takes a type or a size it does not know as a value of the repository's, not
 as an error.
 
-<!-- protocol:generated source=plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts#FACET_TABLE -->
+<!-- protocol:generated source=plugin/shared/tracker/facets/facet-values.ts#FACET_TABLE -->
 
 | Name | Meaning |
 | --- | --- |
@@ -68,7 +68,7 @@ A priority is a number on the interface and a name in the configuration,
 where a value map or a label list names each priority by its name. A reader
 that meets a number this table does not list reads it as no priority.
 
-<!-- protocol:generated source=plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts#PRIORITIES,NO_PRIORITY -->
+<!-- protocol:generated source=plugin/shared/tracker/facets/facet-values.ts#PRIORITIES,NO_PRIORITY -->
 
 | Number | Configuration name | Meaning |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ that value and the first is written; only Linear's `native` priority takes
 no list, since its numbers are Linear's own. No name may stand for two
 values.
 
-<!-- protocol:generated source=plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts#FACET_STORES -->
+<!-- protocol:generated source=plugin/shared/tracker/facets/facet-values.ts#FACET_STORES -->
 
 | Name | Meaning |
 | --- | --- |
@@ -114,7 +114,7 @@ field; on GitHub Issues, each facet where detection finds it, in labels
 when a setting names its labels or any issue carries one. The full rules
 are in [the configuration reference](../CONFIGURATION.md#issue_tracker).
 
-<!-- protocol:generated source=plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts#ADAPTER_FACET_STORES -->
+<!-- protocol:generated source=plugin/shared/tracker/facets/facet-values.ts#ADAPTER_FACET_STORES -->
 
 | Adapter | Facet | `native` | `field` | `label` |
 | --- | --- | --- | --- | --- |
@@ -132,7 +132,7 @@ are in [the configuration reference](../CONFIGURATION.md#issue_tracker).
 
 ## Why a store is in force
 
-`tracker.ts facet-stores` and the dispatcher's tick record give each facet's
+`do-item tracker facet-stores` and the dispatcher's tick record give each facet's
 store with one of these reasons. The store is `null` for `no facet` and
 `conflict`, and on GitHub Issues for `default` too where detection could
 choose no store. When detection fails as a whole, `facet-stores` answers
@@ -143,7 +143,7 @@ answers or the configuration names a store. A reader that meets a reason
 this table does not list shows the store as reported and decides nothing
 from the reason.
 
-<!-- protocol:generated source=plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts#FACET_STORE_REASONS -->
+<!-- protocol:generated source=plugin/shared/tracker/facets/facet-values.ts#FACET_STORE_REASONS -->
 
 | Why | Meaning |
 | --- | --- |

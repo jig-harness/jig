@@ -3,8 +3,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { withFixtureNameIndex } from "../fixture-registry-index.ts";
-import { registerFixtureScope } from "../test-fixture-registry.ts";
+import { withFixtureNameIndex } from "../../../packages/harness/src/shared/fixture-registry-index.ts";
+import { registerFixtureScope } from "../../../packages/harness/src/shared/test-fixture-registry.ts";
 
 test("a missing index metadata row refuses registration", () => {
   const base = mkdtempSync(join(tmpdir(), "fixture-index-"));

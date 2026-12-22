@@ -129,7 +129,7 @@ dropped; what is traded is recall for rounds, an explicit human decision, measur
 Resolve it mechanically, per otherwise-accepted finding:
 
 ```bash
-bun "<skill-dir>/scripts/triage-ladder.ts" --severity <blocker|high|medium|low|unknown> --tier <tier> --category <token|unknown> --self-inflicted <true|false|unknown> [--pr N] [--obligatory]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments triage-ladder --severity <blocker|high|medium|low|unknown> --tier <tier> --category <token|unknown> --self-inflicted <true|false|unknown> [--pr N] [--obligatory]
 ```
 
 One JSON verdict per finding: `stance`, a ready-to-post `reply` for a decline
@@ -146,7 +146,7 @@ damping must not be able to stop a drive.
 The inputs it cannot compute for itself:
 
 - **severity** — the reviewer's own `**blocker**`/`**high**`/`**medium**`/
-  `**low**` token, as `severityOf` (`drive-pr/scripts/summary-findings.ts`)
+  `**low**` token, as `severityOf` (`harness:skills/drive-pr/summary-findings.ts`)
   reports it. Pass `unknown` explicitly when there is none.
 - **tier** — the [Priorities](#priorities) rank the finding sits in. Always
   answerable, since it is this rubric's own first question. It is what a band's
@@ -154,7 +154,7 @@ The inputs it cannot compute for itself:
   clause is most of what keeps gate and production-correctness findings out of
   a decline — so an omitted tier is not a small omission, which is why the
   script refuses without one.
-- **category** — the reviewer's own `🏷️ category:` tag, as `categoryOf` (`drive-pr/scripts/summary-findings.ts`)
+- **category** — the reviewer's own `🏷️ category:` tag, as `categoryOf` (`harness:skills/drive-pr/summary-findings.ts`)
   reports it; `unknown` when the tag is absent. Pass it through explicitly —
   `triage-ladder.ts` refuses (`fail(2, …)`) rather than silently defaulting an
   omitted flag to `unknown`, and since a category clause can only ever
@@ -170,7 +170,7 @@ The inputs it cannot compute for itself:
 `--round` is read for you, mechanically, never recalled from session memory:
 
 ```bash
-bun "<skill-dir>/scripts/current-round.ts" [PR]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments current-round [PR]
 ```
 
 Run both commands with Bun available. Make it available first if its
@@ -234,7 +234,7 @@ does for all `wont-fix` outcomes.
 Monthly, over the declines the ladder itself made:
 
 ```bash
-bun "<skill-dir>/../drive-pr/scripts/defect-escape.ts" --since <YYYY-MM-DD> --until <YYYY-MM-DD> --ladder-only --json
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr defect-escape --since <YYYY-MM-DD> --until <YYYY-MM-DD> --ladder-only --json
 ```
 
 `--ladder-only` narrows the sample to replies carrying the config's own
@@ -314,7 +314,7 @@ round's decision.
    history. Read it explicitly, before triaging:
 
    ```bash
-   bun "<skill-dir>/scripts/list-unresolved-threads.ts" [PR] --resolved-summary --verify-authors
+   bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments list-unresolved-threads [PR] --resolved-summary --verify-authors
    ```
 
    Start with `--resolved-summary --verify-authors` so resolved threads arrive
@@ -473,7 +473,7 @@ adds round cost, so:
   them changes `converge.ts`'s own exit code.
 
   Detection, when you need to ask the question directly, is
-  `bun "<skill-dir>/../drive-pr/scripts/drive-state.ts" lease <PR> --all` — every live lease on the PR from any
+  `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state lease <PR> --all` — every live lease on the PR from any
   tree, each with its worktree path, its `pid` field (`0` for a `worktree`
   holder, which has no session to name) and a `self` flag. Use
   that and nothing else. The obvious alternative is wrong in a way worth

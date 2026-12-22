@@ -3,7 +3,7 @@
  * one line per criterion, with its state and its evidence, item or reason.
  */
 import { expect, test } from "bun:test";
-import { renderAcceptanceSection } from "../spec/acceptance-section.ts";
+import { renderAcceptanceSection } from "../../../tools/packages/harness/test-support/spec/acceptance-section.ts";
 import type { Criterion } from "../spec/resolve.ts";
 
 function criterion(ref: string, id: string, text: string): Criterion {

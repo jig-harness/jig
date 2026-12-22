@@ -10,6 +10,7 @@
 // Usage: bun scripts/nightly/capture-output.ts <tail-file> <command> [args...]
 import { writeFileSync } from "node:fs";
 import { cli } from "../../lib/cli.ts";
+import { swallow } from "../../plugin/shared/errors.ts";
 import { NightlyError } from "./baseline.ts";
 
 /** How long the output is read after the command exits. */
@@ -95,7 +96,13 @@ export async function captureOutput(args: string[]): Promise<number> {
   } finally {
     reader.cancel().catch(() => undefined);
     for (const [signal, handler] of handlers) process.off(signal, handler);
-    writeFileSync(tailFile, tail.text());
+    // The command's own status stands: a tail that cannot be saved is read
+    // as a missing summary, never a wrapper failure.
+    try {
+      writeFileSync(tailFile, tail.text());
+    } catch (error) {
+      swallow(error, `${tailFile} could not be saved; read as missing`);
+    }
   }
 }
 

@@ -8,7 +8,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { manifestVersion, pluginVersion } from "../plugin-version.ts";
+import {
+  manifestVersion,
+  pluginVersion,
+} from "../../../packages/harness/src/shared/plugin-version.ts";
 
 const root = join(import.meta.dir, "..", "..");
 

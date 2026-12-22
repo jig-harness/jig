@@ -1,0 +1,247 @@
+/** Dispatch one charged CI-repair pass on a converged head and read its end. */
+import {
+  ok,
+  type Outcome,
+} from "../../../../../../../plugin/shared/outcome.ts";
+import { recordCiAttempt } from "./ci-attempt-record.ts";
+import {
+  type CiAttempts,
+  chargeRepair,
+  repairSelection,
+} from "./ci-attempts.ts";
+import { failedRunsToTell, failedStatusesToTell } from "./failed-runs.ts";
+import type { FailingChecks } from "./infra-recovery.ts";
+import {
+  ciRepairPolicyOverlay,
+  ciRepairSkillSetting,
+} from "../ci-repair-overlay.ts";
+import { ciRepairPassModel } from "../pass-model.ts";
+import { repairRound } from "./pass-round.ts";
+import { type RepairCi, runRepairPass } from "./repair.ts";
+import type { RepairDispatch } from "./settings.ts";
+import type { ProviderTransportReset } from "../../../../shared/outbound/provider-transport.ts";
+import { restartAfterTransportReset } from "./transport-restart.ts";
+import type { DriveRoundContext } from "./round-context.ts";
+import { driverRuntime } from "./runtime.ts";
+import { handleRepairProviderWall } from "./review-quota.ts";
+import { stopFinalCi } from "./failure-stop.ts";
+import { namedThreads, readStandDown } from "./stand-down-read.ts";
+
+/**
+ * What a CI-repair pass is told beside its detail: the failed runs, the
+ * failing commit statuses and the repository's CI-repair skill. An invalid
+ * `ci.repair_skill` stops the drive.
+ */
+export async function repairChannel(
+  pr: string,
+  failing: FailingChecks,
+): Promise<Outcome<RepairCi>> {
+  const skill = ciRepairSkillSetting(ciRepairPolicyOverlay);
+  if (!skill.ok) return skill;
+  if (skill.value !== undefined)
+    console.error(`  The pass loads the CI-repair skill ${skill.value}.`);
+  return ok({
+    failedRuns: await failedRunsToTell(pr, failing.runs),
+    failedStatuses: failedStatusesToTell(failing.statuses),
+    ...(skill.value === undefined ? {} : { repairSkill: skill.value }),
+  });
+}
+
+/**
+ * A lock takeover ended the repair pass. Re-join the SAME witness the
+ * ordinary-pass path joins on its own `compromised` branch: the takeover
+ * stopped this repair pass from a TIMER callback, which could not wait, so
+ * `passStopWitness` is the only place that wait is still live. Clearing
+ * `held` on an unwitnessed termination is what keeps the loop-top
+ * `compromised` check from releasing a lock over a repair descendant that
+ * may still be running.
+ */
+export async function afterTakeover(
+  context: DriveRoundContext,
+): Promise<"continue"> {
+  if (
+    driverRuntime.passStopWitness !== null &&
+    !(await driverRuntime.passStopWitness)
+  )
+    context.held.length = 0;
+  return "continue";
+}
+
+export function repairCommand(context: DriveRoundContext): string[] | number {
+  if (context.passModelOverride) return context.agent;
+  try {
+    return ciRepairPassModel(
+      context.agent,
+      ciRepairPolicyOverlay,
+      context.routingStage,
+      undefined,
+      context.passCommandNamesModel,
+    );
+  } catch (error) {
+    return stopFinalCi(
+      "CI repair pass model",
+      error instanceof Error ? error.message : String(error),
+      "read",
+    );
+  }
+}
+
+/**
+ * Whether the pass left the head as it found it and the driver's own read
+ * now finds open review work there: the pass stood down because its gate
+ * read `ROUND_READY`, as the task-matching rule tells it to. Such a pass
+ * repaired nothing, so it spends no CI-repair charge, and the driver's next
+ * gate dispatches the review round. Checked only when nothing outranks the
+ * pass's own result (a takeover, a mailbox directive, a closed pull request
+ * or a provider wall) and the pass ended cleanly: exit 0, no deadline.
+ */
+async function stoodDownForReview(
+  context: DriveRoundContext,
+  head: string,
+  repair: Extract<
+    Awaited<ReturnType<typeof runRepairPass>>,
+    { dispatched: true }
+  >,
+): Promise<boolean> {
+  if (
+    driverRuntime.compromised !== "" ||
+    repair.postPassMailboxExit !== null ||
+    repair.code === 5 ||
+    repair.providerWall != null ||
+    // A pass that failed, or was killed at its deadline (its tree possibly
+    // still running, its locks cleared), did not cleanly stand down: a
+    // review finding that arrived meanwhile must not waive its charge.
+    repair.code !== 0 ||
+    repair.timedOut
+  )
+    return false;
+  const read = await readStandDown(context, head);
+  if (!read.reviewWork) return false;
+  console.error(
+    `  The CI-repair pass stood down on head ${head}: the driver's read finds open review work (threads: ${namedThreads(read.threads)}). No CI-repair charge; the next round is a review round.`,
+  );
+  return true;
+}
+
+type DispatchedRepair = Extract<RepairDispatch, { dispatched: true }>;
+
+/**
+ * The confirmed transient provider transport reset that `repair` failed
+ * solely on, or `null` when it succeeded, stopped on a provider wall, or
+ * has a takeover, mailbox directive or merged pull request ahead of it.
+ */
+function transportResetRestart(
+  repair: DispatchedRepair,
+): ProviderTransportReset | null {
+  if (
+    repair.code === 0 ||
+    repair.code === 5 ||
+    repair.providerWall != null ||
+    repair.postPassMailboxExit !== null ||
+    driverRuntime.compromised !== ""
+  )
+    return null;
+  return repair.providerTransportReset ?? null;
+}
+
+/** Restart a CI-repair pass after a confirmed transient provider transport reset. */
+async function restartChargedTransportReset(
+  reset: ProviderTransportReset,
+  context: DriveRoundContext,
+): Promise<number | "continue"> {
+  const decision = await restartAfterTransportReset(
+    reset,
+    await repairRound(context.pr),
+    context,
+    "CI-repair pass",
+  );
+  return decision.kind === "continue"
+    ? "continue"
+    : stopFinalCi("CI repair pass", decision.detail, "tool");
+}
+
+/**
+ * Run the repair pass for `failing` and charge it once it dispatched: a
+ * charge is committed only after `runRepairPass` confirms the dispatch, so no
+ * abort path needs a refund. A pass that stood down for open review work is
+ * not charged.
+ */
+export async function runChargedRepair(
+  context: DriveRoundContext,
+  head: string,
+  failing: FailingChecks,
+  attempts: CiAttempts,
+  failingNames: string,
+  told: RepairCi,
+): Promise<number | "continue"> {
+  const agent = repairCommand(context);
+  if (typeof agent === "number") return agent;
+  const repair = await runRepairPass(
+    agent,
+    context.held,
+    "ci-repair",
+    failingNames,
+    context.mailboxCheckpoint,
+    told,
+  );
+  // The pass's own pre-spawn checkpoint resumed a pause (re-gate from the
+  // top) or ended the drive (stop, pause timeout, unreadable, a takeover):
+  // nothing was dispatched, so nothing was charged.
+  if (!repair.dispatched) return repair.resumed ? "continue" : repair.code;
+  // A permission stop is a recoverable interruption: the pass left its work
+  // for a re-arm, so it spends no repair charge and the next drive continues
+  // the same head instead of falling through to diagnosis.
+  if (repair.postPassStop !== undefined) return repair.postPassStop;
+  if (await stoodDownForReview(context, head, repair)) return "continue";
+  // A CI-repair pass that failed solely on a confirmed transient provider
+  // transport reset is retried within its own durable budget, without
+  // charging the CI-repair budget or parking the account. A takeover, a
+  // mailbox directive, a merged pull request or a provider wall ahead of it
+  // keeps the existing precedence and falls through below.
+  const transportReset = transportResetRestart(repair);
+  if (transportReset !== null)
+    return restartChargedTransportReset(transportReset, context);
+  context.ciRepairs += 1;
+  const charges = chargeRepair(head, failing, attempts);
+  const charged = `head ${head}: ${charges.map((charge) => `${charge}/${context.ciRepairBudget}`).join(", ")}`;
+  console.error(`  Charged CI repair for ${charged}.`);
+  await recordCiAttempt(context.pr, "repair", charged);
+  // A lock takeover outranks any exit the mailbox reports, and a directive
+  // seen right after the pass outranks the pass's own result; the charge
+  // stands either way, since the pass ran.
+  if (driverRuntime.compromised !== "") return await afterTakeover(context);
+  if (repair.postPassMailboxExit !== null) return repair.postPassMailboxExit;
+  // `guarded-push.ts` exits 5 inside the pass when the pull request merged or
+  // closed: report that, not a CI stop nobody can push a fix to.
+  if (repair.code === 5) {
+    console.error(
+      `PR #${context.pr} stopped being open during the CI-repair pass; stopping.`,
+    );
+    return 5;
+  }
+  if (repair.providerWall != null)
+    return await handleRepairProviderWall(
+      repair.providerWall,
+      context,
+      repair.providerIdentity,
+    );
+  if (repair.code !== 0) {
+    if (
+      context.held.length > 0 &&
+      repairSelection(head, failing, attempts, context.ciRepairBudget).names
+        .length === 0
+    )
+      return "continue";
+    return stopFinalCi(
+      "CI repair pass",
+      `the CI-repair pass failed with exit ${repair.code}; stopping for /fix-ci by hand.`,
+      "tool",
+    );
+  }
+  // Re-gate rather than re-check CI here: a repair that pushed moved the head,
+  // which makes every piece of evidence gathered under `reviewedHead` stale,
+  // and the top of the loop is the only place entitled to rebuild it. A
+  // repair that pushed nothing lands back on the same verdict and spends the
+  // next unit of budget, which is what the budget is for.
+  return "continue";
+}

@@ -1,6 +1,6 @@
 # Hidden comment markers on the forge and the tracker
 
-Version 5 · stable
+Version 6 · stable
 
 Jig's parts leave records for each other where everyone who can read the
 repository reads them: comments and the pull request's body on the
@@ -11,7 +11,7 @@ descriptions on the tracker. A hidden marker is an HTML comment,
 a comment, or a part of a body, is, and some markers carry the record's data
 as well. A drive, the
 [dispatcher](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), the
-review and pickup skills and `jig send` write them; the same parts read them
+review and pickup skills write them; the same parts read them
 back, and so may a dashboard, a board or a repository's own scripts. This
 chapter lists the markers Jig writes or reads on the forge and the tracker,
 with the record each marks and what that record means, except the kinds it
@@ -63,19 +63,18 @@ The same values, for a program in any language:
 "Markers" gives how each marker's comment opens after `<!-- `; what follows
 it, on the same line or the next, is the kind's own. "Written by" is `Jig`
 for a kind Jig writes, and names the tool or the person that writes a kind
-Jig only reads.
+Jig only reads. The drive ledger renews its heartbeat at each
+[ledger beat](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#ledger-beat).
 
 <!-- protocol:generated source=plugin/shared/records/registry.ts#RECORD_KINDS -->
 
 | Kind | Medium | Markers | Version | Key | Written by | Meaning |
 | --- | --- | --- | --- | --- | --- | --- |
-| `dispatch-rearm-request` | forge | `jig-dispatch-rearm-request`, `jig-dispatch-rearm-request-data` | 1 | `^rearm$` | Jig | Binds the rearm label to a stopped ledger's comment and generation or to the head of an initial arm. The newest trusted record for the label takes precedence, and a withdrawal ends the request. |
-| `drive-ledger` | forge | `drive-pr-ledger`, `drive-pr-ledger-data` | 4 | `^[1-9]\d*$` | Jig | The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger. |
-| `delegated-merge` | forge | `jig-delegated-merge` | 0 | — | Jig | Records the class, head, passing checks and convergence certificate of a delegated merge. A retry recognizes the comment by head and author. |
+| `drive-ledger` | forge | `drive-pr-ledger`, `drive-pr-ledger-data` | 4 | `^[1-9]\d*$` | Jig | The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover, its heartbeat renewed at each ledger beat: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger. |
 | `summary-answer` | forge | `drive-pr-addressed`, `drive-pr-summary-answer` | 0 | — | Jig | The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers. |
 | `thread-reply` | forge | `triage-thread:leave-open`, `reply-to-thread:no-outcome`, `reply-to-thread:provisional` | 0 | — | Jig | A reply on a review thread. Its last-line marker says the thread was answered and is deliberately left unresolved, the reply asks a question and carries no outcome, or its outcome is provisional and a person may reverse it. A marker counts only as the reply's last line, and does not prove who wrote it. |
 | `deferred-section` | forge | `jig-deferred`, `deferred-entry` | 0 | — | Jig | The findings a pull request deferred, one entry each in its body, which are filed as tracker issues once it merges or closes. A person's text outside the markers is never touched. |
-| `drive-answer` | forge | `jig-send-answer` | 1 | `^answer:\S+$` | Jig | A person's answer to one parked question, written by `jig send`: the re-arm reads its `answer <key>:` line from a trusted author and hands the answer to the next pass. The same record answers a need's decision, on a tracker item too, where it is how the dispatcher tells a person's answer from its own identity's other comments. Each person's latest answer counts. |
+| `drive-answer` | forge | `jig-send-answer` | 1 | `^answer:\S+$` | Jig | A person's answer to one parked question, written on the forge: the re-arm reads its `answer <key>:` line from a trusted author and hands the answer to the next pass. The same record answers a need's decision, on a tracker item too, where it is how the dispatcher tells a person's answer from its own identity's other comments. Each person's latest answer counts. |
 | `ai-review-summary` | forge | `ai-code-review` | 0 | — | the repository's AI reviewer | The AI reviewer's summary comment, with the commit it reviewed and any notice that it skipped one, from which the drive learns whether the head was reviewed and what the review left open. The markers are the repository's configuration; the one listed is the default. |
 | `ai-review-round` | forge | `ai-review-round`, `ai-review-backlog` | 0 | — | the repository's AI reviewer | The review round a reviewer's comment belongs to, and the findings the reviewer held out of its threads. The drive reports explicitly non-blocking entries for inspection and counts blocking entries as summary findings to answer. |
 | `coderabbit-comment` | forge | `coderabbit-ai-generated:v1`, `coderabbit-skip-review-comment-follow-up` | 0 | — | CodeRabbit | A review bot's follow-up on an answered thread that carries no new finding (a confirmation after a push, or an acknowledgement of a reply), which the drive lets pass without an answer. |
@@ -87,7 +86,6 @@ Jig only reads.
 | `tracker-blocker-override` | tracker | `jig:blocker-override` | 0 | — | Jig | Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting and never duplicates a comment whose response was lost. |
 | `followup-reference-comment` | tracker | `jig:followup-reference` | 0 | — | the session following the followup skill | Names the merged pull request and its merge commit on an item it only references, so a run of the follow-up again finds the comment and does not post it twice. |
 | `tracker-claim-marker` | tracker | `jig-claim`, `jig-claim-data`, `jig-claim-outcome` | 1 | `^claim$` | Jig | The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, so another tool sees which session holds the item, and of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing. |
-| `tracker-steward-settle` | tracker | `jig-steward-settle` | 0 | — | Jig | Identifies the audit of a steward settlement so the tick can verify a trusted comment after a lost response. The comment records the change, the checks and how to reverse it. |
 | `tracker-related` | tracker | `jig:related`, `jig:related-superseded` | 0 | — | Jig | A link from one GitHub issue to another, written as a comment before GitHub had related links: read as a link until the migration converts it to GitHub's own and marks it superseded. |
 | `tracker-attachment` | tracker | `jig:attachment` | 0 | — | Jig | A file attached to a GitHub issue, its text carried in the comment or a link to a hosted copy. A carried file whose text no longer has the size its marker records reads as changed, never as the file. |
 | `tracker-blocked` | tracker | `jig:blocked` | 0 | — | Jig | That an item was moved to blocked because its pull request's drive stopped, naming the pull request, the stop and the state the item left, so one stop blocks the item once and the item returns only to that state. |
@@ -161,17 +159,14 @@ key, the earliest comment wins.
 
 | Kind | Medium | Why it is not listed |
 | --- | --- | --- |
-| `drive-takeover-claim` | forge | a forge claim, which has a chapter of its own: [Forge claims: takeover, launch and merge-ready](forge-claims.md) |
+| `drive-takeover-claim` | forge | a forge claim, which has a chapter of its own: [Forge claims: takeover and merge-ready](forge-claims.md) |
 | `dispatch-followup` | forge | the follow-up claim, which has a chapter of its own: [The follow-up claim and its result](followup-claim.md) |
-| `dispatch-launch-claim` | forge | a forge claim, which has a chapter of its own: [Forge claims: takeover, launch and merge-ready](forge-claims.md) |
-| `drive-merge-ready` | forge | a forge claim, which has a chapter of its own: [Forge claims: takeover, launch and merge-ready](forge-claims.md) |
+| `drive-merge-ready` | forge | a forge claim, which has a chapter of its own: [Forge claims: takeover and merge-ready](forge-claims.md) |
 | `scanner-finding-reply` | forge | its marker line is written by the session the resolve-review-comments skill instructs, not by Jig's code, so the registry holds no marker for it; [RECORDS.md](../RECORDS.md) gives its form |
 | `ci-hold-label` | forge | a label on the pull request, not a hidden marker |
 | `dispatch-command-label` | forge | a label on the pull request, not a hidden marker |
 | `dispatch-state-label` | forge | a label on the pull request, not a hidden marker |
 | `tracker-claim` | tracker | the item's own assignee and state on the tracker, not a hidden marker |
-| `dispatch-pickup-assignment` | tracker | the item's own assignee and state on the tracker, not a hidden marker |
-| `dispatch-pool-readiness` | tracker | the item's own state on the tracker, and who moved it there, not a hidden marker |
 | `deferred-issue` | tracker | an issue whose description names the finding, not a hidden marker |
 | `reflection-escalation` | tracker | an issue's label and a line of its description, not a hidden marker |
 
@@ -183,7 +178,6 @@ The [record envelope](schemas/record-envelope.json) describes the shared
 fields. JSON records also have their own schemas: the
 [drive ledger](schemas/drive-ledger.json),
 [sent answer](schemas/drive-answer.json),
-[re-arm request](schemas/dispatch-rearm-request.json),
 [claim marker](schemas/tracker-claim-marker.json),
 [claim outcome](schemas/tracker-claim-outcome.json),
 [attachment header](schemas/tracker-attachment.json),

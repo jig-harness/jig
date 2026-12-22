@@ -1,0 +1,260 @@
+{
+  "given": {
+    "viewers": {
+      "v1": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765901400000,
+        "scopeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "read": ["sandbox/app"],
+        "fleet": [],
+        "capabilities": ["work.read"]
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "viewer-hello-requires-shared-version",
+      "title": "A viewer offering only an unsupported protocol version cannot open the feed.",
+      "operation": {
+        "opId": "OP-VIEW-01",
+        "kind": "viewer.hello",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-01--viewerhello-v-1",
+      "catches": ["protocol"],
+      "clockMs": 1765900500000,
+      "given": {
+        "instance": {
+          "hub": {
+            "instanceId": "hub-test",
+            "protocolVersions": [1]
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "viewer.hello",
+          "v": 1,
+          "id": "viewer-hello-requires-shared-version",
+          "payload": {
+            "clientKind": "cli",
+            "protocolVersions": [99]
+          }
+        }
+      },
+      "expect": {
+        "status": 426,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "viewer-hello-requires-shared-version",
+          "payload": {
+            "code": "version-incompatible",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["upstream.read"]
+      }
+    },
+    {
+      "id": "viewer-snapshot-scopes-work-and-inbox",
+      "title": "A snapshot of work and inbox excludes rows and totals from another repository.",
+      "operation": {
+        "opId": "OP-VIEW-02",
+        "kind": "viewer.snapshot",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-02--viewersnapshot-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "viewerRows": {
+          "w7": {
+            "workId": "w7",
+            "repoId": "sandbox/private",
+            "evidenceRevision": 80,
+            "updatedAtMs": 1765900500000,
+            "state": "running"
+          }
+        },
+        "viewerInbox": {
+          "inbox-7": {
+            "inboxId": "inbox-7",
+            "workId": "w7",
+            "repoId": "sandbox/private",
+            "category": "needs-decision",
+            "summary": "Private decision",
+            "createdAtMs": 1765900500000
+          }
+        },
+        "stream": {
+          "viewer": {
+            "streamSeq": 18
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "viewer.snapshot",
+          "v": 1,
+          "id": "viewer-snapshot-scopes-work-and-inbox",
+          "payload": {
+            "views": ["work", "inbox"]
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "viewer.snapshot",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "viewer-snapshot-scopes-work-and-inbox",
+          "payload": {
+            "cursor": {
+              "$type": "string"
+            },
+            "page": {
+              "limit": 50,
+              "nextCursor": null,
+              "hasMore": false,
+              "watermarkRevision": 0,
+              "totalEstimate": 0
+            },
+            "streamSeq": 18,
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765901400000,
+            "scopeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "serverTimeMs": 1765900500000,
+            "rows": [],
+            "inbox": [],
+            "health": {
+              "quarantineActive": false,
+              "activeHosts": 0,
+              "degradedSources": [],
+              "escalatedEffects": 0
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["upstream.read"]
+      }
+    },
+    {
+      "id": "viewer-intermediate-part-has-no-cursor",
+      "title": "An intermediate continuation cannot expose the commit cursor for an unfinished split update.",
+      "operation": {
+        "opId": "OP-VIEW-03",
+        "kind": "viewer.changes",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-03--viewerchanges-v-1",
+      "catches": ["cursor"],
+      "clockMs": 1765900500000,
+      "given": {
+        "viewerCursors": {
+          "committed-18": {
+            "viewerId": "v1",
+            "grantRevision": 11,
+            "scopeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "streamSeq": 18
+          }
+        },
+        "viewerBatches": {
+          "66666666666666666666666666666666": {
+            "cursor": "committed-18",
+            "nextCursor": "committed-21",
+            "parts": [
+              {
+                "updates": [],
+                "removals": ["visible-1"]
+              },
+              {
+                "updates": [],
+                "removals": ["visible-2"]
+              },
+              {
+                "updates": [],
+                "removals": ["visible-3"]
+              }
+            ]
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "viewer.changes",
+          "v": 1,
+          "id": "viewer-intermediate-part-has-no-cursor",
+          "payload": {
+            "cursor": "committed-18",
+            "batchId": "66666666666666666666666666666666",
+            "partIndex": 2,
+            "waitMs": 0
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "viewer.batch",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "viewer-intermediate-part-has-no-cursor",
+          "payload": {
+            "cursor": null,
+            "batchId": "66666666666666666666666666666666",
+            "batchPart": 2,
+            "batchTotal": 3,
+            "streamSeq": 20,
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765901400000,
+            "scopeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "serverTimeMs": 1765900500000,
+            "updates": [],
+            "removals": ["visible-2"]
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["cursor.commit"]
+      }
+    }
+  ]
+}

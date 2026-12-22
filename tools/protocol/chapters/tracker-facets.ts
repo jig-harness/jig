@@ -12,11 +12,11 @@ import {
   FACET_TABLE,
   NO_PRIORITY,
   PRIORITIES,
-} from "../../../plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts";
+} from "../../../plugin/shared/tracker/facets/facet-values.ts";
 import type { Chapter, DataValue, FieldSpec, Scalar } from "../chapter.ts";
 import { table } from "../markdown.ts";
 
-const FILE = "plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts";
+const FILE = "plugin/shared/tracker/facets/facet-values.ts";
 
 /** Entries of the tables this chapter leaves out: none. */
 const EXCLUDED: readonly string[] = [];

@@ -1,10 +1,12 @@
 /**
  * The completeness check for the hosted hub's workflow parity
- * (design/hub-parity/README.md): derive every workflow the plugin in this
- * tree supports, then require each to have exactly one inventory entry that
+ * (design/hub-parity/README.md): derive every workflow this tree supports
+ * (the plugin's skills, agents and hooks, and the standalone harness's `jig`
+ * commands), then require each to have exactly one inventory entry that
  * maps it to reproducible cases or to an explicit design retirement, and
  * require every case to pass.
  */
+import { personEnv } from "../../../packages/harness/src/agent-env.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../../lib/record.ts";
@@ -24,6 +26,7 @@ import {
   releaseProblems,
 } from "./baseline.ts";
 import { type JigRunner, listWorkflows } from "./release.ts";
+import { replayProblems } from "./replay.ts";
 import { reviewProblems } from "./review.ts";
 import { timed, type Timing } from "./timing.ts";
 
@@ -59,23 +62,30 @@ function catalogRows(root: string, heading = PARITY_HEADING): string[] {
     .map((line) => (line.split(" | ")[0] ?? "").slice(2).trim());
 }
 
-/** Runs the plugin in this tree's `jig` command from the repository root. */
+/** The harness program's source in a tree: the `jig` command of this tree. */
+const HARNESS_MAIN = "packages/harness/src/main.ts";
+
+/** Runs this tree's `jig` command, the standalone harness's source, from the repository root. */
 function treeRunner(root: string): JigRunner {
   return (args) => {
-    const result = Bun.spawnSync(["bun", "plugin/jig.ts", ...args], {
-      cwd: root,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    const result = Bun.spawnSync(
+      [process.execPath, "--no-env-file", HARNESS_MAIN, ...args],
+      {
+        env: personEnv(process.env),
+        cwd: root,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
     return {
-      exit: result.exitCode,
+      exit: result.exitCode ?? 1,
       stdout: result.stdout.toString(),
       stderr: result.stderr.toString(),
     };
   };
 }
 
-/** Every workflow the plugin in this tree supports, by inventory id; null when its commands cannot be listed. */
+/** Every workflow this tree supports (its plugin and its `jig` command), by inventory id; null when its commands cannot be listed. */
 export function releasedWorkflows(root: string): string[] | null {
   return listWorkflows(join(root, "plugin"), treeRunner(root));
 }
@@ -175,7 +185,7 @@ function coverage(
   } catch (error) {
     return [error instanceof Error ? error.message : String(error)];
   }
-  if (released === null) return ["the plugin's jig --help would not print"];
+  if (released === null) return ["this tree's jig --help would not print"];
   return [
     ...releaseCoverage(
       workflows.map((w) => w.id),
@@ -292,7 +302,9 @@ function isWorkflow(value: unknown): value is Workflow {
   ].every(Boolean);
 }
 
-function isInventory(value: unknown): value is { workflows: Workflow[] } {
+export function isInventory(
+  value: unknown,
+): value is { workflows: Workflow[] } {
   return (
     isRecord(value) &&
     Array.isArray(value.workflows) &&
@@ -316,6 +328,7 @@ export function verifyHubParity(
   return [
     ...coverage(root, parityDir, workflows),
     ...releaseProblems(parityDir, workflows),
+    ...replayProblems(parityDir, workflows),
     ...workflows.flatMap((w) => entryProblems(root, w, cases)),
     ...viaProblems(workflows, cases),
     ...exerciseProblems(workflows, cases),

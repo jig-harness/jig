@@ -1,11 +1,14 @@
 // Jig's gate set, stated once: the ordered stages `bun run gates` runs.
 //
-// Cheapest first. The always-loaded context budget, format, lint, types and
-// the repository checks take seconds and run before the minutes the tests and
-// build take, so a broken link is reported at the start of a run, not after
-// the suite. `--fast` runs only those stages, for the pre-push hook
-// (lefthook.yml); CI runs them all, as two parts at once (`JIG_GATES_PART`):
-// every stage but the tests, and the tests.
+// Cheapest first. Each run prepares the shared protocol, then the
+// always-loaded context budget, format, lint, types and the repository
+// checks take seconds before the minutes the tests and build take, so a
+// broken link is reported at the start of a run, not after the suite.
+// `--fast` runs the protocol preparation and those fast stages, for the
+// pre-push hook (lefthook.yml); CI runs the full set as two parts at once
+// (`JIG_GATES_PART`): `checks` runs the fast checks and the remaining
+// stages such as build. The `tests` part runs the test stage. Both parts
+// prepare the shared protocol first.
 //
 // Every stage reports. The stages are independent, so a failing one does not
 // end the run: each remaining stage still runs, the run ends with the list of
@@ -16,12 +19,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { dispatchedFrom } from "../plugin/shared/launched-session.ts";
-import { manualScope } from "./manual-gates.ts";
+import { hasInheritedPreload, manualScope } from "./manual-gates.ts";
 import {
+  ciRun,
   type DispatchSelection,
   dispatchSelection,
   dispatchTestEnv,
   dispatchWorkers,
+  targetedReason,
   useDispatchFastGates,
 } from "./dispatch-gates.ts";
 import { cli } from "../lib/cli.ts";
@@ -32,18 +37,29 @@ import { checkInstructionPaths } from "./check-instruction-paths.ts";
 import { checkTables } from "./check-md-tables.ts";
 import { checkGlossary } from "./check-glossary-coverage.ts";
 import { checkTracker } from "./check-no-tracker-refs.ts";
+import { checkControllerIsolation } from "./check-controller-isolation.ts";
+import { checkSkillGroups } from "./check-skill-groups.ts";
 import { checkTrackerBoundary } from "./check-tracker-boundary.ts";
 import { checkRecordsRegistry } from "./check-records-registry.ts";
 import { checkLicences } from "./check-licences.ts";
 import { checkChangelog } from "./check-changelog.ts";
 import { checkAuditFit } from "./check-audit-fit.ts";
 import { checkChangeAreas, validDocument } from "./change-areas.ts";
-import { separateSuites, TEST_PATH } from "./area-validation.ts";
+import { narrowSuites, separateSuites, TEST_PATH } from "./area-validation.ts";
+import { effectiveSkipped } from "./gates-narrow.ts";
 import { checkGeneratedFiles } from "./check-generated-files.ts";
+import {
+  GENERATED_STAGE,
+  generatedScope,
+  runPlan,
+  TRACE_ENV,
+} from "./gates-scope-base.ts";
+import type { Plan } from "./gates-scope.ts";
+import { scopeStages } from "./gates-stage-scope.ts";
 import { checkWorkflowSafety } from "./check-workflow-safety.ts";
 import { checkWorkflowConventions } from "./check-workflow-conventions.ts";
+import { checkPackageShards } from "./check-package-shards.ts";
 import { checkSchedulesDeclared } from "./check-schedules-declared.ts";
-import { checkHubTelemetry } from "./check-hub-telemetry.ts";
 import { checkNightlyBaseline } from "./check-nightly-baseline.ts";
 import { checkSlowTestsBaseline } from "./check-slow-tests-baseline.ts";
 import { checkLifecycleMap } from "./check-lifecycle-map.ts";
@@ -57,7 +73,6 @@ import {
 import { checkContextBudget } from "./check-context-budget.ts";
 import { checkSupplyChainLockstep } from "./check-supply-chain-lockstep.ts";
 import { checkPlugin } from "./check-plugin.ts";
-import { checkMain } from "../plugin/dispatch/check-command.ts";
 import { checkSkillRuntimeForms } from "./check-skill-runtime-forms.ts";
 import { checkSkillShellNeutrality } from "./check-skill-shell-neutrality.ts";
 import { checkSkillFallbacks } from "./check-skill-fallbacks.ts";
@@ -67,28 +82,19 @@ import { checkPortability } from "./check-portability.ts";
 const root = join(import.meta.dir, "..");
 
 /**
- * Suites that need a POSIX system: the launcher's put a `/bin/sh` stub on
- * `PATH` and check file modes, so they cannot run on Windows; the Herdr
- * workspace tool's serve a runtime that runs on macOS and Linux; and the Orca
- * workspace tool's reach the clone through `sh`, `test` and `mkdir` on its
- * host and the hook supervisor and process records the Herdr tool shares with
- * it, which read `/proc` or `ps`; and the dispatcher's, whose session runtime
- * is Orca, which runs only on POSIX hosts; and the gates workflow's mirror
+ * Suites that need a POSIX system: the Herdr workspace tool's serve a runtime
+ * that runs on macOS and Linux; and the Orca workspace tool's reach the clone
+ * through `sh`, `test` and `mkdir` on its host and the hook supervisor and
+ * process records the Herdr tool shares with it, which read `/proc` or `ps`; and the gates workflow's mirror
  * step's, which runs that step's script under bash as GitHub's Linux runner
- * does; the worker CLI's, which spawns POSIX shell stubs and process-group
- * signals; the hub's process adapter's, which checks file modes and owners
- * and serves a Unix socket; and the procedure replay's, whose checks run in a
+ * does; and the procedure replay's, whose checks run in a
  * Linux sandbox and whose grants file is held to its owner and mode. Windows
  * runs every other suite; a test inside one that needs POSIX skips itself on
  * win32 and names the work that lifts the skip.
  */
 export const POSIX_ONLY_SUITES = [
-  "tools/launcher/**",
   "tools/herdr/**",
   "tools/orca/**",
-  "plugin/dispatch/**",
-  "plugin/worker/**",
-  "plugin/hub/process/**",
   "tools/procedures/**",
   "scripts/gates-mirror.test.ts",
 ];
@@ -244,14 +250,16 @@ export const CHECKS: Stage[] = [
   check("check-glossary-coverage.ts", checkGlossary),
   check("check-no-tracker-refs.ts", checkTracker),
   check("check-tracker-boundary.ts", checkTrackerBoundary),
+  check("check-controller-isolation.ts", checkControllerIsolation),
+  check("check-skill-groups.ts", checkSkillGroups),
   check("check-records-registry.ts", checkRecordsRegistry),
   check("check-throws.ts", checkThrows),
   check("check-portability.ts", checkPortability),
   check("check-licences.ts", checkLicences),
   check("check-workflow-safety.ts", checkWorkflowSafety),
   check("check-workflow-conventions.ts", checkWorkflowConventions),
+  check("check-package-shards.ts", checkPackageShards),
   check("check-schedules-declared.ts", checkSchedulesDeclared),
-  check("check-hub-telemetry.ts", checkHubTelemetry),
   check("check-nightly-baseline.ts", checkNightlyBaseline),
   check("check-slow-tests-baseline.ts", checkSlowTestsBaseline),
   check("check-lifecycle-map.ts", checkLifecycleMap),
@@ -272,8 +280,6 @@ export const CHECKS: Stage[] = [
     asyncHeavy: true,
     check: (r, ctx) => checkPlugin(r, process.env, { withSlot: ctx?.withSlot }),
   },
-  // What the dispatcher's tick reads from this repository's default branch, with the tick's readers.
-  { name: "bun plugin/jig.ts dispatch check", check: checkMain },
   check("check-skill-runtime-forms.ts", checkSkillRuntimeForms),
   check("check-skill-shell-neutrality.ts", checkSkillShellNeutrality),
   check("check-voice.ts", checkVoice),
@@ -289,12 +295,15 @@ export function testStage(
   skipped: string[],
   ignores: () => string[],
   shard: () => string[] = () => [],
+  narrowable: string[] = [],
 ): Stage {
   let configured: string[] = [];
   let part: string[];
+  let effective = skipped;
   try {
-    if (skipped.length) configured = ignores();
     part = shard();
+    effective = effectiveSkipped(skipped, narrowable, part);
+    if (effective.length) configured = ignores();
   } catch (error: unknown) {
     return {
       name: command("run", "test").name,
@@ -303,7 +312,7 @@ export function testStage(
       },
     };
   }
-  return command(...testArgs(skipped, configured, part));
+  return command(...testArgs(effective, configured, part));
 }
 
 const auditStage = command("run", "audit");
@@ -311,8 +320,8 @@ const changedRatchetStage = command("run", "quality", "--changed-only");
 const packagesStage = command("run", "packages");
 
 /**
- * The protocol's derived file, which its ignored entry imports: prepared
- * before the scanners (Fallow deadcode and audit) read it.
+ * The protocol's generated files are inputs to tests, type checking and
+ * the scanners (Fallow deadcode and audit).
  */
 const protocolGenerate = command(
   "run",
@@ -335,8 +344,9 @@ export function heavyStages(test: Stage): Stage[] {
 }
 
 /**
- * Which part of the gate set a run takes: `checks` is every stage but the
- * test stage, `tests` is the test stage alone. Unset runs both, as a local
+ * Which part of the gate set a run takes: both parts prepare the shared
+ * protocol first; `checks` then runs every stage but the test stage and
+ * `tests` runs the test stage. Unset runs both, as a local
  * `bun run gates` does. CI runs the two as parallel jobs (the matrix of
  * `.github/workflows/gates.yml`'s `gate-set` job), since the test stage is
  * most of the minutes and the rest reports in a couple. Under `--fast` the
@@ -364,14 +374,16 @@ export function partOf(
 }
 
 /**
- * What a run executes, in order: the stages that take seconds (the context
- * budget first, as in CI, where it runs before dependencies are installed;
- * then format, lint, types and the repository checks), and in a full run the
- * heavy stages after them. A part leaves out the other half: `tests` runs the
- * test stage alone, `checks` everything else.
+ * What a run executes, in order: the shared protocol preparation first in
+ * every part, then the stages that take seconds (the context budget first,
+ * as in CI, where it runs before dependencies are installed; then format,
+ * lint, types and the repository checks), and in a full run the heavy
+ * stages after them. The `tests` part then runs the test stage and the
+ * `checks` part runs every other stage.
  */
 export function plan(fast: boolean, test: Stage, part?: Part): Stage[] {
   const quick: Stage[] = [
+    protocolGenerate,
     check("check-context-budget.ts", checkContextBudget),
     command("run", "format:check"),
     command("run", "lint"),
@@ -380,10 +392,9 @@ export function plan(fast: boolean, test: Stage, part?: Part): Stage[] {
     ...CHECKS,
   ];
   if (fast) return quick;
-  if (part === "tests") return [test];
+  if (part === "tests") return [protocolGenerate, test];
   const heavy = heavyStages(test);
   return [
-    protocolGenerate,
     ...quick,
     ...(part === "checks" ? heavy.filter((s) => s !== test) : heavy),
   ];
@@ -452,9 +463,10 @@ export interface DispatchPlanOptions {
 }
 
 /**
- * A dispatched pass's stages: the fast ones, the protocol's generate step,
- * the change-scoped audit, the changed-file ratchet, the package gate when
- * packages or the package toolchain changed, and the reach-selected tests.
+ * A dispatched pass's stages: the fast ones (which include the shared
+ * protocol preparation), the change-scoped audit, the changed-file ratchet,
+ * the package gate when packages or the package toolchain changed, and the
+ * reach-selected tests.
  * The tests run through the suite's own runner with bounded parallelism and a
  * share of the host's test lock sized to their workers.
  */
@@ -476,7 +488,6 @@ export function dispatchPlan(
     env: dispatchTestEnv(env, workers),
   };
   return [
-    protocolGenerate,
     ...plan(true, targeted),
     auditStage,
     changedRatchetStage,
@@ -489,45 +500,85 @@ export function dispatchPlan(
 export interface GateRun {
   stages: Stage[];
   notes: string[];
+  /** The targeted form: a dispatched session's, or an opted-in drive's. */
   dispatch: boolean;
+  /** Set when the targeted form ran because the drive opted in, with no dispatcher launch behind it. */
+  optedIn?: boolean;
   scoped?: boolean;
+  manualFull?: boolean;
+}
+
+/** The note naming an opted-in drive's reason, and what CI keeps. */
+const OPTED_IN_NOTE =
+  "targeted gates: this drive opted in to the targeted local checks (--targeted-checks); CI keeps its existing required checks and selection policy";
+
+/** What a targeted run says about its tests: the reason (a drive's opt-in) and the files it left to CI. */
+function targetedNotes(
+  optedIn: boolean,
+  selection: DispatchSelection | null,
+): string[] {
+  if (selection === null)
+    return optedIn
+      ? [
+          OPTED_IN_NOTE,
+          "targeted gates: omitted-test count unavailable (test selection failed)",
+        ]
+      : [];
+  const { tests, leftToCi } = selection;
+  const none = tests.length ? [] : ["no matching local test files"];
+  if (optedIn)
+    return [OPTED_IN_NOTE, ...none, `${leftToCi} test files left to CI`].map(
+      (note) => (note === OPTED_IN_NOTE ? note : `targeted gates: ${note}`),
+    );
+  return [
+    ...none,
+    ...(leftToCi ? [`${leftToCi} test files left to CI`] : []),
+  ].map((note) => `dispatch gates: ${note}`);
 }
 
 /**
- * The targeted run, or none outside an opted-in dispatch launch. A selection
- * that cannot be made is a stage that could not check, so the others report.
+ * The targeted run, or none outside a dispatched session and a drive that
+ * opted in to it. A selection that cannot be made is a stage that could not
+ * check, so the others report. A dispatcher's launch id is the reason when
+ * the session has both; a drive's own opt-in says so and always counts the
+ * test files it leaves to CI.
  */
 function dispatchRun(
   repository: string,
   env: Record<string, string | undefined>,
 ): GateRun | null {
-  let selection: DispatchSelection;
+  let selection: DispatchSelection | null = null;
+  let optedIn = false;
+  let failure: unknown;
   try {
     if (!useDispatchFastGates(repository, env)) return null;
-    selection = dispatchSelection(repository);
+    optedIn = targetedReason(env) === "opted-in";
+    selection = dispatchSelection(repository, env);
   } catch (error: unknown) {
+    failure = error;
+  }
+  const reason = optedIn ? { optedIn } : {};
+  if (selection === null) {
     const failed: Stage = {
-      name: "dispatch test selection",
+      name: optedIn ? "targeted test selection" : "dispatch test selection",
       check: () => {
-        throw error;
+        throw failure;
       },
     };
     return {
       stages: [...dispatchPlan([], env), failed],
-      notes: [],
+      notes: targetedNotes(optedIn, null),
       dispatch: true,
+      ...reason,
     };
   }
-  const { tests, leftToCi, packages } = selection;
   return {
-    stages: dispatchPlan(tests, env, { packages }),
-    notes: [
-      ...(tests.length ? [] : ["dispatch gates: no matching local test files"]),
-      ...(leftToCi
-        ? [`dispatch gates: ${leftToCi} test files left to CI`]
-        : []),
-    ],
+    stages: dispatchPlan(selection.tests, env, {
+      packages: selection.packages,
+    }),
+    notes: targetedNotes(optedIn, selection),
     dispatch: true,
+    ...reason,
   };
 }
 
@@ -560,13 +611,39 @@ function manualRun(
 
 function isManual(env: Record<string, string | undefined>): boolean {
   return (
-    env.CI !== "true" &&
-    env.CI !== "1" &&
-    !env.GITHUB_ACTIONS &&
+    !ciRun(env) &&
     !env[TEST_SHARD_ENV] &&
     !env[TEST_PATHS_ENV] &&
     !dispatchedFrom(env)
   );
+}
+
+/**
+ * What the test step leaves out, as the command it builds does: a narrowable
+ * suite whose listed test files run is named apart from the skipped ones. A
+ * malformed path list leaves the notice as configured; the test stage
+ * reports it.
+ */
+export function skipNotes(
+  skipped: string[],
+  narrowable: string[],
+  env: Record<string, string | undefined>,
+): string[] {
+  let effective = skipped;
+  try {
+    effective = effectiveSkipped(skipped, narrowable, testPaths(env));
+  } catch {
+    // The test stage turns the malformed list into its own failure.
+  }
+  const notes = effective.length
+    ? [`test step skips (see scripts/gates.ts): ${effective.join(" ")}`]
+    : [];
+  const listed = skipped.filter((p) => !effective.includes(p));
+  if (listed.length)
+    notes.push(
+      `test step runs only the listed test files of: ${listed.join(" ")}`,
+    );
+  return notes;
 }
 
 /** The run these arguments and this environment ask for. */
@@ -584,29 +661,36 @@ export function gateRun(
   // stage could not check (the change-areas stage reports why), and every
   // other stage still runs.
   let unreadable: unknown;
+  let narrowable: string[] = [];
   const skipped = fast
     ? []
     : skippedSuites(process.platform, env, () => {
         try {
-          return separateSuitesOf(repository);
+          const doc = validDocument(repository);
+          narrowable = narrowSuites(doc);
+          return separateSuites(doc);
         } catch (error: unknown) {
           unreadable = error;
           return [];
         }
       });
-  const notes = skipped.length
-    ? [`test step skips (see scripts/gates.ts): ${skipped.join(" ")}`]
-    : [];
+  if (process.platform === "win32")
+    narrowable = narrowable.filter((p) => !POSIX_ONLY_SUITES.includes(p));
+  const notes = skipNotes(skipped, narrowable, env);
+  let manualFull = false;
   if (automatic && unreadable === undefined && isManual(env)) {
     const manual = manualRun(repository, skipped, notes, env);
     if (manual) return manual;
+    manualFull = true;
   }
   const test: Stage =
     unreadable === undefined
-      ? testStage(skipped, configuredIgnores, () => [
-          ...shardArgs(env),
-          ...testPaths(env),
-        ])
+      ? testStage(
+          skipped,
+          configuredIgnores,
+          () => [...shardArgs(env), ...testPaths(env)],
+          narrowable,
+        )
       : {
           name: command("run", "test").name,
           check: () => {
@@ -625,7 +709,13 @@ export function gateRun(
     stages,
     notes,
     dispatch: false,
+    manualFull,
   };
+}
+
+/** The closing line of a targeted run that passed: the dispatcher's, or a drive's own opt-in. */
+export function targetedSummary(run: Pick<GateRun, "optedIn">): string {
+  return run.optedIn ? "targeted gates passed" : "dispatch gates passed";
 }
 
 export function omittedDispatchChecks(stages: Stage[]): string {
@@ -638,6 +728,59 @@ export function omittedDispatchChecks(stages: Stage[]): string {
     .filter((stage) => !ran.has(stage.name))
     .map((stage) => stage.name);
   return `CI checks omitted: ${omitted.join(", ") || "none"}`;
+}
+
+/**
+ * Narrows the run to what the base's planner finds the change owes
+ * (scripts/gates-scope.ts): the generated-file stage to the checks whose
+ * inputs changed, and each modelled stage (scripts/gates-stage-scope.ts) to
+ * a run only when the change is not docs-only or touches its inputs. Under
+ * `TRACE_ENV` each check and modelled stage that runs is held to its input
+ * model by the read audit. `--full`, and a CI run without a base, run them
+ * all. The planner runs once per run, and its code is the base's, but this
+ * runner, which chooses the base and applies the answer, is the checkout's
+ * own: scoping narrows what a run does and is not a boundary the change
+ * cannot reach.
+ */
+export function scopeRun(
+  run: GateRun,
+  full: boolean,
+  env: Record<string, string | undefined> = process.env,
+): void {
+  const plans = new Map<string, Promise<Plan>>();
+  const planFor = (r: string) => {
+    let found = plans.get(r);
+    if (found === undefined) {
+      found =
+        !full && hasInheritedPreload(env)
+          ? Promise.resolve({
+              full: true,
+              reason: "test startup has an inherited preload",
+            })
+          : runPlan(r, env, full);
+      plans.set(r, found);
+    }
+    return found;
+  };
+  const trace = env[TRACE_ENV] === "1";
+  scopeStages(
+    run.stages,
+    run.manualFull
+      ? async () => ({ full: true, reason: "manual full fallback" })
+      : planFor,
+    trace,
+  );
+  const at = run.stages.findIndex((stage) => stage.name === GENERATED_STAGE);
+  if (at < 0) return;
+  run.stages[at] = {
+    name: GENERATED_STAGE,
+    asyncHeavy: true,
+    check: async (r, ctx) => {
+      const { skip, note } = generatedScope(await planFor(r));
+      console.log(note);
+      return checkGeneratedFiles(r, { withSlot: ctx?.withSlot, skip, trace });
+    },
+  };
 }
 
 async function gates(fast: boolean): Promise<number> {
@@ -654,11 +797,12 @@ async function gates(fast: boolean): Promise<number> {
   const full = process.argv.includes("--full");
   if (fast && full) return couldNotCheck("gates", "choose --fast or --full");
   const run = gateRun(fast, part, root, process.env, full);
+  scopeRun(run, full);
   for (const note of run.notes) console.log(note);
   const outcomes = await runStages(run.stages, root);
   const status = verdict(outcomes);
   let result = summary(outcomes, fast || run.dispatch, part);
-  if (!status && run.dispatch) result = "dispatch gates passed";
+  if (!status && run.dispatch) result = targetedSummary(run);
   if (!status && run.scoped) result = "change-area gates passed";
   (status ? console.error : console.log)(
     run.dispatch ? `${result} (${omittedDispatchChecks(run.stages)})` : result,

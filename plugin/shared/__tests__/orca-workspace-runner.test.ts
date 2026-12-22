@@ -5,7 +5,7 @@ import {
   localRunner,
   runResult,
   withLimit,
-} from "../orca-workspace/runner.ts";
+} from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
 
 const timedOut = (): Error =>
   Object.assign(new Error("spawnSync git ETIMEDOUT"), { code: "ETIMEDOUT" });

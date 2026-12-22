@@ -14,6 +14,19 @@ import {
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { workspace } from "./snapshot-fixture.ts";
 
+test("a package's declared bundled sources are allowed directories; one that declares none gets none", () => {
+  const { packages } = workspace();
+  const bundling = packages.map((p) =>
+    p.name === "@jig/app" ? { ...p, bundledSources: ["plugin/shared"] } : p,
+  );
+  expect(allowedDirs(bundling, "@jig/app")).toEqual([
+    "packages/app",
+    "packages/protocol",
+    "plugin/shared",
+  ]);
+  expect(allowedDirs(bundling, "@jig/protocol")).toEqual(["packages/protocol"]);
+});
+
 test("a package's allowed directories are its own and its declared dependencies', transitively", () => {
   const { packages } = workspace();
   expect(allowedDirs(packages, "@jig/app")).toEqual([

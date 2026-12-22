@@ -99,7 +99,7 @@ The [quality gates](../GLOSSARY.md) run
 [`scripts/check-voice.ts`](../scripts/check-voice.ts) over the visitor
 documents. It runs the `decide` skill's
 [Simplified Technical English](../GLOSSARY.md)
-[linter](../plugin/skills/decide/scripts/ste-lint/README.md), a program that
+[linter](../packages/harness/src/skills/decide/ste-lint/README.md), a program that
 checks prose against that standard's rules, under this guide's caps. Each of
 these is one finding:
 

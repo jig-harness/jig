@@ -16,37 +16,6 @@ together. Every run the dispatcher starts says what it concluded. Last, a
 host can run the line on its own model-provider accounts and on a choice of
 agent programs.
 
-### 33. The dispatcher: a tick that starts the execution line's stages
-
-A small program on the machine that runs the agent sessions starts each
-stage of the execution line that should be running and is not: a session
-that picks up an item assigned to the team's
-[factory identity](GLOSSARY.md), a restart of a review drive stopped by a
-usage limit (on another account) or by a question a person has answered,
-a review drive restarted on a converged pull request that has since come
-to conflict with its base or been pushed to, and the follow-up after a
-merge. Pull requests that touch an area the repository marks as contended
-(a migrations folder, a schema) are driven one at a time, the one closest
-to merge first. It runs every few minutes, reports what it
-would start and why before it is allowed to start anything, caps the
-sessions per subscription account (Claude Code's or Codex's, the account
-choosing the agent a session runs in), and reaches a person on their phone for
-the decisions that are theirs. It never merges unless the repository opted
-into [delegated merge](#9-delegated-merge-pull_requestsmerge-auto-on-converged).
-Every finished session
-leaves a row in an [outcome log](GLOSSARY.md) that one dashboard filters
-by time, repository, stage, account and outcome; a session that falls
-behind what its stage should achieve is reported as
-[drifting](GLOSSARY.md), never corrected on its own; and the one prompt
-it sends a session by itself is "continue", once a usage limit has reset.
-Orca is its first session runtime
-([ADR-0011](docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)),
-with others through the same interface.
-
-The [hosted hub proposal](design/hosted-hub.md) would replace the timer.
-The dispatcher would wait for work from the hub and decide what its
-machine can run.
-
 ### 56. The epic planner: every epic planned, and its plan kept current
 
 `/jig:plan-epic` reads an epic and its children on GitHub Issues, Linear or
@@ -77,7 +46,7 @@ so a host crash repeats only a review that never finished. Opt-in automatic
 closure on a clean `ACCEPT` waits for separate pass credentials or attested
 human confirmation, the shared-login risk recorded in the
 [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions). Next,
-`jig ask --epic` combines one epic's tracker and line state. `/jig:do-epic`
+one view combines one epic's tracker and line state. `/jig:do-epic`
 then lets a person steer one epic from planning to closure, on a dispatch
 host or locally without one.
 
@@ -106,10 +75,9 @@ ceilings, and checking the spending on a running dispatch host.
 
 ### 57. Verifying overlap-aware admission on a live host
 
-Jig orders pickups by the files they share with work already in flight and
-can limit starts by the machine's validation capacity. The remaining work
-is to measure whether those rules reduce conflict resolution without test
-lock timeouts, and verify the reasons Jig shows for waiting items.
+Jig orders pickups by the files they share with work already in flight. The
+remaining work measures whether those Hub eligibility rules reduce conflict
+resolution and verifies the reasons Jig shows for waiting items.
 
 ### 36. The dispatch board: what is driven and what is ready to merge
 
@@ -163,15 +131,14 @@ work end to end, with its correspondence. A card shows the drive's round and how
 which review threads wait on a person rather than a bot. A pull request held
 back from CI on purpose reads held, never failing. A pickup shows its
 progress before its pull request exists. The dashboard reads the records the line
-keeps and stores no copy of them. On a host, the dashboard only reads unless its
-owner turns on the act route, which hands a person's confirmed command to `jig send`. A laptop serves the page to any browser, and shows every
+keeps and stores no copy of them. On a host, the dashboard only reads. A laptop serves the page to any browser, and shows every
 host when the team runs the hub (item 49). Every view works without Orca. A team that uses
 Orca opens the dashboard in Orca's own browser. A phone reaches a host's page
 through a front on a private network. Phone access is required, with read-only
 views, visible copy controls and links to pull requests and issues. Tailscale
 Serve is the first such front. The front names who is looking and shows each person only their
-own repositories. A chat with the [operator](GLOSSARY.md), the agent a
-person asks about the line, explains why work is stuck and drafts what to
+own repositories. A chat with an agent a
+person asks about the line explains why work is stuck and drafts what to
 do. A person confirms every action, and the words of an answer are always
 theirs. A person answers a parked decision from the page with Send, which
 posts from their own browser with their own GitHub token; the host never
@@ -187,24 +154,17 @@ every dispatcher offline.
 ### 34. Jig in the Orca ecosystem
 
 [Orca](https://www.onorca.dev) is one of the workspace runtimes Jig's
-tooling supports, beside Herdr, the runtime it targets first. A small
-plugin Orca loads runs a dispatcher tick the moment an agent stops or
-waits. On an Orca host it refuses to start an agent in a worktree
-`jig gc` is removing, for every launch Orca makes through its launchers.
-A launch that slips past gc's last check is turned away. The protection
-is best-effort: a restored session, a hook that fails and a plugin that
-is down are not covered. Orca's status bar shows how many questions wait on a
-person, and how many pull requests are ready to merge once the plugin's
-line carries them. A panel lists
-what waits on that person, who answers a parked question there. The guard
-tells apart repositories that share a worktree folder, and worktrees
-recreated at the same path. Next, a person will pick a parked
-decision's answer in the panel as on the dashboard, and merge a pull
-request that is ready to merge with one click. A command will open the
-dashboard in Orca's own browser for the board and each piece of work.
-The dispatcher will read each account's usage from Orca's command line
-once Orca offers it. Once Orca lets a launch name its account, the
-dispatcher will start pickups through Orca on the account it chose. The
+tooling supports, beside Herdr, the runtime it targets first. On an Orca
+host the plugin refuses to start an agent in a worktree `jig gc` removes,
+for every launch Orca makes through its launchers. A launch that slips past
+gc's last check is turned away. The protection is best-effort: a restored
+session, a hook that fails and a plugin that is down are not covered. The
+guard tells apart repositories that share a worktree folder, and worktrees
+recreated at the same path. Next, a person picks a parked decision's answer
+in the Orca panel, and a command opens Relay in Orca's browser. Hosted Hub
+runner limits and Relay's Merge view replace the retired local dispatcher's
+Orca quota reader and panel merge button. Once Orca lets a launch name its
+account, a host can bind Orca launches directly to a chosen account. The
 plugin is Orca-bound.
 
 ### 59. Provider accounts and an agent-harness interface
@@ -231,10 +191,10 @@ metered use.
 
 Next comes delegated merge. Then come what lets a second team adopt Jig: one
 control plane for a team on several machines and a reference reviewer for
-pull requests. The control plane brings the line to a team's chat. Then come
-work that arrives complete, reviews that catch what checks cannot, practices
-the modules and skills lack, measurement and tooling for the developer
-machine.
+pull requests. Then come work that arrives complete and the features for
+teams, after which the control plane brings the line to a team's chat. Then
+come reviews that catch what checks cannot, practices the modules and skills
+lack, measurement and tooling for the developer machine.
 
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
@@ -275,25 +235,6 @@ machines with room to run it. Each machine keeps its own credentials.
 The switch requires a planned outage. It retires independent dispatch.
 If the hub goes offline, it can grant no new permission to start work
 or publish changes. The team must account for writes already approved.
-
-### 54. The line in a team's chat
-
-The dispatcher posts to the team's chat. Slack comes first, and other chat
-tools fit behind the same seams. A pull request ready to merge arrives with
-its link, a decision with its options, and each stop only a person can
-settle. Each piece of work gets one thread, kept current when the work
-moves on or a person answers elsewhere, and a digest arrives once a day.
-
-A team that also runs the [chat bridge](GLOSSARY.md) answers a decision
-with a click. Its `/jig` commands ask where an item or a pull request
-stands and what waits on a person, and tell the line to pick an item up,
-hold or stop. The bridge connects out to the chat and opens no route
-into any machine. On the [hub](GLOSSARY.md) it posts under an identity of
-its own that names the person who clicked. Where the hub runs on a machine
-that runs no pass, an answer from the chat is never mistaken for an
-agent's. On a machine that does run passes, the two look alike. Merging stays a person's act on the
-forge unless the repository opted into
-[delegated merge](#9-delegated-merge-pull_requestsmerge-auto-on-converged).
 
 ### 62. Event-driven reactive remediation
 
@@ -343,6 +284,25 @@ dashboard, each contributor sees shared repository work beside their own
 workstation's capacity and health, never a teammate's private machine. Hosts
 keep their own credentials, webhooks stay isolated on their own listener, and
 simultaneous hub outages back off with divided fallback budgets.
+
+### 54. The line in a team's chat
+
+After the features for teams, the dispatcher posts to the team's chat.
+Slack comes first, and other chat tools fit behind the same seams. A pull request ready to merge arrives with
+its link, a decision with its options, and each stop only a person can
+settle. Each piece of work gets one thread, kept current when the work
+moves on or a person answers elsewhere, and a digest arrives once a day.
+
+A team that also runs the [chat bridge](GLOSSARY.md) answers a decision
+with a click. Its `/jig` commands ask where an item or a pull request
+stands and what waits on a person, and tell the line to pick an item up,
+hold or stop. The bridge connects out to the chat and opens no route
+into any machine. On the [hub](GLOSSARY.md) it posts under an identity of
+its own that names the person who clicked. Where the hub runs on a machine
+that runs no pass, an answer from the chat is never mistaken for an
+agent's. On a machine that does run passes, the two look alike. Merging stays a person's act on the
+forge unless the repository opted into
+[delegated merge](#9-delegated-merge-pull_requestsmerge-auto-on-converged).
 
 ### 26. `init`: setting a repository up for Jig
 

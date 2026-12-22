@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import {
   processWorktreeRoot,
   decodeWorktreeOwner,
-} from "../process-worktree-owner.ts";
+} from "../../../packages/harness/src/shared/process-worktree-owner.ts";
 
 test("separate clones with the same directory name have separate runs roots", () => {
   expect(processWorktreeRoot(resolve("/one/app"), resolve("/jig"))).not.toBe(
@@ -24,11 +24,15 @@ test("an owner must name its repository, branch and at least one launch", () => 
     processes: [],
   };
   expect(decodeWorktreeOwner(JSON.stringify(owner))).toEqual(owner);
+  const pending = { ...owner, pending: ["20261114T234948Z-470fe362"] };
+  expect(decodeWorktreeOwner(JSON.stringify(pending))).toEqual(pending);
   for (const changed of [
     { launches: [] },
     { processes: [{}] },
     { runtime: "orca" },
     { repository: "relative" },
+    { pending: "20261114T234948Z-470fe362" },
+    { pending: ["not-a-launch"] },
   ]) {
     expect(
       decodeWorktreeOwner(JSON.stringify({ ...owner, ...changed })),

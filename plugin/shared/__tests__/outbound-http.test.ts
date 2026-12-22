@@ -11,7 +11,11 @@ import { join } from "node:path";
 import { budgetGovernor, memoryBudgetStore } from "../outbound/budget.ts";
 import { holdUnanswered, stopHolding } from "../outbound/hold.ts";
 import { type CallRecord, withLedgerWriter } from "../outbound/ledger.ts";
-import { httpAddress, sendHttp, type HttpRequest } from "../outbound/http.ts";
+import {
+  httpAddress,
+  sendHttp,
+  type HttpRequest,
+} from "../../../packages/harness/src/shared/outbound/http.ts";
 
 const SECRET = "s3cr3t-token-path";
 const servers: Array<ReturnType<typeof Bun.serve>> = [];

@@ -21,7 +21,7 @@ describe("recheck", () => {
     const finding = findingId(
       REPOSITORY,
       "machine-defaults",
-      "progress_review.enabled",
+      "receipts",
       "stale-default",
     );
     const HOUR = 3_600_000;
@@ -42,7 +42,7 @@ describe("recheck", () => {
         intervention: { repository: REPOSITORY, change: "1", at },
         goal: {
           effect: "the reference says what the code does",
-          scope: "progress_review.enabled",
+          scope: "receipts",
           baseline: { value: 1, unit: "wrong entries", window },
           direction: "decrease",
           regressionTolerance: 0,
@@ -97,7 +97,7 @@ describe("recheck", () => {
 
       const probes = (result: string) => [
         {
-          setting: "progress_review.enabled",
+          setting: "receipts",
           probes: [
             { probe: "omission", result },
             { probe: "explicit", result },

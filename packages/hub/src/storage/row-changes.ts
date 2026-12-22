@@ -1,0 +1,326 @@
+import type { Database } from "bun:sqlite";
+import { HubStorageError } from "./connection.ts";
+import {
+  canonicalJson,
+  OPEN_EFFECT,
+  parseStoredJson,
+  revokedEvidence,
+} from "./records.ts";
+
+// Version 1 of the SQLite redo format covers the durable tables written by
+// these storage operations. It contains values and prior rows, never SQL.
+const tables = [
+  "access_revision",
+  "propagation",
+  "credential",
+  "host_profile",
+  "incarnation_history",
+  "owner_lease",
+  "work_order",
+  "offer",
+  "attempt",
+  "attempt_recovery",
+  "exclusive_target",
+  "control_request",
+  "event_record",
+  "source_fence",
+  "invalidation",
+  "work_input",
+  "observation",
+  "token_line",
+  "applied_bundle",
+  "learning_signal",
+  "charge",
+  "period_summary",
+  "trimmed_evidence",
+  "measurement_progress",
+  "measurement_erasure",
+  "erased_tracker_event",
+  "source_item",
+  "item_edge",
+  "item_facet",
+  "stream_delta",
+  "effect",
+  "effect_recovery",
+  "burn_anchor",
+  "journal_invocation",
+  "replay",
+  "spent_admission",
+  "effect_evidence",
+  "merge_wish",
+  "rollout_state",
+  "rollout_manifest",
+  "rollout_transition",
+  "rollout_revocation",
+  "rollout_inventory",
+  "rollout_switch",
+  "rollout_handover",
+  "rollout_audit",
+] as const;
+
+/** How many columns a later schema version added at the end of a table. An entry
+ * from before it has rows without them, which read as null. */
+const added: Readonly<Record<string, number>> = { observation: 1, charge: 1 };
+
+type Cell = string | number | null;
+
+interface RowChange {
+  readonly table_name: string;
+  readonly before_row: string | null;
+  readonly after_row: string | null;
+}
+
+/** A stored row by column name. */
+export type StoredCells = Readonly<Record<string, Cell>>;
+
+/** One row a decision wrote, as it was before and after. */
+export interface RowWrite {
+  readonly table: string;
+  readonly before: StoredCells | null;
+  readonly after: StoredCells | null;
+}
+
+interface Column {
+  readonly name: string;
+  readonly pk: bigint;
+}
+
+function quote(name: string) {
+  return `"${name.replaceAll('"', '""')}"`;
+}
+
+function rowJson(columns: readonly Column[], source = "") {
+  return `json_array(${columns.map(({ name }) => `${source}${quote(name)}`).join(",")})`;
+}
+
+function invalidChange(): never {
+  throw new HubStorageError("invalid-database", "invalid recovery row change");
+}
+
+function row(value: string | null, columns: readonly Column[]): Cell[] | null {
+  if (value === null) return null;
+  const parsed = parseStoredJson(value);
+  if (
+    !Array.isArray(parsed) ||
+    parsed.length !== columns.length ||
+    !parsed.every(
+      (cell: unknown) =>
+        cell === null ||
+        (typeof cell === "string" && cell.isWellFormed()) ||
+        (typeof cell === "number" && Number.isSafeInteger(cell)),
+    )
+  )
+    invalidChange();
+  return parsed;
+}
+
+/** A recorded row with a null for each column that its table got later. */
+function widened(
+  table: string,
+  value: string | null,
+  columns: readonly Column[],
+): string | null {
+  const cells = value === null ? undefined : parseStoredJson(value);
+  if (value === null || !Array.isArray(cells)) return value;
+  const missing = columns.length - cells.length;
+  return missing > 0 && missing === added[table]
+    ? `${value.slice(0, -1)}${",null".repeat(missing)}]`
+    : value;
+}
+
+function isRowChange(value: unknown): value is RowChange {
+  if (typeof value !== "object" || value === null) return false;
+  const change = value as Record<string, unknown>;
+  return (
+    Object.keys(change).length === 3 &&
+    typeof change.table_name === "string" &&
+    (typeof change.before_row === "string" || change.before_row === null) &&
+    (typeof change.after_row === "string" || change.after_row === null)
+  );
+}
+
+export function recoveryRows(sqlite: Database) {
+  const schemas = new Map<string, readonly Column[]>(
+    tables.map((table) => [
+      table,
+      sqlite
+        .query<Column, [string]>(
+          "SELECT name,pk FROM pragma_table_info(?) ORDER BY cid",
+        )
+        .all(table),
+    ]),
+  );
+
+  const revokedHolder = sqlite.query<unknown, Cell[]>(
+    `SELECT 1 FROM attempt AS a JOIN access_revision AS g
+      ON g.p='directory' AND g.subject=a.host_id AND g.enabled=0
+      WHERE a.p='work' AND a.work_id=? AND a.attempt_no=?`,
+  );
+
+  /** The one write of a directory entry to another partition: a revocation
+   * escalates an open effect of a revoked host and changes nothing else. */
+  function escalates(
+    columns: readonly Column[],
+    before: Cell[] | null,
+    after: Cell[] | null,
+  ): boolean {
+    if (!before || !after) return false;
+    const old = Object.fromEntries(
+      columns.map(({ name }, at) => [name, before[at] ?? null]),
+    );
+    const { p, status, evidence, work_id, attempt_no } = old;
+    if (
+      p !== "work" ||
+      !OPEN_EFFECT.some((open) => open === status) ||
+      typeof evidence !== "string" ||
+      !revokedHolder.get(work_id ?? null, attempt_no ?? null)
+    )
+      return false;
+    const escalated: StoredCells = {
+      ...old,
+      status: "escalated",
+      evidence: revokedEvidence(evidence),
+    };
+    return columns.every(({ name }, at) => after[at] === escalated[name]);
+  }
+
+  /** Check a change against the one partition and row its entry may touch. */
+  function decode(partition: string, change: RowChange) {
+    const { table_name: table } = change;
+    const columns = schemas.get(table);
+    if (!columns?.some(({ pk }) => pk > 0n)) invalidChange();
+    const beforeRow = widened(table, change.before_row, columns);
+    const afterRow = widened(table, change.after_row, columns);
+    const before = row(beforeRow, columns);
+    const after = row(afterRow, columns);
+    const image = before ?? after;
+    if (image === null) invalidChange();
+    const scope = columns.findIndex(({ name }) => name === "p");
+    if (
+      (scope === -1 ? partition !== "work" : image[scope] !== partition) &&
+      !(
+        partition === "directory" &&
+        change.table_name === "effect" &&
+        escalates(columns, before, after)
+      )
+    )
+      invalidChange();
+    const key = columns.flatMap(({ name, pk }, i) => {
+      if (pk === 0n) return [];
+      const value = image[i];
+      if (
+        value === null ||
+        value === undefined ||
+        (after && after[i] !== value)
+      )
+        invalidChange();
+      return [{ name, value }];
+    });
+    return { columns, beforeRow, afterRow, before, after, key };
+  }
+
+  function apply(partition: string, change: RowChange) {
+    const decoded = decode(partition, change);
+    const { columns, beforeRow, afterRow, before, after, key } = decoded;
+    const table = quote(change.table_name);
+    const where = key.map(({ name }) => `${quote(name)}=?`).join(" AND ");
+    const args = key.map(({ value }) => value);
+    const select = sqlite.query<{ body: string }, Cell[]>(
+      `SELECT ${rowJson(columns)} AS body FROM ${table} WHERE ${where}`,
+    );
+    if ((select.get(...args)?.body ?? null) !== beforeRow) invalidChange();
+    if (after === null) {
+      sqlite.run(`DELETE FROM ${table} WHERE ${where}`, args);
+    } else if (before === null) {
+      sqlite.run(
+        `INSERT INTO ${table} VALUES (${columns.map(() => "?").join(",")})`,
+        after,
+      );
+    } else {
+      const set = columns.map(({ name }) => `${quote(name)}=?`).join(",");
+      sqlite.run(`UPDATE ${table} SET ${set} WHERE ${where}`, [
+        ...after,
+        ...args,
+      ]);
+    }
+    if ((select.get(...args)?.body ?? null) !== afterRow) invalidChange();
+  }
+
+  function decodeAll(payload: Uint8Array): readonly RowChange[] {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
+    const changes = parseStoredJson(text);
+    if (
+      !Array.isArray(changes) ||
+      !changes.length ||
+      canonicalJson(changes) !== text ||
+      !changes.every(isRowChange)
+    )
+      invalidChange();
+    return changes;
+  }
+
+  return {
+    apply(partition: string, payload: Uint8Array) {
+      for (const change of decodeAll(payload)) apply(partition, change);
+    },
+    /** The rows an entry of this partition writes. */
+    writes(partition: string, payload: Uint8Array): readonly RowWrite[] {
+      return decodeAll(payload).map((change) => {
+        const { columns, before, after } = decode(partition, change);
+        const named = (cells: Cell[] | null) =>
+          cells &&
+          Object.fromEntries(
+            columns.map(({ name }, at) => [name, cells[at] ?? null]),
+          );
+        return {
+          table: change.table_name,
+          before: named(before),
+          after: named(after),
+        };
+      });
+    },
+    capture() {
+      sqlite.exec(
+        "CREATE TEMP TABLE recovery_changes (table_name TEXT, before_row TEXT, after_row TEXT)",
+      );
+      for (const [table, columns] of schemas) {
+        for (const action of ["INSERT", "UPDATE", "DELETE"]) {
+          const before =
+            action === "INSERT" ? "NULL" : rowJson(columns, "OLD.");
+          const after = action === "DELETE" ? "NULL" : rowJson(columns, "NEW.");
+          sqlite.exec(`CREATE TEMP TRIGGER ${quote(`redo_${table}_${action}`)}
+            AFTER ${action} ON main.${quote(table)} BEGIN
+              INSERT INTO recovery_changes VALUES ('${table}',${before},${after});
+            END`);
+        }
+      }
+      const total = sqlite.query<{ count: bigint }, []>(
+        "SELECT total_changes() AS count",
+      );
+      const snapshot = sqlite.query<RowChange, []>(
+        "SELECT * FROM recovery_changes ORDER BY rowid",
+      );
+      function count() {
+        return total.get()?.count ?? 0n;
+      }
+      return (partition: string) => {
+        sqlite.run("DELETE FROM recovery_changes");
+        const before = count();
+        return () => {
+          const changes = snapshot.all();
+          // Each represented write increments total_changes once for the real
+          // row and once for its capture trigger. Refuse an uncaptured write
+          // before attempting the append, along with any change that replay
+          // would reject.
+          if (
+            !changes.length ||
+            count() - before !== BigInt(changes.length) * 2n
+          )
+            invalidChange();
+          for (const change of changes) decode(partition, change);
+          return new TextEncoder().encode(canonicalJson(changes));
+        };
+      };
+    },
+  };
+}

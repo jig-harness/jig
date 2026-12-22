@@ -1,0 +1,394 @@
+import { browser } from "@jig/protocol/bindings/browser";
+import { cli } from "@jig/protocol/bindings/cli";
+import { host } from "@jig/protocol/bindings/host";
+import { integration } from "@jig/protocol/bindings/integration";
+import {
+  type AudienceBinding,
+  mcp,
+  type RouteBinding,
+} from "@jig/protocol/bindings/mcp";
+import {
+  HELLO_V2_PATH,
+  isHelloV2Reply,
+  isHelloV2Request,
+  isSwitchReply,
+  isSwitchRequest,
+  SWITCH_PATH,
+} from "@jig/protocol/rolling-upgrade-host";
+import { HEALTH_DELIVERIES_ROUTE } from "@jig/protocol/delivered-usage";
+import { HEALTH_TOTALS_ROUTE } from "@jig/protocol/health-totals";
+import { HEALTH_USE_ROUTE } from "@jig/protocol/health-use";
+import { WORK_ROUNDS_ROUTE } from "@jig/protocol/work-rounds";
+import { ROLLOUT_STATUS_ROUTE } from "@jig/protocol/rolling-upgrade-viewer";
+import { PUSH_ROUTES } from "@jig/protocol/web-push";
+import { RequestRefusal } from "./refusal.ts";
+import { digestHex, isNonNegativeInteger } from "./startup.ts";
+import type { HubListener, HubPrincipal, WebhookSource } from "./types.ts";
+import { object } from "./wire.ts";
+
+type Audience = "host" | "integration" | "browser" | "cli" | "mcp";
+
+interface ContractRoute {
+  readonly name: string;
+  readonly audience: Audience;
+  readonly contract: RouteBinding;
+  readonly tool?: string;
+}
+
+interface NativeRoute {
+  readonly name: string;
+  readonly audience: "native";
+  readonly source?: WebhookSource;
+}
+
+export type ListenerRoute = ContractRoute | NativeRoute;
+type ListenerRoutes = Map<string, Map<string, ListenerRoute[]>>;
+
+function addRoute(
+  table: ListenerRoutes,
+  path: string,
+  method: string,
+  route: ListenerRoute,
+): void {
+  let pathRoutes = table.get(path);
+  if (!pathRoutes) {
+    pathRoutes = new Map();
+    table.set(path, pathRoutes);
+  }
+  const routes = pathRoutes.get(method) ?? [];
+  routes.push(route);
+  pathRoutes.set(method, routes);
+}
+
+function isProtocolListener(
+  listener: string,
+): listener is Exclude<HubListener, "webhooks"> {
+  return listener === "host" || listener === "feed" || listener === "auth";
+}
+
+function mountBinding(
+  tables: Record<HubListener, ListenerRoutes>,
+  audience: Audience,
+  binding: AudienceBinding,
+): void {
+  for (const route of Object.values(binding.routes)) {
+    if (!route.request && !route.bodiless) continue;
+    for (const endpoint of route.endpoints) {
+      const { method, path, listener, mcpTool, direction } = endpoint;
+      if (!isProtocolListener(listener) || direction !== "client-to-hub")
+        continue;
+      addRoute(tables[listener], path, method, {
+        audience,
+        name: route.name,
+        contract: route,
+        ...(mcpTool ? { tool: mcpTool } : {}),
+      });
+    }
+  }
+}
+
+/** What a host says in a rolling upgrade. The frozen contract does not have
+ * these messages, so an installation that never uses them is not concerned. */
+const ROLLOUT_ROUTES = [
+  {
+    name: "host.hello.v2",
+    path: HELLO_V2_PATH,
+    kind: "host.hello",
+    version: 2,
+    isRequest: isHelloV2Request,
+    isReply: isHelloV2Reply,
+  },
+  {
+    name: "rollout.switch",
+    path: SWITCH_PATH,
+    kind: "rollout.switch",
+    version: 1,
+    isRequest: isSwitchRequest,
+    isReply: isSwitchReply,
+  },
+] as const;
+
+function mountRollout(table: ListenerRoutes): void {
+  for (const { name, path, kind, version, ...route } of ROLLOUT_ROUTES)
+    addRoute(table, path, "POST", {
+      audience: "host",
+      name,
+      contract: {
+        name,
+        opIds: [],
+        endpoints: [
+          {
+            method: "POST",
+            path,
+            listener: "host",
+            direction: "client-to-hub",
+          },
+        ],
+        version,
+        idempotencyClass: "state-idempotent",
+        request: { kind, check: route.isRequest },
+        replies: [{ kind, check: route.isReply }],
+        deliveries: [],
+      },
+    });
+}
+
+function routeTables(): Record<HubListener, ListenerRoutes> {
+  const tables: Record<HubListener, ListenerRoutes> = {
+    host: new Map(),
+    webhooks: new Map(),
+    feed: new Map(),
+    auth: new Map(),
+  };
+  const bindings: Record<Audience, AudienceBinding> = {
+    host,
+    integration,
+    browser,
+    cli,
+    mcp,
+  };
+  for (const [audience, binding] of Object.entries(bindings)) {
+    mountBinding(tables, audience as Audience, binding);
+  }
+  mountRollout(tables.host);
+  mountBinding(tables, "browser", {
+    name: "rollout",
+    routes: { [ROLLOUT_STATUS_ROUTE.name]: ROLLOUT_STATUS_ROUTE },
+  });
+  for (const audience of ["browser", "cli"] as const) {
+    mountBinding(tables, audience, {
+      name: "health-totals",
+      routes: { [HEALTH_TOTALS_ROUTE.name]: HEALTH_TOTALS_ROUTE },
+    });
+    mountBinding(tables, audience, {
+      name: "health-deliveries",
+      routes: { [HEALTH_DELIVERIES_ROUTE.name]: HEALTH_DELIVERIES_ROUTE },
+    });
+    mountBinding(tables, audience, {
+      name: "health-use",
+      routes: { [HEALTH_USE_ROUTE.name]: HEALTH_USE_ROUTE },
+    });
+    mountBinding(tables, audience, {
+      name: "work-rounds",
+      routes: { [WORK_ROUNDS_ROUTE.name]: WORK_ROUNDS_ROUTE },
+    });
+  }
+  mountBinding(tables, "browser", {
+    name: "push",
+    routes: PUSH_ROUTES,
+  });
+  for (const source of ["github", "linear"] as const) {
+    addRoute(tables.webhooks, `/webhooks/${source}`, "POST", {
+      audience: "native",
+      name: source,
+      source,
+    });
+  }
+  // Session endpoints from the catalog are bodiless and run only with a verified session.
+  const session: NativeRoute = {
+    audience: "native",
+    name: "auth.session.manage",
+  };
+  addRoute(tables.auth, "/auth/me", "GET", session);
+  addRoute(tables.auth, "/auth/logout", "POST", session);
+  addRoute(tables.auth, "/auth/logout-all", "POST", session);
+  return tables;
+}
+
+const TABLES = routeTables();
+
+export function routesAt(
+  listener: HubListener,
+  path: string,
+  method: string,
+): readonly ListenerRoute[] {
+  const methods = TABLES[listener].get(path);
+  if (!methods) throw new RequestRefusal("not-found");
+  const routes = methods.get(method);
+  if (!routes) throw new RequestRefusal("method-not-allowed");
+  return routes;
+}
+
+export const isChallengeRoute = (path: string): boolean =>
+  path === "/v1/epoch" ||
+  path === "/v1/join" ||
+  path === "/v1/join-status" ||
+  path === "/v1/join-redeem";
+
+export function browserWrite(
+  listener: "feed" | "auth",
+  path: string,
+  method: string,
+  candidates: readonly ListenerRoute[],
+): boolean {
+  if (method !== "POST") return false;
+  if (
+    listener === "auth" ||
+    path.startsWith("/feed/tokens/") ||
+    path.startsWith("/feed/push/")
+  )
+    return true;
+  const browserRoutes = candidates.filter(
+    (candidate): candidate is ContractRoute => candidate.audience === "browser",
+  );
+  return (
+    !browserRoutes.length ||
+    browserRoutes.some(
+      (candidate) => candidate.contract.idempotencyClass !== "read-idempotent",
+    )
+  );
+}
+
+export function bodyLimit(listener: HubListener, path: string): number {
+  if (listener === "webhooks") return 25 * 1024 * 1024;
+  switch (path) {
+    case "/feed/merge/wish":
+    case "/feed/work/publication/decide":
+    case "/feed/push/config":
+    case "/feed/push/subscribe":
+    case "/feed/push/unsubscribe":
+      return 8 * 1024;
+    case "/feed/merge/withdraw":
+    case "/feed/work/dispatch":
+    case "/v1/epoch":
+    case "/v1/join-status":
+      return 4 * 1024;
+    case "/v1/ack":
+    case "/v1/work/decline":
+    case "/v1/join-redeem":
+      return 16 * 1024;
+    case "/v1/join":
+      return 32 * 1024;
+    case "/v1/intake/ci":
+      return 256 * 1024;
+    default:
+      return 1024 * 1024;
+  }
+}
+
+function audienceFor(
+  principal: HubPrincipal,
+  path: string,
+): ListenerRoute["audience"] {
+  switch (principal.kind) {
+    case "host":
+      return principal.audience;
+    case "challenge":
+      return "host";
+    case "bearer":
+      return path === "/mcp" ? "mcp" : "cli";
+    case "webhook":
+      return "native";
+    default:
+      return "browser";
+  }
+}
+
+function checkPeerCompatibility(
+  payload: Record<string, unknown> | undefined,
+  version: number,
+  compatibleDigests: ReadonlySet<string>,
+): void {
+  const digest = payload?.packageDigest;
+  const versions = payload?.protocolVersions;
+  if (
+    !Array.isArray(versions) ||
+    !versions.includes(version) ||
+    (typeof digest === "string" &&
+      !compatibleDigests.has(digestHex(digest) ?? ""))
+  ) {
+    throw new RequestRefusal("version-incompatible");
+  }
+}
+
+function checkContractRequest(
+  route: ContractRoute,
+  message: Record<string, unknown> | undefined,
+  compatibleDigests: ReadonlySet<string>,
+): void {
+  const { contract } = route;
+  if (contract.bodiless) {
+    if (message !== undefined) throw new RequestRefusal("invalid-request");
+    return;
+  }
+  const version = message?.v;
+  if (!isNonNegativeInteger(version) || version < 1)
+    throw new RequestRefusal("invalid-request");
+  if (version !== contract.version)
+    throw new RequestRefusal("version-incompatible");
+  if (!contract.request?.check(message))
+    throw new RequestRefusal("invalid-request");
+  if (route.name === "host.hello" || route.name === "viewer.hello") {
+    checkPeerCompatibility(
+      object(message?.payload),
+      contract.version,
+      compatibleDigests,
+    );
+  }
+}
+
+export function selectRoute(
+  candidates: readonly ListenerRoute[],
+  principal: HubPrincipal,
+  path: string,
+  message: Record<string, unknown> | undefined,
+  compatibleDigests: ReadonlySet<string>,
+  tool?: string,
+): ListenerRoute {
+  const audience = audienceFor(principal, path);
+  const allowed = candidates.filter(
+    (route) => route.audience === audience || route.audience === "native",
+  );
+  if (!allowed.length) throw new RequestRefusal("outside-scope");
+  const asked = allowed.filter(
+    (candidate) =>
+      candidate.audience === "native" ||
+      (candidate.tool === tool &&
+        (candidate.contract.bodiless ||
+          candidate.contract.request?.kind === message?.kind)),
+  );
+  // One path can carry two versions of a message.
+  const route =
+    asked.find(
+      (candidate) =>
+        candidate.audience !== "native" &&
+        candidate.contract.version === message?.v,
+    ) ?? asked[0];
+  if (!route) throw new RequestRefusal("invalid-request");
+  if (route.audience === "native") return route;
+  checkContractRequest(route, message, compatibleDigests);
+  const { capabilities } = route.contract;
+  if (
+    capabilities &&
+    (!("capabilities" in principal) ||
+      !capabilities.some((capability) =>
+        principal.capabilities.includes(capability),
+      ))
+  ) {
+    throw new RequestRefusal("outside-scope");
+  }
+  return route;
+}
+
+export function parseToolCall(message: Record<string, unknown>): {
+  id: string | number;
+  name: string;
+  message: Record<string, unknown>;
+} {
+  const { jsonrpc, id, method, params } = message;
+  const parameters = object(params);
+  const args = object(parameters?.arguments);
+  if (
+    jsonrpc !== "2.0" ||
+    (typeof id !== "string" && !Number.isSafeInteger(id)) ||
+    method !== "tools/call" ||
+    Object.keys(message).length !== 4 ||
+    !parameters ||
+    Object.keys(parameters).length !== 2 ||
+    typeof parameters.name !== "string" ||
+    !args
+  ) {
+    throw new RequestRefusal("invalid-request");
+  }
+  return { id: id as string | number, name: parameters.name, message: args };
+}

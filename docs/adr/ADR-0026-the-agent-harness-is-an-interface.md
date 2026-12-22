@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The program that runs an AI model as an agent is reached through one agent-harness interface, with Claude Code and Codex as its first two implementations and OpenCode as an opt-in third; where a session runs stays ADR-0011's session runtime, and the two vary independently"
 lifecycle: permanent
-version: "1.2"
-last_updated: 2026-12-07
+version: "1.3"
+last_updated: 2026-12-19
 owner: maintainers
 decision_date: 2026-11-20
 supersedes: ~
@@ -209,3 +209,22 @@ program's own session files. It is optional. An implementation that supplies
 it says so through `capabilities`, and a caller that reads an account's
 telemetry leaves it unread, and says so, when the account's harness does not.
 The dispatcher's capacity report is its first caller.
+
+### 2026-12-19 · Native Antigravity CLI headless adapter (v1.3)
+
+Clarifies the Decision's consumer-login boundary after Google Antigravity's
+published FAQ and Terms checked on 2026-12-19
+([FAQ](https://antigravity.google/docs/faq/#can-i-use-antigravity-cli-headless-mode-from-another-harness-or-share-accounts) ·
+[Terms](https://antigravity.google/terms)): calling the unmodified native
+Antigravity CLI (`agy -p`, version `>= 1.5.30`) headlessly from another
+harness on a named user's own [eligible seat](../../GLOSSARY.md#personal-seat) is allowed, whereas proxying raw
+inference or sharing, pooling or reselling personal entitlements remains
+prohibited. The standalone harness runs Antigravity through its native
+adapter. The plugin's [pass registry](../../GLOSSARY.md#pass-registry) does
+not include that adapter. The dispatcher fixture checks the seat, scope,
+host and version for [admission](../../GLOSSARY.md#antigravity-admission).
+Google sign-in stays
+inside the native client's isolated user profile (`JIG_ANTIGRAVITY_HOME`),
+API-key, gateway, shared-account and personal-seat billing routes stay distinct
+with no silent fallback, and the rule that consumer Google OAuth logins never
+pass through third-party harnesses (OpenCode, pi or any other) stands unchanged.

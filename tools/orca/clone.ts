@@ -20,7 +20,7 @@
  * credentials hidden.
  */
 import { posix } from "node:path";
-import { CLONE_TIMEOUT_MS } from "../../plugin/shared/orca-workspace/limits.ts";
+import { CLONE_TIMEOUT_MS } from "../../packages/harness/src/shared/orca-workspace/limits.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import { budget, output, withLimit } from "../herdr/runner.ts";
 import { onServer, orcaCall, orcaErrorText } from "./cli.ts";
@@ -116,7 +116,7 @@ export function redactUrl(url: string): string {
 
 /**
  * Refuse a clone source that is neither one of `CLONE_URL_FORMS` nor a local
- * path. The launcher checks its configuration with this too, so a source the
+ * path. A caller checking its configuration can use this too, so a source the
  * clone would refuse is refused when the configuration is checked.
  */
 export function assertCloneUrl(url: string): void {

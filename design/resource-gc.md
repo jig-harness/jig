@@ -30,7 +30,7 @@ when to sweep and how much to keep.
 
 This is the design of [plan.md](plan.md) item 24. Existing collectors
 each hold part of the contract below:
-[`reap-state.ts`](../plugin/skills/drive-pr/scripts/reap-state.ts)
+[`reap-state.ts`](../packages/harness/src/skills/drive-pr/reap-state.ts)
 retires `drive-pr`'s own state on a lifecycle predicate, the
 [namespace reaper](../modules/M12-parallel-agent-ergonomics/reference/worktree-namespace/README.md)
 drops per-worktree data namespaces report-first, and
@@ -106,7 +106,7 @@ receipts and the second decision come from the runner, not from the helper.
   in the final proof and again right before the removal, an agent in it that
   has not finished or a registry that cannot be read keeps the worktree, and the removal goes
   through the runtime, so its own records of the worktree go with it
-  ([the Orca binding](../plugin/gc/README.md#worktrees-orca-manages)). Until
+  ([the Orca binding](../packages/harness/src/gc/README.md#worktrees-orca-manages)). Until
   the runtime offers a reservation, an agent started between that last read
   and the removal is not excluded.
 - **Refuse what is not registered.** A resource the repository did not
@@ -279,7 +279,7 @@ verification, before any writer can change the tree, capture a trusted inventory
 and content evidence, including paths that are absent. Collection also needs to
 preserve bytes that a writer changes or creates after that check; no later scan
 can replace this baseline.
-The current [removal guard](../plugin/gc/kinds/worktree-removal-admission.ts)
+The current [removal guard](../packages/harness/src/gc/kinds/worktree-removal-admission.ts)
 keeps covered worktrees. It stays in force until both the Git and
 workspace-registry backends can meet the recovery contract below.
 

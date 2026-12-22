@@ -122,7 +122,7 @@ Coming has not started.
 ### Ready, exactly
 
 One predicate decides it, a pure function in
-`plugin/skills/drive-pr/scripts/lib/merge-ready.ts`. The tick calls it to
+`packages/harness/src/skills/drive-pr/lib/merge-ready.ts`. The tick calls it to
 place a card, `announce-merge-ready.ts` calls it before it posts, and
 `jig ask` calls it for what a converged drive waits on and for the `merge`
 station ([addresses](../plugin/protocol/addresses.md#stations)),
@@ -577,7 +577,7 @@ some of it. So the board keeps its own words and the records' apart:
 - **The act and the cause are the board's own**, from the closed lists
   above. A card's face never presents record text as the act to take.
 - **Record text is shown as quoted text**, set apart on the page, and in
-  `jig dispatch --json` under fields that say they are quoted record text,
+  `main`'s release `jig dispatch --json` under fields that say they are quoted record text,
   so an agent that reads the report can tell them from the dispatcher's.
 - **Notifications carry no record text**: the repository, the numbers and
   the lane.
@@ -654,7 +654,7 @@ The board's readiness label remains a signal for people.
 ### Who reads it
 
 The board is read by whoever holds the dashboard's address, as the page is
-today: the token in it is minted when `jig dispatch dashboard` starts, so
+on `main`'s release: the token in it is minted when `jig dispatch dashboard` starts, so
 restarting the server revokes an address that leaked, and the server
 listens only on a private or loopback address. The board shows more than
 the page did (every listed repository's driven and ready pull requests,
@@ -810,7 +810,7 @@ step 4.
 
 1. **Measure the waiting loss with what the log holds** (built: the counts
    are in plan item 36). No code: on the
-   host that dispatches a working repository, `jig dispatch log --since
+   host that dispatches a working repository on `main`'s release, `jig dispatch log --since
    <30 days ago> --jsonl` gives the re-drives of a stale converged pull
    request with their cause (the ended rows' reason names them), and, per
    pull request, the time from its drive's converged row to the forge's
@@ -888,17 +888,20 @@ step 4.
 
 ## Left out
 
-- **A merge button on the dashboard.** It would give the page a write
+- **A merge button on the `jig dashboard` page.** It would give the page a write
   route to the host and have the dispatcher's server act for a person on
   the forge; the pinned command and the forge's own button already let a
-  person merge from the page in one step, so the dashboard keeps link and
+  person merge from the page in one step, so that page keeps link and
   copy only. The Jig panel in Orca carries one: a panel has no network
   route, so a person's click runs the drive's pinned merge command as that
   person, in their own app
   ([orca-integration.md](orca-integration.md#the-jig-plugin-for-orca)).
-  The dashboard gains one in its third stage, on a laptop and behind proof that
-  a person is there
+  The `jig dashboard` page gains one in its third stage, on a laptop and behind
+  proof that a person is there
   ([dispatch-dashboard.md § When the dashboard writes](dispatch-dashboard.md#when-the-dashboard-writes)).
+  The hosted Hub's dashboard gets one too: a person decides there, in their
+  own session, and a trusted host merges the commit they saw
+  ([merge-from-dashboard.md](merge-from-dashboard.md)).
 - **Moving a card by hand.** A column is derived from the records, so a
   dragged card would be overruled at the next tick. A person moves work by
   acting on its record: answering, labelling `hold` or `drive`, merging.

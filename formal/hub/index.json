@@ -1,0 +1,2446 @@
+{
+  "$comment": "The checked index of hosted-Hub model obligations. Edit rules, transitions and dispositions by hand; `bun tools/formal/check-hub-models.ts --write` recomputes the model and specification digests.",
+  "version": 1,
+  "tools": {
+    "quint": "0.35.0",
+    "apalache": "0.62.4",
+    "java": "21"
+  },
+  "timeoutMs": 120000,
+  "rules": [
+    {
+      "id": "instance-boundary",
+      "boundary": "Instance boundaries",
+      "origin": "design/hub-verification.md#which-rules-to-prove",
+      "statement": "Reads and effects stay within the authenticated instance and current grant.",
+      "owner": "hub-verification",
+      "model": {
+        "path": "formal/quint/hub/instanceBoundary.qnt",
+        "module": "hubInstanceBoundary",
+        "sha256": "b32629c7856a4e7c222560fd987056150bca9d2e721560f53f0f974383241cbd"
+      },
+      "bounds": {
+        "maxSteps": 8,
+        "actors": "two isolated instances (a, b) with identical local caller and work identifiers",
+        "values": "one cached answer per instance; one grant flag per instance; one representative effect per instance"
+      },
+      "assumptions": [
+        {
+          "id": "A-instance-key",
+          "text": "Every cache and storage key the hub reads carries the authenticated instance identifier.",
+          "testedAt": "planned: storage contract tests with two instances sharing local identifiers (hub-verification.md, checking storage adapters)"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "init",
+          "kind": "init",
+          "operations": [],
+          "note": "Two instances, empty cache, both grants enabled."
+        },
+        {
+          "action": "compute",
+          "kind": "transition",
+          "operations": ["OP-HOST-08", "OP-VIEW-05"],
+          "note": "An instance computes the answer for the shared local caller and work identifiers and caches it."
+        },
+        {
+          "action": "read",
+          "kind": "transition",
+          "operations": [
+            "OP-VIEW-01",
+            "OP-VIEW-02",
+            "OP-VIEW-03",
+            "OP-VIEW-04",
+            "OP-VIEW-05",
+            "OP-VIEW-06",
+            "OP-VIEW-07",
+            "OP-VIEW-08",
+            "OP-VIEW-13",
+            "OP-HOST-01",
+            "OP-HOST-08",
+            "OP-HOST-19",
+            "OP-HOST-20",
+            "OP-ID-01"
+          ],
+          "note": "An instance reads an answer through its own key under its current grant; the delivery records which instance computed it and whether the grant was current."
+        },
+        {
+          "action": "effect",
+          "kind": "transition",
+          "operations": ["OP-EFF-02"],
+          "note": "A representative effect lands only in the authenticated instance and only under its current grant."
+        },
+        {
+          "action": "revoke",
+          "kind": "transition",
+          "operations": ["OP-ID-09"],
+          "note": "One instance's grant is revoked while the other continues."
+        },
+        {
+          "action": "step",
+          "kind": "driver",
+          "operations": [],
+          "note": "The safe driver: instance-scoped keys, grant-checked reads and effects."
+        },
+        {
+          "action": "sharedCache",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: an answer cache keyed only by caller and work identifier."
+        },
+        {
+          "action": "readAfterRevoke",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: a read that skips the grant check, so a revoked instance is served its cached answer."
+        },
+        {
+          "action": "effectOutsideInstance",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: an effect whose target instance is not the authenticated one."
+        },
+        {
+          "action": "effectAfterRevoke",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: an effect that skips the grant check."
+        }
+      ],
+      "safety": ["noCrossInstance"],
+      "witness": "notCompleted",
+      "faults": [
+        {
+          "id": "shared-cache",
+          "fault": "Share an answer cache across hubs keyed only by caller and work ID.",
+          "step": "sharedCache",
+          "invariant": "noCrossInstance"
+        },
+        {
+          "id": "read-after-revoke",
+          "fault": "Serve a cached answer to an instance whose grant was revoked.",
+          "step": "readAfterRevoke",
+          "invariant": "noCrossInstance"
+        },
+        {
+          "id": "effect-outside-instance",
+          "fault": "Apply an effect to an instance other than the authenticated one.",
+          "step": "effectOutsideInstance",
+          "invariant": "noCrossInstance"
+        },
+        {
+          "id": "effect-after-revoke",
+          "fault": "Apply an effect for an instance whose grant was revoked.",
+          "step": "effectAfterRevoke",
+          "invariant": "noCrossInstance"
+        }
+      ],
+      "proof": {
+        "status": "planned",
+        "issue": "#3517",
+        "obligation": "Every delivered answer originates in the reader's instance, over arbitrary reachable histories."
+      },
+      "replay": {
+        "status": "planned",
+        "issue": "#3555",
+        "obligation": "Replay the model's traces against two isolated instances with identical local identifiers."
+      }
+    },
+    {
+      "id": "access",
+      "boundary": "Access",
+      "origin": "design/hub-verification.md#which-rules-to-prove",
+      "statement": "Admission requires the checked grant revision to equal the enabled revision in the deciding partition, and revocation is confirmed only after every affected partition closed.",
+      "owner": "hub-verification",
+      "model": {
+        "path": "formal/quint/hub/access.qnt",
+        "module": "hubAccess",
+        "sha256": "b31cd98ac7d54f01ec7d7fed6a7f1579e35efde82949b81d8f0cbf07fac8ef09"
+      },
+      "bounds": {
+        "maxSteps": 12,
+        "actors": "one host, a directory and two partitions (deciding, other)",
+        "values": "grant revisions 0 to 2; one paused launch ticket"
+      },
+      "assumptions": [
+        {
+          "id": "A-serialized-partition",
+          "text": "A partition decides check-and-admit in one serialized transaction.",
+          "testedAt": "planned: independent-connection tests on each storage engine (hub-verification.md, checking storage adapters)"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "init",
+          "kind": "init",
+          "operations": [],
+          "note": "Revision 1 is enabled in both partitions."
+        },
+        {
+          "action": "check",
+          "kind": "transition",
+          "operations": ["OP-EFF-01", "OP-HOST-04"],
+          "note": "A request checks the revision enabled in the deciding partition before its launch."
+        },
+        {
+          "action": "beginRevoke",
+          "kind": "transition",
+          "operations": ["OP-ID-09", "OP-ID-08"],
+          "note": "The directory blocks new admissions."
+        },
+        {
+          "action": "closeDeciding",
+          "kind": "transition",
+          "operations": ["OP-EFF-07"],
+          "note": "The deciding partition disables the revision."
+        },
+        {
+          "action": "closeOther",
+          "kind": "transition",
+          "operations": ["OP-EFF-07"],
+          "note": "The other affected partition disables the revision."
+        },
+        {
+          "action": "confirm",
+          "kind": "transition",
+          "operations": ["OP-EFF-07", "OP-ID-09"],
+          "note": "The operator is told the revocation is complete."
+        },
+        {
+          "action": "regrant",
+          "kind": "transition",
+          "operations": ["OP-EFF-07", "OP-ID-07"],
+          "note": "A new grant revision is enabled for the same host in every partition."
+        },
+        {
+          "action": "refuse",
+          "kind": "transition",
+          "operations": ["OP-EFF-02", "OP-HOST-05"],
+          "note": "A stale or closed request is refused and leaves no launch."
+        },
+        {
+          "action": "admit",
+          "kind": "transition",
+          "operations": ["OP-EFF-02", "OP-HOST-05"],
+          "note": "A request is admitted when its checked revision is the enabled one."
+        },
+        {
+          "action": "checkAfterRegrant",
+          "kind": "transition",
+          "operations": ["OP-EFF-01"],
+          "note": "A fresh request checks the new revision."
+        },
+        {
+          "action": "rest",
+          "kind": "driver",
+          "operations": [],
+          "note": "Steps shared by the safe and faulty drivers."
+        },
+        {
+          "action": "step",
+          "kind": "driver",
+          "operations": [],
+          "note": "The safe driver."
+        },
+        {
+          "action": "enabledOnly",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: admission checks only that some grant is enabled."
+        },
+        {
+          "action": "earlyConfirmation",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: confirmation after only the deciding partition closed."
+        }
+      ],
+      "safety": ["noStaleLaunch", "noEarlyConfirmation"],
+      "witness": "notCompleted",
+      "faults": [
+        {
+          "id": "enabled-only",
+          "fault": "Check only whether some grant is enabled.",
+          "step": "enabledOnly",
+          "invariant": "noStaleLaunch"
+        },
+        {
+          "id": "early-confirmation",
+          "fault": "Confirm revocation after the deciding partition closes but before the others.",
+          "step": "earlyConfirmation",
+          "invariant": "noEarlyConfirmation"
+        }
+      ],
+      "proof": {
+        "status": "planned",
+        "issue": "#3517",
+        "obligation": "Admission under a revision implies that revision is enabled at commit, and confirmed revocation implies every affected partition closed."
+      },
+      "replay": {
+        "status": "planned",
+        "issue": "#3559",
+        "obligation": "Done by tools/formal/check-hub-replay.ts: the stale launch is refused against the real partition transaction and nothing launches. Owed: the fresh claim and the success under revision 2, which need a way to end an attempt (capacity-lease release)."
+      }
+    },
+    {
+      "id": "scheduling",
+      "boundary": "Scheduling",
+      "origin": "design/hub-verification.md#which-rules-to-prove",
+      "statement": "An older evaluation cannot publish eligibility or clear a newer pending generation.",
+      "owner": "hub-verification",
+      "model": {
+        "path": "formal/quint/hub/scheduling.qnt",
+        "module": "hubScheduling",
+        "sha256": "112223143aa51f6a210e942858fc1946ac163361225402613cea03e2ff2870da"
+      },
+      "bounds": {
+        "maxSteps": 10,
+        "actors": "two concurrent evaluators",
+        "values": "source generations 1 to 3"
+      },
+      "assumptions": [
+        {
+          "id": "A-generation-monotonic",
+          "text": "The source generation only grows, and each evaluation reads it in one snapshot.",
+          "testedAt": "planned: SQL tests on the evaluation generation column"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "init",
+          "kind": "init",
+          "operations": [],
+          "note": "Generation 1 is pending and nothing is published."
+        },
+        {
+          "action": "change",
+          "kind": "transition",
+          "operations": [
+            "OP-SRC-05",
+            "OP-SRC-06",
+            "OP-SRC-07",
+            "OP-VIEW-09",
+            "OP-VIEW-10",
+            "OP-VIEW-11",
+            "OP-ID-10",
+            "OP-HOST-21"
+          ],
+          "note": "A source or request change moves the generation and marks evaluation pending."
+        },
+        {
+          "action": "startFirst",
+          "kind": "transition",
+          "operations": ["OP-HOST-01"],
+          "note": "The first evaluator reads the current generation."
+        },
+        {
+          "action": "startSecond",
+          "kind": "transition",
+          "operations": ["OP-HOST-01"],
+          "note": "The second evaluator reads the current generation."
+        },
+        {
+          "action": "publishFirst",
+          "kind": "transition",
+          "operations": ["OP-HOST-01"],
+          "note": "The first evaluator publishes eligibility and clears pending."
+        },
+        {
+          "action": "publishSecond",
+          "kind": "transition",
+          "operations": ["OP-HOST-01"],
+          "note": "The second evaluator publishes eligibility and clears pending."
+        },
+        {
+          "action": "discardFirst",
+          "kind": "transition",
+          "operations": ["OP-HOST-01"],
+          "note": "An evaluator whose generation was superseded discards its result."
+        },
+        {
+          "action": "discardSecond",
+          "kind": "transition",
+          "operations": ["OP-HOST-01"],
+          "note": "An evaluator whose generation was superseded discards its result."
+        },
+        {
+          "action": "rest",
+          "kind": "driver",
+          "operations": [],
+          "note": "Steps shared by the safe and faulty drivers."
+        },
+        {
+          "action": "step",
+          "kind": "driver",
+          "operations": [],
+          "note": "The safe driver."
+        },
+        {
+          "action": "clearOnly",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: the generation is checked only when clearing pending."
+        }
+      ],
+      "safety": ["noStalePublication", "settledMeansCurrent"],
+      "witness": "notCompleted",
+      "faults": [
+        {
+          "id": "check-on-clear-only",
+          "fault": "Check the generation only when clearing pending.",
+          "step": "clearOnly",
+          "invariant": "noStalePublication"
+        }
+      ],
+      "proof": {
+        "status": "planned",
+        "issue": "#3517",
+        "obligation": "The visible eligibility is never older than the generation that cleared pending."
+      },
+      "replay": {
+        "status": "planned",
+        "issue": "#3558",
+        "obligation": "Replay overlapping evaluations through the real evaluator and compare the published generation."
+      }
+    },
+    {
+      "id": "publication",
+      "boundary": "Publication",
+      "origin": "design/hub-verification.md#which-rules-to-prove",
+      "statement": "At most one attempt holds a shared source branch, and each permission admits at most one handoff for its bound operation.",
+      "owner": "hub-verification",
+      "model": {
+        "path": "formal/quint/hub/publication.qnt",
+        "module": "hubPublication",
+        "sha256": "cea17b4c080c12e82168d76339e2a7628602dea64f3e4099d6a4e898296caeaf"
+      },
+      "bounds": {
+        "maxSteps": 12,
+        "actors": "two attempts, one shared branch and one destination",
+        "values": "permissions none, reserved, expired or consumed; at most two sends in flight"
+      },
+      "assumptions": [
+        {
+          "id": "A-lease-clock",
+          "text": "A lease expires on the hub's clock; expiry never proves that an admitted send did not happen.",
+          "testedAt": "planned: controlled-clock replay (#3560)"
+        },
+        {
+          "id": "A-destination",
+          "text": "The destination either lands a send or, once fenced, refuses it; a read while a send is in flight proves nothing.",
+          "testedAt": "planned: controlled external peer in the replay (#3560)"
+        },
+        {
+          "id": "A-reservation-clock",
+          "text": "An unconsumed reservation expires at its recorded expiry instant on the hub's clock.",
+          "testedAt": "planned: controlled-clock replay (#3560)"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "init",
+          "kind": "init",
+          "operations": [],
+          "note": "Nobody holds the branch; no permission exists."
+        },
+        {
+          "action": "acquire",
+          "kind": "transition",
+          "operations": ["OP-HOST-04", "OP-HOST-09"],
+          "note": "An attempt takes the branch lease."
+        },
+        {
+          "action": "expire",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-lease-clock",
+          "note": "The holder's lease expires."
+        },
+        {
+          "action": "expireReservation",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-reservation-clock",
+          "note": "An unconsumed reservation reaches its expiry instant."
+        },
+        {
+          "action": "propose",
+          "kind": "transition",
+          "operations": ["OP-HOST-07"],
+          "note": "The holder records a proposal bound to its patch digest."
+        },
+        {
+          "action": "reserve",
+          "kind": "transition",
+          "operations": ["OP-EFF-01"],
+          "note": "The holder reserves a permission for its bound operation."
+        },
+        {
+          "action": "consume",
+          "kind": "transition",
+          "operations": [
+            "OP-EFF-02",
+            "OP-EFF-05",
+            "OP-WORK-02",
+            "OP-WORK-03",
+            "OP-WORK-04",
+            "OP-WORK-05",
+            "OP-WORK-06",
+            "OP-WORK-07",
+            "OP-WORK-09",
+            "OP-HOST-10",
+            "OP-HOST-11",
+            "OP-HOST-12",
+            "OP-HOST-13",
+            "OP-HOST-14",
+            "OP-HOST-15"
+          ],
+          "note": "The permission is consumed: a durable possibly-sent mark, then one transport handoff."
+        },
+        {
+          "action": "land",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-destination",
+          "note": "An in-flight send reaches the destination."
+        },
+        {
+          "action": "readAbsent",
+          "kind": "transition",
+          "operations": ["OP-EFF-03"],
+          "note": "A point-in-time read of the destination finds nothing while a send is in flight."
+        },
+        {
+          "action": "fence",
+          "kind": "transition",
+          "operations": ["OP-EFF-09"],
+          "note": "A destination exclusion proof refuses every send still in flight."
+        },
+        {
+          "action": "settle",
+          "kind": "transition",
+          "operations": ["OP-EFF-04", "OP-EFF-08", "OP-EFF-09", "OP-HOST-06"],
+          "note": "Source and sender evidence settles the outcome and releases or keeps the branch."
+        },
+        {
+          "action": "rest",
+          "kind": "driver",
+          "operations": [],
+          "note": "Steps shared by the safe and faulty drivers."
+        },
+        {
+          "action": "step",
+          "kind": "driver",
+          "operations": [],
+          "note": "The safe driver."
+        },
+        {
+          "action": "rivalAfterExpiry",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: a rival takes an expired branch while a send is unresolved."
+        },
+        {
+          "action": "duplicateReceipt",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: a delivered receipt admits a second handoff."
+        },
+        {
+          "action": "blindAbsentRetry",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: a point-in-time absent read settles an in-flight send."
+        },
+        {
+          "action": "noProposal",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: a push is admitted without its recorded proposal."
+        },
+        {
+          "action": "expiredReservation",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: an expired reservation is consumed instead of refused."
+        }
+      ],
+      "safety": [
+        "atMostOneLanding",
+        "oneHandoffPerPermission",
+        "admittedOnlyWithProposal",
+        "admittedOnlyUnexpired"
+      ],
+      "witness": "notCompleted",
+      "faults": [
+        {
+          "id": "rival-after-expiry",
+          "fault": "Allow a rival after lease expiry while a send is unresolved.",
+          "step": "rivalAfterExpiry",
+          "invariant": "atMostOneLanding"
+        },
+        {
+          "id": "duplicate-receipt",
+          "fault": "Deliver the same receipt twice and let each admit a handoff.",
+          "step": "duplicateReceipt",
+          "invariant": "oneHandoffPerPermission"
+        },
+        {
+          "id": "blind-absent-retry",
+          "fault": "Settle an in-flight send from a point-in-time read that finds nothing at the destination.",
+          "step": "blindAbsentRetry",
+          "invariant": "atMostOneLanding"
+        },
+        {
+          "id": "no-proposal",
+          "fault": "Admit a push before its proposal is recorded.",
+          "step": "noProposal",
+          "invariant": "admittedOnlyWithProposal"
+        },
+        {
+          "id": "expired-reservation",
+          "fault": "Admit a handoff from an expired unconsumed reservation.",
+          "step": "expiredReservation",
+          "invariant": "admittedOnlyUnexpired"
+        }
+      ],
+      "proof": {
+        "status": "planned",
+        "issue": "#3517",
+        "obligation": "Exclusion of a rival while a handoff is unresolved, and one handoff per permission, over arbitrary reachable histories."
+      },
+      "replay": {
+        "status": "planned",
+        "issue": "#3560",
+        "obligation": "Replay lost-reply, older-backup and delayed-destination cases through handlers, SQLite and a controlled peer."
+      }
+    },
+    {
+      "id": "recovery",
+      "boundary": "Recovery",
+      "origin": "design/hub-verification.md#which-rules-to-prove",
+      "statement": "A restore preserves every outstanding obligation or stays paused, and a late result cannot settle a later attempt.",
+      "owner": "hub-verification",
+      "model": {
+        "path": "formal/quint/hub/recovery.qnt",
+        "module": "hubRecovery",
+        "sha256": "7bd7a389f30fec602ad2b50416c7c618119a94348dd1ead0ddc5a53e9aa4b6c8"
+      },
+      "bounds": {
+        "maxSteps": 14,
+        "actors": "one hub, an independent recovery log, one prior and one current coordinator",
+        "values": "up to 3 obligations; attempts 1 and 2; authority generation 1 to 2"
+      },
+      "assumptions": [
+        {
+          "id": "A-recovery-log",
+          "text": "The recovery log is independent of the database, append-only, and compares the coordinator fence token on every append. A log in a file meets this against a crash, a power cut and a damaged or restored database. It does not after the loss of the disk that holds both, after a start from a snapshot of the whole disk or virtual machine, or against a process under the Hub's account.",
+          "testedAt": "tools/formal/hub-recovery-replay/recovery.test.ts, tools/packages/recovery-log/sqlite-log.test.ts and tools/packages/recovery-log/postgres-integration.test.ts: fences, kills and refused files"
+        },
+        {
+          "id": "A-backup",
+          "text": "A restore can bring back any earlier database image.",
+          "testedAt": "tools/formal/hub-recovery-replay/recovery.test.ts on SQLite; planned: restore drills on PostgreSQL"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "init",
+          "kind": "init",
+          "operations": [],
+          "note": "An empty log and database, generation 1, coordinator 1."
+        },
+        {
+          "action": "record",
+          "kind": "transition",
+          "operations": ["OP-HOST-07", "OP-EFF-01"],
+          "note": "An obligation is appended to the log before the database commit."
+        },
+        {
+          "action": "backup",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-backup",
+          "note": "A backup image is taken."
+        },
+        {
+          "action": "restore",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-backup",
+          "note": "An older image is restored and recovery pauses under a new fence token."
+        },
+        {
+          "action": "replayLog",
+          "kind": "transition",
+          "operations": ["OP-EFF-06"],
+          "note": "The log is replayed from its anchor and brings back one obligation."
+        },
+        {
+          "action": "resume",
+          "kind": "transition",
+          "operations": ["OP-EFF-06", "OP-ID-06", "OP-ID-01"],
+          "note": "Recovery opens and the authority generation advances."
+        },
+        {
+          "action": "startDelayedAppend",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-recovery-log",
+          "note": "The prior coordinator still has an append in flight."
+        },
+        {
+          "action": "landDelayedAppend",
+          "kind": "transition",
+          "operations": ["OP-HOST-07"],
+          "note": "The delayed append reaches the log anchor: the current coordinator's lands with its commit, a fenced coordinator's is refused."
+        },
+        {
+          "action": "newAttempt",
+          "kind": "transition",
+          "operations": ["OP-HOST-04"],
+          "note": "A later attempt of the same work starts."
+        },
+        {
+          "action": "lateResult",
+          "kind": "transition",
+          "operations": ["OP-HOST-07"],
+          "note": "A result of an earlier attempt arrives and is refused; the faulty form lets it settle the later attempt."
+        },
+        {
+          "action": "settleCurrent",
+          "kind": "transition",
+          "operations": ["OP-HOST-07", "OP-EFF-04"],
+          "note": "The current attempt settles."
+        },
+        {
+          "action": "rest",
+          "kind": "driver",
+          "operations": [],
+          "note": "Steps shared by the safe and faulty drivers."
+        },
+        {
+          "action": "step",
+          "kind": "driver",
+          "operations": [],
+          "note": "The safe driver."
+        },
+        {
+          "action": "resumeWithGap",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: resume on a higher generation despite a gap in the log."
+        },
+        {
+          "action": "delayedAppend",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: the anchor accepts an append from a fenced coordinator."
+        },
+        {
+          "action": "lateSettlement",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: a late result settles whichever attempt is current."
+        }
+      ],
+      "safety": ["noResumeWithGap", "noStaleAppend", "noWrongSettlement"],
+      "witness": "notCompleted",
+      "faults": [
+        {
+          "id": "resume-with-gap",
+          "fault": "Resume on a higher authority generation despite a gap in the independent log.",
+          "step": "resumeWithGap",
+          "invariant": "noResumeWithGap"
+        },
+        {
+          "id": "delayed-append",
+          "fault": "Accept a delayed append from a coordinator that recovery fenced.",
+          "step": "delayedAppend",
+          "invariant": "noStaleAppend"
+        },
+        {
+          "id": "late-settlement",
+          "fault": "Let a late result settle a later attempt.",
+          "step": "lateSettlement",
+          "invariant": "noWrongSettlement"
+        }
+      ],
+      "proof": {
+        "status": "planned",
+        "issue": "#3517",
+        "obligation": "A resumed hub holds every acknowledged obligation, and a result settles only its own attempt."
+      },
+      "replay": {
+        "status": "ready",
+        "obligation": "Replay restore, replacement-coordinator and late-result cases against SQLite with a separate log process.",
+        "adapter": "tools/formal/hub-recovery-replay/recovery.ts",
+        "tests": ["tools/formal/hub-recovery-replay/recovery.test.ts"]
+      }
+    },
+    {
+      "id": "dependency-recovery",
+      "boundary": "Dependency recovery",
+      "origin": "design/hub-verification.md#which-rules-to-prove",
+      "statement": "Only the current, unexpired probe lease can settle the hold in its recovery epoch.",
+      "owner": "hub-verification",
+      "model": {
+        "path": "formal/quint/hub/dependencyRecovery.qnt",
+        "module": "hubDependencyRecovery",
+        "sha256": "fa478df460a50292b24580fc0d380160d968d265184756de142e6e0f31604e92"
+      },
+      "bounds": {
+        "maxSteps": 10,
+        "actors": "one dependency hold, probe leases 1 to 3",
+        "values": "recovery epochs 1 to 2"
+      },
+      "assumptions": [
+        {
+          "id": "A-probe-clock",
+          "text": "A probe lease expires on the hub's clock, and no lease outlives its coordinator: a restore opens a new recovery epoch, and a plain restart keeps the epoch and raises the coordinator fence, which stands for the model's epoch.",
+          "testedAt": "tools/formal/hub-recovery-replay/dependency-recovery.test.ts"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "init",
+          "kind": "init",
+          "operations": [],
+          "note": "No hold, no lease, epoch 1."
+        },
+        {
+          "action": "placeHold",
+          "kind": "transition",
+          "operations": ["OP-SRC-03", "OP-SRC-04"],
+          "note": "A failing dependency read places a hold."
+        },
+        {
+          "action": "grantLease",
+          "kind": "transition",
+          "operations": ["OP-ID-12", "OP-HOST-03"],
+          "note": "A probe lease is granted, replacing any earlier one."
+        },
+        {
+          "action": "expireLease",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-probe-clock",
+          "note": "The probe lease expires."
+        },
+        {
+          "action": "restart",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-probe-clock",
+          "note": "A restart or restore opens a new recovery epoch; a restored database may still show the lease as live."
+        },
+        {
+          "action": "probeSucceeds",
+          "kind": "transition",
+          "operations": ["OP-SRC-03", "OP-SRC-04"],
+          "note": "The probe sees the dependency healthy under its live lease and epoch and captures both in the success."
+        },
+        {
+          "action": "deliver",
+          "kind": "transition",
+          "operations": ["OP-ID-12", "OP-HOST-20"],
+          "note": "A probe success is delivered and may clear the hold."
+        },
+        {
+          "action": "rest",
+          "kind": "driver",
+          "operations": [],
+          "note": "Steps shared by the safe and faulty drivers."
+        },
+        {
+          "action": "step",
+          "kind": "driver",
+          "operations": [],
+          "note": "The safe driver."
+        },
+        {
+          "action": "replacedLease",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: delivery that skips the lease identity check, so a success of a replaced lease clears the hold."
+        },
+        {
+          "action": "expiredLease",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: delivery that skips the expiry check, so a success of an expired lease clears the hold."
+        },
+        {
+          "action": "oldEpoch",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: delivery that skips the epoch check, so a success from before a restart or restore clears the hold."
+        }
+      ],
+      "safety": ["noStaleClear"],
+      "witness": "notCompleted",
+      "faults": [
+        {
+          "id": "old-success",
+          "fault": "Deliver an old success after a restart, restore or replacement lease.",
+          "step": "oldEpoch",
+          "invariant": "noStaleClear"
+        },
+        {
+          "id": "replaced-lease",
+          "fault": "Deliver a success of a replaced probe lease.",
+          "step": "replacedLease",
+          "invariant": "noStaleClear"
+        },
+        {
+          "id": "expired-lease",
+          "fault": "Deliver a success of an expired probe lease.",
+          "step": "expiredLease",
+          "invariant": "noStaleClear"
+        }
+      ],
+      "proof": {
+        "status": "planned",
+        "issue": "#3517",
+        "obligation": "A hold clears only through the current, live lease of the current epoch."
+      },
+      "replay": {
+        "status": "ready",
+        "obligation": "Replay an old success after restart, restore and lease replacement through the real hold store.",
+        "adapter": "tools/formal/hub-recovery-replay/dependency-recovery.ts",
+        "tests": [
+          "tools/formal/hub-recovery-replay/dependency-recovery.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "decisions",
+      "boundary": "Decisions",
+      "origin": "design/hub-verification.md#which-rules-to-prove",
+      "statement": "An answer applies only to its own occurrence, and an answer racing expiry yields at most one terminal outcome.",
+      "owner": "hub-verification",
+      "model": {
+        "path": "formal/quint/hub/decisions.qnt",
+        "module": "hubDecisions",
+        "sha256": "6215299c28612a6d750248924bf3a78ed800f23f9cae215b3eacdd29175da7ab"
+      },
+      "bounds": {
+        "maxSteps": 10,
+        "actors": "one question asked as occurrences 1 and 2",
+        "values": "answers per occurrence; terminal outcomes answered or expired"
+      },
+      "assumptions": [
+        {
+          "id": "A-decision-clock",
+          "text": "A decision occurrence expires on the hub's clock, independently of any answer.",
+          "testedAt": "planned: controlled-clock replay (#3548)"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "init",
+          "kind": "init",
+          "operations": [],
+          "note": "Occurrence 1 is open with no answer."
+        },
+        {
+          "action": "receive",
+          "kind": "transition",
+          "operations": ["OP-SRC-01", "OP-SRC-02", "OP-VIEW-14", "OP-EXT-02"],
+          "note": "An answer arrives for the occurrence its sender saw."
+        },
+        {
+          "action": "apply",
+          "kind": "transition",
+          "operations": ["OP-SRC-06"],
+          "note": "An answer is applied to the open occurrence."
+        },
+        {
+          "action": "expire",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-decision-clock",
+          "note": "The open occurrence expires."
+        },
+        {
+          "action": "lateAnswer",
+          "kind": "transition",
+          "operations": ["OP-SRC-01"],
+          "note": "An answer that raced expiry is processed after the occurrence closed; the safe form refuses it, the faulty form writes a second terminal outcome."
+        },
+        {
+          "action": "ask",
+          "kind": "transition",
+          "operations": ["OP-HOST-01"],
+          "note": "The question is asked again as the next occurrence."
+        },
+        {
+          "action": "rest",
+          "kind": "driver",
+          "operations": [],
+          "note": "Steps shared by the safe and faulty drivers."
+        },
+        {
+          "action": "step",
+          "kind": "driver",
+          "operations": [],
+          "note": "The safe driver."
+        },
+        {
+          "action": "reuseAnswer",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: an answer applies to whichever occurrence is open."
+        },
+        {
+          "action": "answerAfterExpiry",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: an answer racing expiry records a second terminal outcome."
+        }
+      ],
+      "safety": ["oneTerminalPerOccurrence", "answerAppliesToOwnOccurrence"],
+      "witness": "notCompleted",
+      "faults": [
+        {
+          "id": "reuse-answer",
+          "fault": "Reuse an answer for the next occurrence.",
+          "step": "reuseAnswer",
+          "invariant": "answerAppliesToOwnOccurrence"
+        },
+        {
+          "id": "answer-after-expiry",
+          "fault": "Record an answer that raced expiry as a second terminal outcome.",
+          "step": "answerAfterExpiry",
+          "invariant": "oneTerminalPerOccurrence"
+        }
+      ],
+      "proof": {
+        "status": "planned",
+        "issue": "#3517",
+        "obligation": "Each occurrence reaches at most one terminal outcome, applied from its own answer."
+      },
+      "replay": {
+        "status": "planned",
+        "issue": "#3548",
+        "obligation": "Replay answers racing expiry and re-asked occurrences through the real decision handlers."
+      }
+    },
+    {
+      "id": "source-intake",
+      "boundary": "Source intake",
+      "origin": "design/hub-protocol/verification-matrix.md#required-quint-fault-injection-scenarios",
+      "statement": "A claim cannot admit work on eligibility computed before a source change that the hub already acknowledged.",
+      "owner": "hub-verification",
+      "model": {
+        "path": "formal/quint/hub/sourceIntake.qnt",
+        "module": "hubSourceIntake",
+        "sha256": "20507abe38e4e32d192bb308a572a42b74d390a44bedd723b1fe16d503ef2c22"
+      },
+      "bounds": {
+        "maxSteps": 10,
+        "actors": "one source, a repository partition and a work partition",
+        "values": "source revisions 0 to 2"
+      },
+      "assumptions": [
+        {
+          "id": "A-two-partitions",
+          "text": "The repository and work partitions commit separately, and a crash can fall between them.",
+          "testedAt": "planned: crash between partitions on SQLite (#3548)"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "init",
+          "kind": "init",
+          "operations": [],
+          "note": "No change taken; nothing evaluated."
+        },
+        {
+          "action": "intake",
+          "kind": "transition",
+          "operations": [
+            "OP-SRC-01",
+            "OP-SRC-02",
+            "OP-SRC-05",
+            "OP-SRC-06",
+            "OP-SRC-07",
+            "OP-SRC-08"
+          ],
+          "note": "A source change commits its watermark and invalidation obligation, then is acknowledged."
+        },
+        {
+          "action": "crash",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-two-partitions",
+          "note": "The hub crashes between the two partitions."
+        },
+        {
+          "action": "restart",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-two-partitions",
+          "note": "The hub restarts."
+        },
+        {
+          "action": "replayObligation",
+          "kind": "transition",
+          "operations": ["OP-SRC-05"],
+          "note": "The owed invalidation is replayed and eligibility is re-evaluated at the watermark."
+        },
+        {
+          "action": "claim",
+          "kind": "transition",
+          "operations": ["OP-HOST-04", "OP-EFF-02"],
+          "note": "A claim admits work on the eligibility the work partition holds."
+        },
+        {
+          "action": "evaluate",
+          "kind": "transition",
+          "operations": ["OP-HOST-01"],
+          "note": "Eligibility is evaluated at the current watermark."
+        },
+        {
+          "action": "rest",
+          "kind": "driver",
+          "operations": [],
+          "note": "Steps shared by the safe and faulty drivers."
+        },
+        {
+          "action": "step",
+          "kind": "driver",
+          "operations": [],
+          "note": "The safe driver."
+        },
+        {
+          "action": "lostObligation",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: the change is acknowledged without its invalidation obligation."
+        },
+        {
+          "action": "claimIgnoresObligation",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: a claim ignores an owed invalidation."
+        }
+      ],
+      "safety": ["noStaleAdmission"],
+      "witness": "notCompleted",
+      "faults": [
+        {
+          "id": "lost-obligation",
+          "fault": "Drop a pending invalidation after acknowledging the source, then attempt a claim.",
+          "step": "lostObligation",
+          "invariant": "noStaleAdmission"
+        },
+        {
+          "id": "claim-ignores-obligation",
+          "fault": "Claim while an invalidation is still owed.",
+          "step": "claimIgnoresObligation",
+          "invariant": "noStaleAdmission"
+        }
+      ],
+      "proof": {
+        "status": "planned",
+        "issue": "#3517",
+        "obligation": "An admitted claim's eligibility is at least as new as every acknowledged source change."
+      },
+      "replay": {
+        "status": "planned",
+        "issue": "#3548",
+        "obligation": "Replay a crash between the repository and work partitions and attempt a claim."
+      }
+    },
+    {
+      "id": "review-pages",
+      "boundary": "Review pages",
+      "origin": "design/hub-protocol/verification-matrix.md#required-quint-fault-injection-scenarios",
+      "statement": "Each page of a paged review launches once, in order, under the frozen inventory's digest, and a proposal needs results for every page.",
+      "owner": "hub-verification",
+      "model": {
+        "path": "formal/quint/hub/reviewPages.qnt",
+        "module": "hubReviewPages",
+        "sha256": "5083abf18f87e9ce1e3861faabf0e666a592e0fe6a9a34c33cd3237ffe38bbdb"
+      },
+      "bounds": {
+        "maxSteps": 10,
+        "actors": "one review with two pages",
+        "values": "matching or changed assignment digest per reservation"
+      },
+      "assumptions": [
+        {
+          "id": "A-frozen-inventory",
+          "text": "The inventory and its page boundaries are frozen when the first page reserves.",
+          "testedAt": "design/hub-protocol/page-admission-cases.json decision cases; replay owed (#3560)"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "init",
+          "kind": "init",
+          "operations": [],
+          "note": "No page reserved or consumed."
+        },
+        {
+          "action": "reserve",
+          "kind": "transition",
+          "operations": ["OP-EFF-01", "OP-WORK-04"],
+          "note": "A page reserves its launch against the frozen inventory."
+        },
+        {
+          "action": "consume",
+          "kind": "transition",
+          "operations": ["OP-EFF-02", "OP-WORK-04"],
+          "note": "A reserved page's launch is consumed."
+        },
+        {
+          "action": "recordResult",
+          "kind": "transition",
+          "operations": ["OP-EFF-04", "OP-HOST-07"],
+          "note": "A launch exits and records its page result."
+        },
+        {
+          "action": "admitProposal",
+          "kind": "transition",
+          "operations": ["OP-HOST-07"],
+          "note": "The review proposal is admitted."
+        },
+        {
+          "action": "idle",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-frozen-inventory",
+          "note": "Nothing further happens."
+        },
+        {
+          "action": "rest",
+          "kind": "driver",
+          "operations": [],
+          "note": "Steps shared by the safe and faulty drivers."
+        },
+        {
+          "action": "step",
+          "kind": "driver",
+          "operations": [],
+          "note": "The safe driver."
+        },
+        {
+          "action": "replayPage",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: a page launch is admitted twice."
+        },
+        {
+          "action": "skipPage",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: a page launches before its predecessor has a result."
+        },
+        {
+          "action": "substitutedDigest",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: a page reserves under a changed assignment digest."
+        },
+        {
+          "action": "partialProposalStep",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: a proposal is admitted on a partial result set."
+        }
+      ],
+      "safety": [
+        "noReplayedPage",
+        "noSkippedPage",
+        "noChangedDigest",
+        "noPartialProposal"
+      ],
+      "witness": "notCompleted",
+      "faults": [
+        {
+          "id": "replay-page",
+          "fault": "Reserve a second launch for a page already consumed.",
+          "step": "replayPage",
+          "invariant": "noReplayedPage"
+        },
+        {
+          "id": "skip-page",
+          "fault": "Launch a page after one whose launch exited without a recorded result.",
+          "step": "skipPage",
+          "invariant": "noSkippedPage"
+        },
+        {
+          "id": "substituted-digest",
+          "fault": "Launch a page whose assignment digest differs from the frozen inventory.",
+          "step": "substitutedDigest",
+          "invariant": "noChangedDigest"
+        },
+        {
+          "id": "partial-proposal",
+          "fault": "Admit a proposal before results cover the whole inventory.",
+          "step": "partialProposalStep",
+          "invariant": "noPartialProposal"
+        }
+      ],
+      "proof": {
+        "status": "planned",
+        "issue": "#3517",
+        "obligation": "A proposal is admitted only when recorded results cover the whole frozen inventory."
+      },
+      "replay": {
+        "status": "planned",
+        "issue": "#3560",
+        "obligation": "Replay design/hub-protocol/page-admission-cases.json against effect.reserve, consume, reconcile and work.result."
+      }
+    }
+  ],
+  "operations": [
+    {
+      "id": "OP-EFF-01",
+      "kind": "effect.reserve",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "136917510c6d89742160ebe31a0789360f4b647390c69f2a753245d82f8e6081",
+      "disposition": "modeled",
+      "rules": ["access", "publication", "recovery", "review-pages"],
+      "unchangedReason": "The route fields carry optional measurements. The model binds the abstract effect to the same attempt, lease and target and uses the same admission and recovery transitions."
+    },
+    {
+      "id": "OP-EFF-02",
+      "kind": "effect.consume",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "32c0532d8a1384ec5100d46da6c4a959fafffc610356ac459f530c0dc02bf37f",
+      "disposition": "modeled",
+      "rules": [
+        "access",
+        "instance-boundary",
+        "publication",
+        "review-pages",
+        "source-intake"
+      ]
+    },
+    {
+      "id": "OP-EFF-03",
+      "kind": "effect.status",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "b006c7be78cfd4e581814e0351900f37fde042c9700e55ecdba181043e07ccb6",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-EFF-04",
+      "kind": "effect.reconcile",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "23648b5ad41ea8c26780c7bcd6bb047e82ea7b440c501d8e1da721f3e19f072f",
+      "disposition": "modeled",
+      "rules": ["publication", "recovery", "review-pages"],
+      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares, and whose word ends the effects of a revoked host, also once it is enrolled again, are below them. The Lean admission model, which has the state, lets an administrator end any launch, so it proves more than the Hub allows."
+    },
+    {
+      "id": "OP-EFF-05",
+      "kind": "merge.delegate",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "27d624081891fbfff1ee4a37b1fbefdad3becab610e96a75bf509d772fa45d98",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-EFF-06",
+      "kind": "authority.transfer",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "863067802951b4e673273e31a94514a9899d275b2f4564795a7bfc9176537631",
+      "disposition": "modeled",
+      "rules": ["recovery"]
+    },
+    {
+      "id": "OP-EFF-07",
+      "kind": "grant.propagate",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "8ffe21de65b1267bd93d0c16fca1f0bbb620b423452f490aa01f6f670a38eebf",
+      "disposition": "modeled",
+      "rules": ["access"]
+    },
+    {
+      "id": "OP-EFF-08",
+      "kind": "effect.abandon",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "fa37eebf8b01225ada16532fdf8ab757f75317348f4bb62c129d75caafd84dbd",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-EFF-09",
+      "kind": "effect.escalate",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "fbdaecbfb243ca5d9cca5e236723b4655115dff4a3105d45530a9b682542985c",
+      "disposition": "modeled",
+      "rules": ["publication"],
+      "unchangedReason": "The existing escalation is unchanged; its section now ends before the new hosted merge operation."
+    },
+    {
+      "id": "OP-EFF-10",
+      "kind": "merge.send",
+      "version": 1,
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "2e58420c1204df9d79d420e63c907268f2e806fecd9ce1e201f8c86c5cab777b",
+      "risk": "D",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "The dashboard publisher has signed delivery and single-writer interleaving tests.",
+      "unchangedReason": "Only the Boundary 7 introductory sentence after OP-EFF-10 changed; merge.send specification is unchanged."
+    },
+    {
+      "id": "OP-EXT-01",
+      "kind": "chat.slack.notify",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "fbc9a2f2ce475f99bcaa59de3ab58d8c7b143ee812b9bbe174ca388736f3cbe3",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
+      "issue": "#3690",
+      "unchangedReason": "Scope moved from cutover to later; notification delivery semantics unchanged."
+    },
+    {
+      "id": "OP-EXT-02",
+      "kind": "chat.slack.action",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "9fa30b137bf031711b54b6cbeef7716fc854b3a948e7bd0bed1d296ae6c4ba9f",
+      "disposition": "modeled",
+      "rules": ["decisions"],
+      "unchangedReason": "Scope moved from cutover to later; decision reception transitions in the decisions model are unchanged."
+    },
+    {
+      "id": "OP-EXT-03",
+      "kind": "outbound.webhook.deliver",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "6baa263ad2211a792b317948632b49ada9e1c7a8f5222ef477eff80d65d01882",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-04",
+      "kind": "outbound.webhook.callback",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "617f8d7b4384c0ccadb40943634b8d0efa8bd3b909454d61458c003884ac7207",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-05",
+      "kind": "slot.pool.acquire",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "6263a30db1a8fc6bdca8427c9ccbe44cf1efa88a97e8523e6ae81fffd9f6892b",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-06",
+      "kind": "slot.pool.start",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "aaceccc949b733d5a20c450575e1c9fda5c93f87f72a38397f1747a629a15f6b",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-07",
+      "kind": "slot.pool.renew-end-sync",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "9266829ac9b0abd0a29020008cd022763cd9d937e51994d568f71611fc78003d",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-08",
+      "kind": "auth.login.start",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "ba9ba84a99ef99ce272be14a06f9527f6e8ab7bf368a73b32b57b98e05b5c3a3",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-09",
+      "kind": "auth.login.callback",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "f80f2d7b0780abbfe492538164c5e25e0b544038154896ec1cf01524533a0af6",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-10",
+      "kind": "auth.session.manage",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "f1b835d5460a324cf82e5f55ae2f2f4bfc6de64a0e315f3fbe6606d772bcac2b",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-11",
+      "kind": "auth.self-enroll",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "b4dffd6bfc71642dfb644a606d85ff5cba08009068d595909641a529a72a92cc",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-12",
+      "kind": "inbox.post",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "0a21973007e6c51d8d1db912cd39554e7555708161bc9fee69f4786101028152",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-13",
+      "kind": "inbox.list",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "31f8e58544c353ea422d30b89fbadcc6651a9112e8cbf99eea8a1a595d41046c",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-14",
+      "kind": "analytics.export",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "248fee710265c3817c244f4afdd436856490938aeac26403d76eaad8decd66ec",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-15",
+      "kind": "teams.hierarchy",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "3c6e7635ff546fc3670b47c38f67aba02bca3bb81275356ca1f54402b4e96c1e",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-16",
+      "kind": "scaffolding.bundles",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "58ee5b66a445fa09295ecf477ca4962e0d39a679daed7efab90f2b8ed37e49f3",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "Only a glossary link was added to the section; the operation is deferred past cutover and has no model."
+    },
+    {
+      "id": "OP-EXT-17",
+      "kind": "learnings.loop",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "61aab295a20262472d772b754de920fd780662a27583144d22a3b91df15cd967",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-18",
+      "kind": "host.config.manage",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "c91f86835892d7a22ee497c3d627fceb2fe2ca919839dbb14c35b4f4e7ddbc86",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-EXT-19",
+      "kind": "host.ownership.reassign",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "0275ad7420ef5cf35c0b5672d5eb493cb956faf22615344abbc149a05d3b2ca8",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+    },
+    {
+      "id": "OP-HOST-01",
+      "kind": "host.feed",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "8e139a7b87446f0aeae014edcdcefd65c8c689a150f073946a434cf9ed416a83",
+      "disposition": "modeled",
+      "rules": [
+        "instance-boundary",
+        "scheduling",
+        "decisions",
+        "source-intake"
+      ],
+      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same."
+    },
+    {
+      "id": "OP-HOST-02",
+      "kind": "host.ack",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "5b6fb8f35c3f0383c7f8e658d7620ee4d1ff86b7261a1dd0f8927df4b0fdde90",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
+      "issue": "#3690"
+    },
+    {
+      "id": "OP-HOST-03",
+      "kind": "host.status",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "e6090762e5a4bc746e0c08cad09159168a9498395eb9ab4973b52bde20037ef9",
+      "disposition": "modeled",
+      "rules": ["dependency-recovery"],
+      "unchangedReason": "The dependency recovery model checks who may record a status through the active enrollment and incarnation. Why an account has no reading is display data, and an older Hub gets the same status without it."
+    },
+    {
+      "id": "OP-HOST-04",
+      "kind": "work.claim",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "532ec2c8d7af0358b9eb1edc9bd1e5017bdef3f686281352b7f5a0d468f833cd",
+      "disposition": "modeled",
+      "rules": ["access", "publication", "recovery", "source-intake"],
+      "unchangedReason": "The models use an abstract work target. Adding optional issueWorkId on followup targets and optional Linear metadata on the worker snapshot leaves the modeled claim, grant and recovery transitions intact."
+    },
+    {
+      "id": "OP-HOST-05",
+      "kind": "lease.renew",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "1bbbfeb1b350bd515c3f3afabb061c4028de51b5dfb7da545a5c45a1ca7c9de6",
+      "disposition": "modeled",
+      "rules": ["access"],
+      "unchangedReason": "The bounded access model checks the active grant on renewal. It has no publication state or grant history, so a successor that renews an unexpired proposal of an issue or a pull request under unchanged grant terms, and then makes the writes of that result, leaves the grant check unchanged. The model still fences the retired incarnation."
+    },
+    {
+      "id": "OP-HOST-06",
+      "kind": "lease.release",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "08201e5780d9af769d385152660b60f672b5affb53ccbf4b0d8d313e63b7a09b",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-HOST-07",
+      "kind": "work.result",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "8ec1b8e58c169311345d374286082374aa7a535c8946e1d5fbbbf7220f88e6e3",
+      "disposition": "modeled",
+      "rules": ["publication", "recovery", "review-pages"],
+      "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same."
+    },
+    {
+      "id": "OP-HOST-08",
+      "kind": "world.read",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "2a9673019de24944f14887cd54eff209ae1a4f919bcf64afbdb58126285e5acd",
+      "disposition": "modeled",
+      "rules": ["instance-boundary"],
+      "unchangedReason": "The section now says how a change request with a text of its own is listed among the threads. The models read the answer as one value under its grant and its key, and have no threads."
+    },
+    {
+      "id": "OP-HOST-09",
+      "kind": "owner.lease.acquire",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "48608c2089ca626266281d8994caa8b327f5d5d3bfcf12239e49d1e9302ff054",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-HOST-10",
+      "kind": "duty.notice",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "ebaa0cc3f1042caee7131447fc1dca98b298b52600317c1ffdad90705b777603",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-HOST-11",
+      "kind": "duty.labels",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "20b4aef1d1bfe76e69966af30110ae1eac8acca42967ca8a756a8311dcfae2c9",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-HOST-12",
+      "kind": "duty.board",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "5990f2e3acfd3c11891a03c9cf3bd48b6463f705348f62bd2a779e83013cc81c",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-HOST-13",
+      "kind": "duty.steward",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "4983c1ea78b1ee7071f9d94270ff8d2aae4265ef734687d90d64b25c5e8dcd94",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-HOST-14",
+      "kind": "duty.reflection",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "23d9f066a620c74f7e64e4289b290ddb457c4917a036b36bd45c5518adf5bc7b",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-HOST-15",
+      "kind": "duty.epic-accept",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "b3c11f98ee92a07087304e29f62278d6901ff935ca1b484fc7f84e96c433a4d9",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-HOST-16",
+      "kind": "duty.maintenance",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "11d61b8e5175c4cb621d91cf0d3a11cbc34d30ddf0d5255383d6319826cb5c02",
+      "disposition": "deferred",
+      "rules": [],
+      "issue": "#3754",
+      "reason": "The publication model covers one handoff per permission but not the counted release re-run obligations: per-release and per-run authorizations, attempt pins, cross-release exclusivity and stale-owner refusal."
+    },
+    {
+      "id": "OP-HOST-17",
+      "kind": "host.gc.candidates",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "ccc9b28ec63e32018f403d4cd343cabc4118fda102be212c6ab1c7eb3bda1b3e",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model."
+    },
+    {
+      "id": "OP-HOST-18",
+      "kind": "legacy.retired",
+      "version": 0,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "e3ada8b0ea5419a7ad480fc3966cad7f3e4de97d436ede83be9b148184a532f0",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model."
+    },
+    {
+      "id": "OP-HOST-19",
+      "kind": "host.resync",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "7ad6a13f01e68b4049851e3d0ead4cfc8fe646ffb3223c128bedf7906462191c",
+      "disposition": "modeled",
+      "rules": ["instance-boundary"]
+    },
+    {
+      "id": "OP-HOST-20",
+      "kind": "host.held-state",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "a879b92548560be5fc51b1b8deeca715c6cb01766885936bb1a390f4948e445b",
+      "disposition": "modeled",
+      "rules": ["instance-boundary", "dependency-recovery"]
+    },
+    {
+      "id": "OP-HOST-21",
+      "kind": "work.decline",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "c33a2dc2bd3eca218fe4ec6aec93fd1bd2c14dd39b51564751a30547f9be65d5",
+      "disposition": "modeled",
+      "rules": ["scheduling"],
+      "unchangedReason": "The scheduling model abstracts host eligibility as an input. Recording the reason and refining when a host is eligible leaves its evaluation generation and single-claim transitions intact."
+    },
+    {
+      "id": "OP-ID-01",
+      "kind": "epoch.fetch",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "4a2e9270fb7233e44a1efd79fe255691650fe1feae97f2f3421ca3aff946e7b2",
+      "disposition": "modeled",
+      "rules": ["instance-boundary", "recovery"]
+    },
+    {
+      "id": "OP-ID-02",
+      "kind": "join.start",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "dd3861d1e51c2ad05fb8cfff394c9a1066236eacd2961920d2c41f18ef5af2c1",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
+      "issue": "#3690"
+    },
+    {
+      "id": "OP-ID-03",
+      "kind": "join.approve",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "3ff4f17cc9549ccc158cbe2c4b51fec35ff98bedbd9663cbd00409e49a6b1d24",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
+      "issue": "#3690"
+    },
+    {
+      "id": "OP-ID-04",
+      "kind": "join.status",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "dd7154418130956f530c3f2877e8ffd370b095f4c18d0774d10fe36da125f202",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
+      "issue": "#3690"
+    },
+    {
+      "id": "OP-ID-05",
+      "kind": "join.redeem",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "6ef2659100e21471590be5b318853d9a32a5bb1b7e04d48cff6fda32bc6ba4e9",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
+      "issue": "#3690"
+    },
+    {
+      "id": "OP-ID-06",
+      "kind": "host.hello",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "06be7a82f63070dff97cc556f57e2b98762a0474dbec484de297771ff76351af",
+      "disposition": "modeled",
+      "rules": ["recovery"]
+    },
+    {
+      "id": "OP-ID-07",
+      "kind": "credential.refresh",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "e5a7e04d4a0a5988e393a4a4e1c12d3b340f2047f5ffff8ecd9908457f3d7aa1",
+      "disposition": "modeled",
+      "rules": ["access"]
+    },
+    {
+      "id": "OP-ID-08",
+      "kind": "host.leave",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "e016a79605e24c9d4241dec2785dbbcfa712f0d2ce6fbe172801d47b78981ac7",
+      "disposition": "modeled",
+      "rules": ["access"]
+    },
+    {
+      "id": "OP-ID-09",
+      "kind": "admin.revoke",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "21c3c170d3dc7cdc83bfa517be71d28f0929844f7ed6b010e4be465f52b36e50",
+      "disposition": "modeled",
+      "rules": ["instance-boundary", "access"],
+      "unchangedReason": "The models end a revoked host's grant as before. The escalation of its open effects is in the Lean revocation model, which the joined replay runs against the Hub."
+    },
+    {
+      "id": "OP-ID-10",
+      "kind": "policy.sync",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "33deb098e619103d93096e9f03cf10cc25737581e58e5b397612a31d728d68f4",
+      "disposition": "modeled",
+      "rules": ["scheduling"]
+    },
+    {
+      "id": "OP-ID-11",
+      "kind": "mode.verify",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "2b947b176ae74efacab98c157c515455046b6d8e7201e83303e6942cb070d3bc",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
+      "issue": "#3690",
+      "unchangedReason": "Splits the mode.verify deadline into 5s per read and 15s per pass; the formal model does not model wall-clock timeouts."
+    },
+    {
+      "id": "OP-ID-12",
+      "kind": "health.check",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "d9c15992113b5c2df1b860a50b8ff5e75837853b67bb8f7c3d17f358947208c7",
+      "disposition": "modeled",
+      "rules": ["dependency-recovery"],
+      "unchangedReason": "Repointed documentation link from blob/main/plugin/hub/README.md to frozen release v0.442.5; protocol behavior unchanged"
+    },
+    {
+      "id": "OP-ID-13",
+      "kind": "viewer.token.manage",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "9161d20a30c59465a457cf701a797195f3ff969dc97a18d045e8fec2ab5b3b95",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
+      "issue": "#3690"
+    },
+    {
+      "id": "OP-ID-14",
+      "kind": "admin.stop-release",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "ad3435fe63e339460732d50160c59fc77287d9ac7843edbdf75df53967d51a30",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
+      "issue": "#3690"
+    },
+    {
+      "id": "OP-SRC-01",
+      "kind": "webhook.github",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "bbfe49bdd9850942e3c9ce3eb39029c52c25a5adb092174ff69bc1cdea1a47f5",
+      "disposition": "modeled",
+      "rules": ["decisions", "source-intake"],
+      "unchangedReason": "The section now says that a delivery records its event, the watermark and the obligation, and that the governed read updates the source facts. The model already keeps deliveries and reads apart."
+    },
+    {
+      "id": "OP-SRC-02",
+      "kind": "webhook.linear",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "74077d78bef9731c73869150e033e409a0f10ec450c5c68316854b7a9956e359",
+      "disposition": "modeled",
+      "rules": ["decisions", "source-intake"],
+      "unchangedReason": "The section now says that a delivery records its event, the watermark and the obligation, and that the governed read updates the tracker facts. The model already keeps deliveries and reads apart, and covers when the acknowledgement follows the commit, not its status code."
+    },
+    {
+      "id": "OP-SRC-03",
+      "kind": "source.github.read",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "570ca209a6be65ae99928c4525a2fc69dd521bebf3ba69cbfd70a64ad4001a22",
+      "disposition": "modeled",
+      "rules": ["dependency-recovery"]
+    },
+    {
+      "id": "OP-SRC-04",
+      "kind": "source.linear.read",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "f3ba7be4fbff0d889e33acd3762a53c947751ce1eae3f00e00edadffb2f6c153",
+      "disposition": "modeled",
+      "rules": ["dependency-recovery"],
+      "unchangedReason": "Page retention, quota limits, which now also count inventory requests, and how long a connector's dispute row stays open are storage bounds outside the models' state; the decisions the models cover are unchanged."
+    },
+    {
+      "id": "OP-SRC-05",
+      "kind": "tracker.observed",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "0c7bbaad7869ca3b047a71fab16d4c41811c0783268031df9baf73b025b5a1e6",
+      "disposition": "modeled",
+      "rules": ["scheduling", "source-intake"],
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The Lean models treat a source change as one abstract transition that moves the watermark and the invalidation obligation; none models how an equal revision's observation digest is compared or which fields it leaves out, so a narrower comparison changes no modeled step"
+    },
+    {
+      "id": "OP-SRC-06",
+      "kind": "forge.observed",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "71cc60186808724eda57cdd85dd881cf3b6885544c0f0e13649c3b66ba4e2390",
+      "disposition": "modeled",
+      "rules": ["scheduling", "decisions", "source-intake"],
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The Lean models treat a source change as one abstract transition that moves the watermark and the invalidation obligation; none models how an equal revision's observation digest is compared or which fields it leaves out, so a narrower comparison changes no modeled step"
+    },
+    {
+      "id": "OP-SRC-07",
+      "kind": "ci.observed",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "50dd1f6944f873f39cbf0b61671d5f2dbd603fcd12381131c8010e2ffe676b1a",
+      "disposition": "modeled",
+      "rules": ["scheduling", "source-intake"],
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the decisions the models cover are unchanged."
+    },
+    {
+      "id": "OP-SRC-08",
+      "kind": "intake.inventory",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "07fa3a20c8d81eb40a2a9ed1e7230985b3a3cda6d85d29995dda349508e14e67",
+      "disposition": "modeled",
+      "rules": ["source-intake"],
+      "unchangedReason": "Viewer row timing, model and repair rounds are optional and their HTTP opt-ins leave source-binding models unchanged"
+    },
+    {
+      "id": "OP-VIEW-01",
+      "kind": "viewer.hello",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "7f74b8f2def319e56414188a7d657d665e95b61351fd8d06e2a82be9708104d9",
+      "disposition": "modeled",
+      "rules": ["instance-boundary"],
+      "unchangedReason": "Only the client's deadline changes. The greeting reads the same grant and adds no transition."
+    },
+    {
+      "id": "OP-VIEW-02",
+      "kind": "viewer.snapshot",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "847548b88845649ac364996684e9c14cd96d5db36d825cdd073bff9c6b136a1a",
+      "disposition": "modeled",
+      "rules": ["instance-boundary"],
+      "unchangedReason": "Troubled sources, also those the Hub cannot read, and held-back calls are named only for the repositories of the viewer's grant, the intersection already represented in the viewer model. They add no transition."
+    },
+    {
+      "id": "OP-VIEW-03",
+      "kind": "viewer.changes",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "4119892e75f8215e1cb5ff1d938423c4f4fbe5f26d46deb7f3279fdc7b443b75",
+      "disposition": "modeled",
+      "rules": ["instance-boundary"],
+      "unchangedReason": "The section now states how feed sequences and split parts are numbered and how many request slots a viewer may hold. The instance-boundary model covers only which instance's key and grant a read uses, and models neither sequences nor admission slots."
+    },
+    {
+      "id": "OP-VIEW-04",
+      "kind": "work.list",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "6e752c99fc7ff56274e8f71172da8b8e18a41b064c505cd78e56156d06b4766d",
+      "disposition": "modeled",
+      "rules": ["instance-boundary"]
+    },
+    {
+      "id": "OP-VIEW-05",
+      "kind": "work.show",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "c7e17580e50ec5c234992e4bc692a8ff7a3520742bae7eff0ac43ed47e7236ab",
+      "disposition": "modeled",
+      "rules": ["instance-boundary"],
+      "unchangedReason": "The instance boundary model checks the grant for the requested work. The opt-in ranOn display field (shared label or null) carries no host ID and leaves the modeled instance-boundary grant check unchanged."
+    },
+    {
+      "id": "OP-VIEW-06",
+      "kind": "feed.watch",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "9715562cc001107379894126288190a1bb792832328719455f9d3cf4c1185b31",
+      "disposition": "modeled",
+      "rules": ["instance-boundary"]
+    },
+    {
+      "id": "OP-VIEW-07",
+      "kind": "feed.receipt.get",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "844b08816ccc8658169e216fd68205f3ddd1c7e1e4cfa2dc79ba8e597262f0e7",
+      "disposition": "modeled",
+      "rules": ["instance-boundary"]
+    },
+    {
+      "id": "OP-VIEW-08",
+      "kind": "feed.thread.get",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "8977c92c6e554c7323ec5162cc993d43c5dd3be0c57580abe6286a6080c244c7",
+      "disposition": "modeled",
+      "rules": ["instance-boundary"]
+    },
+    {
+      "id": "OP-VIEW-09",
+      "kind": "work.retry",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "bd725d3652ad58dc48d1ef3ce410603fa7405b0cc14ca6d95c8af42406bc2223",
+      "disposition": "modeled",
+      "rules": ["scheduling"]
+    },
+    {
+      "id": "OP-VIEW-10",
+      "kind": "work.hold",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "ea1392f4608e0d7b2c4670fff8df474915e21c7475eb626642056289bd2dabc4",
+      "disposition": "modeled",
+      "rules": ["scheduling"]
+    },
+    {
+      "id": "OP-VIEW-11",
+      "kind": "work.release",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "14a6b55c266d24d287404d29cc1031922b25f63636368594af9522a325bef56b",
+      "disposition": "modeled",
+      "rules": ["scheduling"]
+    },
+    {
+      "id": "OP-VIEW-12",
+      "kind": "work.stop",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "631dba1eda0f08a3c308d2a217a72f948ea419ef92a6ae08ae8badb043b665b2",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
+      "issue": "#3690"
+    },
+    {
+      "id": "OP-VIEW-13",
+      "kind": "request.show",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "9f57500a10684e6f089c21f0962745633889f0b2a411054d9dd3a6eee0c88bd5",
+      "disposition": "modeled",
+      "rules": ["instance-boundary"]
+    },
+    {
+      "id": "OP-VIEW-14",
+      "kind": "browser.personal.write",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "228e206e2016a22f4a3359d7792c5ba44e0f9ec115e2e3098d95ff8644063792",
+      "disposition": "modeled",
+      "rules": ["decisions"]
+    },
+    {
+      "id": "OP-VIEW-15",
+      "kind": "host.capacity",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "9d85df6b2a2bc13b9521b12cfea8885ecf236bf9041614bd6e23aac0846b5dd3",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
+      "issue": "#3690",
+      "unchangedReason": "The last 24 hours of a host are a read of stored reports that only a viewer of the whole fleet gets, within the repository scope already represented in the viewer model. They add no transition."
+    },
+    {
+      "id": "OP-VIEW-16",
+      "kind": "merge.wish",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "27772a6afb0e54b328ebb6f270cb38f9d8af1a84d5724b8cf43ab804db9791b9",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "This records the route used by the hosted publisher; the wish decision has the same modeled inputs."
+    },
+    {
+      "id": "OP-VIEW-17",
+      "kind": "merge.withdraw",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "72c0cf8a85f876e49ebf4eb851c06738b3f2d21c689f66331b344b54cbfdd7e6",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "This names the new hosted consume route; serialization of the wish and the consume is unchanged."
+    },
+    {
+      "id": "OP-VIEW-18",
+      "kind": "merge.show",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "b9f5f4f35e720073741f3705b49b64518db531557d8843435595a72dd5f9fa90",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "The read-only answer leaves the wait reason out for a viewer that did not ask for it; no decision or stored state changes."
+    },
+    {
+      "id": "OP-VIEW-19",
+      "kind": "work.publication.decide",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "4128afd2f427c2d1980f58d2f57211521348e9594915b19fc269d61259543270",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "The publisher model covers push effects. The new proposal decision and withdrawal guard are exercised at the actual coordinator and still owe a formal transition.",
+      "issue": "#4017",
+      "unchangedReason": "The deferred decision model has no device classification. The existing grant, attempt, digest and effect admission obligations still apply when a phone approves."
+    },
+    {
+      "id": "OP-VIEW-20",
+      "kind": "work.publication.show",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "4860bbcb4a92e34f8a83b635b30f9c2b4078f92804ca8882686bb1489fd61a7a",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "The scoped preview is exercised through the real viewer route and still owes formal scope coverage.",
+      "issue": "#4017",
+      "unchangedReason": "The deferred preview model has no display state or device classification. The same human grant and repository scope still govern access to the preview."
+    },
+    {
+      "id": "OP-VIEW-21",
+      "kind": "work.dispatch",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "182d694cff2d6708d4ae826826a6ff395a11c64522ad7cc0d70c57b88d2e32ab",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "The scheduling model covers offer admission and replay. Direct dashboard dispatch is exercised through the real viewer route and contract cases and still owes a dedicated formal transition.",
+      "issue": "#4117",
+      "unchangedReason": "The new direct dashboard dispatch transition is recorded as a deferred formal obligation in #4117."
+    },
+    {
+      "id": "OP-WORK-01",
+      "kind": "harness.handshake",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "07b4174fb118ba015cd9764474595dc0e1bf8075ae694c2dac0a2980ac52bbe2",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model."
+    },
+    {
+      "id": "OP-WORK-02",
+      "kind": "pickup.execute",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "279fe8debdef2ae34e431d5abc4776d72e71d3433ab88bba1d72c3fbf9b04277",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-WORK-03",
+      "kind": "conflict.resolve",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "3e9bd6631e34fdae393ef307e6aae28340274f966ae12426994cabc2ef05aaea",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-WORK-04",
+      "kind": "review.respond",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "6871b429e370ba881116c7755cf9bc873229ecebd702accd33c9696705218470",
+      "disposition": "modeled",
+      "rules": ["publication", "review-pages"]
+    },
+    {
+      "id": "OP-WORK-05",
+      "kind": "ci.repair",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "c9f828aa53bcee296e2f50db362eb3c075a7479c84cc080175b5975be2412768",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-WORK-06",
+      "kind": "followup.execute",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "7ddd8579ebfa55a9f0d1529306aac1451d723ca2a6a57acfebd6d16ad9ec2a08",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-WORK-07",
+      "kind": "owner.duty",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "136b58ecbe629cd09c25cad668b36760fcc74c1566be03d0ebca351a60b658e5",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-WORK-08",
+      "kind": "worker.evidence.refresh",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "33c9f9a0adaf44c419924f43f23cca269f4077ee56e6642b4a1b1e47b0c1f758",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model."
+    },
+    {
+      "id": "OP-WORK-09",
+      "kind": "local.unmanaged.run",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "ed2bbff4e38aa398ee1694b8be225a1a4bc5d30f18caa97efd4c159e19d76680",
+      "disposition": "modeled",
+      "rules": ["publication"]
+    },
+    {
+      "id": "OP-WORK-10",
+      "kind": "worker.cancel",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "415285a32191dd7f2d94a89da12b72540fd86e03d3dc0c4a7deb200bbf7c2068",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model."
+    },
+    {
+      "id": "OP-WORK-11",
+      "kind": "merge.check",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "6076228dfc7aaccc97104aae9834eee949fd7cfb869d6fd37c656dc6a9b7c58d",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "The deferred operation remains unbound. Binding it requires a host action kind and an optional work.result verdict."
+    }
+  ]
+}

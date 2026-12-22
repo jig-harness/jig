@@ -7,6 +7,12 @@
       "description": "Valid Layer 1 RFC 9421 request header context"
     },
     {
+      "path": "accepted/rfc9421-headers-traceparent.json",
+      "schemaRef": "common.schema.json#/$defs/rfc9421HeaderContext",
+      "expect": "accept",
+      "description": "Request header context carrying the optional W3C traceparent hint"
+    },
+    {
       "path": "accepted/signed-reply-headers.json",
       "schemaRef": "common.schema.json#/$defs/signedReplyHeaderContext",
       "expect": "accept",
@@ -186,7 +192,7 @@
       "path": "accepted/host-status.json",
       "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
       "expect": "accept",
-      "description": "Host capacity status sample including accountWalls"
+      "description": "Host capacity sample with account walls, account budgets and a blocked work reset"
     },
     {
       "path": "accepted/host-held-state-reply.json",
@@ -447,6 +453,28 @@
         "oneOf"
       ],
       "expectedInstancePath": "/payload/absenceEvidence/observedProcesses"
+    },
+    {
+      "path": "rejected/effect-reserve-rerun-without-run.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "A rerun-checks target must name the commit, the run and its counted authorization",
+      "expectedKeywords": [
+        "required",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/target"
+    },
+    {
+      "path": "rejected/effect-reserve-rerun-zero-budget.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "A rerun-checks target authorizes at least one re-run",
+      "expectedKeywords": [
+        "minimum",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/target/authorizedReruns"
     },
     {
       "path": "rejected/effect-reserve-review-page-unchained.json",
@@ -738,7 +766,13 @@
       "path": "accepted/effect-reserve-steward-rerun.json",
       "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
       "expect": "accept",
-      "description": "effect.reserve for steward rerun-checks under ownerLeaseId"
+      "description": "effect.reserve for steward rerun-checks under ownerLeaseId, naming the failed run and the commit it ran on"
+    },
+    {
+      "path": "accepted/effect-reserve-release-rerun.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "accept",
+      "description": "effect.reserve for a counted rerun-checks on a releasing commit, with no prNumber"
     },
     {
       "path": "accepted/effect-reconcile-destination-fenced.json",
@@ -956,6 +990,22 @@
       "schemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
       "expect": "accept",
       "description": "host.capacity reply carrying a shared multi-contributor host with null ownerPrincipalId, unresolvedEffectCount and rolling metrics24h"
+    },
+    {
+      "path": "accepted/host-capacity-unreported.json",
+      "schemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
+      "expect": "accept",
+      "description": "Shared and personal hosts with no slot report carry three null counts"
+    },
+    {
+      "path": "rejected/host-capacity-mixed-counts.json",
+      "schemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
+      "expect": "reject",
+      "description": "A slot report cannot mix a numeric count and unknown counts",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/items/0"
     },
     {
       "path": "rejected/work-list-host-ids-exceeds-20.json",
@@ -1266,6 +1316,12 @@
       "schemaRef": "effects.schema.json#/$defs/adminEffectResolveCommand",
       "expect": "accept",
       "description": "admin.effect.resolve decision applied carrying authoritative appliedEvidence without absence proofs"
+    },
+    {
+      "path": "accepted/admin-effect-resolve-absent-reservation.json",
+      "schemaRef": "effects.schema.json#/$defs/adminEffectResolveCommand",
+      "expect": "accept",
+      "description": "admin.effect.resolve decision absent for an unconsumed reservation naming no invocation with both exclusion proofs"
     },
     {
       "path": "accepted/viewer-token-refresh.json",
@@ -1669,6 +1725,360 @@
         "required"
       ],
       "expectedInstancePath": "/payload/observations/0/approvalEvidence"
+    },
+    {
+      "path": "rejected/effect-consume-override-assignment.json",
+      "schemaRef": "effects.schema.json#/$defs/effectConsumeRequest",
+      "expect": "reject",
+      "description": "Rejects a caller-supplied reviewAssignment override on effect.consume",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload",
+      "expectedAdditionalProperty": "reviewAssignment"
+    },
+    {
+      "path": "rejected/review-assignment-out-of-range.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "Rejects a review page whose offset and count exceed total",
+      "expectedSemanticRule": "review-assignment-range"
+    },
+    {
+      "path": "rejected/rfc9421-headers-zero-trace.json",
+      "schemaRef": "common.schema.json#/$defs/rfc9421HeaderContext",
+      "expect": "reject",
+      "description": "A traceparent with an all-zero trace identifier is refused",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/traceparent"
+    },
+    {
+      "path": "accepted/merge-wish-when-ready.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeWishRequest",
+      "expect": "accept",
+      "description": "A person switches on Merge when ready at the head they saw"
+    },
+    {
+      "path": "accepted/merge-wish-second-look.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeWishRequest",
+      "expect": "accept",
+      "description": "A single press that repeats the digest of the protected paths the person looked at"
+    },
+    {
+      "path": "accepted/merge-withdraw.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeWithdrawRequest",
+      "expect": "accept",
+      "description": "A person withdraws a merge wish without naming a revision"
+    },
+    {
+      "path": "accepted/merge-show.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeShowRequest",
+      "expect": "accept",
+      "description": "The dashboard reads the merge state of one pull request"
+    },
+    {
+      "path": "accepted/merge-status.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeStatusReply",
+      "expect": "accept",
+      "description": "A batch: a switch that waits, one that ended and one protected change, with counts in place of lists"
+    },
+    {
+      "path": "accepted/merge-status-single.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeStatusReply",
+      "expect": "accept",
+      "description": "One pull request, with its findings and protected paths in full"
+    },
+    {
+      "path": "accepted/merge-check-order.json",
+      "schemaRef": "worker.schema.json#/$defs/mergeCheckOrder",
+      "expect": "accept",
+      "description": "A merge check pinned to one head and one base"
+    },
+    {
+      "path": "accepted/merge-check-proposed.json",
+      "schemaRef": "worker.schema.json#/$defs/mergeCheckProposedReply",
+      "expect": "accept",
+      "description": "A pass that names the files it relied on"
+    },
+    {
+      "path": "rejected/merge-wish-without-head.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeWishRequest",
+      "expect": "reject",
+      "description": "Rejects a merge wish that does not name the head the person saw",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "rejected/merge-wish-unknown-mode.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeWishRequest",
+      "expect": "reject",
+      "description": "Rejects a merge wish that asks to bypass the conditions",
+      "expectedKeywords": [
+        "enum"
+      ],
+      "expectedInstancePath": "/payload/mode"
+    },
+    {
+      "path": "rejected/merge-wish-names-actor.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeWishRequest",
+      "expect": "reject",
+      "description": "Rejects a merge wish that names who asks: the Hub takes that from the session",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "rejected/merge-check-proposed-with-patch.json",
+      "schemaRef": "worker.schema.json#/$defs/mergeCheckProposedReply",
+      "expect": "reject",
+      "description": "Rejects a merge check that hands back a change",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "rejected/merge-status-partial-paths.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeStatusReply",
+      "expect": "reject",
+      "description": "Rejects one protected path beside a count of two: an answer carries the whole list or only its count",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/items/0/protectedPaths"
+    },
+    {
+      "path": "accepted/publication-decide.json",
+      "schemaRef": "viewer.schema.json#/$defs/publicationDecideRequest",
+      "expect": "accept",
+      "description": "A dashboard decision names the work, attempt and preview digest"
+    },
+    {
+      "path": "rejected/publication-decide-without-digest.json",
+      "schemaRef": "viewer.schema.json#/$defs/publicationDecideRequest",
+      "expect": "reject",
+      "expectedKeywords": ["required"],
+      "expectedInstancePath": "/payload",
+      "description": "Approval cannot omit the preview digest"
+    },
+    {
+      "path": "accepted/publication-status.json",
+      "schemaRef": "viewer.schema.json#/$defs/publicationShowReply",
+      "expect": "accept",
+      "description": "A preview includes the exact commit, text, file list and any bounded diff"
+    },
+    {
+      "path": "accepted/publication-approved-event.json",
+      "schemaRef": "host.schema.json#/$defs/workPublicationApprovedEvent",
+      "expect": "accept",
+      "description": "The host receives an approval for exactly one prepared result"
+    },
+    {
+      "path": "accepted/work-dispatch.json",
+      "schemaRef": "viewer.schema.json#/$defs/workDispatchRequest",
+      "expect": "accept",
+      "description": "A dashboard dispatch names the issue work ID, expected revision and idempotency key"
+    },
+    {
+      "path": "accepted/repo-icon-data-url.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
+      "expect": "accept",
+      "description": "viewer.snapshot reply carrying a bounded base64 SVG data URI in repoIcons"
+    },
+    {
+      "path": "rejected/repo-icon-data-url-external.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
+      "expect": "reject",
+      "expectedKeywords": ["pattern"],
+      "expectedInstancePath": "/payload/repoIcons/acme~1app",
+      "description": "viewer.snapshot repoIcons rejects external URLs"
+    },
+    {
+      "path": "accepted/host-status-usable-slots.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "accept",
+      "description": "A host reports zero usable slots independently of other fields"
+    },
+    {
+      "path": "rejected/host-status-usable-slots-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "reject",
+      "description": "Rejects a usable slot count above 200",
+      "expectedKeywords": [
+        "maximum"
+      ],
+      "expectedInstancePath": "/payload/usableSlots"
+    },
+    {
+      "path": "accepted/host-status-limit-reason.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "accept",
+      "description": "A host reports a syntactically valid new limit code"
+    },
+    {
+      "path": "rejected/host-status-limit-reason-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "reject",
+      "description": "Rejects capital letters and spaces in a limit code",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/payload/limitedBy"
+    },
+    {
+      "path": "accepted/work-result-place.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A result reports an execution place"
+    },
+    {
+      "path": "rejected/work-result-place-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects capital letters in an execution place code",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/payload/executionMeta/place"
+    },
+    {
+      "path": "accepted/work-result-counts.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A failed attempt reports what it used until then, with its calls and turns"
+    },
+    {
+      "path": "rejected/work-result-counts-negative.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects a negative number of calls",
+      "expectedKeywords": [
+        "minimum"
+      ],
+      "expectedInstancePath": "/payload/usage/modelCalls"
+    },
+    {
+      "path": "accepted/work-show-ran-on.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "accept",
+      "description": "A private host has a null name and a valid new place code"
+    },
+    {
+      "path": "rejected/work-show-ran-on-invalid.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "reject",
+      "description": "Rejects disclosure of a host ID in the execution place",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload/ranOn"
+    },
+    {
+      "path": "accepted/work-show-ran-on-name.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "accept",
+      "description": "A shared host has a name even when its execution place is unknown"
+    },
+    {
+      "path": "rejected/work-show-ran-on-name-invalid.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "reject",
+      "description": "Rejects a numeric host name",
+      "expectedKeywords": [
+        "type"
+      ],
+      "expectedInstancePath": "/payload/ranOn/name"
+    },
+    {
+      "path": "accepted/work-show-ran-on-place.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "accept",
+      "description": "A shared host has a name and a known execution place"
+    },
+    {
+      "path": "rejected/work-show-ran-on-place-invalid.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "reject",
+      "description": "Rejects a slash in a place code",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/payload/ranOn/place"
+    },
+    {
+      "path": "accepted/host-capacity-limit-reason.json",
+      "schemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
+      "expect": "accept",
+      "description": "A capacity entry carries the limit reason"
+    },
+    {
+      "path": "rejected/host-capacity-limit-reason-invalid.json",
+      "schemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
+      "expect": "reject",
+      "description": "Rejects a trailing hyphen in a capacity limit reason",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/payload/items/0/limitedBy"
+    },
+    {
+      "path": "accepted/host-feed-taken-over.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "accept",
+      "description": "A host says that it takes work on pull requests that Jig did not open"
+    },
+    {
+      "path": "rejected/host-feed-taken-over-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "reject",
+      "description": "Rejects a host that states the absence of a capability",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/takenOverPulls"
+    },
+    {
+      "path": "accepted/work-offered-taken-over-round.json",
+      "schemaRef": "host.schema.json#/$defs/workOfferedEvent",
+      "expect": "accept",
+      "description": "A repair round on a pull request that an owner handed over"
+    },
+    {
+      "path": "rejected/work-offered-taken-over-round-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/workOfferedEvent",
+      "expect": "reject",
+      "description": "Rejects a taken-over mark that is not the constant",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/target/takenOver"
+    },
+    {
+      "path": "accepted/work-offered-taken-over-followup.json",
+      "schemaRef": "host.schema.json#/$defs/workOfferedEvent",
+      "expect": "accept",
+      "description": "The follow-up of a taken-over pull request that has no issue behind it"
+    },
+    {
+      "path": "accepted/host-status-no-reading.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "accept",
+      "description": "A host says why an account has no reading"
+    },
+    {
+      "path": "rejected/host-status-no-reading-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "reject",
+      "description": "Rejects a reason that is a sentence instead of a code",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/payload/accountBudgets/1/noReading"
     }
   ]
 }

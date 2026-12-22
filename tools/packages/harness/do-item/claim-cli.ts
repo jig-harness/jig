@@ -1,0 +1,172 @@
+/**
+ * `tracker.ts claim` run in its own process against a fake GitHub: the
+ * claim's reads and writes, and the issues an item is blocked by.
+ */
+import { scriptArgs } from "../skill-script.ts";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { trackerWorld, type WorldOptions } from "./tracker-world.ts";
+
+export type { Blocker } from "./tracker-world.ts";
+
+export const FIXTURE = join(
+  import.meta.dir,
+  "fixtures",
+  "preflight-fixture.ts",
+);
+
+/**
+ * Make `dir` a clone whose default branch (`origin/HEAD`) holds `config` as
+ * `.config/jig.yaml`, and whose remote has each of `bases` (a branch name and
+ * the `.config/jig.yaml` it holds) beside it.
+ */
+function defaultBranch(
+  dir: string,
+  config: string,
+  fetchable: boolean,
+  bases: Record<string, string> = {},
+): void {
+  const git = (...args: string[]) => {
+    const r = Bun.spawnSync(["git", ...args], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@example.com",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@example.com",
+      },
+      stderr: "pipe",
+    });
+    if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+  };
+  git("init", "-q", "-b", "main");
+  mkdirSync(join(dir, ".config"));
+  writeFileSync(join(dir, ".config", "jig.yaml"), config);
+  git("add", ".config/jig.yaml");
+  git("commit", "-q", "-m", "base");
+  // A base is read as the remote holds it now, so a clone with one can fetch.
+  if (fetchable || Object.keys(bases).length > 0)
+    git("remote", "add", "origin", ".");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  for (const [name, held] of Object.entries(bases)) {
+    git("checkout", "-q", "-b", name);
+    writeFileSync(join(dir, ".config", "jig.yaml"), held);
+    git("commit", "-q", "-am", name);
+    git("update-ref", `refs/remotes/origin/${name}`, "HEAD");
+    git("checkout", "-q", "main");
+  }
+}
+
+/** Run `tracker.ts claim #5` (or `comment #5`) against a GraphQL endpoint answering as `world` does. */
+export async function cli(
+  labels: string[],
+  logins: string[],
+  race?: string,
+  extra: WorldOptions & {
+    overlay?: string;
+    /** A caller-owned checkout, kept after the command exits. */
+    cwd?: string;
+    env?: Record<string, string>;
+    /** The default branch's `.config/jig.yaml` additions; absent, the clone names no default branch. */
+    committed?: string;
+    /** Branches on the remote beside the default branch, each with its `.config/jig.yaml` additions. */
+    bases?: Record<string, string>;
+    /** Arguments after `claim #5` (or command args when `command` is set). */
+    args?: string[];
+    /** Command to run instead of `claim`: e.g. `comment`. */
+    command?: "claim" | "comment" | "start";
+    /** Start with a kept default branch ref and no fetchable remote. */
+    unfetchable?: boolean;
+    /** Stdin text for `comment`. */
+    stdin?: string;
+  } = {},
+) {
+  const world = trackerWorld(labels, logins, race, extra);
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (request) =>
+      world.answer(
+        (await request.json()) as Parameters<typeof world.answer>[0],
+      ),
+  });
+  const dir = extra.cwd ?? mkdtempSync(join(tmpdir(), "jig-claim-"));
+  const overlay = join(dir, "overlay.yaml");
+  // Both facets named, so no detection read precedes the claim's.
+  const base =
+    "issue_tracker:\n  adapter: github\n  github:\n    repository: acme/app\n  facets:\n    type: { store: label }\n    priority: { store: label }\n";
+  writeFileSync(overlay, base + (extra.overlay ?? ""));
+  if (extra.committed !== undefined)
+    defaultBranch(
+      dir,
+      base + extra.committed,
+      extra.command === "start" && extra.unfetchable !== true,
+      Object.fromEntries(
+        Object.entries(extra.bases ?? {}).map(([name, held]) => [
+          name,
+          base + held,
+        ]),
+      ),
+    );
+  try {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        ...scriptArgs("do-item/tracker"),
+        extra.command ?? "claim",
+        ...(extra.command === "start" ? [] : ["#5"]),
+        ...(extra.args ?? []),
+      ],
+      {
+        cwd: dir,
+        env: {
+          ...process.env,
+          JIG_LAUNCH: "",
+          JIG_OVERLAY: overlay,
+          JIG_USER_LAYER: "off",
+          JIG_GITHUB_GRAPHQL_URL: `http://127.0.0.1:${server.port}/graphql`,
+          GH_TOKEN: "test-token",
+          ...(extra.command === "start"
+            ? { HOME: dir, USERPROFILE: dir, JIG_HOME: join(dir, ".jig") }
+            : {}),
+          ...extra.env,
+        },
+        ...(extra.stdin === undefined
+          ? {}
+          : { stdin: new Response(extra.stdin) }),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    const seen = existsSync(join(dir, "seen.json"))
+      ? readFileSync(join(dir, "seen.json"), "utf8")
+      : null;
+    return {
+      exitCode,
+      stdout,
+      stderr,
+      writes: world.writes,
+      seen,
+      state: world.state(),
+      comments: world.comments,
+    };
+  } finally {
+    server.stop(true);
+    if (extra.cwd === undefined) rmSync(dir, { recursive: true, force: true });
+  }
+}

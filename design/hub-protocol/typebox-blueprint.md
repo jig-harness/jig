@@ -1,10 +1,17 @@
 # Hosted Hub Protocol — TypeBox Blueprint (`packages/protocol`)
 
-> Design-only blueprint for the future `packages/protocol` workspace package.
-> No runtime dependency is added to the repository `package.json` in this
-> stage. Every definition here maps 1-to-1 to the verified Draft 2020-12 JSON
-> Schema files under [schemas/](schemas/) and the operation registry in
-> [schemas/registry.json](schemas/registry.json), using
+> Frozen design input: the blueprint the first declarations were written
+> from, kept as the reasoning behind them and digested into the
+> [contract input set](contract-inputs.json). It is no longer the source. The
+> declarations live in
+> [packages/protocol/src/contract/](../../packages/protocol/src/contract/)
+> (the `typebox` package, which replaces the `@sinclair/typebox` imports
+> below), the generated schemas must reproduce [schemas/](schemas/) and the
+> operation registry in [schemas/registry.json](schemas/registry.json), and
+> `bun tools/design/verify-hub-contract.ts` holds them to it (see
+> [the contract](../../packages/README.md#the-hosted-hub-contract)). Where a
+> listing below and a declaration differ, the declaration and the frozen
+> schemas decide. The definitions map to the schema files using
 > `additionalProperties: false` on closed objects, `lowerCamelCase` property
 > names, and integer epoch millisecond (`*AtMs`) timestamps.
 
@@ -412,6 +419,7 @@ export const ErrorCode = Type.Union([
   Type.Literal("proposal-mismatch"),
   Type.Literal("exclusivity-held"),
   Type.Literal("already-consumed"),
+  Type.Literal("reservation-expired"),
   Type.Literal("reconciliation-proof-invalid"),
   Type.Literal("scan-boundary-expired"),
   Type.Literal("host-conflict"),
@@ -514,6 +522,9 @@ export const UsageMetrics = Type.Object(
     outputTokens: NonNegSeq,
     cachedInputTokens: Type.Optional(NonNegSeq),
     estimatedCostMicroUsd: Type.Optional(NonNegSeq),
+    longCacheWriteTokens: Type.Optional(NonNegSeq),
+    modelCalls: Type.Optional(NonNegSeq),
+    turns: Type.Optional(NonNegSeq),
     tokenBreakdown: Type.Array(TokenBreakdownEntry, { minItems: 1, maxItems: 128 }),
   },
   { additionalProperties: false },
@@ -657,7 +668,10 @@ export const ErrorEnvelope = Type.Object(
             Type.String({ pattern: "^[a-z][A-Za-z0-9]{0,63}$" }),
             Type.Union([
               Type.String({ maxLength: 256 }),
-              Type.Integer(),
+              Type.Integer({
+                minimum: -9007199254740991,
+                maximum: 9007199254740991,
+              }),
               Type.Boolean(),
               Type.Null(),
             ]),
@@ -2920,6 +2934,15 @@ export const AccountWallSample = Type.Object(
   { additionalProperties: false },
 );
 
+/** An offer that no runner of the host takes now, and why. */
+export const UnplacedWorkSample = Type.Object(
+  {
+    workId: SubjectId,
+    reason: Type.String({ minLength: 1, maxLength: 256 }),
+  },
+  { additionalProperties: false },
+);
+
 export const HostStatusRequest = RequestEnvelope(
   "host.status",
   Type.Object(
@@ -2932,6 +2955,7 @@ export const HostStatusRequest = RequestEnvelope(
       activeAttempts: Type.Integer({ minimum: 0, maximum: 200 }),
       degraded: Type.Boolean(),
       accountWalls: Type.Optional(Type.Array(AccountWallSample, { maxItems: 32 })),
+      unplacedWork: Type.Optional(Type.Array(UnplacedWorkSample, { maxItems: 32 })),
       appliedConfigRevision: Type.Optional(NonNegSeq),
       rejectedConfigRevision: Type.Optional(PosSeq),
       configStatus: Type.Optional(
@@ -4206,6 +4230,7 @@ const launchTargetFields = {
     Type.Literal("owner.duty"),
   ]),
   model: Type.String({ minLength: 1, maxLength: 128 }),
+  runnerChoice: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
   workspaceDigest: Sha256Digest,
   bindingAuthorityGeneration: PosSeq,
 };
@@ -4257,7 +4282,6 @@ export const ForgePrWriteTarget = Type.Object(
       Type.Literal("resolve-thread"),
       Type.Literal("label-set"),
       Type.Literal("release-tag"),
-      Type.Literal("rerun-checks"),
     ]),
     repo: RepoSlug,
     prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
@@ -4269,7 +4293,29 @@ export const ForgePrWriteTarget = Type.Object(
   { additionalProperties: false },
 );
 
-export const ForgeWriteTarget = Type.Union([ForgePrOpenTarget, ForgePrWriteTarget]);
+// A re-run names the commit and the forge's run, not a pull request: a
+// releasing commit has none. The Hub refuses it once runAttempt exceeds
+// authorizedReruns.
+export const ForgeRerunChecksTarget = Type.Object(
+  {
+    action: Type.Literal("rerun-checks"),
+    repo: RepoSlug,
+    prNumber: Type.Optional(Type.Integer({ minimum: 1, maximum: 99_999_999 })),
+    headSha: GitSha40,
+    runId: Type.String({ pattern: "^[1-9][0-9]{0,14}$", maxLength: 15 }),
+    runAttempt: PosSeq,
+    authorizedReruns: PosSeq,
+    bodyDigest: Sha256Digest,
+    bindingAuthorityGeneration: PosSeq,
+  },
+  { additionalProperties: false },
+);
+
+export const ForgeWriteTarget = Type.Union([
+  ForgePrOpenTarget,
+  ForgePrWriteTarget,
+  ForgeRerunChecksTarget,
+]);
 
 export const TrackerWriteTarget = Type.Union([
   Type.Object(
@@ -4353,6 +4399,7 @@ export const EffectTarget = Type.Union([
   GitPushTarget,
   ForgePrOpenTarget,
   ForgePrWriteTarget,
+  ForgeRerunChecksTarget,
   TrackerWriteTarget,
   PrMergeTarget,
 ]);
@@ -4563,7 +4610,17 @@ export const AppliedProof = Type.Union([
     { additionalProperties: false },
   ),
   Type.Object(
-    { kind: Type.Literal("forge-write-applied"), forgeRecordId: SubjectId, observedAtMs: EpochMs },
+    {
+      kind: Type.Literal("forge-write-applied"),
+      forgeRecordId: SubjectId,
+      pullRequest: Type.Optional(
+        Type.Object(
+          { repo: RepoSlug, baseBranch: BranchName, headBranch: BranchName, headCommitSha: GitSha40 },
+          { additionalProperties: false },
+        ),
+      ),
+      observedAtMs: EpochMs,
+    },
     { additionalProperties: false },
   ),
   Type.Object(
@@ -4804,7 +4861,7 @@ export const AdminEffectResolveCommand = RequestEnvelope(
       {
         idempotencyKey: SubjectId,
         reservationId: Hex128,
-        invocationId: Hex128,
+        invocationId: Type.Optional(Hex128),
         resolution: Type.Literal("operator-resolved"),
         operatorId: SubjectId,
         decision: Type.Literal("absent"),

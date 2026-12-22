@@ -4,6 +4,22 @@ These disposable [Hub application](../../hub-application.md) experiments
 use fixture data only. Run from the repository root. The browser trial
 needs the local Chrome channel. The recovery trial uses Docker on Linux.
 
+## Can the server see the original request target?
+
+On Bun 1.4.4, a bundled [Elysia](../../../GLOSSARY.md#elysia-and-eden-treaty)
+2.0.0-rc.9 route with `setupTypebox()`, `normalize: false` and
+`parse: "none"` received a socket request for `/x/../v1/test` at
+`/v1/test`. The request URL had already lost the original path. Separate
+`Host` or `X-Jig-Test` fields appeared as a single comma-joined value.
+A plain `Bun.serve` fetch handler saw the same changes.
+
+Bun's `node:http` adapter preserved the target in `url` and the individual
+fields in `rawHeaders`. The Hub uses that interface so it can reject
+duplicates and compare the target with the signed components before
+dispatch. A proxy must preserve the target and authority and reject
+duplicates before combining fields. The Hub cannot recover information
+that an upstream proxy has discarded.
+
 ## Can a viewer reconnect without seeing half an update?
 
 The [trial manifest](templates/trial.json) pins direct dependencies.

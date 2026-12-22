@@ -76,7 +76,7 @@ type Fields = Record<string, unknown>;
 const finding = (over: Fields = {}): Fields => ({
   id: "A",
   kind: "default",
-  scope: "progress_review.enabled",
+  scope: "receipts",
   cause: "stale-default",
   evidence: ["R", "S"],
   claim: `The reference says on. ${CANARY}`,

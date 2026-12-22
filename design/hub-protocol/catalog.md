@@ -111,6 +111,20 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-VIEW-13` | `request.show` | `new` | `cutover` | `read-idempotent` | App / CLI / MCP → Hub | `POST /feed/requests/show` (`feed`/`auth`) & `POST /mcp` |
 | `OP-VIEW-14` | `browser.personal.write` | `retained` | `cutover` | `at-most-once-no-retry` | Browser / Person → Forge / Tracker | Direct HTTPS (`ADR-0019` / `ADR-0023`) |
 | `OP-VIEW-15` | `host.capacity` | `new` | `cutover` | `read-idempotent` | App / CLI / MCP → Hub | `POST /feed/fleet/hosts` (`feed`/`auth`) & `POST /mcp` |
+| `OP-VIEW-16` | `merge.wish` | `new` | `later` | `keyed-replay` | App → Hub | `POST /feed/merge/wish` (`feed`/`auth`) |
+| `OP-VIEW-17` | `merge.withdraw` | `new` | `later` | `keyed-replay` | App → Hub | `POST /feed/merge/withdraw` (`feed`/`auth`) |
+| `OP-VIEW-18` | `merge.show` | `new` | `later` | `read-idempotent` | App → Hub | `POST /feed/merge/show` (`feed`/`auth`) |
+| `OP-VIEW-19` | `work.publication.decide` | `new` | `cutover` | `keyed-replay` | App → Hub | `POST /feed/work/publication/decide` (`feed`/`auth`) |
+| `OP-VIEW-20` | `work.publication.show` | `new` | `cutover` | `read-idempotent` | App → Hub | `POST /feed/work/publication/show` (`feed`/`auth`) |
+| `OP-VIEW-21` | `work.dispatch` | `new` | `cutover` | `keyed-replay` | App → Hub | `POST /feed/work/dispatch` (`feed`/`auth`) |
+
+Repair-round publication binds the prepared patch and replies to the round's
+pull request, head and base. The viewer sees the round's assigned threads or
+failed checks. A conflict round identifies edits outside the conflict and
+the files kept wholesale from either parent. Its diff compares the result
+with the pull request's head. The Hub
+checks the decision before admitting each push or thread write. Withdrawal
+ends at the first consumption.
 
 ### Boundary 4: Hub and dispatcher
 
@@ -152,6 +166,7 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-WORK-08` | `worker.evidence.refresh` | `new` | `cutover` | `read-idempotent` | Local Worker ↔ Dispatcher | Local `stdin`/`stdout` |
 | `OP-WORK-09` | `local.unmanaged.run` | `retained` | `cutover` | `local-one-use-handoff` | Person / Plugin → Local Harness | Local CLI (after `OP-ID-11` unmanaged proof) |
 | `OP-WORK-10` | `worker.cancel` | `new` | `cutover` | `state-idempotent` | Dispatcher → Local Worker | Local `stdin` cancel frame + cleanup deadline |
+| `OP-WORK-11` | `merge.check` | `new` | `later` | `local-one-use-handoff` | Dispatcher ↔ Local Worker | Local `stdin`/`stdout` (no `leaseId`) |
 
 ### Boundary 6: Consequential actions
 
@@ -166,13 +181,14 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-EFF-07` | `grant.propagate` | `new` | `cutover` | `state-idempotent` | Hub Directory → Partitions & Feeds | Internal ordered transaction + `grant.changed` / `scopeInvalidation` |
 | `OP-EFF-08` | `effect.abandon` | `new` | `cutover` | `keyed-replay` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/abandon` (`host`) |
 | `OP-EFF-09` | `effect.escalate` | `new` | `cutover` | `keyed-replay` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/escalate` (`host`) |
+| `OP-EFF-10` | `merge.send` | `new` | `later` | `at-most-once-no-retry` | Trusted Publisher → Hub | `POST /v1/merge/send` (`host`) |
 
 ### Boundary 7: Extensions
 
 | ID | Kind / Verb | Disposition | Scope | Idempotency | Direction | Transport / Route |
 | --- | --- | --- | --- | --- | --- | --- |
-| `OP-EXT-01` | `chat.slack.notify` | `retained` | `cutover` | `keyed-replay` | Hub / Owner Host → Slack Webhook | Governed outbound HTTPS (`ADR-0021`) |
-| `OP-EXT-02` | `chat.slack.action` | `retained` | `cutover` | `keyed-replay` | Slack Socket Mode → Hub Chat Bridge | Outbound Socket Mode (`ADR-0022`) |
+| `OP-EXT-01` | `chat.slack.notify` | `retained` | `later` | `keyed-replay` | Hub / Owner Host → Slack Webhook | Governed outbound HTTPS (`ADR-0021`) |
+| `OP-EXT-02` | `chat.slack.action` | `retained` | `later` | `keyed-replay` | Slack Socket Mode → Hub Chat Bridge | Outbound Socket Mode (`ADR-0022`) |
 | `OP-EXT-03` | `outbound.webhook.deliver` | `new` | `later` | `keyed-replay` | Hub → External HTTPS Receiver | Governed signed HTTPS + pinned DNS |
 | `OP-EXT-04` | `outbound.webhook.callback` | `new` | `later` | `keyed-replay` | External Receiver → Hub | `POST /webhooks/callback/:subscriptionId` (`webhooks`) |
 | `OP-EXT-05` | `slot.pool.acquire` | `new` | `later` | `keyed-replay` | Dispatcher → Hub | `POST /v1/slot/acquire` (`host`, `slot-pools-v1`) |
@@ -210,7 +226,7 @@ retirement:
 | Draft pull request creation & mark-ready transition (`mark-ready.ts`) | Pickup creates a draft PR via `OP-EFF-01`–`OP-EFF-04` (`forge.write` `action: "pr-open"`, creating draft by default); drive promotes a ready PR via `OP-EFF-01`–`OP-EFF-04` (`forge.write` `action: "pr-ready"`) so draft-skipping reviewers run | `replaced` |
 | Stalled pickup detection & retry | Hub evaluator monitors pickup lease/deadline and schedules `OP-HOST-01` (`work.offered` `pickup`) or `OP-HOST-10` (`duty.notice`) | `replaced` |
 | Batch pickups (`work-batch`) | Hub evaluator groups eligible same-area batchable items per policy and emits `OP-HOST-01` (`work.offered` `pickup`) with multi-item `target.subjects[]` serialized under shared tracker-item exclusivity | `replaced` |
-| Release gates & release-tag / final-park observation | Hub observes release tags and final-park comments centrally (`OP-SRC-01`, `OP-SRC-03`) and triggers `OP-HOST-16` (`duty.maintenance` `followup-settle` / `release-tag`) | `replaced` |
+| Release gates & release-tag / final-park observation | Hub observes release tags and final-park comments centrally (`OP-SRC-01`, `OP-SRC-03`) and triggers `OP-HOST-16` (`duty.maintenance` `followup-settle` / `release-tag`); the counted re-run of a releasing commit's failed checks is `OP-EFF-01`–`OP-EFF-04` (`forge.write` `rerun-checks`) under the `release-tag` duty's `ownerLeaseId` + `ownerGeneration`, one reservation per failed `runId` naming `headSha`, `runId`, `runAttempt` and `authorizedReruns` (no `prNumber` for a releasing commit), admitted while `runAttempt <= authorizedReruns`; each counted authorization (a `gates` answer or a steward record) pins `authorizedReruns` to the run's observed attempt, so it admits exactly one more re-run of each failed run, and none is reserved where the release decision offers no re-run (`OP-HOST-16` item 7) | `replaced` |
 | Red-base detection & check (`red-base-check`) | Hub observes default-branch CI failure (`OP-SRC-01` / `OP-SRC-07`), holds affected pickups/rearms, and offers `OP-HOST-16` (`dutyKind: "red-base-check"`) → `OP-WORK-07` (`owner.duty`) | `replaced` |
 | Steward records submission (`steward-records.md`) | Record schemas unchanged; in managed mode the steward worker emits submissions inside `owner.duty.proposed` (`OP-WORK-07`) and the owner publisher validates and executes each via `OP-EFF-01`–`OP-EFF-04` (including `rerun-checks` on `forge.write`) | `replaced` |
 | Notices (`duty.notice`), label projection (`duty.labels`), reflection routing (`duty.reflection`), `epic-accept` (`duty.epic-accept`), `progress-review` & `conflict-rate-refresh` | Hub-scheduled targeted `duty.offered` (`OP-HOST-10`–`OP-HOST-16`) under live `ownerLeaseId` | `replaced` |

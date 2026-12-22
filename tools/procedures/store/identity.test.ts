@@ -38,9 +38,7 @@ describe("normalization", () => {
   it("reads one scope however its path is spelled", () => {
     expect(normalizeScope("./services//example/")).toBe("services/example");
     expect(normalizeScope("services\\example")).toBe("services/example");
-    expect(normalizeScope("  progress_review.enabled ")).toBe(
-      "progress_review.enabled",
-    );
+    expect(normalizeScope("  receipts ")).toBe("receipts");
     for (const root of [".", "./", "/", ""])
       expect(normalizeScope(root)).toBe(".");
     expect(normalizeScope("A")).not.toBe(normalizeScope("a"));

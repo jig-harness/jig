@@ -1,0 +1,99 @@
+{
+  "cases": [
+    {
+      "id": "github-header-is-not-authentication",
+      "title": "An unsigned delivery ID does not authenticate a GitHub payload.",
+      "operation": {
+        "opId": "OP-SRC-01",
+        "kind": "webhook.github",
+        "version": 1,
+        "audience": "webhooks"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-src-01--webhookgithub-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {
+        "signatureVerified": false,
+        "deliveryId": "fixture-delivery"
+      },
+      "request": {
+        "body": {
+          "repository": {
+            "full_name": "sandbox/app"
+          },
+          "action": "opened"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "payload": {
+            "code": "unauthorized",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "source.invalidate"]
+      }
+    },
+    {
+      "id": "linear-stale-signed-body",
+      "title": "A recent unsigned delivery header does not make an old signed payload fresh.",
+      "operation": {
+        "opId": "OP-SRC-02",
+        "kind": "webhook.linear",
+        "version": 1,
+        "audience": "webhooks"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-src-02--webhooklinear-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {
+        "signatureVerified": true,
+        "deliveryId": "fixture-delivery",
+        "headerTimestamp": 1765900500000
+      },
+      "request": {
+        "body": {
+          "webhookTimestamp": 1765900199000,
+          "type": "Issue",
+          "action": "update",
+          "data": {
+            "id": "issue-7"
+          }
+        }
+      },
+      "expect": {
+        "status": 401,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "payload": {
+            "code": "unauthorized",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "source.invalidate"]
+      }
+    }
+  ]
+}

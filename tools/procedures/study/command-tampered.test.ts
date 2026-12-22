@@ -29,7 +29,7 @@ describe("a sealed study", () => {
       );
       const before = readFileSync(object);
       const other = documented({
-        "progress_review.enabled": "`false`; another text",
+        receipts: "`false`; another text",
       });
       rmSync(object);
       writeFileSync(

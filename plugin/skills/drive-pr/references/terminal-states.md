@@ -84,7 +84,7 @@ from it says so, since the numbers were then read off a remote-tracking ref of
 unknown age. In an ordinary round, `overlapCount` rather than `behind` is the
 predicate for a piggyback base merge. A CI-repair round instead synchronizes
 any advanced base before reproducing the failure, so its local validation uses
-the same gates and configuration as CI. `scripts/lib/base-drift.ts` defines
+the same gates and configuration as CI. `shared/drive/base-drift.ts` defines
 the fields.
 
 Every count under `work` is **`null` when `evaluate()` never measured it**, and a
@@ -247,7 +247,7 @@ pre-unlabel watermark, plus an overall green non-reviewer-CI verdict. Until
 then the PR remains visibly held/non-green and
 the PR-global `verifiedSha` does not advance. A label re-added by anyone is
 adopted and removed the same way: the label is a CI cost setting, and a
-person stops a drive with `bun "<skill-dir>/scripts/drives.ts" --stop <PR>`,
+person stops a drive with `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --stop <PR>`,
 not with it.
 
 All of these, simultaneously (1 and 2 only where the repository names an AI
@@ -342,7 +342,7 @@ the reviewer is one.
 Override for another reviewer:
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --env DRIVE_PR_REVIEWER_APP some-other-review-app --env DRIVE_PR_SHA_MARKER reviewed-sha -- bun "<skill-dir>/scripts/drive-status.ts" 123 --json
+bun "<skill-dir>/../../shared/command.ts" --env DRIVE_PR_REVIEWER_APP some-other-review-app --env DRIVE_PR_SHA_MARKER reviewed-sha -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-status 123 --json
 ```
 
 ## The stranded-check-run bypass
@@ -373,7 +373,7 @@ past the block **only** when all of the following hold:
    enough, the same rule the main-line reviewed-SHA gate applies; a marker
    naming an _older_ head means the review really is still running, and the
    block stays.
-2. Its `ai-review-round` is **strictly greater** than `bun "<skill-dir>/scripts/drive-state.ts" rounds
+2. Its `ai-review-round` is **strictly greater** than `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state rounds
 <PR>` — the count of heads _this drive_ has already dispatched a round for.
    **This is weaker than it reads, and deliberately kept anyway.** The two
    counters answer different questions: `rounds` is per-drive and restarts at
@@ -443,7 +443,7 @@ report identical to an ordinary clean completion.
 Deliberately NOT covered: a check-run that is `in_progress` with no sticky at
 all, one whose sticky names an earlier head, and one whose sticky predates the
 run's own start (a re-run on an unchanged head), all keep blocking (see mode
-2c in `__tests__/drive-pr-status-convergence-evidence.test.ts`) — the bypass must not race a review
+2c in `drive-pr-status-convergence-evidence.test.ts`) — the bypass must not race a review
 that is genuinely still running. Also not built: naming the stall itself (a
 `REVIEWER_STALLED` state once a check-run has been `in_progress` past some
 multiple of its observed duration). Opt-in `JIG_TRACE` spans record drive and
@@ -476,12 +476,12 @@ reviewer deployed differently needs a floor derived from its own repair path.
 
 Each of these is an observed way for a status check to report [`CONVERGED`](../../../protocol/drive-exits.md)
 "converged" while findings are live. Each has a
-probe in the `<skill-dir>/__tests__/drive-pr-*.test.ts` suite.
+probe in the `drive-pr-*.test.ts` suite.
 
 ### 1. Summary-only findings create no thread
 
 The reviewer emits findings it cannot anchor to a diff line in its sticky
-comment — in the `ai-review-backlog` blob, or as body bullets whose path never
+comment — in the `ai-review-backlog` blob (its [sticky backlog](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#sticky-backlog)), or as body bullets whose path never
 received an inline comment. Thread count is `0` while a real medium finding is
 live, and there is no `threadId` to reply to.
 
@@ -584,7 +584,7 @@ ever said" the same observation. That state reports [`AWAITING_REVIEWER`](../../
 Once the only unresolved threads await a human, the loop wakes, re-enumerates
 the same undeferrable threads, discovers nothing it may act on, and burns turns.
 
-**Guard**: `bun "<skill-dir>/scripts/drive-state.ts" park` records the item under
+**Guard**: `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state park` records the item under
 one of the registry's decision classes (`--class`) with its checked `ParkedDecision` JSON on
 stdin, and refuses a park without them; parked items stop counting as live
 work, the drive works everything else to its end, and then reaches
@@ -621,7 +621,7 @@ worth exactly what the mandatory pre-push gates behind it are worth.
 
 ### 8. Unbounded spinning
 
-**Guard**: `bun "<skill-dir>/scripts/drive.ts" --max-rounds` (default `drive.max_rounds`, else 10). Hitting it reports [`MAX_ROUNDS`](../../../protocol/drive-exits.md) with an
+**Guard**: `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive --max-rounds` (default `drive.max_rounds`, else 10). Hitting it reports [`MAX_ROUNDS`](../../../protocol/drive-exits.md) with an
 explicit non-convergence report naming the state that was still live — not a
 quiet stop that reads like success. The budget is `--max-rounds` plus the
 rounds a re-arm granted (`roundsGranted`, `lib/state/round-grant.ts`): a
@@ -728,7 +728,7 @@ firing over a pass that _had_ worked:
   — or commit and push, while the API head this gate read is still stale — with
   every other field standing, and the report would then state, falsely, that
   nothing was pushed. Note what _measured_ excludes: a caller-supplied
-  `bun "<skill-dir>/scripts/drive-status.ts" --head SHA` (`localSource: flag`) is an assertion about one
+  `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-status --head SHA` (`localSource: flag`) is an assertion about one
   instant, not a continuing measurement, so a driver forwarding one frozen value
   to every gate would see a local head that never moves however much the pass
   pushes. `drive.ts` therefore has no `--head` to forward — it drives the tree
@@ -835,13 +835,19 @@ write is made only for the driver acquisition that still holds the PR's
 lock, so a child that outlived its driver writes nothing, and each write is
 rebuilt from the state and the claims of the newest read. The driver's last
 write marks it stopped, naming its exit, on a returned exit and on a thrown
-refusal. Once a driver's shutdown begins it starts no new command, so a stop
-writes from outside it (`lib/ledger-stop.ts`): `drives.ts`'s `--stop` marks
-the ledger stopped once the driver and its captured pass tree are witnessed
-gone, and `--stop` or `--doctor` against the driver record a driver marks
-released as it releases its locks (in the drive database's `driver_records`
-table), does the same, which is the recovery after a signal stop or a
-last write that failed. `--doctor` therefore writes: it reconciles released
+refusal. Once a driver's shutdown begins it starts no new command but those
+of a ledger write already under way and of that last write, which a signal
+gives 10 seconds once the pass tree is witnessed gone. A signal that cuts
+off a stop's write attempts its own last write once the pass tree is
+witnessed gone, naming no exit. A driver that keeps its locks, since a pass
+may still act, writes that instead and stays `running`; a write of that
+answer that does not land keeps the retained decision in the driver record,
+and the next `--stop` or `--doctor` publishes it. A person's stop is written from outside the driver
+(`lib/ledger-stop.ts`): `drives.ts`'s `--stop` marks the ledger stopped once
+the driver and its captured pass tree are witnessed gone. `--stop` or
+`--doctor` against the driver record a driver marks released as it releases
+its locks (in the drive database's `driver_records` table) does the same,
+which is the recovery after a last write that did not land. `--doctor` therefore writes: it reconciles released
 local acquisitions whose driver is gone, preserving any recorded person's
 stop and leaving a successor's ledger untouched. It uses a temporary recovery
 session and releases only that session's PR and tree leases when the write
@@ -871,8 +877,9 @@ no claim in force from another clone past its recorded position, its own
 claim arbitrated as the live driver arbitrates it, re-checked against every
 read the write is built from, and leaves any other ledger as it is, saying
 so. Until one
-runs in that clone, a dead driver's ledger keeps saying "running" until its
-heartbeat ages past the lease window. The body is cut to the forge's 65,536 limit by dropping
+runs in that clone, a dead driver's ledger keeps saying "running", and it
+counts as dead once its heartbeat is past the [lease window](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#lease-window), or at once for a
+reader on the driver's own host that shows its run ended. The body is cut to the forge's 65,536 limit by dropping
 held items' outcomes first, the narrative second and the visible list of
 parked decisions third; a parked decision is never dropped from the data, so
 a ledger that still does not fit is not written, and says so. A canonical
@@ -908,7 +915,7 @@ clone and an unserialised read-modify-write silently drops one driver's parked
 decision. And a stored state that exists but does not parse is **indeterminate**,
 never a fresh drive: it is preserved as found and every command refuses, since
 substituting empty state there discards the parked decisions and the round
-budget the state exists to carry. `bun "<skill-dir>/scripts/drive-state.ts" reset <PR>` is the deliberate
+budget the state exists to carry. `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state reset <PR>` is the deliberate
 way out.
 
 A held item's per-key claim (below) has its own, separate staleness knob —
@@ -1087,8 +1094,8 @@ conflict repair while unanswered items stay parked; the `wide` autonomy
 exception may also unpark `escalated` items nobody has answered. Any person's
 answer, including a disputed answer, prevents a provisional decision.
 A comment the drive itself writes (one
-opening with an outcome token, or carrying a hidden marker other than the
-record of an answer `jig send` wrote) is never an answer.
+opening with an outcome token, or carrying a hidden marker other than an
+answer's record) is never an answer.
 
 Replacing a driver that still holds its locks is a **takeover**,
 `drive.ts` with `--take-over`, decided before any lock is taken by the holder's
@@ -1110,8 +1117,8 @@ clean tree, and
 the takeover is admitted as the plain arm's lock recovery is; an existing tree
 that is unregistered or cannot be inspected stays `UNKNOWN` and is refused. Every other holder is
 refused with [the lock or lease refusal](../../../protocol/drive-exits.md), naming the verdict. With an empty lock the drive
-ledger decides: another clone's driver past the lease window is taken over by
-a claim; this tree's own driver that the ledger still names `running` is
+ledger decides: another clone's driver past the lease window, or whose run this host shows
+ended, is taken over by a claim; this tree's own driver that the ledger still names `running` is
 admitted as `DEAD` (it released its locks as it ended without writing its
 stop, and what it left is this tree's, settled as any re-arm settles it);
 this clone's driver in another tree is a usage refusal, naming that tree, whose
@@ -1137,9 +1144,12 @@ and no lock is shared, so the takeover goes through the ledger.
 
 When no driver of this clone holds the drive, `--take-over` reads the ledger:
 it is admitted (verdict `STALE`) only when the ledger names a running driver
-in another clone whose heartbeat is older than the lease window, the doctor's
-stall threshold (`stallThresholdMs`, the same floor that keeps an honest long
-round from reading `WEDGED`); a fresher heartbeat refuses with [the lock or lease refusal](../../../protocol/drive-exits.md).
+in another clone whose heartbeat is older than the lease window its ledger
+gives it (`lib/ledger-window.ts`: three beats where the ledger declares its
+driver's beat, else the doctor's stall threshold, `stallThresholdMs`, the same
+floor that keeps an honest long round from reading `WEDGED`), or (verdict
+`DEAD`) when this host shows that driver's run ended; otherwise it refuses with
+[the lock or lease refusal](../../../protocol/drive-exits.md), naming when a takeover becomes possible.
 With no running driver elsewhere, a ledger naming this tree's own driver
 running is a `DEAD` takeover, and this clone's driver in another tree, or no
 running driver at all, is a usage refusal. Once it holds its locks the taker
@@ -1158,8 +1168,8 @@ a driver continuing its own clone's ledger, the position that ledger
 records; a claim in force from another clone past that recorded position
 (posted while this clone was away) makes the continuation post a claim of
 its own, arbitrated as above, rather than adopt the newer claim as its
-position. At every round boundary, and again before every pass it spawns,
-review or repair, the driver reads the claims and reports [`TAKEN_OVER`](../../../protocol/drive-exits.md)
+position. At every beat and round boundary, and again before every pass it
+spawns, review or repair, the driver reads the claims and reports [`TAKEN_OVER`](../../../protocol/drive-exits.md)
 when a claim in force from another clone is newer than that position, or,
 for a driver that took the drive by its own claim, when another clone's
 earlier claim on the same generation shows up after a lagging read hid it.
@@ -1167,8 +1177,8 @@ A write from a pass of that driver (a park) is skipped for the same
 reasons, and so is any write from a process whose driver no longer holds
 the PR's lock, checked again on every rebuild of the write. A driver that
 exits with its locks retained (an unwitnessed `PASS_DEADLINE`) leaves the
-ledger naming it running, so another clone is admitted only once its
-heartbeat passes the lease window. A driver that retains its locks after an
+ledger naming it running, with the reason (`retained`) and no beat, so another
+clone is admitted only once its heartbeat passes the long lease window. A driver that retains its locks after an
 unanswered post-pass process scan records a stopped ledger with the read
 failure. The original clone rechecks the retained pass before replacing its
 locks. Other clones refuse the recorded stop. The arbitration holds only once
@@ -1201,7 +1211,7 @@ process probe for a remote holder's check.
 The remote form uses the lease's **own recorded** `platform`, rather than the
 reader's platform. When the writer recorded no platform, the refusal names
 the pid and host and asks for that host's process check rather than guessing a
-command. `pidCheckCommand` in `lib/proc.ts`
+command. `pidCheckCommand` in `shared/drive/proc.ts`
 owns all of that and `leaseLivenessHint` in `lib/state/lease.ts` owns the
 wording, so the two refusal sites cannot drift. The readers take nothing: the
 session being refused is the one that most needs to see the state and the lease
@@ -1327,7 +1337,7 @@ same-actor concurrency this whole mechanism closes. Flooring the window is
 sufficient on its own: the quantity an admission token would have to fence
 against is bounded, so it can simply be out-waited.
 
-`bun "<skill-dir>/scripts/drive-state.ts" clear-lease [PR]` is the way out for a human taking over from a
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state clear-lease [PR]` is the way out for a human taking over from a
 session they know is gone; it reports the record it dropped, so the evidence for
 whether that was right survives the override. `lease [PR]` reads it without
 changing anything, and `reset [PR]` sweeps the PR's leases from every tree — the
@@ -1358,7 +1368,7 @@ A live Ready-mark claim also refuses reset with exit `9`, regardless of the
 session that owns it: the remote Ready transition may still be in flight or
 its outcome unconfirmed. Confirm the owning mark-ready process has ended
 and reconcile the remote outcome before releasing it with
-`bun "<skill-dir>/scripts/drive-state.ts" release-ready-mark <PR>`, or wait for
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state release-ready-mark <PR>`, or wait for
 `DRIVE_PR_CLAIM_STALE_MIN` after its last renewal. Reset removes a stale claim.
 
 The caller's _own_ live session lease is preserved too but does not trigger the refusal:
@@ -1534,7 +1544,7 @@ A tree in **another clone** has no lease here to read, so the same question
 is put to the drive ledger instead: at arm, while the ledger names a running
 driver in another clone, `drive.ts` refuses with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../../protocol/drive-exits.md), naming the age of
 that driver's heartbeat and, once it is past the lease window, printing the
-`--take-over` command (§ Picking up a stopped drive).
+`--take-over` command; a driver this host shows gone counts as stopped (§ Picking up a stopped drive).
 
 A runtime with **no session identity** is inside the gate rather than outside it. It claims a record whose `holder` is the _working tree_ rather than a
 session — the cross-tree question needs a tree, not a pid, and `actor.ts` already
@@ -1561,7 +1571,7 @@ spawns each sessionless pass, and therefore the only process that knows when it
 will spawn no further one (`drive-pr`'s own `drive.ts` never needs this: it
 exports `$DRIVE_PR_SESSION`, so a drive it runs is ladder tier 1 and never
 sessionless in the first place). At the terminal exits of that loop it spawns
-`scripts/release-sessionless-lease.ts`, the same cross-skill shape, and for the
+`harness:skills/drive-pr/release-sessionless-lease.ts`, the same cross-skill shape, and for the
 same reasons, as `assert-post-allowed.ts` — a spawn of this skill's own
 executable rather than an import of `lib/state/lease.ts`, since
 `resolve-review-comments` is usable standalone, in repositories that have no
@@ -2308,7 +2318,7 @@ recovers every one of these eventually, on its own; the gap this closes is the
 "eventually" for however long a PR's gate happens to stay stuck, which nothing
 bounds.
 
-**Guard**: `bun "<skill-dir>/scripts/reconcile-replied-threads.ts" [PR...] [--all-open] [--dry-run]`
+**Guard**: `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr reconcile-replied-threads [PR...] [--all-open] [--dry-run]`
 mirrors `triage-thread.ts`'s own inline reconciliation predicate (SKILL.md § 3) — a trusted
 (a verified repository writer or the signed-in credential) author's last _qualifying_ comment on an
 unresolved, non-truncated thread opening with a bold outcome token (not
@@ -2321,7 +2331,7 @@ claims and get resolved immediately (releasing any stale prior fix-dependent
 hold for the same thread — a trusted author can supersede their own earlier
 `accepted`/`moot` reply with a merit outcome, and a hold left standing after
 that would have step 6 later try to resolve an already-resolved thread);
-`accepted` / `moot` are fix-dependent and get re-held via `bun "<skill-dir>/scripts/drive-state.ts" hold
+`accepted` / `moot` are fix-dependent and get re-held via `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state hold
 --unconfirmed --comment-url <url>` (insert-if-absent by key, outcome, **and**
 the qualifying comment's own permalink — required and recorded on the
 ordinary, live-pass-confirmed `hold` path too, so a later comment that
@@ -2432,19 +2442,23 @@ scripts matter as much as the status path a round's judgement depends on:
 load-bearing safety check that must not be an unbounded call.
 
 That universal claim is **mechanized, not asserted** —
-`__tests__/drive-pr-proc.test.ts` sweeps every `scripts/**/*.ts` under
-drive-pr and resolve-review-comments for a spawn of `gh` outside each root's
-sanctioned chokepoints, and asserts that no shell script (`.sh`) exists under
-either root. It is a test because, merely stated, a claim like this drifts:
+`drive-pr-proc.test.ts` sweeps every `harness:skills/drive-pr/**/*.ts` under
+drive-pr and resolve-review-comments, and the shared modules those scripts
+call (`shared/drive/` and `shared/review-threads/`), for a spawn of `gh`
+outside the sanctioned chokepoints, and asserts that no shell script (`.sh`)
+exists under either root. It is a test because, merely stated, a claim like this drifts:
 one migration can leave a single read on raw `gh` while the documentation
 still claims otherwise, and a raw call degrades to an unbounded one wherever
 the platform has no `timeout` utility (stock macOS).
 
 Three properties make it a guard rather than a gesture:
 
-- **Only the chokepoints are exempt** — `lib/proc.ts` for drive-pr, where
-  `ghCall()` carries the deadline; `lib/gh.ts` and `lib/proc.ts` for
-  resolve-review-comments. Nothing else, `summary-findings.ts` included: it
+- **Only the chokepoints are exempt** — `shared/drive/proc.ts` for drive-pr, where
+  `ghCall()` carries the deadline; `shared/review-threads/gh.ts` (the
+  straight-line scripts' spawn-print-exit helper) and `shared/drive/proc.ts`
+  (the polling scripts' deadline runner) for resolve-review-comments. Both
+  helpers now live in shared code, one source packaged at build time into
+  each installation. Nothing else, `summary-findings.ts` included: it
   goes through the chokepoint rather than a kill timer of its own over
   `Bun.spawn`, which would also make the documented `node` entry point
   unusable. A companion probe asserts the pattern matches each chokepoint's
@@ -2466,7 +2480,7 @@ Three properties make it a guard rather than a gesture:
 Each of those is pinned by its own mutation probe, so a typo in the pattern or
 the walker cannot make the sweep vacuously green.
 
-The deadline lives in **one** place, `scripts/lib/proc.ts`: the timer runs in
+The deadline lives in **one** place, `shared/drive/proc.ts`: the timer runs in
 the same process that spawned the child, so there is no external binary
 (coreutils `timeout`) to depend on and no watchdog to outlive the script. A
 shell background-and-`kill` watchdog would fire `kill` at a reused PID — it
@@ -2720,7 +2734,7 @@ ever settle" trade § 15 measured and declined.
 
 ## The context-economy dial (`--handoff-at`)
 
-`bun "<skill-dir>/scripts/drive.ts" --handoff-at <pct|never>` sets when the driving session should hand off
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive --handoff-at <pct|never>` sets when the driving session should hand off
 rather than degrade, and exports it to the pass as `$DRIVE_PR_HANDOFF_AT`.
 `50` is the default; `75` and `never` trade late-session quality for fewer
 session boundaries. `careful` / `eager` / `continuous` are aliases for `50` /
@@ -2742,7 +2756,7 @@ large enough to strain a single context, the interactive `/loop /jig:drive-pr --
 where one session spans rounds, and `never`, whose point is surviving compaction
 _within_ a round.
 
-`never` is **gated** on the held batch above: `drive.ts` probes `bun "<skill-dir>/scripts/drive-state.ts"
+`never` is **gated** on the held batch above: `drive.ts` probes `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state
 held-keys` and refuses (exit `2`) if it is unavailable — an older or vendored
 `drive-state.ts`, or state this driver cannot read. Running continuously is
 precisely the case where a mid-round compaction is expected, so the setting whose
@@ -2762,7 +2776,7 @@ Unlike context usage, this one is observable: the session transcript records
 every round-trip, and distinct `requestId`s since the last real user message
 count them. The plugin ships the counter as an agent-runtime hook,
 `<plugin-dir>/hooks/turn-budget-guard.ts`, registered by `hooks/hooks.json`
-(under Codex, by an entry `jig upgrade` writes into the Codex home) to run
+(under Codex, by an entry the harness's `jig install` writes into the Codex home) to run
 before every tool call: it counts those ids off the transcript since its
 last call and injects a wrap-up instruction once the count is within a margin
 of the cap, 50 turns under a cap of 1000, with one later reminder when half
@@ -2776,7 +2790,7 @@ leaves Codex running. Keep the pass deadline enabled for a Codex pass.
 
 **When Claude Code receives a wrap-up warning mid-drive, the round is over.** Finish only the
 step in flight — a push already underway, a reply already promised — then
-`bun "<skill-dir>/scripts/drive-state.ts" handoff [PR]`, report, and end the turn. Starting another
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state handoff [PR]`, report, and end the turn. Starting another
 triage-fix-validate cycle inside the margin buys one more finding and risks
 losing the handoff for the whole round.
 

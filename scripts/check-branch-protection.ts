@@ -25,7 +25,7 @@
 // add, not a payload.
 //
 // Reading and combining classic protection and rulesets is the changelog
-// skill's (plugin/skills/changelog/scripts/github-rules.ts), which its
+// skill's (packages/harness/src/skills/changelog/github-rules.ts), which its
 // release-access check reads the same way; this file adds its compatibility
 // report and remediation to the registry policy.
 import { readFileSync } from "node:fs";
@@ -47,7 +47,7 @@ import {
   type RulesetView,
   readBranch,
   sourceOf,
-} from "../plugin/skills/changelog/scripts/github-rules.ts";
+} from "../packages/harness/src/skills/changelog/github-rules.ts";
 
 function object(value: unknown): value is Json {
   return value !== null && typeof value === "object" && !Array.isArray(value);

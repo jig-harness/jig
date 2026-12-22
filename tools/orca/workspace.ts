@@ -40,7 +40,7 @@ import {
   COMMAND_ALLOWANCE,
   HOOK_TIMEOUT_MS,
   OPEN_LIMIT_MS,
-} from "../../plugin/shared/orca-workspace/limits.ts";
+} from "../../packages/harness/src/shared/orca-workspace/limits.ts";
 import {
   attachBranch,
   chooseBranch,
@@ -49,7 +49,7 @@ import {
   type OrcaWorktree,
   repoOf,
   setWorktree,
-} from "../../plugin/shared/orca-workspace/open.ts";
+} from "../../packages/harness/src/shared/orca-workspace/open.ts";
 import {
   assertBranchName,
   assertLinkedWorktree,
@@ -58,7 +58,7 @@ import {
 import {
   type RemovalSteps,
   removeThroughOrca,
-} from "../../plugin/gc/worktree-removal.ts";
+} from "../../packages/harness/src/gc/worktree-removal.ts";
 import { ok } from "../../plugin/shared/outcome.ts";
 import { KICKOFF_KEY } from "../herdr/kickoff.ts";
 import { PARK_TIMEOUT_MS, parkJournal } from "../herdr/lifecycle.ts";
@@ -437,8 +437,7 @@ function parseTarget(values: { environment?: string; ssh?: string }): Target {
 
 /**
  * The `open` command line for these options and target, as `parseOpen` reads
- * it back: what a caller that runs this tool as a process (the launcher's
- * Orca provider) hands it.
+ * it back: what a caller that runs this tool as a process hands it.
  */
 export function openArgs(options: OpenOptions, target: Target = {}): string[] {
   const optional = (flag: string, value: string | undefined) =>

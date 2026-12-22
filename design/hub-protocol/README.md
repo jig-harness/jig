@@ -30,7 +30,7 @@ definitions and verified accepted and rejected message fixtures. It refines
 | [catalog.md](catalog.md) | Master operation index across all seven boundaries, field legend, surviving tick-duty parity mapping and explicit cutover retirements |
 | [catalog-identity-and-sources.md](catalog-identity-and-sources.md) | Detailed specifications for Boundary 1 (Identity and management, including CLI/MCP viewer tokens and unmanaged mode registry), Boundary 2 (Source systems and hub) and Boundary 3 (Dashboard, CLI and MCP) |
 | [catalog-host-and-worker.md](catalog-host-and-worker.md) | Detailed specifications for Boundary 4 (Hub and dispatcher, including resync, held-state recovery, decline and surviving owner-lease duties) and Boundary 5 (Plugin, harness and worker) |
-| [catalog-effects-and-extensions.md](catalog-effects-and-extensions.md) | Detailed specifications for Boundary 6 (Consequential actions, unified `effect.*`, abandon, escalate and admin-only resolution) and Boundary 7 (Cutover Slack and post-cutover extensions including hierarchical teams) |
+| [catalog-effects-and-extensions.md](catalog-effects-and-extensions.md) | Detailed specifications for Boundary 6 (Consequential actions, unified `effect.*`, abandon, escalate and admin-only resolution) and Boundary 7 (Post-cutover extensions including Slack chat and hierarchical teams) |
 | [ordering-and-recovery.md](ordering-and-recovery.md) | Identifier taxonomy, serialized write-ahead recovery log, canonical digests, attempt/effect state machines, incarnation restart, restore fence and writer exclusion at cutover |
 | [traces.md](traces.md) | Annotated, schema-verified end-to-end transition traces for conflict repair, lost launch/push admission replies, definite post-handoff refusal, viewer invalidation, hub restore and signed post-revocation leave |
 | [verification-matrix.md](verification-matrix.md) | Per-operation risk classification, design-time vs implementation-time obligations, cross-operation Quint/Lean obligations and unverified assumptions |
@@ -38,6 +38,8 @@ definitions and verified accepted and rejected message fixtures. It refines
 | [typebox-blueprint.md](typebox-blueprint.md) | Complete portable TypeBox schema definitions ready for `packages/protocol` (design-only; adds no dependency) |
 | `schemas/*.schema.json` | Complete strict Draft 2020-12 JSON Schemas derived 1-to-1 from the blueprint |
 | `fixtures/accepted/` and `fixtures/rejected/` | Concrete valid and hostile message fixtures checked against `schemas/*.schema.json` and `traces.md` by [`tools/design/verify-hub-protocol.ts`](../../tools/design/verify-hub-protocol.ts) |
+| [page-admission-cases.json](page-admission-cases.json) | Regression cases for [review page admission](ordering-and-recovery.md#review-page-admission), each decided at `effect.reserve` and again at `effect.consume` by the [reference model](../../tools/design/hub-page-admission.ts) |
+| [contract-inputs.json](contract-inputs.json) | The [contract input set](../../GLOSSARY.md#contract-input-set): the reviewed inventory, decisions and required regressions. [Recorded digests](../hub-contract-digests) pin each source file and the decisions for the [contract freeze gate](../../GLOSSARY.md#contract-freeze-gate) |
 
 ## Four-listener topology
 
@@ -343,12 +345,13 @@ forges, trackers and third-party readers already depend on:
    `X-Hub-Signature-256`) and `POST /webhooks/linear` (Linear OAuth app,
    `Linear-Signature` + `Linear-Timestamp`) stay compatible with existing
    installations.
-4. **Human personal writes and chat bridge.** Direct browser personal writes
+4. **Human personal writes.** Direct browser personal writes
    ([ADR-0019](../../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md),
    [ADR-0023](../../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md))
-   and the Slack notification webhook / Socket Mode chat bridge
+   remain supported at cutover. Slack notifications and the Socket Mode chat
+   bridge
    ([ADR-0022](../../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md))
-   remain supported at cutover.
+   are deferred past cutover, after the features for teams.
 
 ## Cutover boundary vs deferred capabilities
 
@@ -362,10 +365,12 @@ forges, trackers and third-party readers already depend on:
 | Standalone pinned local harness (`stdin`/`stdout`), all six workflow orders/replies, `worker.cancel`, artifact handover, worker isolation (no `leaseId`), unmanaged local mode with defined registry absence proof | `cutover` | `OP-WORK-01`–`OP-WORK-10` | Retires plugin-cache `plugin/runtime/launcher.ts` |
 | Unified `effect.reserve`, `effect.consume`, `effect.abandon`, `effect.status`, `effect.reconcile` (`confirmed-applied`, `definite-refusal`, `confirmed-absent`), `effect.escalate`, admin-CLI-only `operator-resolved`, `ADR-0030` delegated merge | `cutover` | `OP-EFF-01`–`OP-EFF-09` | Every publication settles via `effect.reconcile`; post-handoff crash never auto-clears push/merge |
 | Raw analytics evidence capture with day-one actor attribution (`sourceSystem`, `externalActorId`, `principalId`), per-model `usage.tokenBreakdown[]`, `appliedContextBundles[]`, and advisory `learningSignals[]` | `cutover` | `OP-HOST-07`, `OP-SRC-05`, `OP-SRC-06` | Enables future team/individual attribution, token/cache economics, and reviewable learnings without backfill |
-| Slack notifications and `ADR-0022` Socket Mode chat bridge | `cutover` | `OP-EXT-01`–`OP-EXT-02` | Retained with its named bridge-identity exception |
+| Slack notifications and `ADR-0022` Socket Mode chat bridge | `later` | `OP-EXT-01`–`OP-EXT-02` | Deferred past cutover, after team features; retains its named bridge-identity exception |
 | Outbound workflow webhooks and signed delivery callbacks | `later` | `OP-EXT-03`–`OP-EXT-04` | Post-cutover extension |
 | Shared account slot pools (`slot-pools-v1`) | `later` | `OP-EXT-05`–`OP-EXT-07` | Managed mode supersedes offline starts (`F[h]`/`G[h]`) |
 | Enterprise IdP human sign-in (GitHub OAuth / OIDC) and host self-enrollment | `later` | `OP-EXT-08`–`OP-EXT-11` | Aligned with `RFC 9421` + `recoveryEpoch` + dual-fingerprint confirmation |
+| A person's dashboard merge wish, withdrawal and status | `later` | `OP-VIEW-16`–`OP-VIEW-18` | Browser only, as specified in [merge-from-dashboard.md](../merge-from-dashboard.md) |
+| The merge check | `later` | `OP-WORK-11` | Worker handoff, as specified in [merge-from-dashboard.md](../merge-from-dashboard.md) |
 | Agent inbox and outbox context messages | `later` | `OP-EXT-12`–`OP-EXT-13` | Context-only; never grants authority |
 | Advanced analytics comparison queries and paged JSON Lines exports | `later` | `OP-EXT-14` | Pinned revision set, cutoff and `grantRevision` |
 | Hierarchical teams (teams containing teams, read-only `"scoped"` manager visibility, point-in-time attribution, IdP/SCIM/GitHub Teams sync) | `later` | `OP-EXT-15` | Cutover keeps three minimal future-proofing hooks below; zero teams tables or routes ship at cutover |
@@ -383,7 +388,9 @@ can be added post-cutover without breaking clients:
 
 1. **Closed read-versus-mutate viewer `capabilities[]`.** `viewer.hello`
    (`OP-VIEW-01`) returns a closed list of granted capability tokens
-   (`work.read`, `health.read`, `fleet.read`, `work.operate`, `fleet.admin`).
+   (`work.read`, `health.read`, `fleet.read`, `work.operate`, `fleet.admin`, `work.merge`).
+   Only a human with a recorded forge login may hold `work.merge`, and the
+   Hub exposes it to their dashboard session.
    Operator mutation endpoints (`OP-VIEW-09`–`OP-VIEW-12`) enforce
    `work.operate`, while central host configuration (`OP-EXT-18`) and host
    ownership/team reassignment (`OP-EXT-19`) enforce `fleet.admin` (plus
@@ -439,7 +446,10 @@ scope:
    `endedAtMs >= startedAtMs`. Tri-state reporting holds strictly: `0` means
    confirmed zero tokens, while omitting `cacheReadTokens`, `cacheWriteTokens`
    or `reasoningTokens` means the provider or harness did not report that
-   sub-bucket (never fabricate `0`). Pairing `tokenBreakdown[]` with
+   sub-bucket (never fabricate `0`). A result with `runEvidence` counts input
+   without cached tokens and output with its reasoning, whichever program ran,
+   and reports a failed or stopped attempt too: `coverage: "partial"` then
+   means at least these counts. Pairing `tokenBreakdown[]` with
    `appliedContextBundles[]` enables token economics and prompt-cache hit-rate
    analysis across models, procedures and scaffolding pins from day one.
 3. **Day-one advisory learning signals (`OP-EXT-17`).** `work.result` and
@@ -592,6 +602,7 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `proposal-mismatch` | `409` | Re-check local artifacts | No | `effect.consume` for a patch publication lacks a matching durable `work.result` proposal (`attempt` + `patchDigest`) (`host`, `effect.*`) |
 | `exclusivity-held` | `409` | Wait / reconcile | No | Source branch or shared tracker item is locked by an active attempt or unresolved `possibly-started`/`running`/`possibly-sent`/`escalated` effect (`host`, `effect.*`) |
 | `already-consumed` | `409` | Query `effect.status` only | No | `effect.consume` or `effect.abandon` called for a reservation already consumed; replay never reissues usable admission (`host`) |
+| `reservation-expired` | `409` | Reserve again under a new `idempotencyKey` | No | `effect.consume` called for a reservation still `reserved` whose 60-second unconsumed expiry has passed (Hub clock at or after its `expiresAtMs`); it was never consumed and admits nothing (`host`) |
 | `reconciliation-proof-invalid` | `409` | Re-sign once against live Hub tip (burn race) or escalate via `effect.escalate`; for a refused `reviewPageResult`, send `launch-exited` again under a new key with a matching result or none | No | `effect.reconcile` lacks valid typed `appliedProof`, `refusalProof`, or verifiable burn/fence proof, or its `launch-exited` carries a `reviewPageResult` that does not match the launch's page, names no page or comes with a non-zero exit (`host`) |
 | `scan-boundary-expired` | `409` | Request new scan boundary | No | Hub-issued `scanBoundaryId` for `intake.inventory` expired or was invalidated (`host`) |
 | `host-conflict` | `409` | No | No | Enrollment redemption collides with an existing host of a different owner or mode (`host`) |
@@ -604,7 +615,7 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `internal-defect` | `500` | No (alert operator) | No | Unexpected defect caught at unit defect boundary; carries `traceId`, never stack or internal detail (all listeners) |
 | `quarantine-active` | `503` | Yes, after `retryMs` | Yes | Hub is in post-restore or startup quarantine (minimum 6 minutes); accepts epoch, hello, status, held-state, feed/resync, work.result, lease.release, effect.status/abandon/reconcile/escalate, and admits no new grants or effects (`host`) |
 | `recovery-paused` | `503` | No (operator recovery required) | No | Independent recovery log or authorization ledger has a gap, missing payload or rollback mismatch; all admissions fail closed (`host`, `feed`, `auth`) |
-| `hub-busy` | `503` | Yes, after `retryMs` | Yes | Admission queue or database writer saturated; signed `retryMs` spreads reconnects (`host`, `feed`) |
+| `hub-busy` | `503` | Yes, after `retryMs` | Yes | Admission queue or database writer saturated, or the Hub has yet to read an announced change of the work an `effect.*` request rests on; signed `retryMs` spreads reconnects (`host`, `feed`) |
 | `dependency-unavailable` | `503` | Yes, after `retryMs` | Yes | Upstream forge, tracker or circuit-broken dependency unavailable; no unsafe fallback (`host`, `feed`, local harness) |
 | `deadline-passed` | `504` | Reconcile before retrying mutations | No | Unit deadline elapsed before durable commit confirmation (`host`, `feed`, local harness) |
 

@@ -2,7 +2,7 @@
  * What the spec resolver will not read or trust: a folder's files one by
  * one, code in the body, an adapter that hangs, and lists that share an id.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -11,7 +11,7 @@ import type { SpecAdapter } from "../spec/adapter.ts";
 import { bodyAdapter } from "../spec/adapters/body.ts";
 import { checkedFiles } from "../spec/files.ts";
 import { checkPath } from "../spec/references.ts";
-import { resolveSpec } from "../spec/resolve.ts";
+import { type Expiry, resolveSpec } from "../spec/resolve.ts";
 import { issue, only, put, scratchRepo, stub } from "./spec-helpers.ts";
 
 describe("a folder reference", () => {
@@ -733,9 +733,21 @@ test("an adapter that does not answer by the deadline is given up on, its signal
   const { root } = scratchRepo("spec-safety-");
   put(root, "notes/a.md", "AC-1 x\n");
   const aborted: string[] = [];
+  // The deadline passes when a call hangs, not after a stretch of the clock a
+  // busy machine could spend on the real work (checking the file) instead.
+  const waiting = new Set<() => void>();
+  const expire: Expiry = () => {
+    let end: (() => void) | undefined;
+    const promise = new Promise<void>((resolve) => {
+      end = resolve;
+      waiting.add(resolve);
+    });
+    return { promise, cancel: () => end && waiting.delete(end) };
+  };
   const hang = (what: string, signal: AbortSignal) =>
     new Promise<never>(() => {
       signal.addEventListener("abort", () => aborted.push(what));
+      for (const end of waiting) end();
     });
   const slowDetect: SpecAdapter = {
     ...stub("slow", "slow"),
@@ -749,6 +761,7 @@ test("an adapter that does not answer by the deadline is given up on, its signal
     registry: [slowDetect, slowRead],
     config: only("slow", "notes"),
     deadlineMs: 50,
+    expire,
   });
   expect(result.sources).toEqual([]);
   expect(result.unresolved).toEqual([
@@ -757,6 +770,51 @@ test("an adapter that does not answer by the deadline is given up on, its signal
   ]);
   expect(aborted.sort()).toEqual(["detect", "read"]);
 });
+
+test("a call without an expiry of its own ends once deadlineMs have passed", async () => {
+  const { root } = scratchRepo("spec-safety-");
+  let wasAborted = false;
+  const called = Promise.withResolvers<void>();
+  const slow: SpecAdapter = {
+    ...stub("slow", "slow"),
+    detect: (_root, signal) =>
+      new Promise<never>(() => {
+        signal.addEventListener("abort", () => {
+          wasAborted = true;
+        });
+        called.resolve();
+      }),
+  };
+  // The test holds the deadline's timer and lets it end by hand, since a pause
+  // of the machine distorts any measured span. The timer is told apart by a
+  // delay nothing else asks for: the runtime's and other tests' timers run on.
+  const deadlineMs = 54_321;
+  const realSetTimeout = globalThis.setTimeout;
+  const held: (() => void)[] = [];
+  using _timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+    callback: () => void,
+    ms?: number,
+    ...args: unknown[]
+  ) => {
+    if (ms !== deadlineMs) return realSetTimeout(callback, ms, ...args);
+    held.push(callback);
+    return 0;
+  }) as unknown as typeof setTimeout);
+  const resolving = resolveSpec(issue(""), root, {
+    registry: [slow],
+    config: only("slow"),
+    deadlineMs,
+  });
+  await called.promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(held).toHaveLength(1);
+  expect(wasAborted).toBe(false);
+  held[0]?.();
+  expect((await resolving).unresolved).toEqual([
+    "slow adapter (could not tell whether its layout is present: no answer within 54.321 seconds)",
+  ]);
+  expect(wasAborted).toBe(true);
+}, 10_000);
 
 test("a source whose lists share an id is refused, since both would get one key", async () => {
   const { root } = scratchRepo("spec-safety-");

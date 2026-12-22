@@ -22,8 +22,8 @@ import {
 import {
   daySpend,
   launchPass,
-} from "../../plugin/shared/outbound/provider-budget.ts";
-import { capDay } from "../../plugin/shared/outbound/provider-money.ts";
+} from "../../packages/harness/src/shared/outbound/provider-budget.ts";
+import { capDay } from "../../packages/harness/src/shared/outbound/provider-money.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import { sha256 } from "./canonical.ts";
 import { CEILINGS } from "./contract.ts";

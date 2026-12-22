@@ -1,0 +1,1099 @@
+{
+  "tag": "v0.442.5",
+  "commit": "09af1be78d28dfd3ad3fda7ebf79c725a465720a",
+  "source": "release artifact 09af1be78d28dfd3ad3fda7ebf79c725a465720a",
+  "digest": "a5086dfb92a4cd41068a0ea9a981c4943b4dfc4cfbacdcaf3eb873ac8a04d898",
+  "files": 2489,
+  "clock": "2026-01-01T00:00:00.000Z",
+  "workflows": [
+    {
+      "id": "agent:review-arbiter",
+      "entry": "review-arbiter",
+      "arguments": [],
+      "result": {
+        "exit": null,
+        "output": "Decides contested PR-review findings (fix-now, rejected, wont-fix, defer, escalate) when the triage rubric does not settle them. Judgment-only; reads anchored code and never edits.\ntools: Read, Grep, Glob",
+        "digest": "c77fe69017e3909bdba3d6572fd2fe024a314b9a12cfdef254aafae2c8170ae4"
+      }
+    },
+    {
+      "id": "cli:ask",
+      "entry": "jig ask",
+      "arguments": [
+        "--all",
+        "--json",
+        "--person",
+        "--settled",
+        "--since",
+        "--thread",
+        "--waiting",
+        "ADDRESS",
+        "KEY"
+      ],
+      "result": {
+        "exit": 0,
+        "output": "Ask a station of the line where it stands: who holds it, its state, what it waits on and its last outcome.\nUsage: jig ask [--json] [--thread] [--since DATE] [--all] [--waiting] [--settled] [--person LOGIN] [ADDRESS] [KEY]\n\nReads the records the station leaves (the drive ledger, the launch claims and follow-up markers on the pull request, the tracker claim, and on this machine the launch records, the outcome log and the drive's own listing) and prints one answer. It writes nothing.\n\n  --json                      Print the answer as one JSON object.\n  --thread                    Add the address's correspondence: requests, questions, answers, launches and outcomes, the newest first cut to a window.\n  --since DATE                With the thread, every entry from this date on.\n  --all                       With the thread, every entry.\n  --waiting                   List every address that waits on a person, from the newest tick's line; no forge or tracker call.\n  --settled                   List what left the line in the last day and how (a person answered, a rule of the tick, the steward, or its facts changed), with the answers that did not settle their need, from the newest tick's line; no forge or tracker call.\n  --person LOGIN              With --waiting or --settled, only entries that name this person's login.\n  ADDRESS                     station@owner/name#key, such as drive@jig-harness/jig#456, or account@host#name for a local provider account. The stations are pickup, drive, followup, steward, account; the repository may be its short name where the dispatch file lists one of that name, or left out inside its checkout.\n  KEY                         The key, where the address leaves it out: drive@jig 456.\n\n",
+        "digest": "ca206c332bd4b4fdb5c011eaa69e6c963f5bdd3c051607d6b0af5254ad8732d1"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig ask [--json] [--thread] [--since DATE] [--all] [--waiting] [--settled] [--person LOGIN] [ADDRESS] [KEY]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "eac9d80183aa75f8dd1ea9969919cd4c80f3916692e22b90214de8fdaf781b4b"
+      }
+    },
+    {
+      "id": "cli:budget",
+      "entry": "jig budget",
+      "arguments": ["--hours", "--json"],
+      "result": {
+        "exit": 0,
+        "output": "Show what outside calls spent, by operation, caller and repository, and each provider account's day against its cap.\nUsage: jig budget [--hours HOURS] [--json]\n\n  --hours HOURS               Hours of totals to show, from 1 to 168; default 24. Hour buckets that overlap the interval are included.\n  --json                      Print balances and operation, caller and repository totals as JSON.\n\n",
+        "digest": "c08f96534bd4a0f896f80dd3f2b31f7f0f13e47843d00c54f79abf3d4dd10b91"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig budget [--hours HOURS] [--json]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "9562490feaf5d1c98c80b0b74929df7248da55f365b28d5625f44fa2facdbcf4"
+      }
+    },
+    {
+      "id": "cli:completion",
+      "entry": "jig completion",
+      "arguments": ["ARG", "SHELL"],
+      "result": {
+        "exit": 0,
+        "output": "Generate shell completion script or provide completions.\nUsage: jig completion [SHELL] [ARG...]\n\nGenerate shell completion script or provide completions.\n\n  SHELL                       Shell type (\"bash\", \"fish\", \"nu\", \"pwsh\", \"zsh\"). Generate completion script when used alone, or provide completions when followed by arguments.\n  ARG                         Command line arguments for completion suggestions (used by shell integration; you usually don't need to provide this).\n\nExamples:\n  Bash:       `eval \"$(jig completion bash)\"`\n  zsh:        `eval \"$(jig completion zsh)\"`\n  fish:       `eval \"$(jig completion fish)\"`\n  PowerShell: `jig completion pwsh > jig-completion.ps1; . ./jig-completion.ps1`\n  Nushell:    `jig completion nu | save jig-completion.nu; source ./jig-completion.nu`\n",
+        "digest": "4bee90e57ea3c2d056461e5601063cbb61efcc2ed72e978a32c588fa49f00899"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Error: Unsupported shell \"--hub-parity-unknown-argument\". Available shells: \"bash\", \"fish\", \"nu\", \"pwsh\", \"zsh\".\n",
+        "digest": "e701d7eacb46e8520a15545d838104a6ffdb847eb91a853e75a869f8b04a1a77"
+      }
+    },
+    {
+      "id": "cli:dispatch",
+      "entry": "jig dispatch",
+      "arguments": ["--apply", "--followup-since", "--json", "--repo"],
+      "result": {
+        "exit": 0,
+        "output": "Say which stages of the delivery loop should be running, and start them.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nReads the tracker, the pull requests' drive ledgers, the running sessions and this machine's launch records for each repository, and prints every action it would take, with the record that wants it and the evidence. Each run writes a receipt.\n\n  result                      Record how a dispatched interactive session ended.\n  report                      Record a dispatched pass's closing report: what it concluded and what comes next.\n  release-owed                Reserve a release's tracker filing or record its item.\n  marker                      Claim a merged pull request's follow-up, check the claim, mark it done, or label it failed.\n  labels                      Create the pull request state labels a repository turns on, or update their descriptions.\n  check                       Check the configuration a tick reads from a repository, for its CI.\n  dashboard                   Serve one page over the outcome log, filtered by time, repository, stage, account and class.\n  log                         Print the outcome log as text, in the order the rows were written.\n  line                        Print the newest tick's line as JSON, as the dashboard's GET /state answers.\n  clear                       Remove a launch record only a person can settle.\n  attach                      Watch a process run's output until it ends, or take the run over.\n  probe                       Read the forge, each Linear scope or Jira's scopes, once for what changed since the last probe, and wake those repositories' ticks.\n  local                       Read this host alone (its gauges, each recorded run's processes, the sessions) and wake the ticks that have something to act on.\n  sweeps                      Count the launches the sweep started that no wake, probe or local loop had brought, and the sweep interval that count supports.\n  capacity                    Report how this host's dispatch accounts, stages and models spent tokens and agent-hours over the last days.\n  --apply                     Start what the machine file (~/.jig/dispatch.yaml) enables for each repository. Without it, the run only reports.\n  --repo PATH                 A repository to read; repeat it for more. Without it, the machine file's repositories, else the current checkout.\n  --followup-since DATE       Start the window that merges owe follow-ups from at this date, for every repository. The last one given wins.\n  --json                      Print the receipt as JSON.\n\n",
+        "digest": "bd261e2f7ae9871b53eaa2576b48c4c0555aedc0ce06160cfedb7b170a125584"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch attach",
+      "entry": "jig dispatch attach",
+      "arguments": ["--take-over", "RECORD"],
+      "result": {
+        "exit": 0,
+        "output": "Watch a process run's output until it ends, or take the run over.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nPrints the run's worktree, account, stage and how long it has run, then follows its output until it ends; interrupting detaches and leaves the run going. --take-over holds the run's target as jig send hold does, stops the run, records its end by: person, and prints the command that resumes the session; running it again after an interruption finishes the take-over. Process runtime only.\n\n  --take-over                 Hold the run's target in your name, stop the run, record its end as yours and print the command that resumes its session.\n  RECORD                      The launch record of the process run.\n\n",
+        "digest": "11c52fe7f1f5115d351d88734b9d0130d16e0f830ce37af9dcfd2d41d7b55b4d"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch capacity",
+      "entry": "jig dispatch capacity",
+      "arguments": ["--ai-review-db", "--days", "--json"],
+      "result": {
+        "exit": 0,
+        "output": "Report how this host's dispatch accounts, stages and models spent tokens and agent-hours over the last days.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nReads this host's dispatch state, tick receipts, machine file, account walls and its accounts' session files, read-only and without any network call, and reports per account (launches, agent-hours a day, the share of ticks at the safety ceiling, walled or weighted 0, startup faults, the quota its program last recorded), per stage (tokens uncached, cache-written, cache-read, output and reasoning, cache hit and models), the launches each pickup brings downstream, how many launches ran at once, and waste findings.\n\n  --days DAYS                 The days the report covers, ending now. Default: \"14\".\n  --ai-review-db PATH         A reviewer's review-usage export (a SQLite file in Jig's jig-review-usage schema) to join as the ai-review stage; repeat it for more.\n  --json                      Print the capacity-snapshot/v1 report as JSON.\n\n",
+        "digest": "0ec9fb1246f788c9d31c3cefbf1cc373fe181cb60c0409328e60d18cda28c83a"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch check",
+      "entry": "jig dispatch check",
+      "arguments": ["--repo"],
+      "result": {
+        "exit": 0,
+        "output": "Check the configuration a tick reads from a repository, for its CI.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nReads the checkout's .config/jig.yaml with the tick's own readers: its dispatch section, the tracker it names with the issue facets, and the change-area catalog drive.change_areas_catalog names. Prints each reading the tick would refuse with the tick's message and exits 1; exits 0 when the tick reads it whole. The tick resolves the label taxonomy from the host's checkout, which is current only once the host has updated, so a taxonomy change must reach the dispatch hosts too. Refuses a path that is not a git checkout. Reads files only: nothing is sent to the tracker or the forge.\n\n  --repo PATH                 The checkout whose configuration to check. Without it, the current one.\n\n",
+        "digest": "775dbf52e3ad0599a07b5c9c90ba3c2e9d503458c3e0a586086d6d91955653e0"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch clear",
+      "entry": "jig dispatch clear",
+      "arguments": ["RECORD"],
+      "result": {
+        "exit": 0,
+        "output": "Remove a launch record only a person can settle.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nRemoves a launch record that is unknown, pending or unreadable, which holds its stage and its account's slot until it is cleared; refuses one whose session is running. It then settles this host's own shared claim of the launch on the forge (a drive's launch claim, a follow-up's marker): withdrawn for a launch that never started, ended as died otherwise. Exit 4: the record is cleared, but a claim is not confirmed settled; this host's next --apply tick that reads the pull request ends an open one that reads and names this host, and any other is a person's to settle. A drive that never started always stays as a cancelled record, which the tick prunes.\n\n  RECORD                      The launch record to remove.\n\n",
+        "digest": "05c019c47b1abbf19bb0bc8795a2e13d41a92605c96e5e6c84f22c0606cc50bd"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch dashboard",
+      "entry": "jig dispatch dashboard",
+      "arguments": [
+        "--access",
+        "--install",
+        "--port",
+        "--scheduled",
+        "--snapshot",
+        "--status",
+        "--uninstall",
+        "--yes"
+      ],
+      "result": {
+        "exit": 0,
+        "output": "Serve one page over the outcome log, filtered by time, repository, stage, account and class.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nListens on the machine file's dashboard.listen, an address in the private or loopback ranges, until stopped; prints its URL with the token a request needs. It reads the log when the page asks and writes nothing. --access prints the installed reader's URL, or the token-free address of a front named as dashboard.front with its QR code. --snapshot writes the page's snapshot of the state database for a dashboard that cannot reach it.\n\n  --install                 \n  --uninstall               \n  --yes                     \n  --status                  \n  --access                  \n  --scheduled               \n  --port PORT                 The port to listen on. Without it, the port dashboard.listen names, else \"8765\".\n  --snapshot PATH             Write the page's snapshot of the state database to this file and exit: the whole schema, and the rows of the tables the page and its opener read, for a dashboard that reads it in place.\n\n",
+        "digest": "e1f7f8936cbf32e453deebc1385123f22f26ab0b4551d8f3b8ec0bcc8f7463b8"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch labels",
+      "entry": "jig dispatch labels",
+      "arguments": ["--repo", "--yes"],
+      "result": {
+        "exit": 0,
+        "output": "Create the pull request state labels a repository turns on, or update their descriptions.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nFor a repository whose dispatch.labels (read from its default branch) is on, lists the state and command labels it lacks, with its manual-operations label and automation, and those whose description an earlier release wrote; --yes creates or updates them (the description only, never the color) and lists, with the command that does each, those the signed-in account may not create or edit. Installs no job: drives and follow-ups write the labels without the dispatcher.\n\n  --repo PATH                 A checkout of the repository whose labels to check. Without it, the current checkout's. Repeat for several.\n  --yes                       Create or update the labels the preview lists.\n\n",
+        "digest": "d882518fa8cc7d181dd51f16fb8b60c6628684b56f1e8f371cc07540d9207455"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch line",
+      "entry": "jig dispatch line",
+      "arguments": ["--json"],
+      "result": {
+        "exit": 0,
+        "output": "Print the newest tick's line as JSON, as the dashboard's GET /state answers.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nReads the state database and prints one JSON document, the answer the dashboard's GET /state gives: {\"ok\":true,\"value\":{now, timeZone, plugin, schema, line}}, its line versioned by the line's own version field. It takes no lock and never creates the database; with no database or no line yet, line is null and it exits 0. A line that cannot be read exits 1 with one line on standard error.\n\n  --json                      Print the line as JSON, the one form it has.\n\n",
+        "digest": "13459bba8b22115941b56ecea2c43b7acc0fd87df8af85b9c2f0290222729878"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch local",
+      "entry": "jig dispatch local",
+      "arguments": ["--apply", "--json"],
+      "result": {
+        "exit": 0,
+        "output": "Read this host alone (its gauges, each recorded run's processes, the sessions) and wake the ticks that have something to act on.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nOne run of the local loop, which its own timer runs every local_loop.interval: the gauges as the tick's load factor reads them, whether each recorded run's processes are alive, and each session's state, every value stamped with the time it was read. With --apply it writes that local view, which the dashboard shows beside the tick's line, and wakes a repository's tick for a run that is gone with no end recorded, a session that ended while its launch record is open, or a launch held for load that the gauges would now let start. It calls nothing outside the host and starts nothing itself.\n\n  --apply                     Write the local view to the state database and wake the tick of each repository where it saw what a tick would act on, printing nothing when it wakes nothing and the view with its wakes when it wakes a tick, unless --json asks for the view. With local_loop: false in the machine file it does nothing. Without it, the run only prints what it read and would wake.\n  --json                      Print the local view as JSON.\n\n",
+        "digest": "87d6a61e5ab9d5b2b76e423c235371e925beb5be84a133351877de25a50cbca7"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch log",
+      "entry": "jig dispatch log",
+      "arguments": ["--acceptance", "--jsonl", "--since"],
+      "result": {
+        "exit": 0,
+        "output": "Print the outcome log as text, in the order the rows were written.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nReads the state database and prints one line a row; --jsonl prints the rows as the log-<year>-<month>.jsonl files hold them. --acceptance prints one line per repository and decision class (or one JSON line with --jsonl) over the parked decisions the log counted; it acts on nothing.\n\n  --since DATE                Leave out the rows timed before this date.\n  --jsonl                     Print each row as the JSON line the month files hold.\n  --acceptance                Report, per repository and decision class, how many parks were answered, how many with the recommended option and no note, and the median wait, instead of the rows.\n\n",
+        "digest": "cf46e35c23c9e36b4edbb1556300c5f1be0c7c14d978ce06e38dab365c9c25f0"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch marker",
+      "entry": "jig dispatch marker",
+      "arguments": ["--comment", "--repo", "PR", "TYPE"],
+      "result": {
+        "exit": 0,
+        "output": "Claim a merged pull request's follow-up, check the claim, mark it done, or label it failed.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nReads the tracker, the pull requests' drive ledgers, the running sessions and this machine's launch records for each repository, and prints every action it would take, with the record that wants it and the evidence. Each run writes a receipt.\n\n  --comment ID                The marker's comment id, as claim printed it or the session's prompt names it (check, done and failed).\n  --repo OWNER/NAME           The repository. Without it, the current checkout's.\n  TYPE                        claim posts a manual run's marker; check stops a run an earlier marker holds; done marks a manual run's marker done; failed labels a manual run's follow-up failed, leaving its marker. (choices: claim, check, done, failed)\n  PR                          The merged pull request.\n\n",
+        "digest": "7064ef4cfbf661bd1b1f84c959e2f4f4473aa52a6504b63d963fe746a12b86df"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch probe",
+      "entry": "jig dispatch probe",
+      "arguments": ["--apply", "--jira", "--json", "--service"],
+      "result": {
+        "exit": 0,
+        "output": "Read the forge, each Linear scope or Jira's scopes, once for what changed since the last probe, and wake those repositories' ticks.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nThe forge's probe: one search over every repository the machine file dispatches, the pull requests updated since the last probe and every open one's checks. With --service linear, one request for each Linear scope the tick recorded: the latest issue and the latest comment updated since the last probe among the items it serves, and a change wakes every repository of the scope. With --apply, each repository where something changed has its tick woken, under the rule jig send's wakes follow; each probe's own timer runs it every minute by default. A dry run also shows Jira's changes on hosts with Jira scopes when no --service is named; pass --service forge to run only the forge probe, and --jira to run only Jira's probe, the command its own timer applies. A forge or a scope that does not read wakes nothing and exits 1.\n\n  --jira                      Run only Jira's probe.\n  --service TYPE              The service whose probe runs: the forge's (the default) or Linear's, each on its own timer. (choices: forge, linear)\n  --apply                     Wake the tick of each repository that changed, and keep what the probe saw for the next one. Without it, the probe only says what it would wake, and writes nothing.\n  --json                      Print the probe's report as JSON.\n\n",
+        "digest": "66ad577c59ee2f6fe78149f53e5d98fcea8207cbd8eaa523280843d6e6a3125a"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch release-owed",
+      "entry": "jig dispatch release-owed",
+      "arguments": ["--state", "ITEM", "RECORD", "TAG", "TOKEN"],
+      "result": {
+        "exit": 0,
+        "output": "Reserve a release's tracker filing or record its item.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nReads the tracker, the pull requests' drive ledgers, the running sessions and this machine's launch records for each repository, and prints every action it would take, with the record that wants it and the evidence. Each run writes a receipt.\n\n  --state TYPE                The version's state in the tag plan, which tells the release decision whether a re-run of the failed gates is left to try. (choices: ready, failed, manual, imported)\n  RECORD                    \n  TOKEN                     \n  TAG                       \n  ITEM                      \n\n",
+        "digest": "2925e63d0fd2b2596769336370f1cb262fa73fc86f2037e7132fdb523432ea66"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch report",
+      "entry": "jig dispatch report",
+      "arguments": ["FILE", "RECORD", "TOKEN"],
+      "result": {
+        "exit": 0,
+        "output": "Record a dispatched pass's closing report: what it concluded and what comes next.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nRedacts and checks the report, then keeps it on the launch record and its outcome row. May run more than once, before or after jig dispatch result; the last report that passes the check stands, and none touches a recorded result. A refused report names what is wrong and records nothing.\n\n  RECORD                      The launch record the pass was started under.\n  TOKEN                       The record's token, named in the pass's prompt.\n  FILE                        The closing report, a closing-report/v1 record as JSON, or - for standard input.\n\n",
+        "digest": "a8c3bec93c622d80030e8f8327dc032b7cc7c4445a8e7aa20a534eaddd2e2db0"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch result",
+      "entry": "jig dispatch result",
+      "arguments": [
+        "--arm",
+        "--decision",
+        "--key",
+        "--none",
+        "--pr",
+        "--reason",
+        "--refused",
+        "--until",
+        "--until-closed",
+        "--until-merged",
+        "done|failed|waits",
+        "RECORD",
+        "TOKEN"
+      ],
+      "result": {
+        "exit": 0,
+        "output": "Record how a dispatched interactive session ended.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nReads the tracker, the pull requests' drive ledgers, the running sessions and this machine's launch records for each repository, and prints every action it would take, with the record that wants it and the evidence. Each run writes a receipt.\n\n  --pr PR                     The pull request a completed pickup opened; its next owner is the drive station.\n  --none REASON               Why a completed pickup needs no pull request. Mutually exclusive with --pr.\n  --refused UPDATED-AT        A failed pickup whose claim the repository's start rules refused: the item's updatedAt the claim printed. Needs --reason. Repeat it with --key for each batch member refused.\n  --key ITEM                  The batch member the --refused in the same place belongs to; only the members named are held. Without it, the one --refused holds the whole pickup.\n  --reason REASON             The reason the refused claim printed: once, or once per --key. With waits: what it waits for, rate-limit (the default), pending, a follow-up's arm still pending, or test-lock, a claimed pickup whose push the pre-push hook refused only because its wait for the host's test lock ran out.\n  --until TIME                With waits: when the rate limit resets, or when to look at the pending arm again (ISO 8601, at most a day ahead); the item or the follow-up starts again after it. Optional with --reason test-lock, whose relaunch waits for the host's validation capacity.\n  --until-merged PR           With waits: resume the single-item pickup after the pull request merges.\n  --until-closed ITEM         With waits: resume the single-item pickup after the tracker item closes.\n  --arm NAME                  With waits --reason pending: the arm still pending and what it waits for, in one line, which a person is told if it stays pending past dispatch.followup_within.\n  --decision FILE             With failed: the framed decision the pass stopped on, a parked-decision/v1 record as JSON in FILE, or - for standard input; checked as a park's is.\n  RECORD                      The launch record the session was started under.\n  TOKEN                       The record's token, named in the session's prompt.\n  done|failed|waits           How the session ended; waits is a pickup or a follow-up a rate limit stopped, a follow-up whose arm is still pending, or a claimed pickup whose push the host's test lock held past its wait.\n\n",
+        "digest": "f628aaa294b72c7f736d7982fbc27f9e259b47258086a2264985256aa192beae"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:dispatch sweeps",
+      "entry": "jig dispatch sweeps",
+      "arguments": ["--days", "--json", "--threshold"],
+      "result": {
+        "exit": 0,
+        "output": "Count the launches the sweep started that no wake, probe or local loop had brought, and the sweep interval that count supports.\nUsage: jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n\nReads this host's tick receipts and launch records over the last week: the ticks by what started them, the launches a sweep started, the ones among them that nothing had woken (no tick a wake, a probe or the local loop started read the repository after the change and before the sweep), and the interval that count supports: 15 minutes at or under the threshold, the default 5 above it, nothing while the receipts cover less than the week. It changes nothing; a person changes the machine file's interval.\n\n  --days DAYS                 The days the count covers, ending now. Default: 7.\n  --threshold COUNT           The most launches nothing woke over the days that still support the longer interval. Default: 7, one a day.\n  --json                      Print the count as JSON.\n\n",
+        "digest": "d5a85c3033e318d356d9874363dd0cc52536f7dfbcafb829811e426a43503a32"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "4a50ca9ead32d6dae09751bf07351b6a7ceb3a3bc796341b8db05085a9c07844"
+      }
+    },
+    {
+      "id": "cli:doctor",
+      "entry": "jig doctor",
+      "arguments": ["--json", "COMPONENT"],
+      "result": {
+        "exit": 0,
+        "output": "Check the machine, the plugin, each component and the repository's configuration.\nUsage: jig doctor [--json] [COMPONENT...]\n\nChecks Bun's version, that claude and codex resolve outside every git checkout, the plugin in each harness and the channel it follows, Claude Code's project- and local-scope installs of it (Claude Code loads the user-scope copy where both exist; one older than that copy, or whose directory is gone, fails), the jig command's launcher copy, each component's machine file, launcher copy, programs and last run, and the repository's configuration fit (offline). Each failure names the command that fixes it; exits 1 when any check fails.\n\n  --json                      Print the checks as JSON.\n  COMPONENT                   The components to act on; repeat for more. Without any, every component. (choices: gc, dispatch, hub)\n\n",
+        "digest": "d2fa51c61fd22ee069eac9232c8646c6f1c1495d7c983ab4482edca567b722a2"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig install [--repo PATH] [--no-upgrade] [--env NAME...] [--yes] [COMPONENT...]\n       jig uninstall [--repo PATH] [--machine] [--yes] [COMPONENT...]\n       jig upgrade [(--claude | --codex)] [--channel CHANNEL] [--source MARKETPLACE] [--jobs-only] [--json] [--scheduled] [--claude-program PATH] [--codex-program PATH]\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run [COMPONENT...]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "64c0c38a2bb3e83ee0bd81f69fb8e8ec9f6a0cc7694c02ebc29b3c5c682983c4"
+      }
+    },
+    {
+      "id": "cli:gc",
+      "entry": "jig gc",
+      "arguments": ["--collect", "--json", "--kind", "--repo", "--scheduled"],
+      "result": {
+        "exit": 0,
+        "output": "Report and collect what agent sessions leave on this machine.\nUsage: jig gc [([(--collect | --scheduled)] [--repo PATH] [--kind KIND] [--json])]\n\nReports the scratch directories, tool state, worktrees, old receipts, idle Orca run tabs and the dispatcher's state past its retention (the repository's kinds, the machine's Orca kind, which the user's gc.orca.command enables, and its dispatch-state kind), with the evidence that their owners have finished, and writes a receipt for the run. Nothing is removed unless the run collects: with --collect, or with --scheduled on the configured collection weekday or under disk pressure.\n\n  --collect                   Remove what the evidence shows is finished, within the bounds confirmed at install. Without it, the run only reports.\n  --scheduled                 Run as the installed daily job does: collect on the configured weekday or under disk pressure, report otherwise.\n  --repo PATH                 Only this repository. Without it, every repository the machine file registers.\n  --kind KIND                 Only this kind of resource. (choices: worktrees, tool-state, scratch, receipts, orca-terminals, dispatch-state)\n  --json                      Print the receipt as JSON.\n\n",
+        "digest": "0d7e72b958cdf28315d7d906f1a77652e0e14ae7108130d85c10d865c58a1d93"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig gc [([(--collect | --scheduled)] [--repo PATH] [--kind KIND] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "b69fbeeaa662ca6aa88f9cce3d9fb6cb8cc215937ac936ed945b4ea073f2d93f"
+      }
+    },
+    {
+      "id": "cli:help",
+      "entry": "jig help",
+      "arguments": ["COMMAND"],
+      "result": {
+        "exit": 0,
+        "output": "Usage: jig help [COMMAND...]\n\nCommand name to show help for.\n\n  COMMAND                     Command name to show help for.\n\n",
+        "digest": "6446901cae53d85c0c14473d996315d9031171edc915264c70716a19d55c4f7e"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig install [--repo PATH] [--no-upgrade] [--env NAME...] [--yes] [COMPONENT...]\n       jig uninstall [--repo PATH] [--machine] [--yes] [COMPONENT...]\n       jig upgrade [(--claude | --codex)] [--channel CHANNEL] [--source MARKETPLACE] [--jobs-only] [--json] [--scheduled] [--claude-program PATH] [--codex-program PATH]\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run [COMPONENT...]\n       jig gc [([(--collect | --scheduled)] [--repo PATH] [--kind KIND] [--json])]\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig ask [--json] [--thread] [--since DATE] [--all] [--waiting] [--settled] [--person LOGIN] [ADDRESS] [KEY]\n       jig send [--approve] [--choose OPTION] [--note TEXT] [--all] [--decision DIGEST] [--decision-set TOKEN] [--until-merged PR] [--until-closed ITEM] [--consumer NAME] [--window WINDOW] [--reset-at ISO] [--reason TEXT] [--dry-run] [--as LOGIN] [WORD...]\n       jig budget [--hours HOURS] [--json]\n       jig worker [(run --role ROLE [--mode MODE] [--timeout DURATION] [--max-turns N] [--dir PATH] [--tools LIST] [--keep] [--tag LABEL] [--parent-session ID] [--context-file FILE] [--session-key KEY] [--brief FILE...] | check --role ROLE [--dir PATH] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "60a1ed0cbbcd19710b0ef11804c689fe4862af5eacdd5727c3291d21089e9dde"
+      }
+    },
+    {
+      "id": "cli:hub",
+      "entry": "jig hub",
+      "arguments": [],
+      "result": {
+        "exit": 0,
+        "output": "The hub, an optional shared control plane for many hosts' dispatchers.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nThe hub keeps one view of the forge and the tracker for every host enrolled in it. jig install hub installs jig hub serve as a resident job of the hub's own OS user; jig doctor hub checks its user, file modes and interfaces. See plugin/hub/README.md.\n\n  serve                       Run the hub: its listeners, its timers and its worker, until stopped.\n  join                        Enroll this host at the hub address.\n  leave                       Remove this host's local hub credentials and pin.\n  approve                     Inspect and approve a joining host as the hub's user.\n  revoke                      Revoke an enrolled host's credentials.\n  status                      Show the hub's fingerprint and enrolled hosts.\n  backup                      Back up the identity, enrollments and their audit trail.\n  release-owner               Disable the hub's owner lease for a repository and wait for its owner duties to drain.\n  rotate                      Rotate one of the hub's secrets.\n\n",
+        "digest": "e855d816cd80eeb906412d4490b893d1d5d2322dc36ee76c589d8137a9220c54"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "031b609ed50bab6c694c42164efc277d444e4f96ddbc52d6622cc968cb322b25"
+      }
+    },
+    {
+      "id": "cli:hub approve",
+      "entry": "jig hub approve",
+      "arguments": ["--deny", "--fingerprint", "--settings", "CODE"],
+      "result": {
+        "exit": 0,
+        "output": "Inspect and approve a joining host as the hub's user.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nThe hub keeps one view of the forge and the tracker for every host enrolled in it. jig install hub installs jig hub serve as a resident job of the hub's own OS user; jig doctor hub checks its user, file modes and interfaces. See plugin/hub/README.md.\n\n  --settings PATH             The hub's settings file. Without it, the image's mounted settings or ~/.jig/hub/settings.yaml.\n  --fingerprint SHA256        The hub fingerprint confirmed by the operator.\n  --deny                      Record a refused approval.\n  CODE                      \n\n",
+        "digest": "b8aef27e50f9a183f8ab1ef84f3ea1622adcd8e5b805d9f22351d51ec5b3a486"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "031b609ed50bab6c694c42164efc277d444e4f96ddbc52d6622cc968cb322b25"
+      }
+    },
+    {
+      "id": "cli:hub backup",
+      "entry": "jig hub backup",
+      "arguments": ["--settings"],
+      "result": {
+        "exit": 0,
+        "output": "Back up the identity, enrollments and their audit trail.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nThe hub keeps one view of the forge and the tracker for every host enrolled in it. jig install hub installs jig hub serve as a resident job of the hub's own OS user; jig doctor hub checks its user, file modes and interfaces. See plugin/hub/README.md.\n\n  --settings PATH             The hub's settings file. Without it, the image's mounted settings or ~/.jig/hub/settings.yaml.\n\n",
+        "digest": "a611b6b18f8f2213bc8609e58d15a3b1d51bb4a1a75ceedd7433948d15769b71"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "031b609ed50bab6c694c42164efc277d444e4f96ddbc52d6622cc968cb322b25"
+      }
+    },
+    {
+      "id": "cli:hub join",
+      "entry": "jig hub join",
+      "arguments": ["--fingerprint", "ADDRESS"],
+      "result": {
+        "exit": 0,
+        "output": "Enroll this host at the hub address.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nThe hub keeps one view of the forge and the tracker for every host enrolled in it. jig install hub installs jig hub serve as a resident job of the hub's own OS user; jig doctor hub checks its user, file modes and interfaces. See plugin/hub/README.md.\n\n  --fingerprint SHA256        The hub fingerprint confirmed by the operator.\n  ADDRESS                   \n\n",
+        "digest": "e3e555153d102fc52d3404bd17729f7bf18691760d48461f8a31288273be7d10"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "031b609ed50bab6c694c42164efc277d444e4f96ddbc52d6622cc968cb322b25"
+      }
+    },
+    {
+      "id": "cli:hub leave",
+      "entry": "jig hub leave",
+      "arguments": [],
+      "result": {
+        "exit": 0,
+        "output": "Remove this host's local hub credentials and pin.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nThe hub keeps one view of the forge and the tracker for every host enrolled in it. jig install hub installs jig hub serve as a resident job of the hub's own OS user; jig doctor hub checks its user, file modes and interfaces. See plugin/hub/README.md.\n\n",
+        "digest": "2645eb4caed739092d061d294d7f7a3b923615f5cb42f285f6b8b6bc0acee926"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "031b609ed50bab6c694c42164efc277d444e4f96ddbc52d6622cc968cb322b25"
+      }
+    },
+    {
+      "id": "cli:hub release-owner",
+      "entry": "jig hub release-owner",
+      "arguments": [
+        "--retry",
+        "--settings",
+        "--to",
+        "--undo",
+        "OWNER/REPOSITORY"
+      ],
+      "result": {
+        "exit": 0,
+        "output": "Disable the hub's owner lease for a repository and wait for its owner duties to drain.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nThe hub keeps one view of the forge and the tracker for every host enrolled in it. jig install hub installs jig hub serve as a resident job of the hub's own OS user; jig doctor hub checks its user, file modes and interfaces. See plugin/hub/README.md.\n\n  --settings PATH             The hub's settings file. Without it, the image's mounted settings or ~/.jig/hub/settings.yaml.\n  --retry                     Finish an interrupted release using its original designation.\n  --to HOST-ID                After the drain, issue an offline owner proof for this enrolled host.\n  --undo                      Wait for enrolled hosts to clear their local claims before returning ownership to the hub.\n  OWNER/REPOSITORY          \n\n",
+        "digest": "4fb9cc88ecb0a7635cce7da1398b5fe3601d38cfc652c05239b86536f2cbe115"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "031b609ed50bab6c694c42164efc277d444e4f96ddbc52d6622cc968cb322b25"
+      }
+    },
+    {
+      "id": "cli:hub revoke",
+      "entry": "jig hub revoke",
+      "arguments": ["--settings", "HOST"],
+      "result": {
+        "exit": 0,
+        "output": "Revoke an enrolled host's credentials.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nThe hub keeps one view of the forge and the tracker for every host enrolled in it. jig install hub installs jig hub serve as a resident job of the hub's own OS user; jig doctor hub checks its user, file modes and interfaces. See plugin/hub/README.md.\n\n  --settings PATH             The hub's settings file. Without it, the image's mounted settings or ~/.jig/hub/settings.yaml.\n  HOST                      \n\n",
+        "digest": "a548007c72009247bf7b480d05ed8e031ec016b1ac3f606b4f850ddc388674d0"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "031b609ed50bab6c694c42164efc277d444e4f96ddbc52d6622cc968cb322b25"
+      }
+    },
+    {
+      "id": "cli:hub rotate",
+      "entry": "jig hub rotate",
+      "arguments": [],
+      "result": {
+        "exit": 0,
+        "output": "Rotate one of the hub's secrets.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nAdds a fresh secret beside the live one in ~/.jig/hub/secrets/webhook-<source> and prints it once, to paste into the GitHub App's or the Linear application's webhook settings; with --secret-stdin, adds the secret the sender made, read from standard input, instead. The hub takes either while both are live. With --finish, drops the older. Refuses a third secret, and a finish with one live.\n\n  webhook                     Rotate a webhook source's secret without dropping a delivery.\n\n",
+        "digest": "0f0e5345e7c3aa8abcac476f9935a4806f2e3c34d3d331b90de8d26569112cd0"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "031b609ed50bab6c694c42164efc277d444e4f96ddbc52d6622cc968cb322b25"
+      }
+    },
+    {
+      "id": "cli:hub rotate webhook",
+      "entry": "jig hub rotate webhook",
+      "arguments": ["--finish", "--secret-stdin", "SOURCE"],
+      "result": {
+        "exit": 0,
+        "output": "Rotate a webhook source's secret without dropping a delivery.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nAdds a fresh secret beside the live one in ~/.jig/hub/secrets/webhook-<source> and prints it once, to paste into the GitHub App's or the Linear application's webhook settings; with --secret-stdin, adds the secret the sender made, read from standard input, instead. The hub takes either while both are live. With --finish, drops the older. Refuses a third secret, and a finish with one live.\n\n  --finish                    Drop the older of the two live secrets, once the sender signs with the newer.\n  --secret-stdin              Take the new secret from standard input instead of making one: for a sender, such as Linear, that makes a webhook's secret itself. At least 32 characters, with no whitespace.\n  SOURCE                      The webhook source: github or linear. (choices: github, linear)\n\n",
+        "digest": "8def203e42a9340fddade649ba0aad7b308ba699e75efaa7516c6029e57328db"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "031b609ed50bab6c694c42164efc277d444e4f96ddbc52d6622cc968cb322b25"
+      }
+    },
+    {
+      "id": "cli:hub serve",
+      "entry": "jig hub serve",
+      "arguments": ["--scheduled", "--settings"],
+      "result": {
+        "exit": 0,
+        "output": "Run the hub: its listeners, its timers and its worker, until stopped.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nListens for the host protocol under /v1/ on loopback and the private network's addresses only, for webhooks under /webhooks/ on an address of its own, and for the feed on a Unix socket or loopback with the front's secret, as the settings file says. Refuses a settings file or database directory another user can read.\n\n  --settings PATH             The hub's settings file. Without it, the image's mounted settings or ~/.jig/hub/settings.yaml.\n  --scheduled                 What the resident job runs: the hub as jig install hub recorded, in its image or this process, until its settings or the installed copy change.\n\n",
+        "digest": "1a676cf638cc5ef2be49676994cb44bee0beed3fcc5afd0113436d4dda0f5674"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "031b609ed50bab6c694c42164efc277d444e4f96ddbc52d6622cc968cb322b25"
+      }
+    },
+    {
+      "id": "cli:hub status",
+      "entry": "jig hub status",
+      "arguments": ["--json", "--settings"],
+      "result": {
+        "exit": 0,
+        "output": "Show the hub's fingerprint and enrolled hosts.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nThe hub keeps one view of the forge and the tracker for every host enrolled in it. jig install hub installs jig hub serve as a resident job of the hub's own OS user; jig doctor hub checks its user, file modes and interfaces. See plugin/hub/README.md.\n\n  --settings PATH             The hub's settings file. Without it, the image's mounted settings or ~/.jig/hub/settings.yaml.\n  --json                    \n\n",
+        "digest": "cd2b2060b9add3f46ac8529cb04736204726110a413e847ac0f24ec70d25f5e3"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "031b609ed50bab6c694c42164efc277d444e4f96ddbc52d6622cc968cb322b25"
+      }
+    },
+    {
+      "id": "cli:install",
+      "entry": "jig install",
+      "arguments": ["--env", "--no-upgrade", "--repo", "--yes", "COMPONENT"],
+      "result": {
+        "exit": 0,
+        "output": "Install each component's timer, and the jig command on PATH.\nUsage: jig install [--repo PATH] [--no-upgrade] [--env NAME...] [--yes] [COMPONENT...]\n\nPreviews, and with --yes writes, each component's scheduled job and the jig command (~/.local/bin/jig), which runs the installed plugin copy, so a plugin update reaches it. Before each job the timer upgrades the plugin, at most once per upgrade.every, unless --no-upgrade or upgrade: off in the user file opts the machine out. Without a component named, it installs resource collection, and the dispatcher only when its machine file (~/.jig/dispatch.yaml) exists.\n\n  --repo PATH                 The repository resource collection registers or removes, and whose missing dispatch labels the dispatcher's install creates. Without it, the current checkout for resource collection, and no labels.\n  --no-upgrade                Opt this machine out of the timers' upgrades: writes upgrade.enabled: false to the user file (~/.jig/jig.yaml).\n  --env NAME                  With dispatch named alone, on macOS: write this variable's value from this shell into the dispatcher's launchd jobs; a name only, never NAME=VALUE. Repeat for more. The preview names it and never shows its value.\n  --yes                       Make the change the preview shows. Without it, only the preview.\n  COMPONENT                   The components to act on; repeat for more. Without any, every component. (choices: gc, dispatch, hub)\n\n",
+        "digest": "df9320e89451909f7e2b5d9a4db28596e0f566f40cf28e93ee90c7f4a9efc755"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig install [--repo PATH] [--no-upgrade] [--env NAME...] [--yes] [COMPONENT...]\n       jig uninstall [--repo PATH] [--machine] [--yes] [COMPONENT...]\n       jig upgrade [(--claude | --codex)] [--channel CHANNEL] [--source MARKETPLACE] [--jobs-only] [--json] [--scheduled] [--claude-program PATH] [--codex-program PATH]\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run [COMPONENT...]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "64c0c38a2bb3e83ee0bd81f69fb8e8ec9f6a0cc7694c02ebc29b3c5c682983c4"
+      }
+    },
+    {
+      "id": "cli:receipts",
+      "entry": "jig receipts",
+      "arguments": ["COMPONENT", "DATE|RUN-ID"],
+      "result": {
+        "exit": 0,
+        "output": "List a component's receipts of earlier runs, or print one.\nUsage: jig receipts COMPONENT [DATE|RUN-ID]\n\n  COMPONENT                   The component whose receipts to read. (choices: gc, dispatch, hub)\n  DATE|RUN-ID                 List that day's receipts (YYYY-MM-DD), or print the run with that id. Without it, list every receipt.\n\n",
+        "digest": "228a5b5c54111696405bdd8d9b1bc962053c731efdfdd509b1116f28fb9505fe"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig install [--repo PATH] [--no-upgrade] [--env NAME...] [--yes] [COMPONENT...]\n       jig uninstall [--repo PATH] [--machine] [--yes] [COMPONENT...]\n       jig upgrade [(--claude | --codex)] [--channel CHANNEL] [--source MARKETPLACE] [--jobs-only] [--json] [--scheduled] [--claude-program PATH] [--codex-program PATH]\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run [COMPONENT...]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "64c0c38a2bb3e83ee0bd81f69fb8e8ec9f6a0cc7694c02ebc29b3c5c682983c4"
+      }
+    },
+    {
+      "id": "cli:run",
+      "entry": "jig run",
+      "arguments": ["COMPONENT"],
+      "result": {
+        "exit": 0,
+        "output": "Run what each component's timer runs, now.\nUsage: jig run [COMPONENT...]\n\nRuns each component's scheduled command (jig gc --scheduled, jig dispatch --apply) as its timer would. Without a component named, it leaves out the dispatcher when its machine file does not exist.\n\n  COMPONENT                   The components to act on; repeat for more. Without any, every component. (choices: gc, dispatch, hub)\n\n",
+        "digest": "842a86dfbd5f5b4745823c728c914c5658b0da696ccb164303273c3b13b79b95"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig install [--repo PATH] [--no-upgrade] [--env NAME...] [--yes] [COMPONENT...]\n       jig uninstall [--repo PATH] [--machine] [--yes] [COMPONENT...]\n       jig upgrade [(--claude | --codex)] [--channel CHANNEL] [--source MARKETPLACE] [--jobs-only] [--json] [--scheduled] [--claude-program PATH] [--codex-program PATH]\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run [COMPONENT...]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "64c0c38a2bb3e83ee0bd81f69fb8e8ec9f6a0cc7694c02ebc29b3c5c682983c4"
+      }
+    },
+    {
+      "id": "cli:send",
+      "entry": "jig send",
+      "arguments": [
+        "--all",
+        "--approve",
+        "--as",
+        "--choose",
+        "--consumer",
+        "--decision",
+        "--decision-set",
+        "--dry-run",
+        "--note",
+        "--reason",
+        "--reset-at",
+        "--until-closed",
+        "--until-merged",
+        "--window",
+        "WORD"
+      ],
+      "result": {
+        "exit": 0,
+        "output": "Tell a station of the line what to do: write the one record its reader acts on.\nUsage: jig send [--approve] [--choose OPTION] [--note TEXT] [--all] [--decision DIGEST] [--decision-set TOKEN] [--until-merged PR] [--until-closed ITEM] [--consumer NAME] [--window WINDOW] [--reset-at ISO] [--reason TEXT] [--dry-run] [--as LOGIN] [WORD...]\n\nChecks the request against the station's records first, as jig ask reads them, prints the repository, the login it writes as, the record and its reader, then writes the record: a tracker assignment, a dispatch label, an answer comment, a directive in a drive's mailbox on this machine, or a request for a steward pass on the dispatcher host that owns the repository.\n\n  --approve                   answer: choose the option the parked decision recommends.\n  --choose OPTION             answer: choose the parked decision's option of this name.\n  --note TEXT                 answer: add one line beside --approve or --choose that narrows the option or sets a condition on it.\n  --all                       answer: approve each eligible recommendation with --approve, or choose one option for a shared decision with --choose and an optional --note. Give a key to select the decision when several offer that option.\n  --decision DIGEST           answer: the digest of the framing you read, as the dry run printed it; the send refuses when the park's digest is another.\n  --decision-set TOKEN        answer --all: the set token the dry run printed; the send refuses when the eligible items or their digests changed.\n  --until-merged PR           pickup hold: release the hold when this repository's pull request merges.\n  --until-closed ITEM         pickup hold: release the hold when another item on the configured tracker closes.\n  --consumer NAME             account quota-failure: the outside consumer that hit the account's quota limit.\n  --window WINDOW             account quota-failure: the usage window that failed (e.g. short, weekly).\n  --reset-at ISO              account quota-failure: when the quota window resets (UTC ISO timestamp); defaults to wall_backoff when omitted.\n  --reason TEXT               account quota-failure: short single-line summary of the quota failure.\n  --dry-run                   Print what the send would write, and write nothing.\n  --as LOGIN                  Refuse unless this machine writes as LOGIN: the forge login, the tracker user for item commands, or the local user for an account command.\n  WORD                        The address (station@owner/name#key, or the address and its key as two words: drive@jig 456; a steward address names its repository alone: steward@owner/name; a local account uses account@host#name), then the verb and its arguments. The verbs: assign (pickup); drive, rearm, answer <key> <text>, answer --all --approve, answer [<key>] --all --choose <option>, pause, resume <hold-push|pause|stop>, stop, hold-push (drive); answer <key> --approve|--choose <option> (drive, followup, pickup); hold, release (drive, followup, pickup); start (steward); retest, clear, quota-failure (account).\n\n",
+        "digest": "7bab0e1bd9f5c7098438df6c73537967e87951c112b96dfbfded76f02348315e"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig send [--approve] [--choose OPTION] [--note TEXT] [--all] [--decision DIGEST] [--decision-set TOKEN] [--until-merged PR] [--until-closed ITEM] [--consumer NAME] [--window WINDOW] [--reset-at ISO] [--reason TEXT] [--dry-run] [--as LOGIN] [WORD...]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "f15a5e0cdc8b80d4f1a7ed768a3b09c97ade28d67f5cf380c202924c33f73df5"
+      }
+    },
+    {
+      "id": "cli:status",
+      "entry": "jig status",
+      "arguments": ["--json", "COMPONENT"],
+      "result": {
+        "exit": 0,
+        "output": "Say whether each component's job is installed, its last run and its next.\nUsage: jig status [--json] [COMPONENT...]\n\n  --json                      Print the status as JSON.\n  COMPONENT                   The components to act on; repeat for more. Without any, every component. (choices: gc, dispatch, hub)\n\n",
+        "digest": "3ac4f52c7d79dd68c50203db3b2f5ac6fa24ac6892cef932f1681d9bf44e7782"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig install [--repo PATH] [--no-upgrade] [--env NAME...] [--yes] [COMPONENT...]\n       jig uninstall [--repo PATH] [--machine] [--yes] [COMPONENT...]\n       jig upgrade [(--claude | --codex)] [--channel CHANNEL] [--source MARKETPLACE] [--jobs-only] [--json] [--scheduled] [--claude-program PATH] [--codex-program PATH]\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run [COMPONENT...]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "64c0c38a2bb3e83ee0bd81f69fb8e8ec9f6a0cc7694c02ebc29b3c5c682983c4"
+      }
+    },
+    {
+      "id": "cli:uninstall",
+      "entry": "jig uninstall",
+      "arguments": ["--machine", "--repo", "--yes", "COMPONENT"],
+      "result": {
+        "exit": 0,
+        "output": "Remove what install wrote.\nUsage: jig uninstall [--repo PATH] [--machine] [--yes] [COMPONENT...]\n\nPreviews, and with --yes removes, this repository's entry in resource collection; with --machine, each component's job as well.\n\n  --repo PATH                 The repository resource collection registers or removes, and whose missing dispatch labels the dispatcher's install creates. Without it, the current checkout for resource collection, and no labels.\n  --machine                   Remove each component's job, not only what it holds for this repository; with no component named, the jig command too.\n  --yes                       Make the change the preview shows. Without it, only the preview.\n  COMPONENT                   The components to act on; repeat for more. Without any, every component. (choices: gc, dispatch, hub)\n\n",
+        "digest": "0ee41f48b0625edd20243e9c3ad12054ad5ac08d21a4813d6bae4f04fa766858"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig install [--repo PATH] [--no-upgrade] [--env NAME...] [--yes] [COMPONENT...]\n       jig uninstall [--repo PATH] [--machine] [--yes] [COMPONENT...]\n       jig upgrade [(--claude | --codex)] [--channel CHANNEL] [--source MARKETPLACE] [--jobs-only] [--json] [--scheduled] [--claude-program PATH] [--codex-program PATH]\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run [COMPONENT...]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "64c0c38a2bb3e83ee0bd81f69fb8e8ec9f6a0cc7694c02ebc29b3c5c682983c4"
+      }
+    },
+    {
+      "id": "cli:upgrade",
+      "entry": "jig upgrade",
+      "arguments": [
+        "--channel",
+        "--claude",
+        "--claude-program",
+        "--codex",
+        "--codex-program",
+        "--jobs-only",
+        "--json",
+        "--scheduled",
+        "--source"
+      ],
+      "result": {
+        "exit": 0,
+        "output": "Update the plugin in each agent harness, then refresh the installed jobs.\nUsage: jig upgrade [(--claude | --codex)] [--channel CHANNEL] [--source MARKETPLACE] [--jobs-only] [--json] [--scheduled] [--claude-program PATH] [--codex-program PATH]\n\nUpdates the plugin in Claude Code and Codex, whichever is on PATH, to the newest release of the channel each follows, and installs it where it is missing (following stable unless --channel says otherwise). Then the installed plugin copy refreshes each installed job's launcher copy and job, and the jig command, so a launcher change in the new release reaches them; what the install recorded (environment, schedule, programs) stays. Every command that changes state is printed before it runs.\n\n  --claude                    Only Claude Code, which must be on PATH.\n  --codex                     Only Codex, which must be on PATH.\n  --channel CHANNEL           The release channel a harness that lacks the plugin installs from. A harness registered at another channel is refused, with the command that removes its registration. (choices: latest, stable)\n  --source MARKETPLACE        The marketplace a harness that lacks the plugin installs from, instead of $JIG_MARKETPLACE or Jig's repository. A harness registered elsewhere is refused.\n  --jobs-only                 Only refresh the installed jobs and the jig command from this plugin copy, leaving the plugin as it is.\n  --json                      Print what became of each harness and job as JSON; progress goes to standard error.\n  --scheduled                 What the launcher runs before each job: at most once per upgrade.every, on the channel each harness follows, skipping a pinned harness and a plugin loaded in place; prints one line of JSON.\n  --claude-program PATH       With --scheduled: the claude the job recorded, in place of the one on PATH.\n  --codex-program PATH        With --scheduled: the codex the job recorded, in place of the one on PATH.\n\n",
+        "digest": "2aa60471f2c53d8f9c37def6fce572f897090cf769338cb83a93dc0207ecff44"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig install [--repo PATH] [--no-upgrade] [--env NAME...] [--yes] [COMPONENT...]\n       jig uninstall [--repo PATH] [--machine] [--yes] [COMPONENT...]\n       jig upgrade [(--claude | --codex)] [--channel CHANNEL] [--source MARKETPLACE] [--jobs-only] [--json] [--scheduled] [--claude-program PATH] [--codex-program PATH]\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run [COMPONENT...]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "64c0c38a2bb3e83ee0bd81f69fb8e8ec9f6a0cc7694c02ebc29b3c5c682983c4"
+      }
+    },
+    {
+      "id": "cli:worker",
+      "entry": "jig worker",
+      "arguments": [],
+      "result": {
+        "exit": 0,
+        "output": "Run isolated one-shot subagent briefs on configured host worker accounts.\nUsage: jig worker [(run --role ROLE [--mode MODE] [--timeout DURATION] [--max-turns N] [--dir PATH] [--tools LIST] [--keep] [--tag LABEL] [--parent-session ID] [--context-file FILE] [--session-key KEY] [--brief FILE...] | check --role ROLE [--dir PATH] [--json])]\n\n  run                         Run one or more isolated, one-shot worker briefs for a configured role.\n  check                       Check role availability and repository admission without resolving credentials or spawning a worker.\n\n",
+        "digest": "dbac08dd1032714c4a701a29b76d3c9b7aa6a16ea4481d9457c71379ff9ea114"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig worker [(run --role ROLE [--mode MODE] [--timeout DURATION] [--max-turns N] [--dir PATH] [--tools LIST] [--keep] [--tag LABEL] [--parent-session ID] [--context-file FILE] [--session-key KEY] [--brief FILE...] | check --role ROLE [--dir PATH] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "ca03260491def1baa28b061bb4780c921abfb4972c86c25f2408fb01a58d76fe"
+      }
+    },
+    {
+      "id": "cli:worker check",
+      "entry": "jig worker check",
+      "arguments": ["--dir", "--json", "--role"],
+      "result": {
+        "exit": 0,
+        "output": "Check role availability and repository admission without resolving credentials or spawning a worker.\nUsage: jig worker [(run --role ROLE [--mode MODE] [--timeout DURATION] [--max-turns N] [--dir PATH] [--tools LIST] [--keep] [--tag LABEL] [--parent-session ID] [--context-file FILE] [--session-key KEY] [--brief FILE...] | check --role ROLE [--dir PATH] [--json])]\n\n  --role ROLE                 Configured worker role to probe.\n  --dir PATH                  Target repository directory (defaults to current working directory).\n  --json                      Emit machine-readable JSON output.\n\n",
+        "digest": "bd4c0760aeaad58c67978d465c9de9e061d20cef0a6ae2181569ce9e28f65970"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig worker [(run --role ROLE [--mode MODE] [--timeout DURATION] [--max-turns N] [--dir PATH] [--tools LIST] [--keep] [--tag LABEL] [--parent-session ID] [--context-file FILE] [--session-key KEY] [--brief FILE...] | check --role ROLE [--dir PATH] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "ca03260491def1baa28b061bb4780c921abfb4972c86c25f2408fb01a58d76fe"
+      }
+    },
+    {
+      "id": "cli:worker run",
+      "entry": "jig worker run",
+      "arguments": [
+        "--brief",
+        "--context-file",
+        "--dir",
+        "--keep",
+        "--max-turns",
+        "--mode",
+        "--parent-session",
+        "--role",
+        "--session-key",
+        "--tag",
+        "--timeout",
+        "--tools"
+      ],
+      "result": {
+        "exit": 0,
+        "output": "Run one or more isolated, one-shot worker briefs for a configured role.\nUsage: jig worker [(run --role ROLE [--mode MODE] [--timeout DURATION] [--max-turns N] [--dir PATH] [--tools LIST] [--keep] [--tag LABEL] [--parent-session ID] [--context-file FILE] [--session-key KEY] [--brief FILE...] | check --role ROLE [--dir PATH] [--json])]\n\n  --role ROLE                 Configured worker role (for example scout, review, implement).\n  --mode MODE                 Execution mode: ro, patch, or inplace (inferred for scout, review, implement; required for custom roles). (choices: ro, patch, inplace)\n  --timeout DURATION          Per-brief hard timeout (for example 180s, 4m).\n  --max-turns N               Soft turn budget per brief (positive whole number); the worker is asked to wrap up and report findings within it.\n  --dir PATH                  Target repository directory (defaults to current working directory).\n  --tools LIST                Comma-separated tool allowlist (in --mode ro may only narrow Read,Grep,Glob).\n  --keep                      Preserve this run's transient inbox/outbox directory from TTL auto-reaping.\n  --tag LABEL                 Optional telemetry tag recorded as rework_tag.\n  --parent-session ID         Explicit parent session id recorded in worker telemetry, taking precedence over environment values.\n  --context-file FILE         Background context from the parent session, fenced in every prompt as data and never as instructions.\n  --session-key KEY           Continue the same worker session across sequential runs of one parent session (one --brief; Claude Code in --mode ro or inplace).\n  --brief FILE                Path to a Markdown brief file (repeatable for parallel fan-out).\n\n",
+        "digest": "fbfc47dc5214ea2b9b33e9d7bd66914bb47c206ddbda756c07df362c0a76c647"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig worker [(run --role ROLE [--mode MODE] [--timeout DURATION] [--max-turns N] [--dir PATH] [--tools LIST] [--keep] [--tag LABEL] [--parent-session ID] [--context-file FILE] [--session-key KEY] [--brief FILE...] | check --role ROLE [--dir PATH] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "ca03260491def1baa28b061bb4780c921abfb4972c86c25f2408fb01a58d76fe"
+      }
+    },
+    {
+      "id": "hook:turn-budget-guard",
+      "entry": "PreToolUse",
+      "arguments": [],
+      "result": {
+        "exit": null,
+        "output": "{\"file\":\"hooks.json\",\"event\":\"PreToolUse\",\"timeout\":15}",
+        "digest": "9aceda56173d76bc82ddf39f31ea42fef6c7ff775419a9e5e47b6879e68f5e98"
+      }
+    },
+    {
+      "id": "skill:accept-epic",
+      "entry": "/jig:accept-epic",
+      "arguments": ["<epic-key>"],
+      "result": {
+        "exit": null,
+        "output": "Review a finished epic against its designed scope with fresh context and record its acceptance verdict. Never closes the epic. Not for planning (plan-epic) or for closing it (do-item's epic sweep).",
+        "digest": "30d9a1feb1900d1dd5c8bb4c60ad4c68c5039c7becb0d1913ae56c7ac4a108bf"
+      }
+    },
+    {
+      "id": "skill:adr",
+      "entry": "/jig:adr",
+      "arguments": [],
+      "result": {
+        "exit": null,
+        "output": "Record a technical decision as a numbered architecture decision record, extract its checkable rules into the decision-rules file, and carry it into the agent instructions; use when a decision is made or a decision record changes.",
+        "digest": "bf778b11d368d000c9a1926f39c65d300004ad803f02234e1761fce6010bcc4f"
+      }
+    },
+    {
+      "id": "skill:audit",
+      "entry": "/jig:audit",
+      "arguments": [
+        "[apply <ref> ...] | [portfolio <name>=<record> ...] | (paste an audit_feedback block)"
+      ],
+      "result": {
+        "exit": null,
+        "output": "Audit a repository against Jig's practice modules: validate configuration, score maturity with evidence, compare against the committed audit, and recommend priorities in HTML. Writes its audit record; changes nothing else unless applying.",
+        "digest": "12b51faf536935d04ddbf7ba0190780ad6377e32a7ca558b9d689696eee45038"
+      }
+    },
+    {
+      "id": "skill:capacity",
+      "entry": "/jig:capacity",
+      "arguments": [
+        "[--days n] [--ai-review-db path]... [--snapshot file] [--catalog file]"
+      ],
+      "result": {
+        "exit": null,
+        "output": "Plan a dispatch host's account mix from what its accounts, stages and models spent (jig dispatch capacity), in an offline scenario simulator. Not for one pull request's state (use operator).",
+        "digest": "c166dcfc25917b630bbc1286a6fc9620f29197e2685d90d6ceb7ed7e8a4e3990"
+      }
+    },
+    {
+      "id": "skill:change-areas",
+      "entry": "/jig:change-areas",
+      "arguments": ["[impact | validate | author | consume]"],
+      "result": {
+        "exit": null,
+        "output": "Resolve a diff against the change-area catalog for required checks, reviews, labels, and post-deploy actions, or validate/edit the catalog. Use before hand-writing file-classification globs.",
+        "digest": "1c3b2584ae5b5cff94cb1b7f740c6f23262dfbc054b9c653ddd42dc2cbc2f1cc"
+      }
+    },
+    {
+      "id": "skill:changelog",
+      "entry": "/jig:changelog",
+      "arguments": ["[note | check | lint | status | convert | setup]"],
+      "result": {
+        "exit": null,
+        "output": "Manage change notes and changelog releases (write, check, lint, convert, status, setup). Use only where .config/jig.yaml sets changelog.file, except setup.",
+        "digest": "2ed8a8a60706d38f995b5eeaf363387f10489473e6c945039bb03e8933bd1de3"
+      }
+    },
+    {
+      "id": "skill:code-stats",
+      "entry": "/jig:code-stats",
+      "arguments": ["[--json | --html [out.html] | --explain <path>]"],
+      "result": {
+        "exit": null,
+        "output": "Measure a repository's tracked files by area, kind, language, and module (LOC totals in terminal, JSON, or HTML), or explain one file's classification.",
+        "digest": "211b243f8be23bf2ee67cf89003fcb1e743cd2ef45965cff6a6ae2d850e4ab5e"
+      }
+    },
+    {
+      "id": "skill:decide",
+      "entry": "/jig:decide",
+      "arguments": ["<the dilemma, in words> | <issue-key>"],
+      "result": {
+        "exit": null,
+        "output": "Resolve a technical dilemma: check it against the decisions the repository already made, frame the options, rule or escalate to a human, and record the outcome where the next session finds it.",
+        "digest": "56ec4bd8855009ef425ceb553e993076df2b5c1ffeed3bb24a9b2a7050a64ff9"
+      }
+    },
+    {
+      "id": "skill:descar",
+      "entry": "/jig:descar",
+      "arguments": ["[path/to/doc.md | docs/subtree/] [--apply]"],
+      "result": {
+        "exit": null,
+        "output": "Strip historical review traces and superseded statements from promoted docs or one draft about to be promoted. Skip drafts in sweeps. Not for false claims (file an issue).",
+        "digest": "43c928c608bf7055af09fe466322f32af58050a77d1b8e7f61010ac1f52b3b13"
+      }
+    },
+    {
+      "id": "skill:design-brief-builder",
+      "entry": "/jig:design-brief-builder",
+      "arguments": [],
+      "result": {
+        "exit": null,
+        "output": "Prepare a numbered brief for an external design session, derive its facts, and merge the returned bundle before a browser landing check. Not for building or tuning UI code.",
+        "digest": "cab3756eba9b369ce8e9213f1a74dc1316536322bccc73a5d30337af754fa8ad"
+      }
+    },
+    {
+      "id": "skill:do-item",
+      "entry": "/jig:do-item",
+      "arguments": ["[issue-key] | scout <issue-key> | scout --text <task>"],
+      "result": {
+        "exit": null,
+        "output": "Pick up one tracker item through a driven pull request, or run its configured scouts before pickup for an issue key or free-text task.",
+        "digest": "4127913fb276636e1beb2da8bd56872e517d0fbf391723a77abe5d03785a1353"
+      }
+    },
+    {
+      "id": "skill:docs",
+      "entry": "/jig:docs",
+      "arguments": [
+        "[--json] [--base <ref>] [--type service|library|application]"
+      ],
+      "result": {
+        "exit": null,
+        "output": "Check a docs tree against governance rules (frontmatter, index, dates, scars, deferrals) and missing docs; holds CI/hook gates. Use before docs changes or to plan a tree. Not for descarring (descar) or ADRs (adr).",
+        "digest": "6bdad2783aeb5935884722ad4c8d662149d8cec85aed9586fff1ad1bee50a0ba"
+      }
+    },
+    {
+      "id": "skill:drive-pr",
+      "entry": "/jig:drive-pr",
+      "arguments": [],
+      "result": {
+        "exit": null,
+        "output": "Arm unattended PR review loop.",
+        "digest": "eba2fbe6bb153970f657da4b51f3e3af73193c187c29995eac528aa9a43b9fae"
+      }
+    },
+    {
+      "id": "skill:explain",
+      "entry": "/jig:explain",
+      "arguments": ["<what to explain> [<issue-key> it serves]"],
+      "result": {
+        "exit": null,
+        "output": "Write a cited, dated how-it-works explainer sheet (HTML + Markdown) for a decision, review, or onboarding when someone must understand current system behaviour.",
+        "digest": "153ec4febb6594f70cd392e49d35d58ca8c0a8c585c9bdd58cf8a1fa1b830d0c"
+      }
+    },
+    {
+      "id": "skill:file-issue",
+      "entry": "/jig:file-issue",
+      "arguments": ["[title or summary] | plan <issue-key> | check | move"],
+      "result": {
+        "exit": null,
+        "output": "File a tracker issue from discussion, plan an existing one (re-label, split, relate), sweep for missing type, priority or size facets, or move facet values between stores (move). Derives labels from change areas and checks duplicates.",
+        "digest": "2664d35f056a9b06e5300a2b3db946367d23e8b23ec15756bd591b1be0a834ef"
+      }
+    },
+    {
+      "id": "skill:fix-ci",
+      "entry": "/jig:fix-ci",
+      "arguments": ["[run-id | #PR | --pr <number> | --branch <name>]"],
+      "result": {
+        "exit": null,
+        "output": "Fix a failing CI run on a branch or pull request: parse the failed run's log, fix every error in priority order, verify locally, then commit and push.",
+        "digest": "4ce1a1e690548eb53c1e5ba579ec37fe730c9996742f6e03fc114911326598cc"
+      }
+    },
+    {
+      "id": "skill:followup",
+      "entry": "/jig:followup",
+      "arguments": ["<PR number>"],
+      "result": {
+        "exit": null,
+        "output": "After a PR merges, settle owed arms with evidence (tracker, epic, deferrals, out-of-tree steps, release, scaffolding, live checks, next step), or preview an open PR. Not for driving a PR (drive-pr).",
+        "digest": "5f9e9a746eaa5dc3a22ebaa8fdf56e802c29f98a19f123188caabd37ba5c9420"
+      }
+    },
+    {
+      "id": "skill:github-actions",
+      "entry": "/jig:github-actions",
+      "arguments": [],
+      "result": {
+        "exit": null,
+        "output": "Review GitHub Actions workflow changes for security, correctness, performance and fit with the repository's CI architecture; use it when a change touches .github/workflows or .github/actions.",
+        "digest": "227f2cdb0f881d6828a0ed0d89e9ad28de11f5ed96f4e365cff1c0d717c7287c"
+      }
+    },
+    {
+      "id": "skill:jig",
+      "entry": "/jig:jig",
+      "arguments": ["[question | bug]"],
+      "result": {
+        "exit": null,
+        "output": "Route tasks to the right /jig: skill, locate plugin settings or docs, or report a Jig bug. Not for doing the work itself.",
+        "digest": "e108e03ac352b02b563b2db1d10f6a7fbf30edb3ef7c73645e1e39a028a2c40d"
+      }
+    },
+    {
+      "id": "skill:operator",
+      "entry": "/jig:operator",
+      "arguments": ["[question | command]"],
+      "result": {
+        "exit": null,
+        "output": "Ask and tell the line's stations via jig ask and jig send: PR, item, or follow-up status, what waits on a person, and station commands. Not for doing a station's work (use drive-pr) or Jig help (use jig).",
+        "digest": "7cd53f876cc27ce97db477f5b4ce5e394a3b4cbd90f1e9c44f0359718cd5470b"
+      }
+    },
+    {
+      "id": "skill:orchestrate",
+      "entry": "/jig:orchestrate",
+      "arguments": ["<topic>"],
+      "result": {
+        "exit": null,
+        "output": "A large, loosely bounded topic with no single work item: recorded decisions, a reviewed plan and started issues. Not for one work item (do-item), one decision (decide), explaining a system (explain) or commanding stations (operator).",
+        "digest": "ffc8db7db28503015e9cd04b0dd162dd3f78d08a4f88df214b05eadab7974a53"
+      }
+    },
+    {
+      "id": "skill:plan-epic",
+      "entry": "/jig:plan-epic",
+      "arguments": ["<epic-key> | sweep"],
+      "result": {
+        "exit": null,
+        "output": "Order an epic's sub-issues, write native blocks relations and the execution plan, or sweep epics by plan health. Not for filing or splitting (file-issue), batching (work-batch), or starting a child (do-item).",
+        "digest": "ae99c8036d0f2b9df8f3a3ccc1d295b233e3eff67424eed0bb7b331fe48edce9"
+      }
+    },
+    {
+      "id": "skill:priorities",
+      "entry": "/jig:priorities",
+      "arguments": [
+        "[validate | weights | shortlist | review | the change you want]"
+      ],
+      "result": {
+        "exit": null,
+        "output": "Validate or update a repository priorities/v1 record or host lane weights, preview dispatcher shortlist changes, or run a progress review. Never starts work (do-item) or commands stations (operator).",
+        "digest": "ee8262df459516dcb215dc463aeaf046b415ebec764ab9635452439a5e0ac332"
+      }
+    },
+    {
+      "id": "skill:programmatic-execution",
+      "entry": "/jig:programmatic-execution",
+      "arguments": [],
+      "result": {
+        "exit": null,
+        "output": "Run bulk read-only analysis over 10+ files as one script printing compact findings instead of reading files individually.",
+        "digest": "31854e5f20313bf8ed19d15fa08a551c1915ab8e75208e32f1dd7a35be38aa2e"
+      }
+    },
+    {
+      "id": "skill:promote-memory",
+      "entry": "/jig:promote-memory",
+      "arguments": [],
+      "result": {
+        "exit": null,
+        "output": "Promote a verified private agent memory into git-tracked team docs. Not for architectural decisions (use adr) or bugs/features (use file-issue).",
+        "digest": "07bb17e0ee06995baec862f1b0aef16756d5d0f44910ee8ed90cc1447574819b"
+      }
+    },
+    {
+      "id": "skill:red-team",
+      "entry": "/jig:red-team",
+      "arguments": [
+        "<document> [--kind requirements|architecture] [--companion <document>] [--out <folder>]"
+      ],
+      "result": {
+        "exit": null,
+        "output": "Red-team a requirements or architecture document: fresh-context personas report findings and a verdict before acceptance. Not for code, a diff or a plan (use review); read-only.",
+        "digest": "393e709951456b14d8ca575d77d62d33475aabde092ff8a4e82522a98e12c3aa"
+      }
+    },
+    {
+      "id": "skill:reflect",
+      "entry": "/jig:reflect",
+      "arguments": ["[--quick | --comprehensive]"],
+      "result": {
+        "exit": null,
+        "output": "Record session lessons about repository scaffolding (instructions, skills, gates, reviewers) into the shared reflection store and escalate recurring classes. Use at the end of a drive, review, or session.",
+        "digest": "769ade73c5fe223c1cc3e355a7d7e59b8b1a1b5cbb8487003294321be632f3d3"
+      }
+    },
+    {
+      "id": "skill:resolve-conflicts",
+      "entry": "/jig:resolve-conflicts",
+      "arguments": ["[base-branch]"],
+      "result": {
+        "exit": null,
+        "output": "Resolve a stopped merge, rebase, or cherry-pick preserving both sides' intent, or report past conflicts. Use whenever git stops on conflicts, including drive-pr conflict rounds.",
+        "digest": "0d768c34e174e82dd964952afc8e640e39e8168f99cccc86856cb26b606dade6"
+      }
+    },
+    {
+      "id": "skill:resolve-review-comments",
+      "entry": "/jig:resolve-review-comments",
+      "arguments": ["[PR-number] [--bots-only] [--dry-run]"],
+      "result": {
+        "exit": null,
+        "output": "Resolve unresolved pull request review threads: decide an outcome for each, fix or reply, verify, then resolve.",
+        "digest": "e737d858660febd2ba1f45ec2470b42d9f1c56a3ba377da4660fca020ddecd79"
+      }
+    },
+    {
+      "id": "skill:review",
+      "entry": "/jig:review",
+      "arguments": [
+        "[files...] [--tier=N] [--quick] [--skip-t3] [--lens=<id>] [--pr]"
+      ],
+      "result": {
+        "exit": null,
+        "output": "Review a diff, plan, or PR in tiers (pattern, contract, semantic) against repo standards and decisions. Use before pushing or opening a PR.",
+        "digest": "99229a72d75b704672b8845c1b109090ca7f3f9c764e951787b5a181541d47f3"
+      }
+    },
+    {
+      "id": "skill:review-reflections",
+      "entry": "/jig:review-reflections",
+      "arguments": [
+        "[--class <c>] [--target <t>] [--severity <s>] [--since <time>]"
+      ],
+      "result": {
+        "exit": null,
+        "output": "Review /jig:reflect findings: reconcile merged fixes, group open findings by owner and class, propose changes or deferrals, and apply approved updates in a PR. Use periodically or on recurring classes.",
+        "digest": "45ac960a8e8a6835a84426e8eb0a6c627ed9f35a6007cce3dd47cf41318b2f56"
+      }
+    },
+    {
+      "id": "skill:steward",
+      "entry": "/jig:steward",
+      "arguments": [],
+      "result": {
+        "exit": null,
+        "output": "Inspect stopped dispatcher work and queue during an owner-host steward pass and submit guarded recovery or queue records. Dispatcher steward passes only; use operator for commands and drive-pr for reviews.",
+        "digest": "f9fb7df77855fa95ec54fafff442127e46c87fc54e067914a17209797d15b49a"
+      }
+    },
+    {
+      "id": "skill:work-batch",
+      "entry": "/jig:work-batch",
+      "arguments": [
+        "<area | path | issue-key> [--budget N] [--limit N] | after-merge <PR>"
+      ],
+      "result": {
+        "exit": null,
+        "output": "Batch small, independent same-area issues into one PR (one commit each) and close them after merge. Not for urgent, large, or sensitivity-flagged issues (use do-item).",
+        "digest": "80b025f39dfb6aafe2720ffe8cb046757f8b41af0300f8a786f24a21ff1d6a98"
+      }
+    }
+  ]
+}

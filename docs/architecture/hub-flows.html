@@ -62,7 +62,7 @@ footer{padding:8px 0}
  nav,.controls,footer{display:none!important}li{opacity:1!important;break-inside:avoid}.active .arrow:before{display:none}
 }
 </style>
-<header><svg width="32" height="32" viewBox="0 0 32 32" role="img" aria-labelledby="hub-icon-title hub-icon-desc"><title id="hub-icon-title">Hub</title><desc id="hub-icon-desc">A cube marks the coordinator.</desc><path d="M16 2 29 9v14l-13 7-13-7V9Zm0 28V16L3 9m13 7 13-7" fill="none" stroke="#81ffe0" stroke-width="2"/></svg><h1 style="margin-right:auto">Jig <span style="color:#81ffe0">/</span> Hub flows</h1><small>HUB-1.0 · INTEGRATION BUILD · fd1326ee5</small></header>
+<header><svg width="32" height="32" viewBox="0 0 32 32" role="img" aria-labelledby="hub-icon-title hub-icon-desc"><title id="hub-icon-title">Hub</title><desc id="hub-icon-desc">A cube marks the coordinator.</desc><path d="M16 2 29 9v14l-13 7-13-7V9Zm0 28V16L3 9m13 7 13-7" fill="none" stroke="#81ffe0" stroke-width="2"/></svg><h1 style="margin-right:auto">Jig <span style="color:#81ffe0">/</span> Hub flows</h1><small>HUB-1.0</small></header>
 <nav aria-label="Flow"><a href="#flow0">Registration</a><a href="#flow1">Pickup</a><a href="#flow2">Drive</a><a href="#flow3">Merge approval</a><a href="#flow4">Lost reply</a></nav>
 <div class="controls" hidden>
 <button id="play">▶ Play</button><button id="prev">Previous</button><button id="next">Next</button><button id="reset">Reset</button>
@@ -121,7 +121,7 @@ footer{padding:8px 0}
 </li>
 <li data-motion-item data-step="5" aria-label="Worker → Host · Patch">
 <div class="lane" aria-hidden="true"><div class="arrow left" style="left:62.5%;width:25%"><span>Patch</span></div></div>
-<div class="detail"><strong>Worker → Host · Patch</strong>The worker proposes a patch and draft text. By default the host owner reviews the proposal before a push.</div>
+<div class="detail"><strong>Worker → Host · Patch</strong>The worker proposes a patch and draft text. A proposal that touches protected paths waits for publishing approval.</div>
 </li>
 <li data-motion-item data-step="6" aria-label="Host → GitHub · Publish draft">
 <div class="lane" aria-hidden="true"><div class="arrow left" style="left:12.5%;width:50%"><span>Publish draft</span></div></div>
@@ -147,7 +147,7 @@ footer{padding:8px 0}
 </li>
 <li data-motion-item data-step="4" aria-label="Worker → Host · Propose fix">
 <div class="lane" aria-hidden="true"><div class="arrow left" style="left:62.5%;width:25%"><span>Propose fix</span></div></div>
-<div class="detail"><strong>Worker → Host · Propose fix</strong>The worker returns changes and proposed replies. With approval enabled, both wait for approval together.</div>
+<div class="detail"><strong>Worker → Host · Propose fix</strong>The worker returns changes and proposed replies. When protected paths require publishing approval, both wait together.</div>
 </li>
 <li data-motion-item data-step="5" aria-label="Host → GitHub · Push and reply">
 <div class="lane" aria-hidden="true"><div class="arrow left" style="left:12.5%;width:50%"><span>Push and reply</span></div></div>
@@ -185,7 +185,7 @@ footer{padding:8px 0}
 </li>
 <li data-motion-item data-step="6" aria-label="GitHub → Publisher · Verify parents">
 <div class="lane" aria-hidden="true"><div class="arrow left" style="left:62.5%;width:25%"><span>Verify parents</span></div></div>
-<div class="detail"><strong>GitHub → Publisher · Verify parents</strong>The publisher reads the merge commit and checks both parents. A contradiction pauses the repository for a person.</div>
+<div class="detail"><strong>GitHub → Publisher · Verify parents</strong>The publisher reads the merge commit and checks both parents. A contradiction pauses merges into that base branch for a person.</div>
 </li>
 </ol>
 </section>
@@ -203,7 +203,7 @@ footer{padding:8px 0}
 </li>
 <li data-motion-item data-step="3" aria-label="Hub → Publisher · Verify only">
 <div class="lane" aria-hidden="true"><div class="arrow right" style="left:37.5%;width:25%"><span>Verify only</span></div></div>
-<div class="detail"><strong>Hub → Publisher · Verify only</strong>The request stays in Verifying and holds other merges for the repository. The publisher cannot send again.</div>
+<div class="detail"><strong>Hub → Publisher · Verify only</strong>The request stays in Verifying and holds other merges into the same base branch. The publisher cannot send again.</div>
 </li>
 <li data-motion-item data-step="4" aria-label="Publisher → GitHub · Read back">
 <div class="lane" aria-hidden="true"><div class="arrow right" style="left:62.5%;width:25%"><span>Read back</span></div></div>
@@ -211,7 +211,7 @@ footer{padding:8px 0}
 </li>
 <li data-motion-item data-step="5" aria-label="Publisher → Hub · Report evidence">
 <div class="lane" aria-hidden="true"><div class="arrow left" style="left:37.5%;width:25%"><span>Report evidence</span></div></div>
-<div class="detail"><strong>Publisher → Hub · Report evidence</strong>Matching parents can settle the request. A contradictory result keeps the repository paused.</div>
+<div class="detail"><strong>Publisher → Hub · Report evidence</strong>Matching parents can settle the request. A contradictory result keeps merges into that base branch paused.</div>
 </li>
 <li data-motion-item data-step="6" aria-label="Person → Hub · Resolve conflict">
 <div class="lane" aria-hidden="true"><div class="arrow right" style="left:12.5%;width:25%"><span>Resolve conflict</span></div></div>
@@ -220,7 +220,7 @@ footer{padding:8px 0}
 </ol>
 </section>
 </main>
-<footer>Read from top to bottom. Arrows trace responsibility across the system. The released plugin follows a different workflow.</footer>
+<footer>Read from top to bottom. Arrows trace responsibility across the system. These flows describe managed work on the hosted Hub.</footer>
 <script>
 const panels = [...document.querySelectorAll('section')];
 const links = [...document.querySelectorAll('nav a')];

@@ -26,8 +26,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sharedFixtureGcLock } from "../plugin/shared/gc-lock.ts";
-import { writeScratchOwner } from "../plugin/shared/scratch-owner.ts";
+import { sharedFixtureGcLock } from "../packages/harness/src/shared/gc-lock.ts";
+import { writeScratchOwner } from "../packages/harness/src/shared/scratch-owner.ts";
 import { trackFixtureScope } from "./test-fixture-tracking.ts";
 
 /**

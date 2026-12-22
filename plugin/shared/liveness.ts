@@ -84,16 +84,30 @@ export const MUTEX_EXPIRY_MIN = 10;
 export const SESSION_LEASE_MIN = 360;
 
 /**
- * The ledger window, in minutes: how long a drive ledger's heartbeat may go
- * unrenewed before a driver in another clone may take the drive over, how
- * long an abandoned takeover claim holds its generation, and how long a live
- * driver may record no progress before it reads as wedged. It is twice the
- * longest honest round (a pass's deadline and the gate poll before it), so a
- * slow round is never mistaken for a stall. `stallThresholdMs` in the drive's
+ * The ledger window, in minutes: how long a live driver may record no
+ * progress before it reads as wedged, and how long the heartbeat of a driver
+ * that declares no beat (a release that writes its ledger only between waits,
+ * or a driver that kept its locks as it ended) may go unrenewed before a
+ * driver in another clone may take the drive over. It is twice the longest
+ * honest round (a pass's deadline and the gate poll before it), so a slow
+ * round is never mistaken for a stall. `stallThresholdMs` in the drive's
  * `lib/doctor.ts` is the window itself, with its override
  * (`DRIVE_PR_STALL_MIN`) and the derivation in full.
  */
 export const LEDGER_WINDOW_MIN = 240;
+
+/**
+ * The ledger beat, in seconds: how often a running driver renews its ledger's
+ * heartbeat, on a timer of its own that runs through every wait of the drive.
+ */
+export const LEDGER_BEAT_SECONDS = 180;
+
+/**
+ * How many beats a ledger that declares its beat may miss before its driver
+ * counts as dead and a takeover is admitted: two failed writes are survived,
+ * a third is not waited for.
+ */
+export const LEDGER_TAKEOVER_BEATS = 3;
 
 /** A process, recorded so another process can later judge whether it still runs. */
 export interface ProcessIdentity {

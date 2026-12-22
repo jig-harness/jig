@@ -50,7 +50,7 @@ Every guardrail of the drive in full. [`SKILL.md`](../SKILL.md) § Guardrails ke
 - **Never resolve an `accepted` thread before its push lands, and never call
   `resolve-thread.ts` directly on a held item.** `resolve-held-thread.ts`
   verifies `--pushed-sha` against the PR's live head *and* this worktree's
-  clean HEAD, and — atomically, via `bun "<skill-dir>/scripts/drive-state.ts" claim-held --kind
+  clean HEAD, and — atomically, via `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state claim-held --kind
   thread` — that the hold's recorded round still matches the current one
   *and* `--pushed-sha` equals **this hold's own** recorded `verifiedSha`.
   Round equality alone is not enough: it only advances when a counting
@@ -82,15 +82,15 @@ Every guardrail of the drive in full. [`SKILL.md`](../SKILL.md) § Guardrails ke
   `park` accepts it; if `park` refuses a thread the arbiter ruled on, follow
   the recorded ruling or record a new one with `rule`, and do not retry under
   another class.
-- **Never keep the held batch in context alone.** `bun "<skill-dir>/scripts/drive-state.ts" hold` at
+- **Never keep the held batch in context alone.** `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state hold` at
   reply time, `held` to read it back. Releasing differs by kind: a `finding`
   needs an explicit `release-held --key K --token T` after
   `answer-summary-finding.ts` succeeds; a `thread`'s own successful
   `resolve-held-thread.ts` already removed it via `claim-held` — do not call
   `release-held` on one.
 - **Never dispatch a held finding's external mutation without a live claim.**
-  `bun "<skill-dir>/scripts/portable.ts" claim-held [PR] --kind finding --key K` first — a
-  non-zero exit means do not call `bun "<skill-dir>/scripts/answer-summary-finding.ts"` for that key,
+  `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr portable claim-held [PR] --kind finding --key K` first — a
+  non-zero exit means do not call `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr answer-summary-finding` for that key,
   full stop, but the exits are not interchangeable: `1` usually means another
   driver's live claim (safe to continue with a different key) or a
   `--pushed-sha` that is not this hold's own (reconcile via § 3), but it also

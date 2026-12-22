@@ -429,7 +429,7 @@ changes are marked **Breaking** and say what a consumer changes.
   clipboard and into the worktree's Orca comment, for the person to start the
   agent, model and effort they choose. Set `agent` (with optional `model`,
   `effort` and `surface`) to keep the agent started
-  ([tools/launcher](tools/launcher/README.md)).
+  ([tools/launcher](https://github.com/jig-harness/jig/blob/main/tools/launcher/README.md)).
 - [ADR-0005](docs/adr/ADR-0005-herdr-is-the-primary-workspace-runtime.md)
   is amended: Herdr stays the first workspace runtime for Jig's tooling,
   except the planned dispatcher, which targets Orca first.
@@ -549,7 +549,7 @@ Enrolled dispatchers now read parked review threads, reviewer-failure check runs
 
 ### Added
 
-- The hub keeps diff review comments (`reviewComment:<id>`, guarded by `reviewCommentsHeld`) and each review thread's root comment id (`rootCommentId`) for active and thread-parked open pull requests, applies `pull_request_review_comment` replies and edits directly from webhooks, preserves a delivery invalidation against an overlapping read even at the same millisecond, rebuilds independent deleted-root thread groups independently, and keeps changed files (`files`) once per immutable merged pull request ([hub README](plugin/hub/README.md)). **Consumer action:** none.
+- The hub keeps diff review comments (`reviewComment:<id>`, guarded by `reviewCommentsHeld`) and each review thread's root comment id (`rootCommentId`) for active and thread-parked open pull requests, applies `pull_request_review_comment` replies and edits directly from webhooks, preserves a delivery invalidation against an overlapping read even at the same millisecond, rebuilds independent deleted-root thread groups independently, and keeps changed files (`files`) once per immutable merged pull request ([hub README](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md)). **Consumer action:** none.
 - Enrolled dispatchers read parked review threads, `review_object` reviewer-failure check runs and reviews, execution-plan linked pull-request views and merge proofs, and `pr-merged` pickup-condition liveness from the hub's copy, falling back to the forge for an incomplete reply chain, an untrusted-association non-bot comment, an over-cap reply delivery, explicit `jig:rearm` fresh checks, or whenever the copy is unavailable ([ADR-0016](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-16--remaining-app-covered-tick-reads-served-from-the-hub-v112)). **Consumer action:** none.
 
 ### Fixed
@@ -1040,7 +1040,7 @@ delegated run can be traced back to the pass that ordered it.
   and let earlier ticks and owner-only passes finish before upgrading the
   hub. Keep one explicit owner until the other candidates verify lease
   support.
-  [Repository owners](plugin/hub/README.md#repository-owners).
+  [Repository owners](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#repository-owners).
 
 ## [0.425.0] - 2026-12-14
 
@@ -1083,7 +1083,7 @@ Verify repository and workspace write permissions on tracker comments, harden ep
   its claims in `hello`; the hub restores one only where its world view
   holds the forge's own claim naming that host, under an incarnation tied
   to that host, and no other host was granted the target since. See
-  [the hub's README](plugin/hub/README.md#claims-and-leases).
+  [the hub's README](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#claims-and-leases).
   **Consumer action:** none.
 - A hub that starts on a new database, or on a copy of its enrollment
   backup, grants no new claim for its first 6 minutes (answered
@@ -1445,7 +1445,7 @@ Repositories now carry a visual icon that the dispatch dashboard and hub auto-de
 
 ### Added
 
-- `/jig:review` runs its read-only lens reviewers and a plan's design reviewer on a [`jig worker`](plugin/README.md#running-isolated-workers) where the host admits one: it checks the role with `jig worker check`, hands every brief to one parallel `jig worker run --mode ro`, and reads each answer from the run's outbox. Routine reviews use the role `review`; a high-risk review uses `review-high-risk` and stays with the session unless the host configures that role. A role the host lacks or refuses falls back to the session's own reviewers, and the summary says which way each pass ran. A host that wants it configures `workers.roles.review` in its machine file. **Consumer action:** none.
+- `/jig:review` runs its read-only lens reviewers and a plan's design reviewer on a [`jig worker`](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#running-isolated-workers) where the host admits one: it checks the role with `jig worker check`, hands every brief to one parallel `jig worker run --mode ro`, and reads each answer from the run's outbox. Routine reviews use the role `review`; a high-risk review uses `review-high-risk` and stays with the session unless the host configures that role. A role the host lacks or refuses falls back to the session's own reviewers, and the summary says which way each pass ran. A host that wants it configures `workers.roles.review` in its machine file. **Consumer action:** none.
 
 ## [0.411.0] - 2026-12-13
 
@@ -1529,7 +1529,7 @@ Reduced per-round subprocess overhead and repeated Git and GitHub CLI polling in
 
 ### Changed
 
-- Removed literal `$ARGUMENTS` placeholders from mid-file prose in `do-item`, `resolve-review-comments`, `resolve-conflicts`, `fix-ci`, and `file-issue` so agent harnesses append invocation arguments at the end instead of invalidating the prompt-cache prefix for the rest of each skill document. **Consumer action:** none.
+- Removed literal `$ARGUMENTS` placeholders from mid-file prose in `do-item`, `resolve-review-comments`, `resolve-conflicts`, `fix-ci`, and `file-issue` so agent harnesses append invocation arguments at the end instead of invalidating the [prompt-cache prefix](GLOSSARY.md#prompt-cache-prefix) for the rest of each skill document. **Consumer action:** none.
 - Reordered `/jig:review` lens briefs and `/jig:red-team` persona briefs so shared context and reporting rules precede per-lens and per-persona instructions, allowing parallel reviewers to share a prompt-cache prefix. **Consumer action:** none.
 - Marked the dispatcher-only `steward` skill with `disable-model-invocation: true` to reclaim always-loaded discovery budget, and scoped `github-actions` with `paths:` for workflow and composite action directories. **Consumer action:** none.
 - Removed `turn-budget-guard`'s eager imports of `config-layers` (`js-yaml`) and `drive-pass-guard` (loading the shell parser only when `JIG_DRIVE_PASS_GUARD=1`), and updated `codex-shim` to invoke compatible guards in-process instead of spawning a second Bun runtime on every Codex tool call; a guard whose source cannot be read, or that fails to load in-process, is reported with its cause and the `jig upgrade --codex` fix and still runs as a command. **Consumer action:** none.
@@ -1921,7 +1921,7 @@ Dispatcher work-batch grouping now runs after enforced priority filtering and ra
 
 ### Changed
 
-- On a host enrolled in a [hub](plugin/hub/README.md), a drive pass
+- On a host enrolled in a [hub](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md), a drive pass
   that waits for its reviewer or for GitHub to show a push reads its pull
   request from the hub's copy. Each waiting status evaluation makes one hub
   `read` under the host's watch credential, where it made about four GitHub
@@ -2403,7 +2403,7 @@ Dispatcher shared-account quota reserves, Codex usage reporting, and urgent aler
   directory) is left out and counted in the report; standard error names
   the first five with their cause. It is read-only
   and sends nothing off the machine; its collector is a function another
-  program can import. See [the capacity skill](plugin/skills/capacity/README.md).
+  program can import. See [the capacity skill](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/README.md).
 - `/jig:capacity` writes an offline, theme-aware scenario simulator page
   from that report and a plan catalog that ships with each price and term's
   vendor page and the day it was read: it scales development throughput,
@@ -2413,9 +2413,9 @@ Dispatcher shared-account quota reserves, Codex usage reporting, and urgent aler
   budget, seat limits, vendor terms, an account holding most of a tier, and
   the catalog's traps for a model on a plan. A machine's
   `~/.jig/capacity-plans.yaml` replaces or adds plans and names each
-  account's plan ([the capacity plan catalog](plugin/CONFIGURATION.md#the-capacity-plan-catalog)).
+  account's plan ([the capacity plan catalog](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#the-capacity-plan-catalog)).
 - An external AI reviewer can have its work counted by writing a
-  [review-usage export](plugin/skills/capacity/references/review-usage-schema.md),
+  [review-usage export](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/references/review-usage-schema.md),
   a SQLite file in the `jig-review-usage` schema Jig defines; Jig reads no
   reviewer's own database.
 - The agent-harness interface gains an optional `telemetry` operation: the
@@ -2565,7 +2565,7 @@ The scheduled jobs now run only a plugin copy that is a release.
 
 ### Added
 
-- The hub says how it is doing. `health` answers each scheduled job's class (green, degraded, red, stale or running), each webhook source's and enrolled host's feed age, each budget, each threshold the design sets (apply lag, webhook acknowledgement, host-protocol and change-feed latency, change-to-host latency, the read-through share, drift, a budget's remaining share, spend against one host's baseline, a late sweep or re-validation) and its optional sinks' last results, with an overall class. Hosts read it with `POST /v1/health`, the feed listener serves `GET /health`, and the hub keeps it in `health.json` beside its database. See [Observing it](plugin/hub/README.md#observing-it).
+- The hub says how it is doing. `health` answers each scheduled job's class (green, degraded, red, stale or running), each webhook source's and enrolled host's feed age, each budget, each threshold the design sets (apply lag, webhook acknowledgement, host-protocol and change-feed latency, change-to-host latency, the read-through share, drift, a budget's remaining share, spend against one host's baseline, a late sweep or re-validation) and its optional sinks' last results, with an overall class. Hosts read it with `POST /v1/health`, the feed listener serves `GET /health`, and the hub keeps it in `health.json` beside its database. See [Observing it](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#observing-it).
 - The hub's events, metrics and job cadences are declared in `plugin/hub/telemetry/`, after [M11](modules/M11-process-observability/README.md)'s event schema, metric registry and cadence registry, and the hub emits the signals the design names: webhook intake per source, the sweep and re-validation, reads per host, the change feed, change-to-host latency, quota per credential, repository and operation, host report ages, host-protocol latency and coded failures, and defects per boundary. A job's runs in the worker thread now reach the serve process's log and metrics.
 - Optional `observability` settings: an OTLP collector (`collector.endpoint` and `headers`) that receives the hub's logs and metrics, an external heartbeat monitor (`monitor.url`) pinged when the hub starts and after each sweep, and `spend_baseline`, one host's GitHub requests a day per repository. Each is off by default, sent through the governed transport, and checked when set: `health` is degraded while its last attempt failed. An export that failed has not delivered its batch — a retryable failure puts it back for the next flush, and what cannot be retried is counted as dropped — and a 200 whose body reports rejected records or points (OTLP's partial success) is a failed export whose rejected records are counted as dropped, never re-sent.
 - `jig doctor hub` checks what the running hub observed: its health, each sink that is set (failing until one export or heartbeat has succeeded), the sweep's progress, the change feed's subscriptions, and whether admitted deliveries are being applied. A sink result read while the hub is not running says so: it names the settings the hub last ran with, which a later edit may have replaced.
@@ -2883,7 +2883,7 @@ Repositories can focus enforced pickup starts on their objectives.
 
 ### Added
 
-- Worktree garbage collection can [verify the contents of individual ignored files](plugin/gc/README.md#content-verifiers) before considering them regenerable. A verifier must resolve beneath an installation root the machine owns and nothing else can write; the verifier file itself must also be owned by the machine's account, writable by neither group nor others, free of other hard links, and beneath directories of the same protection down from the trusted root, with every directory above that root the machine's own and either writable by no group or other or sticky, so a checkout cannot change it through a hard link or a group-writable directory, and no other account can swap the root's path; a verifier with a Git checkout marker in an ancestor is refused, though a worktree reaching an external Git directory carries no marker, so the installation root's own protection is what makes it trustworthy. Jig checks the authorized file on an opened descriptor and runs a private copy of it, so replacing the file after the checks cannot change what executes; mode-bit protection is trusted on Linux only, so on other platforms (including macOS, where access-control lists supplement mode bits, and Windows) a verifier is unavailable. Reports show the check's outcome, and every worktree the declaration covers is preserved rather than removed until a removal can exclude writers, since a covered file landing after the last check, or appearing at a path absent then, would be lost.
+- Worktree garbage collection can [verify the contents of individual ignored files](packages/harness/src/gc/README.md#content-verifiers) before considering them regenerable. A verifier must resolve beneath an installation root the machine owns and nothing else can write; the verifier file itself must also be owned by the machine's account, writable by neither group nor others, free of other hard links, and beneath directories of the same protection down from the trusted root, with every directory above that root the machine's own and either writable by no group or other or sticky, so a checkout cannot change it through a hard link or a group-writable directory, and no other account can swap the root's path; a verifier with a Git checkout marker in an ancestor is refused, though a worktree reaching an external Git directory carries no marker, so the installation root's own protection is what makes it trustworthy. Jig checks the authorized file on an opened descriptor and runs a private copy of it, so replacing the file after the checks cannot change what executes; mode-bit protection is trusted on Linux only, so on other platforms (including macOS, where access-control lists supplement mode bits, and Windows) a verifier is unavailable. Reports show the check's outcome, and every worktree the declaration covers is preserved rather than removed until a removal can exclude writers, since a covered file landing after the last check, or appearing at a path absent then, would be lost.
 
 ## [0.374.1] - 2026-12-06
 
@@ -2958,7 +2958,7 @@ Repositories can focus enforced pickup starts on their objectives.
   polling the forge for a minute and starting over from a fresh cursor. A
   database lock a hub job meets outside a storage call now fails the run
   `busy`, retried by the next run, instead of reporting a defect. See [the
-  hub's README](plugin/hub/README.md). **Consumer action:** none.
+  hub's README](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md). **Consumer action:** none.
 
 ## [0.372.4] - 2026-12-06
 
@@ -3445,7 +3445,7 @@ Repositories can focus enforced pickup starts on their objectives.
 
 ### Added
 
-- The hub keeps more of what a dispatcher tick reads: each pull request's conversation comments, which carry the drive ledgers and follow-up markers, its creation time, author, body, base and head, and when it merged; and for each repository its name and default branch, its open GitHub issues, for a queue kept on GitHub Issues, and its recent merges. It keeps them from webhooks (`issue_comment` and `issues` included), the re-validation of active pull requests and the hourly sweep, and serves them over `POST /v1/read`, which also takes a GitHub issue as `{kind: "issue", repository, issue}`. The change feed versions GitHub issues as it does pull requests: a ledger comment moves its pull request's `comments`, a merge its `state`. The configuration file on the default branch stays a host's own read, since the hub's GitHub App has no Contents permission. [What each copy holds and what it costs](plugin/hub/README.md#what-runs).
+- The hub keeps more of what a dispatcher tick reads: each pull request's conversation comments, which carry the drive ledgers and follow-up markers, its creation time, author, body, base and head, and when it merged; and for each repository its name and default branch, its open GitHub issues, for a queue kept on GitHub Issues, and its recent merges. It keeps them from webhooks (`issue_comment` and `issues` included), the re-validation of active pull requests and the hourly sweep, and serves them over `POST /v1/read`, which also takes a GitHub issue as `{kind: "issue", repository, issue}`. The change feed versions GitHub issues as it does pull requests: a ledger comment moves its pull request's `comments`, a merge its `state`. The configuration file on the default branch stays a host's own read, since the hub's GitHub App has no Contents permission. [What each copy holds and what it costs](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#what-runs).
   **Consumer action:** none.
 - An enrolled host's tick reads which repository each checkout is through the hub when `hello` advertises `read-v1`, asking for a copy no older than its freshness class allows, all its checkouts in one read. A read the hub does not answer, or answers without a fresh enough copy, is made directly; a hub that fails mid-tick is not asked again in that tick, its receipt's hub note says since when and why, and the tick plans as it would have directly. The forge's pull requests and the tracker's queues are still read by the host itself.
   **Consumer action:** none.
@@ -3474,7 +3474,7 @@ Repositories can focus enforced pickup starts on their objectives.
   poll interval (`--interval`), not
   what its backoff without a hub would have made, and its dispatcher reports the count to a hub that accepts it
   (`drive-polls-saved`, announced as `report-drive-polls-v1`). See
-  [the hub](plugin/hub/README.md#what-runs).
+  [the hub](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#what-runs).
   **Consumer action:** none.
 
 ## [0.362.2] - 2026-12-04
@@ -3501,7 +3501,7 @@ Repositories can focus enforced pickup starts on their objectives.
 
 ### Added
 
-- The hub serves its change feed: an enrolled host calls `POST /v1/changes` to wait until a pull request or Linear issue in its scope moves, instead of polling the forge. Each target the hub keeps has a version that an applied delivery, the re-validation of active pull requests and the hourly sweep move, with the kinds that moved (`head`, `checks`, `reviews`, `comments`, `labels`, `state`). The answer names targets, versions and kinds, never facts, and carries a cursor good for 24 hours. A call with nothing to report is held for up to 55 seconds, and a host holds at most 32 at once. The watch credential a host receives at enrollment may call it, and nothing else, and one of those 32 places is kept for the host's own credential. `hello` advertises `changes-v1`. [Hub setup](plugin/hub/README.md#what-runs).
+- The hub serves its change feed: an enrolled host calls `POST /v1/changes` to wait until a pull request or Linear issue in its scope moves, instead of polling the forge. Each target the hub keeps has a version that an applied delivery, the re-validation of active pull requests and the hourly sweep move, with the kinds that moved (`head`, `checks`, `reviews`, `comments`, `labels`, `state`). The answer names targets, versions and kinds, never facts, and carries a cursor good for 24 hours. A call with nothing to report is held for up to 55 seconds, and a host holds at most 32 at once. The watch credential a host receives at enrollment may call it, and nothing else, and one of those 32 places is kept for the host's own credential. `hello` advertises `changes-v1`. [Hub setup](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#what-runs).
   **Consumer action:** none.
 
 ## [0.361.1] - 2026-12-04
@@ -3519,7 +3519,7 @@ Repositories can focus enforced pickup starts on their objectives.
 ### Added
 
 - The hub applies GitHub and Linear deliveries to its retained copy, checks active pull requests every ten minutes, and runs an hourly reconciliation sweep. Enrolled hosts can request the copy and its last confirmation time. Concurrent stale reads of the same target share one refresh.
-  **Consumer action:** advised at machine. To enable Linear reconciliation on a hub that receives Linear webhooks, configure its application's read-only OAuth access token in `webhooks.linear.token_file`. [Hub setup](plugin/hub/README.md#the-linear-application).
+  **Consumer action:** advised at machine. To enable Linear reconciliation on a hub that receives Linear webhooks, configure its application's read-only OAuth access token in `webhooks.linear.token_file`. [Hub setup](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#the-linear-application).
 
 ## [0.360.1] - 2026-12-03
 
@@ -3556,7 +3556,7 @@ Repositories can focus enforced pickup starts on their objectives.
 
 ### Added
 
-- The dispatcher reads an OpenCode Go account's usage windows (the plan's rolling five hours, its week and its month) before each launch on it, so a spent window parks the account until it resets instead of being found by a pass that fails with a 429. The read runs in the launch's wrapper once the account's key resolves: one request to the base URL's origin and `/zen/go/v1/usage`, with a deadline of 10 seconds, recorded in the cost ledger under `model-provider:opencode-go` (operation `UsageRead`) and reused for 5 minutes, so an account costs about one request every 5 minutes (launches that start together after a reading expires may each send one). A window that is `rate-limited` or at 100% parks the account until its reset (the latest one when several are spent, and never more than 32 days ahead), and the drive or item is launched again once the park lifts, without a person; a 401 or 403, an `AuthError` or an `EntitlementError` holds the account as a refused credential is held; any other failure lets the launch go ahead. The key stays in the wrapper's memory: the reading is kept under the dispatch state's `usage-windows/` without it. See [plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal).
+- The dispatcher reads an OpenCode Go account's usage windows (the plan's rolling five hours, its week and its month) before each launch on it, so a spent window parks the account until it resets instead of being found by a pass that fails with a 429. The read runs in the launch's wrapper once the account's key resolves: one request to the base URL's origin and `/zen/go/v1/usage`, with a deadline of 10 seconds, recorded in the cost ledger under `model-provider:opencode-go` (operation `UsageRead`) and reused for 5 minutes, so an account costs about one request every 5 minutes (launches that start together after a reading expires may each send one). A window that is `rate-limited` or at 100% parks the account until its reset (the latest one when several are spent, and never more than 32 days ahead), and the drive or item is launched again once the park lifts, without a person; a 401 or 403, an `AuthError` or an `EntitlementError` holds the account as a refused credential is held; any other failure lets the launch go ahead. The key stays in the wrapper's memory: the reading is kept under the dispatch state's `usage-windows/` without it. See [plugin/CONFIGURATION.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal).
 - `jig budget` and the dispatch dashboard show an OpenCode Go account's usage windows: each window's percent used and its reset, when they were read, and the last read's failure.
 
 ### Fixed
@@ -3667,7 +3667,7 @@ Issues can be held to their labels when they are opened, whatever filed them.
 
 ### Added
 
-- OpenCode 2.x (`>= 2.4.4`) is a third agent harness, an opt-in trial behind the agent-harness interface: a provider account may name `harness: opencode` with the `melious`, `opencode-go` or `openrouter` provider, flat-rate or pay-per-token, and the dispatcher runs its passes as `opencode run --standalone --archived --format json --title <title>`. Before a stage starts, its launch writes global `policies` into `$XDG_CONFIG_HOME/opencode/opencode.json` to allow the account's provider alone and block plugins (outranking any repository `opencode.json`), sets native V2 settings in `OPENCODE_CONFIG_CONTENT` for the provider's base URL, keeps OpenCode's state beneath the account's `config_dir` so its caches stay warm across passes, skips `CLAUDE.md` files via `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` so host `~/.claude/CLAUDE.md` never leaks, and reads the session id, usage (treating `cost === 0` with positive tokens as unpriced) and a provider's refusals (`provider.auth`, `provider.quota`, `provider.rate-limit`) from OpenCode's V2 JSON events. A drive armed from an OpenCode session runs OpenCode passes. See [CONFIGURATION.md § Provider accounts](plugin/CONFIGURATION.md#provider-accounts). **Consumer action:** none.
+- OpenCode 2.x (`>= 2.4.4`) is a third agent harness, an opt-in trial behind the agent-harness interface: a provider account may name `harness: opencode` with the `melious`, `opencode-go` or `openrouter` provider, flat-rate or pay-per-token, and the dispatcher runs its passes as `opencode run --standalone --archived --format json --title <title>`. Before a stage starts, its launch writes global `policies` into `$XDG_CONFIG_HOME/opencode/opencode.json` to allow the account's provider alone and block plugins (outranking any repository `opencode.json`), sets native V2 settings in `OPENCODE_CONFIG_CONTENT` for the provider's base URL, keeps OpenCode's state beneath the account's `config_dir` so its caches stay warm across passes, skips `CLAUDE.md` files via `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` so host `~/.claude/CLAUDE.md` never leaks, and reads the session id, usage (treating `cost === 0` with positive tokens as unpriced) and a provider's refusals (`provider.auth`, `provider.quota`, `provider.rate-limit`) from OpenCode's V2 JSON events. A drive armed from an OpenCode session runs OpenCode passes. See [CONFIGURATION.md § Provider accounts](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#provider-accounts). **Consumer action:** none.
 
 ### Security
 
@@ -3892,7 +3892,7 @@ Issues can be held to their labels when they are opened, whatever filed them.
 
 ### Added
 
-- The steward can propose `rerun-checks` for a converged pull request whose head now fails a check, naming the failed workflow run. The tick re-runs that run's failed jobs once (the forge also re-runs the jobs that depend on them), only when the run's commit is still the pull request's head and the forge shows the failure passes (each failed job passed on the base or another run of the head, or the CI-infrastructure classifier reads the failed log as the infrastructure's), and posts a fixed comment naming the run and how to reverse it. A host opts in by adding `rerun-checks` to `steward.remit`, under an `unattended` or `wide` autonomy ceiling; otherwise the proposal becomes a need for a person. See [the steward records chapter](plugin/protocol/steward-records.md). **Consumer action:** none.
+- The steward can propose `rerun-checks` for a converged pull request whose head now fails a check, naming the failed workflow run. The tick re-runs that run's failed jobs once (the forge also re-runs the jobs that depend on them), only when the run's commit is still the pull request's head and the forge shows the failure passes (each failed job passed on the base or another run of the head, or the CI-infrastructure classifier reads the failed log as the infrastructure's), and posts a fixed comment naming the run and how to reverse it. A host opts in by adding `rerun-checks` to `steward.remit`, under an `unattended` or `wide` autonomy ceiling; otherwise the proposal becomes a need for a person. See [the steward records chapter](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/protocol/steward-records.md). **Consumer action:** none.
 
 ## [0.346.0] - 2026-12-02
 
@@ -4011,7 +4011,7 @@ Issues can be held to their labels when they are opened, whatever filed them.
 - `jig doctor hub` checks each served source's secrets file, the App's
   permissions (read-only, never Contents), the App's webhook subscription
   from its delivery log, and a signed `ping` sent to the running hub's
-  webhook listener. [plugin/hub/README.md](plugin/hub/README.md) covers
+  webhook listener. [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md) covers
   creating the App and the Linear application, and publishing only
   `/webhooks/` through Cloudflare Tunnel or Tailscale Funnel.
 
@@ -4023,7 +4023,7 @@ Issues can be held to their labels when they are opened, whatever filed them.
 
 ### Added
 
-- The dispatch dashboard has a guarded act route, off unless the machine file sets `dashboard.acts` with the tailnet logins that may act. On the private socket alone, `POST /act/plan` runs `jig send … --dry-run` and answers its plan, the plan's digest and a single-use nonce; `POST /act/send` with that nonce and digest runs the same command once; `GET /acts` answers the act log. A request needs a listed login and the tailnet grant's capability `jig-harness.dev/cap/dashboard` with `acts: true`, and a plan or a send the dashboard's own origin and `Sec-Fetch-Site: same-origin`. `merge` is refused, at most ten sends start a minute, one act runs per target at a time, and every send (after a `started` line, and only when its plan, run again, still has the confirmed digest) and every refused act request is a line in `dashboard/acts.jsonl`, which moves to `acts.jsonl.1` past 4 MiB under the state root. See [CONFIGURATION.md](plugin/CONFIGURATION.md) and [the phone guide](plugin/phone-access.md#acts).
+- The dispatch dashboard has a guarded act route, off unless the machine file sets `dashboard.acts` with the tailnet logins that may act. On the private socket alone, `POST /act/plan` runs `jig send … --dry-run` and answers its plan, the plan's digest and a single-use nonce; `POST /act/send` with that nonce and digest runs the same command once; `GET /acts` answers the act log. A request needs a listed login and the tailnet grant's capability `jig-harness.dev/cap/dashboard` with `acts: true`, and a plan or a send the dashboard's own origin and `Sec-Fetch-Site: same-origin`. `merge` is refused, at most ten sends start a minute, one act runs per target at a time, and every send (after a `started` line, and only when its plan, run again, still has the confirmed digest) and every refused act request is a line in `dashboard/acts.jsonl`, which moves to `acts.jsonl.1` past 4 MiB under the state root. See [CONFIGURATION.md](plugin/CONFIGURATION.md) and [the phone guide](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md#acts).
 - `jig send` run with `JIG_SEND_VIA=hub`, as the act route runs it, marks the answer record it writes with `via: "hub"`. Readers ignore the field, and such an answer is never an attested class's answer.
 
 ### Fixed
@@ -4334,7 +4334,7 @@ The dispatcher launches on provider accounts: a host's own key with Anthropic or
 
 ### Added
 
-- A provider account is admitted for the harness and provider pairs the dispatcher knows how to authenticate: `anthropic` and `openrouter` on `claude-code`, `openai` on `codex`. OpenRouter's key reaches Claude Code as a bearer token in `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_API_KEY` empty. Any other pair loads and is reported on every run as configured and not admitted, naming the pair, and a provider account runs headless stages only, never an interactive session ([provider accounts](plugin/CONFIGURATION.md#provider-accounts)). **Consumer action:** none.
+- A provider account is admitted for the harness and provider pairs the dispatcher knows how to authenticate: `anthropic` and `openrouter` on `claude-code`, `openai` on `codex`. OpenRouter's key reaches Claude Code as a bearer token in `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_API_KEY` empty. Any other pair loads and is reported on every run as configured and not admitted, naming the pair, and a provider account runs headless stages only, never an interactive session ([provider accounts](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#provider-accounts)). **Consumer action:** none.
 
 ### Changed
 
@@ -4418,7 +4418,7 @@ The dispatcher launches on provider accounts: a host's own key with Anthropic or
   under `model-provider:<provider>` and its stage. Provider accounts stay
   behind the admission hold until their endpoint routing, redaction and
   transcript handling land; the cap then needs no further change
-  ([the spend cap](plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal)).
+  ([the spend cap](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal)).
   **Consumer action:** none.
 - `jig budget` reports each provider account's day against its daily cap,
   with its passes, unknown and estimated costs, passes over the per-run
@@ -4464,7 +4464,7 @@ The dispatch dashboard can also listen on a private Unix socket for a private-ne
 
 ### Added
 
-- `dashboard.socket` in the machine's dispatch file names an absolute path. The reader then also listens there, on a socket created mode 0600 so only its own user and root can open it, with the same read routes and the same `405` to every request that is not a read as its address, and no token to carry. A front points at it with `tailscale serve --bg --https=8443 unix:<path>`; [phone-access.md](plugin/phone-access.md#a-private-socket-for-the-front) says how, and holds the probe a person runs to see what the front adds to a request. Changing the setting restarts the installed reader.
+- `dashboard.socket` in the machine's dispatch file names an absolute path. The reader then also listens there, on a socket created mode 0600 so only its own user and root can open it, with the same read routes and the same `405` to every request that is not a read as its address, and no token to carry. A front points at it with `tailscale serve --bg --https=8443 unix:<path>`; [phone-access.md](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md#a-private-socket-for-the-front) says how, and holds the probe a person runs to see what the front adds to a request. Changing the setting restarts the installed reader.
 - `jig dispatch dashboard --status` prints a `socket:` and a `funnel:` line and now fails when the configured socket is missing, is not mode 0600 and the reader's own, or does not answer, and when Tailscale Funnel publishes a route to the socket or the dashboard's port. A Funnel for another service is not named.
 
 ## [0.328.1] - 2026-11-28
@@ -4550,7 +4550,7 @@ The dispatch dashboard can also listen on a private Unix socket for a private-ne
 
 ### Added
 
-- The dispatcher's machine file accepts a provider account (`kind: provider`), which bills a model provider with the host's own key: a harness (`claude-code` or `codex`), a provider, a base URL (omitted only for Anthropic on Claude Code and OpenAI on Codex, the harness's own default endpoint), a credential reference such as `op://Vault/item/field` (a key written in its place is refused when the file loads) and, for a `pay-per-token` key, a required daily spend cap with an optional per-run ceiling; a `flat-rate` plan takes no cap. The host's `credential_command` resolves the reference at each launch, a refusal holds the account with one need for a person, and the pass's environment carries that account's key and no other provider's. A provider account's identity is derived from its reference and base URL, so it needs no login email. Nothing is launched on a provider account while the provider admission hold is in place, whatever its billing mode: dispatch reports it as configured and not admitted until that hold is removed. A spend cap is configuration only for now; the dispatcher does not enforce it. See [provider accounts](plugin/CONFIGURATION.md#provider-accounts).
+- The dispatcher's machine file accepts a provider account (`kind: provider`), which bills a model provider with the host's own key: a harness (`claude-code` or `codex`), a provider, a base URL (omitted only for Anthropic on Claude Code and OpenAI on Codex, the harness's own default endpoint), a credential reference such as `op://Vault/item/field` (a key written in its place is refused when the file loads) and, for a `pay-per-token` key, a required daily spend cap with an optional per-run ceiling; a `flat-rate` plan takes no cap. The host's `credential_command` resolves the reference at each launch, a refusal holds the account with one need for a person, and the pass's environment carries that account's key and no other provider's. A provider account's identity is derived from its reference and base URL, so it needs no login email. Nothing is launched on a provider account while the provider admission hold is in place, whatever its billing mode: dispatch reports it as configured and not admitted until that hold is removed. A spend cap is configuration only for now; the dispatcher does not enforce it. See [provider accounts](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#provider-accounts).
 - A repository names the model providers its code may be sent to in `dispatch.allowed_providers`, read from its default branch. The dispatcher refuses a launch on an account whose provider the list lacks, as `provider-not-allowed` naming the repository, the account and the provider. A repository with no list keeps using its Claude and OpenAI subscription accounts, so a host with only subscription accounts and repositories with no list sees no change; a list that names other providers excludes a subscription account whose vendor it lacks. See [`dispatch`](plugin/CONFIGURATION.md#dispatch).
 
 ### Fixed
@@ -5029,7 +5029,7 @@ The drive doctor asks its forge client who it is once per run, and the dispatche
 
 ### Fixed
 
-- `jig gc` collects a process-runtime worktree that Orca also lists. Orca lists every Git worktree of a repository whose external worktrees it shows, so on a host with both runtimes such worktrees were always kept as unverified ("also listed by Orca") and piled up with every dispatched run. A process-owned worktree is now collectible when the process owner's evidence and Orca's registry both say it is finished: every launch that names it has ended with its recorded processes dead, and Orca shows no agent at work and no live terminal in it. A registry that cannot be read, or a terminal whose agents Orca cannot report, keeps the worktree as unverified and the reason names Orca. Git state, pull request, ignored content, process holders and idleness are checked as before, so a worktree with uncommitted work or unpushed commits is still kept. See [gc's process runtime section](plugin/gc/README.md).
+- `jig gc` collects a process-runtime worktree that Orca also lists. Orca lists every Git worktree of a repository whose external worktrees it shows, so on a host with both runtimes such worktrees were always kept as unverified ("also listed by Orca") and piled up with every dispatched run. A process-owned worktree is now collectible when the process owner's evidence and Orca's registry both say it is finished: every launch that names it has ended with its recorded processes dead, and Orca shows no agent at work and no live terminal in it. A registry that cannot be read, or a terminal whose agents Orca cannot report, keeps the worktree as unverified and the reason names Orca. Git state, pull request, ignored content, process holders and idleness are checked as before, so a worktree with uncommitted work or unpushed commits is still kept. See [gc's process runtime section](packages/harness/src/gc/README.md).
 - On the process runtime, a pickup whose worktree create hook left a daemon
   running in the new worktree (a build tool's, started by a dependency
   install) was held in the tick that prepared it, as a workspace with a
@@ -5200,7 +5200,7 @@ Declare a model's tier with the new `routing.model_tiers` key. Choose a separate
   front's secret. Its scheduled jobs keep their next run in the hub's
   database and run in a worker thread with its own connection, so a long
   run never delays a webhook's acknowledgement. The hub's settings file is
-  described in [the hub's README](plugin/hub/README.md).
+  described in [the hub's README](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md).
   **Consumer action:** none.
 - `jig install hub` installs `jig hub serve` as a resident job of the
   hub's own OS user (`jig-hub` by default), restarted when it stops and
@@ -6961,7 +6961,7 @@ be told this tick` and waits for the next run, as the drives already did;
   generated from, and reads every record it read before.
   **Consumer action:** none.
 - The Jig Protocol has a provisional chapter on steward records
-  ([plugin/protocol/steward-records.md](plugin/protocol/steward-records.md)):
+  ([plugin/protocol/steward-records.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/protocol/steward-records.md)):
   the closed records a steward pass submits for the dispatcher's next tick
   to check and apply. It gives each kind (`rearm`, `resume`, `need`,
   `facet`, `order` and `cause`) with what the tick does with it, every
@@ -7209,8 +7209,8 @@ be told this tick` and waits for the next run, as the drives already did;
 
 ### Added
 
-- A pickup's or a follow-up's run that ends without a closing report, and whose end its wrapper cannot explain, now has the end of its transcript copied to `~/.local/state/jig/dispatch/runs/<record>/` (at most 2 MiB, credentials redacted, readable only by you), found by the session id Claude Code was given or the one a Codex pass printed. The dashboard's run line and `jig ask`'s `last.run` name the copy's path. The copy is removed seven days after the steward records the run's cause, and at the latest after `receipts_days`; Jig keeps no copy of a reported run's transcript and never deletes the vendor's files. See [plugin/README.md](plugin/README.md#the-closing-report).
-- The steward's digest lists those runs with an excerpt of each copy (the run's last assistant turns and the tool errors after its last success, as evidence), and the steward submits a new `cause` record for each: a cause from its closed list and a summary of what the run had got to. The next tick writes it onto the run's outcome row as its closing report, `by: steward`, redacted as a pass's report is. It writes no tracker state and starts no pass. See [the steward](plugin/skills/steward/README.md).
+- A pickup's or a follow-up's run that ends without a closing report, and whose end its wrapper cannot explain, now has the end of its transcript copied to `~/.local/state/jig/dispatch/runs/<record>/` (at most 2 MiB, credentials redacted, readable only by you), found by the session id Claude Code was given or the one a Codex pass printed. The dashboard's run line and `jig ask`'s `last.run` name the copy's path. The copy is removed seven days after the steward records the run's cause, and at the latest after `receipts_days`; Jig keeps no copy of a reported run's transcript and never deletes the vendor's files. See [plugin/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/README.md#the-closing-report).
+- The steward's digest lists those runs with an excerpt of each copy (the run's last assistant turns and the tool errors after its last success, as evidence), and the steward submits a new `cause` record for each: a cause from its closed list and a summary of what the run had got to. The next tick writes it onto the run's outcome row as its closing report, `by: steward`, redacted as a pass's report is. It writes no tracker state and starts no pass. See [the steward](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/steward/README.md).
 - When a pass leaves no report, its wrapper records what it saw as the report, `by: wrapper`: a pass that could not start (`startup`, or `usage-limit` on the vendor's notice), one it stopped at its deadline (`deadline`), and every steward pass, with the cause it saw, else `unknown`.
 
 ## [0.257.0] - 2026-11-16
@@ -7257,7 +7257,7 @@ The dispatch dashboard shows how many pull requests are ready to merge outside i
 ### Fixed
 
 - GitHub dispatch reads missing issues in bounded batches and reuses unchanged assigned queues between scheduled full refreshes, reducing repeated requests. An incomplete change probe refreshes the queue; failed reads retain their age and still require fresh checks before a pickup starts.
-- `jig gc` now holds a worktree Orca manages to the commit and branch its final proof saw, and holds the worktree's `HEAD.lock` from the last comparison through `orca worktree rm`. A commit made on a detached head after the proof keeps the worktree, and one tried while Orca removes it fails with git's "cannot lock ref" error; before, either was lost with the worktree. While Orca's answer leaves the removal unsettled the lock stays in place, and the next collection takes it over; a `HEAD.lock` no ended gc run left keeps the worktree before its remove hook runs. A repository that keeps its refs in reftable now keeps its Orca worktrees, as it already kept an agent tool's. [plugin/gc/README.md](plugin/gc/README.md#worktrees-orca-manages) says what the collector guarantees.
+- `jig gc` now holds a worktree Orca manages to the commit and branch its final proof saw, and holds the worktree's `HEAD.lock` from the last comparison through `orca worktree rm`. A commit made on a detached head after the proof keeps the worktree, and one tried while Orca removes it fails with git's "cannot lock ref" error; before, either was lost with the worktree. While Orca's answer leaves the removal unsettled the lock stays in place, and the next collection takes it over; a `HEAD.lock` no ended gc run left keeps the worktree before its remove hook runs. A repository that keeps its refs in reftable now keeps its Orca worktrees, as it already kept an agent tool's. [packages/harness/src/gc/README.md](packages/harness/src/gc/README.md#worktrees-orca-manages) says what the collector guarantees.
 - `jig gc` no longer reads Orca's answer that it is still deleting a worktree as a removal or a refusal: the launch guard claim stays until a later collection settles it.
 
 ## [0.256.3] - 2026-11-16
@@ -7426,7 +7426,7 @@ The dispatch dashboard shows how many pull requests are ready to merge outside i
 
 ### Added
 
-- The dispatch dashboard shows each run's closing report. On the History view, every run's line says what it concluded, the next step it suggests and why it fell short, or that it ended without a report; the log filters on the report's cause and on who wrote it; and a row opens to all runs of its piece of work, newest first, each with its report and, where the report's suggested next step names another owner than the tick's own next owner, both side by side. *Needs you* shows a report's question and framed decision where it showed a pass's `Question:` line, with what the run concluded beside them. See [plugin/README.md](plugin/README.md#the-closing-report).
+- The dispatch dashboard shows each run's closing report. On the History view, every run's line says what it concluded, the next step it suggests and why it fell short, or that it ended without a report; the log filters on the report's cause and on who wrote it; and a row opens to all runs of its piece of work, newest first, each with its report and, where the report's suggested next step names another owner than the tick's own next owner, both side by side. *Needs you* shows a report's question and framed decision where it showed a pass's `Question:` line, with what the run concluded beside them. See [plugin/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/README.md#the-closing-report).
 - `jig ask`'s answer gains a `last.run` line: the last run's stage, when it ended, what it concluded and the next step it suggests, or that it ended without a report. `--json` carries them as `last.stage` and `last.report`, and the operator skill's status card relays them.
 - Where the `notify` stage runs, each of its ticks writes one `notices_read` event to the outcome log with the notices workspace's read state, the observation the stage's retirement measure reads. The dashboard's log leaves these rows out unless its class filter names `event: notices_read`, and the steward's digest leaves them out of the history it judges from; `jig dispatch log` lists them.
 - `jig gc` has a machine kind, `orca-terminals`, that closes the Orca run tabs a killed run left behind and parked run tabs nobody returned to. It is planned when the user file's `gc` section names `orca.command`; a tab is closed only once its shell runs no command and it has been idle past `gc.orca.terminal_idle_hours` (24 by default). It closes the recorded terminal, never its whole tab, so a pane a person added beside it stays; `jig gc --kind orca-terminals` reports each tab with its proof and closes nothing.
@@ -7459,7 +7459,7 @@ The dispatch dashboard shows how many pull requests are ready to merge outside i
   handles a repository's read: it exits 0 below `failures.notify_after`, and
   tells a person at once of a refused credential. A ledger or marker that
   does not parse still fails the tick. See
-  [When an outside system refuses or does not answer](plugin/CONFIGURATION.md#when-an-outside-system-refuses-or-does-not-answer).
+  [When an outside system refuses or does not answer](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#when-an-outside-system-refuses-or-does-not-answer).
   **Consumer action:** none.
 
 ## [0.251.0] - 2026-11-16
@@ -7501,7 +7501,7 @@ The dispatch dashboard shows how many pull requests are ready to merge outside i
   a stopped run leaves behind names `jig gc`. In a repository that keeps its
   refs in reftable, where that lock holds nothing, every tree is kept
   before its remove hook runs
-  ([plugin/gc/README.md](plugin/gc/README.md#worktrees-an-agent-tool-makes)).
+  ([packages/harness/src/gc/README.md](packages/harness/src/gc/README.md#worktrees-an-agent-tool-makes)).
 - The drive-pr README now says plainly how forge send pacing works:
   processes that send with the same GitHub credential key are admitted to send
   at least 200 milliseconds apart (a delayed send can still start closer to
@@ -7670,7 +7670,7 @@ Protocol chapter.
 
 ### Added
 
-- A drive the dispatcher runs now leaves a closing report too, written by its driver. Every drive pass ends its round with a round report, the same fields as a closing report, through the new `round-report.ts`; it is kept in the drive's state directory, stamped with the pass's launch and round, and never in the handoff narrative. When `drive.ts` stops, it composes the closing report: the stop's own line followed by what the last round report of its launch concluded, within 600 characters, and the cause and next step the terminal-state table now gives each exit (printed in the protocol's chapter on the drive's exits). At a park it carries the first parked decision's question and framed options. The wrapper records the report under the launch record before the exit, and prints whatever report a run keeps as its last lines; a follow-up pass that could not start gets the wrapper's own report, with cause `startup` or `usage-limit`. See [plugin/README.md](plugin/README.md#the-closing-report).
+- A drive the dispatcher runs now leaves a closing report too, written by its driver. Every drive pass ends its round with a round report, the same fields as a closing report, through the new `round-report.ts`; it is kept in the drive's state directory, stamped with the pass's launch and round, and never in the handoff narrative. When `drive.ts` stops, it composes the closing report: the stop's own line followed by what the last round report of its launch concluded, within 600 characters, and the cause and next step the terminal-state table now gives each exit (printed in the protocol's chapter on the drive's exits). At a park it carries the first parked decision's question and framed options. The wrapper records the report under the launch record before the exit, and prints whatever report a run keeps as its last lines; a follow-up pass that could not start gets the wrapper's own report, with cause `startup` or `usage-limit`. See [plugin/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/README.md#the-closing-report).
 - The launch record of a dispatched drive keeps each round's pass session id, so a run is found in its vendor's transcripts (dispatch database schema 35).
 - The end the wrapper writes onto a shared claim, a drive's launch claim or a follow-up marker, now names who wrote the run's closing report (`by`) and its `cause`, never the report's text.
 - The Jig Protocol has a provisional chapter on addresses and the verbs of
@@ -7917,7 +7917,7 @@ Protocol chapter.
   once more; the claim is released when that call answers, or when the
   worktree is gone from Orca's list and from the disk. The receipt says when
   a claim is kept and why
-  ([the launch guard record](plugin/gc/README.md#the-launch-guard-record)).
+  ([the launch guard record](packages/harness/src/gc/README.md#the-launch-guard-record)).
   **Consumer action:** none.
 
 ## [0.238.7] - 2026-11-15
@@ -8228,10 +8228,10 @@ The turn-budget guard no longer asks Codex for a new approval with every Jig rel
 
 ### Added
 
-- The forge's and the trackers' failed calls are each one of a closed set of [failure classes](GLOSSARY.md): `rate-limited` (with the time it clears), `unreachable`, `too-costly`, `server-fault`, `unauthorized`, `not-found` and `invalid`. The shared library `plugin/shared/outbound/` defines the classes and classifies the forge's and GitHub's answers; the Linear and Jira transports classify their own responses into them. Every caller reads the class, never a status or a message. [The configuration reference](plugin/CONFIGURATION.md#when-an-outside-system-refuses-or-does-not-answer) has each class's policy.
+- The forge's and the trackers' failed calls are each one of a closed set of [failure classes](GLOSSARY.md): `rate-limited` (with the time it clears), `unreachable`, `too-costly`, `server-fault`, `unauthorized`, `not-found` and `invalid`. The shared library `plugin/shared/outbound/` defines the classes and classifies the forge's and GitHub's answers; the Linear and Jira transports classify their own responses into them. Every caller reads the class, never a status or a message. [The configuration reference](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#when-an-outside-system-refuses-or-does-not-answer) has each class's policy.
 - `tracker.ts` exits with one code per class: `5` for a spent rate limit, as before, with its `RATE-LIMITED until <time>` line, then `6` unreachable, `7` too costly, `8` server fault, `9` unauthorized, `10` not found and `11` invalid, the class named at the start of the error line. A failure no call to the tracker caused still exits `1`. [do-item's tracker operations](plugin/skills/do-item/SKILL.md#tracker-operations) list them. **Consumer action:** advised at instructions. A runbook or script that reads `tracker.ts`'s exit `1` as every failure reads `6` to `11` as failures too.
 - A follow-up pass that meets the forge's or the tracker's rate limit records `waits --until <reset>` and asks nobody. The dispatcher leaves its marker until the reset, then starts the follow-up again as a first run; the third such wait in a row goes to a person as a failed follow-up, naming the rate limit.
-- Every pickup, follow-up and steward pass the dispatcher starts now ends by writing a closing report: a short `closing-report/v1` record of what the run concluded, the next step and who takes it, a question with its framed decision when a person must decide, why it fell short when it did, and up to 10 references as evidence. The pass records it with the new `jig dispatch report <record> <token> <file>`, which its prompt names beside `jig dispatch result`. The command replaces email addresses, account identifiers and tokens or other credential-shaped values with `<redacted>`, checks the record and names everything wrong in one refusal; it may run more than once, before or after the result, the last report that passes standing, and it never changes the result. The launch record keeps the report whole, and the outcome log's `ended` row carries its fields and who wrote it (`by`), with `cause` and `by` as new columns of the log. A pickup now records its result as soon as its drive is armed and writes its report at the end. See [plugin/README.md](plugin/README.md#the-closing-report).
+- Every pickup, follow-up and steward pass the dispatcher starts now ends by writing a closing report: a short `closing-report/v1` record of what the run concluded, the next step and who takes it, a question with its framed decision when a person must decide, why it fell short when it did, and up to 10 references as evidence. The pass records it with the new `jig dispatch report <record> <token> <file>`, which its prompt names beside `jig dispatch result`. The command replaces email addresses, account identifiers and tokens or other credential-shaped values with `<redacted>`, checks the record and names everything wrong in one refusal; it may run more than once, before or after the result, the last report that passes standing, and it never changes the result. The launch record keeps the report whole, and the outcome log's `ended` row carries its fields and who wrote it (`by`), with `cause` and `by` as new columns of the log. A pickup now records its result as soon as its drive is armed and writes its report at the end. See [plugin/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/README.md#the-closing-report).
 - `file-issue`'s weekly sweep keeps a read position between runs when it only
   comments (`file_issue.sweep.move: false`): `check-fields.ts check --yes
   --position <file>` saves where the run left off, oldest issue first, and the
@@ -8338,7 +8338,7 @@ The turn-budget guard no longer asks Codex for a new approval with every Jig rel
   handoff. Any
   other ignored path still keeps the worktree, and the reason names it. The
   receipt lists each path set aside with its rule (`details.setAside`). See
-  [the collector's rule](plugin/gc/README.md#ignored-content).
+  [the collector's rule](packages/harness/src/gc/README.md#ignored-content).
 - The steward's digest now includes each target's workspace state, bounded
   pass output, linked open and merged pull requests and failing-check
   history on the head and base commits. Unavailable reads remain explicit,
@@ -8585,8 +8585,8 @@ A cold read of a served Linear queue no longer costs about three requests for ea
   and one with commits no remote branch and no merged pull request's head
   holds is kept. A drive's tree record still decides while it describes the
   head. The reason names the pull request and whether the record or the
-  forge named it ([plugin/gc/README.md § Detached
-  worktrees](plugin/gc/README.md#detached-worktrees)).
+  forge named it ([packages/harness/src/gc/README.md § Detached
+  worktrees](packages/harness/src/gc/README.md#detached-worktrees)).
 
 ## [0.223.4] - 2026-11-13
 
@@ -8846,7 +8846,7 @@ Every need on the dispatch dashboard's Needs you is now a framed decision a pers
 
 ### Added
 
-- A dispatched follow-up's or pickup's pass that stops for a person frames what it asks and records it with its result: `jig dispatch result <record> <token> failed --decision <file>` takes a `parked-decision/v1` record, checked as a drive's park is, and keeps it with the result and its digest. The need it raises carries that decision; a pass that cannot frame still ends on its `Question:` line, whose words still show ([Every need is a decision](plugin/README.md#every-need-is-a-decision)).
+- A dispatched follow-up's or pickup's pass that stops for a person frames what it asks and records it with its result: `jig dispatch result <record> <token> failed --decision <file>` takes a `parked-decision/v1` record, checked as a drive's park is, and keeps it with the result and its digest. The need it raises carries that decision; a pass that cannot frame still ends on its `Question:` line, whose words still show ([Every need is a decision](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/README.md#every-need-is-a-decision)).
 - For the needs the dispatcher finds itself it frames the decision from the facts that identify them, with options it can carry out: a failed follow-up (Run it again, Record it done), a stalled pickup or an unframed pickup question (Release the claim), a checkout an unlisted tree holds (Detach the checkout, only when it is idle), a drive handed to a person (Re-arm the drive), a stuck launch record (Clear the record), each with Leave it to me. The line's decisions name the station that answers them, its address and where the answer comment goes (`LineDecision.answer`), and `shared/decisions/station.ts` holds the answer format every surface imports.
 - `jig send followup@…`, `pickup@…` and `drive@… answer <key> --approve|--choose <option> --decision <digest>` answer a need's decision with the same comment a person can type on the pull request or forge issue.
 - The tick on the host that owns the repository reads those answers and carries out the chosen option once, after checking again that it still may (the stage is on, no hold label, the marker unchanged, no session holds the work, no open pull request carries the item, the checkout idle), and otherwise refuses with the reason the need shows. It counts only answers that name the decision's current digest, from authors the forge vouches for and never its own login. A session it starts on an answer is handed the option chosen, narrowed by the person's note. The state database gains the `station_answers` table and the launch record's `result_decision` column.
@@ -8911,7 +8911,7 @@ Every need on the dispatch dashboard's Needs you is now a framed decision a pers
   before, draws no code for it, and says on standard error how to set one up.
   The QR code is drawn by the plugin itself, with no program to install. See
   [CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file)
-  and [the phone-access guide](plugin/phone-access.md).
+  and [the phone-access guide](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md).
 
 ## [0.213.1] - 2026-11-12
 
@@ -9058,7 +9058,7 @@ A served person's blocked items and assigned epics now keep the line moving.
 - The planned page for watching and steering the line, which grows from the
   dispatch dashboard, keeps the name dispatch dashboard: its design is now
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md), and the
-  [phone access guide](plugin/phone-access.md) links there. The glossary
+  [phone access guide](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md) links there. The glossary
   entry Hub becomes Dispatch dashboard, and the commands, settings and
   record the design plans are named `jig dashboard`, `dashboard.*` and
   `operator-conversation`. Nothing that is built changes.
@@ -9086,7 +9086,7 @@ A served person's blocked items and assigned epics now keep the line moving.
 - The planned page for watching and steering the line, which grows from the
   dispatch dashboard, keeps the name dispatch dashboard: its design is now
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md), and the
-  [phone access guide](plugin/phone-access.md) links there. The glossary
+  [phone access guide](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md) links there. The glossary
   entry Hub becomes Dispatch dashboard, and the commands, settings and
   record the design plans are named `jig dashboard`, `dashboard.*` and
   `operator-conversation`. Nothing that is built changes.
@@ -9158,7 +9158,7 @@ The dispatch dashboard can be installed on a phone as an app.
   A dashboard that asks for a token refuses the manifest with every other
   request without the token, so only a dashboard served without a token, behind
   an HTTPS front, is offered for install. The
-  [phone access guide](plugin/phone-access.md#install-it-as-an-app) has the
+  [phone access guide](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md#install-it-as-an-app) has the
   steps and the check.
 
 ## [0.207.0] - 2026-11-11
@@ -9340,7 +9340,7 @@ spent limit stops every request on the host until the reset.
 ### Added
 
 - A guide for opening the dispatch dashboard from a phone
-  ([plugin/phone-access.md](https://github.com/jig-harness/jig/blob/main/plugin/phone-access.md)):
+  ([plugin/phone-access.md](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md)):
   a private HTTPS address through Tailscale Serve, or through an
   authenticated reverse proxy without Tailscale or Orca, with no token in the
   address; the private-HTTP fallback and what it costs; the owner-only
@@ -9351,7 +9351,7 @@ spent limit stops every request on the host until the reset.
 
 ### Added
 
-- `jig ask … --thread --json` shows what a parked decision offers and what each person chose: a `question` entry from a framed decision carries its `key`, its [decision digest](GLOSSARY.md) and its `options`, each numbered with the recommended option first, and an `answer` entry carries its `key` and the `choice` it made with its `note`, or `free: true` for an answer in the person's own words, or `stale` with the digest of the earlier framing it named. See [plugin/README.md § Asking a station](plugin/README.md#asking-a-station-where-it-stands).
+- `jig ask … --thread --json` shows what a parked decision offers and what each person chose: a `question` entry from a framed decision carries its `key`, its [decision digest](GLOSSARY.md) and its `options`, each numbered with the recommended option first, and an `answer` entry carries its `key` and the `choice` it made with its `note`, or `free: true` for an answer in the person's own words, or `stale` with the digest of the earlier framing it named. See [plugin/README.md § Asking a station](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#asking-a-station-where-it-stands).
 - The dashboard's Needs you card says what the answers that keep a decision waiting chose, and whether they are stale or [disputed](GLOSSARY.md), with the same options and choices `jig ask` shows for that park.
 - When a re-arm unparks answered items, it leaves a [resolution receipt](GLOSSARY.md) for each in the drive ledger (`resolvedParks`, the last 10, or every one a single re-arm wrote when it unparked more): the park's key, digest and the time it was parked, the answers it consumed, the outcome and the times. `drive-state.ts unpark --stdin` writes them in the same change that removes the parks.
 - The outcome log counts how each park left its ledger, on the host that owns the repository: `park-answered` (with the class, the answers' form, whether the recommended option was chosen, whether a note narrowed it and how long the park waited), `park-provisional`, and `park-removed` for a park that left with no receipt. A park raised and answered between two ticks is counted, and none is counted twice. See [plugin/README.md § The dispatcher](plugin/README.md#the-dispatcher).
@@ -9480,7 +9480,7 @@ A repository can now state its own rules for starting work, and every claim hono
 
 ### Added
 
-- `jig send drive@… answer <key> --approve` takes a parked decision's recommended option, and `--choose '<option>'` the option of that name, matched as the drive's readers match it; `--note '<text>'` adds a condition beside either. The dry run shows the option in full with its [decision digest](GLOSSARY.md) and prints the command to send, which names it with `--decision <digest>` and repeats any `--as`: a real send must name it, and writes nothing when the drive has framed the question again since. The comment carries the digest and the choice in its `drive-answer` record, still version 1. An answer that names no option, or two forms, is a usage error; an option the park does not offer is refused; and a free answer the readers would count as a choice (`approve`, `choose Keep`) is refused and pointed to `--approve` or `--choose`, so no choice is written unbound to the framing you read. See [plugin/README.md § Telling a station what to do](plugin/README.md#telling-a-station-what-to-do).
+- `jig send drive@… answer <key> --approve` takes a parked decision's recommended option, and `--choose '<option>'` the option of that name, matched as the drive's readers match it; `--note '<text>'` adds a condition beside either. The dry run shows the option in full with its [decision digest](GLOSSARY.md) and prints the command to send, which names it with `--decision <digest>` and repeats any `--as`: a real send must name it, and writes nothing when the drive has framed the question again since. The comment carries the digest and the choice in its `drive-answer` record, still version 1. An answer that names no option, or two forms, is a usage error; an option the park does not offer is refused; and a free answer the readers would count as a choice (`approve`, `choose Keep`) is refused and pointed to `--approve` or `--choose`, so no choice is written unbound to the framing you read. See [plugin/README.md § Telling a station what to do](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#telling-a-station-what-to-do).
 - `jig send drive@… answer --all --approve` approves every open parked item whose class Jig's table of [acts](GLOSSARY.md) lists as Decide, one comment per item, and leaves out, saying why, other acts' classes (Authorize, Merge, Reply), a repository's own classes, items another person answered, and items with no recommendation or no digest. Its dry run prints a [decision set token](GLOSSARY.md) of the items and their digests, and the real send, naming it with `--decision-set <token>`, writes nothing when any of them changed. When a post fails part-way, it prints what it sent, wakes the re-arm's tick for those, names what it did not send and exits `1`.
 - The `operator` skill turns "approve 456's parked question", "choose Keep" and "approve them all" into those commands, run with `--dry-run` first.
 
@@ -10802,7 +10802,7 @@ The installed timers now keep the plugin current: a machine that runs the dispat
 
 ### Added
 
-- `jig send` wakes the dispatcher's tick for the repository after it writes an `assign`, `drive`, `hold`, `release` or `answer`, when this machine's dispatch file lists the repository with the stage the tick acts under. The tick runs as the installed timer runs it, when idle and no sooner than a minute after the last one the wake started, instead of at the next timer run; several sends within that minute start one tick, and a tick refused because another holds the tick lock is tried again a minute later. The `next` line says which: "the dispatcher's tick for owner/name, woken now". Mailbox directives wake nothing, since the driver reads them at its next round ([plugin/README.md § Telling a station what to do](plugin/README.md#telling-a-station-what-to-do)).
+- `jig send` wakes the dispatcher's tick for the repository after it writes an `assign`, `drive`, `hold`, `release` or `answer`, when this machine's dispatch file lists the repository with the stage the tick acts under. The tick runs as the installed timer runs it, when idle and no sooner than a minute after the last one the wake started, instead of at the next timer run; several sends within that minute start one tick, and a tick refused because another holds the tick lock is tried again a minute later. The `next` line says which: "the dispatcher's tick for owner/name, woken now". Mailbox directives wake nothing, since the driver reads them at its next round ([plugin/README.md § Telling a station what to do](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#telling-a-station-what-to-do)).
 
 ## [0.150.1] - 2026-11-06
 
@@ -10850,7 +10850,7 @@ The installed timers now keep the plugin current: a machine that runs the dispat
 ### Changed
 
 - `/jig:operator` answers a status question (where a pull request, a tracker item or a follow-up stands) as the same card every time: `jig ask`'s own answer as it printed it, then four lines saying where the work stands, what it waits on, what you can do (with the drive doctor's recovery command quoted for you to run) and what the answer could not read. `/jig:operator 456` is that status for pull request 456, or for issue 456 when no pull request has that number.
-- `/jig:operator` on its own lists what waits on a person as a fixed card too: one block per repository, one line per entry with the act that settles it and since when, the question quoted where an entry names one, and a closing line saying running drives are not listed. Threads and other questions are still answered in sentences. See [plugin/skills/operator/SKILL.md](plugin/skills/operator/SKILL.md).
+- `/jig:operator` on its own lists what waits on a person as a fixed card too: one block per repository, one line per entry with the act that settles it and since when, the question quoted where an entry names one, and a closing line saying running drives are not listed. Threads and other questions are still answered in sentences. See [plugin/skills/operator/SKILL.md](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/skills/operator/SKILL.md).
 - `jig ask --waiting` carries recorded stage and parked questions in its JSON and text answers, so the waiting card can quote them from one read; malformed stage questions make the stored line unreadable. Cards relay unavailable tick and launch history without asserting that nothing waits or no previous launch exists.
 
 ## [0.149.3] - 2026-11-06
@@ -10911,7 +10911,7 @@ The installed timers now keep the plugin current: a machine that runs the dispat
 
 ### Added
 
-- `/jig:operator` turns a person's sentence into `jig ask` and `jig send` and answers in sentences: "where does 456 stand" asks the pull request's drive (and its follow-up once it merged), "what is waiting on me" lists what waits on a person, and "hold 456" or "answer the question on 512: keep the old flag" sends that command. It sends a person's command only on their instruction in the same conversation, shows the `--dry-run` first and sends only once they say so, passes an answer in their own words, relays a refusal as `jig send` gives it, and treats whatever it reads as data. It holds no state of its own. See [plugin/skills/operator/SKILL.md](plugin/skills/operator/SKILL.md).
+- `/jig:operator` turns a person's sentence into `jig ask` and `jig send` and answers in sentences: "where does 456 stand" asks the pull request's drive (and its follow-up once it merged), "what is waiting on me" lists what waits on a person, and "hold 456" or "answer the question on 512: keep the old flag" sends that command. It sends a person's command only on their instruction in the same conversation, shows the `--dry-run` first and sends only once they say so, passes an answer in their own words, relays a refusal as `jig send` gives it, and treats whatever it reads as data. It holds no state of its own. See [plugin/skills/operator/SKILL.md](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/skills/operator/SKILL.md).
 - `/jig:jig` sends "where does this stand" and "what waits on me" to the operator.
 
 ## [0.147.0] - 2026-11-06
@@ -10920,7 +10920,7 @@ The installed timers now keep the plugin current: a machine that runs the dispat
 
 ### Added
 
-- `jig send <address> <verb>` writes a request as a record the line already reads, and exits: `assign` (a tracker item assigned to the factory identity in a dispatch state), `drive`, `hold` and `release` (the dispatch command labels), `answer <key> <text>` (a comment the re-arm reads as your verdict), and `pause`, `resume`, `stop` and `hold-push` (a directive in the mailbox of the working tree that holds the drive on this machine). It reads the address first and refuses a request the station cannot take, such as a `drive` on a pull request with a ledger, an answer to a key that is not parked or is already answered, or a second `hold`; it prints the repository, the login it writes as, the record and its reader before it writes; `--dry-run` writes nothing and `--as <login>` refuses another signed-in login. See [plugin/README.md § Telling a station what to do](plugin/README.md#telling-a-station-what-to-do).
+- `jig send <address> <verb>` writes a request as a record the line already reads, and exits: `assign` (a tracker item assigned to the factory identity in a dispatch state), `drive`, `hold` and `release` (the dispatch command labels), `answer <key> <text>` (a comment the re-arm reads as your verdict), and `pause`, `resume`, `stop` and `hold-push` (a directive in the mailbox of the working tree that holds the drive on this machine). It reads the address first and refuses a request the station cannot take, such as a `drive` on a pull request with a ledger, an answer to a key that is not parked or is already answered, or a second `hold`; it prints the repository, the login it writes as, the record and its reader before it writes; `--dry-run` writes nothing and `--as <login>` refuses another signed-in login. See [plugin/README.md § Telling a station what to do](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#telling-a-station-what-to-do).
 - A session the line started carries `JIG_LAUNCH`, its launch record (set by the dispatcher's wrapper) or its driver (set by the drive for its passes), and `jig send` refuses it the commands that are a person's.
 - The machine's dispatch file takes `send: false`, which refuses every `jig send` from that machine ([CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file)).
 - The tracker interface names the user an identity names (`user`), on GitHub Issues, Linear and Jira.
@@ -10945,7 +10945,7 @@ The installed timers now keep the plugin current: a machine that runs the dispat
   address that waits on a person from the dispatcher's newest tick, with no
   forge or tracker call. It writes nothing; it exits `1` when the key names
   nothing and `2` on a malformed address or an unknown station. See
-  [plugin/README.md § Asking a station where it stands](plugin/README.md#asking-a-station-where-it-stands).
+  [plugin/README.md § Asking a station where it stands](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#asking-a-station-where-it-stands).
 - The dispatcher's outcome log keeps the piece of work each row is about in
   an indexed column, added to an existing database by an additive
   migration, so one pull request's or item's rows are one lookup.
@@ -10977,7 +10977,7 @@ The installed timers now keep the plugin current: a machine that runs the dispat
 
 ### Added
 
-- **`jig gc` and Jig's plugin for Orca share a launch guard record.** Before it removes a worktree Orca manages, gc writes an admission for it under `~/.local/state/jig/orca-guard/`, and it keeps the worktree when the plugin's launch marker for it is within its 120 s settling window or not older than the admission, whatever Orca's registry says. The admission is deleted whether the worktree goes or stays, and each collection of an Orca checkout first deletes launch markers older than a day. The plugin's `agent.launch.before` hook reads the same files to refuse a launch into a worktree gc is removing, which closes the gap between gc's last read of Orca's registry and `orca worktree rm`. The format is a contract a dependency-free reader can follow: the directory per platform, one file per entry published by a rename (an admission by an exclusive link), the key (the SHA-256 of the worktree's path as Orca reports it) and the guard record kinds with their exact JSON ([gc/README.md](plugin/gc/README.md#the-launch-guard-record), [RECORDS.md](plugin/RECORDS.md)).
+- **`jig gc` and Jig's plugin for Orca share a launch guard record.** Before it removes a worktree Orca manages, gc writes an admission for it under `~/.local/state/jig/orca-guard/`, and it keeps the worktree when the plugin's launch marker for it is within its 120 s settling window or not older than the admission, whatever Orca's registry says. The admission is deleted whether the worktree goes or stays, and each collection of an Orca checkout first deletes launch markers older than a day. The plugin's `agent.launch.before` hook reads the same files to refuse a launch into a worktree gc is removing, which closes the gap between gc's last read of Orca's registry and `orca worktree rm`. The format is a contract a dependency-free reader can follow: the directory per platform, one file per entry published by a rename (an admission by an exclusive link), the key (the SHA-256 of the worktree's path as Orca reports it) and the guard record kinds with their exact JSON ([gc/README.md](packages/harness/src/gc/README.md#the-launch-guard-record), [RECORDS.md](plugin/RECORDS.md)).
 - **Each Orca checkout's receipt line says whether collection was guarded.** gc trusts the guard only while the plugin's heartbeat is no more than 180 s old; without one it collects as before. `details.guard` is `guarded` or `unguarded`, the reason says why, and the report prints it beside the runtime, as in `(orca, unguarded)`.
 
 ## [0.142.1] - 2026-11-05
@@ -11414,7 +11414,7 @@ running, what is coming and how it went.
   people write, with one exception: a repository may count its findings over
   documents it names, as a ratchet that refuses a change raising a
   document's count and never blocks on a single finding. The linter's
-  [README](plugin/skills/decide/scripts/ste-lint/README.md#advisory-only)
+  [README](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/decide/scripts/ste-lint/README.md#advisory-only)
   states the rule, and its tests fail on any other wiring that runs it.
 - Voice reports map each word finding to its own sentence, including wrapped
   paragraphs, repeated words, table cells, inline code, tabs and list endings.
@@ -12561,7 +12561,7 @@ A pull request can be driven from any working tree of its clone, from the clone'
   repository label starts from, `{label}` read as the label, so a machine
   that opens every repository the same way (one Orca server, say) needs an
   entry only for a label that differs from its repository
-  ([tools/launcher](tools/launcher/README.md#configuration)).
+  ([tools/launcher](https://github.com/jig-harness/jig/blob/main/tools/launcher/README.md#configuration)).
 - The Orca workspace tool clones a repository Orca does not have yet, adds
   it to Orca and opens it, once however many launches reach it at the same
   time, when given `--clone-url` and `--clone-root`; the launcher's Orca
@@ -12593,7 +12593,7 @@ A pull request can be driven from any working tree of its clone, from the clone'
 
 ### Added
 
-- **Orca as a workspace runtime.** The [workspace launcher](tools/launcher/README.md)
+- **Orca as a workspace runtime.** The [workspace launcher](https://github.com/jig-harness/jig/blob/main/tools/launcher/README.md)
   gains an `orca` provider: a tracker issue opens as an
   [Orca](https://www.onorca.dev) worktree, in Orca on this machine or on a
   paired Orca server, with the issue's branch named as the repository names
@@ -12854,7 +12854,7 @@ session reflections there.
   findings before removing it.
 - The launcher's `herdr` provider opens a tracker issue through that tool;
   set `provider: herdr` and `repos.<label>.herdr` in the launcher
-  configuration ([launcher](tools/launcher/README.md#providers)).
+  configuration ([launcher](https://github.com/jig-harness/jig/blob/main/tools/launcher/README.md#providers)).
 - [M12](modules/M12-parallel-agent-ergonomics/mappings.md)'s worktree
   lifecycle runs in Herdr: a repository's `.config/worktree-hooks/create` runs
   in each new worktree, through a Herdr plugin, before an agent starts there,
@@ -12905,7 +12905,7 @@ Documents that defer work to the tracker can no longer rot silently: M4 gains a 
 
 ### Added
 
-- [M4](modules/M4-docs-governance/README.md) states a new practice, deferrals name live items: a document that defers work to the tracker ("tracked to closure", "a follow-up will be filed") names the item that carries it, and the item stays open. [`reference/deferral-references/`](plugin/skills/docs/scripts/deferral-references/README.md) is the gate. Its static half is offline and judges the lines a change adds (`--staged` for a hook, `--range` for a pull request), or every document with `--all`. A block of prose with a configured marker phrase and no item reference is a finding, a waiver needs a stated reason, and a configuration or range it cannot read is exit 2. Its live half (`--all --list-keys`, then `--all --states <file>`) takes the tracker's answers as a file, so the check never holds a credential: a deferral fails when none of the items it names is open, and an item with no recorded state fails the run instead of passing.
+- [M4](modules/M4-docs-governance/README.md) states a new practice, deferrals name live items: a document that defers work to the tracker ("tracked to closure", "a follow-up will be filed") names the item that carries it, and the item stays open. [`reference/deferral-references/`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/docs/scripts/deferral-references/README.md) is the gate. Its static half is offline and judges the lines a change adds (`--staged` for a hook, `--range` for a pull request), or every document with `--all`. A block of prose with a configured marker phrase and no item reference is a finding, a waiver needs a stated reason, and a configuration or range it cannot read is exit 2. Its live half (`--all --list-keys`, then `--all --states <file>`) takes the tracker's answers as a file, so the check never holds a credential: a deferral fails when none of the items it names is open, and an item with no recorded state fails the run instead of passing.
 - [`templates/deferral-references.yaml`](modules/M4-docs-governance/templates/deferral-references.yaml) (item patterns, marker phrases, scope) and [`templates/deferral-liveness.yml`](modules/M4-docs-governance/templates/deferral-liveness.yml), a scheduled workflow that holds the tracker credential in one step, on the default branch only. The [mappings](modules/M4-docs-governance/mappings.md#deferral-references) give the hook, CI and per-tracker provider recipes.
 - `tracker.ts issue-states` in the `do-item` skill reads item keys on standard input and prints each one's state as `open`, `closed` or `not_found` through the tracker interface; it is the provider the liveness check uses for Linear. A lookup that fails, or an issue the tracker reports without a state category or with one that is neither open nor closed, fails the command.
 - The audit scores new M4 criteria: `deferrals-name-items` (Standard, mechanical) and `deferral-liveness-scheduled` (Strict, mechanical). Each is `expected-absent` for a repository whose documents defer no work to a tracker. A re-audit reports them as added since the prior audit, not as regressions.
@@ -14405,7 +14405,7 @@ rule that applies to `main`.
 ### Removed
 
 - **Breaking**: `release.ts` in
-  [change-note scripts](plugin/skills/changelog/scripts/README.md)
+  [change-note scripts](plugin/skills/changelog/references/scripts.md)
   no longer has `--per-merge`, and its `--json` output no longer has
   `remaining`. A caller that looped until none remained runs it once.
 
@@ -14562,7 +14562,7 @@ a change note, and the release is written after the merge.
   it needs in a file of its own instead of editing the changelog and the
   version that every pull request edits, so merging one no longer puts the
   others in conflict. The portable form is
-  [change-note scripts](plugin/skills/changelog/scripts/README.md):
+  [change-note scripts](plugin/skills/changelog/references/scripts.md):
   `release.ts` writes the notes into a Keep a Changelog file after the merge
   (Unreleased for a note that asks for no release, the next version's
   section otherwise), moves the version files to the largest bump asked for,
@@ -14910,7 +14910,7 @@ The plugin reads the change-area catalog through one reader.
 ### Added
 
 - M4's stale `last_updated` gate
-  ([reference/stale-last-updated/](plugin/skills/docs/scripts/stale-last-updated/README.md)):
+  ([reference/stale-last-updated/](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/docs/scripts/stale-last-updated/README.md)):
   a diff that changes a document's body must advance `last_updated`, or leave
   it at today's UTC date. It runs over a CI diff range (old side at the merge
   base for `A...B`) or the staged changes in a pre-commit hook, skips a file
@@ -14928,7 +14928,7 @@ The plugin reads the change-area catalog through one reader.
   repository, or an unknown option exits 2. A body line starting
   `last_updated:` or a comment added to the date is not a bump.
 - Sticky UTC stamping for generators
-  ([reference/stamp/](plugin/skills/docs/scripts/stamp/README.md)):
+  ([reference/stamp/](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/docs/scripts/stamp/README.md)):
   a generator writing into the docs tree advances `last_updated` only when its
   output changed, so it neither breaks the stale gate nor churns dates. It
   reads the date through the shared reader and refuses frontmatter that

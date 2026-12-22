@@ -1,0 +1,52 @@
+{
+  "kind": "host.status",
+  "v": 1,
+  "id": "hs-1",
+  "payload": {
+    "hostSampleSeq": 44,
+    "sampledAtMs": 1765900000000,
+    "availableSlots": 3,
+    "activeAttempts": 1,
+    "degraded": false,
+    "accountWalls": [
+      {
+        "provider": "anthropic",
+        "state": "approaching",
+        "resetsAtMs": 1765903600000
+      }
+    ],
+    "accountBudgets": [
+      {
+        "name": "Team Claude",
+        "provider": "anthropic",
+        "shared": true,
+        "readAtMs": 1765900000000,
+        "limitUntilMs": null,
+        "windows": [
+          {
+            "name": "short",
+            "usedPercent": 0,
+            "reservePercent": 20,
+            "resetsAtMs": 1765903600000
+          }
+        ]
+      },
+      {
+        "name": "Gateway",
+        "provider": "openscale",
+        "shared": false,
+        "readAtMs": null,
+        "limitUntilMs": 1765903600000,
+        "windows": []
+      }
+    ],
+    "quotaWaits": [
+      {
+        "workId": "issue:example:repository:12",
+        "untilMs": 1765903600000
+      }
+    ],
+    "quotaBlockedUntilMs": 1765903600000,
+    "limitedBy": "No capacity"
+  }
+}

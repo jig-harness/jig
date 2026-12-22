@@ -53,7 +53,7 @@ mapping below; it does not add stations.
 
 ### Derivation
 
-`plugin/skills/do-item/scripts/determine_type.ts` reads the issue JSON
+`packages/harness/src/skills/do-item/determine_type.ts` reads the issue JSON
 `get_issue.ts` returns and prints `{type, evidence, depth}`, trying in order:
 
 1. The issue's type, its type [facet](../plugin/protocol/tracker-facets.md#the-facets) (a type of the

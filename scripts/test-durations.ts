@@ -3,8 +3,12 @@
 //
 // Every test file's duration is reported (slowest first). A file over 45 s
 // emits a warning; a file over 90 s fails the run unless it is listed in
-// `.config/slow-tests-baseline.yaml` with its owning issue. The baseline can
-// only shrink (enforced by `scripts/check-slow-tests-baseline.ts`).
+// `.config/slow-tests-baseline.yaml` with its owning issue. The baseline gains
+// no entry for a file it did not already list, unless git recognises the file
+// as a baselined one moved or a person's trailer accepts it (enforced by
+// `scripts/check-slow-tests-baseline.ts`). A branch whose `.config/jig.yaml`
+// sets `gates.single_file_test_cap: warn` (an integration branch, for example)
+// reports a file over 90 s as a warning instead, and the run passes.
 //
 // In CI on Linux (non-nightly runs), `scripts/test.ts` runs this check
 // automatically against the repository's `.config/slow-tests-baseline.yaml`.
@@ -22,7 +26,12 @@ import {
   reportFindings,
 } from "../lib/findings.ts";
 import { isRecord } from "../lib/record.ts";
-import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
+import {
+  isMapping,
+  loadLayeredConfig,
+  valueAt,
+} from "../plugin/shared/config-layers.ts";
+import { load as loadYaml } from "../plugin/shared/yaml.ts";
 import {
   type JunitReport,
   type JunitSuite,
@@ -32,6 +41,15 @@ import {
 export const SLOW_TESTS_BASELINE_FILE = ".config/slow-tests-baseline.yaml";
 export const WARN_THRESHOLD_SECONDS = 45;
 export const FAIL_THRESHOLD_SECONDS = 90;
+
+/** The `.config/jig.yaml` field that chooses what a file over the cap does. */
+export const CAP_ACTION_FIELD = "gates.single_file_test_cap";
+const CAP_ACTION_SECTION = "gates";
+
+/** What a test file over the single-file cap does to the run. */
+export type CapAction = "fail" | "warn";
+export const CAP_ACTIONS: readonly CapAction[] = ["fail", "warn"];
+export const DEFAULT_CAP_ACTION: CapAction = "fail";
 
 export const DURATION_CHECK_ENV = "JIG_TEST_DURATION_CHECK";
 export const DURATION_BASELINE_ENV = "JIG_TEST_DURATION_BASELINE";
@@ -272,14 +290,18 @@ export interface DurationEvaluation {
   warned: FileDuration[];
   /** Files over the fail cap that are listed in the baseline. */
   baselined: { file: FileDuration; entry: SlowTestEntry }[];
-  /** Files over the fail cap that are NOT listed in the baseline. */
+  /** Files over the fail cap that are NOT listed in the baseline and fail the run. */
   failed: FileDuration[];
+  /** Files over the fail cap that are NOT listed in the baseline, on a branch where the cap warns. */
+  overCap: FileDuration[];
   status: 0 | 1;
 }
 
 export interface DurationThresholds {
   warn?: number | undefined;
   fail?: number | undefined;
+  /** What an unbaselined file over the cap does; default `fail`. */
+  onCap?: CapAction | undefined;
 }
 
 /** Classify every test file's duration against thresholds and the baseline. */
@@ -290,6 +312,7 @@ export function evaluateFileDurations(
 ): DurationEvaluation {
   const warn = thresholds.warn ?? WARN_THRESHOLD_SECONDS;
   const fail = thresholds.fail ?? FAIL_THRESHOLD_SECONDS;
+  const warnOnly = thresholds.onCap === "warn";
   const byPath = new Map(baseline.map((entry) => [entry.path, entry]));
   const sorted = [...files].sort(
     (a, b) =>
@@ -298,11 +321,12 @@ export function evaluateFileDurations(
   const warned: FileDuration[] = [];
   const baselined: { file: FileDuration; entry: SlowTestEntry }[] = [];
   const failedFiles: FileDuration[] = [];
+  const overCap: FileDuration[] = [];
   for (const item of sorted) {
     if (item.seconds > fail) {
       const entry = byPath.get(item.file);
       if (entry) baselined.push({ file: item, entry });
-      else failedFiles.push(item);
+      else (warnOnly ? overCap : failedFiles).push(item);
     } else if (item.seconds > warn) {
       warned.push(item);
     }
@@ -312,6 +336,7 @@ export function evaluateFileDurations(
     warned,
     baselined,
     failed: failedFiles,
+    overCap,
     status: failedFiles.length > 0 ? 1 : 0,
   };
 }
@@ -352,6 +377,19 @@ function printDurationWarnings(
 ): void {
   for (const item of warned) {
     const message = `${item.file} took ${item.seconds.toFixed(1)}s (> ${warn}s warning threshold; cap is ${fail}s)`;
+    console.error(`test-durations: warning: ${oneLine(message)}`);
+    if (actions) console.log(warningAnnotation(item.file, message));
+  }
+}
+
+/** Print each file over a cap that only warns on this branch. */
+function printDurationOverCap(
+  overCap: readonly FileDuration[],
+  actions: boolean,
+  fail: number,
+): void {
+  for (const item of overCap) {
+    const message = `${item.file} took ${item.seconds.toFixed(1)}s (> ${fail}s single-file cap; ${CAP_ACTION_FIELD} resolves to warn here, so the run passes; with it unset or fail this file fails the run)`;
     console.error(`test-durations: warning: ${oneLine(message)}`);
     if (actions) console.log(warningAnnotation(item.file, message));
   }
@@ -402,6 +440,7 @@ export function printDurationReport(
   const { sorted, warned, baselined, failed: failedFiles } = evaluation;
   printDurationGroup(sorted, actions);
   printDurationWarnings(warned, actions, warn, fail);
+  printDurationOverCap(evaluation.overCap, actions, fail);
   printDurationBaselined(baselined, fail);
   printDurationFailures(
     failedFiles,
@@ -420,6 +459,50 @@ export interface CheckDurationsOptions {
   env?: Env | undefined;
   warnSeconds?: number | undefined;
   failSeconds?: number | undefined;
+  /** What a file over the cap does; read from `.config/jig.yaml` when absent. */
+  onCap?: CapAction | undefined;
+}
+
+/**
+ * The directory whose `.config/jig.yaml` chooses the cap's action for `cwd`:
+ * this repository's root when `cwd` is inside it (the same root the baseline
+ * and the report paths use), else `cwd`.
+ */
+function configRoot(cwd: string): string {
+  return cwd === REPO_ROOT || cwd.startsWith(`${REPO_ROOT}${sep}`)
+    ? REPO_ROOT
+    : cwd;
+}
+
+/** What a file over the cap does: the configured `gates.single_file_test_cap`, else `fail`. */
+export function readCapAction(
+  cwd: string,
+  env: Env,
+): { action: CapAction } | { error: string } {
+  let values: Record<string, unknown>;
+  try {
+    values = loadLayeredConfig(configRoot(cwd), env).values;
+  } catch (error) {
+    return {
+      error: `could not read ${CAP_ACTION_FIELD}: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  // An absent or null section leaves the field unset, as the audit treats
+  // it; any other non-mapping section cannot hold the field.
+  const section = values[CAP_ACTION_SECTION];
+  if (section !== undefined && section !== null && !isMapping(section)) {
+    return {
+      error: `${CAP_ACTION_SECTION} must be a mapping to read ${CAP_ACTION_FIELD} (found ${JSON.stringify(section)})`,
+    };
+  }
+  const value = valueAt(values, CAP_ACTION_FIELD);
+  if (value === undefined) return { action: DEFAULT_CAP_ACTION };
+  const action = CAP_ACTIONS.find((candidate) => candidate === value);
+  return action
+    ? { action }
+    : {
+        error: `${CAP_ACTION_FIELD} must be one of ${CAP_ACTIONS.join(", ")} (found ${JSON.stringify(value)})`,
+      };
 }
 
 /** Resolve which baseline path to read for `cwd`, or null when outside the repo with no local baseline. */
@@ -504,14 +587,22 @@ export function checkTestDurations(options: CheckDurationsOptions): number {
     return 1;
   }
 
-  const evaluation = evaluateFileDurations(loaded.files, baseline.entries, {
+  const cap = options.onCap
+    ? { action: options.onCap }
+    : readCapAction(cwd, env);
+  if ("error" in cap) return couldNotCheck(RULE, cap.error, env);
+
+  const thresholds = {
     warn: options.warnSeconds,
     fail: options.failSeconds,
-  });
-  printDurationReport(evaluation, env, {
-    warn: options.warnSeconds,
-    fail: options.failSeconds,
-  });
+    onCap: cap.action,
+  };
+  const evaluation = evaluateFileDurations(
+    loaded.files,
+    baseline.entries,
+    thresholds,
+  );
+  printDurationReport(evaluation, env, thresholds);
   return evaluation.status;
 }
 

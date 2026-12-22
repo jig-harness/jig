@@ -66,7 +66,7 @@ jobs:
           JIG_GITHUB_GRAPHQL_URL: https://api.github.com/graphql
         run: |
           status=0
-          bun plugin/skills/file-issue/scripts/check-fields.ts check --yes > "$RUNNER_TEMP/sweep.txt" || status=$?
+          bun packages/harness/src/skills/file-issue/check-fields.ts check --yes > "$RUNNER_TEMP/sweep.txt" || status=$?
           cat "$RUNNER_TEMP/sweep.txt"
           { echo '```text'; cat "$RUNNER_TEMP/sweep.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

@@ -116,7 +116,7 @@ const RAW_KEY = /^[A-Za-z0-9#_.-]+$/;
 const PR_NUMBER = /^#?([1-9][0-9]*)$/;
 
 /** The valid stations, for a usage error. */
-export function stationList(): string {
+function stationList(): string {
   return STATION_NAMES.join(", ");
 }
 

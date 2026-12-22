@@ -343,6 +343,54 @@ test("a directory outside the repository is not a pass", () => {
   );
 });
 
+test("a directory whose name begins with two dots is inside the repository", () => {
+  const root = scenario("dotted", {
+    base: [
+      { "/..db/0001_create_orders.sql": fixture("0001_create_orders.sql") },
+    ],
+    head: [{ "/..db/0001_create_orders.sql": "-- edited\n" }],
+  });
+  const result = run([
+    "--base",
+    "main",
+    "--head",
+    "feature",
+    "--repo",
+    root,
+    "..db",
+  ]);
+  expectSpawnExit(result, 1);
+  expect(findings(result.stderr.toString())).toHaveLength(1);
+});
+
+test.skipIf(process.platform === "win32")(
+  "a backslash in a directory's name is part of the name, not a separator",
+  () => {
+    // An unchanged decoy sits at the slash spelling of the same name.
+    const original = fixture("0001_create_orders.sql");
+    const root = scenario("backslash", {
+      base: [
+        {
+          "/..db\\local/0001_create_orders.sql": original,
+          "/..db/local/0001_create_orders.sql": original,
+        },
+      ],
+      head: [{ "/..db\\local/0001_create_orders.sql": "-- edited\n" }],
+    });
+    const result = run([
+      "--base",
+      "main",
+      "--head",
+      "feature",
+      "--repo",
+      root,
+      "..db\\local",
+    ]);
+    expectSpawnExit(result, 1);
+    expect(findings(result.stderr.toString())).toHaveLength(1);
+  },
+);
+
 test("a reference that names no commit, or no merge base, is not a pass", () => {
   const root = scenario("refs", { base: [applied], head: [] });
   expectSpawnExit(

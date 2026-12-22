@@ -29,7 +29,7 @@ import {
   KEEP_CHANGELOG,
   repository,
   write,
-} from "../../plugin/skills/changelog/__tests__/scratch.ts";
+} from "../packages/harness/changelog/scratch.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 const skill = join(root, "plugin/skills/changelog");
@@ -323,14 +323,16 @@ function stepById(id: string): Step {
 
 /** The check step, which has no id. */
 const checkStep = (): Step => {
-  const step = steps().find((s) => s.run?.includes("scripts/check.ts"));
+  const step = steps().find((s) =>
+    s.run?.includes("skills/changelog/check.ts"),
+  );
   if (!step) throw new Error("action.yml has no check step");
   return step;
 };
 
 /** The whole-changelog check's step, which has no id. */
 const lintStep = (): Step => {
-  const step = steps().find((s) => s.run?.includes("scripts/lint.ts"));
+  const step = steps().find((s) => s.run?.includes("skills/changelog/lint.ts"));
   if (!step) throw new Error("action.yml has no lint step");
   return step;
 };

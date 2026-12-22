@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 // Scope: the package-boundary check behind `bun run packages` and the heavy
 // stage of `bun run gates`. It reads the boundary map, the packages and the
-// change-area catalog at the base (the merge base with origin/main) and at
-// the working tree, selects the evidence the change owes (everything when
+// change-area catalog at the base (the merge base with the pull request's
+// base, `origin/main` by default) and at the working tree, selects the
+// evidence the change owes (everything when
 // the scope is uncertain), clears old evidence, runs the pinned Turborepo
 // for the selected packages, and reconciles required, selected and completed
 // evidence. Exit 0 when it passes, 1 on a violation, 2 when it could not
@@ -15,14 +16,19 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { resolveBaseRef } from "../../lib/base-ref.ts";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
+import { writeWorkingArtifact } from "../plugin/artifact.ts";
+import { pluginArtifactImportProblems } from "./artifact-check.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import {
   couldNotCheck,
@@ -36,8 +42,10 @@ import {
   TURBO_JSON,
 } from "./boundaries.ts";
 import {
+  bundledSourceProblems,
   cachePolicyProblems,
   isCacheDir,
+  isRealDirectory,
   packageTurboProblems,
   rootWorkspaceProblems,
 } from "./cache-policy.ts";
@@ -62,10 +70,19 @@ import {
   type Selection,
   selectEvidence,
 } from "./select.ts";
-import { plannedTasks, runTasks, turboCommand } from "./turbo.ts";
+import {
+  plannedTasks,
+  runTasks,
+  type TaskExecution,
+  turboCommand,
+} from "./turbo.ts";
+import {
+  AUDIT_RESULTS_ENV,
+  recordPackageFailures,
+  turboFailedFinding,
+} from "./audit-record.ts";
 
 const USAGE = "usage: bun tools/packages/check.ts [--base <ref>] [--all]";
-const DEFAULT_BASE = "origin/main";
 const NAME = "tools/packages/check.ts";
 
 function attempt<T>(
@@ -127,7 +144,7 @@ function readScope(
     reasons,
   );
   if (options.all) reasons.push("--all was given");
-  const ref = options.base ?? DEFAULT_BASE;
+  const ref = options.base ?? resolveBaseRef(root, env);
   let mb: string | undefined;
   try {
     mb = mergeBase(root, ref);
@@ -217,17 +234,36 @@ export function writeSummary(path: string, text: string): void {
   }
 }
 
+/** What a run of the selected tasks did. */
+interface Ran {
+  /** The tasks turbo planned. */
+  selected: EvidenceKey[];
+  /** Turbo's exit status. */
+  status: number;
+  /** What each task that ran did, when turbo's run summary was asked for and read. */
+  executions?: TaskExecution[];
+  /** The task ids each planned task depends on, by task id. */
+  dependencies: Record<string, string[]>;
+}
+
 /** Run the selected packages' tasks; the tasks turbo planned and its exit status. */
 async function runSelected(
   root: string,
   selection: Selection,
   env: Record<string, string | undefined>,
-): Promise<{ selected: EvidenceKey[]; status: number }> {
+): Promise<Ran> {
   if (!selection.all && !selection.packages.length)
-    return { selected: [], status: 0 };
+    return { selected: [], status: 0, dependencies: {} };
   const filter = selection.all ? undefined : selection.packages;
-  const selected = await plannedTasks(root, filter);
-  const { status, cache } = await runTasks(root, filter);
+  const planned = await plannedTasks(root, filter);
+  const selected: EvidenceKey[] = planned.map(({ package: p, task }) => ({
+    package: p,
+    task,
+  }));
+  // The run summary is only read for a run that records its failures.
+  const { status, cache, executions } = await runTasks(root, filter, {
+    summarize: Boolean(env[AUDIT_RESULTS_ENV]?.trim()),
+  });
   const statuses = Object.values(cache);
   const hits = statuses.filter((s) => s === "HIT").length;
   const misses = statuses.filter((s) => s === "MISS").length;
@@ -240,7 +276,14 @@ async function runSelected(
       env.GITHUB_STEP_SUMMARY,
       `### Packages Turborepo cache\n\n- Hits: ${hits}\n- Misses: ${misses}\n- Bypasses (uncached tasks): ${bypasses}\n`,
     );
-  return { selected, status };
+  return {
+    selected,
+    status,
+    ...(executions ? { executions } : {}),
+    dependencies: Object.fromEntries(
+      planned.map((task) => [keyId(task), task.dependencies]),
+    ),
+  };
 }
 
 type Parsed = { value?: unknown; error?: string };
@@ -359,6 +402,33 @@ async function acquireCheckoutLock(
   }
 }
 
+/** Check the plugin half before selecting the package evidence to run. */
+function pluginBoundary(root: string): number | undefined {
+  const artifact = mkdtempSync(join(tmpdir(), "jig-package-plugin-"));
+  try {
+    const written = writeWorkingArtifact(root, artifact);
+    const problems = pluginArtifactImportProblems(artifact, written);
+    if (!problems.length) return undefined;
+    reportFindings(
+      problems.map(({ file, problem }) => ({
+        rule: "installed-package-boundary",
+        file,
+        problem,
+        remedy:
+          "bundle shared source into the artifact and call the harness through its launcher",
+      })),
+    );
+    return 1;
+  } catch (error) {
+    return couldNotCheck(
+      NAME,
+      error instanceof Error ? error.message : String(error),
+    );
+  } finally {
+    rmSync(artifact, { recursive: true, force: true });
+  }
+}
+
 /** What could stop the check before anything runs: a missing file or a policy violation. */
 function preflight(root: string): number | undefined {
   const turboJson = join(root, TURBO_JSON);
@@ -379,6 +449,11 @@ function preflight(root: string): number | undefined {
       JSON.parse(readFileSync(turboJson, "utf8")) as unknown,
       Object.fromEntries(packages.map((p) => [p.name, p.scripts])),
     ),
+    ...bundledSourceProblems(
+      JSON.parse(readFileSync(turboJson, "utf8")) as unknown,
+      packages,
+      (path) => isRealDirectory(root, path),
+    ),
     ...packageTurboProblems(
       packages.map((p) => p.dir),
       (path) => existsSync(join(root, path)),
@@ -387,7 +462,7 @@ function preflight(root: string): number | undefined {
       JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as unknown,
     ),
   ];
-  if (!policy.length) return undefined;
+  if (!policy.length) return pluginBoundary(root);
   reportFindings(policy);
   return 1;
 }
@@ -397,7 +472,8 @@ function judge(
   root: string,
   scope: Scope & { candidate: Snapshot },
   selection: Selection,
-  ran: { selected: EvidenceKey[]; status: number },
+  ran: Ran,
+  env: Record<string, string | undefined>,
 ): Finding[] {
   const found = readEvidence(root);
   const packages = listPackages(root);
@@ -410,12 +486,19 @@ function judge(
     base: scope.base,
     candidate: scope.candidate,
   });
-  if (ran.status !== 0)
-    findings.push({
-      rule: "task-failed",
-      problem: `turbo exited ${ran.status}: at least one task failed`,
-      remedy: "read the task output above, fix it and rerun",
-    });
+  if (ran.status !== 0) findings.push(turboFailedFinding(ran.status));
+  if (findings.length > 0 || ran.status !== 0)
+    recordPackageFailures(
+      {
+        findings,
+        evidence: found.evidence,
+        required: selection.required,
+        ranStatus: ran.status,
+        executions: ran.executions,
+        dependencies: ran.dependencies,
+      },
+      env,
+    );
   return findings;
 }
 
@@ -445,7 +528,7 @@ export async function checkPackages(
   if (typeof release === "string") return couldNotCheck(NAME, release);
   try {
     clearEvidence(root);
-    let ran: Awaited<ReturnType<typeof runSelected>>;
+    let ran: Ran;
     try {
       ran = await runSelected(root, selection, env);
     } catch (error) {
@@ -454,7 +537,7 @@ export async function checkPackages(
         error instanceof Error ? error.message : String(error),
       );
     }
-    const findings = judge(root, { ...scope, candidate }, selection, ran);
+    const findings = judge(root, { ...scope, candidate }, selection, ran, env);
     if (!findings.length) {
       console.log(
         `packages: ${selection.required.length} required task(s) complete and current`,

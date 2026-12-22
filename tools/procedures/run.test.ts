@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { encodeIdentity, ownIdentity } from "../../plugin/shared/liveness.ts";
@@ -705,6 +705,25 @@ describe("a prepared run", () => {
   });
 });
 
+/**
+ * A run whose deadline passes when the test calls `pass`, so what is in flight
+ * then does not depend on how fast the host got there.
+ */
+async function runToDeadline(pass: (arrive: () => void) => void) {
+  const runMs = 59_999;
+  const deadline = new AbortController();
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const spy = spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+    ms === runMs ? deadline.signal : timeout(ms),
+  );
+  try {
+    pass(() => deadline.abort());
+    return await run(prepared({ runMs }));
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 describe("a run that ends early", () => {
   test("at its deadline while the store is waited for starts no check, and leaves the case its first attempt", async () => {
     const { db } = store;
@@ -741,8 +760,14 @@ describe("a run that ends early", () => {
   });
 
   test("at its deadline stops the check in flight, and begins no other", async () => {
-    runner.respond = untilStopped;
-    expect(outline(await run(prepared({ runMs: 200 })))).toEqual([
+    const report = await runToDeadline((arrive) => {
+      runner.respond = (name, launch) => {
+        const stopped = untilStopped(name, launch);
+        arrive();
+        return stopped;
+      };
+    });
+    expect(outline(report)).toEqual([
       "T: cancelled, cancelled, none",
       "U: cancelled, cancelled, none",
     ]);
@@ -751,8 +776,12 @@ describe("a run that ends early", () => {
   });
 
   test("at its deadline stops the request in flight, holds its charge and begins no other case", async () => {
-    server.respond = never;
-    const report = await run(prepared({ runMs: 2_000 }));
+    const report = await runToDeadline((arrive) => {
+      server.respond = () => {
+        arrive();
+        return never();
+      };
+    });
     expect(outline(report)).toEqual([
       "T: complete, cancelled, unresolved",
       "U: cancelled, cancelled, none",

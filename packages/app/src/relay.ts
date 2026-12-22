@@ -1,0 +1,613 @@
+import { browser } from "@jig/protocol/bindings/browser";
+import { AccountCard, ProfileMenu } from "./account.ts";
+import { Activity } from "./activity.ts";
+import { CommandTokens } from "./command-tokens.ts";
+import { CredentialVault } from "./credential-vault.ts";
+import { CredentialsView } from "./credentials-view.ts";
+import {
+  DeviceKeep,
+  endKeeping,
+  keepingHere,
+  refuseKeeping,
+} from "./device-keep.ts";
+import { isPhone, PHONE_QUERY } from "./device.ts";
+import { h, link, timestamp } from "./dom.ts";
+import { EpicView } from "./epic-view.ts";
+import { FleetHealth } from "./fleet-health.ts";
+import { isSilent } from "./health-model.ts";
+import { Frame, QuickLinks, themeControl } from "./frame.ts";
+import { InboxView, unasked } from "./inbox-view.ts";
+import { Keyboard, LetterKeys } from "./keyboard.ts";
+import { type LiveState, LiveViewer } from "./live-viewer.ts";
+import { deviceUnlock } from "./local-unlock.ts";
+import { mergeDeadline, mergeStatus } from "./merge-evidence.ts";
+import { SearchPalette } from "./palette.ts";
+import { PersonalWrites } from "./personal-write.ts";
+import { ViewerProtocol } from "./protocol.ts";
+import { endDevicePush, PushVisits } from "./push-device.ts";
+import { PushSettings } from "./push-settings.ts";
+import { QueueView } from "./queue-view.ts";
+import { ReadyBadge } from "./ready-badge.ts";
+import { relayHref, relayRoute, type Section } from "./routes.ts";
+import { ViewStore } from "./view-store.ts";
+import { indexedRecords } from "./view-store-idb.ts";
+import { destinations } from "./shortcuts.ts";
+import {
+  clearDashboardServiceWorkerCache,
+  registerDashboardServiceWorker,
+  updateDashboardServiceWorker,
+} from "./sw-register.ts";
+import { onWake } from "./wake.ts";
+import { WorkActions } from "./work-actions.ts";
+import { WorkDetail } from "./work-detail.ts";
+import { WorkList } from "./work-list.ts";
+
+/** This origin's storage, or one that keeps nothing where the browser blocks it. */
+function browserStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
+  try {
+    return localStorage;
+  } catch {
+    return {
+      getItem: () => null,
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    };
+  }
+}
+
+const headings: Record<Section, readonly [title: string, hint: string]> = {
+  work: ["All work", "Across your repositories"],
+  merge: ["Ready to merge", "Choose a pull request to see what would change."],
+  epic: ["Epic progress", "See progress and dependencies for an epic."],
+  inbox: ["Inbox", ""],
+  queue: [
+    "Queue",
+    "Queued in the tracker. Dispatch checks eligibility at pickup.",
+  ],
+  health: ["Factory health", "Capacity and holds you can see"],
+  account: ["Account", ""],
+};
+
+/** Leaves a text that did not change alone, so nothing announces it again. */
+function setText(node: HTMLElement, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function hostsOnline({ view, authority }: LiveState): string {
+  const hosts =
+    authority?.fleetScope === "all" ? view?.health.activeHosts : undefined;
+  return hosts === undefined
+    ? ""
+    : ` · ${hosts} ${hosts === 1 ? "host" : "hosts"} online`;
+}
+
+/** Rows that nobody confirms now are kept to read, and say how old they are. */
+function staleText({ current, view, confirmedAtMs, kept }: LiveState) {
+  if (!view || current || confirmedAtMs === undefined) return undefined;
+  const at = timestamp(confirmedAtMs).textContent;
+  return kept
+    ? `As of ${at}, as this device kept it. Nothing can be done here until the Hub answers.`
+    : `What you see is from ${at} and may have changed.`;
+}
+
+/** How much of a new list has come, while it comes. */
+function progressText({ progress }: LiveState): string | undefined {
+  if (!progress) return undefined;
+  const { received, total } = progress;
+  return total && total > received
+    ? `Reading the newest list: ${received} of about ${total}.`
+    : `Reading the newest list: ${received} so far.`;
+}
+
+/** What a Hub without feeds shows instead, and what is missing. */
+function listText({ view }: LiveState): string {
+  const { listed = 0, rows } = view ?? {};
+  const part =
+    rows && rows.size < listed
+      ? `Showing the newest ${rows.size} of ${listed} items.`
+      : "Showing all open work.";
+  return `${part} Updated every few seconds. Search, Merge, Inbox, Queue and Health appear once this Hub serves its live feeds.`;
+}
+
+export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
+  const storage = browserStorage();
+  const viewer =
+    given ??
+    new LiveViewer(
+      new ViewerProtocol(browser),
+      undefined,
+      new ViewStore(indexedRecords(), {
+        allowed: keepingHere(storage),
+        refuse: () => refuseKeeping(storage),
+      }),
+    );
+  const lifetime = new AbortController();
+  const signal = lifetime.signal;
+  const narrow = matchMedia(PHONE_QUERY);
+  // Where styles.css puts an item on a page of its own, in the sections that
+  // otherwise show it beside its list.
+  const ownPage = new Map<Section, MediaQueryList>([
+    ["work", matchMedia("(max-width: 1050px)")],
+    ["merge", matchMedia("(max-width: 965px)")],
+    ["inbox", matchMedia("(max-width: 760px)")],
+  ]);
+  const vault = new CredentialVault({
+    storage,
+    unlock: deviceUnlock,
+    phone: isPhone,
+    address: () => location,
+    locks: navigator.locks,
+  });
+  const writes = new PersonalWrites(viewer, vault);
+  const visits = new PushVisits(viewer);
+  let push: PushSettings | undefined;
+  const endDevice = async () => {
+    // Signing out leaves no list of this person's work on the device.
+    endKeeping(storage);
+    await viewer.forgetDevice(true).catch(() => undefined);
+    const ended = await endDevicePush(viewer);
+    await push?.recheck();
+    return ended;
+  };
+  const profile = new ProfileMenu(themeControl(signal), endDevice);
+  const apple = /Mac|iPhone|iPad/.test(navigator.platform);
+  const frame = new Frame(profile.root, apple ? "⌘ K" : "Ctrl K");
+  const { find } = frame;
+  const letters = new LetterKeys(storage);
+  /** A Hub without feeds has Work and no other list. */
+  const pages = () =>
+    Object.values(destinations).filter(
+      (page) =>
+        state.view?.listed === undefined ||
+        page === "work" ||
+        page === "account",
+    );
+  const palette = new SearchPalette(viewer, find, pages, letters);
+  const skip = link("Skip to main content", "#relay-main", "skip-link");
+  const heading = h("span", "");
+  const count = h("span", "heading-count");
+  const title = h("h1", "", heading, " ", count);
+  title.tabIndex = -1;
+  const guidance = h("p", "view-hint");
+  const hint = h("span", "");
+  const gaps = h("span", "checking-text");
+  guidance.append(hint, gaps);
+  const quick = new QuickLinks();
+  const action = h("div", "page-action");
+  const epics = link("Epic progress →", "#epic", "epic-entry");
+  const allWork = link("← All work", "#work", "epic-entry");
+  const condition = h("p", "connection-detail");
+  condition.setAttribute("role", "status");
+  const detail = new WorkDetail(viewer, new WorkActions(viewer, writes));
+  const credentials = new CredentialsView(vault, isPhone);
+  const badge = new ReadyBadge();
+  const grid = h("div", "view-grid");
+  const main = h(
+    "main",
+    "app-main",
+    allWork,
+    h("div", "page-heading", h("div", "", title, guidance), quick.root, action),
+    condition,
+    grid,
+    epics,
+  );
+  main.id = "relay-main";
+  main.tabIndex = -1;
+  skip.addEventListener(
+    "click",
+    (event) => {
+      event.preventDefault();
+      main.focus();
+    },
+    { signal },
+  );
+  let route = relayRoute(location.hash);
+  let state = viewer.state;
+  let content: { root?: HTMLElement; dispose(): void } | undefined;
+  let refresh: () => void;
+  let pickEpic = () => false;
+  let defaultSelection: string | undefined;
+  let pickLabel: string | undefined;
+
+  /** Beside its list, the first item stands open without a choice. */
+  const opensFirst = () => ownPage.get(route.section)?.matches === false;
+
+  function detailUpdate() {
+    if (["inbox", "queue", "account"].includes(route.section)) return;
+    detail.update(
+      state,
+      route,
+      opensFirst() ? defaultSelection : undefined,
+      pickLabel,
+    );
+  }
+
+  function mountRecords(section: "work" | "merge" | "epic") {
+    if (section === "epic") {
+      const graph = new EpicView(viewer, route.epicId);
+      refresh = () => graph.updateEpic(state);
+      content = graph;
+      grid.replaceChildren(graph.root, detail.root);
+      return;
+    }
+    const list = new WorkList(viewer, section, (id, label) => {
+      if (defaultSelection === id && pickLabel === label) return;
+      defaultSelection = id;
+      pickLabel = label;
+      detailUpdate();
+    });
+    if (section === "merge") {
+      refresh = () => list.update(state, route.workId, opensFirst());
+      content = list;
+      grid.replaceChildren(list.root, detail.root);
+      return;
+    }
+    const activity = new Activity(viewer, letters);
+    pickEpic = () => activity.pickEpic();
+    refresh = () => {
+      activity.update(state);
+      list.update(state, route.workId, opensFirst());
+    };
+    content = {
+      dispose: () => {
+        activity.dispose();
+        list.dispose();
+      },
+    };
+    grid.replaceChildren(activity.root, list.root, detail.root);
+  }
+
+  function rebuild() {
+    content?.dispose();
+    pickEpic = () => false;
+    detail.dispose();
+    defaultSelection = undefined;
+    pickLabel = undefined;
+    action.replaceChildren();
+    if (route.section === "queue") {
+      const queue = new QueueView(state);
+      refresh = () => queue.update(state);
+      content = { dispose: () => undefined };
+      action.append(queue.action);
+      grid.replaceChildren(queue.root);
+    } else if (route.section === "inbox") {
+      const view = new InboxView(state, writes, viewer);
+      refresh = () => view.update(state, route.workId, opensFirst());
+      content = view;
+      grid.replaceChildren(view.root, view.detail);
+    } else if (route.section === "health") {
+      const fleet = new FleetHealth(viewer, route.hostId);
+      refresh = () => fleet.update(state, route.hostId);
+      content = fleet;
+      action.append(fleet.action);
+      grid.replaceChildren(fleet.root, detail.root);
+    } else if (route.section === "account") {
+      const settings = new PushSettings(viewer);
+      push = settings;
+      const tokens = new CommandTokens(
+        viewer,
+        storage,
+        globalThis.navigator?.locks,
+      );
+      const card = new AccountCard(endDevice);
+      const device = new DeviceKeep(storage, () => viewer.forgetDevice());
+      refresh = () => {
+        card.update(state);
+        settings.update(state);
+        credentials.update();
+        tokens.update(state);
+      };
+      content = {
+        dispose: () => {
+          settings.dispose();
+          credentials.clear();
+          tokens.dispose();
+        },
+      };
+      grid.replaceChildren(
+        card.root,
+        h(
+          "div",
+          "list-column",
+          settings.root,
+          credentials.root,
+          tokens.root,
+          device.root,
+        ),
+      );
+    } else mountRecords(route.section);
+  }
+
+  /** What waits for a person: every unanswered Inbox item once confirmed, and
+   * work that says it needs a decision while the Hub sends no Inbox item for it. */
+  function decisions() {
+    if (state.kept) return { open: 0, total: 0, at: relayHref("inbox") };
+    const open = [...(state.view?.inbox.values() ?? [])].filter(
+      (item) => !writes.answered(item),
+    ).length;
+    const others = unasked(state.view);
+    return {
+      open,
+      total: open + others.length,
+      at: open
+        ? relayHref("inbox")
+        : relayHref(others[0] ? "work" : "inbox", others[0]?.workId),
+    };
+  }
+
+  function badgeAsOfMs(): number | undefined {
+    const { view, now } = state;
+    if (!view || view.serverTimeMs === undefined) return undefined;
+    let asOf = view.serverTimeMs;
+    for (const row of view.rows.values()) {
+      const deadline = mergeDeadline(row);
+      if (deadline !== undefined && deadline <= now && deadline > asOf)
+        asOf = deadline;
+    }
+    return asOf;
+  }
+
+  function syncReadyBadge(listed: boolean, ready: number) {
+    const auth = state.authority;
+    if (!auth || listed) {
+      badge.setScope(undefined);
+      return;
+    }
+    badge.setScope(
+      `${auth.instanceId}\0${auth.principalId}\0${auth.scopeDigest}`,
+    );
+    if (state.view) badge.update(ready, badgeAsOfMs());
+    else if (state.phase === "unavailable") badge.clear(false);
+  }
+
+  function paintTop() {
+    const { section, workId } = route;
+    const { view, phase } = state;
+    const listed = view?.listed !== undefined;
+    const waiting = decisions();
+    const pulls = [...(listed ? [] : (view?.rows.values() ?? []))]
+      .map((row) => mergeStatus(row, state.now))
+      .filter((status) => status !== undefined);
+    const ready = pulls.filter((status) => status === "ready").length;
+    syncReadyBadge(listed, ready);
+    frame.update({
+      section,
+      workId,
+      phase,
+      listed,
+      ready,
+      decisions: waiting.open,
+      decisionsPartial: Boolean(view?.health.degradedSources.length),
+      capacityWaiting:
+        phase === "live" && (view?.health.capacityWaitUntilMs ?? 0) > state.now,
+      hostSilent: phase === "live" && !!view?.health.hosts?.some(isSilent),
+    });
+    quick.root.hidden = section !== "work" || listed || !view;
+    quick.update(ready, waiting.total, waiting.at);
+    epics.hidden = section !== "work" || listed;
+    profile.update(state, section === "account");
+    allWork.hidden = section !== "epic" && section !== "account";
+    setText(allWork, section === "account" ? "← Back to Work" : "← All work");
+    main.dataset.section = section;
+    main.toggleAttribute("data-open", workId !== undefined);
+    paintHeading(section, ready, pulls.length);
+  }
+
+  function paintHeading(section: Section, ready: number, pulls: number) {
+    const { view } = state;
+    const merge = section === "merge" && view !== undefined;
+    const [name, summary] = headings[section];
+    const counted = merge && pulls ? String(ready) : "";
+    setText(heading, name);
+    setText(count, counted);
+    count.hidden = !counted;
+    setText(hint, summary + (section === "work" ? hostsOnline(state) : ""));
+    const gap =
+      section === "work" || section === "health"
+        ? " · Source coverage is partial"
+        : " Source coverage is partial.";
+    setText(gaps, view?.health.degradedSources.length ? gap : "");
+    guidance.hidden = !guidance.textContent;
+  }
+
+  function paint() {
+    paintTop();
+    const listed = state.view?.listed;
+    const shown =
+      listed === undefined ||
+      route.section === "work" ||
+      route.section === "account";
+    grid.hidden = !shown;
+    const stale = staleText(state);
+    grid.toggleAttribute("data-stale", stale !== undefined);
+    const message = [
+      state.problem,
+      stale,
+      progressText(state),
+      listed === undefined ? undefined : listText(state),
+      shown ? undefined : "This page needs them. Open Work instead.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    condition.hidden = !message;
+    setText(condition, message);
+    if (!shown) return;
+    refresh();
+    detailUpdate();
+  }
+
+  /** Beside its list an item scrolls on its own, and the next starts at its top. */
+  function showTop() {
+    const panel = grid.querySelector<HTMLElement>(".work-detail");
+    if (panel) panel.scrollTop = 0;
+  }
+
+  /** Credentials follow the last person and Hub seen, across a reconnect. */
+  function bindCredentials() {
+    const { authority } = state;
+    if (authority)
+      writes.bind(authority.principalKind === "human" ? authority : undefined);
+  }
+
+  const keyboard = new Keyboard(
+    {
+      grid,
+      pages,
+      layout: () => {
+        const own = ownPage.get(route.section)?.matches;
+        return own === false
+          ? "split"
+          : own && route.workId
+            ? "detail"
+            : "list";
+      },
+      preview: (href) => {
+        history.replaceState(history.state, "", href);
+        route = relayRoute(href);
+        paint();
+        showTop();
+      },
+      open: (href) => {
+        location.hash = href;
+      },
+      find: () => {
+        if (!find.hidden) palette.open();
+      },
+      pickEpic: () => pickEpic(),
+    },
+    letters,
+    signal,
+  );
+  root.replaceChildren(skip, frame.root, main, palette.root, keyboard.root);
+  rebuild();
+  const unsubscribeVault = vault.subscribe(() => paint());
+  const unsubscribeWrites = writes.subscribe(() => paint());
+  const unsubscribe = viewer.subscribe((next) => {
+    const prior = state;
+    state = next;
+    bindCredentials();
+    const scopeChanged = next.scopeEpoch !== prior.scopeEpoch;
+    if (scopeChanged) {
+      badge.setScope(undefined);
+      palette.clear();
+      const clear = relayHref(route.section);
+      history.replaceState(history.state, "", clear);
+      route = relayRoute(clear);
+      rebuild();
+    }
+    syncWorkerAfterState(prior, next, scopeChanged);
+    visits.update(next);
+    palette.update(
+      next,
+      prior.dataVersion !== next.dataVersion || prior.phase !== next.phase,
+    );
+    paint();
+  });
+  window.addEventListener(
+    "hashchange",
+    () => {
+      const prior = route;
+      route = relayRoute(location.hash);
+      if (route.section !== prior.section || route.epicId !== prior.epicId) {
+        rebuild();
+        scrollTo(0, 0);
+      }
+      paint();
+      const opener =
+        prior.workId && !route.workId && route.section === prior.section
+          ? [...grid.querySelectorAll<HTMLElement>("[data-focus]")].find(
+              ({ dataset }) => dataset.focus === prior.workId,
+            )
+          : undefined;
+      if (route.workId !== prior.workId) showTop();
+      if (route.workId) {
+        const panel = grid.querySelector<HTMLElement>(".work-detail");
+        panel?.focus({ preventScroll: true });
+        if (narrow.matches || ownPage.get(route.section)?.matches)
+          panel?.scrollIntoView({ block: "start" });
+      } else if (opener) {
+        // Back where the item was opened from, in a list that may be long.
+        opener.focus();
+      } else if (
+        route.section !== "health" ||
+        !content?.root?.contains(document.activeElement)
+      ) {
+        // Choosing a host keeps focus on the filter or card that chose it.
+        title.focus({ preventScroll: true });
+      }
+    },
+    { signal },
+  );
+  for (const query of [narrow, ...ownPage.values()])
+    query.addEventListener("change", paint, { signal });
+  const syncConnection = () => {
+    vault.check();
+    viewer.setActive(
+      navigator.onLine && document.visibilityState === "visible",
+    );
+  };
+  // A page kept for the back button, or frozen, must hold no plaintext.
+  const leave = () => {
+    credentials.clear();
+    content?.dispose();
+    vault.close();
+    viewer.setActive(false);
+  };
+  const back = () => {
+    vault.resume();
+    syncConnection();
+  };
+  window.addEventListener("online", syncConnection, { signal });
+  window.addEventListener("offline", syncConnection, { signal });
+  window.addEventListener("pageshow", back, { signal });
+  window.addEventListener("pagehide", leave, { signal });
+  window.addEventListener(
+    "storage",
+    (event) => {
+      if (event.storageArea === storage) vault.storageChanged(event.key);
+    },
+    { signal },
+  );
+  document.addEventListener("visibilitychange", syncConnection, { signal });
+  onWake(() => {
+    viewer.setActive(false);
+    syncConnection();
+  }, signal);
+  document.addEventListener("freeze", leave, { signal });
+  document.addEventListener("resume", back, { signal });
+  syncConnection();
+  return () => {
+    lifetime.abort();
+    palette.clear();
+    unsubscribe();
+    unsubscribeVault();
+    unsubscribeWrites();
+    vault.close();
+    badge.dispose();
+    visits.dispose();
+    content?.dispose();
+    detail.dispose();
+    viewer.dispose();
+  };
+}
+
+function syncWorkerAfterState(
+  prior: LiveState,
+  next: LiveState,
+  scopeChanged: boolean,
+): void {
+  const dropped = next.phase === "unavailable" && prior.phase !== "unavailable";
+  if (scopeChanged || dropped) void clearDashboardServiceWorkerCache();
+  if (
+    next.phase === "unavailable" &&
+    next.problem?.includes("(version-incompatible)")
+  )
+    void updateDashboardServiceWorker();
+}
+
+const root =
+  typeof document === "undefined" ? null : document.getElementById("relay");
+if (root) {
+  mountRelay(root);
+  registerDashboardServiceWorker();
+}

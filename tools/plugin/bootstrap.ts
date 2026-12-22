@@ -10,9 +10,9 @@ import {
   harnessesExit,
   prepareHarnesses,
   upgradeHarnesses,
-} from "../../plugin/runtime/harness.ts";
+} from "../../packages/harness/src/plugin-tools/harness.ts";
 import { parse } from "./setup.ts";
-import { isLocalSource } from "../../plugin/runtime/harness-source.ts";
+import { isLocalSource } from "../../packages/harness/src/plugin-tools/harness-source.ts";
 
 class BootstrapError extends Error {}
 
@@ -198,7 +198,7 @@ export function bootstrap(argv: string[]) {
     ),
   );
   console.log(
-    "Schedulers remain explicit: inspect jig doctor, then use jig install only for jobs you want.",
+    "Schedulers remain explicit: the standalone harness's `jig gc install --yes` writes the collection job, and `jig doctor` checks it.",
   );
   return status;
 }

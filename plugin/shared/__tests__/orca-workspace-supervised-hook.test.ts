@@ -15,13 +15,13 @@ import {
   CREATE_HOOK_CLAIM,
   CREATE_HOOK_MARK,
   ensureCreateHook,
-} from "../orca-workspace/hooks.ts";
-import { supervisedHook } from "../orca-workspace/supervised-hook.ts";
+} from "../../../packages/harness/src/shared/orca-workspace/hooks.ts";
+import { supervisedHook } from "../../../packages/harness/src/shared/orca-workspace/supervised-hook.ts";
 import {
   type Context,
   localContext,
   UnendedGroupError,
-} from "../orca-workspace/runner.ts";
+} from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
 
 function alive(pid: number): boolean {
   try {

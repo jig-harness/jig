@@ -1,0 +1,345 @@
+// Scope: real Chromium verification of Relay's installable PWA shell,
+// safe-area layout at 390 px portrait and landscape, cache-safe service
+// worker, offline fallback and server kill switch through Hub and front.
+import { expect, test } from "bun:test";
+import { strict as assert } from "node:assert";
+import { createServer, request as httpRequest } from "node:http";
+import { join } from "node:path";
+import type { BrowserWindow, HTMLElement } from "happy-dom";
+import { chromium } from "playwright-core";
+import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
+import { createFront } from "../../packages/front/src/front.ts";
+import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
+import { buildPackage } from "./build-package.ts";
+import { enrollmentScratch, FRONT_SECRET } from "./hub-enrollment-fixture.ts";
+import { prepareProtocol } from "./hub-server-install.ts";
+import { openWork } from "./hub-work-fixture.ts";
+
+// Callbacks passed to `page.evaluate` run in Chromium, not Bun.
+declare const document: BrowserWindow["document"];
+declare const window: BrowserWindow;
+declare const getComputedStyle: BrowserWindow["getComputedStyle"];
+declare const caches: {
+  keys(): Promise<string[]>;
+  open(name: string): Promise<{ keys(): Promise<readonly { url: string }[]> }>;
+};
+interface BrowserNavigator {
+  readonly serviceWorker: {
+    readonly ready: Promise<{
+      readonly active: {
+        readonly scriptURL: string;
+        readonly state: string;
+      } | null;
+    }>;
+    getRegistrations(): Promise<readonly unknown[]>;
+  };
+}
+
+const ROOT = join(import.meta.dirname, "../..");
+
+async function openServeProxy(
+  assetsSocket: () => string,
+  feedSocket: () => string,
+) {
+  const server = createServer((incoming, reply) => {
+    const headers: Record<string, string> = {};
+    for (let i = 0; i < incoming.rawHeaders.length; i += 2) {
+      const k = incoming.rawHeaders[i]?.toLowerCase() ?? "";
+      const v = incoming.rawHeaders[i + 1] ?? "";
+      if (k && k !== "host" && k !== "connection") headers[k] = v;
+    }
+    headers["x-forwarded-host"] = incoming.headers.host ?? "";
+    headers["tailscale-user-login"] = "alice@example.com";
+    const path = incoming.url ?? "/";
+    const out = httpRequest(
+      {
+        socketPath: path.startsWith("/feed/") ? feedSocket() : assetsSocket(),
+        path,
+        method: incoming.method ?? "GET",
+        headers,
+      },
+      (res) => {
+        reply.writeHead(res.statusCode ?? 502, res.headers);
+        res.pipe(reply);
+      },
+    );
+    out.on("error", () => {
+      if (!reply.headersSent) {
+        reply.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+        reply.end("The Hub does not answer.\n");
+      }
+    });
+    incoming.pipe(out);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert(addr && typeof addr !== "string");
+  return {
+    origin: `http://127.0.0.1:${addr.port}`,
+    close() {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+async function openFrontSocket(
+  socketPath: string,
+  hubUrl: string,
+  origin: string,
+) {
+  const server = createFront({
+    hubUrl,
+    dashboardOrigin: origin,
+    secret: FRONT_SECRET,
+  });
+  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+  return {
+    socketPath,
+    close() {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
+  "Chromium installs Relay, respects safe areas at 390 px, serves offline fallback, and obeys server worker kill switch",
+  async () => {
+    await prepareProtocol();
+    using scratch = enrollmentScratch({ realTime: true });
+    using scratch2 = enrollmentScratch({ realTime: true });
+    const relayDir = join(scratch.directory, "relay");
+    const { digest } = await buildPackage(ROOT, "packages/app", relayDir);
+    const relay = loadRelay(relayDir, digest);
+
+    let assetsSocket = "";
+    let feedSocket = "";
+    const proxy = await openServeProxy(
+      () => assetsSocket,
+      () => feedSocket,
+    );
+    let hub = await openWork(scratch, {
+      relay,
+      dashboardOrigin: proxy.origin,
+    });
+    assert(hub.listeners.auth);
+    let assetsFront = await openFrontSocket(
+      join(scratch.directory, "assets-1.sock"),
+      hub.listeners.auth.origin,
+      proxy.origin,
+    );
+    let feedFront = await openFrontSocket(
+      join(scratch.directory, "feed-1.sock"),
+      hub.listeners.feed.origin,
+      proxy.origin,
+    );
+    assetsSocket = assetsFront.socketPath;
+    feedSocket = feedFront.socketPath;
+
+    const context = await chromium.launchPersistentContext(
+      join(scratch.directory, "chrome-profile"),
+      {
+        channel: "chrome",
+        headless: true,
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+      },
+    );
+    try {
+      const page = context.pages()[0] ?? (await context.newPage());
+      const cdp = await context.newCDPSession(page);
+      let safeArea = true;
+      try {
+        await cdp.send(
+          "Emulation.setSafeAreaInsetsOverride" as never,
+          { insets: { top: 47, bottom: 34, left: 0, right: 0 } } as never,
+        );
+      } catch {
+        safeArea = false;
+      }
+
+      await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
+      await page
+        .getByRole("heading", { name: "All work", exact: true })
+        .waitFor({ timeout: 10_000 });
+      await page
+        .getByText("Live", { exact: true })
+        .waitFor({ timeout: 10_000 });
+
+      const manifest = await cdp.send("Page.getAppManifest");
+      const installErrors = await cdp.send("Page.getInstallabilityErrors");
+      expect(manifest.errors).toEqual([]);
+      expect(installErrors.installabilityErrors).toEqual([]);
+
+      const sw = await page.evaluate(async () => {
+        const reg = await (navigator as unknown as BrowserNavigator)
+          .serviceWorker.ready;
+        const names = await caches.keys();
+        const cached: string[] = [];
+        for (const name of names) {
+          const bucket = await caches.open(name);
+          for (const req of await bucket.keys())
+            cached.push(new URL(req.url).pathname);
+        }
+        return {
+          script: reg.active?.scriptURL,
+          state: reg.active?.state,
+          cached: cached.sort(),
+        };
+      });
+      expect(sw.script).toBe(`${proxy.origin}/sw.js`);
+      expect(sw.state).toBe("activated");
+      expect(sw.cached).toEqual([
+        "/apple-touch-icon.png",
+        "/favicon.svg",
+        "/icon-192.png",
+        "/icon-512.png",
+        "/icon-maskable-512.png",
+      ]);
+
+      const portrait = await page.evaluate(() => {
+        const bar = document.querySelector(".app-bar") as HTMLElement;
+        const skip = document.querySelector(".skip-link") as HTMLElement;
+        const nav = document.querySelector(".relay-nav") as HTMLElement;
+        const tab = nav.querySelector("a") as HTMLElement;
+        return {
+          overflow: document.documentElement.scrollWidth > window.innerWidth,
+          skipBottom: skip.getBoundingClientRect().bottom,
+          barPadTop: getComputedStyle(bar).paddingTop,
+          navPadBottom: getComputedStyle(nav).paddingBottom,
+          tabBottom: tab.getBoundingClientRect().bottom,
+        };
+      });
+      expect(portrait.overflow).toBe(false);
+      expect(portrait.skipBottom).toBeLessThanOrEqual(0);
+      if (safeArea) {
+        expect(portrait.barPadTop).toBe("47px");
+        expect(portrait.navPadBottom).toBe("34px");
+        expect(portrait.tabBottom).toBeLessThanOrEqual(844 - 34 + 1);
+      }
+
+      // Reach every primary section and Account (showing viewer sign-in).
+      for (const [tab, heading] of [
+        ["Merge", "Ready to merge"],
+        ["Inbox", "Inbox"],
+        ["Queue", "Queue"],
+        ["Health", "Factory health"],
+      ] as const) {
+        await page
+          .locator(".relay-nav")
+          .getByRole("link", { name: new RegExp(`^${tab}`) })
+          .click();
+        await page
+          .getByRole("heading", { level: 1, name: new RegExp(`^${heading}`) })
+          .waitFor({ timeout: 5_000 });
+      }
+      await page.getByRole("button", { name: /Profile for alice/ }).click();
+      await page
+        .getByRole("dialog", { name: "Profile" })
+        .getByRole("link", { name: "Account" })
+        .click();
+      await page
+        .getByRole("heading", { name: "Account", exact: true })
+        .waitFor({ timeout: 5_000 });
+      await page.getByRole("button", { name: /Session and access/ }).click();
+      await page
+        .getByText("Access gateway", { exact: true })
+        .waitFor({ timeout: 5_000 });
+
+      // Landscape 844x390 safe-area insets.
+      await page.setViewportSize({ width: 844, height: 390 });
+      if (safeArea) {
+        await cdp.send(
+          "Emulation.setSafeAreaInsetsOverride" as never,
+          { insets: { top: 0, bottom: 21, left: 47, right: 47 } } as never,
+        );
+      }
+      const landscape = await page.evaluate(() => {
+        const nav = document.querySelector(".relay-nav") as HTMLElement;
+        const first = nav.querySelector("a") as HTMLElement;
+        const last = nav.querySelector("a:last-child") as HTMLElement;
+        return {
+          overflow: document.documentElement.scrollWidth > window.innerWidth,
+          left: first.getBoundingClientRect().left,
+          right: last.getBoundingClientRect().right,
+          bottom: first.getBoundingClientRect().bottom,
+        };
+      });
+      expect(landscape.overflow).toBe(false);
+      if (safeArea) {
+        expect(landscape.left).toBeGreaterThanOrEqual(46);
+        expect(landscape.right).toBeLessThanOrEqual(844 - 46);
+        expect(landscape.bottom).toBeLessThanOrEqual(390 - 20);
+      }
+
+      // Offline fallback when Hub stops behind the front.
+      await hub[Symbol.asyncDispose]();
+      const offline = await page.goto(`${proxy.origin}/`, {
+        waitUntil: "domcontentloaded",
+      });
+      expect(offline?.status()).toBe(503);
+      await page
+        .getByRole("heading", { name: "Can't reach Jig" })
+        .waitFor({ timeout: 5_000 });
+
+      // Server kill-switch: new Hub with serviceWorker: false unregisters and clears caches.
+      assetsFront.close();
+      feedFront.close();
+      hub = await openWork(scratch2, {
+        relay,
+        dashboardOrigin: proxy.origin,
+        serviceWorker: false,
+      });
+      assert(hub.listeners.auth);
+      assetsFront = await openFrontSocket(
+        join(scratch2.directory, "assets-2.sock"),
+        hub.listeners.auth.origin,
+        proxy.origin,
+      );
+      feedFront = await openFrontSocket(
+        join(scratch2.directory, "feed-2.sock"),
+        hub.listeners.feed.origin,
+        proxy.origin,
+      );
+      assetsSocket = assetsFront.socketPath;
+      feedSocket = feedFront.socketPath;
+      await page.getByRole("link", { name: "Reload" }).click();
+      await page
+        .getByRole("heading", { name: "All work", exact: true })
+        .waitFor({ timeout: 10_000 });
+      await page
+        .getByText("Live", { exact: true })
+        .waitFor({ timeout: 10_000 });
+      let state = { regs: -1, caches: -1 };
+      for (let i = 0; i < 40; i++) {
+        state = await page.evaluate(async () => ({
+          regs: (
+            await (
+              navigator as unknown as BrowserNavigator
+            ).serviceWorker.getRegistrations()
+          ).length,
+          caches: (await caches.keys()).length,
+        }));
+        if (state.regs === 0 && state.caches === 0) break;
+        await Bun.sleep(100);
+      }
+      expect(state).toEqual({ regs: 0, caches: 0 });
+      // The old worker serves this page until it closes: an icon it fetches
+      // now must not bring the deleted cache back.
+      const after = await page.evaluate(async () => {
+        await (await fetch("/favicon.svg")).text();
+        return (await caches.keys()).length;
+      });
+      expect(after).toBe(0);
+    } finally {
+      await context.close();
+      assetsFront.close();
+      feedFront.close();
+      await hub[Symbol.asyncDispose]();
+      proxy.close();
+    }
+  },
+  60_000,
+);

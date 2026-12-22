@@ -101,7 +101,7 @@ criteria:
       - "work found while an epic is under way joins it only through an act a person sees, and a child the epic's designed scope does not need moves, once a person approves, to a follow-up epic linked by a related relation with the move recorded on the original epic (see epic-scope-kept)"
       - "the pull request finishing an epic's designed scope removes its active-plan and roadmap entries where listed"
       - "an on-demand sweep counts as mechanical when it proposes closure without writes, verifies scope and tail prerequisites, and records the person's accepting reply as the waiver before closing"
-      - "with Jig's plugin: `/jig:accept-epic` records the verdict bound to the epic's child watermark and description hash and never closes; `epic-sweep.ts --close-accepted` closes only on a newest, unedited, write-verified clean `ACCEPT` that still matches the epic, under a person's bound confirmation, and `--settle-followups` extracts an `ACCEPT-WITH-FOLLOWUPS` verdict's tails without closing"
+      - "with Jig's plugin: `/jig:accept-epic` records the verdict bound to the epic's child watermark and description hash and never closes; `do-item epic-sweep --close-accepted` closes only on a newest, unedited, write-verified clean `ACCEPT` that still matches the epic, under a person's bound confirmation, and `--settle-followups` extracts an `ACCEPT-WITH-FOLLOWUPS` verdict's tails without closing"
     since: 0.19.0
 
   - id: epic-scope-kept

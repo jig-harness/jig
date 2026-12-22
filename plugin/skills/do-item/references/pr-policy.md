@@ -16,7 +16,7 @@ so replace it with that absolute path yourself.
 ## Planning a branch and opening a pull request
 
 **exact** — Never improvise how a pull request is named, based, opened or
-sized. `scripts/pr-plan.ts` applies the repository's policy (`pull_requests`
+sized. `do-item pr-plan` applies the repository's policy (`pull_requests`
 and the facts derived from the repository) and prints what to do:
 
 The opening plan warns on foreign merges, listing the commits they bring in.
@@ -30,8 +30,8 @@ labels and reviewers; it stops (exit `1`) naming a mapped label the
 repository does not have.
 
 ```bash
-bun "<skill-dir>/scripts/pr-plan.ts" branch --issue "<KEY>" --title "<issue title>" --issue-json issue.json
-bun "<skill-dir>/scripts/pr-plan.ts" open --issue "<KEY>" --issue-json issue.json [--stack-on <branch>] [--accept-oversize "<reason>"] [--json]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item pr-plan branch --issue "<KEY>" --title "<issue title>" --issue-json issue.json
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item pr-plan open --issue "<KEY>" --issue-json issue.json [--stack-on <branch>] [--accept-oversize "<reason>"] [--json]
 ```
 
 - `branch` prints the branch name for the issue, for a **new** pull request,
@@ -70,8 +70,12 @@ bun "<skill-dir>/scripts/pr-plan.ts" open --issue "<KEY>" --issue-json issue.jso
   title rendered from `pull_requests.title_pattern` (`ENG-12: <summary>`):
   use it, shortening only the summary part, never the key.
 
-  Fill the body from the planned template when there is one, put the
-  issue-link line in it, and repeat every warning in the status message.
+  Fill the body from the planned template when there is one — use the vetted
+  base-commit template content (`body.templateContents`) or read it from the
+  pinned `baseCommit` (never from the checkout's working tree) — follow any
+  base-commit pull-request instructions (`pull_requests.instructions`) the
+  plan prints, put the issue-link line in it, and repeat every warning in the
+  status message.
   When the item's claim overrode its blockers (its claim JSON carried
   `"override"`), add a `## Blocker override` section: the person's reason,
   and one advisory line, `Merge after: <blocker keys>`, naming the blockers

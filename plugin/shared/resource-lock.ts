@@ -141,7 +141,6 @@ import {
   readLockMetadata,
   resourceLockPath,
 } from "./resource-lock-waits.ts";
-export { lockPlace };
 /** The longest `LOCK_TIMEOUT` the lock accepts, in seconds. */
 export const MAX_TIMEOUT_SECONDS = 604800;
 /** The lock waits one minute when `LOCK_TIMEOUT` is absent. */
@@ -324,14 +323,14 @@ function decimal(
   return value;
 }
 /** How many runs a lock admits and by what rule. */
-export interface SlotSettings {
+interface SlotSettings {
   slots: number;
   /** Whether load and memory decide, below the ceiling. */
   adaptive: boolean;
   policy: AdmissionPolicy;
 }
 /** The slot settings in `env`; a malformed one is a usage error, thrown. */
-export function slotSettings(env: NodeJS.ProcessEnv): SlotSettings {
+function slotSettings(env: NodeJS.ProcessEnv): SlotSettings {
   const switched = env.LOCK_STATIC_SLOTS || "0";
   if (switched !== "0" && switched !== "1")
     refuse(`LOCK_STATIC_SLOTS must be 0 or 1: ${switched}`);

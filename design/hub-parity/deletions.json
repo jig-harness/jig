@@ -1,0 +1,25 @@
+{
+  "$comment": "The area deletions on hub-1.0 that remove checks with their code, the workflows each takes checks from (an id, or an id prefix ending in ':' or followed by a space) and the release areas whose checks it removes. tools/design/replay-hub-release.ts replays those areas against the captured frozen release; the parity check requires a passing replay or a retirement for every workflow listed here (design/hub-parity/README.md § Replays before a deletion).",
+  "deletions": [
+    {
+      "issue": "#3654",
+      "workflows": ["cli:send", "cli:ask", "cli:worker"],
+      "areas": ["plugin/send", "plugin/ask", "plugin/worker"]
+    },
+    {
+      "issue": "#3655",
+      "workflows": ["cli:hub"],
+      "areas": ["plugin/hub"]
+    },
+    {
+      "issue": "#3656",
+      "workflows": ["cli:dispatch dashboard"],
+      "areas": ["dashboard", "plugin/dispatch"]
+    },
+    {
+      "issue": "#3657",
+      "workflows": ["cli:dispatch", "dispatcher:"],
+      "areas": ["plugin/dispatch"]
+    }
+  ]
+}

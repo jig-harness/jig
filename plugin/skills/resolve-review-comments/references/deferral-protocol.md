@@ -166,7 +166,7 @@ and related links applied, idempotent append, and it prints the link for the `**
 reply:
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdin-file finding.txt -- bun "<skill-dir>/scripts/defer-batch.ts" <PR#> <type> --thread-url <url> --reason '<why deferred>' --severity <blocker|high|medium|low|unknown> --category <cat|unknown> --originating <originating-issue>
+bun "<skill-dir>/../../shared/command.ts" --stdin-file finding.txt -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments defer-batch <PR#> <type> --thread-url <url> --reason '<why deferred>' --severity <blocker|high|medium|low|unknown> --category <cat|unknown> --originating <originating-issue>
 ```
 
 A finding emitted only in the reviewer's sticky PR conversation comment has
@@ -174,7 +174,7 @@ no inline thread URL. Use the same helper with the comment permalink and the
 finding's stable fingerprint from the `ai-review-backlog` marker instead:
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdin-file finding.txt -- bun "<skill-dir>/scripts/defer-batch.ts" <PR#> <type> --comment-url <https://github.com/owner/repo/pull/N#issuecomment-ID> --fingerprint <marker-safe-fingerprint> --reason '<why deferred>' --severity <blocker|high|medium|low|unknown> --category <cat|unknown> --originating <originating-issue>
+bun "<skill-dir>/../../shared/command.ts" --stdin-file finding.txt -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments defer-batch <PR#> <type> --comment-url <https://github.com/owner/repo/pull/N#issuecomment-ID> --fingerprint <marker-safe-fingerprint> --reason '<why deferred>' --severity <blocker|high|medium|low|unknown> --category <cat|unknown> --originating <originating-issue>
 ```
 
 Write the reviewer's complete finding verbatim to `finding.txt` through the
@@ -195,7 +195,7 @@ files as medium: a finding nothing ranked is not low priority but unranked,
 and medium keeps it in the queue until someone ranks it, so it raises a batch
 at low or no priority to medium and leaves a higher one alone. Every deferral
 path takes the priority from this one mapping
-(`scripts/lib/severity-priority.ts`). A deferred `blocker`
+(`severity-priority.ts`). A deferred `blocker`
 is a contradiction (see [When to defer](#when-to-defer) above — it should
 have been fixed or escalated, not deferred); the script warns loudly when
 one is passed, but still files it, at Urgent priority. `--category` is
@@ -217,7 +217,7 @@ The batch step files through the configured tracker interface. Before step 1,
 read where this deferral goes:
 
 ```bash
-bun "<skill-dir>/scripts/defer-in-pr.ts" route
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments defer-in-pr route
 ```
 
 `defer-batch` means step 1 files as above. In a drive, a tracker or label
@@ -230,7 +230,7 @@ the thread open and report the failure.
 write the reviewer's finding verbatim to `finding.txt`, then:
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdin-file finding.txt -- bun "<skill-dir>/scripts/defer-in-pr.ts" <PR#> --thread-url <url> --type <type> --severity <blocker|high|medium|low|unknown> --category <cat|unknown> [--size <size>] --reason '<why deferred>'
+bun "<skill-dir>/../../shared/command.ts" --stdin-file finding.txt -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments defer-in-pr <PR#> --thread-url <url> --type <type> --severity <blocker|high|medium|low|unknown> --category <cat|unknown> [--size <size>] --reason '<why deferred>'
 ```
 
 The entry records what the finding is filed as, the values `defer-batch.ts`
@@ -281,7 +281,7 @@ the repository's own post-merge step, or on a pull request closed without
 merging:
 
 ```bash
-bun "<skill-dir>/scripts/file-deferred.ts" <PR#>
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments file-deferred <PR#>
 ```
 
 Each issue it files carries the entry's identity line (its source and, for a

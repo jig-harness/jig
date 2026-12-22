@@ -1,0 +1,309 @@
+import {
+  publicationPreviewBytes,
+  publicationRefusals,
+} from "@jig/protocol/publication-preview";
+import { matchesRoundPreview } from "./publication-round.ts";
+import { digestBytes } from "../recovery-log/integrity.ts";
+import { sql } from "drizzle-orm/sql";
+import { stripVTControlCharacters } from "node:util";
+import {
+  changed,
+  first,
+  HubStorageError,
+  identifier,
+  type Queries,
+  refuse,
+  safeInteger,
+  storedInteger,
+  unchanged,
+} from "./connection.ts";
+import { followupOfAttempt } from "./followup.ts";
+import { foldWorkResult, type WorkResult } from "./measurement/report.ts";
+import { endHeldWishes, endWishesAtNewGate } from "./merge-wish-rows.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import { publicationStarted, proposalRecord } from "./publication-record.ts";
+import { canonicalJson, decidedNow } from "./records.ts";
+import {
+  checkReplay,
+  conflict,
+  grantStale,
+  instanceGenerationMatches,
+  type KeyedRequest,
+  type ReplayIdentity,
+  replayIdentity,
+  saveReplay,
+} from "./replay.ts";
+
+export type { WorkResult };
+
+export interface HostWorkResult extends KeyedRequest {
+  readonly hostId: string;
+  readonly authorityGeneration: number;
+  readonly nowMs: number;
+  readonly result: WorkResult;
+}
+
+export interface WorkResultReceipt {
+  readonly workId: string;
+  readonly attempt: number;
+  readonly resultKind: WorkResult["resultKind"];
+  readonly attemptClosed: boolean;
+  readonly recordedAtMs: number;
+}
+
+interface ReportedAttempt {
+  readonly host_id: string;
+  readonly lease_id: string;
+  readonly generation: bigint;
+  readonly terminal: string | null;
+  readonly target: string;
+  readonly evidence_rev: bigint;
+  readonly proposal: string | null;
+}
+
+function replayedReceipt(value: unknown): WorkResultReceipt {
+  const record = value as Partial<Record<keyof WorkResultReceipt, unknown>>;
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    typeof record.workId !== "string" ||
+    (record.resultKind !== "proposal" && record.resultKind !== "terminal") ||
+    typeof record.attemptClosed !== "boolean"
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid result replay receipt",
+    );
+  return {
+    workId: record.workId,
+    attempt: storedInteger(record.attempt, "replayed attempt", 1),
+    resultKind: record.resultKind,
+    attemptClosed: record.attemptClosed,
+    recordedAtMs: storedInteger(record.recordedAtMs, "replayed result time"),
+  };
+}
+
+function recordProposal(
+  tx: Queries,
+  result: WorkResult,
+  nowMs: number,
+  prior: string | null,
+) {
+  const preview =
+    "publicationPreview" in result ? result.publicationPreview : undefined;
+  const validPreview =
+    preview &&
+    matchesRoundPreview(tx, result, preview) &&
+    preview.digest === digestBytes(publicationPreviewBytes(preview)) &&
+    preview.protectedFiles.every((path) => preview.files.includes(path));
+  const approvalId = "approvalId" in result ? result.approvalId : undefined;
+  const previous = proposalRecord(prior);
+  const asked = approvalId && previous?.approvalId === approvalId;
+  if (approvalId && !asked) endWishesAtNewGate(tx, result.workId, nowMs);
+  const same =
+    validPreview &&
+    asked &&
+    previous?.publicationPreview?.digest === preview.digest;
+  const proposal = canonicalJson({
+    ...(same && previous?.decision ? { decision: previous.decision } : {}),
+    version: 1,
+    evidenceRevision: result.evidenceRevision,
+    recordedAtMs: nowMs,
+    ...(validPreview && approvalId ? { publicationPreview: preview } : {}),
+    ...(approvalId ? { approvalId } : {}),
+  });
+  tx.run(sql`UPDATE attempt SET patch_digest=${result.patchDigest ?? null},proposal=${proposal}
+    WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}`);
+}
+
+function summaryOfFollowup(
+  tx: Queries,
+  {
+    summary,
+    outcome,
+    workId,
+    attempt,
+  }: Extract<WorkResult, { resultKind: "terminal" }>,
+) {
+  if (
+    !summary ||
+    outcome !== "completed" ||
+    !followupOfAttempt(tx, workId, attempt)
+  )
+    return undefined;
+  return stripVTControlCharacters(summary)
+    .split("\n")
+    .map((line) => line.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** One line of what a host says, as the work's page shows it. */
+const oneLine = (text: string) =>
+  stripVTControlCharacters(text)
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+    .slice(0, 512);
+
+/** Close the attempt. An effect that may still act keeps the attempt's targets
+ * until it is settled, so no other attempt can act on them meanwhile. */
+function closeAttempt(
+  tx: Queries,
+  opId: string,
+  result: Extract<WorkResult, { resultKind: "terminal" }>,
+  nowMs: number,
+  previous: string | null,
+) {
+  const { workId, attempt, outcome } = result;
+  const checkoutPrefix = "stale-revision: the workspace ";
+  const checkoutRefusal =
+    outcome === "failed" && result.summary?.startsWith(checkoutPrefix)
+      ? oneLine(result.summary.slice("stale-revision: ".length))
+      : undefined;
+  const roundComparisonMoved =
+    outcome === "failed" &&
+    result.roundComparisonMoved &&
+    workId.startsWith("pull:");
+  const followupSummary = summaryOfFollowup(tx, result);
+  const details = {
+    ...(checkoutRefusal ? { checkoutRefusal } : {}),
+    ...(roundComparisonMoved
+      ? {
+          roundComparisonMoved: true,
+          ...(result.summary ? { roundRefusal: oneLine(result.summary) } : {}),
+        }
+      : {}),
+    ...(followupSummary ? { followupSummary } : {}),
+  };
+  if (Object.keys(details).length) {
+    tx.run(sql`UPDATE attempt SET proposal=${canonicalJson({ ...proposalRecord(previous), ...details })}
+      WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
+  }
+  tx.run(sql`UPDATE attempt SET terminal=${outcome}
+    WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
+  tx.run(sql`UPDATE effect SET status='abandoned'
+    WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt} AND status='reserved'`);
+  tx.run(sql`DELETE FROM exclusive_target WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+    AND NOT EXISTS (SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+      AND status IN ('possibly-started','running','possibly-sent','escalated'))`);
+  tx.run(sql`UPDATE offer SET status='invalidated'
+    WHERE p='work' AND work_id=${workId} AND status='pending'`);
+  tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
+    WHERE p='work' AND work_id=${workId}`);
+  // Only a person can decide what follows a refusal, and a release ends the hold.
+  if (outcome === "refused") {
+    const refusal = Object.entries(publicationRefusals).find(
+      ([, message]) => message === result.summary,
+    )?.[0];
+    tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
+      VALUES ('work',${`refused:${opId}`},${workId},'hold','hub',1,
+        ${canonicalJson(refusal ? { attempt, refusal } : {})})`);
+    endHeldWishes(tx, workId, "hold");
+  }
+}
+
+function checkResult({ result }: HostWorkResult) {
+  identifier(result.workId);
+  identifier(result.leaseId);
+  safeInteger(result.attempt, "reported attempt", 1);
+  safeInteger(result.evidenceRevision, "reported evidence revision", 1);
+  if (
+    result.usage?.tokenBreakdown.some(
+      ({ startedAtMs, endedAtMs }) => endedAtMs < startedAtMs,
+    )
+  )
+    throw new HubStorageError("invalid-input", "a token line ends too early");
+}
+
+function priorResult(
+  tx: Queries,
+  generation: number,
+  identity: ReplayIdentity,
+) {
+  if (!instanceGenerationMatches(tx, generation)) return grantStale;
+  const replay = checkReplay(tx, identity, "work");
+  if (replay.kind === "conflict") return conflict("key-reused");
+  if (replay.kind === "prior")
+    return { ...unchanged, value: replayedReceipt(replay.outcome) };
+  return undefined;
+}
+
+export function resultOperations(mutate: RecoveryMutation, now: () => number) {
+  return {
+    /**
+     * Record what a host reports of its attempt. The host may have restarted,
+     * lost its lease or been stopped since: the report is still kept, and a
+     * closed attempt stays as it was closed. Only a report on other evidence
+     * than its open attempt was claimed on is refused and not kept. Recording a
+     * proposal permits nothing by itself, because every effect checks the
+     * lease, the evidence and the controls again.
+     */
+    recordWorkResult(request: HostWorkResult) {
+      checkResult(request);
+      const { hostId, result } = request;
+      const { workId, attempt, leaseId, resultKind } = result;
+      const { idempotencyKey, ...payload } = result;
+      const identity = replayIdentity(
+        hostId,
+        "OP-HOST-07",
+        { id: request.id, idempotencyKey },
+        payload,
+        safeInteger(request.nowMs, "result time"),
+      );
+      return mutate(
+        "work",
+        ["directory"],
+        (tx, opId) => {
+          const { nowMs, authorityGeneration } = decidedNow(request, now);
+          const prior = priorResult(tx, authorityGeneration, identity);
+          if (prior) return prior;
+          const stored = first<ReportedAttempt>(
+            tx,
+            sql`SELECT a.host_id,a.lease_id,a.generation,a.terminal,a.proposal,w.target,w.evidence_rev FROM attempt AS a
+              JOIN work_order AS w ON w.p=a.p AND w.work_id=a.work_id
+              WHERE a.p='work' AND a.work_id=${workId} AND a.attempt_no=${attempt}`,
+          );
+          if (!stored) return refuse("not-found");
+          if (stored.host_id !== hostId) return refuse("outside-scope");
+          if (stored.lease_id !== leaseId) return conflict("lease-lost");
+          const open = stored.terminal === null;
+          // The work gets no other evidence while its attempt is open.
+          if (
+            open &&
+            storedInteger(stored.evidence_rev, "work evidence revision", 1) !==
+              result.evidenceRevision
+          )
+            return refuse("stale-evidence");
+          foldWorkResult(tx, {
+            hostId,
+            target: stored.target,
+            generation: storedInteger(
+              stored.generation,
+              "attempt.generation",
+              1,
+            ),
+            result,
+            receivedAtMs: nowMs,
+          });
+          if (
+            open &&
+            resultKind === "proposal" &&
+            !publicationStarted(tx, workId, attempt)
+          )
+            recordProposal(tx, result, nowMs, stored.proposal);
+          if (open && resultKind === "terminal")
+            closeAttempt(tx, opId, result, nowMs, stored.proposal);
+          const value: WorkResultReceipt = {
+            workId,
+            attempt,
+            resultKind,
+            attemptClosed: !open || resultKind === "terminal",
+            recordedAtMs: nowMs,
+          };
+          saveReplay(tx, identity, "work", opId, value);
+          return { ...changed, value };
+        },
+        { retryKey: identity.key },
+      );
+    },
+  };
+}

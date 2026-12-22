@@ -43,7 +43,7 @@ Only in a repository whose own `.config/jig.yaml` sets `changelog.file`. Find
 out by running, from the repository root:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/status.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog status
 ```
 
 It prints `not configured` where the skill is off. Then do nothing more: write
@@ -176,7 +176,7 @@ a released section the reviewer reads the diff.
    again when review changes what the pull request does:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/scripts/check.ts"
+   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog check
    ```
 
 An example for a repository on Keep a Changelog:
@@ -209,7 +209,7 @@ on an existing changelog, after correcting an earlier release, and when a
 person asks whether the changelog is well formed:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/lint.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog lint
 ```
 
 Each finding reads `<file>:<line>: [<rule>] <problem>` and then `fix:` with
@@ -236,8 +236,8 @@ When a branch edited the changelog's Unreleased or release sections or a version
 file (the check says so), run, from the repository root with the work committed:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/convert.ts" --dry-run
-bun "${CLAUDE_SKILL_DIR}/scripts/convert.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog convert --dry-run
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog convert
 ```
 
 The first prints what it would do. The second writes the branch's note (named
@@ -344,7 +344,7 @@ the release's key could not be kept to the integration branch.
    repository only: the person's login cannot read it.
 
 3. **The branch rules.** Read them first with
-   `bun "${CLAUDE_SKILL_DIR}/scripts/release-access.ts" --app <app-slug> --json`:
+   `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog release-access --app <app-slug> --json`:
    its `rulesets` are every ruleset that covers the integration branch, with
    its rules and bypass list, and `organizationRulesets` those an organization
    set. **Stop** with an explanation when a requirement fails because of an
@@ -373,7 +373,7 @@ the release's key could not be kept to the integration branch.
 
    In both modes, a ruleset on tags (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- gh api "repos/<owner>/<repository>/rulesets?targets=tag&includes_parents=true"`)
    that restricts creating tags matching `<tag_prefix>*` must let the App
-   past, or no tag can be made. Check: `bun "${CLAUDE_SKILL_DIR}/scripts/release-access.ts" --app <app-slug>`
+   past, or no tag can be made. Check: `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog release-access --app <app-slug>`
    exits 0. Exit 1 prints each requirement that fails, with its reasons: fix
    and run it again. Exit 3 means GitHub withheld something from the login
    that read it: a repository administrator runs the command and reads the
@@ -415,7 +415,7 @@ the release's key could not be kept to the integration branch.
 
 5. **The pull requests already open.** List them (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- gh pr list --base <integration-branch> --state open`). For each, in a worktree of its
    branch, run `check.ts`; where it says the branch edited the changelog or
-   the version, run `bun "${CLAUDE_SKILL_DIR}/scripts/convert.ts" --dry-run` and give the result to the pull
+   the version, run `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog convert --dry-run` and give the result to the pull
    request's owner. Convert a branch ([§ Converting a branch](#converting-a-branch))
    only when its owner asks, and leave the result uncommitted for them to
    review. Check: `check.ts` passes on each converted branch.
@@ -430,25 +430,25 @@ headings are also left for a person to tag by hand.
 The person confirms the first run's list before setup merges. Once the
 setup pull request merges, the first push runs the release; read `status.ts`
 afterwards: its release run and its tags say whether the App could push and
-tag. In `pull-request` mode, run `bun "${CLAUDE_SKILL_DIR}/scripts/release-access.ts" --app <app-slug>` again
+tag. In `pull-request` mode, run `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog release-access --app <app-slug>` again
 once that run has made the release branch: it now reads the branch's classic
 protection, and exits 0.
 
 ## The commands
 
-Each is a script in `${CLAUDE_SKILL_DIR}/scripts/`, run from the repository
-root, and prints the plugin version it ran as.
+Each is run from the repository root by the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness)
+(exit `4`: it is missing or not verified, and the message says what to do) and prints the plugin version it ran as.
 
 | Command | What it does |
 |---------|--------------|
-| `bun "${CLAUDE_SKILL_DIR}/scripts/check.ts"` | Options: `--base <ref>` and `--head-ref <name>`. The branch check. Every note reads as the release step will read it; the branch leaves the version and the changelog's open and release sections to the release step; a branch touching a release path carries a note that asks for a release, and one touching a note path carries a note; in Common Changelog also the format's rules (breaking entries, one-line entries, entries that read the same with their reference appended, one notice, authors). The base is `--base`, else the base of the pull request in a CI job, else the hosting service's default branch. A **release pull request** (where the base's section sets `release.push: pull-request`, its head branch is the base's `release.branch`) passes instead when the release step, re-run on its merge base with the date of its one new release heading and without `after_version`, writes exactly its change; a file the release step does not own may differ only when the base sets `after_version`, and then only line for line by the old version becoming the new one (a whole version, not part of a longer one or of a name), and a file that is not valid UTF-8 text not at all; any other line, an added one naming the version included, is a finding. The head branch is `--head-ref`, else the pull request's in a CI job, else the checked-out branch. It needs the full history. Exit 0 clean or `not configured`, 1 findings (a base that cannot be found included), 2 a usage error. |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/lint.ts"` | Options: `--json`. The whole changelog against the rules of its format alone (`changelog.format`, else what the file names), each rule cited from the format's specification: structure, change types and their order where the format sets one, dates, link references, and a section for every version the version files or tags name ([§ Checking the whole changelog](#checking-the-whole-changelog)). Exit 0 clean or `not configured`, 1 findings, 2 a usage error, an invalid configuration, an unreadable changelog or one outside the repository root, a working directory that is not a git repository's top level, or version files that disagree with nothing else found. |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/status.ts"` | Options: `--json`. The notes waiting, the version they would make, the notes that wait for a release, and on GitHub whether the last release run on the integration branch succeeded, a release run still going answering first (read through `gh`; without `gh`, or on another host, it says it could not read it). It also lists each released version still waiting for its tag, with its state (`tag.ts`'s plan); without `gh` or `origin` that part says `unknown`. Exit 1 when a note is unreadable, the version files disagree, the last release run failed (a push or manual run of the workflow named `release` or `changelog`; its tag and branch-check runs are not release runs) or a releasing commit failed its required checks. |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/convert.ts" --dry-run` | Options: `--base <ref>`, `--dry-run` and `--json`. Turns a branch that edited the changelog or the version itself into one with a note ([§ Converting a branch](#converting-a-branch)). Exit 0 converted, nothing to convert or `not configured`; 1 a refusal; 2 a usage error. |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/tag.ts"` | Options: `--json` and `--rerun`. The tag plan: each version owed a tag (a release heading with no tag on `origin`, whatever newer tags exist), its **releasing commit** (the first commit on the integration branch's first-parent line whose changelog has its heading) and its state: `ready` (every required check on that commit passed, and no older owed version is `pending` or `rerun`: versions are tagged oldest first), `pending` (a check has not finished, or the version waits for an older one), `rerun` (a cancelled check has its single retry left, or a failed check has retries left under `changelog.release.rerun_failed_gates`, default `1`, `0` disables failed-check retries), `failed` (left for a person, a re-run GitHub refused included; it holds no newer version back and remains listed until tagged) or `manual` (outside automatic tagging eligibility; only newer versions than the newest release tag, or the newest release if no tag exists, are automatically tagged; older versions trigger no retries and hold nothing back) or `imported` (its heading came in one commit with others, so it is tagged by hand if at all). The required checks are `ci.required_checks` in the integration branch's own `.config/jig.yaml`, else the branch's rules. A neutral or skipped check run passes only when its workflow run succeeded (skipped in a cancelled run is cancelled), or when no workflow run reported it. A missing required check stays pending while an active GitHub Actions run could report it or its producer is unknown. When a job with the exact check name identifies the workflow on the releasing commit and its run completed without reporting the check, the plan and status report failure with the run link. It never makes a tag; `--rerun` re-runs each `rerun` entry's workflow runs, within its retry budget. Exit 0 a plan (nothing owed and `not configured` included), 1 a version failed, a refused re-run included (the plan, `ready` list included, is still printed), 2 a usage error, a shallow clone, no required checks known, or git or GitHub could not answer. |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/release-access.ts" --app <slug>` | Options: `--app <slug>` or `--app-id <id>`, plus `--repo <owner/repo>` and `--json`. Whether the release App can reach the integration branch in the configured mode, and force pushes and deletion stay blocked for it ([§ Setup](#setup)). Reads rulesets (every page) and classic protection; changes nothing. Exit 0 every requirement holds (or `not configured`), 1 one fails, 3 none fails but one is unknown (GitHub withheld a bypass list: a repository administrator must run it), 2 a usage error or GitHub could not be read. |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/consumer-actions-record.ts" --check` | Options: `--write` or `--check`. Where `changelog.consumer_actions_record` names a file, derives the consumer-actions record from the changelog's released sections ([scripts reference](scripts/README.md#the-consumer-actions-record)): `--check` fails when the committed file differs, `--write` regenerates it. The release step rewrites it in every release, so never edit it by hand. Exit 0 fresh, written or `not configured`, 1 stale or a malformed declaration in a released section, 2 a usage error or an invalid configuration. |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/release.ts" --dry-run` | Options: `--dry-run`, `--json` and `--date YYYY-MM-DD`. The release step: writes the waiting notes into the changelog, moves the version, fills the placeholders, rewrites the consumer-actions record where one is configured, runs `after_version`, deletes the notes. Writes files only; it never commits, tags or pushes. CI runs it after a merge; run it yourself only with `--dry-run` to preview. Exit 1 for a malformed note or a step that failed (version files that disagree, `after_version`, no `origin` for Common Changelog links); 2 for a usage error, an invalid configuration or an unreadable file. |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog check` | Options: `--base <ref>` and `--head-ref <name>`. The branch check. Every note reads as the release step will read it; the branch leaves the version and the changelog's open and release sections to the release step; a branch touching a release path carries a note that asks for a release, and one touching a note path carries a note; in Common Changelog also the format's rules (breaking entries, one-line entries, entries that read the same with their reference appended, one notice, authors). The base is `--base`, else the base of the pull request in a CI job, else the hosting service's default branch. A **release pull request** (where the base's section sets `release.push: pull-request`, its head branch is the base's `release.branch`) passes instead when the release step, re-run on its merge base with the date of its one new release heading and without `after_version`, writes exactly its change; a file the release step does not own may differ only when the base sets `after_version`, and then only line for line by the old version becoming the new one (a whole version, not part of a longer one or of a name), and a file that is not valid UTF-8 text not at all; any other line, an added one naming the version included, is a finding. The head branch is `--head-ref`, else the pull request's in a CI job, else the checked-out branch. It needs the full history. Exit 0 clean or `not configured`, 1 findings (a base that cannot be found included), 2 a usage error. |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog lint` | Options: `--json`. The whole changelog against the rules of its format alone (`changelog.format`, else what the file names), each rule cited from the format's specification: structure, change types and their order where the format sets one, dates, link references, and a section for every version the version files or tags name ([§ Checking the whole changelog](#checking-the-whole-changelog)). Exit 0 clean or `not configured`, 1 findings, 2 a usage error, an invalid configuration, an unreadable changelog or one outside the repository root, a working directory that is not a git repository's top level, or version files that disagree with nothing else found. |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog status` | Options: `--json`. The notes waiting, the version they would make, the notes that wait for a release, and on GitHub whether the last release run on the integration branch succeeded, a release run still going answering first (read through `gh`; without `gh`, or on another host, it says it could not read it). It also lists each released version still waiting for its tag, with its state (`tag.ts`'s plan); without `gh` or `origin` that part says `unknown`. Exit 1 when a note is unreadable, the version files disagree, the last release run failed (a push or manual run of the workflow named `release` or `changelog`; its tag and branch-check runs are not release runs) or a releasing commit failed its required checks. |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog convert --dry-run` | Options: `--base <ref>`, `--dry-run` and `--json`. Turns a branch that edited the changelog or the version itself into one with a note ([§ Converting a branch](#converting-a-branch)). Exit 0 converted, nothing to convert or `not configured`; 1 a refusal; 2 a usage error. |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog tag` | Options: `--json` and `--rerun`. The tag plan: each version owed a tag (a release heading with no tag on `origin`, whatever newer tags exist), its **releasing commit** (the first commit on the integration branch's first-parent line whose changelog has its heading) and its state: `ready` (every required check on that commit passed, and no older owed version is `pending` or `rerun`: versions are tagged oldest first), `pending` (a check has not finished, or the version waits for an older one), `rerun` (a cancelled check has its single retry left, or a failed check has retries left under `changelog.release.rerun_failed_gates`, default `1`, `0` disables failed-check retries), `failed` (left for a person, a re-run GitHub refused included; it holds no newer version back and remains listed until tagged) or `manual` (outside automatic tagging eligibility; only newer versions than the newest release tag, or the newest release if no tag exists, are automatically tagged; older versions trigger no retries and hold nothing back) or `imported` (its heading came in one commit with others, so it is tagged by hand if at all). The required checks are `ci.required_checks` in the integration branch's own `.config/jig.yaml`, else the branch's rules. A neutral or skipped check run passes only when its workflow run succeeded (skipped in a cancelled run is cancelled), or when no workflow run reported it. A missing required check stays pending while an active GitHub Actions run could report it or its producer is unknown. When a job with the exact check name identifies the workflow on the releasing commit and its run completed without reporting the check, the plan and status report failure with the run link. It never makes a tag; `--rerun` re-runs each `rerun` entry's workflow runs, within its retry budget. Exit 0 a plan (nothing owed and `not configured` included), 1 a version failed, a refused re-run included (the plan, `ready` list included, is still printed), 2 a usage error, a shallow clone, no required checks known, or git or GitHub could not answer. |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog release-access --app <slug>` | Options: `--app <slug>` or `--app-id <id>`, plus `--repo <owner/repo>` and `--json`. Whether the release App can reach the integration branch in the configured mode, and force pushes and deletion stay blocked for it ([§ Setup](#setup)). Reads rulesets (every page) and classic protection; changes nothing. Exit 0 every requirement holds (or `not configured`), 1 one fails, 3 none fails but one is unknown (GitHub withheld a bypass list: a repository administrator must run it), 2 a usage error or GitHub could not be read. |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog consumer-actions-record --check` | Options: `--write` or `--check`. Where `changelog.consumer_actions_record` names a file, derives the consumer-actions record from the changelog's released sections ([scripts reference](references/scripts.md#the-consumer-actions-record)): `--check` fails when the committed file differs, `--write` regenerates it. The release step rewrites it in every release, so never edit it by hand. Exit 0 fresh, written or `not configured`, 1 stale or a malformed declaration in a released section, 2 a usage error or an invalid configuration. |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog release --dry-run` | Options: `--dry-run`, `--json` and `--date YYYY-MM-DD`. The release step: writes the waiting notes into the changelog, moves the version, fills the placeholders, rewrites the consumer-actions record where one is configured, runs `after_version`, deletes the notes. Writes files only; it never commits, tags or pushes. CI runs it after a merge; run it yourself only with `--dry-run` to preview. Exit 1 for a malformed note or a step that failed (version files that disagree, `after_version`, no `origin` for Common Changelog links); 2 for a usage error, an invalid configuration or an unreadable file. |
 
 The check holds a branch to the `changelog:` section **as the base holds it**,
 not as the branch has it, so a pull request cannot weaken its own check. A

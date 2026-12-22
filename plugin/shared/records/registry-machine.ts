@@ -11,17 +11,15 @@ const ORCA_GUARD_KEY = /^[0-9a-f]{64}$/;
 const ORCA_GUARD_HEARTBEAT_KEY = /^heartbeat$/;
 const ORCA_GUARD_DIR = "~/.local/state/jig/orca-guard/";
 const ORCA_PLUGIN = "Jig's plugin for Orca";
+const HARNESS_INSTALLER = "the standalone harness's installer (jig install)";
 
-const DRIVE = "skills/drive-pr/scripts/";
+const DRIVE = "harness:skills/drive-pr/";
 const STATE = `${DRIVE}lib/state/`;
 const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
-const DISPATCH_DIR = "~/.local/state/jig/dispatch/";
-/** The dispatcher's database schema version (`dispatch/lib/state.ts`'s `SCHEMA_VERSION`). */
-const DISPATCH_DB = 71;
-/** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
-const DRIVE_DB = 11;
-const REFLECT = "skills/reflect/scripts/";
+/** The drive's database schema version (`harness:skills/drive-pr/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
+const DRIVE_DB = 12;
+const REFLECT = "harness:skills/reflect/";
 
 /** A file in a drive's per-clone state directory, of one state family. */
 function driveFile(
@@ -56,24 +54,6 @@ function driveTable(
     at: DRIVE_DB_FILE,
     table,
     version: DRIVE_DB,
-    meaning,
-  };
-}
-
-/** A table of the dispatcher's database. */
-function dispatchTable(
-  name: string,
-  owner: string,
-  table: string,
-  meaning: string,
-): RecordKind {
-  return {
-    name,
-    medium: "machine",
-    owner,
-    at: `${DISPATCH_DIR}state.sqlite`,
-    table,
-    version: DISPATCH_DB,
     meaning,
   };
 }
@@ -122,7 +102,7 @@ export const DRIVE_STATE: RecordKind[] = [
     "drive-ledger-driver",
     `${DRIVE}lib/ledger-stop.ts`,
     "driver_records",
-    "The driver a clone last started for a pull request, so that a stop from outside it (`drives.ts --stop`, `--doctor`, crash recovery) marks the ledger only while the ledger still names that driver, never a successor.",
+    "The driver a clone last started for a pull request, so that a stop from outside it (`drives.ts --stop`, `--doctor`, crash recovery) marks the ledger only while the ledger still names that driver, never a successor. It keeps the retained decision when the driver ended keeping its locks and its ledger write did not land.",
   ),
   {
     ...driveFile(
@@ -205,12 +185,6 @@ export const DRIVE_STATE: RecordKind[] = [
     "How each pass's `finish-round.ts` ended (its state, reason, head and time), the newest few kept for the driver's stall stop, which names the state that held the rounds when every stalled pass ended on the same one.",
     "round-finish",
   ),
-  driveFile(
-    "drive-report-memory",
-    `${DRIVE}lib/morning-report.ts`,
-    "drives-report.json",
-    "When the morning report (`drives.ts --report`) last ran, so the next report starts from there.",
-  ),
   plain(
     "machine",
     "drive-clone-id",
@@ -222,14 +196,6 @@ export const DRIVE_STATE: RecordKind[] = [
 ];
 
 export const DISPATCHER: RecordKind[] = [
-  ...rows.dispatchTables.map(([name, owner, table, meaning]) =>
-    dispatchTable(
-      name as string,
-      owner as string,
-      table as string,
-      meaning as string,
-    ),
-  ),
   {
     name: "tracker-budget",
     medium: "machine",
@@ -320,304 +286,13 @@ export const DISPATCHER: RecordKind[] = [
     meaning:
       "Each launch on a provider account: what it reserved against its account's daily spend cap when it was admitted, and what it cost when it ended (reported, priced from configuration, flat for a flat-rate plan, or unknown and counted at its reservation, beside any cost some of its requests reported), on the account's date in the cap's time zone, with its stage, item, repository, model and tokens. Admission reads an account's day from it, and `jig budget` reports it; kept for 8 days.",
   },
-  plain(
-    "machine",
-    "dispatch-receipt",
-    "dispatch/receipts.ts",
-    `${DISPATCH_DIR}receipts/<date>/<run id>.json`,
-    1,
-    "One tick's receipt: the records it read and from where, and each action it planned with its reason. A person reads it to learn why a tick acted; the next tick reads from it where each repository's follow-up window began.",
-  ),
-  plain(
-    "machine",
-    "dispatch-tick-lock",
-    "dispatch/receipts.ts",
-    `${DISPATCH_DIR}tick.lock, observe/<16 hex>.lock, tick-index`,
-    0,
-    "The locks that let one tick act on the machine at a time and one tick read and act on each repository at a time. A tick that cannot take a repository's lock leaves the repository to the tick that holds it.",
-  ),
-  plain(
-    "machine",
-    "dispatch-driver-report",
-    "dispatch/lib/run-report.ts",
-    `${DISPATCH_DIR}runs/<record>/drive-report.json`,
-    0,
-    "The closing report a dispatched drive's driver wrote at its stop, stamped with its launch record, for the wrapper to check and record under that record once the drive ended; the wrapper removes it then.",
-  ),
-  plain(
-    "machine",
-    "dispatch-process-output",
-    "dispatch/lib/runtime/process-spool.ts",
-    `${DISPATCH_DIR}runs/<record>/output.log`,
-    0,
-    "The last 4 MiB of a process run's output. The wrapper keeps it when the run leaves no closing report and removes it when the report is recorded.",
-  ),
-  plain(
-    "machine",
-    "dispatch-wall",
-    "dispatch/lib/walls.ts",
-    `${DISPATCH_DIR}walls/<account>/<ms>-<8 hex>.json`,
-    0,
-    "An account's usage-limit wall: the reset a drive recorded when it stopped at the limit. The latest reset of all of them is the wall, and admission launches nothing on the account before it.",
-  ),
-  plain(
-    "machine",
-    "dispatch-account-sign-in-cache",
-    "dispatch/lib/claude-sign-in.ts",
-    `${DISPATCH_DIR}claude-sign-in/<40 hex>.json`,
-    0,
-    "The time and outcome class of the last sign-in probe for an account. A later tick reuses a fresh answer before sending another request.",
-  ),
-  plain(
-    "machine",
-    "dispatch-slot-reservation",
-    "dispatch/lib/act-reservations.ts",
-    `${DISPATCH_DIR}reservations/<uuid>.json`,
-    0,
-    "An admitted launch's account slot while its workspace opens outside the act lock. Every tick's admission counts it until the open is over; one whose writer is gone holds nothing.",
-  ),
-  plain(
-    "machine",
-    "dispatch-act-mark",
-    "dispatch/lib/act-marks.ts",
-    `${DISPATCH_DIR}acted/<16 hex>`,
-    0,
-    "The run id of the tick that last acted on a repository. A tick that lent the repository's observe locks leaves it once another tick's id is there.",
-  ),
-  plain(
-    "machine",
-    "dispatch-wake",
-    "shared/wake.ts",
-    `${DISPATCH_DIR}wake/<digest>/pending/<request>, waiter, started, last-run.log`,
-    0,
-    "A request that a repository's tick run soon, from a command that wrote a record and exited, and the one process that waits and runs it. A wake that is lost only delays the request to the next ordinary tick.",
-  ),
-  plain(
-    "machine",
-    "dispatch-probe",
-    "dispatch/lib/change-probe.ts",
-    `${DISPATCH_DIR}probe/state.json`,
-    1,
-    "What the change probe last saw on the forge for each repository it watches, so it wakes only the ticks of repositories where something changed.",
-  ),
-  plain(
-    "machine",
-    "dispatch-hub-probe",
-    "dispatch/lib/hub-probe.ts",
-    `${DISPATCH_DIR}probe/hub/state.json`,
-    1,
-    "The host's cursor in its pinned hub's change feed and the last call's service, start and answer times, and failure, shared across sibling service probe jobs in the same cycle. A cursor advances once all named wakes record.",
-  ),
-  plain(
-    "machine",
-    "dispatch-owner-tick",
-    "dispatch/lib/owner-ticks.ts",
-    `${DISPATCH_DIR}owner-ticks/<run>.json`,
-    1,
-    "A running tick's process identity and the repositories whose local owner claims it began with. A hello uses these to answer each undo request.",
-  ),
-  plain(
-    "machine",
-    "dispatch-hub-owner-mode",
-    "dispatch/lib/hub-owner-mode.ts",
-    `${DISPATCH_DIR}hub-owner-leases-<hub fingerprint>`,
-    0,
-    "An empty file that marks a hub known to govern owner effects, so a change to an older release does not return the duties to local ownership.",
-  ),
-  plain(
-    "machine",
-    "hub-owner-disable-file",
-    "hub/process/owner-disable-file.ts",
-    "<hub settings file>.owner-records/disables.json",
-    1,
-    "The generation and disable drain end or undo for each repository, outside the enrollment backup's restore.",
-  ),
-  plain(
-    "machine",
-    "hub-owner-presence",
-    "hub/process/owner-presence.ts",
-    "<hub database directory>/owner-presence.sqlite",
-    0,
-    "A separate SQLite file whose write lock the live hub process holds so a local release can choose its drain time.",
-  ),
-  plain(
-    "machine",
-    "dispatch-jira-probe",
-    "dispatch/lib/change-probe-jira.ts",
-    `${DISPATCH_DIR}probe-jira/state.json`,
-    1,
-    "When the Jira change probe last checked each tracker scope, and the cost and retry time used to pace its separate timer.",
-  ),
-  plain(
-    "machine",
-    "dispatch-probe-linear-scopes",
-    "dispatch/lib/linear-scopes.ts",
-    `${DISPATCH_DIR}probe/linear/scopes/<16 hex>.json`,
-    1,
-    "The Linear scope each repository an applying tick opened reads: its team, its credential's one-way identity, the people it serves, the issues its reading names and the repository's issue_tracker section, so the Linear change probe asks each scope once between ticks.",
-  ),
-  plain(
-    "machine",
-    "dispatch-probe-linear",
-    "dispatch/lib/change-probe-linear.ts",
-    `${DISPATCH_DIR}probe/linear/state.json`,
-    1,
-    "The Linear change probe's own marks for each scope (the update time of the latest issue and comment it saw) and the reset a rate limit holds a scope until, so one change wakes the scope's ticks once; the tick's changed-since mark is never this.",
-  ),
-  plain(
-    "machine",
-    "dispatch-dashboard-install",
-    "dispatch/dashboard-install.ts",
-    `${DISPATCH_DIR}dashboard/enabled`,
-    0,
-    "That the dashboard is installed on this machine; its reader exits when the file changes or goes.",
-  ),
-  plain(
-    "machine",
-    "dispatch-dashboard-access",
-    "dispatch/dashboard-reader.ts",
-    `${DISPATCH_DIR}dashboard/access.json`,
-    0,
-    "The running dashboard reader's private address and process identity, which `jig dispatch dashboard` opens it through; an owner-only file, removed when the reader stops.",
-  ),
-  plain(
-    "machine",
-    "dispatch-dashboard-reader-lock",
-    "shared/file-lock.ts",
-    `${DISPATCH_DIR}dashboard/reader.<digest>.lock`,
-    0,
-    "The lock that keeps one dashboard reader per dashboard state directory.",
-  ),
-  plain(
-    "machine",
-    "dispatch-dashboard-act-log",
-    "dispatch/lib/dashboard-act-log.ts",
-    `${DISPATCH_DIR}dashboard/acts.jsonl`,
-    0,
-    "Every act the dashboard's act route ran through `jig send` and every act request it refused: who asked, from where, the command, the plan's digest, the exit and how to take it back. Only the dashboard reads it, for `GET /acts`; no component of the line does.",
-  ),
-  plain(
-    "machine",
-    "dispatch-outcome-log",
-    "dispatch/lib/log-export.ts",
-    `${DISPATCH_DIR}log-<year>-<month>.jsonl`,
-    0,
-    "The outcome log's text copy, one file per month, which nothing removes: the archive that outlives any change to the database's schema.",
-  ),
-  plain(
-    "machine",
-    "dispatch-workspace-note",
-    "dispatch/lib/runtime/orca-comment.ts",
-    "the session runtime's workspace name and comment: the dispatched mark and each notification's key line",
-    0,
-    "What the dispatcher writes into a session runtime's workspace: the mark on a workspace it launched, and each notification with its key line, whose reading back tells the tick the notification was sent.",
-  ),
 ];
 
 export const MACHINE: RecordKind[] = [
   {
-    name: "provider-skill-definition",
-    medium: "machine",
-    owner: "dispatch/lib/provider-skills.ts",
-    at: "<provider config_dir>/<skills directory>/<skill>/SKILL.md",
-    markers: ["jig-provider-skill"],
-    version: 0,
-    meaning:
-      "A skill definition copied from the installed plugin into a provider profile. The launch wrapper refreshes current definitions and removes obsolete copies carrying this marker.",
-  },
-  {
-    name: "provider-claude-plugin",
-    medium: "machine",
-    owner: "dispatch/lib/provider-claude-plugin.ts",
-    at: "<provider config_dir>/.jig-provider-plugin.json, <provider config_dir>/.jig-provider-plugin.lock",
-    version: 1,
-    meaning:
-      "Managed plugin snapshot and per-profile lock written before a Claude Code provider launch so jig@jig registration stays idempotent, crash-recoverable and synchronized across plugin upgrades.",
-  },
-  {
-    name: "hub-host-report-checkpoint",
-    medium: "machine",
-    owner: "hub/host/report.ts",
-    at: `${DISPATCH_DIR}hub-report.sqlite`,
-    table: "report_state",
-    version: 2,
-    meaning:
-      "The dispatcher's active incarnation, its last replication revision, the hub's last acknowledged revision and the approved scope used to prepare the report queue.",
-  },
-  {
-    name: "hub-host-report-record",
-    medium: "machine",
-    owner: "hub/host/report.ts",
-    at: `${DISPATCH_DIR}hub-report.sqlite`,
-    table: "report_records",
-    version: 2,
-    meaning:
-      "The latest scoped body and replication revision for each local record the host reports to the hub. An unacknowledged revision stays available to resend, except a receipt's, which goes back to waiting; the retained records support backfill.",
-  },
-  {
-    name: "hub-host-report-receipt",
-    medium: "machine",
-    owner: "hub/host/report-receipts.ts",
-    at: `${DISPATCH_DIR}hub-report.sqlite`,
-    table: "report_receipts",
-    version: 2,
-    meaning:
-      "A tick receipt's scoped body waiting for a replication revision. The newest waiting receipts are numbered once every numbered record is acknowledged, and a receipt older than the hub's receipt retention is dropped unsent.",
-  },
-  {
-    name: "hub-host-report-rejected-receipt",
-    medium: "machine",
-    owner: "hub/host/report-receipts.ts",
-    at: `${DISPATCH_DIR}hub-report.sqlite`,
-    table: "report_rejected_receipts",
-    version: 3,
-    meaning:
-      "The run id of a tick receipt file too large for any report page, so the same unchanged file is not read and rejected again; the run-wide shape a released copy writes and reads alone, superseded by the per-repository row below.",
-  },
-  {
-    name: "hub-host-report-rejected-receipt-repo",
-    medium: "machine",
-    owner: "hub/host/report-receipts.ts",
-    at: `${DISPATCH_DIR}hub-report.sqlite`,
-    table: "report_rejected_receipt_repos",
-    version: 4,
-    meaning:
-      "A rejected receipt per repository and run — a row the byte bound dropped, a body too large for a page — so a file another repository's row still holds is read again while it can change and replays the dropped row once the hub loses its state; dropped with the receipt retention.",
-  },
-  {
-    name: "hub-host-report-pending-drop",
-    medium: "machine",
-    owner: "hub/host/report-bound.ts",
-    at: `${DISPATCH_DIR}hub-report.sqlite`,
-    table: "report_pending_drop",
-    version: 5,
-    meaning:
-      "The receipts the outbox's byte bound dropped unsent, counted from their deletion until the receipt file of the run the count was handed to is written and the next report clears it, so a drain or tick stopped in between still reports what it dropped.",
-  },
-  {
-    name: "hub-host-report-observation",
-    medium: "machine",
-    owner: "hub/host/report.ts",
-    at: `${DISPATCH_DIR}hub-report-observations.sqlite`,
-    table: "report_observations",
-    version: 1,
-    meaning:
-      "The latest bounded observation of each forge record this dispatcher saw while enrolled. Ticks write these while offline or while another tick sends, and a sender reads only repositories a verified hello approved.",
-  },
-  {
-    name: "hub-host-drive-polls-saved",
-    medium: "machine",
-    owner: "hub/host/drive-polls.ts",
-    at: `${DISPATCH_DIR}hub-drive-polls.sqlite`,
-    table: "drive_polls_saved",
-    version: 1,
-    meaning:
-      "How many polls this host's drive passes did not make, per repository and UTC day, because the hub's change feed held their wait. Each pass adds its own in one statement; the dispatcher's report sends the counts only to a hub whose hello accepts them.",
-  },
-  {
     name: "test-fixture-registry-names",
     medium: "machine",
-    owner: "shared/fixture-registry-index.ts",
+    owner: "harness:shared/fixture-registry-index.ts",
     at: "~/.local/state/jig/test-fixtures-v1.index.sqlite",
     table: "fixture_registry_names",
     version: 1,
@@ -627,7 +302,7 @@ export const MACHINE: RecordKind[] = [
   {
     name: "test-fixture-registry-index",
     medium: "machine",
-    owner: "shared/fixture-registry-index.ts",
+    owner: "harness:shared/fixture-registry-index.ts",
     at: "~/.local/state/jig/test-fixtures-v1.index.sqlite",
     table: "fixture_registry_index",
     version: 1,
@@ -707,7 +382,7 @@ export const MACHINE: RecordKind[] = [
   plain(
     "machine",
     "orca-run-tab",
-    "shared/orca-tabs.ts",
+    "harness:shared/orca-tabs.ts",
     "~/.local/state/jig/orca-tabs/<handle>.json",
     1,
     "A terminal tab Jig opened in Orca for a run, so the tab closes once the run ends, and a new run for the same subject closes the earlier run's tabs.",
@@ -715,7 +390,7 @@ export const MACHINE: RecordKind[] = [
   {
     name: "orca-guard-admission",
     medium: "machine",
-    owner: "shared/orca-guard.ts",
+    owner: "harness:shared/orca-guard.ts",
     at: `${ORCA_GUARD_DIR}admissions/<key>.json`,
     version: 2,
     key: ORCA_GUARD_KEY,
@@ -725,7 +400,7 @@ export const MACHINE: RecordKind[] = [
   {
     name: "orca-guard-launch",
     medium: "machine",
-    owner: "shared/orca-guard.ts",
+    owner: "harness:shared/orca-guard.ts",
     foreign: ORCA_PLUGIN,
     at: `${ORCA_GUARD_DIR}launches/<key>.json`,
     version: 1,
@@ -736,7 +411,7 @@ export const MACHINE: RecordKind[] = [
   {
     name: "orca-guard-heartbeat",
     medium: "machine",
-    owner: "shared/orca-guard.ts",
+    owner: "harness:shared/orca-guard.ts",
     foreign: ORCA_PLUGIN,
     at: `${ORCA_GUARD_DIR}heartbeat.json`,
     version: 1,
@@ -755,7 +430,7 @@ export const MACHINE: RecordKind[] = [
   plain(
     "machine",
     "gh-cache",
-    "shared/gh-cache-storage.ts",
+    "harness:shared/gh-cache-storage.ts",
     "~/.cache/jig/gh-cache/<hash>.json",
     1,
     "An answer of a GitHub read, kept owner-only and bounded in number, so a later read reuses it instead of sending the request again.",
@@ -797,7 +472,7 @@ export const MACHINE: RecordKind[] = [
   plain(
     "machine",
     "reflection-pending",
-    `${REFLECT}lib/journal.ts`,
+    "harness:shared/reflection/journal.ts",
     "~/.jig/pending/<repo>-<hash>/<time>-<16 hex>.jsonl",
     1,
     "Findings of a worktree removed before `reflect` sent them, moved here so a later reflection in the same repository adopts and sends them.",
@@ -829,25 +504,33 @@ export const MACHINE: RecordKind[] = [
       "The fleet-health snapshot the repository's own dashboard publishes, from which a drive's round brief carries an advisory warning for its pull request; it never decides a state or an exit.",
   },
   {
-    name: "review-usage-meta",
+    name: "harness-installation",
     medium: "machine",
-    owner: "dispatch/lib/review-usage-db.ts",
-    foreign: "an external AI reviewer",
-    at: "<--ai-review-db path>, table jig_review_usage_meta",
-    table: "jig_review_usage_meta",
+    owner: "runtime/standalone-harness-release.ts",
+    foreign: HARNESS_INSTALLER,
+    at: "~/.jig/harness/installation.json",
     version: 1,
     meaning:
-      "A review-usage export's marker rows: its schema name, its version and the name its reviewer goes by, which jig dispatch capacity checks before it reads the export's rows.",
+      "Which standalone harness this machine runs: its program, its release manifest, the key its releases are signed with, and the agent tools it was installed for. The plugin's launcher starts no other harness.",
   },
   {
-    name: "review-usage",
+    name: "harness-release-manifest",
     medium: "machine",
-    owner: "dispatch/lib/review-usage-db.ts",
-    foreign: "an external AI reviewer",
-    at: "<--ai-review-db path>, table jig_review_usage",
-    table: "jig_review_usage",
+    owner: "runtime/standalone-harness-release.ts",
+    foreign: HARNESS_INSTALLER,
+    at: "~/.jig/harness/<digest>/manifest.json",
     version: 1,
     meaning:
-      "One model's tokens in one review an external AI reviewer ran, by tier, which jig dispatch capacity counts as the ai-review stage, each review once.",
+      "The signed description of one tested release: the standalone harness's program for each platform, the operations it offers, and the plugin each agent tool is pinned to.",
+  },
+  {
+    name: "path-command",
+    medium: "machine",
+    owner: "runtime/standalone-harness.ts",
+    foreign: HARNESS_INSTALLER,
+    at: "~/.local/bin/jig, and its launcher copy under ~/.jig/harness/launcher/",
+    version: 0,
+    meaning:
+      "The `jig` command on `PATH` and the launcher copy it runs. A file at that path without the command's marker line was not written by `jig install`, and is never replaced or removed.",
   },
 ];

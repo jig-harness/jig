@@ -53,9 +53,10 @@ order and outcome must not vary are commands:
 - `record` writes each verdict into a per-run ledger under
   `.context/scratch/followup/`, and refuses one without evidence: "nothing
   found" is not a reason, and the ledger is where that rule is enforced.
-- `guard` wraps `jig dispatch marker check`, so "check before every outside
-  write" is one command with one exit to read, and a preview, which writes
-  nothing outside the pull request, is refused before anything is asked.
+- `guard` wraps `marker.ts check` (and `jig dispatch marker check` on `main`'s
+  release), so "check before every outside write" is one command with one exit
+  to read, and a preview, which writes nothing outside the pull request, is
+  refused before anything is asked.
 - `settle` refuses to end a run while an arm has no verdict, and says how
   the run ends: done; a wait when an arm is pending; failed when an arm is
   unread, since an obligation nobody could read is not known to be settled.

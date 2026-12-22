@@ -1,0 +1,592 @@
+{
+  "do-item: the item is read and its work derived": {
+    "steps": [
+      {
+        "exitCode": 0,
+        "stdout": {
+          "found": true,
+          "id": "I_5",
+          "identifier": "#5",
+          "title": "Issue 5",
+          "description": "",
+          "updatedAt": "<time>",
+          "state": {
+            "name": "Todo",
+            "type": "unstarted"
+          },
+          "labels": [],
+          "type": null,
+          "priority": 0,
+          "size": null,
+          "nativeType": null,
+          "isEpic": false,
+          "url": "https://github.com/acme/app/issues/5",
+          "parent": null,
+          "children": [],
+          "assignee": null,
+          "project": null,
+          "sub_issue_analysis": {
+            "total": 0,
+            "has_sub_issues": false
+          }
+        }
+      },
+      {
+        "exitCode": 0,
+        "stdout": []
+      },
+      {
+        "exitCode": 0,
+        "stdout": {
+          "type": "bug",
+          "evidence": {
+            "step": "type",
+            "matched": "bug",
+            "summary": "type bug",
+            "unanswered": []
+          },
+          "depth": {
+            "pre_scouts": [
+              "pattern"
+            ],
+            "test_first": "required",
+            "review_tiers": [
+              1,
+              3
+            ],
+            "review_skip_lines": 20,
+            "change_note": "required",
+            "batchable": "within_batch_sizes",
+            "autonomy": "full",
+            "pr_body_sections": [
+              "reproduction",
+              "cause",
+              "fix"
+            ]
+          }
+        }
+      },
+      {
+        "exitCode": 0,
+        "stdout": {
+          "primary_agent": "general-purpose",
+          "all_agents": [
+            "general-purpose"
+          ],
+          "scouts": [],
+          "coordination_needed": false,
+          "labels_matched": [],
+          "recommendation": "Task tool with subagent_type: \"general-purpose\"",
+          "guidance": {
+            "skills": [],
+            "notes": [],
+            "sources": [],
+            "by_path": [],
+            "missing_skills": []
+          },
+          "gates": {
+            "applied": [],
+            "by_path": []
+          }
+        }
+      },
+      {
+        "exitCode": 0,
+        "stdout": {
+          "agent": "general-purpose",
+          "type": "bug",
+          "size": "S",
+          "tier": "standard",
+          "effort": "medium",
+          "model": null,
+          "runtime_model": null,
+          "runtime_effort": "medium",
+          "runtime": null,
+          "declared": false,
+          "fields": {
+            "tier": {
+              "requested": null,
+              "source": "rules"
+            },
+            "effort": {
+              "requested": null,
+              "source": "rules"
+            },
+            "model": {
+              "requested": null,
+              "source": "rules"
+            }
+          },
+          "reasons": [
+            "agent: general-purpose (determine_agent.ts)",
+            "tier: standard (type bug, size S)",
+            "effort: medium (type bug)",
+            "model: none (no runtime identified)"
+          ]
+        }
+      }
+    ],
+    "tracker": [],
+    "issue": {
+      "labels": [],
+      "logins": []
+    },
+    "comments": []
+  },
+  "do-item: the item is claimed and its findings are posted": {
+    "steps": [
+      {
+        "exitCode": 0,
+        "stdout": {
+          "outcome": "claimed",
+          "issue": "#5",
+          "claimant": {
+            "id": "U_factory",
+            "name": "factory"
+          },
+          "state": "In Progress"
+        }
+      },
+      {
+        "exitCode": 0,
+        "stdout": {
+          "issue": "#5",
+          "commented": true
+        }
+      },
+      {
+        "exitCode": 0,
+        "stdout": [
+          {
+            "body": "## Scout Findings (abc1234)\n\nThe form has no check.\n",
+            "createdAt": "<time>",
+            "authorAssociation": "NONE",
+            "self": true,
+            "trustedAuthor": true
+          }
+        ]
+      }
+    ],
+    "tracker": [
+      "TrackerAssign",
+      "TrackerAddLabels",
+      "TrackerComment ## Scout Findings (abc1234)\n\nThe form has no check.\n"
+    ],
+    "issue": {
+      "labels": [
+        "In Progress"
+      ],
+      "logins": [
+        "factory"
+      ]
+    },
+    "comments": []
+  },
+  "do-item: the branch and the pull request are planned": {
+    "steps": [
+      {
+        "exitCode": 0,
+        "stdout": {
+          "path": "<checkout>/.context/intent-chain/issue-5.md",
+          "sessionPath": null,
+          "pickupId": "<digest>",
+          "chars": 207,
+          "arm": "on",
+          "truncated": [],
+          "pointerErrors": []
+        }
+      },
+      {
+        "exitCode": 0,
+        "stdout": "5-refuse-an-empty-name\nbase: main (the integration branch)\n"
+      },
+      {
+        "exitCode": 0,
+        "stdout": {
+          "remote": "origin",
+          "base": "main",
+          "trunk": "main",
+          "baseSource": "the integration branch",
+          "stack": {
+            "mode": "none",
+            "on": null,
+            "depth": 1,
+            "maxDepth": null
+          },
+          "createArgs": [
+            "--base",
+            "main",
+            "--draft"
+          ],
+          "afterCreate": [],
+          "openAs": {
+            "value": "draft",
+            "source": "default"
+          },
+          "title": {
+            "format": "free",
+            "source": "derived: recent subjects on origin/main",
+            "pattern": null,
+            "rendered": null
+          },
+          "body": {
+            "templates": [],
+            "issueLink": "Closes #5"
+          },
+          "size": {
+            "changedLines": 0,
+            "budget": null,
+            "over": false,
+            "acceptedReason": null,
+            "uncounted": []
+          },
+          "codeowners": null,
+          "signals": {
+            "labels": [],
+            "reviewers": []
+          },
+          "warnings": [
+            "could not read the repository's settings from GitHub; delete-branch-on-merge is unknown"
+          ]
+        }
+      }
+    ],
+    "tracker": [],
+    "issue": {
+      "labels": [],
+      "logins": []
+    },
+    "comments": []
+  },
+  "do-item: the start rules refuse the claim": {
+    "steps": [
+      {
+        "exitCode": 3,
+        "stdout": {
+          "outcome": "refused",
+          "issue": "#5",
+          "why": "blockers",
+          "overridable": true,
+          "reason": "#5 waits on #4 (Todo): a person may start it ahead of them with --override-blockers \"<reason>\"",
+          "blockers": [
+            {
+              "key": "#4",
+              "title": "Issue 4",
+              "state": "Todo",
+              "assignee": null,
+              "sharedVisibility": true
+            }
+          ],
+          "consequence": "Starting ahead of open blockers: the work may depend on changes that do not exist yet or may still change, may need rework when they land, and may not be safe to merge before them."
+        }
+      }
+    ],
+    "tracker": [],
+    "issue": {
+      "labels": [],
+      "logins": []
+    },
+    "comments": []
+  },
+  "do-item: the tracker limits its rate": {
+    "steps": [
+      {
+        "exitCode": 5,
+        "stdout": ""
+      }
+    ],
+    "tracker": [],
+    "issue": {
+      "labels": [],
+      "logins": []
+    },
+    "comments": []
+  },
+  "do-item: a question for a person is left on the item": {
+    "steps": [
+      {
+        "exitCode": 0,
+        "stdout": {
+          "issue": "#5",
+          "commented": true
+        }
+      },
+      {
+        "exitCode": 0,
+        "stdout": {
+          "issue": "#5",
+          "state": "blocked",
+          "name": "Blocked"
+        }
+      }
+    ],
+    "tracker": [
+      "TrackerComment ## Scout Findings (abc1234)\n\nThe form has no check.\n",
+      "TrackerAddLabels Blocked"
+    ],
+    "issue": {
+      "labels": [
+        "Blocked"
+      ],
+      "logins": []
+    },
+    "comments": []
+  },
+  "followup: the follow-up is claimed and every arm settled": {
+    "steps": [
+      {
+        "exitCode": 0,
+        "stdout": {
+          "pr": 999,
+          "comment": 101
+        }
+      },
+      {
+        "exitCode": 0,
+        "stdout": {
+          "apply": [
+            "tracker",
+            "deferred-findings",
+            "out-of-tree",
+            "scaffolding",
+            "next-step"
+          ],
+          "skipped": [
+            {
+              "id": "release",
+              "reason": "the repository keeps no changelog (changelog.file is not set)"
+            },
+            {
+              "id": "live-verification",
+              "reason": "turned off by the repository (followup.off)"
+            },
+            {
+              "id": "workspace-board",
+              "reason": "the session does not run in Orca"
+            }
+          ],
+          "repository": []
+        }
+      },
+      {
+        "exitCode": 1,
+        "stdout": ""
+      },
+      {
+        "exitCode": 0,
+        "stdout": "recorded tracker: not-owed\n"
+      },
+      {
+        "exitCode": 0,
+        "stdout": "recorded deferred-findings: not-owed\n"
+      },
+      {
+        "exitCode": 0,
+        "stdout": "recorded out-of-tree: not-owed\n"
+      },
+      {
+        "exitCode": 0,
+        "stdout": "recorded scaffolding: not-owed\n"
+      },
+      {
+        "exitCode": 0,
+        "stdout": "recorded next-step: not-owed\n"
+      },
+      {
+        "exitCode": 0,
+        "stdout": {
+          "pr": 999,
+          "mode": "post-merge",
+          "ending": "done",
+          "rows": [
+            {
+              "arm": "tracker",
+              "title": "The tracker item and its epic",
+              "source": "core",
+              "verdict": "not-owed",
+              "items": [],
+              "evidence": "tracker: checked"
+            },
+            {
+              "arm": "deferred-findings",
+              "title": "Deferred review findings",
+              "source": "core",
+              "verdict": "not-owed",
+              "items": [],
+              "evidence": "deferred-findings: checked"
+            },
+            {
+              "arm": "out-of-tree",
+              "title": "Out-of-tree steps",
+              "source": "core",
+              "verdict": "not-owed",
+              "items": [],
+              "evidence": "out-of-tree: checked"
+            },
+            {
+              "arm": "scaffolding",
+              "title": "Scaffolding and live drivers",
+              "source": "core",
+              "verdict": "not-owed",
+              "items": [],
+              "evidence": "scaffolding: checked"
+            },
+            {
+              "arm": "next-step",
+              "title": "What comes next",
+              "source": "core",
+              "verdict": "not-owed",
+              "items": [],
+              "evidence": "next-step: checked"
+            },
+            {
+              "arm": "release",
+              "title": "The release and its tags",
+              "source": "core",
+              "verdict": "skipped",
+              "items": [],
+              "evidence": "the repository keeps no changelog (changelog.file is not set)"
+            },
+            {
+              "arm": "live-verification",
+              "title": "Live verification",
+              "source": "core",
+              "verdict": "skipped",
+              "items": [],
+              "evidence": "turned off by the repository (followup.off)"
+            },
+            {
+              "arm": "workspace-board",
+              "title": "The workspace board",
+              "source": "core",
+              "verdict": "skipped",
+              "items": [],
+              "evidence": "the session does not run in Orca"
+            }
+          ],
+          "because": [],
+          "marker": null,
+          "leftOpen": [],
+          "referenced": []
+        }
+      },
+      {
+        "exitCode": 0,
+        "stdout": [
+          {
+            "id": "tracker-status",
+            "act": "Move the tracker item's status and post its closing comment",
+            "level": "own",
+            "tightened": false
+          },
+          {
+            "id": "file-items",
+            "act": "File follow-up items (deferred findings, out-of-tree steps, scope cuts, the next step)",
+            "level": "own",
+            "tightened": false
+          },
+          {
+            "id": "read-only-checks",
+            "act": "Read-only checks: the release state, the tag plan, the drivers, a deployed environment's behaviour",
+            "level": "own",
+            "tightened": false
+          },
+          {
+            "id": "board-card",
+            "act": "Move the merged work's workspace card",
+            "level": "own",
+            "tightened": false
+          },
+          {
+            "id": "release-workflow",
+            "act": "Run the release workflow, create or replace a release tag",
+            "level": "ask",
+            "tightened": false
+          },
+          {
+            "id": "deploy-rerun",
+            "act": "Re-run a failed deploy",
+            "level": "ask",
+            "tightened": false
+          },
+          {
+            "id": "post-deploy-action",
+            "act": "Carry out a change area's post-deploy action",
+            "level": "ask",
+            "tightened": false
+          },
+          {
+            "id": "stop-driver",
+            "act": "Stop a live driver",
+            "level": "person",
+            "tightened": true
+          },
+          {
+            "id": "other-repository",
+            "act": "Anything in another repository",
+            "level": "person",
+            "tightened": false
+          },
+          {
+            "id": "origin-boundary",
+            "act": "Anything that would name an organization the repository learned from, or bring its content in (the origin-reference boundary)",
+            "level": "person",
+            "tightened": false
+          },
+          {
+            "id": "merge",
+            "act": "Merge a pull request",
+            "level": "never",
+            "tightened": false
+          }
+        ]
+      },
+      {
+        "exitCode": 0,
+        "stdout": ""
+      }
+    ],
+    "tracker": [],
+    "issue": {
+      "labels": [],
+      "logins": []
+    },
+    "comments": [
+      "<!-- jig-dispatch-followup -->\n<!-- jig-dispatch-followup-data\n{\"kind\":\"dispatch-followup\",\"v\":2,\"key\":\"followup\",\"writer\":{\"login\":\"drive-bot\",\"host\":\"sha256:<host>\",\"bootId\":\"sha256:<host>\",\"pid\":\"<pid>\"},\"at\":\"<time>\",\"pr\":999,\"run\":\"manual\",\"outcome\":\"done\"}\n-->\njig dispatch follow-up · run: manual · outcome: done"
+    ]
+  },
+  "followup: an arm needs a person": {
+    "steps": [
+      {
+        "exitCode": 0,
+        "stdout": "recorded out-of-tree: owed\n"
+      },
+      {
+        "exitCode": 1,
+        "stdout": ""
+      }
+    ],
+    "tracker": [],
+    "issue": {
+      "labels": [],
+      "logins": []
+    },
+    "comments": []
+  },
+  "followup: an earlier claim holds the follow-up": {
+    "steps": [
+      {
+        "exitCode": 3,
+        "stdout": ""
+      }
+    ],
+    "tracker": [],
+    "issue": {
+      "labels": [],
+      "logins": []
+    },
+    "comments": [
+      "<!-- jig-dispatch-followup -->\n<!-- jig-dispatch-followup-data\n{\"kind\":\"dispatch-followup\",\"v\":2,\"key\":\"followup\",\"writer\":{\"host\":\"sha256:<host>\"},\"at\":\"<time>\",\"pr\":999,\"run\":\"manual\",\"outcome\":\"running\"}\n-->\njig dispatch follow-up · run: manual · outcome: running"
+    ]
+  }
+}

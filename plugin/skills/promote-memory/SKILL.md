@@ -84,7 +84,7 @@ would expand the unset variable to an empty string.
 
 Read these from the repository's Jig configuration (every layer,
 `.config/jig.yaml` among them) with
-`bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" promote_memory --json`;
+`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config promote_memory --json`;
 exit 2 means no layer sets the section. Each has a default:
 
 - `promote_memory.lint_command`: a command that checks one memory against the

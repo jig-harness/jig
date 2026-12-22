@@ -1,0 +1,445 @@
+import { join } from "node:path";
+// Scope: the host's loop. It first settles what an earlier process left, then
+// follows the feed and takes offers while a slot is free. The feed is followed
+// while attempts run, because that is how a stop arrives at once.
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import { SettingsProblem } from "../publisher/settings.ts";
+import type { Decline } from "./attempt-refusal.ts";
+import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
+import { type CancelReason, CLEANUP_MS } from "./harness.ts";
+import {
+  type Grant,
+  isDisowned,
+  mayAnswerLater,
+  type ReleaseReason,
+  type Renewal,
+} from "./hub.ts";
+import { keepLease, pause, untilAnswered } from "./lease.ts";
+import type { ClaimRecord } from "./linear-claim.ts";
+import { endLeftover } from "./process.ts";
+import type { ResumePublication } from "./publication.ts";
+import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
+import { openRunners } from "./runners.ts";
+import { quotaPrivatePaths } from "./quotas.ts";
+import { openSeats } from "./seats.ts";
+import type { Held, Offer, Slot } from "./slot.ts";
+import { statusReport } from "./status.ts";
+
+const RETRY_MS = 5_000;
+const RECOVER_MS = 60_000;
+/** What a renewal says once an attempt is no longer its host's. */
+const GONE = new Set<Renewal["status"]>(["lease-lost", "attempt-closed"]);
+
+type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
+
+export interface LoopPorts extends HostPorts {
+  /** Become the host's one process: the hub fences every earlier one. */
+  readonly takeOver: () => Promise<unknown>;
+  readonly resume?: ResumePublication;
+  /** The host's memory, which only a test fakes. */
+  readonly readMemory?: () => MemoryReading;
+}
+
+/** How the lease of an attempt ends that an earlier process held. The Hub gives
+ * an issue its attempt back if no launch was admitted, so that the next one goes
+ * on with a claim that was cut off. */
+const reasonOf = (held: Exclude<Held, { phase: "claiming" }>) => {
+  if (held.phase === "ending") return held.reason;
+  if (held.phase === "launched") return "host-shutdown";
+  return held.grant.workId.startsWith("issue:")
+    ? "source-ineligible"
+    : "refused-before-launch";
+};
+
+/** Follow the hub until `shutdown`, or until the hub takes another process
+ * for this host, which returns false. */
+export async function runHost(
+  ports: LoopPorts,
+  shutdown: AbortSignal,
+): Promise<boolean> {
+  const { hub, slots, clock, log, config } = ports;
+  const stopped = new AbortController();
+  const ending = AbortSignal.any([shutdown, stopped.signal]);
+  /** Ends the held poll when more can be taken. */
+  let poll = new AbortController();
+  const runners = openRunners({
+    config,
+    unitSignIn: ports.signIn ?? {},
+    forEvery: {
+      ...(ports.mergePrivatePaths
+        ? { JIG_MERGE_PRIVATE_PATHS: JSON.stringify(ports.mergePrivatePaths) }
+        : {}),
+      ...quotaPrivatePaths(config.runners),
+    },
+    clock,
+    log,
+    changed: (skipped) => status.say(skipped),
+  });
+  const seats = openSeats(
+    config,
+    runners.isUsable,
+    () => {
+      poll.abort();
+      status.freed();
+    },
+    join(config.state, `${config.instance}.runner-turns.json`),
+    runners.isUnread,
+    config.memory &&
+      memoryRoom(
+        config.memory,
+        ports.readMemory ?? readMemory,
+        clock,
+        log,
+        () => status.say(runners.skippedRunners()),
+      ),
+  );
+  const runnable = config.runners.filter((runner) => runner.weight !== 0);
+  const blockedUntil = () =>
+    config.isPaused() ? undefined : runners.capacityUntil(runnable);
+  const status = statusReport(ports, seats, ending, {
+    accounts: runners.accountBudgets,
+    blockedUntil,
+  });
+  const attempts = hostAttempts(ports, seats, runners, ending, status.place);
+
+  async function patiently(ask: () => Promise<unknown>) {
+    for (;;)
+      try {
+        await ask();
+        return;
+      } catch (error) {
+        if (!mayAnswerLater(error) || ending.aborted) throw error;
+        log("hub-unavailable", { reason: String(error) });
+        await pause(RETRY_MS, ending);
+      }
+  }
+
+  /** Take back a claim that an earlier process left without an agent, but
+   * only while the Hub still counts the attempt as this host's: until it is
+   * released or lapses, no other attempt may take the issue. The lease of the
+   * earlier process is fenced and cannot be renewed, so the Hub's answer to a
+   * renewal is what says so, and not the grant's first end. */
+  async function giveBack(grant: Grant, claim: ClaimRecord | undefined) {
+    const linear = ports.linear;
+    if (!claim || !linear) return;
+    const renewal = await untilAnswered(() => hub.renew(grant), ending).catch(
+      () => undefined,
+    );
+    if (!renewal || GONE.has(renewal.status)) return;
+    await linear.undoClaim(grant, claim, ending);
+  }
+
+  /** End the attempts an earlier process held, except those whose saved result
+   * can still be published: they go on. */
+  async function recover() {
+    const left = slots.held();
+    // Only the process that claimed can learn what a lost answer said, so ask
+    // before this one takes its place.
+    for (const slot of left) {
+      const found = slot.read();
+      if (found?.phase === "claiming")
+        await attempts.askClaim(slot, found.offer, found.claim);
+    }
+    await patiently(ports.takeOver);
+    await Promise.all(
+      left.map(async (slot) => {
+        const held = slot.read();
+        if (held?.phase === "launched" && held.process)
+          await endLeftover(held.process, CLEANUP_MS, clock);
+      }),
+    );
+    await ports.ledger?.recover();
+    for (const slot of left) {
+      const held = slot.read();
+      if (!held || held.phase === "claiming") continue;
+      const { workId, attempt } = held.grant;
+      log("recovered", { workId, attempt, phase: held.phase });
+      const resume = held.phase === "launched" && ports.resume?.(held);
+      if (resume) resumePublication(slot, held, resume);
+      else {
+        if (held.phase !== "ending") await giveBack(held.grant, held.claim);
+        await attempts.release(slot, held.offer, held.grant, reasonOf(held));
+      }
+    }
+  }
+
+  /** Carry on with a saved publication. Its agent has ended, so it counts
+   * only toward the host's limit. */
+  function resumePublication(
+    slot: Slot,
+    { offer, grant }: Exclude<Held, { phase: "claiming" }>,
+    resume: NonNullable<ReturnType<ResumePublication>>,
+  ) {
+    const leave = seats.hold();
+    const stoppedAttempt = new AbortController();
+    const signal = AbortSignal.any([ending, stoppedAttempt.signal]);
+    let reason: ReleaseReason = "completed";
+    const stop = (why: CancelReason) => {
+      log("stopping", { workId: grant.workId, reason: why });
+      reason = why === "work-stopped" ? "stopped" : "host-shutdown";
+      stoppedAttempt.abort(why);
+    };
+    const lease = keepLease(hub, clock, grant, stop, true);
+    let isProposed = false;
+    const renewNow = () => {
+      if (isProposed) lease.renewNow();
+    };
+    const ended = (async () => {
+      try {
+        {
+          await using kept = lease;
+          const over = await resume({
+            proposed() {
+              isProposed = true;
+              renewNow();
+            },
+            signal,
+            obstacle: kept.obstacle,
+            recheck: kept.renewNow,
+            leaseWake: kept.wakeSignal,
+          });
+          if (!signal.aborted) reason = over ?? reason;
+        }
+        if (!ending.aborted) await attempts.release(slot, offer, grant, reason);
+      } finally {
+        leave();
+      }
+    })();
+    void keepTrack({ renewNow, ended });
+  }
+
+  const open = new Set<Taken>();
+  let taking: Promise<void> | undefined;
+  let failure: { readonly error: unknown } | undefined;
+  const considered = new Set<string>();
+  /** Offers that were passed over may still be open. `unless` names the runners
+   * that were free and did not suit: with the same ones, looking again finds
+   * nothing new. */
+  let missed: { readonly unless?: string } | undefined;
+  /** A batch arrived while another offer's checks were still running. */
+  let unreadOffers = false;
+  const canRetry = () =>
+    !taking &&
+    (unreadOffers ||
+      (missed !== undefined &&
+        !config.isPaused() &&
+        seats.open() !== "" &&
+        missed.unless !== seats.open()));
+
+  /** What this host cannot account for ends every attempt of it. */
+  function fail(error: unknown) {
+    failure ??= { error };
+    stopped.abort();
+  }
+
+  async function keepTrack(taken: Taken) {
+    open.add(taken);
+    try {
+      await taken.ended;
+    } catch (error) {
+      fail(error);
+    } finally {
+      open.delete(taken);
+    }
+  }
+
+  async function decline(offer: Offer, refusal: Decline) {
+    status.checkPause();
+    // These declines rely on the sample that describes the constraint.
+    if (["no-capacity", "draining", "account-wall"].includes(refusal.reason)) {
+      const sent = await Promise.race([
+        Promise.resolve(status.ended()).then(() => true),
+        pause(2_000, ending).then(() => false),
+      ]);
+      if (!sent || !status.hasCurrentReport()) return "refused-for-now";
+    }
+    try {
+      return (await hub.decline(offer, refusal.reason, ending))
+        ? "refused"
+        : refusal.legacy;
+    } catch (error) {
+      if (ending.aborted) return "refused";
+      if (mayAnswerLater(error)) return "refused-for-now";
+      if (error instanceof HubRefusal && error.code === "stale-revision")
+        return refusal.legacy;
+      if (isDisowned(error)) throw error;
+      log("decline-refused", { workId: offer.workId, reason: String(error) });
+      return refusal.legacy;
+    }
+  }
+
+  async function takeOne(offer: Offer): Promise<boolean> {
+    const answer = await attempts.take(offer);
+    const free = seats.open();
+    const refusal =
+      typeof answer === "object" && "reason" in answer ? answer : undefined;
+    const taken = refusal ? await decline(offer, refusal) : answer;
+    if (taken === "refused-for-now") return true;
+    if (taken === "no-runner") {
+      missed ??= refusal?.reason === "draining" ? {} : { unless: free };
+      return false;
+    }
+    considered.add(offer.offerId);
+    if (typeof taken === "object" && "ended" in taken) void keepTrack(taken);
+    return false;
+  }
+
+  async function takeFrom(offers: readonly Offer[]) {
+    let isRefusedForNow = false;
+    try {
+      for (const offer of offers) {
+        if (ending.aborted) break;
+        isRefusedForNow = (await takeOne(offer)) || isRefusedForNow;
+      }
+      if (isRefusedForNow) {
+        missed = {};
+        // The feed leaves out an offer that cannot be claimed yet. Should it
+        // serve one all the same, the pause keeps the claims apart.
+        await pause(RETRY_MS, ending);
+      }
+    } catch (error) {
+      fail(error);
+    } finally {
+      taking = undefined;
+      poll.abort();
+    }
+  }
+
+  function receive(events: Feed["events"]) {
+    for (const event of events)
+      if (event.kind === "work.publication.approved")
+        ports.publicationApproved?.(event);
+    if (events.some(({ kind }) => kind !== "work.offered"))
+      for (const { renewNow } of open) renewNow();
+    const fresh = events.flatMap((event) =>
+      event.kind === "work.offered" && !considered.has(event.payload.offerId)
+        ? [event.payload]
+        : [],
+    );
+    if (fresh.length === 0) return;
+    if (!taking) taking = takeFrom(fresh);
+    else unreadOffers = true;
+  }
+
+  let nextRecovery = clock.now() + RECOVER_MS;
+  let recovering: Promise<void> | undefined;
+  /** Look for the end of every open effect now and then. The feed goes on
+   * meanwhile, because a destination may take long to answer. */
+  function recoverNowAndThen() {
+    const { ledger } = ports;
+    if (!ledger || recovering || clock.now() < nextRecovery) return;
+    recovering = ledger
+      .recover()
+      .then(() => undefined, fail)
+      .finally(() => {
+        nextRecovery = clock.now() + RECOVER_MS;
+        recovering = undefined;
+      });
+  }
+
+  let merging: Promise<void> | undefined;
+  /** Send the dashboard's merges one step at a time beside the attempts,
+   * unless the owner paused the host. They take no slot. */
+  function mergeNowAndThen() {
+    if (!ports.mergeTick || merging || config.isPaused()) return;
+    merging = mergeOnce().finally(() => {
+      merging = undefined;
+    });
+  }
+
+  async function mergeOnce() {
+    try {
+      await ports.mergeTick?.(ending);
+    } catch (error) {
+      log("merge-publisher-waiting", {
+        reason:
+          error instanceof HubRefusal
+            ? error.code
+            : error instanceof SettingsProblem
+              ? error.message
+              : "unanswered",
+      });
+    }
+  }
+
+  let reading: Promise<void> | undefined;
+  function refreshBudgets() {
+    if (reading !== undefined) return;
+    reading = runners
+      .refreshBudgets(ending)
+      .then((read) => {
+        if (read) status.say(runners.skippedRunners());
+      })
+      .catch(() => {
+        if (!ending.aborted) log("budget-read-unavailable");
+      })
+      .finally(() => {
+        reading = undefined;
+      });
+  }
+
+  function wakeOpenOnReset(reset: boolean | undefined) {
+    if (!reset) return;
+    for (const { renewNow } of open) renewNow();
+  }
+
+  async function follow() {
+    let cursor: string | null = null;
+    while (!ending.aborted) {
+      status.checkPause();
+      recoverNowAndThen();
+      mergeNowAndThen();
+      runners.lookAgain();
+      seats.recount();
+      status.refresh();
+      refreshBudgets();
+      if (canRetry()) {
+        unreadOffers = false;
+        missed = undefined;
+        cursor = null;
+      }
+      poll = new AbortController();
+      const signal = AbortSignal.any([ending, poll.signal]);
+      try {
+        const batch = await hub.feed(cursor, signal);
+        ({ cursor } = batch);
+        wakeOpenOnReset(batch.reset);
+        receive(batch.events);
+      } catch (error) {
+        if (signal.aborted) continue;
+        if (error instanceof HubRefusal && error.code === "invalid-cursor")
+          cursor = null;
+        else if (!mayAnswerLater(error)) throw error;
+        log("feed-failed", { reason: String(error) });
+        await pause(RETRY_MS, signal);
+      }
+    }
+  }
+
+  try {
+    await recover();
+    // It also ends what the last process said of its runners.
+    runners.lookAgain();
+    status.checkPause();
+    status.say(runners.skippedRunners());
+    log("following", { paused: config.isPaused(), limit: config.limit });
+    await follow();
+  } catch (error) {
+    if (ending.aborted && mayAnswerLater(error)) return true;
+    failure ??= { error };
+  } finally {
+    stopped.abort();
+    await taking;
+    await Promise.allSettled([...open].map(({ ended }) => ended));
+    await recovering;
+    await reading;
+    await status.ended();
+    await merging;
+  }
+  if (!failure) return true;
+  if (isDisowned(failure.error)) {
+    log("disowned", { reason: String(failure.error) });
+    return false;
+  }
+  throw failure.error;
+}

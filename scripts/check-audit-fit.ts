@@ -20,14 +20,14 @@ import {
   spawnSync,
   withoutLeakyGitEnv,
 } from "../plugin/shared/guarded-git-spawn.ts";
-import { configFit } from "../plugin/skills/audit/scripts/config-fit.ts";
-import { loadModules } from "../plugin/skills/audit/scripts/lib/criteria.ts";
-import { loadProfiles } from "../plugin/skills/audit/scripts/lib/profiles.ts";
+import { configFit } from "../packages/harness/src/skills/audit/config-fit.ts";
+import { loadModules } from "../packages/harness/src/skills/audit/lib/criteria.ts";
+import { loadProfiles } from "../packages/harness/src/skills/audit/lib/profiles.ts";
 import {
   checkRecord,
   parseRecord,
   RECORD_RELPATH,
-} from "../plugin/skills/audit/scripts/lib/record.ts";
+} from "../packages/harness/src/skills/audit/lib/record.ts";
 
 export async function checkAuditFit(
   root = ".",

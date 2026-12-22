@@ -1,0 +1,12 @@
+{
+  "instanceId": "hub-prod-eu1",
+  "credentialId": "cred-h1-01",
+  "incarnation": "inc-20261216-01",
+  "authorityGeneration": 7,
+  "recoveryEpoch": 3,
+  "createdSec": 1765900000,
+  "expiresSec": 1765900060,
+  "nonce": "bm9uY2VfMjAyNjEyMTZfMDE",
+  "contentDigest": "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:",
+  "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+}

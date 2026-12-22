@@ -6,7 +6,10 @@ import {
   checkDelivery,
   type WorkedDelivery,
 } from "../../design/hub-storage/check-delivery.ts";
-import { canonical } from "../../design/hub-storage/replay-delivery.ts";
+import {
+  canonical,
+  openHub,
+} from "../../design/hub-storage/replay-delivery.ts";
 import { checkFactMatrix } from "../../design/hub-storage/check-fact-matrix.ts";
 import fixture from "../../design/hub-storage/fixtures/worked-delivery.json";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -93,8 +96,8 @@ describe("fact matrix", () => {
     ],
     ["**Stored.** Totals", "**Kept.** Totals", /decision must start/],
     [
-      "| None kept | None |",
-      "| None kept | `replay.retry_key` |",
+      "| A later report that changes the same run is disputed | None |",
+      "| A later report that changes the same run is disputed | `observation.revision` |",
       /Deferred needs the location None/,
     ],
     [
@@ -137,6 +140,39 @@ describe("fact matrix", () => {
       /Review request: listed twice in one table/,
     );
   });
+});
+
+test("replay preserves granted times and earliest receipt times", () => {
+  const ledger = structuredClone(fixture.ledger);
+  const hub = openHub(ledger, fixture.epic, ledger.verifiedCharges);
+  const message = {
+    kind: "tracker.observed",
+    v: 1,
+    id: "m",
+    payload: { idempotencyKey: "time-key", observations: [] },
+  };
+  hub.apply({ label: "late", at: 5000, caller: "c", message });
+  hub.apply({ label: "early", at: 3000, caller: "c", message });
+  hub.apply({ label: "redelivery", at: 4000, caller: "c", message });
+  expect(
+    hub.db
+      .query(
+        "SELECT received_ms FROM replay WHERE caller='c' AND operation='OP-SRC-05' AND retry_key='time-key'",
+      )
+      .get(),
+  ).toEqual({ received_ms: 3000 });
+  const attempts = hub.db
+    .query(
+      "SELECT work_id, attempt_no, granted_ms FROM attempt ORDER BY work_id, attempt_no",
+    )
+    .all() as { work_id: string; attempt_no: number; granted_ms: number }[];
+  for (const attempt of attempts) {
+    const expected = ledger.attempts.find(
+      (a) => a.workId === attempt.work_id && a.attempt === attempt.attempt_no,
+    );
+    expect(attempt.granted_ms).toBe(expected ? expected.grantedAtMs : -1);
+  }
+  hub.db.close();
 });
 
 test("a payload hashes the same whatever order its properties arrive in", () => {

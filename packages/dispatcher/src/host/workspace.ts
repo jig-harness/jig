@@ -1,0 +1,253 @@
+// Scope: the directory of one attempt: a worktree of the bound repository at
+// the offered commit with its dependencies, an empty place for what the agent
+// leaves, and the frozen snapshots of the evidence. The harness checks all
+// three again.
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  isWorkerSnapshotFile,
+  type WorkerSnapshotFile,
+} from "@jig/protocol/worker-files";
+import type { HostConfig } from "./config.ts";
+import { prepareWorkspace, removeTree } from "./dependencies.ts";
+import type { Grant } from "./hub.ts";
+import { readOpenIssueWithLabels } from "./issue.ts";
+import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import { readHoldLabels, readSetup } from "./setup.ts";
+import type { Offer } from "./slot.ts";
+import { takeTurns } from "../turns.ts";
+
+const GIT_MS = 300_000;
+const inTurn = takeTurns();
+export const WORKSPACE = "workspace";
+export const OUTPUT = "output";
+
+const sha256 = (text: string) =>
+  `sha256:${createHash("sha256").update(text).digest("hex")}`;
+
+/** The digest of a clean checkout: canonical JSON, so the names are in order. */
+export const workspaceDigest = (repo: string, baseSha: string): string =>
+  sha256(
+    JSON.stringify({
+      baseSha,
+      dirtyTrackedFileHashes: [],
+      headSha: baseSha,
+      repo,
+    }),
+  );
+
+/** What an order's snapshot says of the work beside its identity. */
+export type Evidence = Pick<
+  WorkerSnapshotFile,
+  "tracker" | "pr" | "threads" | "failedChecks" | "followup"
+>;
+
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted)
+    return Promise.reject(new ToolFailed("The read timed out"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new ToolFailed("The read timed out"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Serialized git commands and commit fetch on one repository clone. */
+function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
+  // A hook of the repository would run as this host, outside every boundary.
+  // Several attempts share the clone, and git may not prune the worktrees of
+  // one while it adds another's.
+  const inClone = (args: readonly string[], signal: AbortSignal) =>
+    raceAbort(
+      inTurn(clone, () => {
+        if (signal.aborted) throw new ToolFailed("The read timed out");
+        return runTool(
+          git,
+          ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args],
+          { signal, timeoutMs },
+        );
+      }),
+      signal,
+    );
+
+  /** Have a commit in the clone, from its origin if it must be. */
+  async function have(sha: string, signal: AbortSignal) {
+    try {
+      await inClone(["cat-file", "-e", `${sha}^{commit}`], signal);
+    } catch (error) {
+      if (!(error instanceof ProgramFailed) || signal.aborted) throw error;
+      await inClone(["fetch", "--no-tags", "origin", sha], signal);
+    }
+  }
+
+  return { inClone, have };
+}
+
+/** Hold labels configured by `.config/jig.yaml` at `base` in `clone`. */
+export async function readBaseHoldLabels(
+  git: string,
+  clone: string,
+  base: string,
+  signal: AbortSignal,
+  timeoutMs = GIT_MS,
+): Promise<readonly string[]> {
+  const { inClone, have } = cloneAccess(git, clone, timeoutMs);
+  await have(base, signal);
+  return await readHoldLabels(inClone, base, signal);
+}
+
+/** Reads `.config/jig.yaml` hold labels at `baseSha` once per repository and
+ * base commit, then runs `read` within the remaining deadline. */
+export function holdLabelReads(
+  config: Pick<HostConfig, "git" | "repositories">,
+) {
+  const known = new Map<string, readonly string[]>();
+  return async <T>(
+    repo: string,
+    baseSha: string,
+    limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+    read: (
+      holdLabels: readonly string[],
+      remaining: { readonly signal: AbortSignal; readonly timeoutMs: number },
+    ) => Promise<T>,
+    isRunning = false,
+  ): Promise<T> => {
+    if (isRunning) return await read([], limits);
+    const deadline = AbortSignal.any([
+      limits.signal,
+      AbortSignal.timeout(limits.timeoutMs),
+    ]);
+    const started = performance.now();
+    const base = `${repo}@${baseSha}`;
+    const holdLabels =
+      known.get(base) ??
+      (await readBaseHoldLabels(
+        config.git,
+        config.repositories[repo] ?? "",
+        baseSha,
+        deadline,
+        limits.timeoutMs,
+      ));
+    known.set(base, holdLabels);
+    const timeoutMs = Math.max(
+      1,
+      Math.ceil(limits.timeoutMs - (performance.now() - started)),
+    );
+    return await read(holdLabels, { signal: deadline, timeoutMs });
+  };
+}
+
+/** Reads open GitHub issues against the hold labels configured at the offer's
+ * base commit. Those cannot change, so git is asked once: again, after the
+ * claim, it would wait behind whatever another attempt does in the clone. */
+export function issueReads(
+  config: Pick<HostConfig, "gh" | "git" | "repositories">,
+  withHolds = holdLabelReads(config),
+) {
+  return (
+    repo: string,
+    { itemId, baseSha }: { readonly itemId: string; readonly baseSha: string },
+    limits: { signal: AbortSignal; timeoutMs: number },
+    /** The Hub acts on a hold that comes while the agent runs. */
+    isRunning = false,
+  ) =>
+    withHolds(
+      repo,
+      baseSha,
+      limits,
+      (holdLabels, remaining) =>
+        readOpenIssueWithLabels(config.gh, repo, itemId, remaining, holdLabels),
+      isRunning,
+    );
+}
+
+/** `registries` are those the host's owner added for the repository. */
+export function attemptWorkspace(
+  git: string,
+  clone: string,
+  root: string,
+  registries: readonly string[],
+) {
+  const { inClone, have } = cloneAccess(git, clone);
+
+  const checkout = (sha: string, signal: AbortSignal) =>
+    inClone(
+      ["worktree", "add", "--detach", join(root, WORKSPACE), sha],
+      signal,
+    );
+
+  return {
+    /** Read repository routing from the offered commit without running setup. */
+    async checkout(sha: string, signal: AbortSignal) {
+      await have(sha, signal);
+      await checkout(sha, signal);
+      return join(root, WORKSPACE);
+    },
+
+    /** Check out `sha` and prepare it. How is the word of `base`, the base
+     * commit the order names, and never of `sha` when that is another one. */
+    async create(
+      { sha, base }: { sha: string; base: string },
+      signal: AbortSignal,
+    ): Promise<void> {
+      mkdirSync(join(root, OUTPUT), { recursive: true, mode: 0o700 });
+      mkdirSync(join(root, "snapshots"), { mode: 0o700 });
+      await have(sha, signal);
+      if (base !== sha) await have(base, signal);
+      const setup = await readSetup(inClone, base, signal);
+      const at = join(root, WORKSPACE);
+      await checkout(sha, signal);
+      await prepareWorkspace(root, at, setup, signal, { registries });
+    },
+
+    /** Freeze what the evidence says now, and how an order names the file. */
+    freeze(
+      name: string,
+      offer: Offer,
+      grant: Grant,
+      evidence: Evidence,
+      now: number,
+    ) {
+      const snapshot: WorkerSnapshotFile = {
+        snapshotId: sha256(`${grant.leaseId}:${name}`).slice(7, 39),
+        workId: grant.workId,
+        repo: offer.repo,
+        evidenceRevision: grant.evidenceRevision,
+        authorityGeneration: grant.authorityGeneration,
+        observedAtMs: now,
+        ...evidence,
+      };
+      if (!isWorkerSnapshotFile(snapshot))
+        throw new ProgramFailed(
+          "The evidence does not fit a worker's snapshot",
+        );
+      const body = JSON.stringify(snapshot);
+      const snapshotRef = `snapshots/${name}.json`;
+      writeFileSync(join(root, snapshotRef), body, { flag: "wx", mode: 0o444 });
+      const delivery = {
+        mode: "file-ref" as const,
+        snapshotDigest: sha256(body),
+        evidenceRevision: grant.evidenceRevision,
+        snapshotRef,
+      };
+      return { snapshot, delivery };
+    },
+
+    async remove(): Promise<void> {
+      removeTree(root);
+      await inClone(["worktree", "prune"], AbortSignal.timeout(GIT_MS));
+    },
+  };
+}
+
+export type Workspace = ReturnType<typeof attemptWorkspace>;

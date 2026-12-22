@@ -1,0 +1,336 @@
+// Scope: the values the source storage exchanges with its callers: targets and
+// the watermark a read is bound to, trusted reads, link assertions, coverage
+// gaps, inventory scans and the projected source item.
+import type {
+  CiObservation,
+  ForgeObservation,
+  TrackerObservation,
+} from "@jig/protocol/contract";
+
+import type { PullReadinessFacts } from "../core/pull-readiness.ts";
+
+export type SourceTrust = "connector" | "trusted";
+export type SourceCoverage = "complete" | "partial" | "unknown";
+
+/** One source target. `target` is the string its observations resolve to. */
+export interface SourceTarget {
+  readonly partition: string;
+  readonly target: string;
+}
+
+/** A target with the fence it had before a read started; 0 before any fence. */
+export interface CapturedTarget extends SourceTarget {
+  readonly watermark: number;
+}
+
+/** One item, as its own partition and item key name it. */
+export interface SourceItemRef {
+  readonly partition: string;
+  readonly item: string;
+}
+
+export type LinkRelation = "closes" | "links" | "blocked-by";
+
+/** The links one producer asserts from the observed item to its peers. `peers`
+ * is the producer's complete set for this scope and fact family: an assertion
+ * it no longer makes is retracted, and nobody else's is touched. A read whose
+ * coverage is not complete, or that leaves the set out, retracts nothing. */
+export interface LinkAssertion {
+  readonly producer: string;
+  readonly scope: string;
+  readonly factFamily: string;
+  readonly relation: LinkRelation;
+  readonly peers: readonly SourceItemRef[];
+}
+
+/** One answer of a governed read. The Hub allocates its source revision. */
+export type TrustedRead =
+  | {
+      readonly kind: "tracker";
+      readonly observation: Omit<TrackerObservation, "sourceRevision">;
+      /** The stable repository this item is bound to by a verified source
+       * binding. A trusted read without one leaves the item unbound. */
+      readonly verifiedRepositoryId?: string;
+    }
+  | {
+      readonly kind: "forge";
+      readonly repositoryId: string;
+      readonly observation: Omit<ForgeObservation, "sourceRevision">;
+    }
+  | {
+      readonly kind: "ci";
+      readonly repositoryId: string;
+      readonly observation: Omit<CiObservation, "sourceRevision">;
+    };
+
+/** Every answer about one target, committed together. */
+export interface TrustedReadCommit {
+  readonly captured: CapturedTarget;
+  /** The source's own update time, or 0 when it reports none. With no answer
+   * in `reads`, when the read was made. */
+  readonly sourceUpdatedAtMs: number;
+  readonly coverage: SourceCoverage;
+  /** Up to 100 answers, all resolving to the captured target. The answers for
+   * a commit are its complete current check set, and only there can a complete
+   * read find none. */
+  readonly reads: readonly TrustedRead[];
+  readonly links?: readonly LinkAssertion[];
+  readonly pullReadiness?: PullReadinessFacts;
+  /** When the first thing this read rests on expires. An approval it confirms
+   * lives no longer than that, nor than ten minutes from its observation. */
+  readonly evidenceExpiresAtMs?: number;
+}
+
+/** A direct read that proved an item absent of which no row is kept. */
+export interface TrustedAbsence {
+  /** Captured before that read. */
+  readonly captured: CapturedTarget;
+  /** When the read confirmed the absence. */
+  readonly verifiedAtMs: number;
+}
+
+/** A target whose trusted read is due. */
+export interface PendingSourceRefresh extends SourceTarget {
+  /** The hold its last failed attempt named, which has ended. Null when that
+   * attempt named none, or when nobody tried since the newest change. */
+  readonly holdUntilAtMs: number | null;
+}
+
+/** Why a target's facts could not be refreshed. Closed: never free text. */
+export const COVERAGE_GAP_REASONS = [
+  "unreachable",
+  "server-fault",
+  "breaker-open",
+  "budget-exhausted",
+  "budget-unavailable",
+  "quota-wait",
+  "local-contention",
+  "reservation-unknown",
+  "store-unavailable",
+  "key-unregistered",
+  "deadline-passed",
+  "cancelled",
+  "access-missing",
+  "not-visible",
+  "outside-scope",
+  "scope-unverified",
+  "invalid-reply",
+  "incomplete-read",
+  "source-moved",
+  "stale-evidence",
+  "defect",
+] as const;
+export type CoverageGapReason = (typeof COVERAGE_GAP_REASONS)[number];
+
+/** A target nobody could read, or a whole scope (`inventoryTarget`) whose scan
+ * failed. */
+export interface CoverageGap extends SourceTarget {
+  readonly reason: CoverageGapReason;
+  readonly holdUntilAtMs: number | null;
+  readonly observedAtMs: number;
+}
+
+/** A gap to write. With `watermark` it holds only while no newer delivery has
+ * moved the target's fence past it. */
+export interface CoverageGapWrite extends CoverageGap {
+  readonly watermark?: number;
+}
+
+export type FieldPresence = "absent" | "null" | "empty" | "value";
+
+/** The revision that decided one fact family of an item. */
+export interface FamilyRevision {
+  readonly revision: number;
+  readonly trust: SourceTrust;
+  readonly coverage: SourceCoverage;
+}
+
+/** The forge's reported decision for one exact comparison. */
+export interface SourceItemApproval {
+  readonly decision: string;
+  readonly baseRef: string;
+  readonly coverage: SourceCoverage;
+  readonly sourceRevision: number;
+  readonly observedAtMs: number;
+  /** Null unless a trusted read confirmed the decision for this comparison. */
+  readonly expiresAtMs: number | null;
+}
+
+/** The comparison and requirements an approval is about to be used for. */
+export interface ApprovalUse extends SourceItemRef {
+  readonly headSha: string;
+  readonly baseSha: string;
+  readonly baseRef: string;
+  /** Null when the forge reported none. */
+  readonly requirementsDigest: string | null;
+  /** The Hub's clock at the moment of use. */
+  readonly nowMs: number;
+}
+
+/** A confirmed decision that is still evidence for exactly one use. */
+export interface LiveApproval
+  extends Omit<ApprovalUse, "nowMs" | keyof SourceItemRef> {
+  readonly decision: string;
+  readonly coverage: SourceCoverage;
+  readonly sourceRevision: number;
+  readonly observedAtMs: number;
+  readonly expiresAtMs: number;
+}
+
+export interface SourceItemView extends SourceItemRef {
+  readonly kind: "issue" | "pull";
+  /** The verified stable repository, or null while the item is unbound. */
+  readonly repositoryId: string | null;
+  readonly evidenceRevision: number;
+  /** `stale-unverified` once a complete scan did not see the item and no
+   * direct read has settled whether it still exists. */
+  readonly verification: "current" | "stale-unverified";
+  /** Coverage of the item's history; `unknown` when none was ever recorded. */
+  readonly historyCoverage: SourceCoverage;
+  readonly families: Readonly<Record<string, FamilyRevision>>;
+  /** Presence by field name; a field no source ever reported is `absent`. */
+  readonly presence: Readonly<Record<string, FieldPresence>>;
+  readonly state: string | null;
+  readonly workflow: string | null;
+  readonly issueKey: string | null;
+  readonly prNumber: number | null;
+  readonly title: string | null;
+  readonly closedAtMs: number | null;
+  readonly priority: number | null;
+  readonly epicId: string | null;
+  readonly parentId: string | null;
+  readonly assignee: string | null;
+  readonly author: string | null;
+  readonly isDraft: boolean | null;
+  readonly commentCount: number | null;
+  readonly unresolvedThreadCount: number | null;
+  readonly mergeableState: string | null;
+  /** Null with presence `empty` when a trusted read found no check at all. */
+  readonly ciStatus: string | null;
+  readonly additions: number | null;
+  readonly deletions: number | null;
+  readonly changedFiles: number | null;
+  readonly headSha: string | null;
+  readonly baseSha: string | null;
+  readonly readinessExpiresAtMs: number | null;
+  readonly approval: SourceItemApproval | null;
+  readonly labels: readonly string[];
+  readonly requestedReviewers: readonly string[];
+}
+
+export interface BoundItemsQuery {
+  /** Stable IDs of the repositories whose bindings are verified now. */
+  readonly repositoryIds: readonly string[];
+  readonly limit: number;
+  /** The last item key of the previous page. */
+  readonly after?: string;
+}
+
+export interface BoundItems {
+  readonly items: readonly SourceItemView[];
+  /** Bound items over every page. */
+  readonly total: number;
+}
+
+export interface LinkProducer {
+  readonly producer: string;
+  readonly scope: string;
+  readonly factFamily: string;
+  readonly sourceRevision: number;
+}
+
+/** One relationship between two items, whoever asserted it. */
+export interface SourceLink {
+  readonly relation: LinkRelation;
+  /** `outgoing` runs from the requested item to the peer. `links` has no
+   * direction, so an assertion from both ends is one link, `both`. */
+  readonly direction: "outgoing" | "incoming" | "both";
+  readonly peer: SourceItemRef;
+  readonly producers: readonly LinkProducer[];
+}
+
+/** What a scan enumerates: one tracker namespace, or a repository's pulls. */
+export type InventoryScope =
+  | { readonly kind: "issues"; readonly namespace: string | null }
+  | { readonly kind: "pulls" };
+
+export interface InventoryScanStart {
+  readonly partition: string;
+  readonly scope: InventoryScope;
+  readonly scanBoundaryId: string;
+  readonly grantRevision: number;
+  readonly nowMs: number;
+}
+
+export interface InventoryScan {
+  readonly partition: string;
+  readonly scope: InventoryScope;
+  readonly scanBoundaryId: string;
+  readonly grantRevision: number;
+  /** The connector's host that may fill it. Null for the Hub's own scan. */
+  readonly issuedTo: string | null;
+  /** Every item decided before the scan started has a lower evidence revision. */
+  readonly baselineEvidenceRevision: number;
+  readonly issuedAtMs: number;
+  readonly expiresAtMs: number;
+  readonly pagesReceived: number;
+  readonly totalPages: number | null;
+  readonly complete: boolean;
+  readonly completedAtMs: number | null;
+  /** What is left to do to the rows a complete scan missed. One write takes a
+   * bounded part, and `settleInventoryScan` does the rest. */
+  readonly settling: InventorySettling | null;
+}
+
+/** Mark the missed rows, or remove them as a signed snapshot says. */
+export type InventorySettling = "mark" | "remove";
+
+export interface InventoryPage {
+  readonly partition: string;
+  readonly scanBoundaryId: string;
+  readonly grantRevision: number;
+  /** Strictly contiguous from 1. */
+  readonly pageSeq: number;
+  /** Required on the last page, where it equals `pageSeq`. */
+  readonly totalPages?: number;
+  readonly complete: boolean;
+  /** At most 500 of the source's own IDs inside the scope: the `itemId` of an
+   * issue, or the decimal number of a pull. */
+  readonly presentIds: readonly string[];
+  readonly nowMs: number;
+}
+
+export interface ConnectorScanStart extends Omit<InventoryScanStart, "nowMs"> {
+  /** The source and scope as the grant names them, for the reply. */
+  readonly source: {
+    readonly sourceInstanceId: string;
+    readonly scope: string;
+  };
+}
+
+export interface ConnectorInventoryPage extends Omit<InventoryPage, "nowMs"> {
+  /** What the provider signed about the whole enumeration. The caller has
+   * verified the signature, so the rows it leaves out are gone. */
+  readonly snapshot?: {
+    readonly baselineEvidenceRevision: number;
+    readonly pageChainDigest: string;
+  };
+}
+
+/** A row a complete scan did not see. Only a direct read can confirm it. */
+export interface InventoryCandidate extends SourceItemRef {
+  readonly target: string;
+  /** The source's own ID, in the form `presentIds` uses. */
+  readonly sourceId: string;
+  readonly evidenceRevision: number;
+}
+
+export interface InventoryDeletion extends SourceItemRef {
+  readonly scanBoundaryId: string;
+  readonly grantRevision: number;
+  /** Captured before the direct read that found the item absent. */
+  readonly captured: CapturedTarget;
+  /** When that read confirmed the absence. */
+  readonly verifiedAtMs: number;
+  readonly nowMs: number;
+}

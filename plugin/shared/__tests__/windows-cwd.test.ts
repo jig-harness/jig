@@ -7,7 +7,7 @@
  * stands in for it.
  */
 import { describe, expect, test } from "bun:test";
-import type { RunResult } from "../orca-workspace/runner.ts";
+import type { RunResult } from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
 import {
   cwdHolders,
   detachedCarriers,
@@ -15,14 +15,14 @@ import {
   scanCwds,
   type AsyncProbeRun,
   type ProbeRun,
-} from "../process-cwd.ts";
+} from "../../../packages/harness/src/shared/process-cwd.ts";
 import {
   insideWindows,
   readWindowsCwdListing,
   WINDOWS_CWD_SCRIPT,
   windowsCwdArgv,
   windowsPathKey,
-} from "../windows-cwd.ts";
+} from "../../../packages/harness/src/shared/windows-cwd.ts";
 
 const SELF = "S-1-5-21-1000-2000-3000-1001";
 const ok = (stdout: string, stderr = ""): RunResult => ({

@@ -5,6 +5,7 @@
 // `jq`, which mise.toml provides, and a `timeout` that only runs its command.
 import { afterAll, expect, test } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -27,6 +28,87 @@ const workflow = load(
   >;
 };
 const step = workflow.jobs.gates?.steps.find((s) => s.name === STEP);
+const probeStep = workflow.jobs["mirror-runner"]?.steps.find(
+  (s) => s.name === "Probe the newest real run",
+);
+
+test("only unheld mirrors without a confirmed verdict need a full runner", () => {
+  const probe = workflow.jobs["mirror-runner"] as {
+    needs?: string;
+    if?: string;
+    "runs-on"?: string;
+    "timeout-minutes"?: number;
+    outputs?: Record<string, string>;
+    permissions?: { actions?: string };
+  };
+  const gates = workflow.jobs.gates as {
+    needs?: string[];
+    "runs-on"?: string;
+    "timeout-minutes"?: string;
+  };
+  expect(probe.needs).toBe("areas");
+  const held = "contains(github.event.pull_request.labels.*.name, 'ci:hold')";
+  expect(probe.if).toBe(
+    `\${{ !cancelled() && needs.areas.result == 'skipped' && !${held} }}`,
+  );
+  expect(probe["runs-on"]).toBe("ubuntu-slim");
+  expect(probe["timeout-minutes"]).toBe(5);
+  expect(probe.permissions?.actions).toBe("read");
+  expect(probe.outputs?.passed_run).toBe(
+    `\${{ steps.probe.outputs.passed_run }}`,
+  );
+  expect(probeStep).toHaveProperty("id", "probe");
+  expect(gates.needs).toContain("mirror-runner");
+  const longWait = `github.event.label.name != '' && github.event.label.name != 'ci:hold' && !${held} && needs.mirror-runner.outputs.passed_run == ''`;
+  expect(gates["runs-on"]).toBe(
+    `\${{ ${longWait} && 'ubuntu-latest' || 'ubuntu-slim' }}`,
+  );
+  expect(gates["timeout-minutes"]).toBe(`\${{ ${longWait} && 50 || 5 }}`);
+});
+
+test("the probe confirms only a stable passing result for the newest eligible run", () => {
+  const older = run(99, "completed");
+  const completed = run(100, "completed");
+  const pending = run(100, "queued");
+  for (const [label, runs, verdict] of [
+    [
+      "newest eligible run pending on page two",
+      [
+        pages(
+          [
+            older,
+            run(200, "completed", "gates mirror (docs label)"),
+            run(201, "completed", "gates - Other PR", [436]),
+            self,
+          ],
+          [pending],
+        ),
+      ],
+      jobs("success"),
+    ],
+    ["missing real run", [listing(self)], jobs("success")],
+    ["unreadable listing", [FAIL], jobs("success")],
+    ["unreadable verdict", [listing(completed)], FAIL],
+    ["failing verdict", [listing(completed)], jobs("failure")],
+    [
+      "newer run queued",
+      [listing(completed), listing(run(101, "queued"))],
+      jobs("success"),
+    ],
+    [
+      "same run restarted",
+      [listing(completed), listing({ ...completed, run_attempt: 2 })],
+      jobs("success"),
+    ],
+  ] as const) {
+    const result = probe([...runs], verdict);
+    expectSpawnExit(result.result, 0, label);
+    expect(result.output).toBe("");
+  }
+  const confirmed = probe([listing(older, completed, self)], jobs("success"));
+  expectSpawnExit(confirmed.result, 0, "stable passing run");
+  expect(confirmed.output).toBe("passed_run=100 1 completed\n");
+});
 
 const scratch = mkdtempSync(join(tmpdir(), "gates-mirror-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -43,6 +125,7 @@ const run = (
 ) => ({
   id,
   status,
+  run_attempt: 1,
   display_title: title,
   pull_requests: prs.map((number) => ({ number })),
 });
@@ -62,21 +145,9 @@ const jobs = (gates: string | null) => ({
 /** A read the fake `gh` refuses, as a failed API call would. */
 const FAIL = "FAIL";
 
-/**
- * Runs the step against `runs` (the listing's answers, one per read, the last
- * repeating) and `jobs` (likewise); returns the result and the endpoints read.
- */
-function mirror(
-  runs: (object | string)[],
-  jobsAnswers: (object | string)[],
-  env: Record<string, string> = {},
-) {
-  if (!step?.run || !step.env)
-    throw new Error(`gates.yml has no step '${STEP}'`);
-  const dir = join(scratch, String(cases++));
+function writeFakeGh(dir: string, answers: object) {
   const bin = join(dir, "bin");
   mkdirSync(bin, { recursive: true });
-  const answers = { runs, jobs: jobsAnswers };
   writeFileSync(join(dir, "answers.json"), JSON.stringify(answers));
   writeFakeProgram(
     join(bin, "gh"),
@@ -110,12 +181,30 @@ for (const page of paginate && answer.pages ? answer.pages : [answer]) {
     join(bin, "timeout"),
     `#!/usr/bin/env bash\nshift\nexec "$@"\n`,
   );
+  return bin;
+}
+
+/**
+ * Runs the step against `runs` (the listing's answers, one per read, the last
+ * repeating) and `jobs` (likewise); returns the result and the endpoints read.
+ */
+function mirror(
+  runs: (object | string)[],
+  jobsAnswers: (object | string)[],
+  env: Record<string, string> = {},
+) {
+  if (!step?.run || !step.env)
+    throw new Error(`gates.yml has no step '${STEP}'`);
+  const dir = join(scratch, String(cases++));
+  const answers = { runs, jobs: jobsAnswers };
+  const bin = writeFakeGh(dir, answers);
   const script = join(dir, "step.sh");
   writeFileSync(script, step.run);
   const result = Bun.spawnSync(["bash", "-e", script], {
     env: {
       PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
       MIRROR: step.env.MIRROR ?? "",
+      RUNS_JQ: step.env.RUNS_JQ ?? "",
       DEADLINE_SECONDS: step.env.DEADLINE_SECONDS ?? "",
       GRACE_SECONDS: step.env.GRACE_SECONDS ?? "",
       POLL_SECONDS: "0",
@@ -144,6 +233,34 @@ for (const page of paginate && answer.pages ? answer.pages : [answer]) {
   };
 }
 
+function probe(runs: (object | string)[], verdict: object | string) {
+  if (!probeStep?.run || !probeStep.env)
+    throw new Error("gates.yml has no mirror probe");
+  const dir = join(scratch, String(cases++));
+  const bin = writeFakeGh(dir, { runs, jobs: [verdict] });
+  const output = join(dir, "github-output");
+  const script = join(dir, "probe.sh");
+  writeFileSync(script, probeStep.run);
+  const result = Bun.spawnSync(["bash", "-e", script], {
+    env: {
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      ...probeStep.env,
+      GH_TOKEN: "token",
+      HEAD_SHA: "a".repeat(40),
+      SELF: String(SELF),
+      PR: String(PR),
+      GITHUB_REPOSITORY: "owner/repo",
+      GITHUB_OUTPUT: output,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return {
+    result,
+    output: existsSync(output) ? readFileSync(output, "utf8") : "",
+  };
+}
+
 test("jq is installed, as the fake gh needs it to apply the step's filters", () =>
   expect(Bun.which("jq")).not.toBeNull());
 
@@ -167,6 +284,40 @@ test("the step's marker is the start of the name run-name gives a mirror run", (
   expect(mirrorName?.startsWith(realName ?? "")).toBe(false);
 });
 
+test("the short path checks the probe's attempt again on the required runner", () => {
+  const completed = run(100, "completed");
+  for (const [runs, verdict, exit] of [
+    [[listing(completed)], "success", 0],
+    [[listing(completed, run(101, "in_progress"))], "success", 1],
+    [[listing({ ...completed, run_attempt: 2 })], "success", 1],
+    [[listing(completed)], "failure", 1],
+    [
+      [listing(completed), listing(completed, run(101, "in_progress"))],
+      "success",
+      1,
+    ],
+  ] as const) {
+    const { result } = mirror([...runs], [jobs(verdict)], {
+      PASSED_RUN: "100 1 completed",
+    });
+    expectSpawnExit(
+      result,
+      exit,
+      "the queued job revalidates the probe result",
+    );
+  }
+});
+
+test("the short path tolerates transient failures at every API read", () => {
+  const completed = listing(run(100, "completed"));
+  const { result } = mirror(
+    [FAIL, FAIL, completed, FAIL, FAIL, completed],
+    [FAIL, FAIL, jobs("success")],
+    { PASSED_RUN: "100 1 completed" },
+  );
+  expectSpawnExit(result, 0, "each read recovers within its retry budget");
+});
+
 test("it reads every page of runs", () => {
   const { result, calls } = mirror(
     [
@@ -180,7 +331,9 @@ test("it reads every page of runs", () => {
     [jobs("failure")],
   );
   expectSpawnExit(result, 1, "the only real run is on the second page");
-  expect(calls.at(-1)).toContain("/actions/runs/100/jobs");
+  expect(calls.find((call) => call.includes("/jobs?"))).toContain(
+    "/actions/runs/100/jobs",
+  );
 });
 
 test("it repeats only this pull request's runs", () => {
@@ -194,7 +347,9 @@ test("it repeats only this pull request's runs", () => {
     [jobs("failure")],
   );
   expectSpawnExit(other.result, 1, "another pull request's newer passing run");
-  expect(other.calls.at(-1)).toContain("/actions/runs/100/jobs");
+  expect(other.calls.find((call) => call.includes("/jobs?"))).toContain(
+    "/actions/runs/100/jobs",
+  );
   for (const [what, prs] of [
     ["a run linked to no pull request, as a fork's is", []],
     ["a run linked to several, as on a commit that heads several", [PR, 436]],
@@ -249,7 +404,9 @@ test("it repeats the newest real run, never a mirror run or itself", () => {
     1,
     "the newest real run failed, older and mirror runs passed",
   );
-  expect(calls.at(-1)).toContain("/actions/runs/100/jobs");
+  expect(calls.find((call) => call.includes("/jobs?"))).toContain(
+    "/actions/runs/100/jobs",
+  );
 });
 
 test("it waits for a real run in flight", () => {
@@ -264,7 +421,7 @@ test("it waits for a real run in flight", () => {
   expectSpawnExit(result, 0, "the run completed on the third read");
   expect(
     calls.filter((c) => c.includes("/workflows/gates.yml/runs")).length,
-  ).toBe(3);
+  ).toBe(4);
 });
 
 test("it fails when no real run appears within the grace period", () => {
@@ -290,6 +447,18 @@ test("three failed reads in a row fail it; fewer do not", () => {
     [FAIL, jobs("success")],
   );
   expectSpawnExit(recovering.result, 0, "two failed reads, then answers");
+});
+
+test("three failed jobs reads fail it even when the listings succeed", () => {
+  const result = mirror(
+    [listing(run(100, "completed"))],
+    [FAIL, FAIL, FAIL, jobs("success")],
+  );
+  expectSpawnExit(result.result, 1, "three failed jobs reads");
+  expect(result.out).toContain("three API reads in a row failed");
+  expect(result.calls.filter((call) => call.includes("/jobs?"))).toHaveLength(
+    3,
+  );
 });
 
 test("it fails at its deadline while the real run is still running", () => {

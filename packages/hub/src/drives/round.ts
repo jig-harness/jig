@@ -1,0 +1,233 @@
+// Scope: whether a pull request that the Hub looks after gets another round of
+// repair, and what that one round answers. The facts come from one moment of
+// the database, so the offer and the claim can each decide it again.
+import {
+  headChecks,
+  type PullCheck,
+  type PullReadinessFacts,
+  type ReviewPoint,
+} from "../core/pull-readiness.ts";
+
+/** After this many rounds that resolve a conflict, or this many that answer a
+ * review or checks, a person takes over. */
+export const MAX_ROUNDS = 5;
+/** So do this many rounds in a row that left the head where it was. */
+const MAX_IDLE_ROUNDS = 2;
+/** The most that one work order can name. */
+const MAX_POINTS = 50;
+const MAX_CHECKS = 64;
+
+/** What one round is bound to and answers. An offer keeps it, so it never
+ * changes while the round runs. */
+export interface DriveRound {
+  readonly task: "conflict.resolve" | "review.respond" | "ci.repair";
+  readonly repo: string;
+  readonly prNumber: number;
+  readonly branch: string;
+  readonly headSha: string;
+  readonly baseSha: string;
+  readonly baseBranch?: string;
+  readonly points: readonly ReviewPoint[];
+  readonly checks: readonly Pick<PullCheck, "id" | "name" | "app">[];
+}
+
+export interface RoundFacts {
+  readonly pull: Pick<
+    DriveRound,
+    "repo" | "prNumber" | "branch" | "headSha" | "baseSha" | "baseBranch"
+  >;
+  readonly isOpen: boolean;
+  readonly isDraft: boolean;
+  /** Held or stopped by a person, or by its label. */
+  readonly held: boolean;
+  /** The earlier dispatcher line may still work on it. */
+  readonly elsewhere: boolean;
+  /** An attempt on the pull request or on the work that opened it is open. */
+  readonly working: boolean;
+  /** Nobody knows yet how an effect of theirs ended. */
+  readonly unsettled: boolean;
+  /** Absent without a complete and recent read of this very comparison. */
+  readonly readiness?: PullReadinessFacts;
+  /** The highest revision of each point that a reply of Jig's answers. */
+  readonly answered: ReadonlyMap<string, number>;
+  /** What each earlier round was bound to, oldest first. */
+  readonly rounds: readonly Pick<DriveRound, "task" | "headSha" | "baseSha">[];
+}
+
+export type RoundWait =
+  | "working"
+  | "unsettled"
+  | "evidence"
+  | "checks"
+  | "reviewer"
+  | "comparison-refused"
+  | "earlier-line";
+export type RoundDecision =
+  /** Nothing asks for a round, or nobody may start one. */
+  | { readonly kind: "none" }
+  | { readonly kind: "wait"; readonly reason: RoundWait }
+  | {
+      readonly kind: "person";
+      readonly reason: "round-limit" | "no-progress";
+    }
+  | { readonly kind: "round"; readonly round: DriveRound };
+
+const NONE: RoundDecision = { kind: "none" };
+
+/** An offer and its claim both check the lifetime of the permission that
+ * qualified a comment, even when the rest of the pull read is still fresh. */
+export function reviewEvidenceAt(
+  readiness: PullReadinessFacts,
+  nowMs: number,
+): PullReadinessFacts {
+  const { points, reviewPermissionPoints } = readiness;
+  if (!points || !reviewPermissionPoints?.length) return readiness;
+  const current = new Map(points.map((point) => [point.id, point]));
+  let skipped = readiness.reviewPermissionSkipped;
+  for (const { id, revision, expiresAtMs } of reviewPermissionPoints) {
+    if (expiresAtMs <= nowMs) skipped = true;
+    else current.set(id, { id, revision });
+  }
+  return {
+    ...readiness,
+    points: [...current.values()].sort((one, other) =>
+      one.id < other.id ? -1 : 1,
+    ),
+    ...(skipped ? { reviewPermissionSkipped: true } : {}),
+  };
+}
+
+/** Why the head is not finished yet. A reviewer may leave a draft alone. */
+function unfinished(
+  head: NonNullable<ReturnType<typeof headChecks>>,
+  isDraft: boolean,
+): RoundWait | undefined {
+  const { required, reviewers, missing, expectsReviewer } = head;
+  if (reviewers.some(({ status }) => status === "pending")) return "reviewer";
+  if (missing.length || required.some(({ status }) => status === "pending"))
+    return "checks";
+  return expectsReviewer && !reviewers.length && !isDraft
+    ? "reviewer"
+    : undefined;
+}
+
+/** The required checks that ended red. The reviewer's own check is answered
+ * through its threads. */
+const failedChecks = ({
+  required,
+  reviewers,
+}: NonNullable<ReturnType<typeof headChecks>>) =>
+  required.filter(
+    (check) => check.status === "failed" && !reviewers.includes(check),
+  );
+
+/** How many of these rounds do the same kind of work as `task`. A busy base
+ * then cannot use up the rounds that a review still needs. */
+export const roundsLike = (
+  task: DriveRound["task"],
+  rounds: RoundFacts["rounds"],
+) =>
+  rounds.filter(
+    (round) =>
+      (round.task === "conflict.resolve") === (task === "conflict.resolve"),
+  ).length;
+
+/** Every round counts toward a first limit, so a busy base cannot start them
+ * without end. A conflict round that a newer base overtook left the head as it
+ * was through no fault of its own, so it does not count as idle. */
+function limitOf({ rounds, pull }: RoundFacts, task: DriveRound["task"]) {
+  if (roundsLike(task, rounds) >= MAX_ROUNDS) return "round-limit" as const;
+  const last = rounds.slice(-MAX_IDLE_ROUNDS);
+  return last.length === MAX_IDLE_ROUNDS &&
+    last.every(
+      ({ task, headSha, baseSha }) =>
+        headSha === pull.headSha &&
+        (task !== "conflict.resolve" || baseSha === pull.baseSha),
+    )
+    ? ("no-progress" as const)
+    : undefined;
+}
+
+/** What has to end before anything else may push to the pull request. */
+function occupied({
+  working,
+  unsettled,
+  elsewhere,
+}: RoundFacts): RoundWait | undefined {
+  if (working) return "working";
+  if (unsettled) return "unsettled";
+  return elsewhere ? "earlier-line" : undefined;
+}
+
+export function nextRound(facts: RoundFacts): RoundDecision {
+  const { isOpen, held, readiness, answered } = facts;
+  if (!isOpen || held) return NONE;
+  const other = occupied(facts);
+  if (other) return { kind: "wait", reason: other };
+  // The policy names the labels that hold a pull request.
+  if (!readiness?.policy) return { kind: "wait", reason: "evidence" };
+  // The forge runs no checks for a pull request that it cannot merge, so this
+  // comes first and waits for none.
+  if (readiness.mergeable === "CONFLICTING") {
+    const limit = limitOf(facts, "conflict.resolve");
+    return limit
+      ? { kind: "person", reason: limit }
+      : {
+          kind: "round",
+          round: {
+            task: "conflict.resolve",
+            ...facts.pull,
+            points: [],
+            checks: [],
+          },
+        };
+  }
+  const head = headChecks(readiness);
+  if (!readiness.points || !head) return { kind: "wait", reason: "evidence" };
+  const points = readiness.points
+    .filter(({ id, revision }) => revision > (answered.get(id) ?? 0))
+    .slice(0, MAX_POINTS);
+  const checks = failedChecks(head)
+    .slice(0, MAX_CHECKS)
+    .map(({ id, name, app }) => ({ id, name, app }));
+  if (!points.length && !checks.length) return NONE;
+  const reason = unfinished(head, facts.isDraft);
+  if (reason) return { kind: "wait", reason };
+  const task = points.length ? "review.respond" : "ci.repair";
+  const limit = limitOf(facts, task);
+  if (limit) return { kind: "person", reason: limit };
+  return { kind: "round", round: { task, ...facts.pull, points, checks } };
+}
+
+/** Whether more work on the pull request may still come by itself: an attempt
+ * runs, a round is due or waits, or the checks of its head are not all over. */
+export function inRepair(facts: RoundFacts, decision: RoundDecision): boolean {
+  if (facts.working || decision.kind === "round" || decision.kind === "wait")
+    return true;
+  if (!facts.isOpen || facts.held || decision.kind === "person") return false;
+  const head = facts.readiness && headChecks(facts.readiness);
+  return (
+    !!head &&
+    (head.missing.length > 0 ||
+      [...head.required, ...head.reviewers].some(
+        ({ status }) => status === "pending",
+      ))
+  );
+}
+
+/** Whether a round has nothing left to repair: the forge can merge the same two
+ * commits after all, or each of the checks it only repairs passed without it. */
+export function repairedItself(
+  { task, checks }: DriveRound,
+  readiness: PullReadinessFacts,
+): boolean {
+  if (task === "conflict.resolve") return readiness.mergeable === "MERGEABLE";
+  if (task !== "ci.repair") return false;
+  const required = headChecks(readiness)?.required ?? [];
+  return checks.every(({ name, app }) => {
+    const now = required.filter(
+      (check) => check.name === name && check.app === app,
+    );
+    return now.length > 0 && now.every(({ status }) => status === "passed");
+  });
+}

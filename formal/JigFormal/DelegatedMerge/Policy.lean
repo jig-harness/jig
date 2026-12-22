@@ -1,7 +1,7 @@
 /-
   Delegated Merge Admission Policy Model (ADR-0030)
-  Pure Lean 4 specification of `plugin/dispatch/lib/merge-policy.ts`
-  and `plugin/dispatch/lib/merge-policy-checks.ts`.
+  Pure Lean 4 specification of `merge-policy.ts` and
+  `merge-policy-checks.ts` of the dispatcher in the released plugin on `main`.
   Zero external dependencies (Init only).
 -/
 namespace JigFormal.DelegatedMerge.Policy

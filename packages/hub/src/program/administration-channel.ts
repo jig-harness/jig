@@ -1,0 +1,314 @@
+// Scope: the running Hub's local administration socket. Only the operating
+// system account that runs the Hub can open its directory, and no listener
+// address reaches it. A second process must not open the storage itself: that
+// would fence the Hub it means to administer.
+import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { createServer, type IncomingMessage } from "node:http";
+import { join } from "node:path";
+import { type HostScope, isHostScope } from "@jig/protocol/contract";
+import { NotShown } from "../effects/administration.ts";
+import type { Administration } from "../identity/index.ts";
+import { quarantineEnd } from "../server/quarantine.ts";
+import { RequestRefusal } from "../server/refusal.ts";
+import {
+  type Input,
+  InvalidCommand,
+  RefusedCommand,
+  text,
+} from "./administration-input.ts";
+import type { Dispatch, IssueName } from "./dispatch.ts";
+import { effectCommands } from "./effect-commands.ts";
+import type { RolloutCommands } from "./rollout-commands.ts";
+import type { SourceBindingCommands } from "./source-binding-commands.ts";
+import type { TakeOver } from "./take-over.ts";
+import { viewerCommands } from "./viewer-commands.ts";
+
+const MAX_BODY = 1_048_576;
+
+const administrationDirectory = (databasePath: string) =>
+  `${databasePath}.admin`;
+
+// Each Hub names its socket after its fence token, which only rises, so one
+// that was fenced can neither replace nor remove the socket of its successor.
+const socketTokens = (directory: string) =>
+  readdirSync(directory)
+    .filter((name) => /^\d+$/.test(name))
+    .map(Number);
+
+/** The socket of the Hub that took the fence last. */
+export function administrationSocket(databasePath: string): string {
+  const directory = administrationDirectory(databasePath);
+  return join(directory, String(Math.max(0, ...socketTokens(directory))));
+}
+
+function scopeIn(input: Input): HostScope {
+  if (!isHostScope(input.scope)) throw new InvalidCommand("invalid scope");
+  return input.scope;
+}
+
+/** What the commands act on. */
+export type Operations = Administration & {
+  readonly dispatch?: Dispatch;
+  readonly takeOver?: TakeOver;
+  readonly bindings?: SourceBindingCommands | undefined;
+  readonly rollout?: RolloutCommands;
+  readonly modelPerformance?: () => unknown;
+};
+
+const ISSUE = /^([a-z0-9._-]+\/[a-z0-9._-]+)#([1-9]\d{0,8})$/;
+
+function numbered(value: string): IssueName | undefined {
+  const [, repo, number] = ISSUE.exec(value.toLowerCase()) ?? [];
+  return repo && number ? { repo, number } : undefined;
+}
+
+function nameIn(input: Input, field: string, what: string): IssueName {
+  const name = numbered(text(input, field));
+  if (!name)
+    throw new InvalidCommand(
+      `name the ${what} as <owner>/<repository>#<number>`,
+    );
+  return name;
+}
+
+const KEY = /^[A-Za-z][A-Za-z0-9]*-[1-9]\d*$/;
+
+/** The issue that a person names for a pull request: one of the same
+ * repository, or the key that its tracker gives it. */
+function issueBehind(input: Input, repo: string): string | undefined {
+  if (input.issue === undefined) return undefined;
+  const named = text(input, "issue");
+  if (KEY.test(named)) return named.toUpperCase();
+  const issue = numbered(named);
+  if (issue?.repo !== repo)
+    throw new InvalidCommand(
+      "name the issue as <owner>/<repository>#<number> in the repository of the pull request, or by its tracker key",
+    );
+  return issue.number;
+}
+
+const noSource = () =>
+  new RefusedCommand("not-bound", "no GitHub issue source is configured");
+
+function bindingsOf({ bindings }: Operations): SourceBindingCommands {
+  if (!bindings)
+    throw new RefusedCommand("not-found", "the configuration has no sources");
+  return bindings;
+}
+
+const commands: Readonly<
+  Record<string, (operations: Operations, input: Input) => unknown>
+> = {
+  ...viewerCommands,
+  "model-performance": (operations) => {
+    if (!operations.modelPerformance)
+      throw new InvalidCommand("unknown command");
+    return operations.modelPerformance();
+  },
+  dispatch: (operations, input) => {
+    if (!operations.dispatch) throw noSource();
+    return operations.dispatch(nameIn(input, "issue", "issue"));
+  },
+  "take-over": (operations, input) => {
+    if (!operations.takeOver) throw noSource();
+    const pull = nameIn(input, "pull", "pull request");
+    const issue = issueBehind(input, pull.repo);
+    return operations.takeOver({
+      ...pull,
+      actor: text(input, "actor"),
+      ...(issue === undefined ? {} : { issue }),
+    });
+  },
+  ...effectCommands,
+  "bind-source-bind": (operations, input) =>
+    bindingsOf(operations).bind(text(input, "target"), text(input, "actor")),
+  "bind-source-remove": (operations, input) =>
+    bindingsOf(operations).remove(text(input, "target"), text(input, "actor")),
+  "bind-source-read": (operations, input) =>
+    bindingsOf(operations).read(text(input, "target")),
+  "bind-source-list": (operations) => bindingsOf(operations).list(),
+  "bind-source-confirm": (operations, input) =>
+    bindingsOf(operations).confirm(text(input, "target"), text(input, "actor")),
+  "bind-source-to-registry": (operations, input) =>
+    bindingsOf(operations).toRegistry(
+      text(input, "target"),
+      text(input, "actor"),
+    ),
+  "bind-source-from-registry": (operations, input) =>
+    bindingsOf(operations).fromRegistry(
+      text(input, "target"),
+      text(input, "actor"),
+      input.withoutOutsideCheck === true,
+    ),
+  rollout: (operations, input) => {
+    if (!operations.rollout) throw new InvalidCommand("unknown command");
+    return operations.rollout(input);
+  },
+  joins: (operations) => operations.joins(),
+  hosts: (operations) => operations.hosts(),
+  approve: async (operations, input) => {
+    const { status, attempts, ...approved } = await operations.approve({
+      userCode: text(input, "userCode"),
+      keyFingerprint: text(input, "keyFingerprint"),
+      encryptionKeyFingerprint: text(input, "encryptionKeyFingerprint"),
+      ownerEligible: input.ownerEligible === true,
+      actor: text(input, "actor"),
+      ...(input.scope === undefined ? {} : { scope: scopeIn(input) }),
+      ...(input.hostId === undefined
+        ? {}
+        : { rejoinHostId: text(input, "hostId") }),
+    });
+    if (status !== "approved")
+      throw new InvalidCommand(
+        status === "denied"
+          ? "the fingerprints do not match, and the join is now denied"
+          : `the fingerprints do not match (attempt ${attempts})`,
+      );
+    return { status, attempts, ...approved };
+  },
+  "rename-host": (operations, input) => {
+    const label = text(input, "label").trim();
+    if (
+      !label ||
+      Array.from(label).length > 128 ||
+      /[\p{Cc}\p{Cf}]/u.test(label)
+    )
+      throw new InvalidCommand(
+        "host name must contain 1 to 128 printable characters",
+      );
+    return operations.renameHost(text(input, "hostId"), label);
+  },
+  grant: (operations, input) =>
+    operations.changeGrant({
+      hostId: text(input, "hostId"),
+      scope: scopeIn(input),
+      ownerEligible: input.ownerEligible === true,
+      actor: text(input, "actor"),
+    }),
+  "revoke-host": (operations, input) =>
+    operations.revokeHost({
+      hostId: text(input, "target"),
+      actor: text(input, "actor"),
+    }),
+};
+
+/** What gives a host or a viewer something new, work included. A quarantined Hub refuses it,
+ * and still answers what it holds and revokes. */
+const ADMISSIONS = new Set([
+  "approve",
+  "grant",
+  "allow",
+  "token",
+  "dispatch",
+  "take-over",
+]);
+
+class AdmissionsHeld extends Error {}
+
+async function perform(operations: Operations, input: Input) {
+  const { command } = input;
+  const run =
+    typeof command === "string" && Object.hasOwn(commands, command)
+      ? commands[command]
+      : undefined;
+  if (!run) throw new InvalidCommand("unknown command");
+  const quarantine = operations.quarantine();
+  if (quarantine.active && ADMISSIONS.has(String(command)))
+    throw new AdmissionsHeld(
+      `nothing new is admitted until ${quarantineEnd(quarantine)}`,
+    );
+  return await run(operations, input);
+}
+
+async function readCommand(request: IncomingMessage): Promise<Input> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > MAX_BODY) throw new InvalidCommand("command too large");
+    chunks.push(chunk);
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch (cause) {
+    throw new InvalidCommand("command is not JSON", { cause });
+  }
+  if (typeof value !== "object" || value === null)
+    throw new InvalidCommand("command is not a JSON object");
+  return value as Input;
+}
+
+/** What the command line may print. A defect's own message stays in the log. */
+function refusal(error: unknown, onDefect: (cause: unknown) => void) {
+  if (error instanceof InvalidCommand)
+    return { code: "invalid-request", reason: error.message };
+  if (error instanceof RefusedCommand)
+    return { code: error.code, reason: error.message };
+  if (error instanceof AdmissionsHeld)
+    return { code: "quarantine-active", reason: error.message };
+  if (error instanceof NotShown)
+    return { code: "reconciliation-proof-invalid", reason: error.message };
+  if (
+    error instanceof RequestRefusal &&
+    error.failure.code !== "internal-defect"
+  )
+    return { code: error.failure.code, reason: error.failure.reason };
+  onDefect(error);
+  return { code: "internal-defect", reason: "The Hub could not finish" };
+}
+
+/** The caller took the coordinator's fence with this token, so a socket with a
+ * lower one belongs to a Hub that is gone or can no longer decide. */
+export async function openAdministration(
+  {
+    databasePath,
+    instanceId,
+    fenceToken,
+  }: {
+    readonly databasePath: string;
+    readonly instanceId: string;
+    readonly fenceToken: number;
+  },
+  operations: Operations,
+  onDefect: (cause: unknown) => void,
+): Promise<AsyncDisposable> {
+  const directory = administrationDirectory(databasePath);
+  const path = join(directory, String(fenceToken));
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (!lstatSync(directory).isDirectory())
+    throw new InvalidCommand("the administration path is not a directory");
+  chmodSync(directory, 0o700);
+  const server = createServer(async (request, response) => {
+    let body: object;
+    try {
+      const command = await readCommand(request);
+      if (command.instanceId !== instanceId)
+        throw new RequestRefusal("instance-mismatch");
+      body = {
+        ok: true,
+        value: await perform(operations, command),
+      };
+    } catch (error) {
+      body = { ok: false, ...refusal(error, onDefect) };
+    }
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify(body));
+  });
+  const listening = Promise.withResolvers<void>();
+  server.once("error", listening.reject);
+  for (const token of socketTokens(directory))
+    if (token <= fenceToken)
+      rmSync(join(directory, String(token)), { force: true });
+  server.listen(path, listening.resolve);
+  await listening.promise;
+  return {
+    async [Symbol.asyncDispose]() {
+      const closed = Promise.withResolvers<void>();
+      server.close(() => closed.resolve());
+      server.closeAllConnections();
+      await closed.promise;
+      rmSync(path, { force: true });
+    },
+  };
+}

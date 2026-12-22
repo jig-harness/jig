@@ -26,14 +26,15 @@ Without such a runner, ask as in [Asking the user](../SKILL.md#asking-the-user).
 
 ## Dispatched passes
 
-`jig dispatch` starts this skill as a headless pass for an item assigned to
+`jig dispatch` (which runs from `main`'s release until the hosted hub's cutover) starts this skill as a headless pass for an item assigned to
 the factory identity, or an unassigned one from the repository's ready pool
 (`dispatch.pool`), which Step 4a's claim assigns: `/jig:do-item` followed by
 the line `route: rules`, with nobody at the keyboard and nobody to answer while
 it runs. Its prompt says so, and the launch details at its end name the item
-as `Target item: <KEY>`, which is this pass's argument to the skill. It also
-names the `jig dispatch result` commands that record how the pass ended and
-the `jig dispatch report` command for its closing report. In such a pass:
+as `Target item: <KEY>`, which is this pass's argument to the skill. On
+`main`'s release, it also names the `jig dispatch result` commands that record
+how the pass ended and the `jig dispatch report` command for its closing
+report. In such a pass:
 
 - **The route reaches the implementer, not this session**: forward it as
   [claim-and-delegation.md](claim-and-delegation.md#agent-scouts-guidance-gates-and-route-derivation)
@@ -67,11 +68,10 @@ the `jig dispatch report` command for its closing report. In such a pass:
   how far the claim got (nothing written, assigned, or moved to its working
   state), and the tracker refuses every request until the reset, so do not
   re-read the item or finish the transition by hand: the claim run again
-  after the reset repeats every start check (sole assignee, holds,
-  blockers, ancestry, `claim_from`) before it writes. An inherited claim
-  that stopped after it assigned the item, or after it moved it, is refused
-  by those checks on the re-run (the item is no longer unassigned, or no
-  longer in `claim_from`): that refusal is a stop for a person, recorded as
+  after the reset repeats every start check (assignee, state, blockers,
+  `claim_from`) before it writes. A claim that stopped after it moved the
+  item is refused by those checks on the re-run (the item is already in
+  progress): that refusal is a stop for a person, recorded as
   `failed`, because no step here finishes a partial claim. After a successful
   claim the item is this pass's: wait for the reset where the deadline
   allows, else record `failed` as for any other stop.
@@ -97,7 +97,11 @@ the `jig dispatch report` command for its closing report. In such a pass:
   repeated for each member refused: only those members are held, and the
   rest of the batch is launched again without them. A refusal with no
   `updatedAt` (the item could not be read) records plain `failed`.
-  A closing report is narrative only and never quiets a pickup.
+  On `main`'s frozen dispatcher release (`v0.442.5`), a closing report did
+  not quiet a pickup in general, except that a `gates-failed` closing report
+  suppressed relaunches unless red-base recovery applied; on `hub-1.0`, the
+  hosted Hub uses structured work results rather than `pickup-relaunch`
+  closing reports.
 - **Never pick on the person's behalf** to finish unattended: a question
   the pass cannot settle from the repository's rules is the person's.
 - **The pass has a deadline** (`dispatch.pickup_deadline`, 3 hours by
@@ -220,11 +224,6 @@ the `jig dispatch report` command for its closing report. In such a pass:
   the tree's edits that belong to the item, push the branch, then go on
   from where the work stands (validation, the pre-PR review, the pull
   request and its drive) and record how it ended.
-- **The process dispatcher starts a pickup's first drive.** When the arm
-  script answers `owed`, record `done --pr <number>` and give the line the
-  next step in the closing report. The dispatcher reads that handoff after
-  the pickup ends and admits the first drive through its own account and
-  launch checks.
 - **A drive the pass cannot arm is handed off, not dropped.** When the arm
   script answers `spawn`, the pass cannot start the drive itself and
   first checks `drives.ts` for one on this pull request. With none, it
@@ -240,26 +239,25 @@ the `jig dispatch report` command for its closing report. In such a pass:
   gives (what the run concluded, the next step and who takes it, the
   question and its framed decision when a person must decide, why it fell
   short when it did, and references as evidence, never contents), to a
-  file, and record it with the `jig dispatch report` command the prompt
-  names. When the command refuses the report, fix what it names and run it
+  file, and record it with the `jig dispatch report` command (on `main`'s
+  release) the prompt names. When the command refuses the report, fix what it names and run it
   again; the last report it takes stands, and it never changes the result.
 
 ## Scripts reference
 
 | Script | Purpose | Input | Output |
 |--------|---------|-------|--------|
-| `get_issue.ts` | Fetch an issue | Issue key | JSON with details and sub-issue analysis |
-| `list_comments.ts` | Fetch an issue's comments; with `--verified`, the tracker port's write-verified comment facts (`trusted`, `unverifiedAuthority`, `authorRepositoryWriter`, `editedAt`, `url`, ...), which Step 5a reads an epic's verdict and waiver from | Issue key, optional `--verified` | JSON array of `{ body, createdAt, author, authorAssociation, trustedAuthor }`, or with `--verified` of the port's comment facts |
-| `tracker.ts` | Tracker operations: `start` (queue existing items for the factory identity or a served person), `children`, `transition` (`--post-merge` for the post-merge rule), `comment`, `footprint` (read; write with `--input`), the configured `states` and `labels`, and the `post-merge` policy | `start` requires `--to <factory\|identity>`, accepts keys or `--stdin`, and supports `--no-wait`; other operations take an issue key and their documented arguments | Operation result; `start` prints per-item JSON results |
-| `write-footprint.ts` | Record an item's predicted footprint: the pickup's, the footprint scout's, or `file-issue`'s from a diff | Issue key, `--source <pickup\|scout\|filing>`, `--paths <file>` or `--diff`, optional `--base <ref>` and `--dry-run` | JSON summary of the written record (the payload with `--dry-run`); exit `3` when no path was named, nothing written |
-| `determine_type.ts` | Derive an issue's work type and its depth-table row | Issue JSON (path or `-`) | JSON `{ type, evidence, depth }` |
-| `determine_agent.ts` | Route an issue to an agent and its scouts, and list its guidance and review gates | Issue JSON (path or `-`) | JSON with agent, scouts, guidance and gates |
-| `determine_route.ts` | Derive the implementer's route: agent, complexity tier (from type, size and complex flags), effort, the runtime's model, and the reasons | Issue JSON (path or `-`) | JSON `{ agent, type, size, tier, effort, model, runtime_model, runtime_effort, runtime, declared, fields, reasons }` |
-| `select_scout_finding.ts` | Pick the newest Scout Findings comment and judge freshness | Comments JSON (`--input` or stdin), `--git-head` or `--current-hash` | JSON decision (`reuse`/`rerun`/`run`) |
-| `select_execution_issue.ts` | Read an epic's Execution Plan and list eligible sub-issues | Selection JSON (`--input` or stdin) | JSON `{ present, eligible, gates, mergeConflicts }` |
-| `reconcile_parent_status.ts` | Decide a parent's status from its sub-issues | `ReconcileInput` JSON (`--input` or stdin) | JSON decision (`verdict`, `parentState`, `parentStateName`, `reason`) |
-| `linked-pr.ts` | Read whether each item's linked pull request merged, for the roll-up under a shared review name (Step 5a) | One or more issue keys | JSON `{ "<KEY>": { pullRequest, pulls, reason } }`, `pullRequest` one of `merged`, `open`, `none`, `unreadable` |
-| `pr-plan.ts` | Apply the pull-request policy: a branch name and the base to cut it from, or the plan for opening the current branch's PR | `branch --issue "<KEY>" --title <title> [--issue-json <file>]`, or `open [--issue "<KEY>"] [--issue-json <file>] [--stack-on <branch>] [--accept-oversize <reason>]` | Branch name and base, or the plan (text or `--json`); exit `3` when the policy refuses |
-| `intent-chain.ts` | Write the Refocus intent-chain snapshot (Step 3.5); `--clear-session` removes this session's copy | `IntentChainInput` JSON (stdin or `--input`); nothing with `--clear-session` | Snapshot files and a JSON summary (`path`, `sessionPath`, `pickupId`, `chars`, `arm`, `truncated`, `pointerErrors`); with `--clear-session`, `{ sessionPath, removed }` |
+| `do-item get_issue` | Fetch an issue | Issue key | JSON with details and sub-issue analysis |
+| `do-item list_comments` | Fetch an issue's comments; with `--verified`, the tracker port's write-verified comment facts (`trusted`, `unverifiedAuthority`, `authorRepositoryWriter`, `editedAt`, `url`, ...), which Step 5a reads an epic's verdict and waiver from | Issue key, optional `--verified` | JSON array of `{ body, createdAt, author, authorAssociation, trustedAuthor }`, or with `--verified` of the port's comment facts |
+| `do-item tracker` | Tracker operations: `start` (queue existing items for the factory identity or a served person), `children`, `transition` (`--post-merge` for the post-merge rule), `comment`, `footprint` (read; write with `--input`), the configured `states` and `labels`, and the `post-merge` policy | `start` requires `--to <factory\|identity>`, accepts keys or `--stdin`, and supports `--no-wait`; other operations take an issue key and their documented arguments | Operation result; `start` prints per-item JSON results |
+| `do-item write-footprint` | Record an item's predicted footprint: the pickup's, the footprint scout's, or `file-issue`'s from a diff | Issue key, `--source <pickup\|scout\|filing>`, `--paths <file>` or `--diff`, optional `--base <ref>` and `--dry-run` | JSON summary of the written record (the payload with `--dry-run`); exit `3` when no path was named, nothing written |
+| `do-item determine_type` | Derive an issue's work type and its depth-table row | Issue JSON (path or `-`) | JSON `{ type, evidence, depth }` |
+| `do-item determine_agent` | Route an issue to an agent and its scouts, and list its guidance and review gates | Issue JSON (path or `-`) | JSON with agent, scouts, guidance and gates |
+| `do-item determine_route` | Derive the implementer's route: agent, complexity tier (from type, size and complex flags), effort, the runtime's model, and the reasons | Issue JSON (path or `-`) | JSON `{ agent, type, size, tier, effort, model, runtime_model, runtime_effort, runtime, declared, fields, reasons }` |
+| `do-item select_scout_finding` | Pick the newest Scout Findings comment and judge freshness | Comments JSON (`--input` or stdin), `--git-head` or `--current-hash` | JSON decision (`reuse`/`rerun`/`run`) |
+| `do-item select_execution_issue` | Read an epic's Execution Plan and list eligible sub-issues | Selection JSON (`--input` or stdin) | JSON `{ present, eligible, gates, mergeConflicts }` |
+| `do-item reconcile_parent_status` | Decide a parent's status from its sub-issues | `ReconcileInput` JSON (`--input` or stdin) | JSON decision (`verdict`, `parentState`, `parentStateName`, `reason`) |
+| `do-item linked-pr` | Read whether each item's linked pull request merged, for the roll-up under a shared review name (Step 5a) | One or more issue keys | JSON `{ "<KEY>": { pullRequest, pulls, reason } }`, `pullRequest` one of `merged`, `open`, `none`, `unreadable` |
+| `do-item pr-plan` | Apply the pull-request policy: a branch name and the base to cut it from, or the plan for opening the current branch's PR | `branch --issue "<KEY>" --title <title> [--issue-json <file>]`, or `open [--issue "<KEY>"] [--issue-json <file>] [--stack-on <branch>] [--accept-oversize <reason>]` | Branch name and base, or the plan (text or `--json`); exit `3` when the policy refuses |
+| `do-item intent-chain` | Write the Refocus intent-chain snapshot (Step 3.5); `--clear-session` removes this session's copy | `IntentChainInput` JSON (stdin or `--input`); nothing with `--clear-session` | Snapshot files and a JSON summary (`path`, `sessionPath`, `pickupId`, `chars`, `arm`, `truncated`, `pointerErrors`); with `--clear-session`, `{ sessionPath, removed }` |
 | `<skill-dir>/../../shared/spec/resolve.ts` | Resolve the requirements, acceptance criteria, tasks and verification commands the issue carries or links (Step 1) | Issue JSON (`--input` or stdin), optional `--summary` | JSON `{ sources, requirements, acceptance, tasks, verification, unresolved }`, or with `--summary` as text: the counts, every requirement, criterion, task and verification command with its key and text, the sources and the unresolved references |
-| `<skill-dir>/../../shared/worker-delegation.ts` | Decide whether read-only scouts run on the host's `scout` worker role (`admit`), and read a finished `jig worker run` into the answers to read and the briefs to run natively (`settle`) | `admit --role --dir [--model] [--briefs]`; `settle --role <role> [--model <resolved>] --manifest --exit --brief...` | JSON decision (`use`, `retry`, `code`, `reason`, `shell_timeout_ms`) or settlement (`outcome`, `retry`, `answers`, `native`); `retry` is always `false`, and refusals forbid retry and fall back natively; exit `2` on usage |

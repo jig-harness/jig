@@ -100,19 +100,17 @@ interface Context {
 }
 const context = new AsyncLocalStorage<Context>();
 // A harness may provide fixture storage before loading any installed plugin
-// copy. The global symbol makes that dependency common to copies in one realm.
-const defaultPathKey = Symbol.for("jig.outbound-ledger.default-path");
-const dependencies = globalThis as typeof globalThis & {
-  [defaultPathKey]?: string;
-};
+// copy. The global name makes that dependency common to copies in one realm.
+declare global {
+  var __jigDefaultLedgerPath: string | undefined;
+}
 /** Supply default storage without changing the home directory; null restores machine storage. */
 export function setDefaultLedgerPath(path: string | null): void {
-  if (path === null) delete dependencies[defaultPathKey];
-  else dependencies[defaultPathKey] = path;
+  globalThis.__jigDefaultLedgerPath = path ?? undefined;
 }
 /** The budget database this process writes: the machine's, or the storage a harness supplied. */
 export function defaultLedgerPath(): string {
-  return dependencies[defaultPathKey] ?? budgetPath();
+  return globalThis.__jigDefaultLedgerPath ?? budgetPath();
 }
 
 /** The budget database a write in this context goes to: a test's isolated one (`withLedgerPath`), else `defaultLedgerPath`. */

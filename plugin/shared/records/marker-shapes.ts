@@ -52,18 +52,6 @@ export const ANSWER_PAYLOAD_SHAPE = s.object({
   via: s.optional(s.unknown()),
 });
 
-/** A rearm request binds the label to a stopped ledger or the head of an initial arm. */
-export const REARM_REQUEST_PAYLOAD_SHAPE = s.object({
-  label: s.string(),
-  stopComment: s.nullable(s.integer()),
-  armHead: s.optional(s.unknown()),
-  requestId: s.optional(s.unknown()),
-  reason: s.optional(s.unknown()),
-  needsPerson: s.optional(s.unknown()),
-  failureStop: s.optional(s.unknown()),
-  failureGeneration: s.optional(s.unknown()),
-});
-
 const SHA256_DIGEST = s.string({ pattern: "^sha256:[0-9a-f]{64}$" });
 const COMMIT_SHA = s.string({ pattern: "^[0-9a-f]{7,64}$" });
 

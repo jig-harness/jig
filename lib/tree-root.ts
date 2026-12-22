@@ -52,6 +52,8 @@ export interface StartError {
 export interface Ended {
   /** The command's exit code, or the process's own when it was killed. */
   code: number;
+  /** The signal that stopped the command, when the root saw one end it; `code` is then 128 plus its number. */
+  signalCode?: string | undefined;
   /** False when the process ended before it reported the command's code. */
   reported: boolean;
   /** Set when the tree root could not start the command, so it never ran. */
@@ -236,6 +238,33 @@ export interface Rooted<
   release(): void;
 }
 
+/** How often a grace lets pending output and exits be delivered. */
+export const GRACE_TURN_MS = 100;
+
+/**
+ * Call `expire` after `ms` in which this thread could have seen what it is
+ * waiting for, and return the function that stops the wait. A caller can
+ * block the thread for longer than the whole grace, and a single timer would
+ * then fire before the output or the exit that arrived meanwhile is
+ * delivered. The grace is counted in short turns instead, each started by the
+ * one before, so the event loop delivers what is pending between any two.
+ * One turn more than `ms` holds follows the last, for what arrived while that
+ * one was blocked. Every turn counts, however late, so the wait always ends.
+ */
+export function afterGrace(ms: number, expire: () => void): () => void {
+  let left = Math.ceil(ms / GRACE_TURN_MS) + 1;
+  let timer: ReturnType<typeof setTimeout>;
+  const turn = (): void => {
+    timer = setTimeout(() => {
+      left -= 1;
+      if (left > 0) turn();
+      else expire();
+    }, GRACE_TURN_MS);
+  };
+  turn();
+  return () => clearTimeout(timer);
+}
+
 /**
  * Spawn `argv` as the transient root of its own process tree, and return the
  * handle that owns it. `timeoutSec` is the deadline, validated before
@@ -268,7 +297,8 @@ export function spawnRooted<
     );
   forwardSignals();
   const report = Promise.withResolvers<
-    { exitCode: number } | { startError: StartError }
+    | { exitCode: number; signalCode?: string | undefined }
+    | { startError: StartError }
   >();
   const child = Bun.spawn([process.execPath, import.meta.path, ...argv], {
     ...spawned,
@@ -277,7 +307,13 @@ export function spawnRooted<
     ipc: (message: unknown) => {
       if (!isRecord(message)) return;
       if (typeof message.exitCode === "number")
-        report.resolve({ exitCode: message.exitCode });
+        report.resolve({
+          exitCode: message.exitCode,
+          signalCode:
+            typeof message.signalCode === "string"
+              ? message.signalCode
+              : undefined,
+        });
       else if (
         isRecord(message.startError) &&
         typeof message.startError.message === "string"
@@ -322,7 +358,11 @@ export function spawnRooted<
       abandoned.promise,
       report.promise.then((message) =>
         "exitCode" in message
-          ? { code: message.exitCode, reported: true }
+          ? {
+              code: message.exitCode,
+              signalCode: message.signalCode,
+              reported: true,
+            }
           : {
               code: 127,
               reported: false,
@@ -339,16 +379,16 @@ export function spawnRooted<
     },
     rootExited: async () => {
       if (exited(child)) return true;
-      let grace: ReturnType<typeof setTimeout> | undefined;
+      let stop: (() => void) | undefined;
       try {
         return await Promise.race([
           child.exited.then(() => true),
           new Promise<boolean>((settle) => {
-            grace = setTimeout(() => settle(false), KILL_GRACE_MS);
+            stop = afterGrace(KILL_GRACE_MS, () => settle(false));
           }),
         ]);
       } finally {
-        clearTimeout(grace);
+        stop?.();
       }
     },
     cleanupError: () => entry.cleanupError,
@@ -367,7 +407,8 @@ export const DRAIN_GRACE_MS = 2_000;
  * `DRAIN_GRACE_MS` after `ended`: a descendant that detached itself is
  * outside the tree's group, can inherit the pipe, and can keep it open after
  * the command it belongs to has ended, so a read that waited for it would
- * never complete. When the grace has passed, the read end is closed, so a
+ * never complete. Time in which the caller blocked this thread is not counted
+ * (`afterGrace`). When the grace has passed, the read end is closed, so a
  * descendant that still holds the write end no longer keeps this process.
  *
  * The answer is whether the stream was read to its end: `false` when the
@@ -390,7 +431,7 @@ export async function readWithin(
   // The command may end after the stream errors: the rejection is kept for
   // the race below rather than reported as unhandled.
   void drained.catch(() => undefined);
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop: (() => void) | undefined;
   let expired = false;
   try {
     await ended;
@@ -401,14 +442,14 @@ export async function readWithin(
         () => false,
       ),
       new Promise<boolean>((settle) => {
-        timer = setTimeout(() => {
+        stop = afterGrace(DRAIN_GRACE_MS, () => {
           expired = true;
           settle(false);
-        }, DRAIN_GRACE_MS);
+        });
       }),
     ]);
   } finally {
-    clearTimeout(timer);
+    stop?.();
     // Closing the read end lets this process settle while a descendant
     // still holds the write end.
     if (expired) await reader.cancel().catch(() => undefined);
@@ -436,9 +477,11 @@ async function main(argv: string[]): Promise<number> {
   if (argv.length === 0) throw new UsageError("a command is required");
   let code: number;
   let startError: StartError | undefined;
+  let signalCode: string | undefined;
   try {
     const child = Bun.spawn(argv, { stdio: ["ignore", "inherit", "inherit"] });
     code = await child.exited;
+    if (child.signalCode !== null) signalCode = String(child.signalCode);
   } catch (error) {
     // Without a caller to report to, this process is the command: it ends with it.
     if (!process.send) throw error;
@@ -449,7 +492,7 @@ async function main(argv: string[]): Promise<number> {
     code = 127;
   }
   if (!process.send) return code;
-  process.send(startError ? { startError } : { exitCode: code });
+  process.send(startError ? { startError } : { exitCode: code, signalCode });
   // Stay alive as the tree's root until the caller ends the tree, or leaves.
   const alive = setInterval(() => undefined, 60_000);
   process.on("disconnect", () => clearInterval(alive));

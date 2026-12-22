@@ -10,7 +10,7 @@ import type {
   Context,
   RunOptions,
   RunResult,
-} from "../orca-workspace/runner.ts";
+} from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
 
 export const ok = (stdout = ""): RunResult => ({
   status: 0,

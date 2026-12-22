@@ -14,6 +14,7 @@ import {
   unranked,
   type Counts,
 } from "./ratchet.ts";
+import { interpretCommandResult, runAsync } from "./ratchet-fast.ts";
 import { scratch, sh } from "./ratchet-test-support.ts";
 
 const fixtures = join(import.meta.dir, "fixtures");
@@ -67,6 +68,37 @@ describe("parsers", () => {
     expect(parseJsonc("[1, // why\n]")).toEqual([1]);
   });
 });
+
+describe("a command ended by a signal", () => {
+  test.each(["json", "biome-json", "tsc"] as const)(
+    "%s output written before the signal is not a measurement",
+    (format) => {
+      expect(() =>
+        interpretCommandResult(
+          { name: "cut-off", format, command: ["tool"] },
+          {
+            code: null,
+            stdout: "a.ts(1,1): error TS1005: ';' expected.\n",
+            stderr: "",
+          },
+          parseBiome,
+          parseTsc,
+        ),
+      ).toThrow("ended without a status");
+    },
+  );
+});
+
+test.skipIf(process.platform === "win32")(
+  "a command stopped by a signal is run with no status",
+  async () => {
+    const result = await runAsync(
+      ["sh", "-c", "echo partial; kill -KILL $$"],
+      import.meta.dir,
+    );
+    expect(result.code).toBeNull();
+  },
+);
 
 describe("strictness and trailers", () => {
   const tree = scratch("ratchet-strict-");
@@ -272,6 +304,19 @@ describe("strictness and trailers", () => {
     expect([
       ...trailers("noDebugger: upgrade broke it\nbare:\n:no-name\n"),
     ]).toEqual(["noDebugger"]);
+  });
+
+  test("a folded continuation never states a trailer of its own", () => {
+    expect([
+      ...trailers(
+        "other: first\n  noDebugger: tucked inside the first value\nnoDebugger: stated\n",
+      ),
+    ]).toEqual(["other", "noDebugger"]);
+    expect([
+      ...trailers(
+        "other: first\n  noDebugger: tucked inside the first value\n",
+      ),
+    ]).toEqual(["other"]);
   });
 
   test("a rule that finds less under the head's configuration is measured as loosened", () => {

@@ -1,1 +1,0 @@
-CREATE INDEX `hub_reports_projection` ON `hub_reports` (`partition`,`incarnation`,`repository`,`kind`,`revision`) WHERE "hub_reports"."body" is not null;

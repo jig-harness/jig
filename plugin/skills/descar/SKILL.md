@@ -43,6 +43,11 @@ would expand the unset variable to an empty string.
 Run every command from the root of the repository whose documents you are
 de-scarring. Never `cd` into the skill directory.
 
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
+
 ### Repository values
 
 Find these once, at the start:
@@ -55,13 +60,13 @@ Find these once, at the start:
   the docs skill's scar lint scans them too.
 - **Scar lint**: read `descar.lint_command` from the repository's Jig
   configuration with
-  `bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" descar.lint_command`
+  `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config descar.lint_command`
   (every layer, `.config/jig.yaml` among them; exit 2 means no layer sets
   it), a command that takes document paths as arguments. When it is absent, look for the lint the repository adopted from
   M4 (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git ls-files '*check-descarring-scars*'`) and run it with `bun` (or the
   interpreter its extension implies). When there is none, run M4's lint from
   the sibling `docs` skill:
-  `bun "${CLAUDE_SKILL_DIR}/../docs/scripts/scar-lint/check-descarring-scars.ts"`
+  `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill docs check-descarring-scars`
   with the document paths.
 - **Lint exemptions**: the paths the lint leaves out (M4's lint reads them
   from an `ALLOWLIST` environment variable, usually set in the CI workflow
@@ -91,7 +96,7 @@ Find these once, at the start:
    noise:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/scripts/open-pr-docs.ts" --docs-dir docs
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill descar open-pr-docs --docs-dir docs
    ```
 
    It prints the documents under the docs root that other open pull requests
@@ -145,7 +150,7 @@ S4 read before promoting it.
 exactly that: not a verdict, and imprecise by construction:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/reading-list.ts" docs/path/to/doc.md
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill descar reading-list docs/path/to/doc.md
 ```
 
 Then read the document end to end. S4 scars that no pattern catches (a
@@ -283,7 +288,7 @@ time rather than trusting an earlier ranking, because the ranking is a
 measurement and the corpus moves:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/corpus-order.ts" --docs-dir docs --allow <each path the lint exempts> --promoted <each promoted status>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill descar corpus-order --docs-dir docs --allow <each path the lint exempts> --promoted <each promoted status>
 ```
 
 It ranks every top-level folder of the docs root, plus `(root)` for the

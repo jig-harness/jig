@@ -2,10 +2,15 @@
  * The registry of agent harnesses
  * ([ADR-0026](../../../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)):
  * Claude Code, Codex and OpenCode, in that order, which is the order every
- * caller that asks each harness in turn (the quota adapters, the
- * environment's removals) reads them in. A harness is added by writing an implementation of
+ * caller that asks each harness in turn (the quota adapters, the environment's
+ * removals) reads them in. A harness is added by writing an implementation of
  * `port.ts` and listing it here; `registerHarness` adds one for the life of
  * the process, which is how a test runs a harness Jig does not ship.
+ *
+ * The native Antigravity CLI adapter (`antigravity.ts`) is not listed until
+ * the pass launch boundary can enforce its opt-in read-only settings and its
+ * seat, scope, host and version admission; its Hub route runs through the
+ * standalone harness and host dispatcher admission path.
  *
  * Callers find a harness by what they hold: an account's or a launch
  * record's vendor (`harnessNamed`), the program a pass command starts
@@ -77,17 +82,6 @@ export function harnessFor(name: HarnessName): AgentHarness {
   if (harness === null)
     throw new Defect(`no agent harness is registered under ${name}`);
   return harness;
-}
-
-/**
- * The harness `name` names, else the default one: for a caller whose
- * record or account predates its validation, which reads an unknown vendor
- * the way it always read one that is not Codex.
- */
-export function harnessOrDefault(
-  name: string | null | undefined,
-): AgentHarness {
-  return harnessNamed(name) ?? defaultHarness();
 }
 
 /** A trailing platform binary extension, so `claude.exe` and `codex.cmd` read as their Unix names. */

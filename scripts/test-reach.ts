@@ -7,7 +7,8 @@
 // gives no such edge unless it is a fixture (under a `fixtures/` directory),
 // so a change to prose alone reaches no test, except the documents the hub
 // storage verifiers parse (design/hub-storage), which lead to the tests that
-// import those verifiers. CI's test legs run the test files the walk reaches (scripts/area-validation.ts).
+// import those verifiers. Any file of the hub design trees leads to the
+// contract input set that digests them. CI's test legs run the test files the walk reaches (scripts/area-validation.ts).
 //
 // Every doubt falls toward running more: a code file that cannot be read or
 // scanned may import anything, so it counts as reached by every change. The
@@ -74,6 +75,17 @@ const IMPLIED = [
 const FILE_NAME =
   /(?<![\w./-])[\w./-]+\.(?:tsx?|mts|cts|jsx?|mjs|cjs|sh|py|ya?ml|json|toml|txt|tsv|sql|md)\b/g;
 
+/**
+ * A directory path as a test's text spells it (two components or more), such
+ * as the working directory a script starts in. It starts only where a path
+ * starts, as the file-name pattern does.
+ */
+const DIR_PATH = /(?<![\w./-])(?:\.{0,2}\/)*[\w.-]+(?:\/[\w.-]+)+\/?/g;
+
+/** A spelled path without its leading `./`, `../` or `/` and trailing `/`. */
+const bare = (spelled: string) =>
+  spelled.replace(/^(?:\.{0,2}\/)+/, "").replace(/\/$/, "");
+
 /** An import or re-export of types alone: its path names nothing that runs. */
 const TYPE_ONLY =
   /\b(?:import|export)\s+(?:type\b[^;"'`]*?|\{\s*(?:type\s+[\w$]+(?:\s+as\s+[\w$]+)?\s*(?:,\s*)?)+\}\s*)from\s*["'`][^"'`]*["'`]/g;
@@ -85,7 +97,16 @@ const TEST_SUPPORT = /(?:^|\/)(?:__tests__|test-helpers)\//;
  * Verifier sources that read the parsed documents and data files themselves;
  * the names they spell lead to them, and their importers lead to the tests.
  */
-const VERIFIER_INPUTS = /^design\/hub-storage\/[^/]+\.ts$/;
+const VERIFIER_INPUTS =
+  /^(?:design\/hub-storage\/[^/]+|tools\/design\/hub-freeze-inputs)\.ts$/;
+
+/**
+ * Hub design inputs and recorded digests lead to the freeze gate through
+ * the contract input set.
+ */
+const FROZEN_INPUTS =
+  /^design\/hub-(?:protocol|storage|parity|contract-digests)\//;
+const INPUT_SET = "design/hub-protocol/contract-inputs.json";
 
 /**
  * Documents a verifier parses as its input, so a change to one is a change to
@@ -191,6 +212,8 @@ interface Edges {
   importers: Map<string, string[]>;
   /** By file name: the test code spelling it, and the path it spells. */
   namedBy: Map<string, { by: string; path: string }[]>;
+  /** By test code: the directory paths it spells. */
+  dirs: Map<string, Set<string>>;
   /** The code files that could not be read or scanned. */
   opaque: string[];
 }
@@ -216,8 +239,9 @@ function addEdges(
   )
     return;
   const text = source.replace(TYPE_ONLY, "");
+  edges.dirs.set(file, new Set((text.match(DIR_PATH) ?? []).map(bare)));
   for (const spelled of new Set(text.match(FILE_NAME))) {
-    const path = spelled.replace(/^(?:\.{0,2}\/)+/, "");
+    const path = bare(spelled);
     const name = posix.basename(path);
     const named = edges.namedBy.get(name);
     if (named === undefined) edges.namedBy.set(name, [{ by: file, path }]);
@@ -235,6 +259,7 @@ function readEdges(
     imports: new Map(),
     importers: new Map(),
     namedBy: new Map(),
+    dirs: new Map(),
     opaque: [],
   };
   for (const file of tracked) {
@@ -293,6 +318,35 @@ function nameCounts(files: Set<string>): Map<string, number> {
   return counts;
 }
 
+/** Whether `file` lives inside the workspace packages (`packages/`). */
+const isPackage = (file: string) => file.startsWith("packages/");
+
+/**
+ * Whether `by` spelling `path` can name `file`. Across the workspace-package
+ * boundary (`packages/` vs the rest of the repository), only a path spelling
+ * `file` itself counts, or one that `by` also spells the rest of as a
+ * directory (a working directory such as `packages/hub/src` with `main.ts`);
+ * bare names and generic suffixes such as `src/index.ts` never cross it alone.
+ * Relative imports (static and dynamic) add edges separately. A workspace
+ * package specifier such as `@jig/protocol` resolves to no file here, so the
+ * catalog's `impliedBy` edges select that package's consumers.
+ */
+function namesFile(
+  file: string,
+  by: string,
+  path: string,
+  shared: boolean,
+  dirs: Set<string> | undefined,
+): boolean {
+  if (isPackage(file) !== isPackage(by))
+    return (
+      path === file ||
+      (file.endsWith(`/${path}`) &&
+        dirs?.has(file.slice(0, -path.length - 1)) === true)
+    );
+  return !shared || !path.includes("/") || pathEndsWith(file, path);
+}
+
 /** The test code that names `file`, as far as its text can tell. */
 function namersOf(
   file: string,
@@ -301,10 +355,9 @@ function namersOf(
 ): string[] {
   const name = posix.basename(file);
   const shared = (counts.get(name) ?? 0) > 1;
-  // A bare name could mean any file of that name, so it keeps them all.
   return (edges.namedBy.get(name) ?? [])
-    .filter(
-      ({ path }) => !shared || !path.includes("/") || pathEndsWith(file, path),
+    .filter(({ by, path }) =>
+      namesFile(file, by, path, shared, edges.dirs.get(by)),
     )
     .map(({ by }) => by);
 }
@@ -321,6 +374,8 @@ function walkBack(
   for (const file of reached) {
     for (const importer of edges.importers.get(file) ?? [])
       reached.add(importer);
+    if (FROZEN_INPUTS.test(file) && known.has(INPUT_SET))
+      reached.add(INPUT_SET);
     // A test is run, never started by another, so a name leads on from code only.
     if (tests.has(file) || isProse(file)) continue;
     for (const namer of namersOf(file, edges, counts)) reached.add(namer);
@@ -333,7 +388,9 @@ function walkBack(
  * the changed files every test run loads (`bunfig.toml`, the launcher, its
  * preloads and what they import), which no selection of tests can narrow. A file name several
  * files share leads on only where the text spells enough of the path to tell
- * which is meant; a bare name leads on from every file of that name.
+ * which is meant; a bare or under-qualified name crosses the `packages/`
+ * boundary only beside the directory it sits in, while relative imports
+ * always count.
  */
 export function testReach(
   changed: string[],

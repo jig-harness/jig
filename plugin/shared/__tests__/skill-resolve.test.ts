@@ -8,7 +8,7 @@ import {
   resolveSkill,
   type SkillSearch,
   skillSearch,
-} from "../skill-resolve.ts";
+} from "../../../packages/harness/src/shared/skill-resolve.ts";
 
 let dir: string;
 let search: SkillSearch;

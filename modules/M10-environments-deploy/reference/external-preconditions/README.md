@@ -9,7 +9,7 @@ defines how its findings maintain one current issue.
 
 Run from a pinned Jig checkout with Bun installed. To vendor the reference,
 include `lib/`, `plugin/shared/`, `plugin/skills/changelog/` and
-`plugin/skills/drive-pr/scripts/lib/` alongside this directory: the YAML
+`packages/harness/src/skills/drive-pr/lib/` alongside this directory: the YAML
 reader, bounded GitHub reader, bot-access evaluator and the required-check
 policy it reads are shared implementations, not independent copies here. No package install
 is needed at runtime.

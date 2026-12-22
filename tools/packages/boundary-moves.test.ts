@@ -41,6 +41,19 @@ beforeAll(() => {
   repo = join(scratch, "repo");
   mkdirSync(repo);
   base = copyWorkspace(root, repo, { links: false });
+  // These cases exercise one obligation moving with its handler: keep the
+  // scratch base to that one obligation and its handler.
+  rmSync(
+    join(
+      repo,
+      "packages/dispatcher/src/handlers/admit-antigravity-workload.ts",
+    ),
+  );
+  editMap((map) => {
+    const list = map.obligations as { id: string }[];
+    map.obligations = list.filter((o) => o.id === ID);
+  });
+  base = commitAll(repo, "one obligation");
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -227,7 +240,8 @@ test("a handler that leaves a package passes only with its task retired for a re
     delete doc.scripts.replay;
     writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
     editMap((map) => {
-      map.obligations = [];
+      const list = map.obligations as { id: string }[];
+      map.obligations = list.filter((o) => o.id !== ID);
       map.retirements = [
         { id: ID, reason: "the hub package routes orders now" },
       ];

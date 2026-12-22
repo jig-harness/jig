@@ -21,7 +21,7 @@ stage and its skill do not exist yet. The other pieces it joins already exist: c
 `**Breaking:**` marker ([changes/README.md](../changes/README.md)), the
 audit's `since` and `deprecated` marks on configuration fields
 ([config-schema.yaml](../plugin/skills/audit/config-schema.yaml)), `jig doctor`
-([plugin/runtime/doctor.ts](../plugin/runtime/doctor.ts)), the dispatcher's
+([packages/harness/src](../packages/harness/src/)), the dispatcher's
 stages and their `notify` ([dark-factory-dispatch.md](dark-factory-dispatch.md)),
 and the consumer arm of Jig's own follow-up
 ([`.config/followup/consumers.md`](../.config/followup/consumers.md)).
@@ -116,7 +116,7 @@ names none), from the changelog's released sections, since the notes are gone
 once released: for each release that has at least one action or retraction,
 its version, each action's id, strength, levels, description, instruction and
 hints, and the ids it retracts. The record's format is in the
-[changelog skill's scripts reference](../plugin/skills/changelog/scripts/README.md#the-consumer-actions-record). Releases without an action are not listed,
+[changelog skill's scripts reference](../plugin/skills/changelog/references/scripts.md#the-consumer-actions-record). Releases without an action are not listed,
 so the file grows by the number of releases that ask something, not by every
 release. It is a derived file (regenerated, never edited by hand, with a
 freshness check beside the other derived files,
@@ -133,7 +133,7 @@ record for that release by hand with `jig reconcile --record <file>`; nothing
 automates the past.
 
 The record's integrity is the plugin's: it arrives with the plugin the machine
-installed, through the channel `jig doctor` already checks. The check refuses
+installed, through its agent tool's marketplace. The check refuses
 a record whose schema it does not know or whose ids do not match their text,
 and says so; it does not sign the record (see [Left out](#left-out)). For the
 installed plugin's record it also refuses versions above the installed one.
@@ -150,8 +150,7 @@ Derive, don't declare: the check finds what it can without a hint.
   repository that is `deprecated`, and a field added `since` a later version
   than the repository reconciled with, which the audit already lists. No note
   needs a hint for these.
-- **The plugin source** comes from the agent settings of the host
-  ([doctor](../plugin/runtime/doctor.ts) already reads it).
+- **The plugin source** comes from the agent settings of the host.
 - **Instructions and runbooks** cannot be derived: whether a repository's
   prose describes the old behaviour is visible only to a phrase a note author
   names. This is the one place a note carries a `text:` hint.

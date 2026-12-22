@@ -1,0 +1,308 @@
+import {
+  EMPTY_RECOVERY_CHECKPOINT,
+  type HostedRecoveryLog,
+  type RecoveryCoordinatorPort,
+  type RecoveryFailureCode,
+  type RecoveryResult,
+} from "../recovery-log/port.ts";
+import type { HubStartupEvidence } from "../server/types.ts";
+import type { HubClock } from "../core/clock.ts";
+import type { ListenerStorageConfig } from "../storage/connection.ts";
+import {
+  type HubRecoveryOptions,
+  openHubStorage,
+  recoverHubStorage,
+  type RecoveredHubStorage,
+  rehearseRecovery,
+} from "../storage/index.ts";
+import { inspectDatabase, sameDatabase } from "../storage/origin.ts";
+import { diagnose, type FailureContext } from "../storage/recover.ts";
+import type { RecoverySource } from "./config.ts";
+import { failureFields } from "./failure-fields.ts";
+import { Refusal, checked, primary } from "./failure.ts";
+import {
+  connect,
+  type Logger,
+  type RecoveryConnection,
+} from "./recovery-connection.ts";
+
+type Reason = HubRecoveryOptions["reason"];
+
+export interface RecoveryPorts {
+  readonly log: HostedRecoveryLog;
+  readonly coordinator: RecoveryCoordinatorPort;
+  /** Where the log is, when it is a file. */
+  readonly logPath?: string;
+  /** Receives what stopped a recovery or its rehearsal, or paused the Hub. */
+  readonly onFailure?: NonNullable<HubRecoveryOptions["onFailure"]>;
+  /** Looks at what the recovery will leave, while it is rehearsed. */
+  readonly onRehearsed?: NonNullable<HubRecoveryOptions["onRehearsed"]>;
+  /** Runs after the rehearsal. What it refuses has changed nothing. */
+  readonly beforeFence?: () => Promise<void>;
+  /** The package that starts, for a handover that was prepared to it. */
+  readonly hubDigest?: string;
+}
+
+function verified<T>(
+  result: RecoveryResult<T> | { ok: false; code: string },
+): T {
+  if (result.ok) return result.value as T;
+  if (result.code === "restore-required") throw Refusal.restore(result);
+  if (result.code === "unavailable")
+    throw new Refusal("recovery-unavailable", result);
+  // Another command opened the log meanwhile, so the database is not at fault.
+  if (result.code === "stale-fence")
+    throw new Refusal("recovery-unsafe", result, "another start was faster");
+  throw Refusal.unsafe(result);
+}
+
+type Partitions = ReturnType<
+  ReturnType<typeof openHubStorage>["startupSnapshot"]
+>["partitions"];
+
+/** Every partition must agree with the independent head that replay verified.
+ * The listener contract carries one checkpoint, so directory's is pinned only
+ * after all of them agree. */
+function pinEvidence(
+  recovered: RecoveredHubStorage,
+  partitions: Partitions,
+  quarantineEndsAtMs: number,
+  report: (code: RecoveryFailureCode, context: FailureContext) => void,
+): HubStartupEvidence["recovery"] {
+  const refused = (
+    code: RecoveryFailureCode,
+    partition: string,
+    seq: number,
+  ) => {
+    report(code, { partition, seq });
+    return Refusal.unsafe();
+  };
+  let evidence: HubStartupEvidence["recovery"] | undefined;
+  for (const { p, applied_seq, entry_digest } of partitions) {
+    const local = {
+      seq: Number(applied_seq),
+      digest: entry_digest ?? EMPTY_RECOVERY_CHECKPOINT.digest,
+    };
+    if (
+      (local.seq === 0) !==
+      (local.digest === EMPTY_RECOVERY_CHECKPOINT.digest)
+    )
+      throw refused("checkpoint-mismatch", p, local.seq);
+    const head = recovered.anchorHeads.get(p);
+    if (!head || head.seq !== local.seq || head.digest !== local.digest)
+      throw refused(
+        head ? "checkpoint-mismatch" : "unknown-head",
+        p,
+        local.seq,
+      );
+    if (p === "directory")
+      evidence = {
+        local,
+        anchor: head,
+        recoveryEpoch: recovered.fence.recoveryEpoch,
+        quarantineEndsAtMs,
+      };
+  }
+  if (!evidence) throw refused("unknown-head", "directory", 0);
+  if (!partitions.some(({ p }) => p === "work"))
+    throw refused("unknown-head", "work", 0);
+  return evidence;
+}
+
+/** Check where the database came from and rehearse its recovery. Only then
+ * fence the independent log, replay what this database missed and hand out the
+ * recovered authority. A refusal before that stops no Hub that is serving. A
+ * database that is ahead of, behind or different from the anchor never reaches
+ * the listeners. */
+export async function recoverAuthority(
+  {
+    log,
+    coordinator,
+    logPath,
+    onFailure,
+    onRehearsed,
+    beforeFence,
+    hubDigest,
+  }: RecoveryPorts,
+  storage: ListenerStorageConfig,
+  clock: HubClock,
+  reason: Reason,
+) {
+  const report = (code: RecoveryFailureCode, context?: FailureContext) =>
+    diagnose(onFailure, code, context);
+  /** The recovery and its rehearsal report what stops them. Nothing else
+   * reports a failed read before them, or a lost fence after them. */
+  const reported = <T>(result: RecoveryResult<T>, context?: FailureContext) => {
+    if (!result.ok) report(result.code, context);
+    return verified(result);
+  };
+  const { databasePath, instance } = storage;
+  const current = await coordinator.readCoordinator(instance.instanceId);
+  if (logPath && !current.ok && current.code === "unknown-head") {
+    report(current.code);
+    throw Refusal.foreignLog(logPath);
+  }
+  const expectedFence = reported(current);
+  // Only an older log lacks a fence under which this database was written.
+  if (
+    logPath &&
+    checked("storage-unavailable", () => inspectDatabase(databasePath)).progress
+      .fence > expectedFence.coordinatorFenceToken
+  ) {
+    report("local-ahead");
+    throw Refusal.olderLog(logPath);
+  }
+  let cleanStop = false;
+  if (reason === "reconcile") {
+    const recorded = reported(await coordinator.readRun(instance.instanceId));
+    if (
+      !checked("storage-unavailable", () =>
+        sameDatabase(databasePath, recorded),
+      )
+    ) {
+      report("restore-required");
+      throw Refusal.restore();
+    }
+    cleanStop = typeof recorded?.stoppedCommits === "number";
+  }
+  const options = {
+    log,
+    coordinator,
+    expectedFence,
+    reason,
+    now: clock.wallMs,
+    ...(hubDigest === undefined ? {} : { start: { hubDigest, cleanStop } }),
+    ...(onFailure ? { onFailure } : {}),
+  };
+  verified(
+    await rehearseRecovery(storage, {
+      ...options,
+      ...(onRehearsed ? { onRehearsed } : {}),
+    }),
+  );
+  await beforeFence?.();
+  const authority = verified(await recoverHubStorage(storage, options));
+  try {
+    const {
+      schemaVersion,
+      quarantineEndsAtMs,
+      authorityGeneration,
+      partitions,
+    } = checked("storage-unavailable", () => {
+      using reader = openHubStorage(storage);
+      return reader.startupSnapshot();
+    });
+    const recovery = pinEvidence(
+      authority,
+      partitions,
+      quarantineEndsAtMs,
+      report,
+    );
+    // Nothing is decided in this run before the log knows of it. The log also
+    // refuses it when another start has moved the fence since the replay
+    // committed. Such a Hub must not reach its listeners.
+    const last = { partition: "directory", seq: recovery.anchor.seq };
+    reported(await log.recordRun(authority.fence, null), last);
+    reported(await log.withCurrentFence(authority.fence, () => true), last);
+    return { authority, authorityGeneration, schemaVersion, recovery };
+  } catch (error) {
+    authority[Symbol.dispose]();
+    throw error;
+  }
+}
+
+/** Refuse a database that `restore` could not open. This checks every entry of
+ * the log, and changes neither the log nor the database. */
+export async function rehearseRestore(
+  ports: RecoveryPorts,
+  storage: ListenerStorageConfig,
+) {
+  const current = await ports.coordinator.readCoordinator(
+    storage.instance.instanceId,
+  );
+  if (!current.ok) diagnose(ports.onFailure, current.code);
+  const expectedFence = verified(current);
+  const result = await rehearseRecovery(storage, {
+    ...ports,
+    expectedFence,
+    reason: "restore",
+  });
+  // Another start opened the log meanwhile: the database is not at fault.
+  if (!result.ok && result.code === "stale-fence") throw Refusal.busy(result);
+  verified(result);
+}
+
+const failures =
+  (logger: Logger) => (error: unknown, context?: FailureContext) =>
+    logger.log({
+      level: "error",
+      event: "hub.recovery-failure",
+      fields: failureFields(error, context),
+    });
+
+/** A log in a file knows better why it refused than the recovery that failed
+ * on it. */
+function explained(error: unknown, connection: RecoveryConnection) {
+  const fault = connection.fault();
+  if (fault) return Refusal.log(fault, error);
+  if (primary(error) instanceof Refusal) return error;
+  return new Refusal("recovery-unavailable", error);
+}
+
+/** Rehearse a restore through the configured log. */
+export async function connectRehearsal(
+  source: RecoverySource,
+  storage: ListenerStorageConfig,
+  logger: Logger,
+) {
+  await using connection = connect(source, logger);
+  const { log } = connection;
+  await using coordinator = connection.openCoordinator();
+  try {
+    await rehearseRestore(
+      { log, coordinator, onFailure: failures(logger) },
+      storage,
+    );
+  } catch (error) {
+    throw explained(error, connection);
+  }
+}
+
+/** Recover through the configured log. The operator's handle closes before
+ * this returns, the Hub's own with the returned authority. */
+export async function connectRecovery(
+  source: RecoverySource,
+  storage: ListenerStorageConfig,
+  clock: HubClock,
+  logger: Logger,
+  reason: Reason = "reconcile",
+  checks: Pick<RecoveryPorts, "onRehearsed" | "beforeFence" | "hubDigest"> = {},
+) {
+  const connection = connect(source, logger);
+  const { log, logPath } = connection;
+  try {
+    await using coordinator = connection.openCoordinator();
+    const recovered = await recoverAuthority(
+      {
+        log,
+        coordinator,
+        onFailure: failures(logger),
+        ...(logPath === undefined ? {} : { logPath }),
+        ...checks,
+      },
+      storage,
+      clock,
+      reason,
+    );
+    return {
+      ...recovered,
+      async [Symbol.asyncDispose]() {
+        await recovered.authority.stop();
+        await connection[Symbol.asyncDispose]();
+      },
+    };
+  } catch (error) {
+    await using _close = connection;
+    throw explained(error, connection);
+  }
+}

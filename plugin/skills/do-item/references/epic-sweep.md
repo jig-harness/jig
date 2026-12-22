@@ -31,8 +31,8 @@ and read the epic, its children, its newest verdict and the integration
 branch afresh.
 
 ```sh
-bun "<skill-dir>/scripts/epic-sweep.ts" --close-accepted --epic "<KEY>" --input scope.json
-bun "<skill-dir>/scripts/epic-sweep.ts" --settle-followups --epic "<KEY>" --input scope.json
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item epic-sweep --close-accepted --epic "<KEY>" --input scope.json
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item epic-sweep --settle-followups --epic "<KEY>" --input scope.json
 ```
 
 Without `--reply`, each prints what it would do and the confirmation line a
@@ -61,9 +61,11 @@ or one naming another digest is refused.
   records the epic's operator steps on the standing list once. It never
   closes the epic: moving the tails changes the child watermark, so the
   epic needs a fresh review. Remove the epic's `manual-ops` label once its
-  operator steps are on the standing list, merge the pull request that
-  removes its status-page entries, run `/jig:accept-epic` again, and close
-  its clean `ACCEPT` with `--close-accepted`.
+  operator steps are on the standing list. The pull request that removes
+  its status-page entries merges before the tails are settled, so the
+  acceptance pass that settling triggers finds no status-page leftover:
+  run `/jig:accept-epic` again, and close its clean `ACCEPT` with
+  `--close-accepted`.
 
 On a host where an unattended pass shares the person's tracker login, the
 confirmation reply is process evidence, not proof that a person wrote it; a
@@ -91,7 +93,7 @@ scope leaves no work for the backlog.
 ```
 
 ```sh
-bun "<skill-dir>/scripts/epic-sweep.ts" --propose --input scope.json
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item epic-sweep --propose --input scope.json
 ```
 
 Save the command's JSON output as `proposal.json`. It lists the shipped
@@ -122,7 +124,7 @@ the epic. Set `issue` on each corresponding remainder entry in the scope file
 to the new issue's key. Keep the proposed titles and references intact.
 
 ```sh
-bun "<skill-dir>/scripts/epic-sweep.ts" --accept --input scope.json --proposal proposal.json --reply "<tracker reply URL>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item epic-sweep --accept --input scope.json --proposal proposal.json --reply "<tracker reply URL>"
 ```
 
 The command checks the original proposal and the person's reply, rereads the

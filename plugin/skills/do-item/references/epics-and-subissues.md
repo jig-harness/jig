@@ -31,7 +31,7 @@ each in a session of its own, subject to the usual dispatch holds and capacity.
      effective labels and states through the tracker script's labels and
      states operations.
 
-   `sub_issue_analysis` comes from `get_issue.ts`. On the native transport
+   `sub_issue_analysis` comes from `do-item get_issue`. On the native transport
    (Linear's `get_issue` has no children field), build the same facts from a
    children listing first.
 
@@ -46,7 +46,7 @@ each in a session of its own, subject to the usual dispatch holds and capacity.
    tool and pass its path:
 
    ```bash
-   bun "<skill-dir>/scripts/select_execution_issue.ts" --input selection-input.json
+   bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item select_execution_issue --input selection-input.json
    ```
 
    The input is `{ description, epic, live, mergedConflictEdges }`:
@@ -85,7 +85,7 @@ each in a session of its own, subject to the usual dispatch holds and capacity.
       puts after it, and names both issues. Remove the wrong side (the
       relation, or re-run the planner). A dependency edge the tracker lacks
       is no contradiction in a plan the planner did not write:
-      `bun "<skill-dir>/scripts/tracker.ts" sync-plan-blocks "<EPIC>"`
+      `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker sync-plan-blocks "<EPIC>"`
       writes it as a native `blocks`. A plan whose section ends with the
       stamp of `/jig:plan-epic` (a line of the form
       `plan-epic:v2 planned=… structure=… render=…` in backticks) is the
@@ -118,7 +118,7 @@ each in a session of its own, subject to the usual dispatch holds and capacity.
    sub-issue actually being worked.
 
 4. **exact** — **Derive the sub-issue's route**: write the fetched sub-issue
-   to `issue.json` and run `determine_route.ts` on it as Step 4a item 1 does,
+   to `issue.json` and run `do-item determine_route` on it as Step 4a item 1 does,
    reporting its route and stopping on exit `1` or `2` the same way, before
    item 5 starts it. The route derived for this issue in Step 4a is this
    issue's, never the sub-issue's.
@@ -128,14 +128,14 @@ each in a session of its own, subject to the usual dispatch holds and capacity.
    stop.
 
 6. **judgment** — **Delegate** as in Step 4a, with the guidance
-   `determine_agent.ts` prints for the sub-issue's `issue.json` under the same
+   `do-item determine_agent` prints for the sub-issue's `issue.json` under the same
    `## Implementation guidance` heading. When the selected sub-issue builds on
    a sibling whose pull request is still open, the pull-request policy decides
    what happens: with `pull_requests.stacking: none` (the default), do not
    start it on top of that branch; wait for the sibling to merge, or ask the
    user to choose another eligible sub-issue. With `native` or `branch`,
    branch from the sibling's head branch and open with
-   `bun "<skill-dir>/scripts/pr-plan.ts" open --stack-on <that branch>`.
+   `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item pr-plan open --stack-on <that branch>`.
 
 ## Epic-level snapshot fallback
 
@@ -183,7 +183,7 @@ A sub-issue in the tracker's name for `pr_open` is active work. Where that
 name is shared with `in_review`, the tracker cannot say which wait the
 sub-issue is in, so its linked pull request decides: merged reads as
 `in_review`; open, none, or a read that failed reads as `pr_open`.
-`reconcile_parent_status.ts` implements and tests this table; do not re-derive
+`do-item reconcile_parent_status` implements and tests this table; do not re-derive
 it by hand.
 
 **Epic closure.** The pull request that finishes the epic's designed scope
@@ -204,9 +204,10 @@ An epic closes by one of two sweep modes, each on a person's confirmation
 ([Close on an acceptance verdict](epic-sweep.md#close-on-an-acceptance-verdict)):
 a clean `ACCEPT` through the sweep's `--close-accepted`, a recorded waiver
 through its `--accept`. Never move an epic to `done` with the tracker's
-`transition`. An `ACCEPT-WITH-FOLLOWUPS` is settled with the sweep's
-`--settle-followups`, the status-page entries are removed, and a
-fresh `/jig:accept-epic` supplies the clean `ACCEPT` that closes it. A target
+`transition`. An `ACCEPT-WITH-FOLLOWUPS` epic's status-page entries are
+removed in a pull request and merged before the tails are settled with the
+sweep's `--settle-followups`, and a fresh `/jig:accept-epic` supplies the
+clean `ACCEPT` that closes it. A target
 the reconciler caps at `ops_pending` or `in_review` still uses the tracker's
 transition with `--post-merge`. The reconciler does not compare an `ACCEPT`
 with the epic's current children and description; `--close-accepted` does, and
@@ -215,13 +216,13 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
 ## Re-fetching children and reconciling parent status
 
 1. **exact** — **Re-fetch every sub-issue's current state** — never rely on
-   stale data — and feed it to `reconcile_parent_status.ts`, which owns the
+   stale data — and feed it to `do-item reconcile_parent_status`, which owns the
    decision. A script cannot issue a harness's native tool calls, so fetching
    (and, on the native transport, paging) stays here; only the decision moves
    out. Branch on Step 1's `trackerTransport`; either way, hand the reconciler
    the tracker port's answers, the same shape on every adapter:
    `{ issue, parent, children, complete }`, where `parent` and each child are
-   issues as `get_issue.ts` prints them (`identifier`, `state` with `name` and
+   issues as `do-item get_issue` prints them (`identifier`, `state` with `name` and
    `type`, `labels`, `nativeType`), `children` maps each child key the
    parent's listing gave to its answer (`null` when its read failed), and
    `complete` says the listing was read to its end. For an epic, `comments`
@@ -233,7 +234,7 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
    required data flow, not an executable harness API.
 
    ```typescript
-   let answers // { issue, parent, children, complete }: scripts/lib/reconcile-answers.ts
+   let answers // { issue, parent, children, complete }, as the reconciler takes them
    if (trackerTransport === "native") {
      // Adapter example: Linear MCP. Put each of its answers in the port's
      // shape; a missing field stays missing, so the reconciler sees the gap.
@@ -286,7 +287,7 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
      // `null` are all a failed read, never a crash.
      let parent
      try {
-       parent = JSON.parse(run(`bun "<skill-dir>/scripts/get_issue.ts" "${issue.identifier}"`))
+       parent = JSON.parse(run(`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item get_issue "${issue.identifier}"`))
      } catch (err) {
        parent = { found: false }
      }
@@ -297,7 +298,7 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
      //
      // An agent action, not a script: for every child whose key matches
      // /^(?:[A-Za-z][A-Za-z0-9]*-\d+|#[1-9]\d*)$/ (defense in depth before it
-     // reaches a command line), issue `bun "<skill-dir>/scripts/get_issue.ts" "<key>"` as its OWN command-tool
+     // reaches a command line), issue `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item get_issue "<key>"` as its OWN command-tool
      // call, all in the SAME turn (parallel tool calls), never one at a
      // time: each call may take up to 30 seconds. Build `childFetchResults`,
      // a Map from the REQUESTED key to the parsed stdout; omit any call that
@@ -307,7 +308,7 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
        issue: issue.identifier,
        parent: parent ?? null,
        children: Object.fromEntries(keys.map((k) => [k, childFetchResults.get(k) ?? null])),
-       // get_issue.ts reads a parent's children to their end or fails the read.
+       // `do-item get_issue` reads a parent's children to their end or fails the read.
        complete: parent?.found === true,
      }
      if (parent?.isEpic !== false) {
@@ -315,7 +316,7 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
        // `null` when the read failed: the reconciler then keeps the epic
        // open. Report the command's own error beside its decision.
        try {
-         answers.comments = JSON.parse(run(`bun "<skill-dir>/scripts/list_comments.ts" "${issue.identifier}" --verified`))
+         answers.comments = JSON.parse(run(`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item list_comments "${issue.identifier}" --verified`))
        } catch (err) {
          answers.comments = null
        }
@@ -329,13 +330,13 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
    workflow returns `skipped`, with its reason, without a substitute.
 
    **Under a shared review name only (exact):** when
-   `bun "<skill-dir>/scripts/tracker.ts" states` names `pr_open` and its name
+   `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker states` names `pr_open` and its name
    equals `in_review`'s in that child's effective map (trimmed, ignoring case;
    on Jira use its `states_by_type` entry when present), read whether the pull
    request of each child under that name merged, every such key in one call:
 
    ```bash
-   bun "<skill-dir>/scripts/linked-pr.ts" "<KEY>" ["<KEY>" ...]
+   bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item linked-pr "<KEY>" ["<KEY>" ...]
    ```
 
    It finds each item's pull requests through the pull-request links in the
@@ -352,7 +353,7 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
    pass that file to the reconciler and parse its stdout as `decision`:
 
    ```bash
-   bun "<skill-dir>/scripts/reconcile_parent_status.ts" --input reconcile-input.json
+   bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item reconcile_parent_status --input reconcile-input.json
    ```
 
 2. **exact** — **Act on `decision.verdict`**. `decision.parentState` is the
@@ -369,7 +370,7 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
    | `keep_in_progress` | Go to Step 4b |
    | `extract_and_close_eligible` | For an epic, report eligibility and use the on-demand sweep procedure. |
    | `acceptance_required` | Leave the epic open and report `decision.reason`: run `/jig:accept-epic`. A newest `REJECT` or invalid verdict is not overridden by a waiver. |
-   | `followups_required` | Leave the epic open and report `decision.reason`: settle the follow-ups with the sweep's `--settle-followups`, remove the status-page entries, and run a fresh `/jig:accept-epic`. |
+   | `followups_required` | Leave the epic open and report `decision.reason`: remove the status-page entries in a pull request and merge it, then settle the follow-ups with the sweep's `--settle-followups`, and run a fresh `/jig:accept-epic`. |
    | `set_status` | For an epic whose proposed state is `done`, do not transition it: close it through the sweep's `--close-accepted` (a recorded waiver through its `--accept`) on a person's confirmation, as the epic closure rule above says. For any other target, including an epic capped at `ops_pending` or `in_review`, transition the parent through the tracker script's transition operation with `--post-merge`. On the native Linear transport, verify the cap through the post-merge operation first. Include the configured closing sentence when the cap applies. |
 
    **Operator checklist.** When the parent carries `manual-ops` and the

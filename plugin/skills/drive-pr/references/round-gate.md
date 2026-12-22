@@ -28,7 +28,7 @@ cases or the `ci-diagnose` receipt contract.
 | `ci-repair` | the failing check names, as CI reported them, then `; timed out: ` and each job the runner stopped at its time limit, with its limit and run time; `$DRIVE_PR_ROUND_FAILED_RUNS` holds the ids of the workflow runs behind them, separated by spaces; `$DRIVE_PR_ROUND_FAILED_STATUSES` the failing commit statuses, a JSON list of `{context, target_url}`; `$DRIVE_PR_ROUND_REPAIR_SKILL` the repository's CI-repair skill (`ci.repair_skill`) | The reviewer has converged and the exact-head full-CI verdict is red. Repair CI. |
 | `ci-diagnose` | the failing check names, as `ci-repair` gives them; `$DRIVE_PR_ROUND_FAILED_RUNS`, `$DRIVE_PR_ROUND_FAILED_STATUSES` and `$DRIVE_PR_ROUND_REPAIR_SKILL` as there; `$DRIVE_PR_CI_DIAGNOSIS_HEAD` the failing head this session is bound to; `$DRIVE_PR_CI_DIAGNOSIS_REPORT` the path of the receipt it writes | The repair budget for this head and these checks is spent and CI is still red. Find why the earlier repairs failed, track the cause, and repair once more. |
 | `conflict-resolve` | the PR's base ref name | The PR conflicts with its base and has **no** workable finding. Merge the base in and resolve. |
-| `backlog-verify` | the exact PR head commit | Verify carried-forward summary findings before the driver spends a review round. |
+| `backlog-verify` | the exact PR head commit | Verify [carried-forward](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#re-detection) summary findings from the [sticky backlog](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#sticky-backlog) before the driver spends a review round. |
 
 For `backlog-verify`, run § 1's gate once with `--no-count --backlog-verify`
 in place of `--bump-attempt`. Proceed only on `ROUND_READY` when
@@ -75,7 +75,7 @@ Then:
   using the shared helper:
 
   ```bash
-  bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/../do-item/scripts/resolve-role.ts" ci_repair "<runtime>" <stage>
+  bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../shared/pickup/resolve-role.ts" ci_repair "<runtime>" <stage>
   ```
 
   Substitute `<stage>` only when the trusted pass context supplies one;
@@ -97,7 +97,7 @@ Then:
   Read the logs of the runs
   `$DRIVE_PR_ROUND_FAILED_RUNS` names and of the statuses
   `$DRIVE_PR_ROUND_FAILED_STATUSES` names:
-  `bun "<skill-dir>/../fix-ci/scripts/parse-ci-log.ts" --pr <PR>`
+  `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill fix-ci parse-ci-log --pr <PR>`
   reads both, a status's log through the repository's `ci.log_command`
   (run in a copy of the default branch's files, never this pull request's
   checkout). A
@@ -140,7 +140,7 @@ Then:
   fix CI. Work in this order:
   1. Compare the earlier attempts with the failure: read the driver log and the
      commits the previous repair passes pushed or left (`git log`,
-     `bun "<skill-dir>/scripts/drive-state.ts" get`), then the logs of the
+     `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state get`), then the logs of the
      runs and statuses the variables name, as `ci-repair` reads them. Say what
      each attempt assumed and why the failure survived it.
   2. Track the recurring cause as one tracker issue through
@@ -190,7 +190,7 @@ Then:
   missing, so write it even when the repair needs a person: say so in
   `diagnosis` and push nothing.
 
-- **`conflict-resolve`** — run § 5's `bun "<skill-dir>/scripts/base-sync.ts" --json`.
+- **`conflict-resolve`** — run § 5's `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr base-sync --json`.
   It merges an advanced base after a successful fetch, even on a clean tree, as
   [`/jig:resolve-conflicts`](../../resolve-conflicts/SKILL.md) Step 1 makes that
   merge: the branch's own changelog edits are converted and committed where the
@@ -264,7 +264,7 @@ required for a verdict or pass continue on their existing schedule.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/drive-status.ts" [PR] --json --once --bump-attempt
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-status [PR] --json --once --bump-attempt
 ```
 
 Proceed only on exit `0`. Anything else is the answer for *this* gate's own
@@ -406,36 +406,6 @@ with `REVIEWER_FAILED`; the stop records that the reviewer gave up, and the
 dispatcher then waits for a review of that head or a new head instead of
 re-arming it.
 
-**On a host enrolled in a hub (`hub` in the machine file), the wait holds on the hub's change feed.**
-When the pull request moves or the wait reaches `review.reviewer_poll_max_seconds`,
-the drive reads the moved kinds' detectors where it can reuse the cached
-report, or makes a full read otherwise. These reads respect forge quota,
-including when quota defers a poll past the deadline. After a hub failure,
-the drive falls back to timed polling and waits at least a minute before
-asking the hub again. A rate limit defers the next poll and hub call until
-both the transport's fallback hold and any signed retry delay have elapsed.
-Other signed retry delays can extend the wait before asking the hub again.
-
-**There, each waiting evaluation reads the pull request from the hub's copy first.**
-One hub `read` under the watch credential, confirmed within 10 minutes,
-serves the header, the head's check runs and statuses, the reviews and the
-conversation comments wherever the copy holds them whole; every other read
-goes to GitHub. A served evaluation reports only `AWAITING_REVIEWER` or
-`STALE_REVIEW`: `HEAD_LAG` is GitHub's own to answer, and where the
-evaluation would enumerate the work or re-read the pull request before a
-terminal claim (`stillOnHead`, the closure re-check), the served run stops
-and the whole evaluation is gathered again from GitHub, outside the copy —
-so every verdict that ends the wait rests on the forge alone. A read that
-guards a write (mark-ready, push, thread and ledger checks) never consults
-the copy. A copy that is stale, held at
-the hub's limits, absent or not answered sends the evaluation to GitHub as
-without a hub; a read the hub does not answer or refuses keeps the drive
-off the hub's `read` for a minute. `drive-status.ts` names the reason on
-stderr when it changes, and the outbound ledger counts each evaluation as
-`drive-status hub evaluation served`, `... direct (<why>)`, or
-`... ends-wait` for a served one whose verdict was gathered again from the
-forge.
-
 **Unchanged waiting polls use conditional REST detectors.**
 `evaluate()` reuses only an `AWAITING_REVIEWER` observation with a reviewer
 that has not completed. The final-CI loop skips its full status and `ci-hold`
@@ -515,8 +485,8 @@ The script is still called directly for the jobs a gate on one PR cannot do:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/reconcile-replied-threads.ts" [PR] [--dry-run]
-bun "<skill-dir>/scripts/reconcile-replied-threads.ts" --all-open --bots-only
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr reconcile-replied-threads [PR] [--dry-run]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr reconcile-replied-threads --all-open --bots-only
 ```
 
 `--all-open` sweeps every open PR in one call, which is the answer to a PR
@@ -554,8 +524,8 @@ that key's accepting verdict in the current review round.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/portable.ts" enumerate-threads [PR] [--bots-only]
-bun "<skill-dir>/scripts/portable.ts" enumerate-summary [PR]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr portable enumerate-threads [PR] [--bots-only]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr portable enumerate-summary [PR]
 ```
 
 Ensure Bun is on `PATH` before invoking the commands. Each operation runs its
@@ -672,7 +642,7 @@ comment is actually about before trusting it.
 decorates the pull request with check-run annotations instead of threads
 (SonarQube Cloud) creates neither a thread nor a summary finding. List them
 every round with
-`bun "<skill-dir>/../resolve-review-comments/scripts/list-scanner-annotations.ts" <PR>` and work each
+`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments list-scanner-annotations <PR>` and work each
 as `/jig:resolve-review-comments` § 3 "Scanner annotations" says: fix the ones
 accepted in the same commit as the round's other fixes, and report the rest in
 § 8. Only exit `0` reads the scanner's findings as complete: report the

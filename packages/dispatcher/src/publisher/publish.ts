@@ -1,0 +1,1001 @@
+// Scope: the host's publisher. It takes the patch and the text an attempt
+// proposed and makes them one new branch and one draft pull request in the
+// claimed repository, for a repair round one commit more on its branch and the
+// replies to its review, or for the follow-up of a merge what it writes to the
+// tracker. The agent has none of this: not the token, not the repository copy
+// and no say in where the work goes.
+import type {
+  WorkPublicationApprovedEvent,
+  WorkResultRequest,
+} from "@jig/protocol/contract";
+import { DECIDED, type EffectTry } from "../effects/journal.ts";
+import { hubMark } from "@jig/protocol/hub-mark";
+import { publicationRefusals } from "@jig/protocol/publication-preview";
+import type {
+  AppliedProof,
+  AttemptLease,
+  PublishEffect,
+  PublisherEffects,
+  ThreadTarget,
+} from "./effects.ts";
+import { attemptBranch } from "@jig/protocol/attempt-branch";
+import { prepareGuarded } from "./dashboard-preview.ts";
+import {
+  carryFollowup,
+  prepareFollowup,
+  shownWrite,
+  takenBy,
+  writeOf,
+} from "./followup.ts";
+import { githubForge, type ShownPull } from "./forge.ts";
+import { gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
+import { pullMark } from "./marks.ts";
+import {
+  checkConflictOffer,
+  prepareRound,
+  requireRoundComparison,
+  RoundProtectionChanged,
+} from "./prepare-round.ts";
+import { PublicationProblem } from "./problem.ts";
+import {
+  digestOf,
+  patchDigestOf,
+  type Proposal,
+  type PublicationClaim,
+  readProposal,
+} from "./proposal.ts";
+import {
+  type Ended,
+  type EndedAt,
+  openPublications,
+  type Prepared,
+  type PreparedFollowup,
+  type PreparedReply,
+  type PreparedRound,
+  type Publication,
+  repositoryDirectory,
+  type TrackerWrite,
+  type Waiting,
+} from "./publications.ts";
+import { proposalResult, type Reported, terminalResult } from "./results.ts";
+import { type PublisherSettings, tokenUse } from "./settings.ts";
+import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
+import { keptResult, neverPushed, savedApproval } from "./recovery.ts";
+import {
+  checkRoundBase,
+  observePush,
+  pushPrepared,
+  requireApprovedHead,
+  requireRoundHead,
+  unaskedRecheck,
+  workflowPushProblem,
+} from "./push.ts";
+import {
+  ApprovalEnded,
+  carryOut,
+  codeOf,
+  createPauses,
+  Interrupted,
+  look,
+  OVER,
+  outcome,
+  person,
+  unobstructed,
+  type Work,
+} from "./work.ts";
+import {
+  followupTrackerFor,
+  linearAllowed,
+  linearPickupTitle,
+} from "./linear-tracker.ts";
+import { takeTurns } from "../turns.ts";
+
+export type WorkResult = WorkResultRequest["payload"];
+
+export interface PublisherOptions {
+  readonly instanceId: string;
+  /** The private directory of the publisher, apart from every attempt's. */
+  readonly directory: string;
+  readonly settings: PublisherSettings;
+  readonly effects: PublisherEffects;
+  /** Give the hub a result. It answers a repeated one as it did the first. */
+  readonly report: (result: WorkResult) => Promise<void>;
+  readonly dashboardDecision?: (
+    prepared: Prepared,
+  ) => WorkPublicationApprovedEvent | undefined;
+  /** Listen for an approval of this prepared change during one pause. */
+  readonly watchApproval?: (
+    prepared: Prepared,
+    previousDecision: string | undefined,
+  ) => (Disposable & { readonly signal: AbortSignal }) | undefined;
+  readonly now: () => number;
+  /** Returns at once when `signal` ends. */
+  readonly sleep: (ms: number, signal?: AbortSignal) => Promise<unknown>;
+  /** Told whenever a publication starts to wait for something else. */
+  readonly waits?: (
+    attempt: AttemptRef,
+    waiting: Omit<Waiting, "sinceMs">,
+  ) => void;
+}
+
+export interface ResumeRequest extends Reported {
+  readonly claim: PublicationClaim;
+  readonly lease: () => AttemptLease;
+  readonly obstacle: () => "hold" | "hub" | undefined;
+  readonly recheck: () => void;
+  readonly signal: AbortSignal;
+  /** Aborts when a renewal clears a local obstacle. */
+  readonly leaseWake?: () => AbortSignal;
+  /** Told once the Hub holds the proposal. It renews no lease of an earlier
+   * process before that. */
+  readonly proposed?: () => void;
+}
+
+export interface PublishRequest extends ResumeRequest {
+  readonly executionMeta?: NonNullable<WorkResult["executionMeta"]>;
+  readonly proposal: Proposal;
+  /** Where the harness left the files the proposal names. */
+  readonly files: string;
+}
+
+type CloseRequest = Pick<ResumeRequest, "claim" | "signal" | "measured"> &
+  Pick<PublishRequest, "executionMeta">;
+
+export function createPublisher(options: PublisherOptions) {
+  const { instanceId, directory, settings, effects, now, sleep } = options;
+  const publications = openPublications(directory);
+  /** Attempts that end at once share their repository's copy. */
+  const inTurn = takeTurns();
+  /** The token of the repository's owner, and no other owner's. */
+  const tokenOf = (repo: string) => tokenUse.for(settings, repo);
+  const places = (repo: string, token = tokenOf(repo)) => ({
+    git: gitRepository(
+      repositoryDirectory(directory, repo),
+      repo,
+      settings,
+      token,
+    ),
+    forge: githubForge(settings.forge.api, repo, token),
+    threads: githubThreads(settings.forge.api, repo, token),
+  });
+  const allowed = (prepared: Prepared) =>
+    settings.repositories.includes(prepared.repo) &&
+    prepared.forge.api === settings.forge.api &&
+    prepared.forge.git === settings.forge.git &&
+    linearAllowed(settings, prepared);
+
+  /** Fetch a base branch and read from it, before another attempt fetches its
+   * own branch into the same copy. */
+  const onBase = <T>(
+    repo: string,
+    baseBranch: string,
+    sha: string,
+    read: (git: ReturnType<typeof gitRepository>) => Promise<T>,
+  ): Promise<T> =>
+    inTurn(repo, async () => {
+      const { git } = places(repo);
+      await git.prepare(baseBranch, sha);
+      return await read(git);
+    });
+
+  const pauses = (
+    request: Pick<ResumeRequest, "claim" | "signal">,
+    publication: Publication,
+  ) => createPauses(request, publication, options);
+
+  async function prepare(
+    request: PublishRequest,
+    publication: Publication,
+  ): Promise<Prepared> {
+    const { claim, proposal, files } = request;
+    const { repo, baseSha, round } = claim;
+    if (!settings.repositories.includes(repo))
+      throw person(`This host's publisher settings do not name ${repo}`);
+    const placesInRepo = places(repo);
+    if (round)
+      return await prepareRound(request, round, publication, {
+        ...placesInRepo,
+        alone: (run) => inTurn(repo, run),
+        settings,
+        now,
+      });
+    const { git, forge } = placesInRepo;
+    const defaultBranch = await forge.defaultBranch();
+    const baseBranch = claim.baseBranch ?? defaultBranch;
+    const { workId, attempt, followup } = claim;
+    const common = { workId, attempt, repo, forge: settings.forge, baseBranch };
+    if (followup) {
+      const dest = followupTrackerFor(settings, repo, followup, tokenOf(repo));
+      const { prNumber } = followup;
+      const place = {
+        ...dest,
+        directory,
+        origin: settings.forge.git,
+        managedBase: baseBranch,
+        isTaken: takenBy(forge, followup),
+        isReverted: (mergedInto: string) =>
+          onBase(repo, mergedInto, baseSha, (copy) =>
+            copy.isReverted(baseSha, prNumber),
+          ),
+      };
+      const prepared = await prepareFollowup(
+        claim,
+        prNumber,
+        proposal,
+        files,
+        place,
+      );
+      return publication.prepare({
+        ...common,
+        baseSha,
+        commit: baseSha,
+        ...prepared,
+        files: [],
+        preparedAtMs: now(),
+      });
+    }
+    const draft = readProposal(claim, proposal, files);
+    const { patch, patchDigest, body } = draft;
+    const title = await linearPickupTitle(settings, workId, repo, draft.title);
+    const branch = attemptBranch(workId, attempt);
+    if (branch === baseBranch || branch === defaultBranch)
+      throw person("The attempt's branch is a base branch");
+    const policy = await onBase(repo, baseBranch, baseSha, (copy) =>
+      copy.publicationPolicy(),
+    );
+    const preparedAtMs = now();
+    const made = await git.commit({
+      baseSha,
+      patch,
+      title,
+      seconds: Math.floor(preparedAtMs / 1_000),
+    });
+    const content = {
+      ...common,
+      baseSha,
+      branch,
+      commit: made.sha,
+      ...(patchDigest ? { patchDigest } : {}),
+      title,
+      body,
+      files: made.files,
+      preparedAtMs,
+    };
+    return prepareGuarded(publication, settings, content, policy);
+  }
+
+  /** Tracker settlement has its own approval setting. */
+  const asks = ({ followup, protectedFiles: some, round }: Prepared) =>
+    followup
+      ? settings.followupApproval === true
+      : round?.protectionChanged === true ||
+        (settings.approval && (some === undefined || some.length > 0));
+
+  const pushed = (prepared: Prepared) =>
+    observePush(places(prepared.repo).git, prepared, now);
+
+  const openedAs = ({ number, pullRequest }: ShownPull): AppliedProof => ({
+    kind: "forge-write-applied",
+    forgeRecordId: String(number),
+    pullRequest,
+    observedAtMs: now(),
+  });
+
+  /** What GitHub shows of the pull request, if it shows one. */
+  async function opened(prepared: Prepared): Promise<AppliedProof | undefined> {
+    const mark = pullMark(directory, prepared.id);
+    const shown = await places(prepared.repo).forge.find(prepared, mark);
+    return shown?.pullRequest.headCommitSha === prepared.commit
+      ? openedAs(shown)
+      : undefined;
+  }
+
+  const wroteAs = (id: string): AppliedProof => ({
+    kind: "forge-write-applied",
+    forgeRecordId: id,
+    observedAtMs: now(),
+  });
+
+  /** What GitHub shows of one answer to a thread, if it shows it. */
+  async function answered(
+    { repo, round }: Prepared,
+    { action, threadId }: Pick<ThreadTarget, "action" | "threadId">,
+  ): Promise<AppliedProof | undefined> {
+    const reply = round?.replies.find((one) => one.threadId === threadId);
+    if (!round || !reply) return undefined;
+    const place = { prNumber: round.prNumber, threadId };
+    const { threads } = places(repo);
+    const id =
+      action === "reply-thread"
+        ? await threads.replied(place, reply.mark)
+        : await threads.resolved(place);
+    return id === undefined ? undefined : wroteAs(id);
+  }
+
+  const wroteAt = (revision: number): AppliedProof => ({
+    kind: "tracker-write-applied",
+    trackerRevision: revision,
+    observedAtMs: now(),
+  });
+
+  /** What the tracker shows of one write of a follow-up, if it shows it. */
+  async function written(
+    { repo, followup }: Prepared,
+    write: TrackerWrite | undefined,
+  ): Promise<AppliedProof | undefined> {
+    if (!followup || !write) return undefined;
+    const { tracker } = followupTrackerFor(
+      settings,
+      repo,
+      followup,
+      tokenOf(repo),
+    );
+    const observed = await shownWrite(tracker, followup, write);
+    return observed ? wroteAt(observed.revision) : undefined;
+  }
+
+  /** Unasked replies also check policy at handover. */
+  const recheckOf = (prepared: Prepared, headSha: string) =>
+    prepared.followup || !settings.approval || asks(prepared)
+      ? undefined
+      : unaskedRecheck(prepared, headSha, places(prepared.repo), (run) =>
+          inTurn(prepared.repo, run),
+        );
+
+  const push = (
+    work: Work,
+    prepared: Prepared,
+    patchDigest: string,
+    decision?: string,
+  ) =>
+    pushPrepared(work, prepared, patchDigest, {
+      ...places(prepared.repo),
+      alone: (run) => inTurn(prepared.repo, run),
+      now,
+      checkUnguarded: settings.approval && !asks(prepared),
+      decision,
+      settings,
+    });
+
+  async function openPull(work: Work, prepared: Prepared, recovering = false) {
+    const { request } = work;
+    const { repo, branch, baseBranch, title, body } = prepared;
+    const { forge } = places(repo);
+    const mark = `${pullMark(directory, prepared.id)}\n${hubMark(instanceId)}`;
+    const draft = { ...prepared, body: `${body}\n\n${mark}` };
+    let existing: ShownPull | undefined;
+    const check = async () => {
+      existing = await forge.find(prepared);
+      if (existing) {
+        const marked = await opened(prepared);
+        if (
+          marked?.kind !== "forge-write-applied" ||
+          marked.forgeRecordId !== String(existing.number)
+        )
+          throw person(publicationRefusals["another-pull"]);
+      }
+      await requireApprovedHead(request.claim, prepared, places(prepared.repo));
+    };
+    const proof = await carryOut(
+      work,
+      {
+        effectKind: "forge.write",
+        target: {
+          action: "pr-open",
+          repo,
+          baseBranch,
+          headBranch: branch,
+          titleDigest: digestOf(title),
+          bodyDigest: digestOf(body),
+          bindingAuthorityGeneration: request.claim.authorityGeneration,
+        },
+      },
+      `Opening the pull request of ${branch}`,
+      recovering ? check : () => opened(prepared),
+      async () => {
+        if (recovering && existing) return { applied: openedAs(existing) };
+        const result = recovering
+          ? await forge.create(draft)
+          : await forge.open(draft);
+        return result.kind === "open"
+          ? { applied: openedAs(result.shown) }
+          : {
+              refused: {
+                kind: "forge-http-rejected",
+                httpStatus: result.status,
+                refusedAtMs: now(),
+                reason: `GitHub answered ${result.status}`,
+              },
+            };
+      },
+      recovering ? check : undefined,
+    );
+    return Number((proof as { forgeRecordId?: string }).forgeRecordId);
+  }
+
+  /** One answer to a thread, or false when GitHub or the hub refuses it. The
+   * thread stays as it is then, and the next round finds it again. */
+  async function answer(
+    work: Work,
+    prepared: Prepared,
+    place: ThreadPlace,
+    { threadRevision, body }: PreparedReply,
+    action: ThreadTarget["action"],
+    write: () => Promise<Written>,
+    publicationDecisionId?: string,
+  ): Promise<boolean> {
+    const { repo } = prepared;
+    const target: ThreadTarget = {
+      action,
+      repo,
+      ...place,
+      threadRevision,
+      bodyDigest: digestOf(body),
+      ...(publicationDecisionId ? { publicationDecisionId } : {}),
+      bindingAuthorityGeneration: work.request.claim.authorityGeneration,
+    };
+    const seen = () => answered(prepared, target);
+    const compare =
+      prepared.round?.comparisonBaseSha || publicationDecisionId
+        ? async () => {
+            await requireRoundComparison(
+              prepared,
+              prepared.commit,
+              places(repo),
+            );
+          }
+        : undefined;
+    try {
+      await carryOut(
+        work,
+        { effectKind: "forge.write", target },
+        action === "reply-thread" ? "Replying to a thread" : "Resolving it",
+        async () => {
+          const applied = await seen();
+          if (applied) return;
+          if (compare) await compare();
+          else
+            await checkRoundBase(
+              work.request.claim,
+              prepared,
+              places(repo).forge,
+            );
+        },
+        async () => {
+          const before = await seen();
+          if (before) return { applied: before };
+          const written = await write();
+          return "id" in written
+            ? { applied: wroteAs(written.id) }
+            : {
+                refused: {
+                  kind: "forge-http-rejected",
+                  refusedAtMs: now(),
+                  reason: written.refused,
+                },
+              };
+        },
+        recheckOf(prepared, prepared.commit) ?? compare,
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof PublicationProblem && error.ends === "person")
+        return false;
+      throw error;
+    }
+  }
+
+  /** Give every answer that can be given, whatever happens to another one. */
+  async function answerThreads(
+    work: Work,
+    prepared: Prepared,
+    { prNumber, replies }: PreparedRound,
+    decision?: string,
+  ) {
+    const { threads } = places(prepared.repo);
+    let refused = 0;
+    let started = !!prepared.patchDigest;
+    function stillApproved(error: unknown): never {
+      if (started && error instanceof ApprovalEnded)
+        throw person("Dashboard approval became unavailable during the round");
+      throw error;
+    }
+    for (const reply of replies) {
+      const place = { prNumber, threadId: reply.threadId };
+      const told = await answer(
+        work,
+        prepared,
+        place,
+        reply,
+        "reply-thread",
+        () => threads.reply(place, reply.body),
+        decision,
+      ).catch(stillApproved);
+      started = true;
+      if (!told) refused += 1;
+      else if (reply.resolve)
+        await answer(
+          work,
+          prepared,
+          place,
+          reply,
+          "resolve-thread",
+          () => threads.resolve(place, reply),
+          decision,
+        ).catch(stillApproved);
+    }
+    if (refused)
+      throw new PublicationProblem(
+        "failed",
+        `${refused} of ${replies.length} replies were refused`,
+      );
+  }
+
+  /** A round never opens a pull request. When its push is refused, somebody
+   * else's commit is there, and the next round starts from that one. */
+  async function publishRound(
+    work: Work,
+    prepared: Prepared,
+    round: PreparedRound,
+    decision?: string,
+  ): Promise<Ended> {
+    if (prepared.patchDigest)
+      try {
+        await push(work, prepared, prepared.patchDigest, decision);
+      } catch (error) {
+        if (!(error instanceof PublicationProblem)) throw error;
+        const { git } = places(prepared.repo);
+        const head = await work.pause.answered(() => git.head(prepared.branch));
+        throw head === prepared.baseSha
+          ? error
+          : new PublicationProblem("failed", BRANCH_MOVED);
+      }
+    await answerThreads(work, prepared, round, decision);
+    return { state: "published", pullRequest: round.prNumber };
+  }
+
+  function publishFollowup(
+    work: Work,
+    prepared: Prepared,
+    followup: PreparedFollowup,
+  ): Promise<Ended> {
+    const dest = followupTrackerFor(
+      settings,
+      prepared.repo,
+      followup,
+      tokenOf(prepared.repo),
+    );
+    const { repo, baseBranch, baseSha: mergeSha } = prepared;
+    return carryFollowup(work, followup, {
+      isReverted: () =>
+        onBase(repo, baseBranch, mergeSha, (git) =>
+          git.isReverted(mergeSha, followup.prNumber),
+        ),
+      tracker: dest.tracker,
+      token: dest.token,
+      label: dest.label,
+      now,
+      isTaken: takenBy(places(repo).forge, work.request.claim.followup),
+    });
+  }
+
+  async function propose(
+    request: PublishRequest,
+    pause: Work["pause"],
+    prepared: Prepared,
+  ) {
+    const blocked = await workflowPushProblem(
+      request.claim,
+      prepared,
+      settings,
+      places(prepared.repo).git,
+    );
+    const result = proposalResult(
+      request,
+      prepared,
+      !blocked && asks(prepared),
+      settings.dashboardApproval,
+    );
+    await pause.answered(() => options.report(result));
+    request.proposed?.();
+    if (blocked) throw person(blocked);
+  }
+
+  async function approved(
+    { publication, pause }: Work,
+    prepared: Prepared,
+    previousDecision?: string,
+  ) {
+    const { id, preview } = prepared;
+    const cause = {
+      for: "approval",
+      reason: prepared.round?.protectionChanged
+        ? `The base branch now protects a changed file. Approve ${id}`
+        : `approve ${id}`,
+    } as const;
+    while (asks(prepared) && !publication.approved(id)) {
+      // An earlier process may have begun to write under it. The Hub checks it
+      // again before each write.
+      const saved = publication.dashboardApproval(id);
+      if (saved && saved !== previousDecision) {
+        pause.goOn();
+        return saved;
+      }
+      const decision =
+        settings.dashboardApproval &&
+        preview &&
+        options.dashboardDecision?.(prepared);
+      if (
+        decision &&
+        decision.id !== previousDecision &&
+        decision.payload.approvalId === id &&
+        decision.payload.digest === preview.digest
+      ) {
+        publication.approve(id, now(), decision.id);
+        pause.goOn();
+        return decision.id;
+      }
+      using approval = settings.dashboardApproval
+        ? options.watchApproval?.(prepared, previousDecision)
+        : undefined;
+      await pause.wait(cause, "steady", approval?.signal);
+    }
+    pause.goOn();
+    return undefined;
+  }
+
+  async function afterApproval<T>(
+    work: Work,
+    prepared: Prepared,
+    publish: (decision: string | undefined) => Promise<T>,
+  ) {
+    let endedDecision: string | undefined;
+    for (;;) {
+      const decision = await approved(work, prepared, endedDecision);
+      try {
+        return await publish(decision);
+      } catch (error) {
+        if (!(error instanceof ApprovalEnded)) throw error;
+        endedDecision = decision;
+      }
+    }
+  }
+
+  async function carryRound(
+    work: Work,
+    request: PublishRequest,
+    prepared: Prepared,
+    round: PreparedRound,
+  ) {
+    for (;;) {
+      await propose(request, work.pause, prepared);
+      try {
+        return await afterApproval(work, prepared, (decision) =>
+          publishRound(work, prepared, round, decision),
+        );
+      } catch (error) {
+        if (!(error instanceof RoundProtectionChanged)) throw error;
+        // The check runs before handover. The same commit can be approved
+        // locally under a new ID, even if the Hub already admitted the old push.
+        const {
+          id: _id,
+          version: _version,
+          preview: _preview,
+          ...content
+        } = prepared;
+        round = { ...round, protectionChanged: true };
+        prepared = work.publication.prepare({
+          ...content,
+          round,
+          protectedFiles: error.paths,
+        });
+      }
+    }
+  }
+
+  async function carry(
+    work: Work,
+    request: PublishRequest,
+    resumed: boolean,
+  ): Promise<Ended> {
+    const { publication, pause } = work;
+    const { claim } = request;
+    return outcome(async () => {
+      if (!resumed && (claim.round || claim.followup))
+        publication.keep(request);
+      const prepared =
+        publication.prepared() ??
+        (await pause.answered(() => prepare(request, publication)));
+      if (!allowed(prepared))
+        throw person("The publication's destination is no longer configured");
+      if (prepared.patchDigest !== patchDigestOf(request.proposal))
+        throw person("The attempt already proposed another patch");
+      const { round, followup, patchDigest } = prepared;
+      if (round && resumed)
+        await pause.answered(() =>
+          requireRoundHead(places(prepared.repo).git, prepared, now),
+        );
+      if (round) return await carryRound(work, request, prepared, round);
+      await propose(request, pause, prepared);
+      publication.propose(prepared.id);
+      if (followup) {
+        await approved(work, prepared);
+        return await publishFollowup(work, prepared, followup);
+      }
+      if (!patchDigest) throw person("The proposal has no patch");
+      await afterApproval(work, prepared, (decision) =>
+        push(work, prepared, patchDigest, decision),
+      );
+      const pullRequest = await openPull(work, prepared);
+      return { state: "published", pullRequest };
+    });
+  }
+
+  /** Close the attempt at the hub. An attempt that is over stays as it is. */
+  async function close(
+    request: Pick<PublishRequest, "claim" | "executionMeta" | "measured">,
+    pause: Work["pause"],
+    ended: EndedAt,
+  ) {
+    try {
+      await pause.answered(() =>
+        options.report(terminalResult(request, ended)),
+      );
+    } catch (error) {
+      if (!OVER.has(codeOf(error))) throw error;
+    }
+  }
+
+  /** Bring an attempt to its end and tell the hub, unless its signal is first. */
+  async function finish(
+    request: CloseRequest,
+    end: (
+      publication: Publication,
+      pause: Work["pause"],
+    ) => Promise<Ended> | Ended,
+    before?: (pause: Work["pause"]) => Promise<void>,
+  ): Promise<Ended | undefined> {
+    const publication = publications.of(instanceId, request.claim);
+    const pause = pauses(request, publication);
+    try {
+      await before?.(pause);
+      let ended = publication.ended();
+      if (!ended) {
+        const result = await end(publication, pause);
+        const written = request.claim.followup
+          ? publication.followupReceipts()
+          : [];
+        ended = publication.end(
+          { ...result, ...(written.length ? { written } : {}) },
+          now(),
+        );
+      }
+      await close(request, pause, ended);
+      return ended.end;
+    } catch (error) {
+      if (error instanceof Interrupted) return undefined;
+      throw error;
+    }
+  }
+
+  const publish = (request: PublishRequest, resumed = false) =>
+    finish(request, (publication, pause) =>
+      carry(
+        {
+          request,
+          publication,
+          pause,
+          effects,
+          token: tokenOf(request.claim.repo),
+        },
+        request,
+        resumed,
+      ),
+    );
+
+  async function resume(
+    request: ResumeRequest,
+    history: () => readonly EffectTry[],
+    recover: () => Promise<void>,
+  ) {
+    const { claim } = request;
+    const kept = keptResult(claim, publications.of(instanceId, claim));
+    if (kept) return publish({ ...request, ...kept }, true);
+    request.proposed?.();
+    return finish(
+      request,
+      (publication, pause) =>
+        outcome(async () => {
+          const unsent = neverPushed(claim, publication, history());
+          const prepared =
+            unsent?.prepared ??
+            savedApproval(claim, publication, history())?.prepared;
+          if (
+            !prepared ||
+            !allowed(prepared) ||
+            prepared.repo !== claim.repo ||
+            prepared.baseSha !== claim.baseSha ||
+            prepared.workId !== claim.workId ||
+            prepared.attempt !== claim.attempt ||
+            prepared.branch !== attemptBranch(claim.workId, claim.attempt)
+          )
+            throw person(publicationRefusals["destination-changed"]);
+          const token = tokenOf(claim.repo);
+          const work = { request, publication, pause, effects, token };
+          if (unsent) {
+            await afterApproval(work, prepared, (decision) =>
+              push(work, prepared, unsent.patchDigest, decision),
+            );
+            return {
+              state: "published",
+              pullRequest: await openPull(work, prepared),
+            };
+          }
+          await pause.answered(() =>
+            requireApprovedHead(claim, prepared, places(prepared.repo)),
+          );
+          for (;;) {
+            const push = savedApproval(claim, publication, history())?.push;
+            if (push?.step === "applied" && push.reported) break;
+            if (
+              !push ||
+              push.code === DECIDED ||
+              !["handed-over", "uncertain", "applied"].includes(push.step)
+            )
+              throw person(publicationRefusals["push-unproven"]);
+            await pause.wait(
+              {
+                for: "hub",
+                reason: "The Hub has yet to record the approved push",
+              },
+              "steady",
+            );
+            await recover();
+            await unobstructed(work);
+            await pause.answered(() =>
+              requireApprovedHead(claim, prepared, places(prepared.repo)),
+            );
+          }
+          return {
+            state: "published",
+            pullRequest: await openPull(work, prepared, true),
+          };
+        }),
+      async (pause) => {
+        await unobstructed({ request, pause });
+      },
+    );
+  }
+
+  return {
+    /**
+     * Publish one attempt and close it at the hub. Call it again with the same
+     * request after a crash: it goes on where it was and publishes nothing
+     * twice. `undefined` means the signal ended it before the attempt did.
+     */
+    publish: (request: PublishRequest) => publish(request),
+
+    canResume(
+      request: Pick<ResumeRequest, "claim">,
+      history: readonly EffectTry[],
+    ) {
+      const publication = publications.of(instanceId, request.claim);
+      try {
+        return !!(
+          keptResult(request.claim, publication) ??
+          neverPushed(request.claim, publication, history) ??
+          savedApproval(request.claim, publication, history)
+        );
+      } catch (error) {
+        if (error instanceof PublicationProblem) return false;
+        throw error;
+      }
+    },
+    resume,
+
+    /** A conflict worker may only start from the exact tip it will merge. */
+    async conflictRefusal(
+      request: Pick<PublishRequest, "claim" | "signal">,
+      afterAdmission: boolean,
+    ) {
+      const { claim, signal } = request;
+      const check = () =>
+        checkConflictOffer(
+          claim,
+          places(claim.repo),
+          AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        );
+      try {
+        if (afterAdmission) await check();
+        else
+          await pauses(request, publications.of(instanceId, claim)).answered(
+            check,
+          );
+      } catch (error) {
+        if (signal.aborted || error instanceof Interrupted) return undefined;
+        if (!(error instanceof PublicationProblem)) throw error;
+        return () =>
+          finish(request, () => ({
+            state: error.ends,
+            reason: error.message,
+          }));
+      }
+      return undefined;
+    },
+
+    /** Close an attempt at the hub that has nothing to publish. */
+    fail: (request: CloseRequest, reason: string) =>
+      finish(request, () => ({ state: "failed", reason })),
+
+    /** The attempt is over for this host. What it still proposed waits for
+     * nobody any more, because an approval could not publish it. */
+    over(attempt: AttemptRef) {
+      const publication = publications.of(instanceId, attempt);
+      try {
+        if (!publication.prepared() || publication.ended()) return;
+      } catch (error) {
+        // A damaged record approves nothing either.
+        if (error instanceof PublicationProblem) return;
+        throw error;
+      }
+      publication.end(
+        { state: "stopped", reason: "The attempt ended before it published" },
+        now(),
+      );
+    },
+
+    /** What the destination shows of an effect the ledger handed over before
+     * this program last ended. Nothing, when it proves nothing. */
+    async observe(effect: {
+      readonly request: AttemptRef & PublishEffect;
+    }): Promise<{ readonly applied: AppliedProof } | undefined> {
+      const { request } = effect;
+      const prepared = publications.of(instanceId, request).prepared();
+      if (!prepared || !allowed(prepared)) return undefined;
+      if (request.effectKind === "git.push") {
+        const { target } = request;
+        if (
+          target.repo !== prepared.repo ||
+          target.branch !== prepared.branch ||
+          target.expectedNewHeadSha !== prepared.commit
+        )
+          return undefined;
+        const proof = await pushed(prepared);
+        return proof && { applied: proof };
+      }
+      if (
+        request.effectKind === "forge.write" &&
+        request.target.action === "pr-open"
+      ) {
+        const { target } = request;
+        if (
+          target.repo !== prepared.repo ||
+          target.headBranch !== prepared.branch ||
+          target.baseBranch !== prepared.baseBranch ||
+          target.titleDigest !== digestOf(prepared.title) ||
+          target.bodyDigest !== digestOf(prepared.body)
+        )
+          return undefined;
+        const proof = await opened(prepared);
+        return proof && { applied: proof };
+      }
+      const { followup } = prepared;
+      const proof = await look(sleep, async () => {
+        if (request.effectKind === "tracker.write")
+          return written(
+            prepared,
+            followup && writeOf(followup, request.target),
+          );
+        const { target } = request;
+        return target.action === "pr-open"
+          ? undefined
+          : answered(prepared, target);
+      });
+      return proof && { applied: proof };
+    },
+  };
+}
+
+type AttemptRef = Pick<PublicationClaim, "workId" | "attempt">;
+
+export type Publisher = ReturnType<typeof createPublisher>;

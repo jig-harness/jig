@@ -405,27 +405,34 @@ export function failFrom(
  * reported with its stack, its causes and a failed child's error output.
  */
 export function runMain(name: string, main: () => Promise<number>): void {
+  void mainExit(name, main).then((code) => {
+    process.exitCode = code;
+  });
+}
+
+/**
+ * The exit code `runMain` gives `main`, for a program that runs a script's
+ * `main` inside itself. Never rejects.
+ */
+export async function mainExit(
+  name: string,
+  main: () => Promise<number>,
+): Promise<number> {
   setLogScript(name);
-  main().then(
-    (code) => {
-      process.exitCode = code;
-    },
-    (e) => {
-      // The exit code first: a report that fails must not change it.
-      process.exitCode = e instanceof ExitError ? e.code : 1;
-      try {
-        if (e instanceof ExitError) {
-          if (logEnabled("debug"))
-            log.debug(`exit ${e.code}`, failureFields(e));
-          return;
-        }
+  try {
+    return await main();
+  } catch (e) {
+    try {
+      if (!(e instanceof ExitError)) {
         log.error(e instanceof Error ? e.message : String(e));
         if (logEnabled("debug")) log.debug("stack", failureFields(e));
-      } catch {
-        // The logger does not throw; a getter on the error itself might.
-      }
-    },
-  );
+      } else if (logEnabled("debug"))
+        log.debug(`exit ${e.code}`, failureFields(e));
+    } catch {
+      // The logger does not throw; a getter on the error itself might.
+    }
+    return e instanceof ExitError ? e.code : 1;
+  }
 }
 
 /**

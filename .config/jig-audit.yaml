@@ -209,9 +209,9 @@ criteria:
   # M2 generated-artifact-freshness
   M2/derived-inventory-exists:   # lite, requires convention
     # Every committed derived file is listed in one canonical place together with the command that regenerates it.
-    # prior: absent: No inventory; committed derived files: plugin/skills/resolve-review-comments/scripts/lib/vendor/js-yaml.mjs (copy of js-yaml's build) and bun.lock; dist/ is ignored
+    # prior: absent: No inventory; committed derived files: packages/harness/src/skills/resolve-review-comments/lib/vendor/js-yaml.mjs (copy of js-yaml's build) and bun.lock; dist/ is ignored
     score: absent
-    evidence: "No inventory; committed derived files are bun.lock and plugin/skills/resolve-review-comments/scripts/lib/vendor/js-yaml.mjs; plugin/README.md states the vendoring rule but lists no files or regenerate commands"
+    evidence: "No inventory; committed derived files are bun.lock and packages/harness/src/skills/resolve-review-comments/lib/vendor/js-yaml.mjs; plugin/README.md states the vendoring rule but lists no files or regenerate commands"
   M2/hand-editing-forbidden:   # lite, requires convention
     # Hand-editing derived files is documented as forbidden, and each derived file's header identifies it as generated with its regenerate command.
     # prior: absent: vendor/js-yaml.mjs carries no generated marker or regenerate command; no hand-edit ban in AGENTS.md or plugin/AGENTS.md
@@ -270,7 +270,7 @@ criteria:
     evidence: ".config/change-areas.yaml is the one path-to-area map; gates.yml selects jobs by area name and its test legs by the matrix the resolution writes, never by globs; .config/jig.yaml drive.change_areas_catalog points drive-pr and do-item at it, and drive.validation_plan_command derives the validation plan from its profiles and own tests; scripts/gates.ts reads its separate suites from the catalog's validation.separateSuite; the remaining glob copies are in .config/ai-review.yaml"
   M3/catalog-schema-validated:   # lite, requires mechanical
     # A check validates the catalog's structure: area ids are well-formed, every implied-by reference names an existing area, and no area implies itself.
-    # prior: absent: No catalog file in Jig; plugin/skills/drive-pr/scripts/lib/change-areas-catalog.ts validates consumers' catalogs only
+    # prior: absent: No catalog file in Jig; plugin/shared/change-areas/change-areas-catalog.ts validates consumers' catalogs only
     score: mechanical
     evidence: "scripts/change-areas.ts checks ids, unknown fields, required fields, closed value sets and dangling impliedBy; checkChangeAreas runs in scripts/gates.ts under the required check; negative cases in scripts/change-areas.test.ts"
   M3/catalog-graph-validated:   # standard, requires mechanical
@@ -292,7 +292,7 @@ criteria:
     # CI job selection is driven by the resolver (seed match + implied-by closure), so a change to a shared area mechanically triggers the jobs of every area that depends on it.
     # prior: expected-absent: gates.yml has no path filters or job selection: every pull request runs the full gate set and the drive-pr suite
     score: mechanical
-    evidence: "gates.yml's areas job runs scripts/change-areas.ts --base against the merge commit's first parent (path match plus impliedBy closure); the drive-pr shards are gated on the drive-pr area, the website steps on the website area, and the gate set's test legs are the matrix the resolution writes: the own tests of the areas the changed files' tested areas reach through impliedBy and the test files that import a changed file or name it (scripts/test-reach.ts), every shard for the deepest profile or a change every test run loads, none for a documentation-only change (scripts/area-validation.test.ts); a change to the shared code selects the deepest profile, so it runs every shard and every separate suite's job, and a dependent test inside a separate suite selects that suite's job (scripts/area-validation.test.ts); a push to main resolves every area and runs every shard"
+    evidence: "gates.yml's areas job runs scripts/change-areas.ts --base against the merge commit's first parent (path match plus impliedBy closure); the drive-pr shards, procedures suite and website steps are gated on their respective areas, and the gate set's test legs are the matrix the resolution writes: the own tests of the areas the changed files' tested areas reach through impliedBy and the test files that import a changed file or name it (scripts/test-reach.ts), every shard for the deepest profile or a change every test run loads, none for a documentation-only change (scripts/area-validation-jig-catalog.test.ts); an ordinary shared module such as plugin/shared/outbound/budget.ts stays narrowed to the tests it reaches, while a test preload runs every shard and separate suite (scripts/area-validation-jig-isolation.test.ts and scripts/area-validation-jig-separate-suites.test.ts). For drive-pr, a small set of dependent tests runs in the gate set's test legs on indirect reach, while direct area selection or reach above the threshold runs the separate job (scripts/area-validation-jig-catalog.test.ts). Reached tests in the procedures or website suites select their dedicated CI steps. A push to main or hub-1.0 resolves every area and runs every shard"
   M3/all-consumers-generated:   # strict, requires mechanical
     # Every consumer view is a generated projection with a freshness gate; no consumer re-hardcodes the catalog's path patterns.
     # prior: absent: .config/ai-review.yaml rules[].paths and high_risk_path_patterns re-list path patterns by hand; the plugin/ version-bump rule is restated in plugin/AGENTS.md and plugin/README.md
@@ -497,7 +497,7 @@ criteria:
     evidence: "Hosted GitHub App; .config/ai-review.yaml says the reviewer reads it from the base branch; .github/workflows/ has only gates.yml (pull_request, contents: read); the other two review bots are hosted apps with no in-repo config and are not required checks"
   M7/comment-resolution-loop-gated:   # standard, requires mechanical
     # Every review thread reaches a terminal state (addressed / rejected / deferred / moot) with an audit trail, and no PR merges with an open thread.
-    # prior: advisory: Closed outcome set enforced by plugin/skills/resolve-review-comments/scripts/reply-to-thread.ts and drive-pr's converged state needs 0 unresolved threads, but main does not require conversation resolution and no unresolved-threads check is required
+    # prior: advisory: Closed outcome set enforced by packages/harness/src/skills/resolve-review-comments/reply-to-thread.ts and drive-pr's converged state needs 0 unresolved threads, but main does not require conversation resolution and no unresolved-threads check is required
     score: advisory
     evidence: "reply-to-thread.ts enforces the closed outcome set (91 of 91 author replies on the last four PRs carry a token) and drive-pr converges only at 0 unresolved threads, but main has required_conversation_resolution false and no unresolved-threads check; one merged PR had an open thread at merge"
   M7/moot-distinct-from-rejected:   # standard, requires convention
@@ -507,9 +507,9 @@ criteria:
     evidence: "plugin/skills/resolve-review-comments/SKILL.md defines moot as distinct from rejected and asks the reply to name what superseded the finding; the recent moot replies do; the tool checks the token, not that text"
   M7/verdict-declared-not-inferred:   # standard, requires convention
     # The author declares the terminal state in a machine-readable, anchored form at reply time, rather than leaving it to be reconstructed from prose.
-    # prior: mechanical: Anchored leading token **(accepted|rejected|wont-fix|deferred|moot)** checked in reply-to-thread.ts; decoded by plugin/skills/drive-pr/scripts/lib/outcome.ts into loop metrics, which count unparseable replies as unanswered
+    # prior: mechanical: Anchored leading token **(accepted|rejected|wont-fix|deferred|moot)** checked in reply-to-thread.ts; decoded by packages/harness/src/shared/drive/outcome.ts into loop metrics, which count unparseable replies as unanswered
     score: mechanical
-    evidence: "reply-to-thread.ts anchors a leading **(accepted|rejected|wont-fix|deferred|moot)** token; drive-pr/scripts/lib/outcome.ts counts anything else as unanswered; all 91 recent replies are tokenised"
+    evidence: "reply-to-thread.ts anchors a leading **(accepted|rejected|wont-fix|deferred|moot)** token; shared/drive/outcome.ts counts anything else as unanswered; all 91 recent replies are tokenised"
   M7/verdict-validated-at-write-time:   # strict, requires mechanical
     # The tool that posts thread replies validates the declared verdict as the reply is written, so a missing verdict fails immediately instead of becoming an unclassifiable row at export.
     # prior: mechanical: reply-to-thread.ts rejects a reply with a missing or bare verdict before posting; --no-outcome is the explicit opt-out; wired for Jig through .config/jig.yaml review.bots
@@ -541,9 +541,9 @@ criteria:
     evidence: ".config/jig.yaml pull_requests.stacking: none; the rest falls to plugin/CONFIGURATION.md defaults (branch {key_lower}-{slug}, issue_link closes), which Jig's practice does not follow (feature/<slug> branches, no Closes/Refs line)"
   M7/pr-final-target-resolvable:   # strict, requires mechanical
     # Every open PR's final integration target is resolvable by tooling, and the tool that opens PRs refuses one whose target is not: a stack the policy forbids, a base no open PR chain leads from, a stack deeper than allowed, or a change over the size budget without a stated reason.
-    # prior: convention: plugin/skills/do-item/scripts/pr-plan.ts refuses a policy violation (exit 3), but Jig's recent pull requests were not opened through it (their branch names do not follow its default pattern)
+    # prior: convention: packages/harness/src/skills/do-item/pr-plan.ts refuses a policy violation (exit 3), but Jig's recent pull requests were not opened through it (their branch names do not follow its default pattern)
     score: convention
-    evidence: "do-item/scripts/pr-plan.ts refuses policy violations, but Jig's pull requests are not opened through it; all recent ones target main directly"
+    evidence: "do-item pr-plan refuses policy violations, but Jig's pull requests are not opened through it; all recent ones target main directly"
   M7/hitl-registry-published:   # strict, requires convention
     # The human-only decision classes (merge, promote a reviewer to blocking, expand scope, overrule a human, and mark Ready unless delegated to a review driver; where the repository runs a post-merge stage or closes epics on a verdict, also picking the next item and reopening on a rejecting verdict or waiving a missing acceptance review) are listed in one registry, and a hitl label revokes autonomous merge.
     # prior: absent: AGENTS.md § Ways of working lists human decisions (publishing, licence, seed deletion, origin boundary) but not merge, Ready or reviewer promotion; no hitl label declared in .config/jig.yaml
@@ -773,7 +773,7 @@ criteria:
     # At least one process event is actually emitted by the machinery that runs the process (not merely described).
     # prior: convention: drive-pr's drive.ts prints loop-metrics output (rounds, threads, outcome mix) when a drive stops, to standard output only: not a typed or stored event
     score: convention
-    evidence: "drive-pr/scripts/drive.ts prints loop metrics (rounds, threads, outcome mix) to stdout when a drive stops; not a typed or stored event"
+    evidence: "packages/harness/src/skills/drive-pr/drive.ts prints loop metrics (rounds, threads, outcome mix) to stdout when a drive stops; not a typed or stored event"
   M11/metrics-registry-no-dark-instruments:   # standard, requires mechanical
     # A metrics registry exists where every metric declares a wired source and an owner, and a check fails the build if any source is missing, empty, or a placeholder (a dark instrument).
     # prior: absent: No metrics registry outside modules/M11-process-observability/templates; no no-dark-instruments check in scripts/gates.ts
@@ -823,7 +823,7 @@ criteria:
     # The branch reuse-before-create rule and the shared-state footgun bans (no git stash across worktrees, no root install with the wrong package manager) are written down where agents will read them.
     # prior: absent: AGENTS.md says only 'feature branches with pull requests against main'; no reuse-before-create rule and no stash or wrong-manager ban (git grep stash in AGENTS.md, */AGENTS.md, README.md: none), though Jig is worked in parallel worktrees
     score: absent
-    evidence: "No branch-reuse rule, stash ban or package-manager ban in AGENTS.md, plugin/AGENTS.md, modules/AGENTS.md, README.md or tools/README.md, though plugin/skills/drive-pr/scripts/lib/state/lock.ts treats many worktrees on one clone as the normal case and tools/launcher opens a workspace per item"
+    evidence: "No branch-reuse rule, stash ban or package-manager ban in AGENTS.md, plugin/AGENTS.md, modules/AGENTS.md, README.md or tools/README.md, though packages/harness/src/skills/drive-pr/lib/state/lock.ts treats many worktrees on one clone as the normal case"
   M12/port-allocation-convention-exists:   # lite, requires convention
     # A per-worktree port-allocation convention exists, so two worktrees do not default to the same port.
     # prior: expected-absent: Jig runs no dev server or network service: git grep 'Bun.serve|createServer|listen(' over non-fixture/reference/template .ts finds nothing, so worktrees have no ports to share
@@ -840,14 +840,14 @@ criteria:
     evidence: "No port-bound process; modules/M12-parallel-agent-ergonomics/reference/port-allocator/ is an adopter example"
   M12/heavy-run-mutex-scripted-with-ci-bypass:   # standard, requires mechanical
     # Heavy build/test runs pass through a scripted cross-worktree mutex that serializes them on one machine and bypasses under CI.
-    # prior: absent: scripts/gates.ts spawns format/lint/types/tests/build with no lock; plugin/skills/drive-pr/scripts/lib/state/lock.ts guards per-PR drive state, not heavy runs
+    # prior: absent: scripts/gates.ts spawns format/lint/types/tests/build with no lock; packages/harness/src/skills/drive-pr/lib/state/lock.ts guards per-PR drive state, not heavy runs
     score: absent
     evidence: "scripts/gates.ts spawns format/lint/types/tests (--parallel, with Chrome)/build with no cross-worktree lock; drive-pr's state lock guards per-PR state, not heavy runs"
   M12/worktree-hooks-wired:   # standard, requires mechanical
     # Worktree create/remove hooks are wired — create allocates and surfaces the port slot, remove nudges reflection.
     # prior: absent: No worktree create/remove hooks tracked: git ls-files has no workspace-tool config, .claude/settings, lefthook/husky/.githooks (only modules/M1-gates-enforcement-ladder/templates/lefthook.yml, a template)
     score: absent
-    evidence: "No tracked worktree create/remove hooks: no workspace-tool config, .claude/settings or hook manager; tools/launcher opens workspaces but allocates and nudges nothing"
+    evidence: "No tracked worktree create/remove hooks: no workspace-tool config, .claude/settings or hook manager"
   M12/worktree-namespaces-keyed-and-reaped:   # standard, requires mechanical
     # Where worktrees share a database server, each worktree's data namespace is derived from its identity by a script, created with an owner and an expiry, and reaped by its owner through a command that reports before it drops and refuses the production namespace (expected-absent for a repository with no database or no parallel worktrees).
     score: expected-absent
@@ -858,8 +858,8 @@ criteria:
     evidence: "At the audited commit no release step runs after a merge: .github/workflows/ has no release workflow, the version and the changelog section are written in each pull request, and v<version> tags are pushed by hand"
   M12/unattended-agent-control-channel:   # standard, requires mechanical
     # An agent left running unattended can be reached without killing it, through a control channel whose directives (at least stopping, pausing or holding its push) are a closed set enforced by code and fail closed, while free-text notes only advise (expected-absent where no agent runs unattended).
-    score: convention
-    evidence: "At the audited commit Jig's pull requests are driven by its own drive-pr, whose drive mailbox (plugin/skills/drive-pr/scripts/lib/state/mailbox.ts) carries hold-push, pause and stop: guarded-push.ts refuses a held push, drive.ts honours pause and stop at round checkpoints, and an unreadable directive fails closed (mailbox.test.ts). push-hold-recheck.ts exists, but the commit has no lefthook.yml or other installed pre-push hook that runs it, so a hold sent during the pre-push hooks is not honoured; the criterion's last observation scores that below mechanical"
+    score: mechanical
+    evidence: "Jig's pull requests are driven by its own drive-pr, whose drive mailbox (packages/harness/src/skills/drive-pr/lib/state/mailbox.ts) carries hold-push, pause and stop: guarded-push.ts refuses a held push, drive.ts honours pause and stop at round checkpoints, and an unreadable directive fails closed (mailbox.test.ts). lefthook.yml runs push-hold-recheck.ts after the other pre-push work, so a hold that lands during validation aborts the push before transfer."
   M12/utilities-self-tested-in-ci:   # strict, requires mechanical
     # The port allocator and the resource lock each ship a self-test that runs in CI, so a broken utility fails loudly instead of silently misallocating.
     # prior: absent: Jig has no port allocator or heavy-run lock of its own to self-test
@@ -1048,7 +1048,7 @@ criteria:
   M14/developer-state-isolated:   # strict, requires mechanical
     # Test runs cannot touch the developer's real state: the home directory, temp directory and the tool's own configuration point at per-run locations before any code under test starts (the test command launches the runner with them set, or tests spawn the code under test as a subprocess with them set), and a lint rejects in-process changes to them in test files.
     score: convention
-    evidence: "AGENTS.md requires home, working directory and environment changes in a spawned subprocess, and most suites that need them spawn one. bunfig.toml's preloads (lib/test-tmpdir-bun-preload.ts, a per-process temp directory; lib/test-jig-config-preload.ts, JIG_HOME at a fixture) run inside the test process, so they are not isolation before the code starts; the home directory is not isolated, and nothing rejects in-process changes: plugin/skills/drive-pr/__tests__/loop-metrics.test.ts calls process.chdir and resolve-review-comments/__tests__/gh-conditional.test.ts assigns process.env.HOME"
+    evidence: "AGENTS.md requires home, working directory and environment changes in a spawned subprocess, and most suites that need them spawn one. bunfig.toml's preloads (lib/test-tmpdir-bun-preload.ts, a per-process temp directory; lib/test-jig-config-preload.ts, JIG_HOME at a fixture) run inside the test process, so they are not isolation before the code starts; the home directory is not isolated, and nothing rejects in-process changes: tools/drive-pr/__tests__/loop-metrics.test.ts calls process.chdir and resolve-review-comments/__tests__/gh-conditional.test.ts assigns process.env.HOME"
   M14/doubles-and-builders-typed:   # strict, requires convention
     # Test doubles and test-data builders are typed against the real contract, doubles reject inputs the real dependency rejects, and builders return one declared type with deterministic defaults.
     score: absent
@@ -1089,7 +1089,7 @@ criteria:
   M15/detached-work-reported:   # standard, requires convention
     # Work nobody awaits goes through one helper that reports a failure with its cause and never rejects, and each long-running entry point installs one process-level handler for unhandled rejections that reports the same way, falls back to standard error and never throws (expected-absent where a lint rejects un-awaited promises and the repository starts no detached work).
     score: absent
-    evidence: "Biome's noFloatingPromises is at error, so an un-awaited promise is spelled with void: plugin/skills/drive-pr/scripts/drive.ts starts work it does not await (void stopActivePass(...)) through no helper, and no entry point installs an unhandled-rejection listener"
+    evidence: "Biome's noFloatingPromises is at error, so an un-awaited promise is spelled with void: packages/harness/src/skills/drive-pr/drive.ts starts work it does not await (void stopActivePass(...)) through no helper, and no entry point installs an unhandled-rejection listener"
   M15/error-code-copies-generated:   # standard, requires mechanical
     # Every other copy of the codes (the client's code union, each locale's message catalog, the public error reference) is generated from the registry and carries a drift check in CI that regenerates through the generator's own function and compares the whole text; a registered code with no message entry in a locale, or with a placeholder entry, fails the check (expected-absent where no client, locale catalog or public reference holds a copy of the codes).
     score: expected-absent
@@ -1113,23 +1113,23 @@ criteria:
   M15/telemetry-keyed-on-code:   # strict, requires convention
     # Error metrics and span attributes are keyed on the error's code and its type, never its message; structured logs carry the code and type as fields and a message or cause chain only as diagnostic detail that passes through redaction; and a method that returns a result type records the arm it returned as an outcome rather than as an error (expected-absent where the repository emits no telemetry).
     score: absent
-    evidence: "drive-pr's loop and fleet metrics (plugin/skills/drive-pr/scripts/) are the only telemetry; they record round outcomes and carry no error code or type, and the failures they log carry the message"
+    evidence: "drive-pr's loop and fleet metrics (packages/harness/src/skills/drive-pr/) are the only telemetry; they record round outcomes and carry no error code or type, and the failures they log carry the message"
   M15/migration-discipline-written:   # lite, requires convention
     # Where the repository has database migrations, the discipline is written beside them or in the instruction file: a merged migration is never edited, renamed or deleted and is corrected by a new one, a migration changes structure only, each migration's ledger entry lands with it, and a migration's commit carries a review marker (expected-absent where the repository has no database migrations).
     score: absent
-    evidence: "Jig has database migrations: the dispatcher's and the drive's SQLite stores migrate through ordered in-code lists that plugin/shared/records/db.ts applies. Of the discipline, db.ts's header writes that an entry a released plugin ran is never edited and a change adds an entry; nothing writes that a migration changes structure only, that its ledger entry (PRAGMA user_version) lands with it, or that its commit carries a review marker, and no instruction file states the discipline"
+    evidence: "Jig has database migrations: the drive's and the budget's SQLite stores migrate through ordered in-code lists that plugin/shared/records/db.ts applies (packages/harness/src/skills/drive-pr/lib/state/db.ts and plugin/shared/outbound/schema.ts). Of the discipline, db.ts's header writes that an entry a released plugin ran is never edited and a change adds an entry; nothing writes that a migration changes structure only, that its ledger entry (PRAGMA user_version) lands with it, or that its commit carries a review marker, and no instruction file states the discipline"
   M15/applied-migrations-immutable:   # standard, requires mechanical
     # A gate in CI fails a change that modifies, renames or deletes a migration file the base branch already holds, allowing only a restoration to content the file held before on that branch, and the migration runner records each file's hash when it applies it and refuses to run while an applied file's hash differs or the file is gone (expected-absent where the repository has no database migrations).
     score: absent
-    evidence: "The migrations are inline SQL lists in plugin/shared/records/db.ts consumers (plugin/skills/drive-pr/scripts/lib/state/db.ts, plugin/dispatch/lib/state.ts); no gate fails a change that edits, reorders or removes an entry a base branch already holds, and the runner records no per-entry hash"
+    evidence: "The migrations are inline SQL lists in plugin/shared/records/db.ts consumers (packages/harness/src/skills/drive-pr/lib/state/db.ts and plugin/shared/outbound/schema.ts); no gate fails a change that edits, reorders or removes an entry a base branch already holds, and the runner records no per-entry hash"
   M15/migration-ledger-integrity:   # standard, requires mechanical
     # A check in CI holds the migration ledger and the files one to one, in strictly increasing order with no gap in the sequence and every field the runner reads explicit on each entry, so no migration is skipped silently or left without an entry (expected-absent where the repository has no database migrations).
     score: absent
-    evidence: "The ledger is PRAGMA user_version, which the runner sets to the number of entries applied; no CI check holds the list and the version one to one, in order, with every field the runner reads explicit"
+    evidence: "The ledger is PRAGMA user_version, which the runner sets to the number of entries applied; no CI check holds a list and its version one to one, in order, with every field the runner reads explicit"
   M15/migrations-structure-only:   # strict, requires mechanical
     # A check in CI parses each migration with the database's grammar and blocks on a data statement (insert, update, delete, merge) anywhere in the statement tree, a procedural block or a function body included, fails a file whose dynamic statements it cannot read, and takes its exceptions from an allowlist outside the migration files that names each statement by identity under a reviewer's reason (expected-absent where the repository has no database migrations).
     score: absent
-    evidence: "No CI check parses the inline migration SQL for a data statement; the drive's and the dispatcher's lists happen to hold structure only"
+    evidence: "No CI check parses the inline migration SQL for a data statement; the drive's and the budget's lists happen to hold structure only"
   M15/interface-policy-written:   # lite, requires convention
     # Where the repository serves an interface (HTTP, RPC, GraphQL), the interface policy is written beside the contract or in the instruction file: an operation is internal unless a named external consumer justifies publishing it, a change that publishes one names its consumer, every request input declares a bound, and an operation declares every failure status its code can produce (expected-absent where the repository serves no interface).
     score: expected-absent

@@ -15,19 +15,19 @@ import {
   reservePass,
   settlePass,
   usedMicros,
-} from "../outbound/provider-budget.ts";
+} from "../../../packages/harness/src/shared/outbound/provider-budget.ts";
 import {
   passCost,
   recordPassLedger,
   stageOperation,
-} from "../outbound/provider-cost.ts";
+} from "../../../packages/harness/src/shared/outbound/provider-cost.ts";
 import {
   capDay,
   dollarsText,
   microsOf,
   nextDayStartMs,
   pricedMicros,
-} from "../outbound/provider-money.ts";
+} from "../../../packages/harness/src/shared/outbound/provider-money.ts";
 import { parseMs } from "../time.ts";
 
 const roots: string[] = [];

@@ -97,21 +97,9 @@ export function headCommit(repo: string): string {
   return git(repo, ["rev-parse", "HEAD"]).trim();
 }
 
-/**
- * The files that differ between `base` and the working tree, renames
- * detected, and the untracked files. Throws when git cannot say.
- */
-export function changesSince(repo: string, base: string): Change[] {
-  const tokens = git(repo, [
-    "diff",
-    "--name-status",
-    "-z",
-    "-M",
-    "--no-ext-diff",
-    base,
-  ])
-    .split("\0")
-    .filter(Boolean);
+/** Parse `git diff --name-status -z -M` output into `Change[]`. */
+export function parseNameStatusDiff(raw: string): Change[] {
+  const tokens = raw.split("\0").filter(Boolean);
   const changes: Change[] = [];
   for (let i = 0; i < tokens.length; ) {
     const status = tokens[i++] ?? "";
@@ -124,6 +112,17 @@ export function changesSince(repo: string, base: string): Change[] {
       changes.push(status === "D" ? { path, deleted: true } : { path });
     }
   }
+  return changes;
+}
+
+/**
+ * The files that differ between `base` and the working tree, renames
+ * detected, and the untracked files. Throws when git cannot say.
+ */
+export function changesSince(repo: string, base: string): Change[] {
+  const changes = parseNameStatusDiff(
+    git(repo, ["diff", "--name-status", "-z", "-M", "--no-ext-diff", base]),
+  );
   const untracked = git(repo, [
     "ls-files",
     "-z",

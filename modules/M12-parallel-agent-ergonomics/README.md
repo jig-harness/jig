@@ -271,7 +271,7 @@ checks the proof again at removal, and writes a receipt for report-only runs
 as well as collections. Its creator and collector coordinate at the final
 check; a tool's refusing removal protects only the conditions it checks.
 
-[Jig's resource collector](../../plugin/gc/README.md) supplies the runner,
+[Jig's resource collector](../../packages/harness/src/gc/README.md) supplies the runner,
 receipts, confirmed repository bounds, scheduler installation and adapters
 for drive-pr state and scratch scopes. Registered test scopes can be collected
 when persistent fixture records prove every holder gone. Unknown child trees,
@@ -284,7 +284,7 @@ ignored content is the one part git cannot give back, so it is set aside only
 where its writer marked it disposable (a [cache directory tag](../../GLOSSARY.md),
 Jig's `.context/scratch/`), and any
 other ignored path keeps the worktree until it is preserved
-([the collector's rule](../../plugin/gc/README.md#ignored-content)). The machine policy
+([the collector's rule](../../packages/harness/src/gc/README.md#ignored-content)). The machine policy
 can tighten a repository declaration and cannot widen it.
 
 ## Limiting starts at the slowest stage: a worked example
@@ -482,7 +482,7 @@ at the same place relative to them
 - **A runnable workspace lifecycle**, and cross-worktree locks as shared
   tooling, are later work in the [roadmap](../../ROADMAP.md).
 - **Resource collection rollout.** The runner and first adapters are in
-  [the plugin](../../plugin/gc/README.md). Moving in the operated worktree
+  [the collector](../../packages/harness/src/gc/README.md). Moving in the operated worktree
   reaper and its opener's lock, validating the installed weekly sweep, and
   then adding container, branch and registered-process kinds remain in
   [roadmap item 24](../../ROADMAP.md), following

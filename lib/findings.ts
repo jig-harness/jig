@@ -15,6 +15,10 @@ export interface Finding {
   file?: string | undefined;
   /** 1-based line number in `file`. */
   line?: number | undefined;
+  /** For a package finding, the package whose task the finding concerns. */
+  package?: string | undefined;
+  /** For a package finding, the task of `package` the finding concerns. */
+  task?: string | undefined;
   /** What is wrong at this place. */
   problem: string;
   /** How to fix it, or the document that says how. */

@@ -33,8 +33,8 @@ While started work runs, each check on it does two more things. First,
 some stops need nobody's judgment to clear: a drive that stopped on a
 passing failure, a claim no session holds any more, a follow-up that failed
 without asking anyone anything. If you give the session a standing grant for such
-recoveries, it journals the pending attempt before asking the operator to
-send it and records the result when it comes back. An interrupted attempt
+recoveries, it journals the pending attempt before an operator session
+sends it and records the result when it comes back. An interrupted attempt
 counts toward the retry limit until there is evidence that no send took
 place. The session reports each send at your next return. Scope,
 architecture, merges, changes of policy and questions the
@@ -63,8 +63,7 @@ does no implementation or merge; the notebook is the one thing it writes.
 
 For one work item use [do-item](../do-item/README.md), one technical dilemma
 [decide](../decide/SKILL.md), a system explanation
-[explain](../explain/SKILL.md), or a command to a delivery station
-[operator](../operator/SKILL.md). This skill prepares work for those skills;
+[explain](../explain/SKILL.md). This skill prepares work for those skills;
 it is separate from a host's general worker-agent orchestration facility.
 
 The [agent procedure](SKILL.md) holds the steps and runtime fallbacks.

@@ -1,0 +1,357 @@
+// Scope: one row of work as a viewer reads it, the same one in a list, a detail,
+// a snapshot and the feed. It shows a fact only when its source stated it, and
+// an attempt's host and the items it is linked to only to whoever may see them.
+import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import type { ViewerAccess } from "../../core/viewer/ports.ts";
+import type {
+  LinkedItems,
+  RecoveredHubStorage,
+  SourceItemView,
+  WorkItem,
+} from "../../storage/index.ts";
+import {
+  attemptText,
+  awaitsApproval,
+  controlText,
+  isPublished,
+  repairText,
+  settledText,
+  stateOf,
+  time,
+} from "./attempt-facts.ts";
+import {
+  approvalFacts,
+  blockersOf,
+  linkTo,
+  mergeSentences,
+  mergeTargetOf,
+  readinessOf,
+  sourceEnd,
+} from "./merge-facts.ts";
+import { linkFacts } from "./work-links.ts";
+
+type Row = ViewerRowUpdate;
+
+/** A repository bound to this Hub, by its stable ID and its name. */
+export interface BoundRepository {
+  readonly repositoryId: string;
+  /** `owner/name` in lower case, as grants name it. */
+  readonly repoId: string;
+}
+
+const MAX_REASON = 256;
+const ENDED = {
+  merged: "Merged at its source.",
+  closed: "Closed at its source.",
+} as const;
+
+/** Why the host of an open offer may not take it yet. A runner's name is the
+ * host's, so only whoever may see the host reads it. */
+function skippedText(
+  { offeredTo }: WorkItem,
+  visibleHostIds: readonly string[],
+): string[] {
+  if (!offeredTo || !visibleHostIds.includes(offeredTo.hostId)) return [];
+  const { skipped, unplaced } = offeredTo;
+  return [
+    ...(unplaced ? [unplaced] : []),
+    ...skipped.map(({ name, untilMs }) =>
+      untilMs === null
+        ? `Its host skips ${name}: the sign-in failed.`
+        : `Its host skips ${name} until ${time(untilMs)}: the limit is reached.`,
+    ),
+  ];
+}
+
+function sourceText(
+  work: WorkItem,
+  ended: ReturnType<typeof sourceEnd>,
+): string[] {
+  if (work.baseChanged)
+    return [
+      ended === "merged"
+        ? "Merged into a different base than the attempt recorded."
+        : "The pull request targets a different base than the attempt recorded.",
+    ];
+  return ended && (work.item.kind === "issue" || !work.settled)
+    ? [ENDED[ended]]
+    : [];
+}
+
+function offerText(
+  work: WorkItem,
+  visibleHostIds: readonly string[],
+): string[] {
+  const { offeredUntilMs, offeredTo } = work;
+  if (offeredUntilMs === undefined) return [];
+  const hostVisible =
+    offeredTo !== undefined && visibleHostIds.includes(offeredTo.hostId);
+  return [
+    hostVisible
+      ? `Offered to a host until ${time(offeredUntilMs)}.`
+      : `Offered until ${time(offeredUntilMs)}.`,
+  ];
+}
+
+function idleText(
+  work: WorkItem,
+  ended: ReturnType<typeof sourceEnd>,
+  hostVisible: boolean,
+  hasFleet: boolean,
+): string[] {
+  const { attempt, offeredUntilMs, order, item } = work;
+  const idle = attempt?.terminal !== null;
+  const baseRefusal =
+    idle && offeredUntilMs === undefined ? order?.baseRefusal : undefined;
+  const exhausted =
+    idle &&
+    work.settled === undefined &&
+    item.kind === "issue" &&
+    order?.remaining === 0 &&
+    !(hostVisible && isPublished(work));
+  const unoffered =
+    !attempt && offeredUntilMs === undefined && !ended && item.kind !== "pull";
+  return [
+    ...(baseRefusal ? [baseRefusal] : []),
+    ...(exhausted ? ["No attempts remain."] : []),
+    ...(unoffered
+      ? [hasFleet ? "No offer to a host is open." : "No offer is open."]
+      : []),
+  ];
+}
+
+/** Why the work is where it is, for a person. */
+function reasonOf(
+  work: WorkItem,
+  nowMs: number,
+  visibleHostIds: readonly string[],
+  hostVisible: boolean,
+  hasFleet: boolean,
+): string[] {
+  const ended = sourceEnd(work.item);
+  const idle = idleText(work, ended, hostVisible, hasFleet);
+  return [
+    ...(work.lastDecline ? [`Last offer declined (${work.lastDecline}).`] : []),
+    ...sourceText(work, ended),
+    ...settledText(work),
+    ...controlText(work, nowMs, hostVisible),
+    ...attemptText(work, nowMs, hostVisible),
+    ...offerText(work, visibleHostIds),
+    ...skippedText(work, visibleHostIds),
+    ...repairText(work),
+    ...idle.filter((line) => !line.startsWith("No offer")),
+    ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
+    ...idle.filter((line) => line.startsWith("No offer")),
+  ];
+}
+
+/** As many whole sentences as fit, and `last` always. */
+function fitted(sentences: readonly string[], last: string): string {
+  let text = "";
+  for (const sentence of sentences) {
+    const longer = text ? `${text} ${sentence}` : sentence;
+    if (longer.length + (last ? last.length + 1 : 0) > MAX_REASON) break;
+    text = longer;
+  }
+  return [text, last].filter(Boolean).join(" ");
+}
+
+/** The facts the source stated. A field it never reported is left out, so a
+ * reader can tell it from one the source reported as empty. */
+function facts(item: SourceItemView): Partial<Row> {
+  const { presence } = item;
+  const known = <T>(name: string, value: T | null, field = name) =>
+    value === null ? {} : { [field]: value };
+  const nullable = <T>(name: string, value: T | null) =>
+    value !== null || presence[name] === "null" ? { [name]: value } : {};
+  const list = (name: string, values: readonly string[]) =>
+    presence[name] === "absent" || presence[name] === undefined
+      ? {}
+      : { [name]: values };
+  return {
+    ...known("title", item.title),
+    ...known("prNumber", item.prNumber),
+    ...known("issueKey", item.issueKey),
+    ...known("workflowState", item.workflow),
+    ...nullable("priority", item.priority),
+    ...nullable("epicId", item.epicId),
+    ...nullable("parentIssueId", item.parentId),
+    ...nullable("closedAtMs", item.closedAtMs),
+    ...nullable("assignee", item.assignee),
+    ...known("author", item.author),
+    ...known("isDraft", item.isDraft),
+    ...known("commentCount", item.commentCount),
+    ...known("unresolvedThreadCount", item.unresolvedThreadCount),
+    ...known("mergeableState", item.mergeableState),
+    ...known("ciStatus", item.ciStatus),
+    ...known("additions", item.additions),
+    ...known("deletions", item.deletions),
+    ...known("changedFiles", item.changedFiles),
+    ...(item.kind === "issue"
+      ? list("issueLabels", item.labels)
+      : {
+          ...list("pullLabels", item.labels),
+          ...list("requestedReviewers", item.requestedReviewers),
+        }),
+  };
+}
+
+/** What a pull request's row says about merging it. */
+function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
+  const { item } = work;
+  const target = work.baseChanged
+    ? undefined
+    : mergeTargetOf(item, repoId, item.evidenceRevision);
+  const readiness = readinessOf(work, nowMs);
+  return {
+    ...(target ? { mergeTarget: target } : {}),
+    ...(work.autoMergeUntilMs === undefined
+      ? {}
+      : { autoMergeUntilMs: work.autoMergeUntilMs }),
+    ...approvalFacts(item, target),
+    ...(readiness
+      ? {
+          mergeReadiness: readiness,
+          checking: readiness === "checking",
+          readinessExpiresAtMs:
+            readiness === "ready" ||
+            (work.pullJudgment?.checkedAtMs !== undefined &&
+              !work.controls.length)
+              ? item.readinessExpiresAtMs
+              : null,
+        }
+      : {}),
+  };
+}
+
+/** When the agent of the newest attempt ran, and since when its result waits.
+ * A pull request without an attempt of its own tells of the one that opened
+ * it in this repository. Times are the host's, so only whoever may see it reads them. */
+function timesOf(
+  work: WorkItem,
+  { published }: LinkedItems,
+  repoId: string,
+  visibleHostIds: readonly string[],
+  nowMs: number,
+): Partial<Row> {
+  const { item, attempt } = work;
+  const opening =
+    item.kind === "pull"
+      ? published.findLast((link) => link.repoId === repoId)
+      : undefined;
+  const source = attempt ?? opening;
+  if (!source?.hostId || !visibleHostIds.includes(source.hostId)) return {};
+  const { agentRun } = source;
+  const publication = attempt?.publication;
+  return {
+    ...(agentRun ? { agentStartedAtMs: agentRun.startedAtMs } : {}),
+    ...(agentRun?.endedAtMs === undefined
+      ? {}
+      : { agentEndedAtMs: agentRun.endedAtMs }),
+    ...(awaitsApproval(work, nowMs) &&
+    publication?.state === "waiting" &&
+    publication.askedAtMs !== undefined
+      ? { approvalAskedAtMs: publication.askedAtMs }
+      : {}),
+  };
+}
+
+function runFactsOf(
+  { attempt, repairRounds }: WorkItem,
+  repoId: string,
+  hostVisible: boolean,
+): Partial<Row> {
+  const agentModel = hostVisible ? attempt?.agentRun?.model : undefined;
+  return {
+    ...(agentModel ? { agentModel } : {}),
+    // A pull request of another repository may have the same number.
+    ...(repairRounds?.repoIds.includes(repoId)
+      ? { repairRounds: repairRounds.count }
+      : {}),
+  };
+}
+
+export interface WorkRowOptions {
+  readonly storage: Pick<RecoveredHubStorage, "linkedItems">;
+  readonly repositories: readonly BoundRepository[];
+}
+
+/** The rows of the repositories bound to this Hub. */
+export function workRows({ storage, repositories }: WorkRowOptions) {
+  const names = new Map(
+    repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+  );
+  const nameOf = ({ repositoryId }: SourceItemView) =>
+    names.get(repositoryId ?? "");
+
+  /** The stable IDs of the bound repositories the viewer may see. */
+  const visible = (access: ViewerAccess, among?: readonly string[]) =>
+    repositories
+      .filter(
+        ({ repoId }) =>
+          access.repositories.includes(repoId) &&
+          (among?.includes(repoId) ?? true),
+      )
+      .map(({ repositoryId }) => repositoryId);
+
+  /** The row of work that the caller found within the viewer's repositories. */
+  function rowOf(
+    work: WorkItem,
+    access: ViewerAccess,
+    nowMs: number,
+    lastSentence = "",
+  ): Row | undefined {
+    const { item, order, attempt } = work;
+    const repoId = nameOf(item);
+    if (!repoId) return undefined;
+    const { visibleHostIds } = access;
+    const hasFleet =
+      access.fleetScope !== undefined
+        ? access.fleetScope !== "none"
+        : visibleHostIds.length > 0;
+    const hostVisible =
+      attempt !== undefined && visibleHostIds.includes(attempt.hostId);
+    const blockerKinds = [
+      ...((hostVisible && awaitsApproval(work, nowMs)) ||
+      work.repair?.decision.kind === "person"
+        ? (["human-decision"] as const)
+        : []),
+      ...blockersOf(work, nowMs),
+    ];
+    const reason = fitted(
+      reasonOf(work, nowMs, visibleHostIds, hostVisible, hasFleet),
+      lastSentence,
+    );
+    // A request to the Hub about this work names the revision it was judged at.
+    const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
+    const linked = storage.linkedItems(item, visible(access));
+    return {
+      workId: work.workId,
+      repoId,
+      ...facts(item),
+      ...(work.pullJudgment
+        ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
+        : {}),
+      ...linkTo(work.workId, repoId),
+      ...linkFacts(item, linked, nameOf, visibleHostIds),
+      ...timesOf(work, linked, repoId, visibleHostIds, nowMs),
+      ...runFactsOf(work, repoId, hostVisible),
+      ...mergeRow(work, repoId, nowMs),
+      state: stateOf(work, nowMs, hostVisible),
+      evidenceRevision,
+      updatedAtMs: Math.max(
+        work.changedAtMs,
+        work.pullJudgment?.checkedAtMs ?? 0,
+      ),
+      ...(reason ? { reason } : {}),
+      ...(item.verification === "stale-unverified" ? { checking: true } : {}),
+      ...(blockerKinds.length ? { blockerKinds } : {}),
+      // Null says that nobody has taken it. A host the viewer may not see is
+      // left out instead.
+      ...(attempt ? {} : { hostId: null }),
+      ...(hostVisible ? { hostId: attempt.hostId } : {}),
+    };
+  }
+
+  return { names, nameOf, visible, rowOf };
+}

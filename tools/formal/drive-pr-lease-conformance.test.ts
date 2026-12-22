@@ -19,13 +19,13 @@ import type {
   Lease,
   Session,
   TreeLease,
-} from "../../plugin/skills/drive-pr/scripts/lib/state/lease-model.ts";
+} from "../../packages/harness/src/skills/drive-pr/lib/state/lease-model.ts";
 import {
   isMine,
   isRecycledPid,
   sameAdmission,
-} from "../../plugin/skills/drive-pr/scripts/lib/state/lease-records.ts";
-import { treeIsMine } from "../../plugin/skills/drive-pr/scripts/lib/state/lease-tree.ts";
+} from "../../packages/harness/src/skills/drive-pr/lib/state/lease-records.ts";
+import { treeIsMine } from "../../packages/harness/src/skills/drive-pr/lib/state/lease-tree.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "../..");
 const VECTORS_PATH = resolve(
@@ -241,9 +241,9 @@ import { join } from "node:path";
 import {
   readTreeLease,
   writeTreeLease,
-} from ${JSON.stringify(join(REPO_ROOT, "plugin/skills/drive-pr/scripts/lib/state/lease-records.ts"))};
-import { treeLeaseRef } from ${JSON.stringify(join(REPO_ROOT, "plugin/skills/drive-pr/scripts/lib/state/lease-model.ts"))};
-import { rollbackTreeLease } from ${JSON.stringify(join(REPO_ROOT, "plugin/skills/drive-pr/scripts/lib/state/lease-tree.ts"))};
+} from ${JSON.stringify(join(REPO_ROOT, "packages/harness/src/skills/drive-pr/lib/state/lease-records.ts"))};
+import { treeLeaseRef } from ${JSON.stringify(join(REPO_ROOT, "packages/harness/src/skills/drive-pr/lib/state/lease-model.ts"))};
+import { rollbackTreeLease } from ${JSON.stringify(join(REPO_ROOT, "packages/harness/src/skills/drive-pr/lib/state/lease-tree.ts"))};
 
 const stateDir = process.env.STATE_DIR;
 const ref = treeLeaseRef(stateDir, "wt-a");
@@ -330,9 +330,9 @@ import { join } from "node:path";
 import {
   readTreeLease,
   writeTreeLease,
-} from ${JSON.stringify(join(REPO_ROOT, "plugin/skills/drive-pr/scripts/lib/state/lease-records.ts"))};
-import { treeLeaseRef } from ${JSON.stringify(join(REPO_ROOT, "plugin/skills/drive-pr/scripts/lib/state/lease-model.ts"))};
-import { rollbackTreeLease } from ${JSON.stringify(join(REPO_ROOT, "plugin/skills/drive-pr/scripts/lib/state/lease-tree.ts"))};
+} from ${JSON.stringify(join(REPO_ROOT, "packages/harness/src/skills/drive-pr/lib/state/lease-records.ts"))};
+import { treeLeaseRef } from ${JSON.stringify(join(REPO_ROOT, "packages/harness/src/skills/drive-pr/lib/state/lease-model.ts"))};
+import { rollbackTreeLease } from ${JSON.stringify(join(REPO_ROOT, "packages/harness/src/skills/drive-pr/lib/state/lease-tree.ts"))};
 
 const stateDir = process.env.STATE_DIR;
 const ref = treeLeaseRef(stateDir, "wt-a");

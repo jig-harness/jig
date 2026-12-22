@@ -1,0 +1,36 @@
+{
+  "kind": "merge.check.proposed",
+  "v": 1,
+  "id": "rep-mc-1",
+  "replyTo": "ord-mc-1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 5,
+    "evidenceRevision": 82,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "verdict": "pass",
+    "summary": "The change does what the issue asks.",
+    "findings": [],
+    "reliedOn": [
+      "src/price.ts",
+      "src/cache.ts"
+    ],
+    "reliedOnComplete": true,
+    "usage": {
+      "inputTokens": 10000,
+      "outputTokens": 900,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "stage": "conflict.resolve",
+          "inputTokens": 10000,
+          "outputTokens": 900,
+          "startedAtMs": 1765900010000,
+          "endedAtMs": 1765900038000
+        }
+      ]
+    }
+  }
+}

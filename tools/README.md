@@ -19,18 +19,16 @@ Jig keeps those reusable command-line tools in one place.
 - `modules/M*/reference/` — the practice gates and worked examples already shipped
   with the modules. They stay beside the doctrine they enforce.
 - `scripts/` — Jig's own repository checks and build orchestration.
-- `dashboard/` — the source of the page `jig dispatch dashboard` serves, which
-  its build writes into the plugin ([dashboard/README.md](../dashboard/README.md)).
 
 A command binds a named host behind an interface when it needs one. Host names,
 tracker policies, gate commands and organization-specific values arrive from
 consumer configuration, read at run time: from the consumer repository, or for
-a machine-level command such as the launcher, from the user's home.
+a machine-level command, from the user's home.
 [plugin/](plugin/README.md) installs and checks the plugin on a machine and
-tests its layout. [launcher/](launcher/README.md) wires an issue tracker's "open in
-coding agent" button to a workspace on this machine, through the
-[herdr/](herdr/README.md) and [orca/](orca/README.md) workspace tools, which
-also open and remove worktree workspaces by hand. `protocol/` generates the
+tests its layout. The [herdr/](herdr/README.md) and [orca/](orca/README.md)
+workspace tools open and remove worktree workspaces by hand. The workspace
+launcher that once wired an issue tracker's "open in coding agent" button to
+them left with the `hub-1.0` cutover and lives on `main`. `protocol/` generates the
 [Jig Protocol](../GLOSSARY.md)'s chapters in `plugin/protocol/` from the
 code's own tables and checks them
 ([Protocol maintainer reference](protocol/README.md)).

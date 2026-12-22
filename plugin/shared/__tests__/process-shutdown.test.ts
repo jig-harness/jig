@@ -32,9 +32,9 @@ test("manual and signal cancellation join one helper result before later generat
 
 for (const module of [
   resolve(shared, "proc.ts"),
-  resolve(shared, "../skills/drive-pr/scripts/lib/proc.ts"),
+  resolve(shared, "drive/proc.ts"),
 ]) {
-  test(`explicit shutdown suspends new commands in ${module.endsWith("lib/proc.ts") ? "drive" : "shared"} runner`, () => {
+  test(`explicit shutdown suspends new commands in ${module.endsWith("drive/proc.ts") ? "drive" : "shared"} runner`, () => {
     const result = Bun.spawnSync(
       [
         process.execPath,
@@ -65,9 +65,9 @@ for (const module of [
 
 for (const module of [
   resolve(shared, "proc.ts"),
-  resolve(shared, "../skills/drive-pr/scripts/lib/proc.ts"),
+  resolve(shared, "drive/proc.ts"),
 ]) {
-  test(`a caller handling SIGTERM can still start a command in ${module.endsWith("lib/proc.ts") ? "drive" : "shared"} runner`, () => {
+  test(`a caller handling SIGTERM can still start a command in ${module.endsWith("drive/proc.ts") ? "drive" : "shared"} runner`, () => {
     const result = Bun.spawnSync(
       [
         process.execPath,

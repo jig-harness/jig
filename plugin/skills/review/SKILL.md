@@ -39,12 +39,10 @@ and [Policy comes from the base branch](#policy-comes-from-the-base-branch-not-t
 
 ### Paths and working directory
 
-`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the
-directory containing this `SKILL.md`. Claude Code fills it in. In any other
-harness, replace it with that path yourself before running a command: a shell
-would expand the unset variable to an empty string. Sibling skills are reached
-the same way, e.g.
-`${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-threads.ts`.
+`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the directory containing this `SKILL.md`.
+Claude Code fills it in. In any other harness, replace it with that path yourself before running a command: a shell would expand the unset variable to an empty string.
+The scripts are in the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness), which `runtime/standalone-harness.ts` finds and checks.
+When it exits `4` with `jig: version-incompatible:`, no script ran: report that message, which says how to repair the installation, and stop.
 
 Run every command from the root of the repository under review, except where
 a command below says to run it inside the base snapshot (see
@@ -143,7 +141,7 @@ Set up once per review:
    to name the base branch directly.
 
    ```sh
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" setup
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review setup
    ```
 
    With explicit files, append `--files` and the paths as separate quoted
@@ -152,7 +150,7 @@ Set up once per review:
    named file that does not exist in the reviewed tree stops setup:
 
    ```sh
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" setup --files "src/orders/orders.service.ts" "docs/plan.md"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review setup --files "src/orders/orders.service.ts" "docs/plan.md"
    ```
 
    Keep the JSON output's `session`, `base`, `baseTree`, `files`, `diff` and
@@ -161,15 +159,15 @@ Set up once per review:
    JSON array without changing path boundaries:
 
    ```sh
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" files "<session>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review files "<session>"
    ```
 
 2. **Resolve policy inside the snapshot.** ADR discovery and configuration
    reads use the trusted snapshot, with the enumerated environment:
 
    ```sh
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" locate "<session>"
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" config "<session>" drive.change_areas_catalog
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review locate "<session>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review config "<session>" drive.change_areas_catalog
    ```
 
    Read `rulesFile` from the locator's JSON. A nonzero exit is blocking:
@@ -183,7 +181,7 @@ Set up once per review:
    preserves anchored exclusions and checks added files' actual contents:
 
    ```sh
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" check "<session>" "<path to adr-rules-check.ts>" "<rulesFile>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review check "<session>" "<path to adr-rules-check.ts>" "<rulesFile>"
    ```
 
    An empty surviving file list succeeds without invoking a check that
@@ -194,14 +192,14 @@ Set up once per review:
    arguments follow it:
 
    ```sh
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" run "<session>" reviewed "<path to contract-check.ts>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review run "<session>" reviewed "<path to contract-check.ts>"
    ```
 
 4. **Clean up at the end, including after a blocked review.** This removes
    the detached worktree and its temporary list, configuration and session:
 
    ```sh
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" cleanup "<session>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review cleanup "<session>"
    ```
 
 A policy file the change adds or edits is a proposed policy change: review
@@ -259,7 +257,7 @@ the repository's own layout, using these generic types:
 already open for this branch), read prior findings before starting Tier 1:
 
 ```sh
-bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-threads.ts" <PR>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments list-unresolved-threads <PR>
 ```
 
 The `--comments` mode of `gh pr view` returns only top-level conversation
@@ -275,7 +273,7 @@ would skip its infrastructure review.
 Resolve the catalog with the session's fixed list and trusted configuration:
 
 ```sh
-bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" catalog "<session>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review catalog "<session>"
 ```
 
 The helper prints `catalog_changed` on stderr when the configured catalog
@@ -322,7 +320,7 @@ each changed file its `exclude` globs do not exclude, and every entry in
 When delegating a review, resolve its model from the base snapshot:
 
 ```sh
-bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" role "<session>" "<role>" "<runtime>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review role "<session>" "<role>" "<runtime>"
 ```
 
 Use `review_high_risk` for changes triggering mandatory specialist review
@@ -334,11 +332,8 @@ definition leaves its model open. A null result or a pinned reviewer
 keeps the existing model. When the harness cannot accept a configured
 model in an open field, stop the review and report the unsupported model.
 A failed resolution also stops the review. Before Tier 3 starts a read-only
-reviewer (a lens, a plan's design reviewer), read
-[references/worker.md](references/worker.md): where the host admits a
-`jig worker` role for the review's risk, those passes run on it (routine:
-any resolved model), and a refusal falls back to the ways below. A high-risk
-review stays with this session unless the host configures that role.
+reviewer (a lens or a plan's design reviewer), use the native delegation
+order in [references/lenses.md](references/lenses.md#3-run-each-lens-with-fresh-context).
 
 **Tier 1, pattern checks (fast model when the role is unset):** run the applicable rules' patterns
 with grep or a regular expression against the files in `<effective-files>`,
@@ -352,7 +347,7 @@ of it over `<effective-files>`, as setup step 3 shows, instead of
 hand-grepping. Critical violations **block** further progress.
 
 ```sh
-bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" patterns "<session>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review patterns "<session>"
 ```
 
 The helper prints example `console.log`, `: any` and `as any` matches with
@@ -381,7 +376,7 @@ as a finding for a person to confirm, with the rule and the reason given,
 whatever the gates say:
 
 ```sh
-bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" trailers "<session>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review trailers "<session>"
 ```
 
 **Tier 2, contract validation (mid-size model):** run the repository's own
@@ -425,9 +420,11 @@ triggered conditionally:
   invariants and surface its post-deploy runbook).
 - State-transition code → verify it against the repository's state-machine
   decisions, if it has any.
-- Plan document → prepare a design reviewer briefed as the architect, with
-  the plan and the decisions it touches: on an admitted worker, run it in
-  the lens step's one worker run below; otherwise spawn it as a subagent.
+- Plan document → prepare a design reviewer briefed as the architect, with the plan's absolute path in the reviewed tree and each
+  decision record it touches — the base snapshot's text for one the base holds, or the reviewed tree's path for one the change adds
+  — as data inside a fence. Run it as one subagent, else the harness's agent command in the base snapshot, else this session, saying
+  so. Its answer carries the [finding quality bar](#finding-quality-bar)'s fields, one finding per entry, and `APPROVED` or `REJECTED`
+  on its last line.
 - **Any applicable semantic rule** (an entry in the ADR rules file's
   `semantic_rules`, selected in Step 2) → verify it directly against its own
   `trigger` and `prompt`, including a rule that no dedicated skill owns. This
@@ -438,8 +435,8 @@ triggered conditionally:
   rule's `trigger` alone decides.
 - **The lens step**, after the bullets above: select the lenses this diff
   triggers, run each selected lens as its own reviewer with fresh context
-  (on an admitted worker, else one subagent per lens, else the harness's
-  agent command in the base snapshot, else this session, saying so), give
+  (one subagent per lens, else the harness's agent command in the base
+  snapshot, else this session, saying so), give
   each Tier 1's and Tier 2's findings, and summarize. Read
   [references/lenses.md](references/lenses.md) for the commands. A lens's
   finding carries the quality bar's fields plus the lens's `id@version`

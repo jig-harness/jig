@@ -1,0 +1,707 @@
+{
+  "$comment": "Independent contract cases for work.claim (OP-HOST-04), written by hand from design/hub-protocol/catalog-host-and-worker.md. Every case starts from the shared state below.",
+  "given": {
+    "instance": {
+      "hub": {
+        "instanceId": "hub-test-1",
+        "recoveryEpoch": 3,
+        "quarantineActive": false
+      }
+    },
+    "hosts": {
+      "11111111111111111111111111111111": {
+        "incarnation": "inc-1",
+        "authorityGeneration": 7,
+        "grantRevision": 5,
+        "scope": ["sandbox/app"]
+      }
+    },
+    "work": {
+      "w7": {
+        "repo": "sandbox/app",
+        "evidenceRevision": 81,
+        "evaluationGeneration": 12,
+        "attempts": 2,
+        "hold": null,
+        "target": {
+          "targetKind": "pr-branch",
+          "prNumber": 7,
+          "branch": "jig/feat-7",
+          "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    },
+    "offers": {
+      "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001": {
+        "workId": "w7",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1",
+        "evaluationGeneration": 12,
+        "state": "live"
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "claim-granted",
+      "title": "A claim on a live offer under the enabled grant opens the next attempt with a five-minute lease and launches nothing",
+      "operation": {
+        "opId": "OP-HOST-04",
+        "kind": "work.claim",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-04--workclaim-v-1",
+      "catches": ["field-type"],
+      "clockMs": 1765900000000,
+      "given": {},
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "work.claim",
+          "v": 1,
+          "id": "wc-1",
+          "payload": {
+            "idempotencyKey": "claim:w7:offer1",
+            "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "grantRevision": 5
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "work.granted",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wc-1",
+          "payload": {
+            "instanceId": "hub-test-1",
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "authorityGeneration": 7,
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": { "$pattern": "^[0-9a-f]{32}$", "$as": "lease" },
+            "leaseExpiresAtMs": 1765900300000,
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "grantRevision": 5,
+            "target": {
+              "targetKind": "pr-branch",
+              "prNumber": 7,
+              "branch": "jig/feat-7",
+              "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "serverTimeMs": 1765900000000
+          }
+        },
+        "state": {
+          "work/w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "attempts": 3,
+            "hold": null,
+            "target": {
+              "targetKind": "pr-branch",
+              "prNumber": 7,
+              "branch": "jig/feat-7",
+              "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          },
+          "leases/w7": {
+            "workId": "w7",
+            "leaseId": { "$pattern": "^[0-9a-f]{32}$", "$as": "lease" },
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "attempt": 3,
+            "expiresAtMs": 1765900300000
+          },
+          "offers/0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001": {
+            "workId": "w7",
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "evaluationGeneration": 12,
+            "state": "claimed"
+          },
+          "claims/claim:w7:offer1": {
+            "workId": "w7",
+            "attempt": 3,
+            "request": {
+              "idempotencyKey": "claim:w7:offer1",
+              "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+              "workId": "w7",
+              "expectedEvidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 5
+            }
+          }
+        },
+        "effects": [
+          {
+            "kind": "recovery-log.append",
+            "entry": "work-granted",
+            "workId": "w7",
+            "attempt": 3
+          }
+        ],
+        "forbidden": ["launch", "git.push"]
+      }
+    },
+    {
+      "id": "claim-superseded-grant",
+      "title": "A claim under grant revision 5 after the host was revoked and granted revision 6 is refused and opens nothing",
+      "operation": {
+        "opId": "OP-HOST-04",
+        "kind": "work.claim",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-04--workclaim-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900000000,
+      "given": {
+        "hosts": {
+          "11111111111111111111111111111111": {
+            "incarnation": "inc-1",
+            "authorityGeneration": 7,
+            "grantRevision": 6,
+            "scope": ["sandbox/app"]
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "work.claim",
+          "v": 1,
+          "id": "wc-2",
+          "payload": {
+            "idempotencyKey": "claim:w7:offer1",
+            "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "grantRevision": 5
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wc-2",
+          "payload": { "code": "grant-stale", "reason": { "$type": "string" } }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch"]
+      }
+    },
+    {
+      "id": "claim-outside-scope",
+      "title": "A claim on work in a repository outside the host's scope is refused and opens nothing",
+      "operation": {
+        "opId": "OP-HOST-04",
+        "kind": "work.claim",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-04--workclaim-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900000000,
+      "given": {
+        "hosts": {
+          "11111111111111111111111111111111": {
+            "incarnation": "inc-1",
+            "authorityGeneration": 7,
+            "grantRevision": 5,
+            "scope": ["sandbox/ops"]
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "work.claim",
+          "v": 1,
+          "id": "wc-3",
+          "payload": {
+            "idempotencyKey": "claim:w7:offer1",
+            "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "grantRevision": 5
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wc-3",
+          "payload": {
+            "code": "outside-scope",
+            "reason": { "$type": "string" }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch"]
+      }
+    },
+    {
+      "id": "claim-replayed",
+      "title": "Repeating a granted claim under the same key returns the same live lease, marked as a replay, and writes nothing",
+      "operation": {
+        "opId": "OP-HOST-04",
+        "kind": "work.claim",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-04--workclaim-v-1",
+      "catches": ["refusal", "field-type"],
+      "clockMs": 1765900100000,
+      "given": {
+        "work": {
+          "w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "attempts": 3,
+            "hold": null,
+            "target": {
+              "targetKind": "pr-branch",
+              "prNumber": 7,
+              "branch": "jig/feat-7",
+              "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          }
+        },
+        "offers": {
+          "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001": {
+            "workId": "w7",
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "evaluationGeneration": 12,
+            "state": "claimed"
+          }
+        },
+        "leases": {
+          "w7": {
+            "workId": "w7",
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "attempt": 3,
+            "expiresAtMs": 1765900300000
+          }
+        },
+        "claims": {
+          "claim:w7:offer1": {
+            "workId": "w7",
+            "attempt": 3,
+            "request": {
+              "idempotencyKey": "claim:w7:offer1",
+              "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+              "workId": "w7",
+              "expectedEvidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 5
+            }
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "work.claim",
+          "v": 1,
+          "id": "wc-1",
+          "payload": {
+            "idempotencyKey": "claim:w7:offer1",
+            "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "grantRevision": 5
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "work.granted",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wc-1",
+          "payload": {
+            "instanceId": "hub-test-1",
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "authorityGeneration": 7,
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "leaseExpiresAtMs": 1765900300000,
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "grantRevision": 5,
+            "target": {
+              "targetKind": "pr-branch",
+              "prNumber": 7,
+              "branch": "jig/feat-7",
+              "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "serverTimeMs": 1765900100000,
+            "replayed": true
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch"]
+      }
+    },
+    {
+      "id": "claim-key-reused",
+      "title": "A different claim under a key already used is refused as a reused key and opens nothing",
+      "operation": {
+        "opId": "OP-HOST-04",
+        "kind": "work.claim",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-04--workclaim-v-1",
+      "catches": ["refusal"],
+      "clockMs": 1765900000000,
+      "given": {
+        "claims": {
+          "claim:w7:offer1": {
+            "workId": "w7",
+            "attempt": 2,
+            "request": {
+              "idempotencyKey": "claim:w7:offer1",
+              "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0000",
+              "workId": "w7",
+              "expectedEvidenceRevision": 80,
+              "evaluationGeneration": 11,
+              "grantRevision": 5
+            }
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "work.claim",
+          "v": 1,
+          "id": "wc-5",
+          "payload": {
+            "idempotencyKey": "claim:w7:offer1",
+            "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "grantRevision": 5
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wc-5",
+          "payload": { "code": "key-reused", "reason": { "$type": "string" } }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch"]
+      }
+    },
+    {
+      "id": "claim-stale-revision",
+      "title": "A claim against an older evidence revision is refused and leaves no attempt, lease, offer change or log entry behind",
+      "operation": {
+        "opId": "OP-HOST-04",
+        "kind": "work.claim",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-04--workclaim-v-1",
+      "catches": ["transaction"],
+      "clockMs": 1765900000000,
+      "given": {
+        "work": {
+          "w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 82,
+            "evaluationGeneration": 12,
+            "attempts": 2,
+            "hold": null,
+            "target": {
+              "targetKind": "pr-branch",
+              "prNumber": 7,
+              "branch": "jig/feat-7",
+              "headSha": "cccccccccccccccccccccccccccccccccccccccc",
+              "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "work.claim",
+          "v": 1,
+          "id": "wc-6",
+          "payload": {
+            "idempotencyKey": "claim:w7:offer1",
+            "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "grantRevision": 5
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wc-6",
+          "payload": {
+            "code": "stale-revision",
+            "reason": { "$type": "string" }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch"]
+      }
+    },
+    {
+      "id": "claim-held-work",
+      "title": "A claim on held work is refused while the hold lasts",
+      "operation": {
+        "opId": "OP-HOST-04",
+        "kind": "work.claim",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-04--workclaim-v-1",
+      "catches": [],
+      "clockMs": 1765900000000,
+      "given": {
+        "work": {
+          "w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "attempts": 2,
+            "hold": "req-earlier-hold",
+            "target": {
+              "targetKind": "pr-branch",
+              "prNumber": 7,
+              "branch": "jig/feat-7",
+              "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "work.claim",
+          "v": 1,
+          "id": "wc-7",
+          "payload": {
+            "idempotencyKey": "claim:w7:offer1",
+            "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "grantRevision": 5
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wc-7",
+          "payload": { "code": "work-stopped", "reason": { "$type": "string" } }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch"]
+      }
+    },
+    {
+      "id": "claim-fenced-incarnation",
+      "title": "A claim from an incarnation a restart fenced is refused even with a live offer",
+      "operation": {
+        "opId": "OP-HOST-04",
+        "kind": "work.claim",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-04--workclaim-v-1",
+      "catches": [],
+      "clockMs": 1765900000000,
+      "given": {
+        "hosts": {
+          "11111111111111111111111111111111": {
+            "incarnation": "inc-2",
+            "authorityGeneration": 7,
+            "grantRevision": 5,
+            "scope": ["sandbox/app"]
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "work.claim",
+          "v": 1,
+          "id": "wc-8",
+          "payload": {
+            "idempotencyKey": "claim:w7:offer1",
+            "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "grantRevision": 5
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wc-8",
+          "payload": {
+            "code": "incarnation-fenced",
+            "reason": { "$type": "string" }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch"]
+      }
+    },
+    {
+      "id": "claim-coerced-revision",
+      "title": "A claim carrying its grant revision as a string is refused as invalid, never coerced",
+      "operation": {
+        "opId": "OP-HOST-04",
+        "kind": "work.claim",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/README.md#coded-failure-catalog",
+      "catches": [],
+      "clockMs": 1765900000000,
+      "given": {},
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "work.claim",
+          "v": 1,
+          "id": "wc-9",
+          "payload": {
+            "idempotencyKey": "claim:w7:offer1",
+            "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "grantRevision": "5"
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "wc-9",
+          "payload": {
+            "code": "invalid-request",
+            "reason": { "$type": "string" }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch"]
+      }
+    }
+  ]
+}

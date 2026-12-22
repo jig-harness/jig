@@ -49,12 +49,20 @@ function gate(cwdRoot: string, arg?: string) {
 }
 
 describe("scope", () => {
-  test("code under plugin/, never tests, fixtures or vendored code", () => {
-    expect(inScope("plugin/dispatch/lib/followup-marker.ts")).toBe(true);
+  test("plugin and moved harness code, excluding tests, fixtures and vendored code", () => {
+    expect(inScope("plugin/shared/records/writer.ts")).toBe(true);
     expect(inScope("plugin/shared/vendor/js-yaml.mjs")).toBe(false);
-    expect(inScope("plugin/dispatch/__tests__/followup.test.ts")).toBe(false);
+    expect(inScope("plugin/shared/records/__tests__/writer.test.ts")).toBe(
+      false,
+    );
     expect(inScope("plugin/skills/x/fixtures/a.ts")).toBe(false);
     expect(inScope("plugin/skills/drive-pr/SKILL.md")).toBe(false);
+    expect(inScope("packages/harness/src/skills/reflect/store.ts")).toBe(true);
+    expect(inScope("packages/harness/src/shared/conflicts/snapshot.ts")).toBe(
+      true,
+    );
+    expect(inScope("packages/harness/src/plugin-tools/harness.ts")).toBe(true);
+    expect(inScope("packages/harness/src/gc/receipts.ts")).toBe(false);
     expect(inScope("scripts/check-records-registry.ts")).toBe(false);
   });
 });
@@ -129,7 +137,7 @@ describe("what the code names", () => {
   test("a Drizzle table declaration names its table; one it cannot read is a finding", () => {
     expect(
       texts(
-        "plugin/hub/storage/schema.ts",
+        "plugin/storage/schema.ts",
         [
           'export const reads = sqliteTable("in_flight_reads", {});',
           "export const leases = sqliteTable(",
@@ -143,7 +151,7 @@ describe("what the code names", () => {
     // Text in a string, a template or a trailing comment declares nothing.
     expect(
       texts(
-        "plugin/hub/storage/schema.ts",
+        "plugin/storage/schema.ts",
         [
           "const example = 'sqliteTable(\"job_leases\", {})';",
           'const note = `sqliteTable("in_flight_reads", {})`; // sqliteTable("x", {})',
@@ -154,12 +162,12 @@ describe("what the code names", () => {
     // A backtick name is a literal name, not an unclassified table.
     expect(
       texts(
-        "plugin/hub/storage/schema.ts",
+        "plugin/storage/schema.ts",
         "export const t = sqliteTable(`in_flight_reads`, {});",
       ),
     ).toEqual(["table 1 in_flight_reads"]);
     const unread = namedIn(
-      "plugin/hub/storage/schema.ts",
+      "plugin/storage/schema.ts",
       "export const t = sqliteTable(NAME, {});",
     );
     expect(unread.map((n) => n.unclassified)).toEqual([true]);
@@ -167,7 +175,7 @@ describe("what the code names", () => {
       findings(root, unread).some((f) => f.problem.includes("cannot classify")),
     ).toBe(true);
     const unregistered = namedIn(
-      "plugin/hub/storage/schema.ts",
+      "plugin/storage/schema.ts",
       'export const t = sqliteTable("unregistered_rows", {});',
     );
     expect(findings(root, unregistered).map((f) => f.problem)).toContain(
@@ -485,6 +493,21 @@ describe("findings", () => {
     ]);
   });
 
+  test("an owner may be a file of the standalone harness's source, and only of that", () => {
+    const at = scratch({
+      "plugin/a.ts": "",
+      "packages/harness/src/skills/reflect/store.ts": "",
+      "packages/harness/outside.ts": "",
+    });
+    const faults = (owner: string) =>
+      findings(at, [], [{ ...kind, markers: [], owner }], []);
+    expect(faults("harness:skills/reflect/store.ts")).toEqual([]);
+    expect(faults("harness:../outside.ts")[0]?.problem).toContain(
+      "is not a regular file under packages/harness/src/",
+    );
+    expect(faults("skills/reflect/store.ts")).toHaveLength(1);
+  });
+
   test("an owner must be a regular file contained in plugin", () => {
     for (const owner of [".", "../outside.ts", "a.ts/../..", "absent.ts"]) {
       const dir = scratch({ "plugin/a.ts": "", "outside.ts": "" });
@@ -492,6 +515,22 @@ describe("findings", () => {
       expect(found).toHaveLength(1);
       expect(found[0]?.problem).toContain("owner");
     }
+  });
+
+  test("an owner in the harness is a file of a local skill's scripts", () => {
+    const dir = scratch({
+      "plugin/a.ts": "",
+      "packages/harness/src/main.ts": "",
+      "packages/harness/src/skills/do-item/a.ts": "",
+    });
+    const faults = (owner: string) =>
+      findings(dir, [], [{ ...kind, markers: [], owner }], []);
+    expect(faults("harness:skills/do-item/a.ts")).toEqual([]);
+    for (const owner of [
+      "harness:../main.ts",
+      "harness:skills/do-item/gone.ts",
+    ])
+      expect(faults(owner)).toHaveLength(1);
   });
 
   test("a registry entry the code no longer names, and an owner that is gone", () => {
@@ -502,13 +541,13 @@ describe("findings", () => {
       [banner],
     ).map((f) => f.problem);
     expect(found).toEqual([
-      'a-record\'s marker "a-marker" is in no code under plugin/',
+      'a-record\'s marker "a-marker" is in no code under plugin/ or packages/harness/src/skills/ or packages/harness/src/shared/ or packages/harness/src/plugin-tools/',
       `a-record's state family "old" tags no pattern in ${STATE_LIBRARY}`,
-      'a-record\'s table "old_table" is created by no code under plugin/',
+      'a-record\'s table "old_table" is created by no code under plugin/ or packages/harness/src/skills/ or packages/harness/src/shared/ or packages/harness/src/plugin-tools/',
       expect.stringContaining(
         "a-record's owner plugin/gone.ts cannot be read:",
       ),
-      'the marker "Generated by" listed as not a record is in no code under plugin/',
+      'the marker "Generated by" listed as not a record is in no code under plugin/ or packages/harness/src/skills/ or packages/harness/src/shared/ or packages/harness/src/plugin-tools/',
     ]);
   });
 });
@@ -560,6 +599,21 @@ describe("the gate", () => {
     expect(r.stderr.toString()).toContain(
       'plugin/shared/new.ts:2: [records-registry] the hidden marker "jig-unregistered" is in no registered record kind',
     );
+  });
+
+  test("reads the local skills' scripts in the harness, and not the rest of it", () => {
+    const source = 'export const MARK = "<!-- jig-unregistered -->";\n';
+    const inSkills = "packages/harness/src/skills/do-item/new.ts";
+    const r = gate(root, scratch({ [inSkills]: source, "plugin/a.ts": "" }));
+    expectSpawnExit(r, 1);
+    expect(r.stderr.toString()).toContain(
+      `${inSkills}:1: [records-registry] the hidden marker "jig-unregistered"`,
+    );
+    const outside = gate(
+      root,
+      scratch({ "packages/harness/src/gc/new.ts": source, "plugin/a.ts": "" }),
+    );
+    expect(outside.stderr.toString()).not.toContain("jig-unregistered");
   });
 
   test("cannot check without a plugin directory", () => {

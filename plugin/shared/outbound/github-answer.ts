@@ -92,13 +92,6 @@ const GITHUB_PROFILE = {
   },
 } as const;
 
-/** What each window of a GitHub record holds, for a person reading the record. */
-export const GITHUB_WINDOW_NAMES: Readonly<Record<string, GitHubLimit>> = {
-  requests: "core",
-  complexity: "graphql",
-  search: "search",
-};
-
 /** Which limits a run of `gh` with `args` spends: `[]` for one that spends none, `null` for one that sends nothing. */
 export function limitsOf(args: readonly string[]): GitHubLimit[] | null {
   const [command] = args;

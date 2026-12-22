@@ -2,10 +2,17 @@
 // - a cold Turborepo run generates the protocol exactly once;
 // - a standalone package typecheck still generates when run outside Turborepo;
 // - a warm run restores only deterministic cached tasks (generate, typecheck, build);
+// - a run asked for its summary reports each task's execution and leaves no summary file;
 // - replay tests run in parallel without root preloads, and a dropped replay
 //   obligation still fails the package gate.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
@@ -15,7 +22,7 @@ import {
   type ScratchCopy,
   scratchWorkspace,
 } from "./scratch-workspace.ts";
-import { parseCache } from "./turbo.ts";
+import { parseCache, runTasks } from "./turbo.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const SLOW = 240_000;
@@ -198,6 +205,59 @@ describe.skipIf(
       );
       expectSpawnExit(dropped, 1, "dropped replay obligation");
       expect(dropped.text).toContain("[obligation-not-replayed]");
+    },
+    SLOW,
+  );
+
+  test(
+    "a run asked for its summary reports each task's execution and removes the summary file",
+    async () => {
+      copy.branch("run-summary");
+      const runs = join(ws, ".turbo", "runs");
+      const listed = () => (existsSync(runs) ? readdirSync(runs) : []);
+      const before = listed();
+      const passed = await runTasks(ws, ["@jig/protocol"], {
+        quiet: true,
+        summarize: true,
+      });
+      expect(passed.status).toBe(0);
+      expect(passed.executions).toContainEqual({
+        package: "@jig/protocol",
+        task: "generate",
+        failed: false,
+      });
+      expect(listed()).toEqual(before);
+
+      const testFile = join(
+        ws,
+        "packages",
+        "dispatcher",
+        "replay",
+        "route-work-order.test.ts",
+      );
+      const original = readFileSync(testFile, "utf8");
+      writeFileSync(
+        testFile,
+        `${original}\ntest("fails on purpose", () => {\n  throw new Error("boom");\n});\n`,
+      );
+      try {
+        const failed = await runTasks(ws, ["@jig/dispatcher"], {
+          quiet: true,
+          summarize: true,
+        });
+        expect(failed.status).not.toBe(0);
+        expect(failed.executions).toContainEqual({
+          package: "@jig/dispatcher",
+          task: "replay",
+          failed: true,
+        });
+        expect(listed()).toEqual(before);
+        const unasked = await runTasks(ws, ["@jig/protocol"], { quiet: true });
+        expect(unasked.executions).toBeUndefined();
+        expect(listed()).toEqual(before);
+      } finally {
+        writeFileSync(testFile, original);
+      }
     },
     SLOW,
   );

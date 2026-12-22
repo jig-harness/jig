@@ -1,17 +1,14 @@
 /**
  * Whether this process runs in a session the line started: a dispatched
- * launch, or a drive's pass. The dispatcher's wrapper (`dispatch/run.ts`)
- * sets `JIG_LAUNCH` to the launch record it runs, and a driver
- * (`skills/drive-pr/scripts/lib/driver/main.ts`) hands every pass it starts
+ * launch, or a drive's pass. The dispatcher (`main`'s release) sets
+ * `JIG_LAUNCH` to the launch record it runs, and a driver
+ * (`harness:skills/drive-pr/lib/driver/main.ts`) hands every pass it starts
  * the launch it inherited or, for a drive nobody dispatched, its own name:
  * the pull request and the driver generation. Every process the session
  * starts inherits it.
  *
- * `jig send` reads `JIG_LAUNCH` to refuse the commands that are a person's
- * (`send/lib/verbs.ts`). That stops a skill's mistake. It does not stop a
- * session that sets out to act as its person, which can clear the variable
- * or call the forge itself with the credentials it holds
- * ([Addresses chapter](../protocol/addresses.md)).
+ * Earlier releases used `JIG_LAUNCH` to refuse commands reserved for a
+ * person. Sessions still carry it so skills can identify their launch.
  *
  * A drive a dispatched session armed also knows that launch when it does not
  * run under it: a terminal tab's login shell does not inherit `JIG_LAUNCH`,
@@ -20,20 +17,27 @@
  * gate command reads it to choose the targeted form); what a pass reports as
  * its launch stays `JIG_LAUNCH`, since the pickup's launch record ends
  * before its drive does.
+ *
+ * A drive nobody dispatched can still ask for the targeted local checks: its
+ * arm records the choice with the drive (`--targeted-checks`), and the driver
+ * hands it to every pass as `JIG_TARGETED_CHECKS=1`, or removes the variable
+ * when the drive did not opt in. It is a variable of its own, never a launch
+ * record id: `JIG_LAUNCH` and `JIG_DISPATCHED_FROM` keep their meaning, and
+ * nothing that reads them as "this came from the dispatcher" changes. Jig's
+ * gate command reads it beside a launch id.
  */
 
-import { LAUNCH_RECORD_ID_PATTERN } from "./records/forge-claim-shapes.ts";
-
 /** The variable a session the line started carries. */
-export const LAUNCH_VARIABLE = "JIG_LAUNCH";
+const LAUNCH_VARIABLE = "JIG_LAUNCH";
 
 /** The variable naming the dispatched launch a drive was armed from. */
 export const DISPATCHED_FROM_VARIABLE = "JIG_DISPATCHED_FROM";
 
-const dispatchLaunchId = new RegExp(LAUNCH_RECORD_ID_PATTERN);
+/** The variable a drive's passes carry when the drive opted in to the targeted local checks. */
+export const TARGETED_CHECKS_VARIABLE = "JIG_TARGETED_CHECKS";
 
-/** Set on a worker's child harness: its launch is the stage's, not its parent's. */
-export const WORKER_CHILD_VARIABLE = "JIG_WORKER_CHILD";
+/** A launch record's id: `<yyyymmdd>T<hhmmss>Z-<8 hex>`. */
+const dispatchLaunchId = /^\d{8}T\d{6}Z-[a-f\d]{8}$/;
 
 /** The variable naming the session this process runs in. */
 export const SESSION_VARIABLE = "JIG_SESSION_ID";
@@ -43,22 +47,6 @@ export function launchOf(
   env: Record<string, string | undefined> = process.env,
 ): string | null {
   const value = (env[LAUNCH_VARIABLE] ?? "").trim();
-  return value === "" ? null : value;
-}
-
-/**
- * The session this process runs in, or `null` outside one: the id the
- * dispatcher gives a stage it starts, minted by the launch record for a
- * harness that takes one (`dispatch/lib/stage-env.ts`). It exists because a
- * harness does not export its own session id into the subprocesses it starts,
- * so a delegated worker would lose the session that started it; a name Jig
- * manages keeps the stage harness-neutral
- * ([ADR-0026](../../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)).
- */
-export function sessionOf(
-  env: Record<string, string | undefined> = process.env,
-): string | null {
-  const value = (env[SESSION_VARIABLE] ?? "").trim();
   return value === "" ? null : value;
 }
 
@@ -103,4 +91,11 @@ export function passLaunchEnv(
     [LAUNCH_VARIABLE]: passLaunch(env, pr, generation),
     ...(origin === null ? {} : { [DISPATCHED_FROM_VARIABLE]: origin }),
   };
+}
+
+/** Whether this process runs in a drive that opted in to the targeted local checks: only the exact value `1` counts. */
+export function targetedChecksOptedIn(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env[TARGETED_CHECKS_VARIABLE] === "1";
 }

@@ -12,15 +12,14 @@ import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import { isoFromMs } from "../plugin/shared/time.ts";
 
-test("the gate set runs its cheap stages first and --fast runs only those", async () => {
+test("the gate set prepares the protocol before the cheap stages", async () => {
   const { plan, CHECKS, heavyStages, testStage } = await import("./gates.ts");
   const test = testStage(["suite/**"], () => []);
   const full = plan(false, test).map((stage) => stage.name);
   const fast = plan(true, test).map((stage) => stage.name);
-  // The pre-push hook's fast set: the context budget, format, lint, types
-  // and the toolchain pins, then every repository check, and nothing that
-  // takes minutes.
+  // Type checking the storage adapter's tests reads the generated validators.
   expect(fast).toEqual([
+    "bun run --cwd packages/protocol generate",
     "bun scripts/check-context-budget.ts",
     "bun run format:check",
     "bun run lint",
@@ -39,11 +38,7 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
     "bun run build",
     "bun run packages",
   ]);
-  expect(full).toEqual([
-    "bun run --cwd packages/protocol generate",
-    ...fast,
-    ...heavy,
-  ]);
+  expect(full).toEqual([...fast, ...heavy]);
   // The repository checks, stated here rather than read back from CHECKS:
   // the lockstep gate first, judging install scripts before anything else.
   expect(CHECKS.map((stage) => stage.name)).toEqual([
@@ -56,14 +51,16 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
     "bun scripts/check-glossary-coverage.ts",
     "bun scripts/check-no-tracker-refs.ts",
     "bun scripts/check-tracker-boundary.ts",
+    "bun scripts/check-controller-isolation.ts",
+    "bun scripts/check-skill-groups.ts",
     "bun scripts/check-records-registry.ts",
     "bun scripts/check-throws.ts",
     "bun scripts/check-portability.ts",
     "bun scripts/check-licences.ts",
     "bun scripts/check-workflow-safety.ts",
     "bun scripts/check-workflow-conventions.ts",
+    "bun scripts/check-package-shards.ts",
     "bun scripts/check-schedules-declared.ts",
-    "bun scripts/check-hub-telemetry.ts",
     "bun scripts/check-nightly-baseline.ts",
     "bun scripts/check-slow-tests-baseline.ts",
     "bun scripts/check-lifecycle-map.ts",
@@ -74,7 +71,6 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
     "bun scripts/review-risk.ts --check",
     "bun scripts/check-roadmap.ts",
     "bun scripts/check-plugin.ts",
-    "bun plugin/jig.ts dispatch check",
     "bun scripts/check-skill-runtime-forms.ts",
     "bun scripts/check-skill-shell-neutrality.ts",
     "bun scripts/check-voice.ts",
@@ -116,15 +112,17 @@ test("the website sync stage rejects malformed records without Git history", asy
   }
 });
 
-test("the checks and tests parts together run every stage of the full set once", async () => {
+test("the checks and tests parts each prepare the protocol", async () => {
   const { plan, partOf, PART_ENV, testStage } = await import("./gates.ts");
   const test = testStage(["suite/**"], () => []);
   const full = plan(false, test).map((stage) => stage.name);
   const checks = plan(false, test, "checks").map((stage) => stage.name);
   const tests = plan(false, test, "tests").map((stage) => stage.name);
-  expect(tests).toEqual([test.name]);
-  expect(checks).not.toContain(test.name);
-  expect([...checks, ...tests].sort()).toEqual([...full].sort());
+  expect(tests).toEqual([
+    "bun run --cwd packages/protocol generate",
+    test.name,
+  ]);
+  expect(checks).toEqual(full.filter((stage) => stage !== test.name));
   // The fast set is the same whatever part is named.
   expect(plan(true, test, "tests")).toEqual(plan(true, test));
   expect(partOf({})).toBeUndefined();
@@ -203,7 +201,7 @@ afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
-test("only an opted-in dispatch launch runs the targeted form", async () => {
+test("a dispatch launch runs the targeted form only where the setting is on", async () => {
   const { gateRun, omittedDispatchChecks, testStage } = await import(
     "./gates.ts"
   );
@@ -265,7 +263,9 @@ const OPENED = 1_800_000_000_000;
 async function tabPassEnv(
   session: Record<string, string | undefined>,
 ): Promise<Record<string, string | undefined>> {
-  const { arm } = await import("../plugin/skills/drive-pr/scripts/lib/arm.ts");
+  const { arm } = await import(
+    "../packages/harness/src/skills/drive-pr/lib/arm.ts"
+  );
   const { passLaunchEnv } = await import(
     "../plugin/shared/launched-session.ts"
   );
@@ -297,10 +297,12 @@ async function tabPassEnv(
           ? null
           : {
               pid: 1,
+              worktree: "/work/tree",
               started: isoFromMs(OPENED),
               log: null,
               model: "sonnet",
               permissionMode: null,
+              targetedChecks: null,
               doctor: null,
             },
       now: () => OPENED,
@@ -475,7 +477,6 @@ test("a change that selects no test adds no test stage", async () => {
     testStage([], () => []),
   ).map((stage) => stage.name);
   expect(dispatchPlan([], {}).map((stage) => stage.name)).toEqual([
-    "bun run --cwd packages/protocol generate",
     ...quick,
     "bun run audit",
     "bun run quality --changed-only",
@@ -483,7 +484,6 @@ test("a change that selects no test adds no test stage", async () => {
   expect(
     dispatchPlan([], {}, { packages: true }).map((stage) => stage.name),
   ).toEqual([
-    "bun run --cwd packages/protocol generate",
     ...quick,
     "bun run audit",
     "bun run quality --changed-only",
@@ -496,26 +496,26 @@ test("targeted gates select changed tests, nearby tests and reached tests", asyn
   expect(
     selectDispatchTests(
       [
-        "plugin/dispatch/lib/run.ts",
+        "plugin/example/lib/run.ts",
         "scripts/gates-plan.test.ts",
         "scripts/deleted.test.ts",
       ],
       [
-        "plugin/dispatch/__tests__/run.test.ts",
-        "plugin/dispatch/__tests__/run-timeout.test.ts",
-        "plugin/dispatch/__tests__/launch.test.ts",
-        "plugin/dispatch/__tests__/session.test.ts",
-        "plugin/dispatch/__tests__/fixtures/run.test.ts",
+        "plugin/example/__tests__/run.test.ts",
+        "plugin/example/__tests__/run-timeout.test.ts",
+        "plugin/example/__tests__/launch.test.ts",
+        "plugin/example/__tests__/session.test.ts",
+        "plugin/example/__tests__/fixtures/run.test.ts",
         "plugin/other/__tests__/run.test.ts",
         "scripts/gates-plan.test.ts",
       ],
-      ["plugin/dispatch/__tests__/session.test.ts"],
+      ["plugin/example/__tests__/session.test.ts"],
     ),
   ).toEqual({
     tests: [
-      "plugin/dispatch/__tests__/run-timeout.test.ts",
-      "plugin/dispatch/__tests__/run.test.ts",
-      "plugin/dispatch/__tests__/session.test.ts",
+      "plugin/example/__tests__/run-timeout.test.ts",
+      "plugin/example/__tests__/run.test.ts",
+      "plugin/example/__tests__/session.test.ts",
       "scripts/gates-plan.test.ts",
     ],
     leftToCi: 0,
@@ -653,4 +653,34 @@ test("withRepoFilesCache memoizes snapshots inside its scope and stays live outs
   });
   expect(inside.second).toEqual(["a.txt"]);
   expect(repoFiles(dir)).toEqual(["a.txt", "b.txt"]);
+});
+
+test("withImportGraphCache memoizes graphs inside its scope and stays live outside", async () => {
+  const { repositoryGraph, withImportGraphCache } = await import(
+    "./import-graph.ts"
+  );
+  const dir = mkdtempSync(join(tmpdir(), "jig-graph-cache-"));
+  roots.push(dir);
+  const retiring = "plugin/dispatch/lib/state.ts";
+  mkdirSync(join(dir, "plugin/shared"), { recursive: true });
+  mkdirSync(join(dir, "plugin/dispatch/lib"), { recursive: true });
+  writeFileSync(
+    join(dir, "plugin/shared/a.ts"),
+    'import { s } from "../dispatch/lib/state.ts";\nexport const a = s;\n',
+  );
+  writeFileSync(join(dir, retiring), "export const s = 1;\n");
+  const inside = withImportGraphCache(() => {
+    const first = repositoryGraph(dir).map((edge) => edge.from);
+    writeFileSync(
+      join(dir, "plugin/shared/b.ts"),
+      'import { s } from "../dispatch/lib/state.ts";\nexport const b = s;\n',
+    );
+    return { first, second: repositoryGraph(dir).map((edge) => edge.from) };
+  });
+  expect(inside.first).toEqual(["plugin/shared/a.ts"]);
+  expect(inside.second).toEqual(inside.first);
+  expect(repositoryGraph(dir).map((edge) => edge.from)).toEqual([
+    "plugin/shared/a.ts",
+    "plugin/shared/b.ts",
+  ]);
 });

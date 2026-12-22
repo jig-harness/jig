@@ -1,12 +1,186 @@
-// Scope: stand-in for the hosted hub server. It only reports which protocol it was built
-// against, so the build checks have a self-contained artifact to install and
-// run. Real code replaces it (packages/README.md).
+import { basename } from "node:path";
+import { administer, isAdministration } from "./program/administration-cli.ts";
+import { runBindSource } from "./program/bind-source.ts";
+import { guardHubExit } from "./program/fatal-exit.ts";
+import { runPushInit } from "./program/push-cli.ts";
+import { run } from "./program/run.ts";
+import {
+  isRecoveryCommand,
+  runRecoveryCommand,
+} from "./program/recovery-commands.ts";
+import { returnSchema } from "./program/schema-return.ts";
+import { signRelease } from "./program/rollout-cli.ts";
+import { renewTokens } from "./program/token-renewal.ts";
+// Import the installed bundle to start the Hub with a verified configuration,
+// export its composable viewer feed, and replay its protocol bindings for
+// package checks.
+import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
+import { admin } from "@jig/protocol/bindings/admin";
+import { browser } from "@jig/protocol/bindings/browser";
+import { cli } from "@jig/protocol/bindings/cli";
+import { host } from "@jig/protocol/bindings/host";
+import { integration } from "@jig/protocol/bindings/integration";
+import { mcp, runSteps } from "@jig/protocol/bindings/mcp";
+export * from "./server.ts";
+// The storage that the source intake handlers write to, and whose reads say
+// whether an approval is still evidence.
+export {
+  recoverHubStorage,
+  type RecoveredHubStorage,
+} from "./storage/index.ts";
+export {
+  createRecoveredViewerWorkStore,
+  type RecoveredViewerWorkOptions,
+} from "./adapters/viewer/recovered-work-store.ts";
+export { createViewerOperations } from "./viewer/operations.ts";
+export type {
+  ViewerAccess,
+  ViewerProjection,
+  ViewerTokenDirectory,
+  ViewerTokenTransaction,
+} from "./core/viewer/ports.ts";
+export { createWorkRequests } from "./core/viewer/work-requests.ts";
+export {
+  createPrivateViewerFeed,
+  type PrivateViewerFeedOptions,
+} from "./viewer/http.ts";
+export {
+  createSlackNotifier,
+  DEFAULT_NOTIFY_DEADLINE_MS,
+  type SlackNotifier,
+  type SlackNotifierOptions,
+} from "./core/chat/notify.ts";
+export {
+  assertReadOnlyPayload,
+  escapeSlackText,
+  renderReadOnlySlackNotice,
+  SLACK_MAX_TEXT,
+  validateReadOnlyNotice,
+} from "./core/chat/notify-render.ts";
+export {
+  NOTICE_CAUSES,
+  RETIRED_NOTICE_MECHANISMS,
+  type BeginDeliveryResult,
+  type NoticeCause,
+  type NoticeDecision,
+  type NoticeLinks,
+  type NoticeOption,
+  type NotificationReceipt,
+  type NotifyDeliveryStore,
+  type NotifyFailureCode,
+  type NotifyFailureEvidence,
+  type NotifyOutcome,
+  type NotifySuccess,
+  type PendingDeliveryRecord,
+  type ReadOnlyNotice,
+  type ReadOnlySlackWebhookPayload,
+  type RetiredNoticeMechanism,
+  type SlackWebhookTransport,
+} from "./core/chat/notify-types.ts";
+export {
+  chatLinkEntity,
+  validateChatLinkKey,
+  validateUpsertChatLink,
+  type ChatIdentityLink,
+  type ChatLinkErrorCode,
+  type ChatLinkKey,
+  type ChatLinkStore,
+  type RevokeChatLinkInput,
+  type UpsertChatLinkInput,
+} from "./core/chat/links.ts";
+export {
+  createSlackActionBridge,
+  interactionIdempotencyKey,
+  type SlackActionBridge,
+  type SlackActionBridgeOptions,
+} from "./core/chat/bridge.ts";
+export type {
+  AdmitInteractionResult,
+  AdmittedInteraction,
+  BridgeActionOutcome,
+  BridgeDecisionPort,
+  BridgeFailureCode,
+  BridgeFailureEvidence,
+  ChatActionAttribution,
+  ChatActionReceipt,
+  ChatActorDirectory,
+  ChatInteractionJournal,
+  DecisionAnswerReceipt,
+  SlackActionPayload,
+  SlackActor,
+  SlackBridgeConfig,
+  SlackDecisionAction,
+  SlackInteractionEnvelope,
+  SlackInteractionResponder,
+  SlackUserMembershipVerifier,
+  SlackWorkAction,
+} from "./core/chat/bridge-types.ts";
+export { createMemoryDeliveryStore } from "./adapters/chat/memory-delivery-store.ts";
+export {
+  createSqliteDeliveryStore,
+  type SqliteDeliveryStoreOptions,
+} from "./adapters/chat/sqlite-delivery-store.ts";
+export {
+  createSlackWebhookTransport,
+  type SlackWebhookTransportOptions,
+} from "./adapters/chat/slack-webhook-transport.ts";
+export {
+  createMemoryActorDirectory,
+  createMemoryChatLinkStore,
+  createMemoryInteractionJournal,
+} from "./adapters/chat/memory-chat-links.ts";
+export {
+  createSqliteChatLinkStore,
+  createSqliteInteractionJournal,
+  type SqliteChatStoreOptions,
+} from "./adapters/chat/sqlite-chat-links.ts";
+export {
+  parseSlashCommandAction,
+  parseSocketModeEnvelope,
+  startSlackSocketModeClient,
+  type SlackSocketModeErrorCode,
+  type SlackSocketModeHandle,
+  type SlackSocketModeOptions,
+} from "./adapters/chat/slack-socket-mode.ts";
 
-console.log(
-  JSON.stringify({
-    package: "@jig/hub",
-    protocol: PROTOCOL_VERSION,
-    messages: MESSAGE_KINDS.length,
-  }),
-);
+// Every binding the hub answers on its listeners. Given the path of a file of
+// steps (packages/README.md), the installed program writes and reads those
+// messages through them and prints the results.
+const bindings = { admin, browser, cli, host, integration, mcp };
+if (import.meta.main) {
+  const guard = guardHubExit();
+  const steps = process.argv[2];
+  if (basename(process.argv[1] ?? "") === "bind-source")
+    await runBindSource(process.argv.slice(2));
+  else if (steps === "bind-source") await runBindSource(process.argv.slice(3));
+  else if (steps === "provision" && process.argv[4] === "--schema")
+    returnSchema(process.argv.slice(3));
+  else if (steps === "start")
+    await guard.whileServing(() => run("start", process.argv.slice(3)));
+  else if (steps === "provision") await run("provision", process.argv.slice(3));
+  else if (isRecoveryCommand(steps))
+    await runRecoveryCommand(steps, process.argv.slice(3));
+  else if (steps === "sign-release") signRelease(process.argv.slice(3));
+  else if (steps === "renew-tokens") await renewTokens(process.argv.slice(3));
+  else if (steps === "push-init") runPushInit(process.argv.slice(3));
+  else if (isAdministration(steps))
+    await administer(steps, process.argv.slice(3));
+  else if (steps === undefined)
+    console.log(
+      JSON.stringify({
+        package: "@jig/hub",
+        protocol: PROTOCOL_VERSION,
+        messages: MESSAGE_KINDS.length,
+      }),
+    );
+  else
+    console.log(
+      JSON.stringify({
+        package: "@jig/hub",
+        results: runSteps(bindings, JSON.parse(readFileSync(steps, "utf8"))),
+      }),
+    );
+  // Not reached when a command throws: that end stays a kill.
+  guard.allowExit();
+}

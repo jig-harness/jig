@@ -41,6 +41,7 @@ import {
   outboundFailure,
 } from "./failure.ts";
 import { apiRoute } from "./gh-route.ts";
+import { writesOrStreams } from "./graphql-document.ts";
 import {
   admissionOf,
   type Governed,
@@ -53,6 +54,12 @@ import { linkNext } from "./paging.ts";
 import { gitHubHttpFailure, graphQLErrorsClass } from "./github.ts";
 import type { CallRecord } from "./ledger.ts";
 import { queryOperation, restOperation } from "./operations.ts";
+import {
+  graphqlPublication,
+  type Publication,
+  publicationRefusal,
+  restPublication,
+} from "./publication.ts";
 import { retryRead } from "./retry.ts";
 
 /** The most pages one paged read sends. */
@@ -159,6 +166,8 @@ interface Sending {
   held: ValidatedBody | null;
   call: GitHubCall;
   beforeSend?: GraphQLRequest["beforeSend"];
+  /** What a write publishes, for the guard asked before it is sent; `null` for a read. */
+  publishes: Publication | null;
 }
 
 /** What one attempt received. */
@@ -224,56 +233,9 @@ function nextOn(headers: Headers | null, origin: string): string | null {
   return url !== null && onOrigin(url, origin) ? url : null;
 }
 
-/** Where a block string starting at `i` ends. */
-function afterBlockString(document: string, start: number): number {
-  let i = start + 3;
-  while (i < document.length && !document.startsWith('"""', i))
-    i += document.startsWith('\\"""', i) ? 4 : 1;
-  return i + 3;
-}
-
-/** Where a string starting at `i` ends. */
-function afterString(document: string, start: number): number {
-  let i = start + 1;
-  while (
-    i < document.length &&
-    document[i] !== '"' &&
-    document[i] !== "\n" &&
-    document[i] !== "\r"
-  )
-    i += document[i] === "\\" ? 2 : 1;
-  return i + 1;
-}
-
-/** Where a comment starting at `i` ends. */
-function afterComment(document: string, start: number): number {
-  let i = start;
-  while (i < document.length && document[i] !== "\n" && document[i] !== "\r")
-    i += 1;
-  return i;
-}
-
-/** Whether a GraphQL document holds a mutation or a subscription, which are never sent again: a lexical scan that skips strings, block strings and comments, so none hides or fakes a keyword. */
-export function writesOrStreams(document: string): boolean {
-  let code = "";
-  let i = 0;
-  while (i < document.length) {
-    const c = document[i];
-    if (document.startsWith('"""', i)) {
-      i = afterBlockString(document, i);
-      code += " ";
-    } else if (c === '"') {
-      i = afterString(document, i);
-      code += " ";
-    } else if (c === "#") {
-      i = afterComment(document, i);
-    } else {
-      code += c;
-      i += 1;
-    }
-  }
-  return /\b(?:mutation|subscription)\b/.test(code);
-}
+/** The repository a call names, for the publication guard. */
+const named = (repository: string | null | undefined): string[] =>
+  repository == null ? [] : [repository];
 
 /** The GraphQL endpoint beside a REST base: `/graphql` on github.com, `/api/graphql` on an Enterprise Server. */
 function graphqlUrl(baseUrl: string): string {
@@ -617,6 +579,24 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     });
   }
 
+  /** Why a write may not be published, as the guard of this process says (`publication.ts`). */
+  async function unpublishable(
+    sending: Sending,
+  ): Promise<OutboundFailure | null> {
+    if (sending.publishes == null) return null;
+    const { signal, deadlineAt } = sending.call;
+    const refusal = await publicationRefusal({
+      ...sending.publishes,
+      signal: AbortSignal.any([
+        signal,
+        AbortSignal.timeout(Math.max(0, Math.ceil(deadlineAt - now()))),
+      ]),
+    });
+    return refusal === null
+      ? null
+      : outboundFailure("unauthorized", refusal.reason);
+  }
+
   /** One attempt: admitted, sent, observed into the budget and recorded. */
   async function attempt(sending: Sending): Promise<Called<GitHubAnswer>> {
     const began = now();
@@ -638,7 +618,10 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     const { governed, sentAt } = admitted;
     let stopped: OutboundFailure | null | undefined;
     try {
-      stopped = spent(sending) ?? sending.beforeSend?.();
+      stopped =
+        (await unpublishable(sending)) ??
+        spent(sending) ??
+        sending.beforeSend?.();
     } catch (error) {
       governed?.release(sentAt);
       throw new Defect("GitHub request precondition failed before sending", {
@@ -743,6 +726,10 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
         unit: "requests",
         held,
         call: request,
+        publishes:
+          method === "GET" || method === "HEAD"
+            ? null
+            : restPublication(method, route, named(request.repository)),
       },
       method === "GET",
     );
@@ -770,6 +757,11 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
         unit: "points",
         held: null,
         call: request,
+        publishes: graphqlPublication(request.query, request.variables, {
+          system: "github",
+          act: "GitHub GraphQL",
+          repositories: named(request.repository),
+        }),
         beforeSend: request.beforeSend,
       },
       !mutation && request.once !== true,

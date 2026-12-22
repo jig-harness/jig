@@ -3,8 +3,8 @@
 **What problem this solves.** Someone opens a pull request while the
 team's dispatchers are offline. A reviewer should see it on their phone,
 follow the checks and know what still needs their attention. Today the
-[hub](../GLOSSARY.md) [looks up targets from host reports](../plugin/hub/core/feed-world-load.ts)
-and [updates existing cards](../plugin/hub/core/feed-world-overlay.ts).
+[hub](../GLOSSARY.md) [looks up targets from host reports](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/feed-world-load.ts)
+and [updates existing cards](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/feed-world-overlay.ts).
 Even a perfectly current copy of the repository can leave a new pull
 request off the page.
 
@@ -18,10 +18,10 @@ This design extends [plan items 33, 42 and 49](plan.md). Its chapters cover
 [reliability](hub-reliability.md) and [verification](hub-verification.md).
 The [technology studies](hub-stack/README.md) distinguish the contracts
 to carry into implementation from the libraries still under evaluation.
-The [hub guide](../plugin/hub/README.md) describes the released service.
-The proposal changes no installed behavior. See the [implementation map](../docs/architecture/hub.md#implementation-map)
-for integration code and [activation evidence](../docs/runbooks/hub.md#activation-evidence)
-for the boundary with [later expansion](post-hub.md).
+The [hub guide](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md) describes the earlier plugin's service.
+For current behavior, see [Hub architecture and access](../docs/architecture/hub.md)
+and [Operating the Hub](../docs/runbooks/hub.md). [Later expansion](post-hub.md)
+is a proposal of its own.
 
 ## What a team chooses
 
@@ -69,7 +69,7 @@ with others and still run separately.
 | Local harness [command-line interface](../GLOSSARY.md) (CLI) | Machine installation of `jig` with local skills, worker runtime and a direct hub client | `harness-v<version>` |
 | Hub | Server, storage, scheduler and outbound notifications on the team's infrastructure | `hub-v<version>` |
 | App | Separately built dashboard served by the hub to a browser or phone. No additional server. | Hub |
-| Dispatcher | Supervised on each execution host with workspace launcher, hub client and trusted publisher | Hub |
+| Dispatcher | Supervised on each execution host with the session runtime that M2 ([#3559](https://github.com/jig-harness/jig/issues/3559)) builds (host selection, capacity leases and isolated worker environments), hub client and trusted publisher | Hub |
 | [Integration runtime](../GLOSSARY.md#integration-runtime) | Separately installed poller where it can read sources and submit observations to a private hub | Hub |
 
 One more package, [`packages/protocol`](hub-interfaces.md#one-definition-for-each-message),
@@ -84,7 +84,7 @@ with read-only source access and credentials limited to reporting
 observations. Each **remote host** adds a dispatcher to its local setup
 without installing the server. Each worker is a task invocation.
 
-Split the [current operator commands](../plugin/hub/command.ts) by
+Split the [current operator commands](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/command.ts) by
 where they run. The server package includes an administrative command
 for approval, revocation, backup and recovery without any agent tools.
 The dispatcher package includes host commands to join, inspect status
@@ -93,19 +93,59 @@ and leave without installing server code.
 Claude Code and Codex install only the [agent plugin](../docs/adr/ADR-0002-the-plugin-is-its-directory.md)
 through their marketplaces. The same boundary applies to future adapters.
 Share one installed harness across tools.
-The [current launcher](../plugin/runtime/launcher.ts) resolves back into
-the plugin. At cutover retire that route. Find the standalone executable
-by an explicit trusted absolute path or a record written by its installer
-outside the workspace. Launch it without a shell or a search on `PATH`.
-Check its digest and required operations against the local installation record.
-Exchange bounded, versioned requests and results over standard input
-and output. Explain missing or incompatible tools with the install or
-upgrade command. Never search the checkout or download code on invocation.
 The harness works without a marketplace, dispatcher or hub for local work.
-Before claiming work, check the same selected harness against the
-dispatcher's work order and result versions and the chosen agent
-plugin's required operations. Hold the task if either check fails.
-Record the selection and verify it again when invoking the worker.
+
+The plugin starts the harness through a
+[small launcher of its own](../plugin/runtime/standalone-harness.ts).
+The launcher takes the program's absolute path from the
+[installation record](../GLOSSARY.md#installation-record), which the
+harness's installer writes outside every workspace. A caller can also
+name the harness by its path, digest, manifest and key. That pins which
+installed set the caller expects, and the installation record must name
+that same set: the harness reads the record at the handshake and refuses
+when there is none or it names another. Nothing else finds a harness. The launcher never searches
+`PATH`, a checkout or the plugin cache, never uses a shell and never
+downloads code.
+
+Before every start, and without the network, it checks:
+
+- the record, the manifest and the program are real files outside every
+  checkout, owned by this user or the administrator and writable by nobody
+  else, and every folder above them belongs to this user or the administrator
+  and cannot be written by its group or everyone unless its sticky bit
+  protects the entries inside it
+- the manifest's signature, and the digests of the manifest and the
+  program
+- the manifest lists this platform, this protocol version and every
+  operation the caller and the plugin need
+- the program confirms all of it in the
+  [handshake](hub-protocol/catalog-host-and-worker.md#op-work-01--harnesshandshake-v-1),
+  one bounded request and result over standard input and output
+
+Work then travels the same way, as bounded, versioned messages over
+standard input and output. Diagnostics go to standard error.
+
+A missing or incompatible harness stops the command before the harness
+receives any work. The command ends with exit code 4, the reason and how
+to reinstall the tested set. Checking a file and then running it leaves a
+moment in which the file could be replaced, so the folders above it are
+checked with it and the program's digest and folders are checked again
+right before it starts. The installer keeps the harness's own folder
+private to the user; a folder above it that its group or everyone can
+write to refuses the start until the person closes it.
+[Where the plugin keeps its records](../plugin/RECORDS.md#the-standalone-harness-installation)
+gives the form of the record and the manifest.
+
+An upgrade installs only the signed successor of the installed set.
+
+Still owed:
+
+- **A release.** No `harness-v` release is published.
+- **The dispatcher's check.** Before claiming work, check the same
+  selected harness against the dispatcher's work order and result
+  versions and the chosen agent plugin's required operations. Hold the
+  task if either check fails. Record the selection and verify it again
+  when invoking the worker.
 
 Build each package with only its needed shared code and generated
 [client contracts](hub-interfaces.md#one-definition-for-each-message).
@@ -119,7 +159,7 @@ edit releases only the plugin. Operator migrations stay separate from
 
 Support one tested set of packages. Record their independent versions,
 content digests and [interface versions](hub-interfaces.md#one-definition-for-each-message)
-in a signed release manifest. An installation needs only the entries
+in a signed [release manifest](../GLOSSARY.md#release-manifest). An installation needs only the entries
 for its selected components. A new dashboard can reuse the same
 dispatcher and integration packages by digest. Check the installed
 files locally against the trusted manifest before invocation, even
@@ -254,7 +294,8 @@ also create and address the repository-scoped duties formerly reached by the
 dispatcher tick: steward and `jig send` work, epic acceptance, notices and
 board writes each have a durable target, identity and authorization check.
 Those duties survive retirement of timer-based discovery. Local
-unmanaged work keeps its existing direct path.
+unmanaged work keeps a thin local scheduler
+([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 
 | One task | Stable identity within its source |
 | --- | --- |
@@ -266,7 +307,7 @@ unmanaged work keeps its existing direct path.
 
 Qualify pull requests by forge and repository. Keep one authority for
 a tracker assignment across repositories.
-[Several repository labels](../plugin/dispatch/lib/sources/served-repo.ts)
+[Several repository labels](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/sources/served-repo.ts)
 can match one item. Hold ambiguous routing for a person. Explicitly
 requested work in several repositories creates distinct tasks under
 that same authority, which serializes effects on the shared item.
@@ -316,7 +357,87 @@ worker. The hub can identify cleanup candidates. Only the host can
 verify process exit, workspace identity, locks, unsent records and
 local changes before [garbage collection](resource-gc.md).
 
+### Routing facts
+
+The work offer carries no routing facts. The host routes each offer by
+the `actionKind` that `work.offered` already carries (`pickup`,
+`conflict.resolve`, `review.respond`, `ci.repair` or `followup.execute`)
+and by facts it reads from the tracker before it claims:
+
+- the [complexity tier](../GLOSSARY.md#complexity-tier), from the
+  item's type, size and flags under the
+  [routing rules](../docs/adr/ADR-0009-routes-are-derived-by-rules-as-data.md);
+- whether the item is on its epic's [critical path](../GLOSSARY.md#critical-path),
+  read from the epic's rendered plan, which records the path and its
+  rationale. Priority equal to the epic's is only a cheap approximation: a
+  reasoned override, blocker propagation or the Low floor under the
+  [priority rule](../plugin/skills/plan-epic/SKILL.md#the-priority-rule)
+  of `/jig:plan-epic` can give an off-path child the epic's priority or a
+  path child another one, so a host that needs the answer reads the plan;
+- program membership, from the program label
+  ([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
+
+`work.offered` gains no routing fields at cutover. The account, model
+and effort that run the work stay host-local policy: the host chooses
+accounts, keeps execution credentials and enforces local policy
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
+
+Revisit this when either of two things happens, each with its own remedy:
+
+- Hosts with different account classes decline the same work repeatedly
+  (re-offer eligibility after a decline is
+  [#3698](https://github.com/jig-harness/jig/issues/3698)). The remedy is a
+  routing hint on the offer, such as the class of work a host declares it
+  serves.
+- Finding the item behind a pull request costs measurable tracker or forge
+  calls, because a `pr-branch` target carries the pull request and branch but
+  no item identifiers. The remedy is an optional `itemIds[]` field on that
+  target.
+
+Before release either remedy is an optional field. After release each is a
+field added to a closed message, so it needs
+[version negotiation](hub-protocol/README.md#common-schema-and-wire-rules).
+
 ### Who may publish
+
+Each source has exactly one place that says which hub works it, its
+[source binding](../GLOSSARY.md#source-binding). An owner starts
+without a registry: the hub keeps the binding in its own store, and one
+command makes it. An owner who wants the rule enforced from outside the
+hub adds a registry, at the start or later
+([ADR-0035](../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)).
+
+**In the hub's store.** Record each binding with the same fields, generations
+and links as a registry, so that it can move into one with its history. Each
+change is a decision in the hub's [recovery log](hub-storage/README.md). This
+excludes nobody outside the hub: neither a second hub nor one
+restored from an old backup. So pause every such owner after a restore,
+until the operator confirms that no other hub works for it. A confirmation
+counts for one [recovery epoch](../GLOSSARY.md#recovery-epoch). While an owner is
+paused, read none of its sources, offer no work and admit no merge. Before the
+first binding, check that the owner keeps no conventional registry, and refuse if
+the forge gives no clear answer.
+
+Detect a second hub where it costs no request. The publisher ends each pull
+request it opens with a hidden comment that names its hub. A hub that reads the
+mark of another one in a source its own store binds stops that source, until
+the operator confirms the owner again. Count only a pull request from a branch the
+publisher names, in the repository itself, opened after the binding and after the
+last confirmation. This is a detection, not an exclusion: it comes after the
+other hub's first publication, and anyone who may edit the pull request can write
+or remove the mark. So a mark may stop a source and never start one.
+
+**In a registry.** Once the operator's configuration names a registry for an
+owner, only the registry counts for that owner. When it is missing, unreadable
+or silent about a source, the hub does not work the source. It never falls back
+to its store. One command moves an owner's bindings there. The hub first
+records in its store that a registry now decides for this owner, with no work of the
+owner open. Then the operator's own process writes the missing versions in one
+conditional update. Running it again completes a move that ended between the two.
+The hub records the same when a named registry answers with a version that its
+store does not hold, for example a transfer to another hub.
+That record stays: without the configured registry the owner's sources wait. Only an
+explicit command, which warns about what is lost, ends it. The rest of this section describes the registry.
 
 Keep mode history under the repository owner's control at the forge,
 outside the default branch, checkout and hub backups. Key it by stable
@@ -327,11 +448,13 @@ protected repository with an independently anchored sequence. Discover
 the registry from trusted forge configuration, never the checkout.
 Verify continuity and current coverage for the repository ID, even
 after a rename or transfer. A missing file or denied lookup proves
-nothing. Refuse managed activation without these guarantees.
+nothing. Refuse to activate from a registry without these guarantees.
 
 Every entry point, including a fresh clone, checks this record before
-publication. A complete source read proving no enrollment permits local
-work without a hub. A source that has never allowed managed activation
+publication. A binding in a hub's store is not visible to it. It sees only the
+mark on an open pull request, and refuses then. Before that, a person who
+works locally in such a repository must know that the hub works there too. A
+complete source read proving no enrollment permits local work without a hub. A source that has never allowed managed activation
 can establish that fact for its entire namespace. Once enrolled,
 require both the record and protected
 policy to agree on the pinned hub and [authority generation](../GLOSSARY.md#authority-generation).
@@ -456,24 +579,59 @@ reproducible cases, the check that every workflow stays mapped and the
 [release baseline](hub-parity/README.md#the-release-baseline) that holds
 the inventory against each installed full release.
 
-Keep the released plugin authoritative while the new packages mature.
-Build replacements alongside it with no production credentials, writable
-production paths or delivery routes. Reuse shared logic through a single
-build input or implement the new boundary independently. Where a port
-needs a temporary copy, confine it to a non-shipping workspace. Record
-its source revision and owner, bring the tests across immediately
-and replay intervening fixes. Keep the existing suite running.
-There must never be two live writers.
+One workflow lies outside that inventory because it never ran from the
+plugin: the workspace launcher, which wired an issue tracker's "open in
+coding agent" button to a workspace on the machine. This design retires it
+explicitly. A session starts through the dispatcher's session runtime or
+through `do-item`, never from a tracker button, so the hub line carries
+no replacement and no acceptance test for it. The launcher and its
+documentation live on `main`.
 
-Limit changes to the old runtime to a small invocation adapter where
-needed. Run it only against isolated test leases. It grants no production
-authority. For example, ask the harness to propose one conflict repair for
+Build the new packages on the [program branch](../GLOSSARY.md) `hub-1.0`
+while `main` stays frozen ([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
+Hosts keep running `main`'s frozen release, the last full release, which
+stays the only production writer until activation. There must never be two
+live writers. Code on `hub-1.0` runs with no production credentials,
+writable production paths or delivery routes.
+
+Delete first. Code with no place in the target architecture leaves
+`hub-1.0` as soon as kept code no longer imports it, without waiting for its
+replacement. First untangling pull requests move the shared modules into
+kept code or an internal package, cut the gates' imports of telemetry and
+workflow-contract code, re-point the skills, tools and garbage collection
+and budget code, and point the parity inventory at the captured release.
+Then one deletion pull request per area removes dispatch, the hub service,
+send, ask, worker and runtime code, and the dashboard. Waves that rebuild
+those parts build against the protocols and read `main`, which keeps the old
+code, for reference. Where code has a replacement, [replace it in
+place](../GLOSSARY.md): move or rewrite it and delete what it supersedes, with
+its tests, carrying their verified coverage into the new homes. Reuse shared
+logic through a single build input or implement the new boundary
+independently. Keep the delivery tooling working at every step: the gates,
+the test runner, change-area resolution, the validation plan, the hub design
+verifiers and the protocol chapter generators.
+
+Local unmanaged work stays supported. Keep the local harness, so a person
+can still run the skills with no dispatcher and no hub. Rebuild it as a
+small local loop that runs the same round tasks the hub would dispatch
+(review comments, CI repair and conflict repair), with local records
+(mailbox, ledger and lease) and no dependency on the dispatch library. One
+round implementation serves the local loop, the dispatcher with a private hub
+and the hosted hub, and only the scheduler differs.
+
+Compare against the captured release, not against old code kept in the
+tree. Install it outside the checkout as the
+[release baseline](hub-parity/README.md#the-release-baseline) does. Where
+a comparison has to invoke it, use a small invocation adapter. Run it only
+against isolated test leases. It grants no production authority. For
+example, ask the captured harness to propose one conflict repair for
 work `w7`, attempt 2, revision 42, head H and base C. Validate that exact
 live lease and snapshot at the dispatcher/harness boundary before invocation
 (never passing `leaseId` to the worker). Return a proposed patch and
 evidence or a typed refusal. A mismatch launches nothing.
 
-Replay the same sanitized histories and clocks through both systems.
+Replay the same sanitized histories and clocks through the captured
+release and the replacements.
 Compare eligible work, blockers, decisions, receipts and intended
 effects by identity. Run real launches in disposable workspaces against
 test accounts and isolated receivers. Include missed events, revoked
@@ -486,12 +644,13 @@ Require every supported duty and failure case to have a checked outcome,
 zero unexplained differences, zero production effects and no duplicate
 sandbox effects. Explicitly expect earlier visibility without host
 reports, targeted work instead of discovery ticks and a pause in
-automation during outages. Once proven, remove the old implementations,
-comparison adapter and duplicate tests in one change, retaining the
-[verified coverage](hub-verification.md#which-tests-can-go) and path
-protections in their new homes. Preserve the final full release for
-the drained switch and recovery. Install the actual replacement packages
-outside the checkout. Before activation repeat the comparison against
+automation during outages. No final change removes the old
+implementations: each replacement has already deleted what it superseded,
+keeping the [verified coverage](hub-verification.md#which-tests-can-go)
+and path protections in their new homes. Once the final comparison
+before activation has finished, remove the comparison adapter. Preserve the final full release, `main`'s frozen
+release, for the drained switch and recovery. Install the actual
+replacement packages outside the checkout. Before activation repeat the comparison against
 the captured baseline. Record the tested digests and deploy those bytes.
 
 ### Changing mode and recovering authority
@@ -504,11 +663,11 @@ excluding earlier writers, even when no historical data is needed.
 For installations switching from earlier automation, announce one outage
 with the operator and participating hosts.
 Before publication stop automatic updates, including agent marketplace
-updates, channel promotion and [scheduled upgrades](../plugin/README.md#automatic-updates).
+updates, channel promotion and [plugin updates](../plugin/README.md#automatic-updates).
 Retain a verified, pinned offline copy of the full release for revocation,
 draining and recovery. Keep the candidate isolated.
 
-Disable new starts. Drain active work and undo [offline owner releases](../plugin/hub/README.md#return-ownership-to-the-hub)
+Disable new starts. Drain active work and undo [offline owner releases](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md#return-ownership-to-the-hub)
 while previous peers can acknowledge revocation. Stop old timers,
 launchers and agents. Revoke old credentials and prevent every previous
 automation identity from publishing at the sources. Verify this against
@@ -551,7 +710,8 @@ change, [record it outside the restore set](hub-data.md#storage-and-retention).
 After a new or restored database, quarantine grants for at least six
 minutes (the five-minute lease plus drain margin). Fence the old
 coordinator, advance the generation and reconcile outstanding work and
-authority records before resuming. Elapsed time proves neither process
+authority records before resuming. An owner whose bindings are in the hub's
+store also waits for [the operator's confirmation](#who-may-publish). Elapsed time proves neither process
 exit nor write completion. If authority history is unavailable, stay
 paused.
 
@@ -665,6 +825,17 @@ and [change quality](hub-quality-assessment.md#before-generating-validators).
    retry and a missing bill. Show which results can still be established
    after replay and which must be withheld. Resolve gaps in required facts
    before proceeding.
+4. Freeze the reconciled inputs as the
+   [contract input set](../GLOSSARY.md#contract-input-set)
+   ([`contract-inputs.json`](hub-protocol/contract-inputs.json)) and run the
+   [contract freeze gate](../GLOSSARY.md#contract-freeze-gate)
+   (`bun tools/design/verify-hub-freeze.ts`). It blocks generation while a
+   required fact is deferred, an input changed without regenerating the
+   set, a stored record family is unregistered, a required workflow is
+   missing, a conflict is open or a
+   [review page regression](hub-protocol/page-admission-cases.json) fails.
+   A fact the first deployment needs, such as a time only the hub
+   observes, cannot be deferred.
 
 This checkpoint concerns evidence available from the first deployment.
 The proposed assessment trials run offline. Their results cannot change
@@ -713,9 +884,12 @@ the bill for A is missing and the failed attempt's report is partial.
 Variations drop the first transition, the second merge, the acceptance
 and each check observation, and each withholds only the measures that
 need it. The [fact matrix](hub-storage/fact-matrix.md) lists the facts with
-no field or column today, to settle before generating the shared
-contracts. Require implementation tests for adapter trust, real source
-coverage, revocation and interrupted replay before trusting such results.
+no field or column today. The contract input set records each Deferred
+row with the measure it withholds and the step (`settledBy`) that settles
+it; an Unsupported row names the measure it withholds and remains
+unsupported until an authorized producer exists. Require implementation
+tests for adapter trust, real source coverage, revocation and interrupted
+replay before trusting such results.
 
 ## Build order
 
@@ -725,7 +899,7 @@ proceed in parallel where the table identifies separate tracks.
 | Step | Work and completion condition |
 | --- | --- |
 | Foundations | Land the reviewed designs and shared contract together. Then check [isolated package builds](hub-verification.md#how-to-build-and-release) and record [workflow parity](#proving-parity-before-the-cutover) cases in parallel. Include both clean startup and exclusion of overlapping writers. |
-| Evidence review | Verify the [capture boundaries and worked replay](#evidence-before-generating-validators) against the shared contract. Check summary-only and paged review responses. Record unsupported measurements and block any missing required workflow. |
+| Evidence review | Verify the [capture boundaries and worked replay](#evidence-before-generating-validators) against the shared contract. Check summary-only and paged review responses. Record unsupported measurements and block any missing required workflow. Complete when the [contract freeze gate](../tools/design/verify-hub-freeze.ts) passes and reports the [contract input set](hub-protocol/contract-inputs.json) snapshot identifier. |
 | Shared contracts | Generate validators and clients for each audience while independently modeling interleavings and proving the [safety rules](hub-verification.md#which-rules-to-prove). Replay those cases against each implementation as it arrives. |
 | Authority | Build SQLite decisions, the independent recovery log and replay controls alongside enrollment, grants and extraction of the standalone harness. Exercise recovery before accepting live state. |
 | Live state | Build source intake, Work and Merge projections and authorized feeds. Compare [read models](hub-storage/README.md#choosing-a-snapshot-representation) on both engines before settling the physical layout. In parallel capture the original measurements and attribution. |

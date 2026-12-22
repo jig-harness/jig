@@ -39,8 +39,8 @@ state for views, counts, drawers and pending confirmations.
    result together and start `OP-VIEW-03` (`viewer.changes`) from **page
    one's feed cursor**. An update during paging must still arrive.
 3. For a split revision, retain the previous committed cursor. Require
-   consistent scope, sequence, `batchId`, `batchTotal` and consecutive
-   `batchPart` values. Ask for each next `partIndex` with that previous
+   consistent scope, `batchId` and `batchTotal`, and consecutive `streamSeq`
+   and `batchPart` values. Ask for each next `partIndex` with that previous
    cursor and batch identifier. Intermediate parts carry `cursor: null`.
    Suspend actions during assembly. Only on the final non-null cursor
    apply row replacements, removals, Inbox and Health changes together,

@@ -1,7 +1,7 @@
 /**
  * The record a working tree keeps of the pull request a drive attached it to.
  *
- * `drive-pr`'s attach (`skills/drive-pr/scripts/attach-pr.ts`) can leave a
+ * `drive-pr`'s attach (`harness:skills/drive-pr/attach-pr.ts`) can leave a
  * tree on a detached head: git allows one checkout per branch, so when
  * another working tree holds the pull request's head branch, this one checks
  * out the head commit instead. A detached tree has no branch for `gh pr view`

@@ -13,22 +13,32 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   expectSpawnExit,
   expectSpawnExitNot,
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { BUNFIG, POINTER } from "../codex-shim.ts";
+import { BUNFIG, GUARD, POINTER } from "../codex-shim.ts";
 import { runGuard } from "../turn-budget-guard.ts";
 
 const realGuard = join(import.meta.dir, "..", "turn-budget-guard.ts");
 
-/** A directory holding a copy of the shim, as `jig upgrade` leaves it. */
+/** A directory holding a copy of the shim, as the harness's `jig install` leaves it. */
 function installed() {
   const directory = mkdtempSync(join(tmpdir(), "jig-codex-shim-"));
   const shim = join(directory, "codex-turn-budget-guard.ts");
   copyFileSync(join(import.meta.dir, "..", "codex-shim.ts"), shim);
   writeFileSync(join(directory, BUNFIG), "");
   return { directory, shim, pointer: join(directory, POINTER) };
+}
+
+/** Point the shim at `guard`, with the re-export module the installer writes beside it. */
+function pointAt(directory: string, pointer: string, guard: string) {
+  writeFileSync(pointer, `${guard}\n`);
+  writeFileSync(
+    join(directory, GUARD),
+    `export * from ${JSON.stringify(pathToFileURL(guard).href)};\n`,
+  );
 }
 
 function runShim(shim: string, input: string | null) {
@@ -64,7 +74,7 @@ test("the shim fails loudly, naming the fix, when the pointer is missing", () =>
   const { directory, shim } = installed();
   const result = runShim(shim, null);
   expectSpawnExit(result, 1);
-  expect(result.stderr.toString()).toContain("jig upgrade --codex");
+  expect(result.stderr.toString()).toContain("jig doctor");
   rmSync(directory, { recursive: true });
 });
 
@@ -109,7 +119,7 @@ test("the shim runs a guard exporting runGuard in-process without spawning a sec
         "}",
       ].join("\n"),
     );
-    writeFileSync(pointer, `${guard}\n`);
+    pointAt(directory, pointer, guard);
     const child = Bun.spawn([process.execPath, shim], {
       stdin: new TextEncoder().encode("hello"),
       stdout: "pipe",
@@ -139,11 +149,11 @@ test("the shim names the cause and the fix when a guard fails to import in-proce
       "}",
     ].join("\n"),
   );
-  writeFileSync(pointer, `${guard}\n`);
+  pointAt(directory, pointer, guard);
   const result = runShim(shim, "payload");
   const stderr = result.stderr.toString();
   expect(stderr).toContain(`cannot import ${guard}`);
-  expect(stderr).toContain("jig upgrade --codex");
+  expect(stderr).toContain("jig doctor");
   expectSpawnExitNot(result, 0, "spawn fallback for an unimportable guard");
   rmSync(directory, { recursive: true, force: true });
 });

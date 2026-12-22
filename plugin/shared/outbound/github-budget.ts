@@ -108,7 +108,6 @@ export { apiRoute, apiRouteAt } from "./gh-route.ts";
 export {
   conditional,
   forgeAnswerOf,
-  GITHUB_WINDOW_NAMES,
   limitsOf,
   PAGINATED_RESERVE,
   splitHeaders,

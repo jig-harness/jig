@@ -34,7 +34,7 @@ its namespace, stream redaction of a stage's output, removal of the
 original transcripts, the withheld names read once per launch and one
 resolution of the credential per launch. Provider accounts are admitted
 for the built-in harness and provider pairs the routing table names
-(`plugin/dispatch/lib/provider-environment.ts`) and for the compatible
+(`plugin/shared/machine-file/provider-environment.ts`) and for the compatible
 provider profiles whose launch runs through Jig's per-launch
 redirect-refusing loopback forwarder (`anthropic-messages` on `claude-code`
 and `openai-responses` on `codex`); a profile whose harness has no
@@ -231,7 +231,7 @@ setting without showing its value.
 | `opencode` | `opencode-go` | `OPENCODE_API_KEY` | none | the provider pin |
 | `opencode` | `openrouter` | `OPENROUTER_API_KEY` | none | the provider pin |
 
-Machine-file [provider profiles](../plugin/CONFIGURATION.md#compatible-provider-profiles)
+Machine-file [provider profiles](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#compatible-provider-profiles)
 extend this table for compatible endpoints. A profile binds a new provider
 name to one protocol, one harness credential variable, and a list of pinned
 hosts. Claude Code uses `anthropic-messages` with the same bearer route as
@@ -280,7 +280,7 @@ definite tool permissions and disable web search in the inline settings,
 and deny the tools that would ask for input (`websearch`, `webfetch`,
 `question`) in the account's global policy file, the layer that outranks a
 repository's or inline configuration's rules.
-The [configuration reference](../plugin/CONFIGURATION.md#provider-accounts)
+The [configuration reference](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#provider-accounts)
 describes the tools available to a pass.
 
 **Where OpenCode keeps its state.** OpenCode reads its configuration,
@@ -389,46 +389,54 @@ it streams, so a harness's terminal interface would lose its terminal. A
 provider account is therefore never admitted for an interactive session,
 and says so in its held reason; its stages run headless.
 
-**Redirects and compatible profiles.** The loader holds a base URL's host to
-the provider's own or one `provider_hosts` (or a profile's `allowed_hosts`)
-names, and the harness programs follow HTTP redirects by default without a
-flag to refuse cross-host targets. Rather than running a resident host-wide
-gateway ([left out](#left-out)), Jig starts an ephemeral in-process loopback
-forwarder (`plugin/dispatch/lib/provider-forwarder.ts`, bound to
-`127.0.0.1:0` with a per-launch 256-bit random path prefix and strict `Host`
-check) inside the launch's supervisor just before a guarded stage starts and
-closes it as soon as the stage exits:
+**Redirects and compatible profiles.** *(Historical `main` release `v0.442.5`; superseded on `hub-1.0`.)*
+On `main`'s retired standalone dispatcher, the loader held a base URL's host
+to the provider's own or one `provider_hosts` (or a profile's `allowed_hosts`)
+named, and started an ephemeral in-process loopback forwarder
+(`plugin/dispatch/lib/provider-forwarder.ts`, bound to `127.0.0.1:0` with a
+per-launch 256-bit random path prefix and strict `Host` check) inside the
+launch supervisor just before a guarded stage started, closing it when the
+stage exited. On `hub-1.0`, that per-launch forwarder and its two direct-route
+carve-outs below are gone: isolated passes run inside a Linux network
+namespace with a fresh `$HOME` (`packages/harness/src/isolation.ts`), where
+`packages/harness/src/model-gateway.ts` enforces exact `CONNECT` host:port
+allowlisting for Claude Code, `packages/harness/src/codex-gateway.ts` rejects
+`CONNECT` and forwards only `POST /responses`, and governed outbound HTTP
+calls use `redirect: "manual"`.
+
+Under `main`'s retired forwarder:
 
 - **Admitted compatible profiles.** `anthropic-messages` (`claude-code`, via
   `ANTHROPIC_BASE_URL`, with `settings.json` `env.ANTHROPIC_BASE_URL`
-  refused so it cannot override the forwarder) and `openai-responses`
+  refused so it could not override the forwarder) and `openai-responses`
   (`codex`, keeping `$CODEX_HOME/config.toml` pinned to the profile's
   canonical `base_url` while passing `-c model_provider="jig-profile"` and
   `-c model_providers.jig-profile.base_url` to the ephemeral forwarder for
-  that launch, and holding accounts when `drive.codex_pass_args` carries
-  flags that override provider routing such as `-p`/`--profile`, `--oss`,
-  `--local-provider`, or `-c model_provider*`) are both admitted. Any
-  compatible profile whose harness lacks a redirect-guarded request path
-  stays held with that reason.
-- **Built-in routes.** Built-in `claude-code` (`anthropic`, `openrouter`,
-  with `settings.json` `env.ANTHROPIC_BASE_URL` refused when `base_url` is
-  explicit, and leaving a default-route `anthropic` account direct when its
-  `settings.json` sets `ANTHROPIC_BASE_URL`) and `opencode` (`melious`,
+  that launch, and holding accounts when `drive.codex_pass_args` carried
+  flags that overrode provider routing such as `-p`/`--profile`, `--oss`,
+  `--local-provider`, or `-c model_provider*`) were both admitted. Any
+  compatible profile whose harness lacked a redirect-guarded request path
+  stayed held with that reason.
+- **Built-in routes (retired carve-outs).** Built-in `claude-code` (`anthropic`, `openrouter`,
+  with `settings.json` `env.ANTHROPIC_BASE_URL` refused when `base_url` was
+  explicit, while leaving a default-route `anthropic` account direct when its
+  `settings.json` set `ANTHROPIC_BASE_URL`) and `opencode` (`melious`,
   `opencode-go`, `openrouter`, via `OPENCODE_CONFIG_CONTENT` `baseURL`)
-  also run through the per-launch forwarder. Built-in `codex` (`openai`)
-  uses WebSocket upgrades and ignores `OPENAI_BASE_URL`, so it stays direct.
-- **What every hop enforces.** Every upstream call sends `redirect: "manual"`.
+  ran through the per-launch forwarder. Built-in `codex` (`openai`)
+  used WebSocket upgrades and ignored `OPENAI_BASE_URL`, so it stayed direct
+  on `main`'s release.
+- **What every hop enforced.** Every upstream call sent `redirect: "manual"`.
   A `301`, `302`, `303`, `307`, or `308` response (and any other `3xx` with
-  a `Location` header) is never returned to the harness with `Location`. The
-  forwarder checks the target URL for valid syntax, no userinfo, no
+  a `Location` header) was never returned to the harness with `Location`. The
+  forwarder checked the target URL for valid syntax, no userinfo, no
   HTTPS-to-HTTP downgrade, matching port, membership in the account's
-  allowed hosts, and a 5-hop cap; any refusal returns HTTP 502 with
-  `x-should-retry: false` before the request body or credential can reach
+  allowed hosts, and a 5-hop cap; any refusal returned HTTP 502 with
+  `x-should-retry: false` before the request body or credential could reach
   that host.
-- **A silent provider.** Each upstream request has 10 minutes to send its
-  response headers, or the harness gets HTTP 504. A response that has started
-  may stream for as long as the stage runs. A forwarder that cannot start
-  refuses the launch before its stage (`redirect-guard`).
+- **A silent provider.** Each upstream request had 10 minutes to send its
+  response headers, or the harness got HTTP 504. A response that had started
+  could stream for as long as the stage ran. A forwarder that could not start
+  refused the launch before its stage (`redirect-guard`).
 
 ### The credential reference
 
@@ -444,14 +452,14 @@ credential_timeout: 10s
 
 The contract of the command:
 
-- It is an argument list, run without a shell. Jig appends the reference as
+- It is an argument list, run without a shell (on Windows, a `.cmd` or `.bat` shim runs through `cmd`, so use a direct executable to keep that guarantee). Jig appends the reference as
   the last argument, as one argument, so a quote or other shell character in a reference is not interpreted. The loader itself refuses a reference with whitespace in it, so address a vault item whose name has a space by its item ID, which 1Password's reference syntax accepts in place of the name.
 - Its first word is a bare program name, looked up on `PATH`, or an absolute
   path; the loader refuses a relative path (`./op`, `bin/op`). It runs in the
   home directory, never the directory the wrapper started in, which can be a
   launch's checkout, with only the absolute entries of its `PATH`, and a bare
   name is resolved to its absolute path on that `PATH` before it starts
-  (`plugin/dispatch/lib/credential-command.ts`), so no program planted in a
+  (`plugin/shared/machine-file/credential-command.ts`), so no program planted in a
   checkout runs with the vault's variables.
 - It runs with a small base of the host's environment (`PATH`, the home, the
   user, the locale and the temporary directory) and the variables
@@ -461,10 +469,12 @@ The contract of the command:
 - Its standard output is the value. One trailing newline is removed. A value
   that is empty, holds a newline or a null character inside it, is under 8 characters (UTF-16 code units, as the masking counts them) or is over 4 KiB is refused.
 - It succeeds with exit 0 within `credential_timeout` (10 seconds by
-  default). A non-zero exit or an empty value is `unauthorized` for that
-  account: the credential is missing, expired or refused. The account is held
+  default). A non-zero exit or an empty value is `credential-command` for that
+  account: the credential is missing, expired or unusable, and a recognized
+  rate-limit exit is `credential-rate-limited`. The account is held
   with the reason, the dispatcher raises one host need for the account, and an
-  account on another provider keeps launching. A timeout is `unreachable`: the
+  account on another provider keeps launching. Only the provider's own refusal
+  of a resolved credential is the separate `unauthorized` hold. A timeout is `unreachable`: the
   launch waits for the next tick, as for any system that did not answer.
 - Jig resolves it **once per launch**, in the launch's wrapper, and keeps the
   value only in the wrapper's memory, its supervisor's and the pass's
@@ -825,9 +835,15 @@ with a `harness` key, where the vendor's terms allow it:
 A Claude Pro or Max login and a Google consumer subscription login (Gemini CLI
 or Antigravity OAuth) are **never** routed through OpenCode, pi or any other
 third-party harness: OpenCode runs only under a provider account, whose pin
-enables its one provider, and no account kind carries a Google consumer
-login. pi is the alternative if OpenCode fails. An Antigravity CLI harness is
-a later implementation of the same interface, with the same rule.
+enables its one provider, and no third-party harness receives a Google consumer
+login. pi is the alternative if OpenCode fails. The standalone harness
+runs the native Antigravity CLI (`agy -p`, version `>= 1.5.30`) through its
+own adapter. The dispatcher exercises admission for workloads on a named
+user's own [eligible seat](../GLOSSARY.md#personal-seat) in fixtures.
+Google sign-in stays inside the native client's isolated profile, and
+API-key, gateway, shared-account and personal-seat routes stay distinct
+without silent fallback
+([FAQ checked 2026-12-19](https://antigravity.google/docs/faq/#can-i-use-antigravity-cli-headless-mode-from-another-harness-or-share-accounts)).
 
 The trial records, for each pass, its cost, the rounds the drive took to
 converge, how it ended and how often it parked, beside the same figures for the
@@ -940,5 +956,7 @@ per-stage profiles; and the ruling on a default harness from the trial.
   as a wall.
 - **A fast model that switches on its own.** A measurement's verdict is
   information for a person.
-- **An Antigravity CLI harness and a default-harness ruling.** Later steps of
-  the epic.
+- **A default-harness ruling and write-capable Antigravity automation.** Later
+  steps of the epic; the native Antigravity CLI adapter currently admits only
+  explicitly opted-in, bounded read-only workloads on a named user's own
+  eligible seat.

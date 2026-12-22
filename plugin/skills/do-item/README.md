@@ -19,7 +19,7 @@ warnings go into the pull request body under Review Notes.
 ## Queue existing items for pickup
 
 From the repository root, use the tracker script's `start` operation to
-put existing items in a dispatcher pickup state. Give it one or more
+put existing items in a dispatcher pickup state (the dispatcher runs from `main`'s release until the hosted hub's cutover). Give it one or more
 keys, or pass `--stdin` to read them from standard input. Set
 `--to factory` for the repository's configured factory identity or
 `--to "<identity>"` for a tracker identity the host serves.
@@ -39,8 +39,7 @@ the same repository is open or another item on the configured tracker is
 still active. The dispatcher keeps the pickup's claim and resumes it in
 its worktree after the pull request merges or the item closes. If the
 pull request closes unmerged, the dispatcher asks a person to resolve
-the dependency. A person can place a conditional hold from the line.
-See [pickup holds](../../README.md#telling-a-station-what-to-do).
+the dependency.
 
 ## Scope carve-outs from planned GitHub epics
 
@@ -87,15 +86,10 @@ whatever the route's scouts: it reads the code and records the paths the
 work would touch as the item's predicted paths (below), still without
 claiming it.
 
-On a host that configures the [`jig worker`](../../README.md#running-isolated-workers)
-role `scout`, every read-only scout (a route's scouts, the bug pattern
-pre-scout and the footprint scout) runs as one parallel read-only worker
-run on that host account instead of the session's own subagents, each
-from a self-contained brief. A role the host does not have or refuses, a
-scout the worker does not answer, or a run that fails sends those scouts
-back to the session's own subagents, and the findings say which way each
-ran. A run that changes the repository's tree stops the pickup
-([references/scout-workers.md](references/scout-workers.md)).
+Every read-only scout (a route's scouts, the bug-pattern pre-scout and the
+footprint scout) runs natively through the session's subagents, each from a
+self-contained brief. When the harness has no subagent tool, the session
+performs the scout itself.
 
 Before opening, the pull-request planner warns about merge commits that bring
 in work outside the planned base, listing the foreign commits. When a
@@ -189,63 +183,29 @@ Before it starts the work, the skill claims the item: it assigns it to
 itself (the user its tracker credentials act as) and moves it to the
 in-progress state. It refuses an item already in progress or assigned to
 someone else, and stops when reading the item back shows another claim
-landed first, so a manual pickup and a dispatched one rarely work on one
-item side by side. A tracker has no conditional write, so two claims
-racing inside that re-read can both pass; the
-[dispatcher](../../README.md#the-dispatcher) reports an item two running
-sessions work on.
-
-A factory epic passes its unassigned child to `claim --factory-ancestor <epic-key>`.
-The claim reads `dispatch.identity` from the repository's default branch and
-checks that epic's live assignment, writer authority and ancestry. It assigns
-the child to the credential identity, while preserving the epic's assignment.
-A missing default-branch factory identity refuses the claim. The option cannot
-be combined with the served-person options.
-
-A dispatcher pickup serving a named person uses `claim --for <identity>`.
-It verifies that a repository writer made the assignment, keeps the person
-as the sole assignee, and moves the item in progress. With
-`--ancestor <epic-key>`, it walks the current ancestry, rejects holds or
-conflicting assignees, and checks the ancestor epic's assignment. GitHub
-adds the person to an unassigned child without replacing a concurrent
-assignee. Linear and Jira hold one assignee and have no write that applies
-only to an unassigned item, so there the claim assigns the child, then reads
-the item's history: if the assignment replaced someone who was assigned in
-between, it puts them back. It polls for visible evidence within a 3-second
-window; calls in flight keep their transport's own deadline. If verification
-times out without conflict evidence, it clears the assignment only while the
-claimant is still the sole assignee. A partial race keeps polling for the
-evidence needed to restore the replaced owner. If that evidence never arrives,
-it leaves the assignment untouched and asks for reconciliation rather than
-guessing an owner. The stand-down reason distinguishes a race, an unverifiable
-write, and a race whose replaced owner remains unverified; each stops the
-pickup so the queue can refresh.
+landed first, so two pickups rarely work on one item side by side. A
+tracker has no conditional write, so two claims racing inside that re-read
+can both pass.
 
 Command-line claims share a machine-local mutex across worktrees and
-re-read authority before writing. If a command runs past the shell's
+re-read the item before writing. If a command runs past the shell's
 initial wait, the pickup waits for its result. A second command that
-times out waiting for the lock reports a retryable lock outcome. If a
-dispatched pickup already recorded its claim, repeating the command
-confirms the live assignment and in-progress state without writing
-again.
+times out waiting for the lock reports a retryable lock outcome.
 
 The lock applies to claims on one machine. On separate hosts, two hosts claiming for the same person write the same
 assignee and state, so the re-read cannot tell them apart. The claim marker
 can (`do_item.claim_marker`, below): set it wherever more than one host
-picks up from one queue. The dispatcher's double-claim watch stays as the
-backstop.
+picks up from one queue.
 
 ### Starting ahead of open blockers
 
-A claim a person makes in an interactive session (not a dispatched or
-driven one, and without `--for`, `--factory-ancestor` or `--work-batch`)
-also refuses an item with an open blocker: a `blocked_by` relation to an
+A claim without `--work-batch` also refuses an item with an open blocker: a `blocked_by` relation to an
 item that is not finished, or one that cannot be read, since an unreadable
 blocker is not known to be finished. Nothing is written, and the refusal
 lists the blockers and what starting early risks. A claim that would be
 refused anyway (the item already in progress, say) reports that refusal
-instead. A dispatched claim reads no blockers: the dispatcher chose the
-item. When a person
+instead. The check runs in every session, a dispatched one included.
+When a person
 knowingly decides to start the work anyway, they say so in an interactive
 session, and the claim runs again with `--override-blockers "<reason>"`.
 That clears the blocker refusal, and a preflight refusal the repository's
@@ -263,8 +223,8 @@ indeterminate outcome rather than posting duplicates; the label
 the repository sets one; the claim marker carries the same facts; and the
 pull request gets a `## Blocker override` section saying what to merge
 after (advice, not a merge gate). The override is a person's decision
-alone: a dispatched or driven session, a served or factory claim and a
-`work-batch` member's claim cannot take it, and the agent never offers it
+alone: a dispatched or driven session and a `work-batch` member's claim
+cannot take it, and the agent never offers it
 on its own judgment or passes it without the person's word.
 
 When a call to the tracker fails, the tracker scripts say how: each
@@ -328,7 +288,8 @@ tracker in the repository's `.config/jig.yaml`: `issue_tracker.adapter`, and
 on Linear `issue_tracker.team`. The complete
 procedure and configuration fields are in [SKILL.md](SKILL.md).
 
-The instructions run in Bash on macOS and Linux, and PowerShell on Windows.
+The instructions run in Bash on macOS and Linux. On Windows the launcher
+refuses to start the standalone harness, and so this skill's scripts, for now.
 Make Bun, Git and GitHub CLI available to the command tool. Codex substitutes
 the installed skill's absolute path for `${CLAUDE_SKILL_DIR}` before running a command. Generated
 JSON and comment bodies are read from files, so no Git Bash utilities are needed.
@@ -342,16 +303,15 @@ Run every TypeScript script through `bun`, from the consumer repository's
 root. For example, using the installed do-item skill directory:
 
 ```bash
-bun "<skill-dir>/scripts/get_issue.ts" "<issue-key>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item get_issue "<issue-key>"
 ```
 
-`get_issue.ts` keeps exit `2` and `found: false` for both an absent issue
+`do-item get_issue` keeps exit `2` and `found: false` for both an absent issue
 and an unreadable tracker answer. Its JSON `reason` distinguishes `not-found`
 (with key and team suggestions) from `read-failed` (the tracker failure,
 without those suggestions).
 
-Native Windows tests cover the pickup scripts and the drive's process
-helpers. The complete interactive Windows smoke test — pick an item,
+Native Windows tests cover the drive's process helpers. The complete interactive Windows smoke test — pick an item,
 open its draft pull request, arm a drive, finish a pass and stop the drive —
 is still pending. Automated component coverage does not establish that
 interactive flow.
@@ -377,7 +337,7 @@ A Claude Code round uses `drive.pass_model`
 and the extra arguments in `drive.pass_args` (none unless this host's
 [user file](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass) sets them).
 A Codex round uses `routing.models.codex.standard` (by default `terra`,
-given as `gpt-5.6-terra`), carries its bypass only
+given as `gpt-6.1-terra`), carries its bypass only
 on a host that set `drive.codex_bypass`, and carries the extra arguments in
 `drive.codex_pass_args` before its prompt; it does not read
 `drive.pass_model` or `drive.pass_args`. For either runtime, `--pass-model`
@@ -398,7 +358,7 @@ reads `pr_open` as work still in progress, not as merged: `in_review` keeps
 that meaning. A tracker with one review status, used while the pull request
 is open and after the merge, gives `pr_open` and `in_review` the same name.
 The tracker cannot say which wait an item under that name is in, so the
-roll-up asks the code host (`scripts/linked-pr.ts`): an item whose linked
+roll-up asks the code host (`do-item linked-pr`): an item whose linked
 pull request merged reads as `in_review`, and one whose pull request is
 open, that has none, or whose pull request cannot be read reads as
 `pr_open`. Under distinct names nothing is read from the code host. Without
@@ -438,7 +398,7 @@ The paths an item is expected to touch, its
 [footprint](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), are
 recorded as input for planned dispatcher admission, which will compare them
 with the work already in flight before it starts more. These writers record
-one, each through `scripts/write-footprint.ts`: a pickup, once it has claimed the
+one, each through `do-item write-footprint`: a pickup, once it has claimed the
 item and read the code and before it delegates (`pickup`, naming its
 session); the scout form's footprint scout (`scout`); and `file-issue`, when
 it files from a diff or from paths the person named (`filing`). The script
@@ -447,8 +407,8 @@ change-area catalog's areas their files match directly and the commit of the
 base branch the prediction read, and writes nothing when no path was named.
 A failed write is reported and never stops the pickup or the filing.
 
-You can inspect an item's predicted paths with `bun "<plugin-root>/skills/do-item/scripts/tracker.ts" footprint "<KEY>"`
-or append a prediction with `bun "<plugin-root>/skills/do-item/scripts/tracker.ts" footprint "<KEY>" --input "<file>"`.
+You can inspect an item's predicted paths with `bun --no-env-file --config="<plugin-root>/runtime/bunfig.toml" "<plugin-root>/runtime/standalone-harness.ts" skill do-item tracker footprint "<KEY>"`
+or append a prediction with `bun --no-env-file --config="<plugin-root>/runtime/bunfig.toml" "<plugin-root>/runtime/standalone-harness.ts" skill do-item tracker footprint "<KEY>" --input "<file>"`.
 Run the script from the consumer repository through Bun, using its path
 under the installed plugin directory (`<plugin-root>` above). The input
 is JSON with `source` (`pickup`, `scout`, `planner` or `filing`), `base`

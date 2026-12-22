@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { splitCommandWords } from "../command-words.ts";
+import { splitCommandWords } from "../../../packages/harness/src/shared/command-words.ts";
 
 describe("splitCommandWords", () => {
   it("splits on spaces and keeps quoted stretches whole, with no shell", () => {

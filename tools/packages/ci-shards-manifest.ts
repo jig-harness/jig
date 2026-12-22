@@ -1,0 +1,204 @@
+/**
+ * Measured CI shard manifest for the `packages` job in `.github/workflows/gates.yml`.
+ *
+ * Shards are balanced from the last three green push runs on `hub-1.0`
+ * (50733923231, 50731272125, 50730460974) plus #4163's repair base-advance
+ * run (50735158245), keeping every PostgreSQL shard around 6-8 minutes:
+ * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
+ * - `first-run`: `tools/packages/first-run.test.ts` (~450s avg)
+ * - `repair-rounds`: `tools/packages/repair-rounds.test.ts` (~447s avg)
+ * - `repair-base`: `tools/packages/repair-base.test.ts` (~356s)
+ * - `program`: remaining walkthroughs, retry cases and checkpoint tests (~458s avg)
+ */
+export type PhaseKind = "walkthrough" | "retry" | "checkpoint";
+
+export interface ShardPhase {
+  readonly kind: PhaseKind;
+  readonly files: readonly string[];
+  /** Per-file required passing test names (non-empty for walkthrough/checkpoint). */
+  readonly requiredCases?: Readonly<Record<string, readonly string[]>>;
+}
+
+export interface PackageShard {
+  readonly name: string;
+  readonly postgres: boolean;
+  readonly phases: readonly ShardPhase[];
+}
+
+export const MAX_SHARD_TIMEOUT_MINUTES = 15;
+
+export const PACKAGE_SHARDS: readonly PackageShard[] = [
+  {
+    name: "boundary",
+    postgres: false,
+    phases: [],
+  },
+  {
+    name: "first-run",
+    postgres: true,
+    phases: [
+      {
+        kind: "walkthrough",
+        files: ["tools/packages/first-run.test.ts"],
+        requiredCases: {
+          "tools/packages/first-run.test.ts": [
+            "take an issue from dispatch to one draft pull request, and then the next issue",
+            "do nothing twice when the Hub, the dispatcher or the harness is killed",
+            "a result that waits for approval outlives a restart of the dispatcher",
+            "outlive every token while a timer renews them, and wait when none does",
+            "claim and publish from the configured base after it changes",
+          ],
+        },
+      },
+    ],
+  },
+  {
+    name: "repair-rounds",
+    postgres: true,
+    phases: [
+      {
+        kind: "walkthrough",
+        files: ["tools/packages/repair-rounds.test.ts"],
+        requiredCases: {
+          "tools/packages/repair-rounds.test.ts": [
+            "Chromium approves installed repair rounds and refuses a moved head",
+            "an existing private member comment starts one repair after the Hub restarts",
+            "answer a review and repair the checks, one bounded round after the other",
+            "repair a pull request once when the Hub or the dispatcher is killed",
+            "resolve a conflict with the base in one merge commit, and never an outdated one",
+            "resolve a conflict once when the Hub or the dispatcher is killed",
+            "repair the original base after changing the setting and refuse a retargeted pull",
+            "a retarget after repair approval was requested stops the push and replies",
+            "end a round when its pull request is merged, and follow the merge up",
+          ],
+        },
+      },
+    ],
+  },
+  {
+    name: "repair-base",
+    postgres: true,
+    phases: [
+      {
+        kind: "walkthrough",
+        files: [
+          "tools/packages/first-run-owners.test.ts",
+          "tools/packages/repair-base.test.ts",
+        ],
+        requiredCases: {
+          "tools/packages/first-run-owners.test.ts": [
+            "take an issue of each owner to a draft with that owner's tokens alone",
+          ],
+          "tools/packages/repair-base.test.ts": [
+            "review repair with a recorded base SHA: advance",
+            "review repair with a recorded base SHA: rewrite",
+            "review repair with a recorded base SHA: retarget",
+            "a conflict never launches an agent for a stale offer",
+            "a conflict never launches an agent for a base advance during admission",
+            "a conflict never launches an agent for a retarget during admission",
+            "a token that is lost during admission ends its own attempt and not the host",
+            "a round waits when the live policy newly protects its file during the agent run",
+            "a round waits when the live policy newly protects its file after push admission",
+            "a repair against an advancing base pushes once when killed before reservation",
+            "a repair against an advancing base pushes once when killed before consume",
+            "a repair against an advancing base pushes once when killed after consume",
+            "a repair against an advancing base pushes once when killed after handover",
+            "a repair against an advancing base pushes once when killed after push",
+            "a repair against an advancing base pushes once when killed before reconciliation",
+            "a repair against an advancing base pushes once when killed before reporting the result",
+            "a round killed at every step after its agent pushes, replies and resolves once (reserve)",
+            "a round killed at every step after its agent pushes, replies and resolves once (consume)",
+            "a round whose branch moved during a restart pushes nothing and says why: before the Hub had the result",
+            "a round whose branch moved during a restart pushes nothing and says why: while it waited for approval",
+          ],
+        },
+      },
+    ],
+  },
+  {
+    name: "program",
+    postgres: true,
+    phases: [
+      {
+        kind: "walkthrough",
+        files: [
+          "tools/packages/hub-program.test.ts",
+          "tools/packages/hub-sources-program.test.ts",
+          "tools/packages/hub-connector-program.test.ts",
+          "tools/packages/hub-dispatch-program.test.ts",
+          "tools/packages/hub-restore-bindings.test.ts",
+          "tools/packages/after-merge.test.ts",
+          "tools/packages/hub-merge-readiness.test.ts",
+        ],
+        requiredCases: {
+          "tools/packages/hub-program.test.ts": [
+            "open Relay, try login and work, stop during a held request and restart",
+            "the installed Hub refuses a backup until the restore command has opened it",
+          ],
+          "tools/packages/hub-sources-program.test.ts": [
+            "take signed deliveries on the installed Hub, read their items and hold what it cannot read",
+            "read the bound repository's work with the installed client and no host",
+            "installed Hub recovers a GitHub burst, downtime and an interrupted repair",
+            "installed Hub without an App key says so and finds a pull whose delivery was lost",
+          ],
+          "tools/packages/hub-connector-program.test.ts": [
+            "take an enrolled connector's reports on the installed Hub, and nothing its grant does not cover",
+          ],
+          "tools/packages/hub-dispatch-program.test.ts": [
+            "offer one issue to the enrolled host on the installed Hub, also after a restart",
+          ],
+          "tools/packages/hub-restore-bindings.test.ts": [
+            "a restore refuses the source that moved since the backup, and stops when a registry gives no answer",
+          ],
+          "tools/packages/after-merge.test.ts": [
+            "settle a merge once and follow it up, also when nobody told the Hub",
+            "write nothing twice when the host dies, and nothing after a stop or a revert",
+            "a follow-up killed at every step after its agent files, comments and closes once (reserve)",
+            "a follow-up killed at every step after its agent files, comments and closes once (consume)",
+            "leave the issue of a pull request closed without a merge to a person",
+          ],
+          "tools/packages/hub-merge-readiness.test.ts": [
+            "readiness follows the tip of the base branch",
+            "a check that is not required withholds nothing",
+            "a head moving between pages retires the earlier readiness",
+            "a rerun turning red changes readiness at the same head",
+            "a newly unresolved thread blocks readiness",
+            "a cut-short check page cannot keep a ready verdict",
+            "GitHub returning 403 retires readiness",
+            "GitHub returning null retires readiness",
+            "a green reviewer check needs a witness for this head",
+            "readiness keeps a complete pinned comparison including previous paths",
+            "a Hub restart keeps the comparison and original readiness expiry",
+          ],
+        },
+      },
+      {
+        kind: "retry",
+        files: ["tools/packages/hub-retry.test.ts"],
+      },
+      {
+        kind: "checkpoint",
+        files: [
+          "tools/packages/recovery-log/postgres-checkpoint.test.ts",
+          "tools/packages/recovery-log/hub-start.test.ts",
+        ],
+        requiredCases: {
+          "tools/packages/recovery-log/postgres-checkpoint.test.ts": [
+            "a start reads from its checkpoint, pages a long log by page, and refuses a log that does not reach it",
+            "the chain below a checkpoint is refused for any column, payload or link that changed",
+            "a chain check that cannot finish refuses the start",
+            "a restore records its authority generation, and one that is not higher moves nothing",
+          ],
+          "tools/packages/recovery-log/hub-start.test.ts": [
+            "a start refuses a log that lost or changed anything below its checkpoint",
+            "a start that another start overtakes refuses before it serves",
+            "every pause logs its code, partition and entry once, and nothing else",
+            "a start verifies a log of 400,000 entries over a 10 ms round trip",
+            "a hole below the checkpoint stops the start before a restore would need it",
+            "a Hub that serves decides nothing more once its newest entry or payload is lost or changed",
+          ],
+        },
+      },
+    ],
+  },
+];

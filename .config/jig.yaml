@@ -33,7 +33,8 @@ dispatch:
   # `jig:converged`, `jig:parked`, `jig:stale`, `jig:held`, `jig:followed-up`), and a
   # person's commands: `jig:drive` arms a drive on a pull request with
   # no ledger, `jig:hold` keeps every stage off one. The host's
-  # `jig install dispatch --repo <clone> --yes` creates the labels.
+  # `jig install dispatch --repo <clone> --yes`, with `main`'s release,
+  # creates the labels.
   labels:
     enabled: true
   # Drive the maintainers' own recent pull requests (updated within a week,
@@ -43,6 +44,14 @@ dispatch:
   adopt:
     enabled: true
     authors: [liqweed, ophir-docomply]
+workspace:
+  # How the hosted Hub's dispatcher prepares an agent's worktree: the agent has
+  # no network, and `bun check` needs the generated protocol modules. A host
+  # installs the harness with `--dependencies node_modules --dependencies
+  # generated`, the directories these leave (packages/hub/README.md).
+  setup:
+    - bun install --frozen-lockfile --ignore-scripts --backend=copyfile --no-progress
+    - bun packages/protocol/scripts/generate.ts
 design_brief:
   # Where finished design bundles land, one folder per flow, and what the
   # design-handback landing check needs. The browser script finds the
@@ -57,6 +66,10 @@ design_brief:
 gates:
   command: bun run gates
   dispatch_fast: true
+  # A test file over the 90 s single-file cap warns instead of failing the
+  # run on this branch (scripts/test-durations.ts); the default branch keeps
+  # the default, `fail`.
+  single_file_test_cap: warn
 review:
   bots: ["docomply-review[bot]", "coderabbitai[bot]", "github-advanced-security[bot]"]
   # Naming the reviewer's app is what makes drive-pr wait for its review.
@@ -182,7 +195,6 @@ do_item:
       "area:gates": gates
       "area:tools": tools
       "area:website": website
-      "area:dispatch": dispatch
       "area:gc": gc
       "area:tracker": tracker
       "area:audit": audit
@@ -197,12 +209,47 @@ do_item:
       "area:work-batch": work-batch
       "area:modules": modules
 pull_requests:
+  merge:
+    # No separate Jig check before a merge that a person asks for in the
+    # dashboard: the check's runner (#4022) is not built, so a required one
+    # would never answer. GitHub's required checks and settled review threads
+    # stay necessary. The Hub reads this from the branch a pull request merges
+    # into.
+    check: none
+    # Squash dashboard merges into this branch, matching how maintainers merge pull requests here.
+    method: squash
+    protected_paths:
+      - ".github/**"
+      - "plugin/hooks/**"
+      - "hooks/**"
+      - "plugin/shared/orca-workspace/hooks.ts"
+      - "tools/orca/hooks.ts"
+      - "plugin/dispatch/**/*credential*.ts"
+      - "plugin/dispatch/**/*provider*.ts"
+      - "plugin/dispatch/**/*account*.ts"
+      - "plugin/dispatch/lib/machine-local.ts"
+      - "plugin/dispatch/**/merge-*.ts"
+      - "plugin/dispatch/lib/tick-merge.ts"
+      - "plugin/shared/**/*credential*.ts"
+      - "plugin/shared/outbound/github-app-jwt.ts"
+      - "plugin/shared/*config*.ts"
+      - "plugin/shared/agent-harness/**"
+      - "plugin/hub/**"
+      # Where the code named above lives since it left the plugin.
+      - "packages/hub/**"
+      - "packages/front/**"
+      - "packages/dispatcher/**"
+      - "!packages/{hub,front,dispatcher}/**/*.md"
+      - "packages/harness/src/shared/orca-workspace/hooks.ts"
+      - "packages/harness/src/shared/**/*config*.ts"
+      - "packages/harness/src/shared/**/*credential*.ts"
   # One pull request per change, with main as the default base. A person merges.
   stacking: none
   # The hosted-hub program's items branch from and open against its
-  # integration branch; every other item lands on main. The dispatcher reads
-  # this file from the default branch, so the rule lives here, not on
-  # `hub-1.0`. Pickup refuses while the remote lacks the branch.
+  # integration branch; every other item lands on main. Both branches carry
+  # this rule: the dispatcher reads main's copy, and a pickup reads the copy in
+  # its own worktree, which may be cut from `hub-1.0`. Pickup refuses while the
+  # remote lacks the branch.
   base_rules:
     - when: { labels: ["program:hub-1.0"] }
       base: hub-1.0
@@ -213,6 +260,11 @@ drive:
   # .config/review-triage.yaml park or decline that churn, so a budget of 12
   # hands a drive that still has not converged to a person sooner.
   max_rounds: 12
+  # The pull request's round ceiling across every launch, re-arm and takeover.
+  # The hub-1.0 integration branch raises it from the default 8 so it does not
+  # cut a drive's budget of 12 short; drives keep their divergence and stall
+  # stops.
+  max_total_rounds: 12
   # The same catalog selects CI jobs (.github/workflows/gates.yml).
   change_areas_catalog: .config/change-areas.yaml
   # Review and drive use Jig's wrapper to validate its catalog extensions.
@@ -256,6 +308,11 @@ changelog:
         - plugin/skills/audit/config-schema.yaml
       from: "since: next"
       to: "since: {version}"
+resolve_conflicts:
+  generated:
+    - paths: ["design/hub-contract-digests/**"]
+      command: "bun tools/design/verify-hub-freeze.ts --write"
+
 followup:
   # What a merge into Jig owes beyond the plugin's core arms (tracker,
   # deferred findings, out-of-tree steps, release, scaffolding, live
@@ -295,7 +352,6 @@ code_stats:
         - ".claude-plugin/**"
         - ".agents/plugins/**"
         - "plugin/**"
-        - "dashboard/**"
         - "modules/**"
         - "website/**"
         - "seeds/**"
@@ -340,8 +396,8 @@ code_stats:
   default_area: production
   kinds:
     docs: ["**/LICENSE*", "**/NOTICE"]
-    # Built from dashboard/src by `bun dashboard/build.ts`, and Lean vectors from `formal/`.
-    generated: ["plugin/dispatch/dashboard-page/**", "formal/vectors/**"]
+    # Lean vectors built from `formal/`.
+    generated: ["formal/vectors/**"]
   # The plugin's skills and runtime components, each practice module, and the
   # root folders that are a unit of their own.
   modules:

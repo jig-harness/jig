@@ -20,16 +20,22 @@ least first, still starts colliding work when nothing else is ready, and
 starts no more passes than the host can validate in time. A person sees,
 for each item that waits, what it waits on.
 
-This is the design of [plan.md](plan.md) item 57. The tracker footprint
+This is the design of [plan.md](plan.md) item 57. For `main`'s frozen
+standalone dispatcher release (`v0.442.5`), the tracker footprint
 record, its adapter interface, the pickup, scout and filing writers, the
 merge evidence for conflict edges, the changed-files read of every open pull
 request, the conflict rates with the tick's daily refresh and their reader,
 overlap reported (each planned pickup's cost, tier, bound and reason, and
 `overlap_waits`, in the receipt, the dashboard and `jig ask`), serialized
-areas holding pickups, and admission are built. The planner's writer and the
-remaining build steps are open. Admission is parallel by default, and overlap
-is a cost weighed against waiting, never an absolute. The overlap bound now
-replaces the retired per-epic width.
+areas holding pickups, and admission were built. On `hub-1.0`, the
+standalone dispatcher (`plugin/dispatch/`) is retired: the Hub's eligibility
+layer retains overlap rules while neither `packages/hub` nor
+`packages/dispatcher` implements the legacy host `load.validation` forecast
+or `lockSlots` described below. Admission is parallel by default, and by
+default overlap is a cost weighed against waiting rather than an absolute
+(an optional `holdTier3` policy in Hub eligibility can hold tier-3 pickups
+with an `overlap-bound` wait). The overlap bound
+replaced the retired per-epic width.
 
 ## How it works
 
@@ -286,8 +292,9 @@ patience, the longest waiter first, and may start past the bound once a
 slot is free. Only an expedited candidate goes ahead of it. A stream of new
 tier 1 work therefore cannot starve it: it is served after at most the work
 already promoted before it and the expedited work. Expedited work is the
-exception to that guarantee: with one slot a tick and a fresh expedited
-pickup each tick, the promoted waiter gets no slot until the expedited
+exception to that guarantee: with one slot a tick and a fresh
+[expedited pickup](../GLOSSARY.md#expedited-pickup) each tick, the
+promoted waiter gets no slot until the expedited
 arrivals stop, a tradeoff accepted because an expedited priority is the
 repository's statement that this work comes first. Its overlap
 patience does not apply again; the promotion lasts until it starts or stops
@@ -423,6 +430,11 @@ predecessor after the merge holds the edge. Evidence that does not read, or is a
 linked pull requests, one still open), keeps the edge held and says which.
 
 ### Validation capacity
+
+> **Historical (`main` release `v0.442.5`):** The host `load.validation`
+> forecast, `lockSlots`, and settled-holder accounting below belonged to
+> `main`'s retired standalone dispatcher (`plugin/dispatch/`). On `hub-1.0`,
+> neither `packages/hub` nor `packages/dispatcher` implements this forecast.
 
 **The case.** On 2026-11-14 about 25 passes were in flight on one host. The
 test stage runs under the machine-wide resource lock

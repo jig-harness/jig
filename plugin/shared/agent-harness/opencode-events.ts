@@ -464,15 +464,6 @@ function startTypeScannerString(scanner: TypeScanner, character: string): void {
   scanner.expectingKey = false;
 }
 
-/** The session id the first event of `output` names; `null` when none names one. */
-export function openCodeSessionIn(output: string | undefined): string | null {
-  for (const event of events(output ?? "")) {
-    const id = event.sessionID;
-    if (typeof id === "string" && SESSION.test(id)) return id;
-  }
-  return null;
-}
-
 /** Whether this line reports model output or a completed model request. */
 export function openCodeModelResponded(line: string): boolean {
   return events(line).some(
@@ -717,7 +708,7 @@ export function openCodeStop(
 }
 
 /** Classify a stage using the refusal already read by the streaming collector. */
-export function openCodeStopClass(
+function openCodeStopClass(
   code: number | null,
   refusal: ProviderRefusal | null,
 ): Exclude<StopClass, "permission-required"> {

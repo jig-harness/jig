@@ -2,8 +2,7 @@
 // map gate (modules/M6-feature-delivery-pipeline/reference/lifecycle-map):
 // every owner a stage names resolves to a plugin skill, one of Jig's own
 // skills (.claude/skills), a package script, a file, a document or the
-// plugin's `jig` command, which `jig install` puts on PATH; every
-// plugin skill appears in the map; AGENTS.md links the map; and every
+// `jig` command; every plugin skill appears in the map; AGENTS.md links the map; and every
 // Markdown document that names a `/jig:` skill names one that exists. The
 // documents that record the past (the changelog, change notes, calibration
 // runs), the plans (they name skills not built yet), vendored seeds,
@@ -19,17 +18,14 @@ const MAP = "docs/LIFECYCLE.md";
 const HISTORY = ["CHANGELOG.md", "changes", "calibration"];
 const PLANS = ["design/", "ROADMAP.md"];
 
-/** The command lines `jig` registers (`plugin/jig.ts`, `plugin/runtime/verbs.ts`). */
+/** The command lines `jig` registers (`packages/harness/src/main.ts` and the host commands it registers). */
 const JIG_COMMANDS = [
   "jig gc",
-  "jig dispatch",
+  "jig budget",
   "jig install",
   "jig uninstall",
   "jig upgrade",
   "jig doctor",
-  "jig status",
-  "jig receipts",
-  "jig run",
 ];
 
 export function checkLifecycleMap(root = "."): number {

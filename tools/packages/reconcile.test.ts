@@ -49,6 +49,27 @@ test("complete, current, passing evidence reconciles clean", () => {
   expect(reconcile(complete())).toEqual([]);
 });
 
+test("task findings carry their package and task as structured identity", () => {
+  const missing = complete();
+  missing.evidence = missing.evidence.filter(
+    (e) => !(e.package === "@jig/app" && e.task === "build"),
+  );
+  const task = reconcile(missing).find((f) => f.rule === "evidence-missing");
+  expect(task).toMatchObject({
+    rule: "evidence-missing",
+    package: "@jig/app",
+    task: "build",
+  });
+  const line = complete();
+  line.candidate.map.lines.hub = {
+    tagPrefix: "hub-v",
+    packages: ["@jig/hub", "@jig/app", "@jig/dispatcher"],
+  };
+  const mapped = reconcile(line).find((f) => f.rule === "line-unassigned");
+  expect(mapped).toBeDefined();
+  expect(mapped && "package" in mapped).toBe(false);
+});
+
 test("missing evidence fails while every other task passed", () => {
   const input = complete();
   input.evidence = input.evidence.filter(

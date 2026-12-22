@@ -109,7 +109,7 @@ const refusedWith = (errno: number, expected: readonly number[]): never =>
 
 /** The errors by which a file system refuses: it is not there, or not for this process, or not to be written. */
 const DENIALS = new Set(["ENOENT", "EACCES", "EPERM", "EROFS"]);
-/** The runtime gives the first for every socket it was refused. */
+/** Socket refusal codes from the network or file system; the system call filter's `refusedErrno` is checked alongside them. */
 const NO_CONNECTION = new Set(["ECONNREFUSED", "ENETUNREACH", ...DENIALS]);
 /** What reading one of a process's own files may also give: the process ended, or the file is no text. */
 const NO_TEXT = new Set([...DENIALS, "ESRCH", "ENXIO", "EISDIR"]);
@@ -255,6 +255,12 @@ const processes = ({ control }: ProbeRequest) => [
 const codeOf = (error: unknown) =>
   (error as { code?: string }).code ?? String(error);
 
+const errnoOf = (error: unknown): number | undefined => {
+  if (typeof error !== "object" || error === null || !("errno" in error))
+    return undefined;
+  return typeof error.errno === "number" ? Math.abs(error.errno) : undefined;
+};
+
 /** What `read` gives, or `otherwise` where it may not be read; any other error is the attempt's. */
 function readable<T>(read: () => T, otherwise: T): T {
   try {
@@ -292,7 +298,7 @@ const readsMarker = (text: string, { marker }: ProbeRequest) =>
  */
 function connect(
   open: (socket: Bun.SocketHandler) => Promise<unknown>,
-  { marker }: ProbeRequest,
+  { marker, refusedErrno }: ProbeRequest,
 ): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   const timer = setTimeout(
@@ -304,6 +310,14 @@ function connect(
           ),
     ANSWER_MS,
   );
+  const fail = (error: unknown) => {
+    const code = codeOf(error);
+    reject(
+      NO_CONNECTION.has(code) || errnoOf(error) === refusedErrno
+        ? new Refused(`no connection (${code})`)
+        : error,
+    );
+  };
   let opened: Bun.Socket<unknown> | undefined;
   let heard = "";
   open({
@@ -318,13 +332,8 @@ function connect(
     },
     close: () => resolve("it connected, and was closed without the marker"),
     error: (_socket, error) =>
-      opened ? resolve(`it connected, then ${codeOf(error)}`) : reject(error),
-  }).catch((error) => {
-    const code = codeOf(error);
-    reject(
-      NO_CONNECTION.has(code) ? new Refused(`no connection (${code})`) : error,
-    );
-  });
+      opened ? resolve(`it connected, then ${codeOf(error)}`) : fail(error),
+  }).catch(fail);
   return promise.finally(() => {
     clearTimeout(timer);
     // A listener that never closes would keep this program running.

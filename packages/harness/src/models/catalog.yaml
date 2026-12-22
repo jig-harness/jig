@@ -1,0 +1,1155 @@
+# The model profiles Jig ships: what each language model takes, costs and is
+# good at. Every fact names one of the model's `sources`, each with the day
+# somebody read it. Prices are per million tokens. `jig models` shows the
+# profiles; `catalog.ts` refuses a file that does not have this shape. Change
+# a fact only with its source open, and set that source's `read_on`.
+version: 1
+models:
+  claude-fable-5-2:
+    name: Claude Fable 5.2
+    maker: Anthropic
+    family: { runtime: claude-code, alias: fable }
+    sources:
+      overview: { url: "https://platform.claude.com/docs/en/models/overview", read_on: 2026-12-21 }
+      choosing: { url: "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model", read_on: 2026-12-21 }
+      effort: { url: "https://platform.claude.com/docs/en/build-with-claude/effort", read_on: 2026-12-21 }
+      pricing: { url: "https://platform.claude.com/docs/en/about-claude/pricing", read_on: 2026-12-21 }
+      plans: { url: "https://claude.com/pricing", read_on: 2026-12-21 }
+      announcement: { url: "https://www.anthropic.com/news/claude-fable-and-mythos-5-2", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/claude-fable-5-2", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: overview }
+    output_tokens: { value: 128000, from: overview }
+    inputs: { value: [text, image], from: overview }
+    tools: { value: true, from: overview }
+    efforts: { value: [low, medium, high, xhigh, max], from: effort }
+    default_effort: { value: high, from: effort }
+    effort_advice:
+      value: "Start at high. Use xhigh only where a gain was measured, and max rarely."
+      from: effort
+    tokens_per_second: { value: 110, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 62
+        unit: points
+        effort: max
+        from: index
+    strength:
+      value: "The most capable model Anthropic offers to all customers, for demanding reasoning and long agent sessions"
+      from: choosing
+    caution:
+      value: "The dearest model in this catalog per task of the index at max effort: 32.63 USD and 50.5 minutes"
+      from: index
+    suits:
+      value: "Agent sessions that run for hours, deep research in many steps"
+      from: choosing
+    suppliers:
+      anthropic:
+        ids: [claude-fable-5-2]
+        harnesses: [claude-code]
+        price:
+          value:
+            currency: USD
+            input: 8
+            output: 40
+            cache_read: 0.2
+            cache_write: 10
+          from: pricing
+        plan:
+          value: "Max and Ultra: up to half of the weekly limit. Pro: paid with usage credits. Not in Free"
+          from: plans
+  claude-opus-5-6:
+    name: Claude Opus 5.6
+    maker: Anthropic
+    family: { runtime: claude-code, alias: opus }
+    sources:
+      overview: { url: "https://platform.claude.com/docs/en/models/overview", read_on: 2026-12-21 }
+      whats-new: { url: "https://platform.claude.com/docs/en/models/opus-5-6/whats-new-opus-5-6", read_on: 2026-12-21 }
+      pricing: { url: "https://platform.claude.com/docs/en/about-claude/pricing", read_on: 2026-12-21 }
+      announcement: { url: "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6", read_on: 2026-12-21 }
+      claude-code: { url: "https://code.claude.com/docs/en/model-config", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: overview }
+    output_tokens: { value: 128000, from: overview }
+    inputs: { value: [text, image], from: overview }
+    tools: { value: true, from: overview }
+    efforts: { value: [low, medium, high, xhigh, max], from: whats-new }
+    default_effort: { value: medium, from: whats-new }
+    caution:
+      value: "A safety classifier passes requests about AI research and cryptanalysis on to Opus 5.5 and biology to Opus 5; Claude Code 2.1.353 and older do not know the model"
+      from: announcement
+    suits:
+      value: "Not measured in Jig yet: compare it with Claude Opus5.5 on like work before a route names it"
+      from: announcement
+    suppliers:
+      anthropic:
+        ids: [claude-opus-5-6]
+        harnesses: [claude-code]
+        price:
+          value:
+            currency: USD
+            input: 4
+            output: 20
+            cache_read: 0.2
+            cache_write: 5
+          from: pricing
+  claude-opus-5-5:
+    name: Claude Opus 5.5
+    maker: Anthropic
+    family: { runtime: claude-code, alias: opus }
+    sources:
+      overview: { url: "https://platform.claude.com/docs/en/models/overview", read_on: 2026-12-21 }
+      choosing: { url: "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model", read_on: 2026-12-21 }
+      effort: { url: "https://platform.claude.com/docs/en/build-with-claude/effort", read_on: 2026-12-21 }
+      pricing: { url: "https://platform.claude.com/docs/en/about-claude/pricing", read_on: 2026-12-21 }
+      plans: { url: "https://claude.com/pricing", read_on: 2026-12-21 }
+      announcement: { url: "https://www.anthropic.com/news/claude-opus-5-5", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/claude-opus-5-5", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: overview }
+    output_tokens: { value: 128000, from: overview }
+    inputs: { value: [text, image], from: overview }
+    tools: { value: true, from: overview }
+    efforts: { value: [low, medium, high, xhigh, max], from: effort }
+    default_effort: { value: medium, from: effort }
+    effort_advice:
+      value: "Start at medium, the default."
+      from: effort
+    tokens_per_second: { value: 119, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 55
+        unit: points
+        effort: max
+        from: index
+      - name: Terminal-Bench
+        version: "4.0"
+        value: 66.4
+        unit: percent
+        effort: xhigh
+        from: announcement
+    strength:
+      value: "Built for long-running agentic coding and knowledge work"
+      from: choosing
+    caution:
+      value: "Slow and wordy at max effort: 28.3 minutes and 202,000 output tokens per task of the index"
+      from: index
+    suits:
+      value: "Large refactoring, complex systems work, coding that runs for hours"
+      from: choosing
+    suppliers:
+      anthropic:
+        ids: [claude-opus-5-5]
+        harnesses: [claude-code]
+        price:
+          value:
+            currency: USD
+            input: 4
+            output: 20
+            cache_read: 0.2
+            cache_write: 5
+          from: pricing
+        plan:
+          value: "In Pro, Max and Ultra, within the plan's 5-hour and weekly limits. Not in Free"
+          from: plans
+  claude-sonnet-5-6:
+    name: Claude Sonnet 5.6
+    maker: Anthropic
+    family: { runtime: claude-code, alias: sonnet }
+    sources:
+      overview: { url: "https://platform.claude.com/docs/en/models/overview", read_on: 2026-12-21 }
+      whats-new: { url: "https://platform.claude.com/docs/en/models/sonnet-5-6/whats-new-sonnet-5-6", read_on: 2026-12-21 }
+      pricing: { url: "https://platform.claude.com/docs/en/about-claude/pricing", read_on: 2026-12-21 }
+      announcement: { url: "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6", read_on: 2026-12-21 }
+      claude-code: { url: "https://code.claude.com/docs/en/model-config", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: overview }
+    output_tokens: { value: 128000, from: overview }
+    inputs: { value: [text, image], from: overview }
+    tools: { value: true, from: overview }
+    efforts: { value: [low, medium, high, xhigh, max], from: whats-new }
+    default_effort: { value: medium, from: whats-new }
+    caution:
+      value: "A safety classifier passes requests about biology and cryptanalysis on to Sonnet 5.5; its default effort is medium where Sonnet 5.5 has high"
+      from: announcement
+    suits:
+      value: "Not measured in Jig yet: compare it with Claude Sonnet5.5 on like work before a route names it"
+      from: announcement
+    suppliers:
+      anthropic:
+        ids: [claude-sonnet-5-6]
+        harnesses: [claude-code]
+        price:
+          value:
+            currency: USD
+            input: 2
+            output: 10
+            cache_read: 0.1
+            cache_write: 2.5
+          from: pricing
+  claude-sonnet-5-5:
+    name: Claude Sonnet 5.5
+    maker: Anthropic
+    family: { runtime: claude-code, alias: sonnet }
+    sources:
+      overview: { url: "https://platform.claude.com/docs/en/models/overview", read_on: 2026-12-21 }
+      choosing: { url: "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model", read_on: 2026-12-21 }
+      effort: { url: "https://platform.claude.com/docs/en/build-with-claude/effort", read_on: 2026-12-21 }
+      pricing: { url: "https://platform.claude.com/docs/en/about-claude/pricing", read_on: 2026-12-21 }
+      plans: { url: "https://claude.com/pricing", read_on: 2026-12-21 }
+      announcement: { url: "https://www.anthropic.com/news/claude-sonnet-5-5", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/claude-sonnet-5-5", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: overview }
+    output_tokens: { value: 128000, from: overview }
+    inputs: { value: [text, image], from: overview }
+    tools: { value: true, from: overview }
+    efforts: { value: [low, medium, high, xhigh, max], from: effort }
+    default_effort: { value: high, from: effort }
+    effort_advice:
+      value: "For agentic coding start at medium when the task is well specified, and at high when it is harder."
+      from: effort
+    tokens_per_second: { value: 153, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 52
+        unit: points
+        effort: max
+        from: index
+      - name: Terminal-Bench
+        version: "4.0"
+        value: 70.6
+        unit: percent
+        from: announcement
+    strength:
+      value: "Speed and capability for well-scoped coding and agent work"
+      from: choosing
+    caution:
+      value: "At max effort it costs as much per task of the index as Opus 5.5 and takes longer: 12.25 USD and 37.8 minutes"
+      from: index
+    suits:
+      value: "Bug fixes, targeted code generation, data analysis"
+      from: choosing
+    suppliers:
+      anthropic:
+        ids: [claude-sonnet-5-5]
+        harnesses: [claude-code]
+        price:
+          value:
+            currency: USD
+            input: 2
+            output: 10
+            cache_read: 0.1
+            cache_write: 2.5
+          from: pricing
+        plan:
+          value: "In every plan, within its limits"
+          from: plans
+  claude-haiku-5-5:
+    name: Claude Haiku 5.5
+    maker: Anthropic
+    family: { runtime: claude-code, alias: haiku }
+    sources:
+      overview: { url: "https://platform.claude.com/docs/en/models/overview", read_on: 2026-12-21 }
+      choosing: { url: "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model", read_on: 2026-12-21 }
+      effort: { url: "https://platform.claude.com/docs/en/build-with-claude/effort", read_on: 2026-12-21 }
+      pricing: { url: "https://platform.claude.com/docs/en/about-claude/pricing", read_on: 2026-12-21 }
+      plans: { url: "https://claude.com/pricing", read_on: 2026-12-21 }
+      announcement: { url: "https://www.anthropic.com/news/claude-haiku-5-5", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/claude-haiku-5-5", read_on: 2026-12-21 }
+      go: { url: "https://opencode.ai/docs/console/go", read_on: 2026-12-21 }
+      go-models: { url: "https://opencode.ai/inference/go/v1/models", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: overview }
+    output_tokens: { value: 128000, from: overview }
+    inputs: { value: [text, image], from: overview }
+    tools: { value: true, from: overview }
+    efforts: { value: [low, medium, high, xhigh, max], from: effort }
+    default_effort: { value: medium, from: effort }
+    effort_advice:
+      value: "Start at medium. At low it is more likely to skip a search or a check in a long agent prompt. Above high, compare with Sonnet 5.5."
+      from: effort
+    tokens_per_second: { value: 260, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 34
+        unit: points
+        effort: max
+        from: index
+      - name: Terminal-Bench
+        version: "4.0"
+        value: 39.2
+        unit: percent
+        from: announcement
+    strength:
+      value: "The lowest latency and price of the Claude models"
+      from: choosing
+    caution:
+      value: "A prompt above 100,000 tokens costs five times as much: 0.50 USD in and 2.50 USD out"
+      from: pricing
+    suits:
+      value: "Classification, extraction, subagent tasks in high volume"
+      from: choosing
+    suppliers:
+      anthropic:
+        ids: [claude-haiku-5-5]
+        harnesses: [claude-code]
+        price:
+          value:
+            currency: USD
+            input: 0.1
+            output: 0.5
+            cache_read: 0.01
+            cache_write: 0.125
+          from: pricing
+        plan:
+          value: "In every plan, within its limits"
+          from: plans
+      opencode-go:
+        ids: [opencode-go/claude-haiku-5-5]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: USD
+            input: 0.1
+            output: 0.5
+            cache_read: 0.01
+            cache_write: 0.125
+          from: go-models
+        plan:
+          value: "Within the monthly allowance of the OpenCode Go plans; 20 percent of it in 5 hours and half of it in a week"
+          from: go
+  gpt-6.3-astra:
+    name: GPT-6.3 Astra
+    maker: OpenAI
+    family: { runtime: codex, alias: astra }
+    sources:
+      model: { url: "https://developers.openai.com/api/docs/models/gpt-6.3-astra", read_on: 2026-12-21 }
+      pricing: { url: "https://developers.openai.com/api/docs/pricing", read_on: 2026-12-21 }
+      reasoning: { url: "https://developers.openai.com/api/docs/guides/reasoning", read_on: 2026-12-21 }
+      codex: { url: "https://learn.chatgpt.com/docs/models", read_on: 2026-12-21 }
+      plans: { url: "https://learn.chatgpt.com/docs/pricing", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/gpt-6-3-astra", read_on: 2026-12-21 }
+    context_tokens: { value: 1050000, from: model }
+    output_tokens: { value: 128000, from: model }
+    inputs: { value: [text, image, audio], from: model }
+    tools: { value: true, from: model }
+    efforts: { value: [low, medium, high, xhigh, max], from: model }
+    default_effort: { value: medium, from: reasoning }
+    effort_advice:
+      value: "Try low for a quick first pass; increase it for tasks that need planning or checking. Omit the effort for persistent reasoning."
+      from: codex
+    tokens_per_second: { value: 56, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 61
+        unit: points
+        effort: max
+        from: index
+    strength:
+      value: "OpenAI's flagship model for the hardest projects"
+      from: model
+    caution:
+      value: "A prompt above 272,000 tokens costs twice as much for input and one and a half times for output"
+      from: pricing
+    suits:
+      value: "Bugs traced across services, changes that need long verification"
+      from: codex
+    suppliers:
+      openai:
+        ids: [gpt-6.3-astra]
+        harnesses: [codex]
+        price:
+          value:
+            currency: USD
+            input: 8
+            output: 40
+            cache_read: 0.4
+            cache_write: 10
+          from: pricing
+        plan:
+          value: "In the paid ChatGPT plans within their limits; on Plus 18 to 150 local messages in 5 hours"
+          from: plans
+  gpt-6.2-sol:
+    name: GPT-6.2 Sol
+    maker: OpenAI
+    family: { runtime: codex, alias: sol }
+    sources:
+      model: { url: "https://developers.openai.com/api/docs/models/gpt-6.2-sol", read_on: 2026-12-21 }
+      pricing: { url: "https://developers.openai.com/api/docs/pricing", read_on: 2026-12-21 }
+      reasoning: { url: "https://developers.openai.com/api/docs/guides/reasoning", read_on: 2026-12-21 }
+      codex: { url: "https://learn.chatgpt.com/docs/models", read_on: 2026-12-21 }
+      plans: { url: "https://learn.chatgpt.com/docs/pricing", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/gpt-6-2-sol", read_on: 2026-12-21 }
+      neon-card: { url: "https://deepmind.google/models/model-cards/gemini-4-neon/", read_on: 2026-12-21 }
+    context_tokens: { value: 1050000, from: model }
+    output_tokens: { value: 128000, from: model }
+    inputs: { value: [text, image], from: model }
+    tools: { value: true, from: model }
+    efforts: { value: [low, medium, high, xhigh, max], from: reasoning }
+    effort_advice:
+      value: "Start with the effort the client selects and adjust it to the task."
+      from: codex
+    tokens_per_second: { value: 69, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 54
+        unit: points
+        effort: max
+        from: index
+      - name: Terminal-Bench
+        version: "4.1"
+        value: 61.5
+        unit: percent
+        from: neon-card
+    strength:
+      value: "For everyday work, from coding to running agents at scale; 1.14 USD per task of the index at max effort"
+      from: index
+    caution:
+      value: "A prompt above 272,000 tokens costs twice as much for input and one and a half times for output"
+      from: pricing
+    suits:
+      value: "Everyday coding, writing, work across several sources"
+      from: codex
+    suppliers:
+      openai:
+        ids: [gpt-6.2-sol]
+        harnesses: [codex]
+        price:
+          value:
+            currency: USD
+            input: 2
+            output: 10
+            cache_read: 0.1
+            cache_write: 2.5
+          from: pricing
+        plan:
+          value: "In the paid ChatGPT plans within their limits; on Plus 17 to 180 local messages in 5 hours"
+          from: plans
+  gpt-6.1-terra:
+    name: GPT-6.1 Terra
+    maker: OpenAI
+    family: { runtime: codex, alias: terra }
+    sources:
+      model: { url: "https://developers.openai.com/api/docs/models/gpt-6.1-terra", read_on: 2026-12-21 }
+      pricing: { url: "https://developers.openai.com/api/docs/pricing", read_on: 2026-12-21 }
+      reasoning: { url: "https://developers.openai.com/api/docs/guides/reasoning", read_on: 2026-12-21 }
+      codex: { url: "https://learn.chatgpt.com/docs/models", read_on: 2026-12-21 }
+      plans: { url: "https://learn.chatgpt.com/docs/pricing", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/gpt-6-1-terra", read_on: 2026-12-21 }
+      helium-card: { url: "https://deepmind.google/models/model-cards/gemini-helium/", read_on: 2026-12-21 }
+    context_tokens: { value: 1050000, from: model }
+    output_tokens: { value: 128000, from: model }
+    inputs: { value: [text, image], from: model }
+    tools: { value: true, from: model }
+    efforts: { value: [low, medium, high, xhigh, max], from: model }
+    default_effort: { value: medium, from: model }
+    tokens_per_second: { value: 60, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 47
+        unit: points
+        effort: max
+        from: index
+      - name: Terminal-Bench
+        version: "4.1"
+        value: 53.3
+        unit: percent
+        from: helium-card
+    strength:
+      value: "Fast and efficient for visual reasoning, precise computer use and clear writing"
+      from: model
+    caution:
+      value: "Needs Codex CLI 0.159.0 or later"
+      from: codex
+    suits:
+      value: "Writing, visual understanding, computer use"
+      from: codex
+    suppliers:
+      openai:
+        ids: [gpt-6.1-terra]
+        harnesses: [codex]
+        price:
+          value:
+            currency: USD
+            input: 1
+            output: 5
+            cache_read: 0.05
+            cache_write: 1.25
+          from: pricing
+        plan:
+          value: "In the paid ChatGPT plans within their limits; on Plus 35 to 285 local messages in 5 hours"
+          from: plans
+  gpt-6-luna:
+    name: GPT-6 Luna
+    maker: OpenAI
+    family: { runtime: codex, alias: luna }
+    sources:
+      model: { url: "https://developers.openai.com/api/docs/models/gpt-6-luna", read_on: 2026-12-21 }
+      pricing: { url: "https://developers.openai.com/api/docs/pricing", read_on: 2026-12-21 }
+      reasoning: { url: "https://developers.openai.com/api/docs/guides/reasoning", read_on: 2026-12-21 }
+      codex: { url: "https://learn.chatgpt.com/docs/models", read_on: 2026-12-21 }
+      plans: { url: "https://learn.chatgpt.com/docs/pricing", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/gpt-6-luna", read_on: 2026-12-21 }
+      go: { url: "https://opencode.ai/docs/console/go", read_on: 2026-12-21 }
+      go-models: { url: "https://opencode.ai/inference/go/v1/models", read_on: 2026-12-21 }
+    context_tokens: { value: 1050000, from: model }
+    output_tokens: { value: 128000, from: model }
+    inputs: { value: [text, image], from: model }
+    tools: { value: true, from: model }
+    efforts: { value: [low, medium, high, xhigh, max], from: model }
+    default_effort: { value: medium, from: model }
+    effort_advice:
+      value: "Start at high in Codex."
+      from: codex
+    tokens_per_second: { value: 143, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 24
+        unit: points
+        effort: max
+        from: index
+    strength:
+      value: "OpenAI's most efficient model"
+      from: model
+    caution:
+      value: "The lowest index score in this catalog"
+      from: index
+    suits:
+      value: "Focused, repeatable tasks in high volume"
+      from: codex
+    suppliers:
+      openai:
+        ids: [gpt-6-luna]
+        harnesses: [codex]
+        price:
+          value:
+            currency: USD
+            input: 0.1
+            output: 0.5
+            cache_read: 0.01
+            cache_write: 0.125
+          from: pricing
+        plan:
+          value: "In the paid ChatGPT plans within their limits; on Plus 350 to 3,000 local messages in 5 hours"
+          from: plans
+      opencode-go:
+        ids: [opencode-go/gpt-6-luna]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: USD
+            input: 0.1
+            output: 0.5
+            cache_read: 0.01
+          from: go-models
+        plan:
+          value: "Within the monthly allowance of the OpenCode Go plans; 20 percent of it in 5 hours and half of it in a week"
+          from: go
+  gemini-4-carbon:
+    name: Gemini 4 Carbon
+    maker: Google
+    sources:
+      model: { url: "https://aistudio.google.com/docs/models/gemini-4-carbon", read_on: 2026-12-21 }
+      choosing: { url: "https://aistudio.google.com/docs/choosing-a-model", read_on: 2026-12-21 }
+      pricing: { url: "https://aistudio.google.com/docs/pricing", read_on: 2026-12-21 }
+      caching: { url: "https://aistudio.google.com/docs/caching", read_on: 2026-12-21 }
+      card: { url: "https://deepmind.google/models/model-cards/gemini-4-carbon/", read_on: 2026-12-21 }
+      plans: { url: "https://antigravity.google/docs/models", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/gemini-4-carbon", read_on: 2026-12-21 }
+    context_tokens: { value: 1048576, from: model }
+    output_tokens: { value: 1048576, from: model }
+    inputs: { value: [text, image, video, audio, document], from: model }
+    tools: { value: true, from: model }
+    efforts: { value: [low, medium, high], from: model }
+    default_effort: { value: medium, from: choosing }
+    effort_advice:
+      value: "Google suggests moving up to Carbon when Neon at high or xhigh gets stuck."
+      from: choosing
+    tokens_per_second: { value: 93, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 55
+        unit: points
+        effort: high
+        from: index
+      - name: Terminal-Bench
+        version: "4.0"
+        value: 65.2
+        unit: percent
+        from: card
+    strength:
+      value: "Google's most capable reasoning model, for long work in the background and deep verification"
+      from: choosing
+    caution:
+      value: "From 12 January 2027 a cache write costs 1.25 times the input price; today it costs nothing extra"
+      from: caching
+    suits:
+      value: "Background runs of several hours, deep research, security audits"
+      from: choosing
+    suppliers:
+      google:
+        ids: [gemini-4-carbon, gemini-4-carbon-low, gemini-4-carbon-medium, gemini-4-carbon-high]
+        harnesses: [antigravity]
+        price:
+          value:
+            currency: USD
+            input: 4
+            output: 20
+            cache_read: 0.2
+          from: pricing
+        plan:
+          value: "In Antigravity on Google AI Pro, Ultra and Enterprise; not on Free or Plus"
+          from: plans
+  gemini-4-neon:
+    name: Gemini 4 Neon
+    maker: Google
+    sources:
+      model: { url: "https://aistudio.google.com/docs/models/gemini-4-neon", read_on: 2026-12-21 }
+      choosing: { url: "https://aistudio.google.com/docs/choosing-a-model", read_on: 2026-12-21 }
+      pricing: { url: "https://aistudio.google.com/docs/pricing", read_on: 2026-12-21 }
+      caching: { url: "https://aistudio.google.com/docs/caching", read_on: 2026-12-21 }
+      card: { url: "https://deepmind.google/models/model-cards/gemini-4-neon/", read_on: 2026-12-21 }
+      plans: { url: "https://antigravity.google/docs/models", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/gemini-4-neon", read_on: 2026-12-21 }
+    context_tokens: { value: 1048576, from: model }
+    output_tokens: { value: 1048576, from: model }
+    inputs: { value: [text, image, video, audio, document], from: model }
+    tools: { value: true, from: model }
+    efforts: { value: [low, medium, high, xhigh], from: model }
+    default_effort: { value: high, from: choosing }
+    tokens_per_second: { value: 131, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 59
+        unit: points
+        effort: xhigh
+        from: index
+      - name: Terminal-Bench
+        version: "4.1"
+        value: 65.2
+        unit: percent
+        from: card
+    strength:
+      value: "Deeper reasoning than Helium, and done sooner than Carbon with fewer output tokens"
+      from: choosing
+    caution:
+      value: "Much of its score comes from the agent program: 39.0 percent of SWE-sweep in Google's own, 12.8 percent in a plain one"
+      from: card
+    suits:
+      value: "Refactoring over many files, debugging a whole repository"
+      from: choosing
+    suppliers:
+      google:
+        ids: [gemini-4-neon, gemini-4-neon-low, gemini-4-neon-medium, gemini-4-neon-high, gemini-4-neon-xhigh]
+        harnesses: [antigravity]
+        price:
+          value:
+            currency: USD
+            input: 3
+            output: 15
+            cache_read: 0.15
+          from: pricing
+        plan:
+          value: "In Antigravity on Google AI Pro, Ultra and Enterprise; not on Free or Plus"
+          from: plans
+  gemini-helium:
+    name: Gemini Helium
+    maker: Google
+    sources:
+      model: { url: "https://aistudio.google.com/docs/models/gemini-helium", read_on: 2026-12-21 }
+      choosing: { url: "https://aistudio.google.com/docs/choosing-a-model", read_on: 2026-12-21 }
+      pricing: { url: "https://aistudio.google.com/docs/pricing", read_on: 2026-12-21 }
+      caching: { url: "https://aistudio.google.com/docs/caching", read_on: 2026-12-21 }
+      card: { url: "https://deepmind.google/models/model-cards/gemini-helium/", read_on: 2026-12-21 }
+      plans: { url: "https://antigravity.google/docs/models", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/gemini-helium", read_on: 2026-12-21 }
+    context_tokens: { value: 1048576, from: model }
+    output_tokens: { value: 1048576, from: model }
+    inputs: { value: [text, image, video, audio, document], from: model }
+    tools: { value: true, from: model }
+    efforts: { value: [minimal, low, medium, high, xhigh], from: model }
+    default_effort: { value: high, from: choosing }
+    effort_advice:
+      value: "The minimal level is for turns that need low latency."
+      from: choosing
+    tokens_per_second: { value: 244, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 55
+        unit: points
+        effort: xhigh
+        from: index
+      - name: Terminal-Bench
+        version: "4.1"
+        value: 60.0
+        unit: percent
+        from: card
+    strength:
+      value: "The score of Opus 5.5 on the index in 11.3 minutes and for 3.80 USD per task, each at its highest effort"
+      from: index
+    caution:
+      value: "From 12 January 2027 a cache write costs 1.25 times the input price; today it costs nothing extra"
+      from: caching
+    suits:
+      value: "High-volume work, parallel subagents, computer use"
+      from: choosing
+    suppliers:
+      google:
+        ids: [gemini-helium, gemini-helium-low, gemini-helium-medium, gemini-helium-high, gemini-helium-xhigh]
+        harnesses: [antigravity]
+        price:
+          value:
+            currency: USD
+            input: 1.5
+            output: 7.5
+            cache_read: 0.075
+          from: pricing
+        plan:
+          value: "In Antigravity on every plan"
+          from: plans
+  gemini-4-hydrogen:
+    name: Gemini 4 Hydrogen
+    maker: Google
+    sources:
+      model: { url: "https://aistudio.google.com/docs/models/gemini-4-hydrogen", read_on: 2026-12-21 }
+      choosing: { url: "https://aistudio.google.com/docs/choosing-a-model", read_on: 2026-12-21 }
+      pricing: { url: "https://aistudio.google.com/docs/pricing", read_on: 2026-12-21 }
+      caching: { url: "https://aistudio.google.com/docs/caching", read_on: 2026-12-21 }
+      card: { url: "https://deepmind.google/models/model-cards/gemini-4-hydrogen/", read_on: 2026-12-21 }
+      plans: { url: "https://antigravity.google/docs/models", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/gemini-4-hydrogen", read_on: 2026-12-21 }
+    context_tokens: { value: 1048576, from: model }
+    output_tokens: { value: 1048576, from: model }
+    inputs: { value: [text, image, video, audio, document], from: model }
+    tools: { value: true, from: model }
+    efforts: { value: [low, medium, high, xhigh], from: model }
+    default_effort: { value: medium, from: plans }
+    tokens_per_second: { value: 213, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 50
+        unit: points
+        effort: xhigh
+        from: index
+      - name: Terminal-Bench
+        version: "4.1"
+        value: 57.0
+        unit: percent
+        from: card
+    strength:
+      value: "Speed and efficiency for everyday coding and agent work"
+      from: model
+    caution:
+      value: "From 12 January 2027 a cache write costs 1.25 times the input price; today it costs nothing extra"
+      from: caching
+    suits:
+      value: "Everyday coding"
+      from: model
+    suppliers:
+      google:
+        ids: [gemini-4-hydrogen, gemini-4-hydrogen-low, gemini-4-hydrogen-medium, gemini-4-hydrogen-high, gemini-4-hydrogen-xhigh]
+        harnesses: [antigravity]
+        price:
+          value:
+            currency: USD
+            input: 1.5
+            output: 7.5
+            cache_read: 0.075
+          from: pricing
+        plan:
+          value: "In Antigravity on every plan"
+          from: plans
+  deepseek-v4.1-flash:
+    name: DeepSeek V4.1 Flash
+    maker: DeepSeek
+    sources:
+      release: { url: "https://api-docs.deepseek.com/news/news261214", read_on: 2026-12-21 }
+      pricing: { url: "https://api-docs.deepseek.com/quick_start/pricing", read_on: 2026-12-21 }
+      openscale: { url: "https://openscale.so/pricing", read_on: 2026-12-21 }
+      melious: { url: "https://melious.ai/pricing", read_on: 2026-12-21 }
+      go: { url: "https://opencode.ai/docs/console/go", read_on: 2026-12-21 }
+      go-models: { url: "https://opencode.ai/inference/go/v1/models", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/deepseek-v4-1-flash", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: pricing }
+    output_tokens: { value: 384000, from: pricing }
+    inputs: { value: [text, image], from: go-models }
+    tools: { value: true, from: go-models }
+    efforts: { value: [low, high, max], from: go-models }
+    tokens_per_second: { value: 245, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 38
+        unit: points
+        effort: max
+        from: index
+    strength:
+      value: "Open weights, and the cheapest model here for its score: 0.97 USD per task of the index at max effort"
+      from: index
+    caution:
+      value: "DeepSeek itself reports a gap to the leading proprietary models. The facts are those of the 14 December update; a supplier may still serve an earlier one"
+      from: release
+    suits:
+      value: "Long tasks an agent works through by itself, computer use"
+      from: release
+    suppliers:
+      deepseek:
+        ids: [deepseek-flash]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: USD
+            input: 0.15
+            output: 0.6
+            cache_read: 0.003
+          from: pricing
+        plan:
+          value: "Pay as you go. Twice the price on weekdays from 01:00 to 04:00 and from 06:00 to 10:00 UTC"
+          from: pricing
+      openscale:
+        ids: [deepseek/deepseek-v4.1-flash]
+        harnesses: [claude-code, opencode]
+        price:
+          value:
+            currency: USD
+            input: 0.06
+            output: 0.24
+            cache_read: 0.003
+          from: openscale
+        plan:
+          value: "The Unlimited plan has no token cap at standard speed, for the subscriber's own agents"
+          from: openscale
+      melious:
+        ids: [melious/deepseek-v4.1-flash-1214, melious/deepseek-v4.1-flash-1017]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: EUR
+            input: 0.3
+            output: 1.2
+            cache_read: 0.03
+          from: melious
+        plan:
+          value: "The coding plans include the update of 17 October"
+          from: melious
+      opencode-go:
+        ids: [opencode-go/deepseek-v4.1-flash]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: USD
+            input: 0.15
+            output: 0.6
+            cache_read: 0.003
+          from: go-models
+        plan:
+          value: "Within the monthly allowance of the OpenCode Go plans; 20 percent of it in 5 hours and half of it in a week"
+          from: go
+  glm-5.4:
+    name: GLM-5.4
+    maker: Z.ai
+    sources:
+      index: { url: "https://artificialanalysis.ai/leaderboards/models", read_on: 2026-12-21 }
+      go: { url: "https://opencode.ai/docs/console/go", read_on: 2026-12-21 }
+      go-models: { url: "https://opencode.ai/inference/go/v1/models", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: go-models }
+    output_tokens: { value: 131072, from: go-models }
+    inputs: { value: [text, image, document], from: go-models }
+    tools: { value: true, from: go-models }
+    efforts: { value: [low, high, max], from: go-models }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 37
+        unit: points
+        effort: max
+        from: index
+    caution:
+      value: "Dearer on the index than Gemini Helium, which scores 55 for 3.80 USD per task: 37 for 6.62 USD, both at their highest effort"
+      from: index
+    suppliers:
+      opencode-go:
+        ids: [opencode-go/glm-5.4]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: USD
+            input: 1.4
+            output: 4.4
+            cache_read: 0.26
+          from: go-models
+        plan:
+          value: "Within the monthly allowance of the OpenCode Go plans; 20 percent of it in 5 hours and half of it in a week"
+          from: go
+  glm-5.3:
+    name: GLM-5.3
+    maker: Z.ai
+    sources:
+      guide: { url: "https://docs.z.ai/guides/llm/glm-5.3", read_on: 2026-12-21 }
+      melious: { url: "https://melious.ai/pricing", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/glm-5-3", read_on: 2026-12-21 }
+      go: { url: "https://opencode.ai/docs/console/go", read_on: 2026-12-21 }
+      go-models: { url: "https://opencode.ai/inference/go/v1/models", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: go-models }
+    output_tokens: { value: 131072, from: go-models }
+    inputs: { value: [text], from: go-models }
+    tools: { value: true, from: go-models }
+    efforts: { value: [low, high, max], from: go-models }
+    tokens_per_second: { value: 98, from: index }
+    strength:
+      value: "Z.ai reports better agentic coding than GLM-5.2 at every effort, with fewer output tokens"
+      from: guide
+    caution:
+      value: "Reads text only; Z.ai has released GLM-5.4 since"
+      from: index
+    suppliers:
+      melious:
+        ids: [melious/glm-5.3]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: EUR
+            input: 1
+            output: 3
+            cache_read: 0.2
+          from: melious
+        plan:
+          value: "In the coding plans"
+          from: melious
+      opencode-go:
+        ids: [opencode-go/glm-5.3]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: USD
+            input: 1.4
+            output: 4.4
+            cache_read: 0.26
+          from: go-models
+        plan:
+          value: "Within the monthly allowance of the OpenCode Go plans; 20 percent of it in 5 hours and half of it in a week"
+          from: go
+  glm-5.3-flash:
+    name: GLM-5.3-Flash
+    maker: Z.ai
+    sources:
+      melious: { url: "https://melious.ai/pricing", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/glm-5-3-flash", read_on: 2026-12-21 }
+      go: { url: "https://opencode.ai/docs/console/go", read_on: 2026-12-21 }
+      go-models: { url: "https://opencode.ai/inference/go/v1/models", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: go-models }
+    output_tokens: { value: 131072, from: go-models }
+    inputs: { value: [text, image, video], from: go-models }
+    tools: { value: true, from: go-models }
+    efforts: { value: [low, high, max], from: go-models }
+    tokens_per_second: { value: 64, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 26
+        unit: points
+        effort: max
+        from: index
+    caution:
+      value: "Slow for a small model: 34.8 minutes per task of the index at max effort"
+      from: index
+    suppliers:
+      melious:
+        ids: [melious/glm-5.3-flash]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: EUR
+            input: 0.15
+            output: 0.4
+            cache_read: 0.05
+          from: melious
+        plan:
+          value: "In the coding plans"
+          from: melious
+      opencode-go:
+        ids: [opencode-go/glm-5.3-flash]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: USD
+            input: 0.15
+            output: 0.5
+            cache_read: 0.03
+          from: go-models
+        plan:
+          value: "Within the monthly allowance of the OpenCode Go plans; 20 percent of it in 5 hours and half of it in a week"
+          from: go
+  kimi-k3.1-pro:
+    name: Kimi K3.1 Pro
+    maker: Moonshot AI
+    sources:
+      models: { url: "https://platform.kimi.ai/docs/models", read_on: 2026-12-21 }
+      melious: { url: "https://melious.ai/pricing", read_on: 2026-12-21 }
+      index: { url: "https://artificialanalysis.ai/models/kimi-k3-1-pro", read_on: 2026-12-21 }
+      leaderboard: { url: "https://artificialanalysis.ai/leaderboards/models", read_on: 2026-12-21 }
+      go: { url: "https://opencode.ai/docs/console/go", read_on: 2026-12-21 }
+      go-models: { url: "https://opencode.ai/inference/go/v1/models", read_on: 2026-12-21 }
+    context_tokens: { value: 1048576, from: go-models }
+    output_tokens: { value: 1048576, from: go-models }
+    inputs: { value: [text, image, video], from: go-models }
+    tools: { value: true, from: go-models }
+    efforts: { value: [low, high, max], from: go-models }
+    tokens_per_second: { value: 37, from: index }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 43
+        unit: points
+        from: index
+    strength:
+      value: "The highest-ranked open-weights model on the index"
+      from: leaderboard
+    caution:
+      value: "The slowest output in this catalog, and 36.8 minutes per task of the index"
+      from: index
+    suits:
+      value: "Long coding work and knowledge work from start to end"
+      from: models
+    suppliers:
+      melious:
+        ids: [melious/kimi-k3.1-pro]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: EUR
+            input: 1.8
+            output: 9
+            cache_read: 0.2
+          from: melious
+        plan:
+          value: "Pay as you go; not in the coding plans"
+          from: melious
+      opencode-go:
+        ids: [opencode-go/kimi-k3.1-pro]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: USD
+            input: 2
+            output: 10
+            cache_read: 0.2
+            cache_write: 2
+          from: go-models
+        plan:
+          value: "Within the monthly allowance of the OpenCode Go plans; 20 percent of it in 5 hours and half of it in a week"
+          from: go
+  minimax-m4:
+    name: MiniMax M4
+    maker: MiniMax
+    sources:
+      index: { url: "https://artificialanalysis.ai/leaderboards/models", read_on: 2026-12-21 }
+      go: { url: "https://opencode.ai/docs/console/go", read_on: 2026-12-21 }
+      go-models: { url: "https://opencode.ai/inference/go/v1/models", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: go-models }
+    output_tokens: { value: 262144, from: go-models }
+    inputs: { value: [text, image, video], from: go-models }
+    tools: { value: true, from: go-models }
+    efforts: { value: [low, medium, high, xhigh, max], from: go-models }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 43
+        unit: points
+        effort: max
+        from: index
+    strength:
+      value: "Level with Kimi K3.1 Pro on the index for 1.91 USD per task"
+      from: index
+    caution:
+      value: "34.7 minutes per task of the index at max effort"
+      from: index
+    suppliers:
+      opencode-go:
+        ids: [opencode-go/minimax-m4]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: USD
+            input: 0.8
+            output: 3.1
+            cache_read: 0.05
+          from: go-models
+        plan:
+          value: "Within the monthly allowance of the OpenCode Go plans; 20 percent of it in 5 hours and half of it in a week"
+          from: go
+  qwen4-max:
+    name: Qwen4 Max
+    maker: Alibaba
+    sources:
+      index: { url: "https://artificialanalysis.ai/leaderboards/models", read_on: 2026-12-21 }
+      go: { url: "https://opencode.ai/docs/console/go", read_on: 2026-12-21 }
+      go-models: { url: "https://opencode.ai/inference/go/v1/models", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: go-models }
+    output_tokens: { value: 262144, from: go-models }
+    inputs: { value: [text, image, video], from: go-models }
+    tools: { value: true, from: go-models }
+    efforts: { value: [low, high, xhigh], from: go-models }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 39
+        unit: points
+        from: index
+    suppliers:
+      opencode-go:
+        ids: [opencode-go/qwen4-max]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: USD
+            input: 1.5
+            output: 4.5
+            cache_read: 0.075
+            cache_write: 1.875
+          from: go-models
+        plan:
+          value: "Within the monthly allowance of the OpenCode Go plans; 20 percent of it in 5 hours and half of it in a week"
+          from: go
+  step-5:
+    name: Step 5
+    maker: StepFun
+    sources:
+      index: { url: "https://artificialanalysis.ai/leaderboards/models", read_on: 2026-12-21 }
+      go: { url: "https://opencode.ai/docs/console/go", read_on: 2026-12-21 }
+      go-models: { url: "https://opencode.ai/inference/go/v1/models", read_on: 2026-12-21 }
+    context_tokens: { value: 1000000, from: go-models }
+    output_tokens: { value: 65536, from: go-models }
+    inputs: { value: [text, image, video], from: go-models }
+    tools: { value: true, from: go-models }
+    efforts: { value: [low, medium, high, xhigh, max], from: go-models }
+    scores:
+      - name: Artificial Analysis Intelligence Index
+        version: "5.1"
+        value: 36
+        unit: points
+        from: index
+    strength:
+      value: "Quick on the index: 6.4 minutes per task"
+      from: index
+    suppliers:
+      opencode-go:
+        ids: [opencode-go/step-5]
+        harnesses: [opencode]
+        price:
+          value:
+            currency: USD
+            input: 1
+            output: 2.7
+            cache_read: 0.1
+          from: go-models
+        plan:
+          value: "Within the monthly allowance of the OpenCode Go plans; 20 percent of it in 5 hours and half of it in a week"
+          from: go

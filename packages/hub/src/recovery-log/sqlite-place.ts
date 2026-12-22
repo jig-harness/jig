@@ -1,0 +1,177 @@
+import { SQLiteError } from "bun:sqlite";
+import {
+  closeSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statfsSync,
+  statSync,
+  writeSync,
+} from "node:fs";
+import { dirname } from "node:path";
+
+// SQLite proves that its pages are whole, never that they are the newest ones.
+// So the log says which file it is, and a note beside it says how this file
+// looked after the last change that the Hub made. No copy can have both.
+
+/** Why a recovery log in a file is refused, or stopped taking entries. */
+export const LOG_FAULT_CODES = [
+  "log-missing",
+  "log-exists",
+  "log-leftovers",
+  "log-invalid",
+  "log-moved",
+  "log-replaced",
+  "log-insecure",
+  "log-on-network",
+  "log-busy",
+  "log-full",
+  "log-unavailable",
+] as const;
+export type LogFaultCode = (typeof LOG_FAULT_CODES)[number];
+
+export class RecoveryLogFault extends Error {
+  readonly code: LogFaultCode;
+  readonly path: string;
+
+  constructor(code: LogFaultCode, path: string, cause?: unknown) {
+    super(`${code}: ${path}`, { cause });
+    this.name = "RecoveryLogFault";
+    this.code = code;
+    this.path = path;
+  }
+}
+
+/** The fault behind an error of SQLite or of the file system. */
+export function faultOf(error: unknown, path: string): RecoveryLogFault {
+  if (error instanceof RecoveryLogFault) return error;
+  if (error instanceof SQLiteError) {
+    // SQLite puts the primary result in the low byte of an extended result.
+    const primary = error.errno & 0xff;
+    if (primary === 5 || primary === 6)
+      return new RecoveryLogFault("log-busy", path, error);
+    if (primary === 11 || primary === 26)
+      return new RecoveryLogFault("log-invalid", path, error);
+    if (primary === 13) return new RecoveryLogFault("log-full", path, error);
+  }
+  const code = error instanceof Error && "code" in error ? error.code : "";
+  return new RecoveryLogFault(
+    code === "ENOSPC" || code === "EDQUOT" ? "log-full" : "log-unavailable",
+    path,
+    error,
+  );
+}
+
+/** Linux names a file system by the magic number in statfs(2). SQLite's locks
+ * and its shared memory do not hold between the machines that share one. FUSE
+ * may be one, and does not say. */
+const networkFileSystems: ReadonlySet<number> = new Set([
+  0x6969, // NFS
+  0xff534d42, // CIFS
+  0xfe534d42, // SMB2
+  0x517b, // SMB
+  0x65735546, // FUSE
+  0x01021997, // 9P
+  0x00c36400, // Ceph
+  0x5346414f, // AFS
+  0x01161970, // GFS2
+  0x7461636f, // OCFS2
+  0x0bd00bd0, // Lustre
+]);
+
+export const onNetwork = (type: number) => networkFileSystems.has(type >>> 0);
+
+function look(path: string) {
+  return statSync(path, { bigint: true, throwIfNoEntry: false });
+}
+
+/** Which file it is. A copy gets another inode, or a later creation time. */
+export function identity(path: string): string {
+  const file = look(path);
+  return file ? `${file.ino}:${file.birthtimeNs}` : "none";
+}
+
+/** The file and its last change. No copy over the file can set this back. */
+export function stamp(path: string): string {
+  const file = look(path);
+  return file
+    ? `${file.ino}:${file.birthtimeNs}:${file.ctimeNs}:${file.size}`
+    : "none";
+}
+
+/** The log's one name, or a refusal of a file that the log cannot trust. */
+export function locate(given: string): string {
+  if (!look(given)) throw new RecoveryLogFault("log-missing", given);
+  const path = realpathSync(given);
+  const file = look(path);
+  if (!file) throw new RecoveryLogFault("log-missing", path);
+  if (onNetwork(statfsSync(path).type))
+    throw new RecoveryLogFault("log-on-network", path);
+  if (!file.isFile()) throw new RecoveryLogFault("log-invalid", path);
+  const account = BigInt(process.geteuid?.() ?? -1);
+  if (file.uid !== account || file.mode & 0o077n)
+    throw new RecoveryLogFault("log-insecure", path);
+  // Whoever can write here can replace the note and the write-ahead log.
+  const directory = dirname(path);
+  const { uid, mode } = statSync(directory, { bigint: true });
+  if ((uid !== account && uid !== 0n) || mode & 0o022n)
+    throw new RecoveryLogFault("log-insecure", directory);
+  return path;
+}
+
+export function syncDirectory(of: string) {
+  const directory = openSync(dirname(of), "r");
+  try {
+    fsyncSync(directory);
+  } finally {
+    closeSync(directory);
+  }
+}
+
+export const noteFile = (path: string) => `${path}-note`;
+
+function writeNote(path: string, text: string) {
+  const next = `${noteFile(path)}.next`;
+  const file = openSync(next, "w", 0o600);
+  try {
+    writeSync(file, `${text}\n`);
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+  renameSync(next, noteFile(path));
+  syncDirectory(path);
+}
+
+/** Announce a change of the main file, which holds `settled` changes by itself
+ * until then. A process that dies during the change leaves this note. Then a
+ * file that holds fewer is an older copy. */
+export const noteChanging = (path: string, settled: number) =>
+  writeNote(path, `changing ${settled}`);
+
+/** Record the main file after its change. SQLite has synced it by then, with
+ * its times, so a power cut cannot leave a note that is newer than the file. */
+export const noteChanged = (path: string) =>
+  writeNote(path, `changed ${stamp(path)}`);
+
+/** Whether the main file is as the Hub left it. The caller holds the write
+ * lock, under which every change of the main file is made and noted. */
+export function matchesNote(
+  path: string,
+  settledChanges: (path: string) => number | undefined,
+): boolean {
+  let note: string;
+  try {
+    note = readFileSync(noteFile(path), "utf8").trim();
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return false;
+    throw error;
+  }
+  const changing = /^changing (\d+)$/.exec(note);
+  if (!changing) return note === `changed ${stamp(path)}`;
+  const settled = settledChanges(path);
+  return settled === undefined || settled >= Number(changing[1]);
+}

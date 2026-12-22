@@ -28,10 +28,10 @@ the shared mechanism in Jig; update values in the consumer. Read
 
 ### Paths and working directory
 
-`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the
-directory containing this `SKILL.md`. Claude Code fills it in. In any other
-harness, replace it with that path yourself before running a command: a shell
-would expand the unset variable to an empty string.
+`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the directory containing this `SKILL.md`.
+Claude Code fills it in. In any other harness, replace it with that path yourself before running a command: a shell would expand the unset variable to an empty string.
+The scripts are in the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness), which `runtime/standalone-harness.ts` finds and checks.
+When it exits `4` with `jig: version-incompatible:`, no script ran: report that message, which says how to repair the installation, and stop.
 
 Run every command from the root of the repository whose pull request you are
 working on. Never `cd` into the skill directory: the scripts find the
@@ -41,7 +41,7 @@ directory.
 ### 0. Read the consumer configuration
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/consumer-config.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments consumer-config
 ```
 
 It prints the repository's values: the gate command (`gates.command`), the
@@ -77,7 +77,7 @@ GitHub's GraphQL API — the Representational State Transfer
 the inline threads where nearly all review feedback lives.
 
 The fiddly parts (paginated thread query, resolve mutation, in-thread reply) are
-wrapped in `scripts/` so each pass is a deterministic command rather than
+wrapped in scripts the standalone harness runs, so each pass is a deterministic command rather than
 hand-written API calls.
 
 **A diff-comment tool the workspace app provides is not a substitute, in
@@ -115,7 +115,7 @@ settled and at least one unresolved thread. Run `await-round.ts` before
 enumerating so each pass waits for the current round to be ready.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/await-round.ts" [PR] [--bots-only] --once
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments await-round [PR] [--bots-only] --once
 ```
 
 Exit `0` means proceed; anything else means wait or stop — see
@@ -126,7 +126,7 @@ Then enumerate, labelling each thread's self-inflicted status in the same
 pass — step 3's decline ladder requires it:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/enumerate-threads.ts" [PR] [--bots-only]
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments enumerate-threads [PR] [--bots-only]
 ```
 
 `enumerate-threads.ts` first collects the entire thread stream. Only a successful
@@ -277,7 +277,7 @@ accept bar, and one that does not becomes `wont-fix` (or `deferred`, when the
 work is obligatory) with the ladder's own reply. The bar is read mechanically —
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/triage-ladder.ts" --severity <sev> --tier <tier> --category <cat|unknown> --self-inflicted <true|false|unknown> --pr N --key <threadId|fingerprint> [--obligatory]
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments triage-ladder --severity <sev> --tier <tier> --category <cat|unknown> --self-inflicted <true|false|unknown> --pr N --key <threadId|fingerprint> [--obligatory]
 ```
 
 — run from the repository root with Bun available. The finding key records
@@ -521,12 +521,12 @@ not being made. It scores as a true positive carrying a materiality signal.
 — but out of scope for this PR. Clear-cut cases are decided by the
 [triage rubric](references/triage-rubric.md) or the Review Arbiter; a human
 decides only on arbiter escalation. File an entry in the backlog **batch**
-issue via `scripts/defer-batch.ts`, then reply with its link, then resolve.
+issue via `defer-batch.ts`, then reply with its link, then resolve.
 For a drive, a tracker or label refusal uses the Deferred section link
 returned by the batch command. Where no adapter can file
-(`bun "${CLAUDE_SKILL_DIR}/scripts/defer-in-pr.ts" route` prints `pr-body`),
+(`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments defer-in-pr route` prints `pr-body`),
 record the finding in the pull request's own `## Deferred` section with
-`scripts/defer-in-pr.ts` and reply with the section's link. When
+`defer-in-pr.ts` and reply with the section's link. When
 `file-deferred.ts` files the section, it uses declared tracker labels and flags
 from the areas covering the thread's file, honors exemptions those flags
 activate, and leaves entries with unmet label prerequisites for a person. Follow
@@ -634,7 +634,7 @@ reviewer text verbatim in the file; generated text must never become shell sourc
 A file may contain backticks, dollar signs, quotes and delimiter-like lines safely.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/reply-to-thread.ts" <thread-node-id> --body-file reply-001.md
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments reply-to-thread <thread-node-id> --body-file reply-001.md
 ```
 
 The script also accepts standard input for programmatic callers. Its outcome
@@ -673,7 +673,7 @@ outcome can still be invalidated by something downstream:
 
 ```bash
 # rejected / wont-fix / deferred / moot-already-pushed only, at this point:
-bun "${CLAUDE_SKILL_DIR}/scripts/resolve-thread.ts" <thread-node-id>
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments resolve-thread <thread-node-id>
 ```
 
 An accepted fix that fails formatting, types, tests, or build is not a fix yet.
@@ -693,7 +693,7 @@ step 5.
 
 If a thread was resolved prematurely — before its reply posted, or before its
 fix's push landed — reverse it with
-`bun "${CLAUDE_SKILL_DIR}/scripts/unresolve-thread.ts" <thread-node-id>` and let the normal order finish,
+`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments unresolve-thread <thread-node-id>` and let the normal order finish,
 rather than leaving the audit trail out of sequence.
 
 #### Code-scanning threads
@@ -718,7 +718,7 @@ a comment of at most 280 characters to `dismissal-comment.txt` with the
 file-writing tool, then supply that file as literal standard input:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file dismissal-comment.txt -- bun "${CLAUDE_SKILL_DIR}/scripts/dismiss-alert.ts" <thread-node-id> --outcome rejected
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file dismissal-comment.txt -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments dismiss-alert <thread-node-id> --outcome rejected
 ```
 
 For example, the comment may say: "The path comes from the repository's own
@@ -761,7 +761,7 @@ changed tab) leaves findings no thread listing shows. List them once per pass,
 beside the threads:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/list-scanner-annotations.ts" <PR>
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments list-scanner-annotations <PR>
 ```
 
 One finding per line: `path`, `locations` (each `line`, and `startLine` for a
@@ -812,7 +812,7 @@ can converge over them until they count as open work
 ### 4. Verify and push
 
 **The change note — only where the repository has opted in.** If
-`bun "${CLAUDE_SKILL_DIR}/../changelog/scripts/check.ts" --base origin/<base>`
+`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog check --base origin/<base>`
 (the pull request's base; it reads the configuration the base holds, not the
 branch's own) prints anything
 but `not configured` and the pull request carries a change note, an accepted
@@ -852,7 +852,7 @@ gates green → commit → push → resolve held batch
 ```
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/resolve-thread.ts" <thread-node-id>
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments resolve-thread <thread-node-id>
 ```
 
 If the gates failed, leave every one of them **open**. That is an accurate
@@ -882,7 +882,7 @@ every push. A fixed interval wakes straight into that gap and burns a whole
 turn discovering nothing; on a slow reviewer, many of a convergence's passes
 can be exactly this no-op.
 
-`scripts/await-round.ts` owns the wait/stop decision and exits with the loop
+`await-round.ts` owns the wait/stop decision and exits with the loop
 contract:
 
 When a reviewer is configured, convergence also requires its successful check
@@ -957,7 +957,7 @@ runs `await-round.ts` between passes. The pass command is plain **argv after
 run on Windows):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/converge.ts" --bots-only -- codex exec "Use the jig:resolve-review-comments skill with --bots-only"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments converge --bots-only -- codex exec "Use the jig:resolve-review-comments skill with --bots-only"
 ```
 
 `converge.ts` works for any harness — Claude Code users who want the loop

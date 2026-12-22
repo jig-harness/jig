@@ -123,8 +123,7 @@ make, use the entry's term instead.
   through once a team has decided to build it: pick-up, build, open, drive,
   repair, merge and follow-up. Follow-up items enter it again at pick-up,
   so the line is a loop. The *dispatcher* starts its stations when nobody is
-  at the keyboard, the *operator* asks and tells them, and the *dispatch
-  dashboard* shows it moving. The two names are one thing: *line* in prose a
+  at the keyboard, and the *dispatch dashboard* shows it moving. The two names are one thing: *line* in prose a
   team reads, *execution line* where *line* alone could be read as a line of
   text. See [FACTORY.md](FACTORY.md#the-line). *Avoid*: pipeline (the
   stations that decide what to build), workflow, assembly line.
@@ -182,7 +181,7 @@ make, use the entry's term instead.
 - **Blocker override** — a person's recorded decision to start a tracker
   item before the items it is blocked by are finished. A claim refuses an
   item with an open blocker; in an interactive session the person may claim
-  it anyway with a reason (`tracker.ts claim --override-blockers`), which
+  it anyway with a reason (`do-item tracker claim --override-blockers`), which
   clears that refusal alone. The claim states what starting early risks,
   then records who decided, why and which blockers were open, on the item
   and in its pull request. An agent never decides one on its own
@@ -440,7 +439,7 @@ make, use the entry's term instead.
   but fails any change that adds to them, so the count can only go down. A
   rule held at a ratchet is promoted to a hard error once its count reaches
   zero.
-- **GritQL** — a query language for matching patterns in source code by its
+- <a id="gritql"></a>**GritQL** — a query language for matching patterns in source code by its
   structure rather than its text, used to write custom lint rules. Biome runs
   GritQL rules as plugins.
 - **Failure channel** — one of the three ways a failure travels, decided by
@@ -709,6 +708,9 @@ make, use the entry's term instead.
 - <a id="quint"></a>**Quint** — a language for modeling how a system
   changes in steps. A model checker such as Apalache searches for steps
   that break a rule within chosen bounds.
+- <a id="apalache"></a>**Apalache** — the model checker Quint calls. It
+  examines every sequence of steps up to a stated length and returns a
+  counterexample trace when a rule can break.
 - <a id="lean"></a>**Lean** — a proof assistant. Lean 4 checks that the
   argument for a statement follows from its definitions and assumptions.
 - <a id="turborepo"></a>**Turborepo** (Turbo) — a tool that orders
@@ -721,9 +723,43 @@ make, use the entry's term instead.
   Moving or deleting the handler fails the package check unless the entry
   follows it, names a replacement that takes it over, or is retired with a
   reason ([packages](packages/README.md#the-boundary-map)).
+- <a id="retirement-record"></a>**Retirement record** — the entry under a
+  theorem that identifies one retired test assertion, its production replay,
+  and the evidence that a deliberate defect caused a check to fail both
+  before and after replacement. See [replacing a test with a proof](formal/README.md#replacing-a-test-with-a-proof).
 - <a id="boundary-map"></a>**Boundary map** — the one checked data file
   (`packages/boundaries.json`) that records which *release line* each
   workspace package belongs to and which handlers owe a *proof obligation*.
+- <a id="joined-gate"></a>**Joined gate** (joined replay) — the check
+  `bun tools/formal/check-hub-replay.ts`, which replays the hosted Hub's
+  recorded Lean and Quint cases through the *contract subject* and the real
+  SQLite storage. At each step a layer replays, it compares the decision,
+  the state the Hub serves, the records that survive a crash and the step's
+  effects with the model, leaving out only the facets and fields that layer
+  declares it cannot observe. It fails on an undeclared difference, on stale
+  recorded evidence or on a seeded fault it does not detect. A case stops
+  early at a *declared boundary*; one that reaches an operation a layer does
+  not have yet stops there and is reported as partial, with the issue that
+  owes it. See
+  [replaying the same cases through every layer](formal/README.md#replaying-the-same-cases-through-every-layer).
+- <a id="contract-subject"></a>**Contract subject** — the test-only stand-in,
+  built on the test-only route skeleton, that the *joined gate* replays the
+  recorded cases through without calling the Hub's request handlers. A pass
+  through it shows the tests are ready, never that a real handler is correct. It is
+  not an *independent contract case*, which is a hand-written expectation for
+  one operation. See
+  [replaying the same cases through every layer](formal/README.md#replaying-the-same-cases-through-every-layer).
+- <a id="declared-boundary"></a>**Declared boundary** — a step of a
+  *joined gate* case where storage must refuse what the model accepts:
+  storage withholds a receipt the model issues once the grant revision of its
+  reservation is no longer the host's enabled one (revoked or superseded) or
+  the reservation's lease is no longer the current lease, and after a
+  revocation it refuses to settle or escalate an admitted effect
+  the model still settles or escalates. At that step the gate requires
+  storage's exact refusal, no effect and unchanged records, then stops the
+  case. It is not the *boundary map*, which records the release lines of
+  packages. See
+  [replaying the same cases through every layer](formal/README.md#replaying-the-same-cases-through-every-layer).
 - <a id="verification-obligation"></a>**Verification obligation** — a
   specific, falsifiable claim about a change and the evidence required
   to establish it. See [assessing verification](design/hub-verification-assessment.md).
@@ -747,9 +783,8 @@ make, use the entry's term instead.
   several linked ideas without a single work item, and `/jig:orchestrate`
   turns them into recorded decisions, a reviewed plan and started issues.
   Its coordinating session stays with the person and delegates investigation,
-  plan maintenance and filing. It does no implementation. Unlike an
-  *operator*, it shapes work before the line; unlike a *steward*, it does
-  not inspect the dispatcher's stopped work or propose recoveries.
+  plan maintenance and filing. It does no implementation. It shapes work
+  before the line; unlike a *steward*, it does not inspect the dispatcher's stopped work or propose recoveries.
 - **Track** — one related strand of a loosely bounded topic, investigated
   separately during *topic coordination* before the person decides how the
   strands fit together.
@@ -766,8 +801,8 @@ make, use the entry's term instead.
   journal that is only ever added to. A fresh session given only the topic
   resumes from the state, so a handover needs no agent's private memory.
 - **Standing grant** — a person's leave, given once in a *topic
-  coordination*, for its coordinating session to send *mechanical
-  recoveries* through `/jig:operator` without asking each time. It is
+  coordination*, for its coordinating session to make *mechanical
+  recoveries* without asking each time. It is
   recorded in the *orchestration notebook*, covers only the recoveries it
   names, and never covers a decision the person keeps.
 - **Mechanical recovery** — a recovery that puts stopped work back where it
@@ -836,18 +871,18 @@ make, use the entry's term instead.
   documents under a path prefix, for a subtree whose vocabulary differs from
   the rest (a runbook directory that must name its service, an archive that
   may hold only archived documents). It can narrow the tree's vocabulary,
-  never widen it ([frontmatter check](plugin/skills/docs/scripts/frontmatter-check/README.md#path-scoped-rules)).
+  never widen it ([frontmatter check](packages/harness/src/skills/docs/frontmatter-check/README.md#path-scoped-rules)).
 - **Orphan document** — a document no other document lists under `related:`
   in its frontmatter. Ordinary Markdown links are not counted, so an orphan
   may still be linked from a page body; it is a candidate for a declared
   relation or for retiring, not proof that nothing leads to it. An *orphan
   report* lists them as a warning, never a failure
-  ([index generator](plugin/skills/docs/scripts/index/README.md#orphan-report)).
+  ([index generator](packages/harness/src/skills/docs/index/README.md#orphan-report)).
 - <a id="sticky-stamping"></a>**Sticky stamping** — how a generator dates the documents it writes: the
   `last_updated` date advances, in UTC, only when the output changed, and
   otherwise keeps the date the file already carries. It keeps generated
   documents honest without rewriting files whose only change is the date
-  ([stamp](plugin/skills/docs/scripts/stamp/README.md)).
+  ([stamp](packages/harness/src/skills/docs/stamp/README.md)).
 - **Codemod** — a one-shot script that rewrites many files mechanically, such
   as bringing every document's frontmatter into line before a validator is
   tightened. Run as survey, plan, then apply, one commit per kind of change
@@ -858,7 +893,7 @@ make, use the entry's term instead.
   **deferral marker** is a configured phrase that makes a block of prose a
   deferral. The static gate checks that a deferral names an item; a scheduled
   check asks the tracker whether the item has closed since
-  ([M4's deferral check](plugin/skills/docs/scripts/deferral-references/README.md)).
+  ([M4's deferral check](packages/harness/src/skills/docs/deferral-references/README.md)).
 - **PRD (product requirements document)** — the document defining *what* a
   feature does for users and why — deliberately separate from *how* (the
   architecture doc).
@@ -902,6 +937,18 @@ make, use the entry's term instead.
   branches afterwards, often by automation. In the *boundary map* the term
   means something else: a group of workspace packages that release together
   under one tag prefix (`hub-v`).
+- <a id="program-branch"></a>**Program branch** — a long-lived branch that one program of work lands on
+  instead of the *integration branch*, so the program's changes reach
+  installations only when the branch is merged back. A program may also
+  freeze the integration branch meanwhile, as Jig's hosted hub program does
+  by choice
+  ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
+- <a id="replace-in-place"></a>**Replace in place** — building a replacement by moving or rewriting the
+  old code directly and deleting what it supersedes in the same change,
+  instead of building the new code beside the old and deleting the old in
+  one change at the end. Code with no place in the target architecture is
+  deleted even sooner, once kept code no longer imports it. Behaviour is compared with a captured *release
+  baseline*, not with old code kept in the tree.
 - **Pull-request policy** — a repository's declared rules for how pull
   requests are shaped: whether they may stack, which base an item's pull
   request targets (the *integration branch*, or a *release line* its labels
@@ -911,6 +958,20 @@ make, use the entry's term instead.
 - **Merge class** — a repository rule that selects pull requests whose
   exact reviewed head the dispatcher may merge. The default branch defines
   the class, its checks and its exclusions. See [delegated merge](plugin/CONFIGURATION.md#delegated-merge).
+
+<a id="merge-wish"></a>
+
+- **Merge wish** — a person's recorded instruction to the hosted Hub to merge
+  one pull request, now or once it is ready. It names the commit the person
+  saw, can be withdrawn until the merge is sent, and is not itself a
+  permission: the merge still passes every condition. See
+  [merging from the dashboard](design/merge-from-dashboard.md).
+
+<a id="merge-check"></a>
+
+- **Merge check** — an agent's read-only look at one exact commit and base just
+  before a merge, which answers pass, block or unsure with its findings. It
+  adds to the required checks and never merges.
 - **Shadow mode** — running a repository's delegated merge policy (its
   *merge classes*) against live pull requests while recording what it would
   merge, or why it would refuse, without merging anything. A person compares
@@ -958,6 +1019,62 @@ make, use the entry's term instead.
   A fact with no field or column is recorded as a deferral or an
   unsupported measure rather than assumed.
   See [the hosted hub's fact matrix](design/hub-storage/fact-matrix.md).
+- <a id="period-summary"></a>**Period summary** — the totals the hosted hub
+  stores for one day or month: the sum, how many facts stated a value, how
+  many did not, and a histogram with fixed bounds. It outlives the facts it
+  was worked out from. When one of them changes after they are gone, the
+  summary is *withdrawn*, since nobody can work it out again.
+  See [counting and trimming](design/hub-storage/README.md#counting-and-trimming).
+- <a id="measurement-boundary"></a>**Measurement boundary** — the repositories
+  that a measured fact tells something about. For a fact about work it is fixed
+  when the fact is recorded. The hosted hub keeps totals apart by it, so that
+  it never has to guess whether a total gives away work a reader may not see.
+  See [counting and trimming](design/hub-storage/README.md#counting-and-trimming).
+- <a id="trimmed-evidence"></a>**Trimmed evidence** — what the hosted hub
+  keeps of a measured fact once its 28 days are over: its identity, revision,
+  day and boundary, a digest of what it said and whether it was disputed. The
+  hub knows the fact by it when the source reports it again, and does not count
+  it twice.
+  See [counting and trimming](design/hub-storage/README.md#counting-and-trimming).
+- <a id="coverage-gap"></a>**Coverage gap** — the hosted hub's record that it
+  could not read a source item, such as a pull request or an issue, with one
+  reason from a closed list and, when known, the earliest time to try again.
+  A gap changes no fact the hub holds, and the next confirmed read closes it.
+  See [source writes](design/hub-storage/README.md#source-writes).
+- <a id="inventory-scan"></a>**Inventory scan** — a complete enumeration of
+  one source scope, such as a repository's pull requests, that finds items
+  the hosted hub still lists and the source no longer has. A scan only names
+  candidates: the hub deletes one after a direct read confirms it is gone, or
+  when the source has signed a snapshot of the whole scope without it.
+  See [inventory and scoped reads](design/hub-storage/README.md#inventory-and-scoped-reads).
+- <a id="contract-input-set"></a>**Contract input set** — the
+  list of reconciled documents, schemas, examples, storage files and
+  regression cases that shared validators and clients are generated from,
+  with one recorded digest per source file and a digest for the inventory
+  and decisions. The decisions cover deferrals, unsupported measures,
+  required workflows and settled conflicts. The gate derives a snapshot
+  identifier from the recorded digests. See
+  [the hosted hub's input set](design/hub-protocol/contract-inputs.json).
+- <a id="contract-freeze-gate"></a>**Contract freeze gate** — the check that
+  blocks generating shared contracts until the *contract input set* is
+  current and every required fact reaches its reader, every stored record
+  kind is registered, no conflict is open and the regression cases hold.
+  See [`verify-hub-freeze.ts`](tools/design/verify-hub-freeze.ts).
+- <a id="audience-binding"></a>**Audience binding** — the generated part of
+  a shared contract that one kind of client builds in: only the routes its
+  boundary allows (the browser's viewer routes, an enrolled host's routes,
+  a local worker's channel), the validators those routes name, and a
+  runtime that refuses another audience's route, an incompatible version or
+  a missing capability before anything is sent. A client built from one
+  binding cannot issue another's calls. See
+  [the packages' audience bindings](packages/README.md#audience-bindings).
+- <a id="independent-contract-case"></a>**Independent contract case** — a
+  black-box expectation for one protocol operation, written by hand from the
+  protocol and workflow documents rather than produced by the contract
+  generator: the request and caller, the expected reply, the state change and
+  the effects that must not happen. Because it shares nothing with the
+  generator, it can catch a mistake the generator repeats. See
+  [the hosted hub's contract cases](design/hub-contract-cases/README.md).
 - <a id="workload-mix"></a>**Workload mix** — how much of each kind of work
   (features, documentation, fixes) a window holds. A window with more of a
   kind that always conflicts more shows a higher share without any change in
@@ -1250,7 +1367,7 @@ make, use the entry's term instead.
   kind (issue or pull request), state, link and counterpart, so a view can
   show it as a chip with its link ([design](design/epic-planner.md)).
 - **Pickup hold** — a person's hold on one tracker item, written to the
-  dispatching host's own state by `jig send` rather than to the tracker. It
+  dispatching host's own state rather than to the tracker. It
   keeps the item out of new launches until `release` withdraws it, and leaves
   work already running alone. Unlike a tracker label hold, it is host-local;
   unlike a serialized-area hold, it names one item, not a shared area.
@@ -1270,8 +1387,8 @@ make, use the entry's term instead.
 - **Slug** — a short form of a title that is safe to use in a name: its first
   few words in lower case, joined by hyphens. A repository can have the
   workspace launcher name an issue's branch with the issue key followed by
-  the slug of its title
-  ([tools/launcher/README.md](tools/launcher/README.md)).
+  the slug of its title (the launcher left with the `hub-1.0` cutover and
+  lives on `main`).
 - **Git reflog** — a local history of where a Git reference, such as a branch
   or `HEAD`, pointed. `git reflog` can locate commits no longer named by a
   branch. A missing linked working directory does not prove its commits
@@ -1285,9 +1402,10 @@ make, use the entry's term instead.
   directories, letting several agents work different branches of the same repo
   in parallel on one machine. *Avoid*: workspace for the checkout itself; a
   workspace is what a *workspace provider* opens around a worktree.
-- **Local loop** — the dispatcher's fastest refresh, `jig dispatch local
-  --apply`, run by its own timer every 30 seconds unless the machine file
-  says otherwise: it reads only the host it runs on (the load and memory,
+- **Local loop** — on `main`'s release, the dispatcher's fastest refresh,
+  `jig dispatch local --apply`, run by its own timer every 30 seconds unless
+  the machine file says otherwise: it reads only the host it runs on (the load
+  and memory,
   whether a recorded run's processes are still alive, whether a session
   ended), calls nothing outside it and so spends no *budget*. It writes what
   it read as the *local view* and wakes a repository's tick, once, when a run
@@ -1348,7 +1466,7 @@ make, use the entry's term instead.
   from content that may be the only copy of something. Jig's scripts tag
   their working directories under `.context/` this way, and `jig gc` sets a
   tagged directory aside where any other ignored content keeps a worktree
-  ([the collector's rule](plugin/gc/README.md#ignored-content)).
+  ([the collector's rule](packages/harness/src/gc/README.md#ignored-content)).
 - **Collection kind** — one class of resource a machine's garbage collector
   knows how to judge and remove (worktrees, scratch directories, container
   volumes, merged branches, tool state, registered processes), shipped with
@@ -1730,6 +1848,13 @@ make, use the entry's term instead.
   and round state that survives between invocations. It stops in exactly one
   *terminal state* and never merges. Jig ships it as the `drive-pr`
   skill, and the `do-item` skill starts it when it opens a pull request.
+- <a id="round-task"></a>**Round task** — one unit of work a *PR drive loop*
+  runs on a pull request between two reads of it: conflict repair, CI repair
+  or answering review comments. Each takes a work order naming the exact head
+  it applies to and returns a proposal (a patch, review replies) or a typed
+  refusal; it never pushes or posts itself, so whatever schedules it (a person's
+  local loop, a dispatcher or a hub) publishes the result. One implementation
+  serves every scheduler.
 - **Attach (a pull request)** — putting a *worktree* on a pull request's head
   before a *PR drive loop* drives it from there: its head branch checked out
   when no other worktree of the clone holds that branch, otherwise its head
@@ -1873,8 +1998,8 @@ make, use the entry's term instead.
   on another machine resumes where the last one stopped. Across clones it is
   also how a stuck driver is taken over: the new driver posts a **takeover
   claim** on the pull request, the earliest claim wins, and every driver
-  reads the claims each round and stops when a newer one is there
-  ([drive-pr](plugin/skills/drive-pr/README.md#where-its-state-lives)).
+  reads the claims at each [ledger beat](#ledger-beat) and each round, and stops when a
+  newer one is there ([drive-pr](plugin/skills/drive-pr/README.md#where-its-state-lives)).
 - **Park and framed decision (of a drive)** — a *PR drive loop* **parks** an
   item when its decision is a person's: it records it and stops counting it
   as live work. A park is reserved for the decision classes of the *HITL*
@@ -1911,7 +2036,7 @@ make, use the entry's term instead.
   question, options and recommended option once the need's own item
   or pull request is replaced. The dashboard's Needs you shows a question
   group as one card, and one answer on it is sent to each target as that
-  target's own answer; `jig ask --waiting` names each need's group
+  target's own answer
   ([design](design/need-classes.md#identical-questions-fold)).
 - **Durable question identifier** — the identifier of a need's question that
   stays the same across ticks and reloads for as long as the question is open,
@@ -1973,12 +2098,6 @@ make, use the entry's term instead.
   that is no longer the park's is a **stale answer** and does not count, so
   an approval of an earlier framing never settles the one that replaced it
   ([design](design/structured-answers.md#binding-an-answer-to-its-framing)).
-- **Decision set token** — what binds `jig send … answer --all`
-  to the items its dry run listed: a short hash of each listed item's key
-  and *decision digest*. The real send names it and is refused when the
-  items or a digest changed since, so a park added or framed again after the
-  dry run is never answered unseen
-  ([design](design/structured-answers.md#writing-an-answer)).
 - **Resolution receipt** — the record a re-arm writes into the *drive
   ledger* when it unparks an item: the park's key and digest and the time it
   was parked, the answers it consumed, the outcome and the times. The
@@ -1999,17 +2118,22 @@ make, use the entry's term instead.
   that hold an unattended drive pass to its limits rather than relying on its
   instructions alone: refusing direct pushes and merges (the
   *drive pass guard* and the POSIX *pass-guard shim directory*), checking
-  review-thread resolution, verifying launch records and the installed plugin
-  copy, and validating the site's sync record — each with the residual
-  bypasses the
-  [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-  records as accepted risks. It distinguishes those mechanism-backed
-  boundaries from the two accepted shared-login risks no mechanism narrows: a
-  pass's shared login does not establish that a trusted comment (such as a
-  park answer, drive ledger entry, takeover claim, or follow-up marker) or a
-  `Ratchet-Loosen` trailer came from a person. Without a separate pass
-  identity, an act from the dashboard's page is trusted as `jig send` from
-  the person's terminal is.
+  review-thread resolution, verifying the standalone harness installation
+  (and, on `main`'s retired standalone dispatcher, launch records), and
+  validating the site's sync record (`website/content-sync.yaml` carries a
+  full commit hash and calendar date, and the update script verifies
+  `origin/main` first-parent ancestry and date bounds, though a plausible
+  hand edit passes those checks) — each with its residual bypasses recorded
+  as accepted risks in the
+  [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions).
+  It distinguishes those mechanism-backed boundaries from the two accepted
+  shared-login risks no mechanism narrows: a pass's shared login does not
+  establish that a trusted comment (such as a park answer, drive ledger
+  entry, takeover claim, or follow-up marker) or a `Ratchet-Loosen` trailer
+  came from a person. On `main`'s retired dispatch dashboard (`v0.442.5`), an
+  answer posted from the dashboard's page was likewise trusted as one the
+  person posted on the pull request; on `hub-1.0`, Relay's authenticated Hub
+  actions replace that browser Send flow.
 - <a id="drive-pass-guard"></a>**Drive pass guard** — the pre-tool
   *agent-runtime hook* check that the driver's pass marker switches on for an
   unattended drive pass to refuse direct Git pushes, Git merges, forge
@@ -2056,26 +2180,31 @@ make, use the entry's term instead.
   otherwise escalate a call no *decision class* reserves: a review thread
   answered with a reply outcome (`rejected`, `wont-fix` or `deferred`, never
   a fix) marked `**provisional**`, or a `decide` ruling marked so. It is
-  recorded, listed first in the *morning report*, and reversed by a comment
+  recorded on the pull request and reversed by a comment
   from an owner, member or collaborator, after which the drive parks it for
   that person; unresolving the thread alone reverses nothing. It is
   admissible because the merge stays a person's
   ([drive-pr](plugin/skills/drive-pr/SKILL.md)).
-- **Morning report** — what `drives.ts --report` prints for a person after
-  an unattended night: for each pull request this clone drove or the
-  account authored or drove, its terminal state and what it means, the
-  *provisional decisions* first, takeovers and re-arms, parked decisions,
-  issues filed and deferred findings not yet filed
-  ([drive-pr](plugin/skills/drive-pr/README.md)).
 - **Transparent follow-up** — a review bot's comment after a reply the drive
-  is holding open until its fix is pushed, which carries no new finding: a
-  confirmation marked with the bot's confirmation marker, or a chat
-  acknowledgement from a bot `review.bots` lists whose severity format is
-  known, with no outcome token and no line matching that format; a bot with
-  no known format has no transparent chat acknowledgements. It is never triaged or answered, and the held thread
-  resolves over it; anything else is a new comment
+  is holding open until its fix is pushed, which carries no new finding. No
+  unquoted line of it opens with an outcome token, and it is either a
+  confirmation carrying the bot's confirmation marker, or a chat
+  acknowledgement from a bot the effective reviewer-bot list names, carrying
+  its chat marker and no severity line of the bot's finding shape, whose
+  severity format is known to be its own (one `review.severity_formats`
+  declares, or a built-in one; not Jig's format assumed for the configured
+  reviewer). A CodeRabbit chat reply must also read as nothing but an
+  acknowledgement, because its marker appears on findings too. The effective
+  list is `review.bots` when set, an explicit list replacing the known
+  reviewer app's default, including an empty list, and otherwise the known
+  reviewer app's bot login, when `review.reviewer_app` names an app Jig
+  knows. A bot outside the list, or one without a severity format known to be
+  its own, gets no transparent chat acknowledgements, while a confirmation
+  marker measured on its own comments still applies. A transparent follow-up
+  is never triaged or answered, and the held thread resolves over it;
+  anything else is a new comment
   ([configuration](plugin/CONFIGURATION.md#review)).
-- **CI hold** — an opt-in label on a pull request that the repository's
+- <a id="ci-hold"></a>**CI hold** — an opt-in label on a pull request that the repository's
   continuous-integration workflows honour: while it is present they skip
   their expensive jobs and a required check fails or is cancelled (the
   *held-head check*); removing it runs every required check again on the
@@ -2103,7 +2232,7 @@ make, use the entry's term instead.
   counted into by a *PR drive loop* and by a review loop run by hand alike, so
   the drive's round budget, its *drive ledger* and the decline ladder's round
   read one number ([records](plugin/RECORDS.md#on-the-machine)).
-- **Mirror run** — the run a continuous-integration workflow makes for an
+- <a id="mirror-run"></a>**Mirror run** — the run a continuous-integration workflow makes for an
   event of a pull-request label other than the *CI hold*'s, where labels
   change too often for each event to run real CI: it skips the expensive
   jobs, cancels no other run, and its required check repeats the result of
@@ -2132,6 +2261,16 @@ make, use the entry's term instead.
   expires instead of blocking forever.
   A lease may also be granted by a *hub* to a host for a launch or an
   owner duty, renewed by that host's calls and lapsing when they stop.
+- <a id="lease-window"></a>**Lease window** — how long a running *drive
+  ledger*'s heartbeat may go unrenewed before its driver counts as dead and
+  another clone may take the drive over: three [ledger beats](#ledger-beat) (9 minutes) when
+  the ledger declares that its driver beats, else the doctor's stall threshold
+  (240 minutes by default)
+  ([drive-pr](plugin/skills/drive-pr/README.md#how-a-dead-driver-is-noticed)).
+- <a id="ledger-beat"></a>**Ledger beat** — a *PR drive loop*'s renewal of its *drive ledger*'s
+  heartbeat, every 3 minutes from a timer that runs through whatever the
+  driver waits for. A heartbeat that stays unrenewed for the
+  [lease window](#lease-window) marks the driver as dead.
 - **Process identity** — what a component records so another process can
   later tell whether the recorded one still runs: the machine's **host id**
   (an id that survives a rename and a restart), its host name, the boot it
@@ -2267,6 +2406,26 @@ make, use the entry's term instead.
   string (`review.sticky_marker`). It carries the reviewer's overall verdict
   and any findings it could not attach to a line
   ([configuration](plugin/CONFIGURATION.md)).
+- <a id="sticky-backlog"></a>**Sticky backlog** — the list of findings an
+  automated reviewer holds out of inline review and keeps in its *sticky
+  comment*, as an encoded list under the `ai-review-backlog` marker, so they
+  stay visible from one review to the next until answered. The sticky
+  comment is the whole summary; the backlog is only this list of entries,
+  each a *summary-only finding* the reviewer either *re-detects* or carries
+  forward ([reviewer contract](plugin/EXTENDING.md#sticky-backlog-re-detection)).
+- <a id="re-detection"></a>**Re-detection (backlog entry)** — a reviewer
+  checking a *sticky backlog* entry again in the review it is writing and
+  confirming the finding still holds at the commit it reviewed; it marks the
+  entry `re-detected` and records that commit as the entry's last confirmed
+  commit. An entry the reviewer forwards from an earlier review without
+  checking it again is **carried forward**: it keeps the commit at which it
+  was last confirmed, when that commit is known, and says nothing about the
+  current head. The drive treats such an entry as unverified, and also a
+  `re-detected` one whose last confirmed commit is not both the reviewed and
+  the current head; for a
+  blocking entry it checks the claim against the head itself before acting
+  on it, while an explicitly non-blocking entry needs no answer
+  ([drive-pr](plugin/skills/drive-pr/README.md)).
 - **Skip notice (reviewer)** — a block in the reviewer's *sticky comment*,
   found by a marker string (`review.skip_notice_marker`), saying it did not
   review a pushed commit, for example because the push left nothing to
@@ -2359,6 +2518,11 @@ make, use the entry's term instead.
   checklist, a migration workflow). The unit of codified "how we do this
   here." *Avoid*: command, slash command: `/jig:<name>` is how a skill is
   invoked, not what it is.
+- <a id="move-group"></a>**Move group** — a set of *skills* whose execution
+  scripts move together, one group per move: a skill's `scripts/` imports
+  another group's `scripts/` only through shared code, and nothing in
+  `plugin/shared/` imports a skill's `scripts/`. The groups are named in
+  `scripts/check-skill-groups.ts`.
 - **Skill variant** — an optional identifier that distinguishes one version
   of a *skill*'s procedure from another under the same plugin release. It
   lets usage records compare variants without treating a release as the
@@ -2419,6 +2583,16 @@ make, use the entry's term instead.
   reason wins. The catalog's Scout restriction still applies. *Avoid*: model
   level (a *maturity level*
   is something else).
+<a id="model-profile"></a>
+
+- **Model profile** — what Jig knows about one language model: its limits,
+  the effort levels it takes, its price at each supplier, its public scores
+  and what it is good and bad at, each fact with its source and the day
+  somebody read it. It informs the person who picks a model and never
+  chooses a *route* itself; the *model tier* shown beside it comes from the
+  families list. *Avoid*: confusing it with a harness profile, which says
+  how one agent program is driven
+  ([design](design/agent-routing.md#model-profiles)).
 - **Route** — the agent, *complexity tier* and reasoning effort chosen for the
   implementer of one piece of work at its pickup; derived from the item's
   *work type*, size, *flag labels* and the *change-area catalog*'s flags and
@@ -2571,26 +2745,31 @@ make, use the entry's term instead.
   hosts the repositories and their pull requests, or an issue tracker) for
   what changed since it last looked, so a scheduled reader runs soon after a
   change rather than at its next full run, without the service having to
-  call in. Jig's dispatcher has one probe for each service, each on its own
-  timer and inside its *probe share*. The forge's makes one search a minute
-  by default over every repository it dispatches (one search for each forge account it reads them with, on a host serving several), and wakes only the ticks
-  of the repositories where a pull request was updated or its checks
-  changed, or, for a served pickup repository, an issue changed. Linear's asks each tracker scope the tick reads (one team, read
-  with one credential) once a minute by default whether an item it serves,
-  or a comment on one, changed, and wakes every repository of a scope that
-  did. A run with no change starts nothing.
-- **Sweep and what started a tick** — the sweep is the dispatcher's
-  scheduled tick, run by its timer over every repository, which catches what
-  a wake or a change probe missed. Each tick records what started it
-  (`startedBy`): `sweep`, `command` (a person or a script ran it), a change
-  probe by its service (`probe:forge`, `probe:linear`), the local loop (`local`), or a wake by
-  who asked for it (`wake:send`), several of them when several asked within
-  the wake's minute. Each launch keeps the value of the tick that started it,
-  never that of the tick that later saw it end.
-- **Sweep count** — the launches the sweep started over a week that no tick a
-  wake, a probe or the local loop started had already brought (read the
-  repository after the change and before the sweep). A low count is the
-  evidence a person needs to make the sweep's interval longer.
+  call in. On `main`'s retired standalone dispatcher (`v0.442.5`), Jig ran
+  one probe per service, each on its own timer inside its *probe share*: the
+  forge probe ran one search a minute by default over every dispatched
+  repository (one per forge account on a host serving several) and woke only
+  the ticks of repositories where a pull request, check, or served issue
+  changed; Linear's probe checked each served tracker scope once a minute
+  and woke every repository in a scope that changed, starting nothing when
+  nothing changed. On `hub-1.0`, the hosted hub replaces per-host probe
+  timers with webhook-driven intake and reconciliation loops.
+- **Sweep and what started a tick** — on `main`'s retired standalone
+  dispatcher (`v0.442.5`), the sweep was the scheduled tick run by its timer
+  over every repository to catch what a wake or a change probe missed. Each
+  tick recorded what started it (`startedBy`): `sweep`, `command` (a person
+  or a script ran it), a change probe by its service (`probe:forge`,
+  `probe:linear`), the local loop (`local`), or a wake by who asked for it
+  (`wake:send`), or several when multiple arrived within the wake's minute.
+  Each launch kept the value of the tick that started it rather than the
+  tick that saw it end. On `hub-1.0`, tick starter provenance and timer
+  sweeps are retired with `plugin/dispatch/`.
+- **Sweep count** — on `main`'s retired standalone dispatcher (`v0.442.5`),
+  the count of launches the sweep started over a week that no wake, probe,
+  or local-loop tick had already brought (reading the repository after the
+  change and before the sweep), used as evidence for lengthening the host
+  timer's sweep interval by hand. On `hub-1.0`, the hosted hub replaces host
+  timer sweeps with webhook-driven intake and fixed reconciliation loops.
 
 - **Plugin** — an installable bundle of skills and other agent extensions
   that an agent tool loads in every session. Jig ships its skills and
@@ -2670,15 +2849,15 @@ make, use the entry's term instead.
   it lets through, and the plugin's heartbeat. The plugin refuses a launch
   into an admitted worktree; gc keeps a worktree with a recent marker, and
   trusts the guard only while the heartbeat is fresh
-  ([plugin/gc/README.md](plugin/gc/README.md#the-launch-guard-record)).
+  ([packages/harness/src/gc/README.md](packages/harness/src/gc/README.md#the-launch-guard-record)).
   *Avoid*: guard record, Orca guard record.
 - **Forge claim** — a comment a script posts on a pull request to say "this
   is mine to do" (a driver taking over a drive, a run following up a merge,
   a driver announcing a head safe to merge), carrying a *record envelope*
   whose key names what it claims. Every kind is posted, read back and
-  decided by one module (`plugin/shared/records/forge-claims.ts`) under one
+  decided by one module (`packages/harness/src/shared/records/forge-claims.ts`) under one
   rule: of the trusted claims on one key, the earliest comment wins (a
-  takeover claim whose owner never acted lapses after the lease window), and
+  takeover claim whose owner never acted lapses after the [lease window](#lease-window)), and
   a later claimant stands down. The forge cannot create
   a comment only if none exists, so the claim is read back after posting and
   checked again before each act it guards
@@ -2703,22 +2882,12 @@ make, use the entry's term instead.
   history rows and board, so each is written once. They coordinate launches
   and never authorize an act a person takes
   ([plugin/RECORDS.md](plugin/RECORDS.md)).
-- **Component (of the `jig` command)** — one of the machine-level tools the
-  plugin's `jig` command joins into one command line: resource collection
-  (`jig gc`) and the *dispatcher* (`jig dispatch`). Each defines its command
-  beside its code, and `jig` combines them, so help and shell completion
-  cover every component the same way; each also implements one interface
-  the *lifecycle verbs* act through. A component is a program that runs,
-  unlike Jig's practice modules, which are documented practices.
-- **Lifecycle verb (of the `jig` command)** — a command that acts the same
-  way on every *component* of the `jig` command, rather than doing one
-  component's own work: `jig install`, `jig uninstall`, `jig upgrade`,
-  `jig doctor`, `jig status`, `jig receipts` and `jig run`. With no
-  component named, it acts on all of them, except that `jig install` and
-  `jig run` leave out a component whose opt-in is missing, `jig receipts`
-  always names one component, and `jig upgrade` names none: it updates the
-  plugin itself, then refreshes every installed job. Each component's own
-  work stays under its name (`jig gc --collect`).
+- **Lifecycle verb (of the `jig` command)** — a command of the *standalone
+  harness*'s `jig` command that keeps the installed set and the command itself
+  in place rather than doing a tool's work: `jig install`, `jig uninstall`,
+  `jig upgrade` and `jig doctor`. Machine tools such as resource collection
+  (`jig gc`) are commands of the same harness. The plugin has no `jig`
+  command.
 - **Type guard** — a function that checks at run time that a value has a
   given shape, and tells the type checker so when it does. Data read from
   outside the program (JSON, a configuration file) is checked by one before
@@ -2739,7 +2908,7 @@ make, use the entry's term instead.
   Jig is built toward one; the merge stays a person's.
 - **Provisional decision** — a decision an agent takes under the `wide`
   *autonomy level* because nobody is there to ask, marked as such where it
-  is taken and listed first in the morning report, so a person can reverse
+  is taken, so a person can reverse
   it before the merge. Under `wide`, a drive that parked re-arms once every
   unanswered item is provisionally decided, where the item's class allows
   it ([configuration](plugin/CONFIGURATION.md#autonomy)).
@@ -2765,13 +2934,20 @@ make, use the entry's term instead.
   `Added`, `Removed` and `Fixed`, and every entry one line with a reference
   to the change and its authors (which a project with one contributor may
   leave out).
-- **Ruleset** — GitHub's set of rules for a branch or tag (a pull request
+- <a id="ruleset"></a>**Ruleset** — GitHub's set of rules for a branch or tag (a pull request
   required, checks that must pass, no force pushes), with a list of
   *bypass actors*: the people, teams or apps allowed past the rules. The
   older branch protection grants its exceptions one rule at a time (who may
   push, who may skip the required pull request); a ruleset's bypass actor
   passes every rule in that ruleset, so rules an actor must not pass go in a
   ruleset that does not name it.
+- <a id="ruleset-attestation"></a>**Ruleset attestation** — an operator's
+  recorded statement that nobody may bypass a GitHub *ruleset*: the ruleset's
+  number and the time of its last edit, written down after reading its bypass
+  list with a credential that may edit it. GitHub hides that list from every
+  other credential, so a reader of a [source binding](#source-binding)
+  registry relies on the attestation instead. It stops counting once the
+  ruleset shows a later edit. See [the GitHub registry](packages/hub/src/core/source-bindings/README.md#who-may-bypass-the-ruleset).
 - **GitHub App** — an identity an organization creates for automation, with
   only the permissions it is given and on only the repositories it is
   installed on. A workflow mints a token for it that lasts an hour, so no
@@ -2790,21 +2966,50 @@ make, use the entry's term instead.
   permissions, whether it has a webhook) that GitHub turns into a new App
   when a person posts it, so the App is created with exactly the
   permissions written down rather than ones picked by hand.
-- **Web app manifest** — a small JSON file a page names so a phone's browser
+- <a id="web-app-manifest"></a>**Web app manifest** — a small JSON file a page names so a phone's browser
   can offer to install it as an app: it gives the app's name, start address,
   colours and icons. Unrelated to an *App manifest*, which describes a
   *GitHub App*.
-- **Maskable icon** — an app icon drawn to fill a full square, with its mark
+- <a id="maskable-icon"></a>**Maskable icon** — an app icon drawn to fill a full square, with its mark
   kept near the middle, so a launcher that crops icons to its own shape (a
   circle, a rounded square) does not cut the mark off.
 - **Forced colours** — an operating system's high-contrast mode, in which
   the browser replaces a page's colours with a few system colours the
   person chose. A page that tells things apart only by colour loses the
   difference there, so it keeps shapes and borders that still show.
-- **Service worker** — a script a browser starts on demand, apart from the
-  page itself, to handle events such as requests when the network is gone;
-  the browser stops it whenever it has nothing to handle. The
-  dashboard installs none, so an installed copy needs the network.
+- <a id="indexeddb"></a>**IndexedDB** — the database a browser gives each
+  site for its own pages, written in transactions that either finish or leave
+  nothing. Relay keeps its last confirmed list of work there so that a page
+  started again shows it at once; the browser may remove it under storage
+  pressure, and Safari removes it after 7 days of browsing without a visit
+  unless the page is installed.
+- <a id="service-worker"></a>**Service worker** — a script a browser starts on demand, apart from the
+  page itself, to handle events such as network requests when offline or
+  incoming push messages; the browser stops it whenever it has nothing to
+  handle. Relay registers a cache-safe worker on tokenless secure origins that
+  caches only icons and immutable content-hashed static files, bypasses every
+  page, feed, API call and credential, can be switched off permanently from the
+  Hub, and shows a plain offline notice when the Hub is unreachable.
+- <a id="progressive-web-app-pwa"></a>**Progressive Web App (PWA)** — a web application with a *web app manifest*,
+  launcher icons and a *service worker* that a phone or desktop browser can
+  install onto the home screen in its own window without an app store.
+- <a id="web-push"></a>**Web Push** — a browser standard that lets a server wake a subscribed
+  device's *service worker* through the browser vendor's push service (Apple,
+  Google or Mozilla) to show native notifications without a native app binary
+  or a central push relay.
+- <a id="vapid-voluntary-application-server-identification"></a>**VAPID (Voluntary Application Server Identification)** — a per-hub
+  asymmetric key pair (ECDSA P-256) used to sign *Web Push* requests so each
+  self-hosted hub authenticates directly to browser push services without
+  shared publisher credentials.
+- <a id="dns-pinning"></a>**DNS pinning** — resolving a remote host name once,
+  checking every returned IP address against egress rules (blocking loopback,
+  private, link-local, carrier-grade NAT and cloud metadata ranges), and
+  opening the TLS socket directly to that checked IP with Server Name
+  Indication (SNI) verification so a second lookup cannot rebind the connection
+  to an internal address.
+- <a id="content-security-policy-csp"></a>**Content Security Policy (CSP)** — a browser response header telling the
+  page which scripts, workers, connections, frames and manifests it is
+  allowed to load, so injected content cannot run code or leak credentials.
 - **Release pull request** — a pull request holding a release step's
   commit (the changelog section and the moved version), regenerated by CI
   after each merge and merged by a person, for a repository whose
@@ -2820,15 +3025,6 @@ make, use the entry's term instead.
   its updates, where a pinned version receives none. npm's dist-tags
   (`latest`, `next`) are channels; Jig's plugin has `latest` and `stable`
   ([plugin/README.md](plugin/README.md#release-channels)).
-- **Scheduled upgrade** — the plugin update a machine's timers make on
-  their own: before collection's run and each dispatcher tick, the job's launcher has the
-  installed plugin copy update the plugin on the *release channel* the
-  machine follows, at most once per interval whichever timer fires first,
-  then runs the job on the copy now installed. A pinned machine and one
-  that opted out receive nothing; the receipt of each job that runs says what
-  the upgrade came to; a job refused for a copy that is not a *released copy*
-  writes no receipt, and `jig doctor` reports the refusal
-  ([plugin/README.md](plugin/README.md#automatic-updates)).
 - **Git tree id** — the hash git gives what it records of a folder: each
   file's path, git mode (a plain file, an executable one by its owner's
   execute bit, or a symbolic link) and bytes, so changing any of those changes
@@ -2838,10 +3034,7 @@ make, use the entry's term instead.
   the agent tool's `jig` marketplace holds: its git tree id equals the
   `plugin` folder of the marketplace clone's current commit (a *release
   channel* commit, the tag a pin names, or `main`) or of a commit in the clone
-  that records the copy's version, which no rollback has withdrawn. A
-  scheduled job's launcher runs only a
-  released copy and refuses any other with a named reason
-  ([plugin/MECHANISMS.md](plugin/MECHANISMS.md#the-jig-command-and-its-timers)).
+  that records the copy's version, which no rollback has withdrawn.
 - **Trusted publishing** — publishing to a package registry without a
   stored token: the registry is told once which repository and workflow may
   publish a package, the publishing job proves it is that workflow with a
@@ -2955,7 +3148,7 @@ make, use the entry's term instead.
   [plugin/EXTENDING.md](plugin/EXTENDING.md#issue-tracker) lists what
   still assumes Linear. Adapters for Linear, GitHub
   Issues and Jira are built.
-- **Governed transport** — the one module through which Jig's code calls
+- <a id="governed-transport"></a>**Governed transport** — the one module through which Jig's code calls
   one outside system: a *forge*, an issue tracker, a reflection store. It
   reuses an answer it holds before it sends, asks the machine's *budget
   record*, bounds what one call can cost (a deadline, a page size on every
@@ -2977,7 +3170,7 @@ make, use the entry's term instead.
   transport* asks it before each request and tells it what each answer
   said; the dispatcher's own reads keep to a share of each limit
   (`outbound_share`,
-  [configuration reference](plugin/CONFIGURATION.md)).
+  [configuration reference](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#the-machines-dispatch-file)).
 - **Cost ledger** — the record of what Jig's calls to outside systems
   cost: for each hour, system, credential, named operation and caller, the
   requests sent, the cost in the system's own unit (a tracker's complexity
@@ -3038,7 +3231,7 @@ make, use the entry's term instead.
   not admitted. Its *spend cap* is enforced and a provider's refusal parks
   the account by its class: until the reset for a rate limit, until the next
   day for credit that is spent
-  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#provider-accounts),
+  ([plugin/CONFIGURATION.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#provider-accounts),
   [design/provider-accounts.md](design/provider-accounts.md)).
 - **Compatible provider profile** — a machine-file declaration that adds a
   named provider route for an Anthropic Messages or OpenAI Responses
@@ -3047,7 +3240,7 @@ make, use the entry's term instead.
   them. This is a protocol and host pin, not a *harness profile* or a
   *transport profile*. A compatible-profile account is configured, not
   admitted until its harness request path can refuse cross-host redirects
-  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#compatible-provider-profiles)).
+  ([plugin/CONFIGURATION.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#compatible-provider-profiles)).
 - **Credential reference** — the name of a secret in a store, such as
   `op://Vault/item/field`, written in configuration where the secret itself
   would otherwise go. A command the host configures turns the reference
@@ -3090,17 +3283,109 @@ make, use the entry's term instead.
   pass, the name a model has there, what a launch carries, what a run cost
   and how a stop is classified
   ([ADR-0026](docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)).
-  Claude Code, Codex and OpenCode are behind that interface today; the
-  skills' harness-neutral wording is planned. Not the *session
-  runtime*, which says where a session runs and not which program runs in
-  it.
+  The plugin's [*pass registry*](#pass-registry) lists Claude Code, Codex
+  and OpenCode. The standalone harness runs the native Antigravity CLI
+  through its own adapter. The *session runtime* says where a session runs.
+
+<a id="pass-registry"></a>
+
+- **Pass registry** — the plugin's registry of *agent harnesses*
+  (`plugin/shared/agent-harness`), which lists the harnesses a pass can run
+  on. Native Antigravity runs through the standalone harness and has a
+  separate [*admission*](#antigravity-admission) path.
+
+<a id="personal-seat"></a>
+
+- **Personal seat** (named seat, eligible seat) — the named user's own
+  Antigravity seat. The dispatcher's admission fixture requires a grant
+  that covers the attempt's deadline.
+  The **personal-seat billing route** assigns the run to that seat. API-key,
+  gateway and shared-account routes stay distinct.
+
+<a id="attempt-ledger"></a>
+
+- **Attempt ledger** — an in-memory record of the *dispatcher's* attempts,
+  used in fixtures and replay. Within one ledger instance it blocks
+  duplicate launches and requires reconciliation when an earlier attempt's
+  outcome is uncertain.
+
+<a id="antigravity-admission"></a>
+
+- **Antigravity admission** — the *dispatcher* fixture's decision about one
+  workload attempt on a [*personal seat*](#personal-seat). The fixture
+  checks the request and its seat grant, and returns a decision and diagnostics.
+  gc's [*Admission*](#admission) is a claim on a worktree in the *launch guard
+  record*.
+
+<a id="standalone-harness"></a>
+
+- **Standalone harness** — the `jig` program installed once on a machine,
+  apart from the *plugin* and with its own releases, to carry out work orders
+  for the *dispatcher*, to run a skill for a person on work no hub manages and
+  to run the scripts of the skills that have moved out of the plugin.
+  Such a run needs no *marketplace*, dispatcher or hub. The plugin's launcher starts
+  it only after checking it against the *installation record*. No release is
+  published yet. Not the *agent harness*, which runs the model
+  ([how it is found and checked](plugin/README.md#the-standalone-harness)).
+
+<a id="release-manifest"></a>
+
+- **Release manifest** — the signed file that says what one tested release
+  consists of: the *digest* of the *standalone harness* for each platform, the
+  operations it offers, and the one *plugin* version each agent tool was tested
+  with. The signature proves who released it and that nothing in it changed
+  since. Unrelated to a *workspace manifest* or a plugin's own manifest
+  ([its form](plugin/RECORDS.md#the-standalone-harness-installation)).
+
+<a id="installation-record"></a>
+
+- **Installation record** — the file the *standalone harness*'s installer
+  leaves in the user's own folder after checking a *release manifest*'s
+  signature. It says where the harness, the manifest, the agent tools and Git
+  are, and which *digests* the harness and the manifest must have. A start
+  that does not match it is refused
+  ([its form](plugin/RECORDS.md#the-standalone-harness-installation)).
+
+- **Installed set** — what one *installation record* pins together: the
+  *standalone harness*'s program, its *release manifest*, and each agent tool's
+  program and plugin copy. A *signed successor* is a release signed with the
+  same key and a higher sequence number; `jig upgrade` installs nothing else
+  over an installed set.
+- **Harness machine files** — the files outside the *installed set* that name
+  its program and that every install and upgrade refreshes: the collection
+  job, the `jig` command with its launcher copy, and the Codex turn-budget
+  hook. Not the [machine file](plugin/CONFIGURATION.md#the-machines-dispatch-file),
+  a person's own configuration.
+
+<a id="attempt-record"></a>
+
+- **Attempt record** — the file the *standalone harness* keeps while one
+  attempt of a managed work order is under way: which harness runs it, the
+  mark its processes carry and its temporary directory. A record whose harness
+  is gone names an attempt that was cut off, so what it left can be ended
+  ([how](packages/README.md#when-the-harness-is-killed)).
+
+<a id="attempt-guard"></a>
+
+- **Guard (of an attempt)** — a second process of the *standalone harness*
+  that waits beside one attempt and ends the agent and what it started when
+  the harness itself is killed
+  ([how](packages/README.md#when-the-harness-is-killed)).
+
+<a id="spki-der"></a>
+
+- **SPKI DER (SubjectPublicKeyInfo in the Distinguished Encoding Rules)** —
+  the standard binary form of a public key: its algorithm, then the key. The
+  *installation record* keeps the release key in it, written as base64. A PEM
+  file (`-----BEGIN PUBLIC KEY-----`) holds the same bytes between its first
+  and last lines.
 - **Spend cap** — the amount of money per day against which the
   *dispatcher* admits a *provider account*'s launches, with an optional
   ceiling for one run. A launch the day's remaining amount does not cover
   is refused before it starts, and the cost the harness reports goes into
   the *cost ledger*. It bounds what is admitted, and a pass that finishes
   over its reservation is not stopped
-  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal),
+  ([plugin/CONFIGURATION.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal),
   [design/provider-accounts.md](design/provider-accounts.md)).
 - **Usage window** — a span of time over which a flat-rate plan's vendor
   bounds its use, refilled whole when the window resets: an OpenCode Go plan
@@ -3162,6 +3447,8 @@ make, use the entry's term instead.
   runs. Jig's assigns the issue to whoever opened it, saves the whole
   issue to a file the agent reads, chooses the repository from the issue's
   label and opens a workspace for the agent through a *workspace provider*.
+  It left with the `hub-1.0` cutover and lives on `main`. Not the
+  plugin's launcher, which starts only the *standalone harness*.
 - **Workspace runtime** — the app or terminal tool that creates an agent's
   workspace, usually a git *worktree*, and runs the agent session in it.
   Jig's practices name none; its tooling targets Herdr first and also
@@ -3173,19 +3460,16 @@ make, use the entry's term instead.
 - <a id="workspace-provider"></a>**Workspace provider** — the part of the *launcher* that opens the agent's
   workspace in one *workspace runtime*. Providers differ only in that last
   step, so adding one does not change the rest of the launcher; which exist
-  and which are planned is in the
-  [launcher's README](tools/launcher/README.md#providers).
-- **Dispatcher** — the program that starts the stages of the execution
-  line with nobody at the keyboard: a pickup for an item assigned to the
-  *factory identity*, a restart of a stopped review drive, the follow-up
-  after a merge. It runs as a *tick* on a timer, starts sessions through a
-  *session runtime*, and never merges or answers a parked question. It
-  reports every stage, restarts stopped drives and tells a person about
-  each stop only a person settles today, and starts pickups and follow-ups
-  where its *session runtime* can bind a session to the account it bills;
-  the rest is [ROADMAP.md](ROADMAP.md) item 33. It is Jig's first
-  *control plane*.
-- **Tick** — one run of the *dispatcher*: read the tracker, the pull
+  and which are planned is in the launcher's README on `main`.
+- **Dispatcher** — on `main`'s retired release (`v0.442.5`), the standalone
+  program that started the stages of the execution line with nobody at the
+  keyboard: a pickup for an item assigned to the *factory identity*, a
+  restart of a stopped review drive, and the follow-up after a merge. It ran
+  as a *tick* on a timer, started sessions through a *session runtime*, and
+  never answered a parked question. It was Jig's first *control plane*. On
+  `hub-1.0` branch, the [host dispatcher](packages/hub/README.md#run-work-on-a-host)
+  claims offers from the Hub, runs them and publishes their results.
+- **Tick** — one run of the standalone *dispatcher* in `v0.442.5`: read the tracker, the pull
   requests' drive ledgers and the running sessions, work out which stages
   are wanted and not running, report them, and start them only when told
   to. What is wanted comes from those records alone; the dispatcher keeps
@@ -3228,6 +3512,13 @@ make, use the entry's term instead.
 - **Slot** — one session the *dispatcher* may hold on a subscription
   account at once. Each account has a cap of slots (two by default); a
   *launch record* that is pending, running or unknown holds one.
+- <a id="stage-cap"></a>**Stage cap** — in `v0.442.5`, the
+  [`accounts[].stage_caps` limit](plugin/CONFIGURATION.md#the-machines-dispatch-file)
+  on the slots one stage can hold on an account, alongside
+  `max_per_account`. A cap of zero holds out that stage. The standalone
+  dispatcher counted launch records by stage. It counted a takeover or a
+  live driver with no record under `rearm`. A takeover and the record it
+  replaced on the same account counted once under the original stage.
 - <a id="slot-pool"></a>**Slot pool** — a proposed limit on how many
   sessions participating hosts can run together on one account. The
   *hub* knows the pool by a name independent of the account's credentials.
@@ -3264,7 +3555,7 @@ make, use the entry's term instead.
   it suggests, and a cause when it fell short: a `closing-report/v1`
   record that holds conclusions, never output. A pickup's, a follow-up's or
   the *steward*'s *headless pass* writes it as its last act through
-  `jig dispatch report`, which keeps it on the launch record and its fields
+  `main`'s release `jig dispatch report`, which keeps it on the launch record and its fields
   on the run's row of the outcome log; for a drive, whose last pass cannot
   know it is last, the driver writes it when the drive stops, from its own
   stop and the last *round report*, and the dispatcher's wrapper records
@@ -3286,7 +3577,7 @@ make, use the entry's term instead.
   it is removed seven days after that cause is recorded, and at the latest
   after the host's receipts retention. Jig keeps none for a run that
   reported, and never deletes the vendor's own files
-  ([plugin/README.md](plugin/README.md#the-closing-report)).
+  ([plugin/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/README.md#the-closing-report)).
 - **Process runtime** — a *session runtime* that runs a *headless pass* as
   a plain managed process in a git worktree Jig opens itself, with no
   terminal and no desktop app, through the host's service manager. It runs
@@ -3305,7 +3596,7 @@ make, use the entry's term instead.
 
 - **Attach and take-over (of a dispatched run)** — what a person does to a
   run the *dispatcher* started on the *process runtime*, from any shell on
-  the host with `jig dispatch attach <record> [--take-over]`. **Attaching**
+  the host with `main`'s release `jig dispatch attach <record> [--take-over]`. **Attaching**
   follows the run: it prints the run's worktree, account and stage, then
   its output until it ends, and leaving it leaves the run going. A
   **take-over** hands the run to the person: it first holds the run's pull
@@ -3323,21 +3614,20 @@ make, use the entry's term instead.
   (assigns it to itself and moves it to the in-progress state, refusing an
   item someone already holds), which keeps an item from being picked up twice
   in all but a race between two claims, which the dispatcher reports.
-- **Stalled pickup** — an item the *factory identity* or a pickup for a
-  *served person* claimed (in its
-  in-progress state) that has had no running session for longer than the
-  repository's `dispatch.stalled_after`. The identity's item counts when a
-  launch of this host or a claim marker took it, or always under
-  `dispatch.stalled_scope: assigned`. The *dispatcher* never starts it
-  afresh, since a second session would be a second implementer on a
-  claimed item. When the tree its pickup ran in still holds the work it
-  left (commits not pushed, edits not committed, or no result recorded),
-  the dispatcher relaunches that pickup once per head in that same tree to
-  push and record it (`dispatch.stalled_relaunch`); otherwise it reports
-  the stall and a person settles it. An item whose pickup already
-  opened its pull request is finished work, not a stall: when an open pull
-  request from the branch of the dispatcher's launch of it links it, the
-  dispatcher moves it to its `pr_open` state.
+- **Stalled pickup** — on `main`'s retired standalone dispatcher (`v0.442.5`),
+  an item the *factory identity* or a pickup for a *served person* claimed
+  (in its in-progress state) that had no running session for longer than the
+  repository's `dispatch.stalled_after`. The identity's item counted when a
+  launch of that host or a claim marker took it, or always under
+  `dispatch.stalled_scope: assigned`. The standalone *dispatcher* never
+  started it afresh; when the tree its pickup ran in still held the work it
+  left (commits not pushed, edits not committed, or no result recorded), it
+  relaunched that pickup once per head in that same tree to push and record
+  it (`dispatch.stalled_relaunch`), and otherwise reported the stall for a
+  person to settle (or moved the item to `pr_open` once an open pull request
+  from the launch branch linked it). On `hub-1.0`, the hosted hub recovers
+  stalled attempts through lease expiry in Hub eligibility and does not read
+  `dispatch.stalled_relaunch` or reuse local trees.
 - **Double claim** — an item more than one running session works on at
   once: two workspaces, or a workspace beside a launch the *dispatcher*
   still holds for another one. The dispatcher reports it and starts
@@ -3354,14 +3644,7 @@ make, use the entry's term instead.
   pull request 456. Nobody declares one. It is resolved from the records
   the line keeps (the tracker claim, the *drive ledger*, the *launch
   record*), so it stays the same across every session that holds the
-  station and still answers when none does. `jig ask` reads an address and
-  `jig send` writes a request to one.
-- **Operator** — the skill a person talks to about the line,
-  `/jig:operator`. It turns a sentence ("what is waiting on me") into
-  `jig ask` and `jig send`, sends a person's command only on their
-  instruction and after showing what it would write, and holds no state of
-  its own, so any session on any machine can be the operator. *Avoid:*
-  orchestrator, lead agent.
+  station and still answers when none does.
 - **Carried item** — a claimed item no session holds that an open pull
   request of its own repository carries: the line links the pull request to
   the item, and the pull request has a drive, whatever its state (live,
@@ -3376,20 +3659,20 @@ make, use the entry's term instead.
   An item already in the tracker's pull-request-open state, or with a move
   to it still to make, keeps its existing handling and is not reported as
   carried.
-- **Dispatch dashboard** — the page a person watches and steers the
-  execution line from, and the process that serves it. Today
-  `jig dispatch dashboard` serves one host's *dispatcher*: what is safe to
-  merge, what waits on the person, what runs and what is queued. Planned:
-  each *piece of work* on a card, a page per piece of work with its thread,
-  and a chat with the *operator* that explains and drafts and never sends.
-  Each machine serves its own. A host's dashboard answers reads only, on
-  its loopback address, and its page's Send posts a parked decision's
-  answer from the person's browser with a token kept there; a laptop's serves the page to any browser, Orca's
-  among them, and shows every host through the *hub*'s *source feed*. It
-  keeps no copy of the line, only the person's conversation with the
-  operator, and nothing the line does waits on it
+- **Dispatch dashboard** — on `main`'s retired release (`v0.442.5`), the
+  page a person watched and steered the standalone execution line from, and
+  the process that served it (`jig dispatch dashboard`). Its source and
+  command remain only on `main`'s release and have left the `hub-1.0`
+  branch, where Relay replaces it. The retired page showed one host's
+  *dispatcher*: what was safe to merge, what waited on the person, what ran,
+  what was queued, and (in its Capacity view) account quota and roles. Each
+  machine served its own read-only loopback dashboard, and its page's Send
+  posted a parked decision's answer from the person's browser with a token
+  kept there; a laptop could serve the page to any browser, Orca's among
+  them, and show hosts through a *source feed*. It kept no copy of the line,
+  and nothing the line did waited on it
   ([ADR-0013](docs/adr/ADR-0013-records-not-a-daemon.md)). Not the *shared
-  control plane*, which would serve many hosts. See
+  control plane*. See
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md).
 - **Piece of work** — what the *dispatch dashboard* shows as one card and one thread: a
   tracker item, the pull request it opens and that pull request's
@@ -3414,10 +3697,8 @@ make, use the entry's term instead.
   in one place on every card of a view, and a tap anywhere on the card that
   is not a link, a button or a field.
 - **QR code** (quick response code) — a square barcode a phone camera can
-  scan to open an address. `jig dispatch dashboard --access` draws one of
-  the *dispatch dashboard*'s private, token-free front address
-  ([plugin/phone-access.md](plugin/phone-access.md)); scanning transfers the
-  address and does not authenticate the reader.
+  scan to open an address; scanning transfers the address and does not
+  authenticate the reader.
 - **Secure context** — a page environment the browser considers trustworthy,
   normally because it was delivered over an encrypted web connection or
   from the browser's own loopback address. Browser APIs such as the
@@ -3437,14 +3718,12 @@ make, use the entry's term instead.
   its *act route*, where the host's owner turns that on; otherwise a front
   does not let the dashboard write. See
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md#a-front-on-a-private-network).
-- **Act route** — the *dispatch dashboard*'s guarded way to take a
-  person's command through its *private-network front* and hand it to
-  `jig send`, which writes it: off unless the machine file sets
-  `dashboard.acts`, only on the dashboard's private socket, only for a
-  listed tailnet login on a device the tailnet's grant names, a dry run's
-  plan first and the send confirmed against that plan's digest. Every act
-  and refusal is a line in its act log; an answer it sends is marked
-  `via: "hub"` and is never an *attested class*'s answer
+- <a id="act-route"></a>**Act route** — the *dispatch dashboard*'s guarded way to take a
+  person's command through its *private-network front*: off unless the
+  machine file sets `dashboard.acts`, only on the dashboard's private
+  socket, only for a listed tailnet login on a device the tailnet's grant
+  names. This release carries no command for it to run, so it refuses every
+  act with that reason, and every refusal is a line in its act log
   ([ADR-0019](docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md#the-act-route)).
 - **WebAuthn** — the browser standard for asking a credential on a device or
   security key to authenticate a person. Local verification can require the
@@ -3463,17 +3742,16 @@ make, use the entry's term instead.
   encryption scheme that also detects changed ciphertext. Each encryption
   under a key needs a fresh nonce, a value used only once.
   See [the unlock design](design/priorities-and-overview.md#phone-unlock-and-browser-evidence).
-- <a id="hub"></a>**Hub** — Jig's *shared control plane*: one service that enrolled hosts
-  call, a *portable core* run by an *adapter* (`jig hub serve`, a Bun
-  process with SQLite). The released plugin can dispatch independently.
-  In proposed *managed mode* the Hub schedules automation. Compare
-  [architecture and authority](docs/architecture/hub.md).
+- <a id="hub"></a>**Hub** — Jig's *shared control plane*. It reconciles source facts,
+  schedules managed work and records authority for launches and writes.
+  Outside managed scope the local harness runs independently. See
+  [Hub architecture and access](docs/architecture/hub.md).
 - <a id="hub-instance"></a>**Hub instance** — one independently trusted
   *hub* with a stable identity, its own keys, permissions and data.
   A **deployment** is the infrastructure running it. Moving a hub to
   another machine can preserve the instance. See the [proposed
   boundary](design/hub-data.md#instance-boundaries).
-- <a id="managed-mode"></a>**Managed mode** — the proposed way to automate
+- <a id="managed-mode"></a>**Managed mode** — the Hub's way to automate
   dispatch. One *hub* schedules the work. The host decides whether
   it can run each task. The host needs current authority to admit a new
   launch or write. See [the hosted hub](design/hosted-hub.md).
@@ -3489,6 +3767,36 @@ make, use the entry's term instead.
   number that identifies which coordinator may schedule a repository's
   work in the [hosted hub proposal](design/hosted-hub.md). A handover or
   restore must exclude attempts from earlier generations.
+- <a id="source-binding"></a>**Source binding** — the record of who may
+  publish to a repository or tracker namespace: people working locally with
+  no hub, or one *hub instance* at an *authority generation*. The hub keeps it
+  in its own store, or, for an owner who wants more protection, reads it from a
+  [binding registry](#binding-registry). Publication entry points must verify it
+  before publishing when they integrate the registry. See [who may publish](design/hosted-hub.md#who-may-publish).
+- <a id="binding-registry"></a>**Binding registry** — a protected Git
+  repository of a source's owner that says which hub works each source. Its
+  history can only grow, and it is outside every checkout and every hub, so a
+  second hub or an old backup reads there that a source is not its own. It is
+  optional. See [tighten security later](packages/hub/README.md#tighten-security-later).
+- <a id="checkpoint"></a>**Checkpoint** — a signed `checkpoint.json` at
+  the root of a protected [source-binding](#source-binding) registry. It
+  records every subject and the namespace declaration at `atCommit` in
+  canonical JSON and names the preceding checkpoint by its digest when
+  one exists. A verified checkpoint bounds the history a reader must walk
+  to the commits after it. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
+- <a id="checkpoint-authority"></a>**Checkpoint authority** — the registry
+  owner's trusted [Ed25519](#ed25519) keys for signing a [checkpoint](#checkpoint).
+  The reader gets the public keys through its trusted `checkpointKeys`
+  configuration and checks the signer against that list. See the
+  [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
+- <a id="continuity-proof"></a>**Continuity proof** — the checks that let a
+  reader start at a [checkpoint](#checkpoint) and reach the same binding
+  as a reader walking history from the registry root. The signer checks
+  the history before signing. The reader verifies the signature, the
+  checkpoint's placement and ancestry, its link to the previous checkpoint,
+  the tree it records, and the append-only history after it. A reader
+  with a remembered head also checks that the head is still in that
+  history. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
 - <a id="rollout-generation"></a>**Rollout generation** — the increasing
   number the [hosted hub](design/hub-rolling-upgrades.md) keeps per fleet
   for one rolling upgrade batch. A switch or competing operator must
@@ -3498,13 +3806,11 @@ make, use the entry's term instead.
   the last verified revocation check against its operator-configured bound
   in the [rolling upgrade proposal](design/hub-rolling-upgrades.md). When
   it runs out, managed authorization expires until a fresh check succeeds.
-- <a id="relay"></a>**Relay** — the proposed hosted Hub dashboard. It
-  shows work, merge evidence, decisions and fleet health within the
-  viewer's grants. See [the hosted design](docs/architecture/hub.md#hosted-design).
-- <a id="effect-admission"></a>**Effect admission** — the proposed Hub's
-  durable decision to allow one specific process launch or write. The
-  decision consumes permission even if the caller loses the reply.
-  See [admission and handoff](docs/architecture/hub.md#admission-for-each-launch-or-write).
+- <a id="relay"></a>**Relay** — the hosted Hub dashboard. It shows work,
+  decisions, merge evidence and fleet health within the viewer's grant.
+- <a id="effect-admission"></a>**Effect admission** — the Hub's durable
+  decision to permit a specific launch or write. See [admission and
+  handoff](docs/architecture/hub.md#admission-for-each-launch-or-write).
 - <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one
@@ -3523,6 +3829,13 @@ make, use the entry's term instead.
   a standard for issuing and verifying short-lived credentials for these names.
   **SPIRE** (SPIFFE Runtime Environment) is one implementation that checks
   machines and processes before issuing credentials.
+- <a id="usable-slots"></a>**Usable slots** — how many agents a host can
+  run at once under its current local limits, including agents already
+  running. See [host scheduling](design/hub-hosts-as-capacity.md#scheduling).
+- <a id="execution-place"></a>**Execution place** — what an enrolled host
+  starts one agent in, such as an isolated process. Future candidates include a container,
+  a virtual machine and a task on a cluster. The host holds the lease and
+  the right to publish. Access for the run follows the host's policy. See [hosts as capacity](design/hub-hosts-as-capacity.md#where-work-runs).
 - <a id="agent-executor"></a>**Agent Executor (AX)** — a system that prepares
   workspaces and runs isolated tasks on a cluster. The [identity study](design/hub-workload-identity-research.md)
   considers it for future use.
@@ -3674,7 +3987,7 @@ make, use the entry's term instead.
   under a *lease* that lasts 5 minutes and that the host renews about once
   a minute, and given to another host only once a *drain margin* after
   the lease passed. A host is granted at most the free slots its latest
-  `hello` declared. See [plugin/hub/README.md](plugin/hub/README.md#claims-and-leases).
+  `hello` declared. See [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md#claims-and-leases).
 - <a id="drain-margin"></a>**Drain margin** — the 60 seconds after a *hub
   claim* or *owner lease* passes during which its target stays the host's, so a host
   that stopped renewing stops acting before another host starts: the
@@ -3691,11 +4004,11 @@ make, use the entry's term instead.
 - <a id="owner-lease"></a>**Owner lease** — a renewable 5-minute grant to
   one enrolled host for a repository's owner duties. The host checks it
   before each effect and leaves a *drain margin* for effects to finish
-  before a successor can start. See [repository owners](plugin/hub/README.md#repository-owners).
+  before a successor can start. See [repository owners](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md#repository-owners).
 - **Owner release proof** — a signed, time-limited designation that lets one
   enrolled host perform a repository's owner duties while the hub is offline.
   The dispatcher verifies it against its enrollment, credentials and private
-  release state before each effect. See [repository owners](plugin/hub/README.md#repository-owners).
+  release state before each effect. See [repository owners](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md#repository-owners).
 - **Private release state** — owner-only state stored with a designated host's
   credentials that binds its *owner release proof* to the local enrollment.
   Losing it ends the proof's offline permission.
@@ -3711,7 +4024,7 @@ make, use the entry's term instead.
 - <a id="host-self-enrollment"></a>**Host self-enrollment** — enrolling a
   dispatcher host with a *hub* by proving the contributor's identity and
   repository write access through the hub's human sign-in flow instead of
-  waiting for a hub administrator to run `jig hub approve`. The hub verifies
+  waiting for a hub administrator to approve it. The hub verifies
   the contributor's repository write permissions, scopes the resulting *host
   credential* to those repositories, records the contributor as the host's
   owner and logs the enrollment in the audit trail. See
@@ -3759,9 +4072,9 @@ make, use the entry's term instead.
 - <a id="scim"></a>**SCIM (System for Cross-domain Identity Management)** — a
   standard REST protocol for automating user and group provisioning and
   deprovisioning from an enterprise directory.
-- **Ed25519** — a public-key signature system. The hub signs its replies with
+- <a id="ed25519"></a>**Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
-  enrollment.
+  enrollment. A *release manifest* is signed with such a key too.
 - **Server-sent events** — a one-way stream of messages from a server to a
   client over one held web request. The hub may offer it as one transport for
   the *change feed*.
@@ -3774,14 +4087,12 @@ make, use the entry's term instead.
   and Tailscale Funnel are two implementations.
 - **Resident job** — a scheduled job that runs until it is stopped rather
   than once per tick: its timer starts it again within a minute of it
-  exiting, and it exits when the installed plugin copy or its settings
-  change, so the timer starts it on the new copy. The *dispatch dashboard*'s
-  reader and `jig hub serve` run this way.
+  exiting, and it exits when the installed copy or its settings change, so
+  the timer starts it on the new copy. On `main`'s retired release
+  (`v0.442.5`), the *dispatch dashboard*'s reader ran this way.
 - **Container image** — a packaged filesystem and the command to run in
   it, which a container tool (Podman, Docker) runs as a process kept apart
-  from the host's other users and files. `jig install hub` builds the
-  *hub*'s image locally from the installed plugin copy and never pushes it
-  to a registry.
+  from the host's other users and files.
 - <a id="drizzle"></a>**Drizzle** — an object-relational mapper (ORM) for TypeScript: a
   library that declares database tables in code and builds typed queries
   against them, with drivers for SQLite, PostgreSQL and serverless
@@ -3792,6 +4103,19 @@ make, use the entry's term instead.
   directory have separate partitions. The [hosted proposal](design/hub-data.md#storage-and-retention)
   keeps all coordinated work for one instance in a shared work partition.
   Each operation runs in one partition, even if several share a database.
+- <a id="copied-snapshot-rows"></a>**Copied snapshot rows** — one way a
+  *hub* keeps a published snapshot stable: when a snapshot is published, the
+  read model joins the relational tables scope-first and copies each
+  authorized row body into `query_row`, and later pages read only that table.
+  The [storage design](design/hub-storage/README.md#choosing-a-snapshot-representation)
+  keeps it as the default over [pinned immutable versions](#pinned-immutable-versions).
+- <a id="pinned-immutable-versions"></a>**Pinned immutable versions** — the
+  other way: a snapshot stores the sort key, the row's identifier and its
+  version, and
+  a change writes a version row (typed sort keys and the body, version = work
+  sequence) that stays until the last snapshot pointing at it expires. The
+  [storage design](design/hub-storage/README.md#choosing-a-snapshot-representation)
+  compares it with [copied snapshot rows](#copied-snapshot-rows).
 - **In-flight read** — the row that lets one unit of the *hub*'s work at a
   time read a target (a pull request, an issue) through from its source: a
   unit takes it before reading, with a deadline 30 seconds away, and
@@ -3821,9 +4145,30 @@ make, use the entry's term instead.
   or running), each feed's age, each budget, each threshold the hub is
   held to (how late deliveries are applied, how slowly hosts are answered,
   how much it reads through and spends) and its optional sinks' last
-  results, with an overall class, the worst of them. Hosts, the dashboard
-  and `jig doctor hub` read it
-  ([plugin/hub/README.md](plugin/hub/README.md#observing-it)).
+  results, with an overall class, the worst of them. Hosts and the
+  dashboard read it
+  ([design](design/hub-observability.md)).
+- <a id="fleet-health"></a>**Fleet Health** — the Relay app's view of the
+  viewer snapshot's `health` summary and `host.capacity` pages. It shows
+  capacity, 24-hour token usage, account limits, [active holds](#hub-hold),
+  [degraded sources](#degraded-source) and [escalated effects](#escalated-effect)
+  within the viewer's access. An unreported reading appears as unknown.
+- <a id="hub-hold"></a>**Hub hold (active hold)** — an entry in
+  `health.hubCircuitBreakers.holds`. After an outbound call exhausts its
+  retries, the Hub's circuit breaker suspends calls in that scope and
+  records the cause, how long the hold has been active and when to probe
+  again. A due hold with an unknown result stays active until a validated
+  probe closes it.
+- <a id="degraded-source"></a>**Degraded source** — a source named in
+  `health.degradedSources[]`: a repository or tracker with a read that the
+  Hub still owes itself, that it cannot read now, or that it never listed to
+  the end. [Fleet Health](#fleet-health) shows it as degraded.
+  An empty list says that no source is short of facts only beside
+  `health.hubCircuitBreakers`, which a viewer without `health.read` does not
+  get.
+- <a id="escalated-effect"></a>**Escalated effect** — a Hub-managed effect
+  whose outcome needs a person to settle. The Hub counts these effects in
+  `health.escalatedEffects`.
 - **Percentile** — the value a given share of samples stays at or under:
   the 95th percentile of a latency is the time 95 of every 100 calls took
   at most, which, unlike an average, shows the slow tail a few calls meet.
@@ -3849,9 +4194,17 @@ make, use the entry's term instead.
   *notification channel* posts to one; it is the opposite direction of a
   *webhook*, which a system sends to a receiver.
 - **Chat bridge** — the one process that turns a person's click or command
-  in a team's chat into one `jig send` request. It runs inside the *hub* or
+  in a team's chat into one request to a station. It runs inside the *hub* or
   on a host that is not enrolled, connects out to the chat tool and listens
-  on no socket ([design/chat.md](design/chat.md)).
+  on no socket ([design/chat.md](design/chat.md)). The Hub's Slack bridge
+  uses [Socket Mode](#socket-mode) and looks up the caller's [chat-link](#chat-link).
+- <a id="socket-mode"></a>**Socket Mode** — the Slack connection mode in
+  which an app uses `apps.connections.open` to open an outbound WebSocket
+  and receive events and interactive actions without a listening endpoint.
+- <a id="chat-link"></a>**Chat-link** — a record in the Hub's
+  `event_record` directory family that links a Slack workspace user to a
+  verified forge login and a Hub principal. It records when the link
+  started and when it was revoked, if applicable.
 - **Device grant** — how a host enrolls in a *hub*: the host prints a short
   code, a person who administers the hub approves it, and the host receives a
   credential of its own, bound to the repositories and queues that person
@@ -3897,7 +4250,7 @@ make, use the entry's term instead.
   *source feed*: every repository, and what each host runs (accounts, slots,
   workspaces, paths, receipts). A viewer whose grant lists repositories reads
   their public facts only, and counts made from those
-  ([configuration](plugin/CONFIGURATION.md#the-hubs-settings-file)).
+  ([configuration](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/CONFIGURATION.md#the-hubs-settings-file)).
 - **Views API** — the protocol between the *dispatch dashboard*'s page and the server that
   serves it: a `hello` that names the protocol version, the viewer and each
   source's state; the reads that draw each view, Needs you and Running
@@ -3935,7 +4288,7 @@ make, use the entry's term instead.
   the workspace's comment and on the launch record, and a workspace the
   dispatcher creates is named by its first part (`⚙ dispatched · rearm
   #456`). A person may rename the workspace; the mark outlives the name,
-  so the morning report still lists the workspace as dispatched.
+  so the workspace still reads as dispatched.
 - **Run tab** — a terminal tab Jig opens in a workspace to run a drive or
   another stage of the line: one `drive-pr` arms a drive in, or one the
   *dispatcher* launches into. Jig records each one it opens. A run the
@@ -3974,17 +4327,19 @@ make, use the entry's term instead.
   (it means only "don't drive": a held pull request can still be ready to
   merge, and the tick adds it no state that promises the dispatcher will
   act).
-- **Readiness label (`jig:ready`)** — the merge signal: the label the
-  *dispatcher*'s *tick* grants a pull request from facts read on its head,
-  whatever route finished it (a drive that converged, or work finished by
-  hand): no conflict, every required check green, no unresolved review
-  thread, nothing waiting on a person, not a draft, the named reviewer
-  app's check on the head neither missing nor failed, and no drive
-  running. It is exactly the *dispatch board*'s Ready to merge, and it sits
-  beside the state label, so a pull request a drive finished carries
-  `converged` and `ready`. The tick withdraws it when a fact stops holding
-  (a push, a conflict, a failed required check, a new thread or park, a
-  return to draft); falling behind the base does not.
+- **Readiness label (`jig:ready`)** — on `main`'s retired standalone
+  dispatcher (`v0.442.5`), the merge signal label that the *dispatcher*'s
+  *tick* granted a pull request from facts read on its head, whatever route
+  finished it (a converged drive or work finished by hand): no conflict,
+  every required check green, no unresolved review thread, nothing waiting
+  on a person, not a draft, the named reviewer app's check on the head
+  neither missing nor failed, and no drive running. It mirrored the
+  *dispatch board*'s Ready to merge and sat beside the state label (so a
+  pull request a drive finished carried `converged` and `ready`), and the
+  tick withdrew it when a fact stopped holding (a push, conflict, failed
+  required check, new thread or park, or return to draft; falling behind the
+  base did not). On `hub-1.0`, the hosted hub tracks merge readiness without
+  projecting `jig:ready`.
 - **Adoption rule** — a repository's opt-in (`dispatch.adopt`) under which
   the *dispatcher* drives its own recent pull requests without anyone
   labelling them: an open pull request with no drive ledger, opened by one
@@ -4173,6 +4528,18 @@ make, use the entry's term instead.
   work, and like the *overlap cost* only orders: work over the bound still
   starts when nothing else can take a free slot
   ([overlap-aware admission](design/overlap-aware-admission.md#the-overlap-bound)).
+- <a id="expedited-pickup"></a>**Expedited pickup** — a pickup whose priority
+  the repository lists in `dispatch.overlap.expedite` (`[urgent]` by
+  default): overlap admission never delays it, so it goes to tier 1 whatever
+  its *overlap cost* or the *overlap bound*, and a *serialized area* does
+  not hold it behind an open pull request (a pickup in flight or planned
+  ahead of it still holds it). The standalone dispatcher's receipt marks it
+  `expedited` only when its priority let it pass an overlap that would
+  otherwise have placed it below tier 1 and neither its patience nor a
+  promotion had already cleared it; bypassing an open pull request hold in a
+  serialized area alone leaves no mark there. The hosted *Hub* calls a pickup
+  expedited by its priority, whether or not it passed anything
+  ([overlap-aware admission](design/overlap-aware-admission.md#expedited-pickups)).
 - **Validation capacity** — how many validation runs a host can finish
   within the time a pass can wait for its turn: the runs the machine-wide
   test lock lets through at once, times that wait, divided by how long one
@@ -4233,7 +4600,7 @@ make, use the entry's term instead.
   It writes records from a closed list, and the next *tick* carries them
   out under its own guards. It never merges, answers a parked question,
   re-arms a drive a person stopped or held, writes code or sends a session free
-  text ([steward](plugin/skills/steward/README.md)).
+  text ([steward](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/steward/README.md)).
   *Avoid:* orchestrator.
 - **Judgment backlog** — the work in one repository that no rule of the
   *tick* settles and no *steward* pass has judged yet: a stalled pickup or
@@ -4267,7 +4634,7 @@ make, use the entry's term instead.
   a missing facet, a queue order or a run's cause), the kind's own fields,
   and a reason in the steward's words. The tick checks each against what it
   reads itself before acting on it, and refuses one whose facts no longer
-  hold ([plugin/protocol/steward-records.md](plugin/protocol/steward-records.md)).
+  hold ([plugin/protocol/steward-records.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/protocol/steward-records.md)).
 - **Priority lane** (lane, in the priorities design) — one kind of work that
   competes for starts: Urgent issues first, then High-priority bugs, then the
   weighted lanes (other bugs and the core, tactical and peripheral objectives)
@@ -4296,7 +4663,7 @@ make, use the entry's term instead.
 - **Brief profile** — a file of extra instructions the host adds to a
   worker's brief. A host can choose one for a role or for a *model family*,
   a group of model identifiers the host lists together
-  ([host workers](plugin/CONFIGURATION.md#host-workers)).
+  ([host workers](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#host-workers)).
 - **Person profile** — one person's own preferences on a host, planned to
   hold their time zone, their routine with its timed override, and how chat
   reaches them (direct messages, quiet hours). It is a host-local file,
@@ -4389,6 +4756,17 @@ make, use the entry's term instead.
   alone ([drive-pr](plugin/skills/drive-pr/README.md)). The
   [change-areas](plugin/skills/change-areas/README.md) skill prints one from
   the *change-area catalog*.
+- <a id="targeted-local-checks"></a>**Targeted local checks** — a reduced
+  selection of a repository's checks, run locally from what a change touches
+  and leaving the remaining verification to CI. A repository implements the
+  practice in its gate command. Jig's own gate command runs the fast checks,
+  the change-scoped audit, the changed-file ratchet, the package gate when
+  packages or the package toolchain changed, and reach-selected test files.
+  It takes them only when the run is automatic and `gates.dispatch_fast` is
+  true: in a session its dispatcher starts, in a pass of a drive a dispatched
+  session armed with or without its own opt-in, or in a pass of a drive whose
+  arm opted in, or where a person set `JIG_TARGETED_CHECKS=1`, never in CI, and never when the run names `--full`, `--fast`
+  or a part ([configuration](plugin/CONFIGURATION.md#gates)).
 - **Remote test box (Testbox)** — a disposable machine, warmed for one run, that
   re-runs a repository's heavy test and build checks away from the laptop. A
   *validation plan* says when one is required; Jig's drive uses each box
@@ -4465,14 +4843,14 @@ make, use the entry's term instead.
 - **ETag** — a version tag a web service returns with a resource. Sending it back
   on the next request lets the service answer "not modified" at no quota cost,
   which is how Jig's polling loops watch an idle pull request cheaply
-  ([conditional reads](plugin/skills/drive-pr/scripts/lib/gh-conditional.ts)).
+  ([conditional reads](packages/harness/src/skills/drive-pr/lib/gh-conditional.ts)).
 - **Observed read** — a drive pass's read of a pull-request resource that only
   informs what the pass reports, as opposed to a read that authorizes a write,
   which always asks the service afresh. Within one evaluation every part of the
   pass that asks for the resource shares one reading; across evaluations each
   page is asked again with its *ETag*, and the page after the last one is asked
   too (the **tail probe**), so a page added at the end is not missed
-  ([observed paged reads](plugin/shared/outbound/observed-pages.ts)).
+  ([observed paged reads](packages/harness/src/shared/outbound/observed-pages.ts)).
 - **NDJSON (newline-delimited JSON)** — structured JSON records written one per
   line, so a command can consume them as a stream.
 - <a id="trace-span"></a>**Trace span** — a timed record of one operation, such as a command or a
@@ -4544,10 +4922,25 @@ make, use the entry's term instead.
   the change-area catalog's areas.
 - **Token anatomy** — a model request's tokens split by what each bills
   as: uncached input, input written to the prompt cache, input read back
-  from it, output, and reasoning (thinking) tokens. `jig dispatch capacity`
+  from it, output, and reasoning (thinking) tokens. On `main`'s release,
+  `jig dispatch capacity`
   reports each stage's and account's tokens this way, so the cache's share
   and a reasoning model's cost can be seen
-  ([capacity](plugin/skills/capacity/README.md)).
+  ([capacity](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/README.md)).
+- <a id="prompt-cache-prefix"></a>**Prompt-cache prefix** — the leading part
+  of an agent prompt that stays the same from call to call: the harness
+  sends it, the model's prompt cache may hold it, and a later call that opens
+  the same way can read it back instead of paying for it as uncached input
+  again (*token anatomy* names those stages). Whether it does, and what each
+  stage costs, depends on the provider, for example on a minimum length and
+  on how long the cache keeps it. A value interpolated early in the document,
+  before the static body, shortens what calls have in common: calls whose
+  values differ share only what precedes them; a prompt therefore puts the
+  values its calls
+  differ by (invocation arguments, one reviewer's brief among several) at the
+  end, after the text every call shares, which is also what lets parallel
+  calls share one prefix. *Avoid*: KV-cache prefix (that names the store an
+  implementation keeps, not the part of the prompt).
 - **Coupling ratio** — a window's total of a downstream stage (the
   dispatcher's re-arm, follow-up and takeover launches, or an external
   reviewer's reviews) divided by its total of pickups. It is a ratio of
@@ -4556,15 +4949,15 @@ make, use the entry's term instead.
   stages, and of the pickups, by the development multiplier, which keeps
   each ratio as measured.
 - **Capacity snapshot** — the `capacity-snapshot/v1` report
-  `jig dispatch capacity` prints: a dispatch host's accounts, stages and
+  `jig dispatch capacity` prints on `main`'s release: a dispatch host's accounts, stages and
   models over a window, with their *token anatomy*, *coupling ratios* and
   waste findings, carrying counts and names only
-  ([capacity](plugin/skills/capacity/README.md#the-report)).
+  ([capacity](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/README.md#the-report)).
 - **Plan catalog** — the list of subscription and per-token plans the
   capacity simulator offers, each price and term with the vendor page it
   was read from and the day; a value the page did not state is unknown. A
   machine's own file replaces or adds plans and names each account's plan
-  ([its fields](plugin/CONFIGURATION.md#the-capacity-plan-catalog)).
+  ([its fields](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#the-capacity-plan-catalog)).
 - **Trap** (plan catalog) — an entry of the *plan catalog* that names a
   model and the plans on which running it has a cost a person may not
   expect, with the vendor pages that show it; the simulator shows it when
@@ -4572,7 +4965,7 @@ make, use the entry's term instead.
 - **Review-usage export** — a SQLite file in the `jig-review-usage`
   schema Jig defines, which an external AI reviewer writes so its reviews'
   tokens, models and tiers join the capacity report as the `ai-review`
-  stage ([its schema](plugin/skills/capacity/references/review-usage-schema.md)).
+  stage ([its schema](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/references/review-usage-schema.md)).
   Jig reads no reviewer's own database.
 - **Classify command** — a command a repository supplies to the code-stats
   skill (`code_stats.classify_command`) when globs cannot describe its
@@ -4582,12 +4975,15 @@ make, use the entry's term instead.
   `station@owner/name#key` (`drive@jig-harness/jig#456`), derived from the
   records that station leaves and declared nowhere. It keys the station's
   thread: the request, the question, the answer and the outcome, each linked
-  to the record it came from. `jig ask` reads an address and its thread, and
-  `jig send` writes a record to one.
+  to the record it came from.
+
+<a id="admission"></a>
+
 - **Admission** — gc's claim on one worktree in the *launch guard record* while it
-  makes its last checks and removes it. One not yet submitted for removal is
-  released on every exit and judged abandoned when its owner is no longer
-  alive; one submitted to Orca stays until the removal is known to have
+  makes its last checks and removes it; not the dispatcher's
+  [*Antigravity admission*](#antigravity-admission) of a workload attempt.
+  One not yet submitted for removal is released on every exit and judged
+  abandoned when its owner is no longer alive; one submitted to Orca stays until the removal is known to have
   settled, since the owner dying or the call failing does not say whether
   Orca finished. It names the repository whose collection took it, the only
   one that settles it from Orca's list, and the *worktree incarnation* it was

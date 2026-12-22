@@ -512,8 +512,8 @@ describe("workflow_scope", () => {
     const cases: [number, (text: string) => string, string][] = [
       [0, gates("matrix.part == 'checks'"), "skipped"],
       [0, gates("matrix.part == 'tests'"), "runs"],
-      [0, gates("matrix.part == 'tests' && matrix.shard == '1/4'"), "unknown"],
-      [0, gates("matrix.part == 'checks' && matrix.shard == '1/4'"), "skipped"],
+      [0, gates("matrix.part == 'tests' && matrix.shard == '1/8'"), "unknown"],
+      [0, gates("matrix.part == 'checks' && matrix.shard == '1/8'"), "skipped"],
       [1, browser("matrix.shard == '1'"), "unknown"],
       [1, browser("matrix.shard == '9'"), "skipped"],
       [1, browser("matrix.other == '1'"), "skipped"],
@@ -756,6 +756,22 @@ describe("workflow_scope", () => {
       state: "no-job",
     });
     expect(await withStep(`${setUp}\n          just browser`)).toMatchObject({
+      state: "unknown",
+    });
+    const routing = `- run: |
+          required=true
+          if [ "$EVENT" = pull_request ]; then
+            catalog=$(git diff --name-only HEAD^1 HEAD -- .config/change-areas.yaml)
+            if [ -z "$catalog" ]; then
+              required=false
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"`;
+    expect(await withStep(routing)).toEqual({
+      suite: "browser",
+      state: "no-job",
+    });
+    expect(await withStep(`${routing}\n          just browser`)).toMatchObject({
       state: "unknown",
     });
   });

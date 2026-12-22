@@ -28,20 +28,21 @@ them, and the plugin ships the skills.
 
 | # | Station | What happens | Run by |
 |---|---------|--------------|--------|
-| 1 | Pick up | A tracker item becomes a branch, a workspace and a plan, and goes to the right agent. Each session takes one sub-issue of an epic, and the dispatcher starts its ready sub-issues in parallel. | [`do-item`](plugin/skills/do-item/SKILL.md); the tracker's "open in coding agent" button through the [launcher](tools/launcher/README.md) |
+| 1 | Pick up | A tracker item becomes a branch, a workspace and a plan, and goes to the right agent. Each session takes one sub-issue of an epic, and on main's release the [dispatcher](#with-nobody-at-the-keyboard) starts its ready sub-issues in parallel. | [`do-item`](plugin/skills/do-item/SKILL.md) |
 | 2 | Build | The agent makes the change and its validation plan. A review before the first push checks it in tiers. A small change skips the tiers and keeps the reviews its areas require. | `do-item`, [`review`](plugin/skills/review/SKILL.md) |
 | 3 | Open | A pull request shaped by the repository's declared policy: draft or ready, its base, its size. Several small items from one area can share one. | `do-item`; [`work-batch`](plugin/skills/work-batch/README.md) for a batch |
 | 4 | Drive | Review rounds run unattended. Each round waits for the reviewers and gives every finding one recorded outcome. Then it fixes, verifies, pushes and resolves. An arbiter rules on contested findings. | [`drive-pr`](plugin/skills/drive-pr/README.md), [`resolve-review-comments`](plugin/skills/resolve-review-comments/README.md), the [`review-arbiter`](plugin/agents/review-arbiter.md) agent |
 | 5 | Repair | Red CI or a conflict with the base gets a bounded repair round, and the drive checks again. | `drive-pr` with [`resolve-conflicts`](plugin/skills/resolve-conflicts/SKILL.md); [`fix-ci`](plugin/skills/fix-ci/SKILL.md) run on its own |
-| 6 | Merge | A person merges. | a person |
-| 7 | Follow up | After a merge, the dispatcher starts the repository's follow-up, which settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own, started by a person or the [dispatcher](plugin/README.md#the-dispatcher) |
+| 6 | Merge | A person merges by default. On `main`'s release, a repository may opt in to [delegated merge](plugin/CONFIGURATION.md#delegated-merge) at the certified head. | a person |
+| 7 | Follow up | After a merge, the repository's follow-up settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own, started by a person or a scheduler of your own; on main's release, by the [dispatcher](plugin/README.md#the-dispatcher) |
 
 Follow-up items enter the line again at station 1, so the line is itself a
 loop. At station 4 the review rounds run unattended, as one
 [PR drive loop](GLOSSARY.md), a drive for short. A drive stops on one named
-end state, such as converged, waiting on a person, or in conflict. It never
-approves and never merges. With nobody at the keyboard,
-the [dispatcher](#with-nobody-at-the-keyboard) starts stations 1, 4 and 7.
+end state, such as converged, waiting on a person, or in conflict. A drive
+never approves and never merges. On `main`'s release, with nobody at the keyboard,
+the [dispatcher](#with-nobody-at-the-keyboard) starts stations 1, 4 and 7;
+on this line, start them by hand or from a scheduler of your own.
 
 Every change follows the same pull-request loop, and the stations run it:
 
@@ -59,13 +60,13 @@ Every change follows the same pull-request loop, and the stations run it:
    request ready, and the reviewers that wait for that join. The loop ends
    when a later round settles with nothing left, every expected reviewer has
    reported on the current head, and the build is clean.
-4. **Merge.** A person merges once no conflict is left, and the follow-up
-   updates the tracker.
+4. **Merge.** A person merges by default once no conflict remains. On `main`'s
+   release, an approved opt-in policy lets the standalone dispatcher merge an
+   eligible certified head. The follow-up then updates the tracker.
 
 On the roadmap:
-[a converged drive arming the merge it certified](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged).
-It would change "a person merges", so it gets a decision of its own. Also on
-the roadmap:
+[hardening delegated merge against branch edits and settling merge labels](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged).
+Also on the roadmap:
 [a drive's repair round running `fix-ci`](ROADMAP.md#later).
 
 ## With nobody at the keyboard
@@ -75,6 +76,10 @@ away from the desk, nobody does, and the work waits at the next station. The
 [dispatcher](GLOSSARY.md) is a small program on the machine that runs the
 agent sessions. A timer runs it every few minutes, and each run, a
 [tick](GLOSSARY.md), starts the stations that should be running and are not.
+The sections below describe the standalone dispatcher in `v0.442.5`.
+For hosted work, [run the Hub's dispatcher](packages/hub/README.md#run-work-on-a-host)
+and [follow the work from the command line](packages/hub/README.md#follow-the-work).
+You can also run the skills by hand or with your own scheduler.
 
 ### What it starts
 
@@ -118,8 +123,8 @@ macOS, and a host on x64 Windows can choose it. A host that uses Orca sets `runt
 file. Another runtime, Herdr among them, joins as a further
 implementation of the same interface once it can list a host's accounts. An
 interactive pickup session on Orca waits until the runtime can bind it to an
-account. The dispatcher ships in the plugin, and
-[the `jig` command](plugin/README.md#the-jig-command) installs its timer and
+account. On `main`'s release,
+[the `jig` command](https://github.com/jig-harness/jig/blob/main/plugin/README.md#the-jig-command) installs its timer and
 checks it.
 
 ### What reaches a person
@@ -140,7 +145,7 @@ review threads stop falling, or a pickup with no pull request in time. That is
 once, and the person decides whether to stop the stage.
 
 Nothing needs restarting after a night: the timer ran every tick. In the
-morning one report lists what each drive did and what the dispatcher started,
+morning one report from the dispatcher's release lists what each drive did and what the dispatcher started,
 refused and notified. A person answers the parks, settles what only a person
 can, and merges what converged.
 
@@ -166,12 +171,11 @@ One dashboard opens on the pull requests ready to merge, or on what needs a
 person when none are ready. Its other views show which account holds which
 session and what comes next, as the newest tick found them. A last view filters
 the log by time, repository, stage, account and class, and counts each class. A
-phone opens it as well as a desk. Its server reads and makes no report files. Where the host's owner turns acts on, it
-hands a person's confirmed command to `jig send`, and never a merge. Its page can post a parked
+phone opens it as well as a desk. Its server reads and makes no report files. Its page can post a parked
 decision's answer as the person. That is Send, with a GitHub token the person keeps in that browser. A confirmation
-shows the target and the answer first. The comment is the one `jig send` writes, and until the line can tell a session's
-comment from a person's, it is trusted as one `jig send` posts from a terminal. Without a token, the person answers on
-the pull request or with `jig send`. A class that keeps coming back is a finding about
+shows the target and the answer first. Until the line can tell a session's
+comment from a person's, the comment is trusted as one the person posts on the pull request. Without a token, the person answers on
+the pull request. A class that keeps coming back is a finding about
 the scaffolding, and [the learning loop](#the-loop-that-sharpens-it) is where
 a person approves the change.
 
@@ -206,7 +210,9 @@ never the dispatcher.
 
 ### What it never does
 
-- **Merge.** A person merges, here as at station 6.
+- **Merge.** Never uninvited: a person merges by default, here as at station 6.
+  On `main`'s release, the standalone dispatcher merges only an eligible
+  certified head under an approved opt-in policy.
 - **Answer a parked question.** The question is a person's, and so is the
   answer.
 - **Start a second session on a claimed item.** A stalled pickup, or an item
@@ -326,9 +332,9 @@ repository without them gives the skills little to work from.
   between them. The [tracker interface](GLOSSARY.md) has adapters for GitHub
   Issues, Linear and Jira
   ([how to add another](plugin/EXTENDING.md#issue-tracker)), and the
-  pull-request skills have no forge interface yet. The [workspace launcher](tools/launcher/README.md)
-  opens workspaces in Herdr, which Jig's tooling targets first, in Orca and
-  in Conductor. The skills run in Claude Code, Codex and
+  pull-request skills have no forge interface yet. The [Herdr](tools/herdr/README.md) and
+  [Orca](tools/orca/README.md) workspace tools open workspaces by hand; Herdr
+  is the runtime Jig's tooling targets first. The skills run in Claude Code, Codex and
   [interactive Antigravity CLI sessions](plugin/README.md#antigravity-cli).
   The pull-request skills work with GitHub. An organization's own skills,
   gates and review lenses live in its own repositories, beside Jig's.
@@ -370,9 +376,11 @@ Jig automates the stations and keeps these decisions with people:
 - The dilemmas `decide` escalates, and the review findings a drive marks for
   a person.
 - The answer to a parked question, and what to do about a stage that drifts.
-- The merge.
-  [Delegating it](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged),
-  for a repository that chooses to, is on the roadmap.
+- The merge by default. On `main`'s release, a repository may opt in to
+  [delegated merge](plugin/CONFIGURATION.md#delegated-merge) at the
+  certified head;
+  [hardening that opt-in](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged)
+  is on the roadmap.
 - Promotion to production ([M10](modules/M10-environments-deploy/)).
 - Changes to the scaffolding that agents propose from their own sessions
   (M8).

@@ -7,7 +7,7 @@
 import { swallow } from "../errors.ts";
 import { isRecord } from "../guards.ts";
 import { githubHost } from "./github-credential.ts";
-import { writesOrStreams } from "./github-fetch.ts";
+import { writesOrStreams } from "./graphql-document.ts";
 import { repoOfName } from "./github-scope.ts";
 
 export type Env = Record<string, string | undefined>;

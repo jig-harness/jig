@@ -8,7 +8,7 @@ import { hostEnv } from "../../../lib/test-helpers/host-env.ts";
 const shared = resolve(import.meta.dir, "..");
 const foreground = resolve(
   import.meta.dir,
-  "../../skills/drive-pr/scripts/foreground-wait.ts",
+  "../../../packages/harness/src/skills/drive-pr/foreground-wait.ts",
 );
 
 function fixture(proc: string): string {

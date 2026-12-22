@@ -1,8 +1,17 @@
-// Scope: building one stand-in package into a self-contained artifact: the
+// Scope: building one workspace package into a self-contained artifact: the
 // bundle of `src/main.ts` with the protocol inlined, and a manifest that
 // has no scripts and no dependencies. The output holds no timestamps and no
 // absolute paths, so the same inputs give the same bytes in any directory.
-import { mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  copyFileSync,
+  realpathSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { artifactDigest, listPackages, npmAllowed } from "./evidence.ts";
 import {
@@ -29,34 +38,145 @@ export interface BuildResult {
   digest: string;
 }
 
+const staticFiles = [
+  "apple-touch-icon.png",
+  "favicon.svg",
+  "icon-192.png",
+  "icon-512.png",
+  "icon-maskable-512.png",
+  "license.third-party.txt",
+  "manifest.webmanifest",
+  "manrope.ttf",
+  "relay.html",
+];
+
+const cachedIcons = [
+  "apple-touch-icon.png",
+  "favicon.svg",
+  "icon-192.png",
+  "icon-512.png",
+  "icon-maskable-512.png",
+];
+
+/** Deterministic cache bucket name derived from the static icons the worker caches. */
+function swCacheName(src: string): string {
+  const hash = createHash("sha256");
+  for (const file of cachedIcons) {
+    hash.update(file);
+    hash.update("\0");
+    hash.update(readFileSync(join(src, file)));
+  }
+  return `jig-relay-${hash.digest("hex").slice(0, 12)}`;
+}
+
 /**
- * Build `<root>/<dir>` into its `dist/`. Bundles from the repository root, so
- * the comment Bun writes above each module is a path inside the repository.
+ * The files the Hub serves beside the app's bundle. The page is served one
+ * stylesheet, so each part it imports takes the place of its import.
  */
-export async function buildPackage(
+function servedFiles(src: string) {
+  const inputs = [...staticFiles, "styles.css"].map((file) => join(src, file));
+  const styles = readFileSync(join(src, "styles.css"), "utf8").replace(
+    /^@import "\.\/([\w-]+\.css)";$/gm,
+    (_, file: string) => {
+      inputs.push(join(src, file));
+      return readFileSync(join(src, file), "utf8");
+    },
+  );
+  const cacheName = swCacheName(src);
+  return {
+    inputs,
+    cacheName,
+    write(out: string) {
+      for (const file of staticFiles)
+        copyFileSync(join(src, file), join(out, file));
+      writeFileSync(join(out, "styles.css"), styles);
+    },
+  };
+}
+
+/** Installed files by package, including the assets served by the Hub. */
+export function artifactFiles(dir: string): string[] {
+  return dir === "packages/app"
+    ? [
+        "apple-touch-icon.png",
+        "favicon.svg",
+        "icon-192.png",
+        "icon-512.png",
+        "icon-maskable-512.png",
+        "license.third-party.txt",
+        "main.js",
+        "manifest.webmanifest",
+        "manrope.ttf",
+        "package.json",
+        "relay.html",
+        "relay.js",
+        "styles.css",
+        "sw.js",
+      ]
+    : ["main.js", "package.json"];
+}
+
+/** Map declared command names to the bundled executable. */
+function binCommands(dir: string, bin: Record<string, string> | undefined) {
+  return Object.entries(bin ?? {}).map(([command, entry]) => {
+    if (entry !== "./src/main.ts")
+      throw new BuildError(
+        `${dir}: the ${command} executable does not use the packaged entry point`,
+      );
+    return [command, "./main.js"];
+  });
+}
+
+/** Write the dependency-free manifest and its command mapping. */
+function writeManifest(root: string, dir: string, out: string) {
+  const source: unknown = JSON.parse(
+    readFileSync(join(root, dir, "package.json"), "utf8"),
+  );
+  const { name, version, bin } = source as {
+    name: string;
+    version: string;
+    bin?: Record<string, string>;
+  };
+  const commands = binCommands(dir, bin);
+  if (commands.length > 0) chmodSync(join(out, "main.js"), 0o755);
+  writeFileSync(
+    join(out, "package.json"),
+    `${JSON.stringify(
+      {
+        name,
+        version,
+        type: "module",
+        main: "main.js",
+        ...(commands.length === 0 ? {} : { bin: Object.fromEntries(commands) }),
+      },
+      null,
+      2,
+    )}\n`,
+  );
+}
+
+async function bundleEntry(
   root: string,
   dir: string,
-): Promise<BuildResult> {
-  const packages = listPackages(root);
-  const self = packages.find((p) => p.dir === dir);
-  const allowed = self ? allowedDirs(packages, self.name) : undefined;
-  if (!allowed)
-    throw new BuildError(
-      `${dir}: not a workspace package, or it depends on one that is missing`,
-    );
-  const out = join(root, dir, "dist");
-  rmSync(out, { recursive: true, force: true });
-  mkdirSync(out, { recursive: true });
+  out: string,
+  entry: "main" | "relay" | "sw",
+  cacheName: string | undefined,
+): Promise<string[]> {
+  const define =
+    entry === "sw" && cacheName !== undefined
+      ? { __JIG_SW_CACHE_NAME__: JSON.stringify(cacheName) }
+      : undefined;
   const result = await Bun.build({
-    entrypoints: [join(root, dir, "src", "main.ts")],
+    entrypoints: [join(root, dir, "src", `${entry}.ts`)],
     outdir: out,
     root,
-    target: "bun",
-    format: "esm",
+    target: entry === "main" ? "bun" : "browser",
+    format: entry === "sw" ? "iife" : "esm",
     minify: false,
     sourcemap: "none",
     packages: "bundle",
     naming: "[name].js",
+    ...(define ? { define } : {}),
     // The bundle must not read build-time variables from the environment.
     env: "disable",
     metafile: true,
@@ -67,29 +187,58 @@ export async function buildPackage(
     throw new BuildError(
       `${dir}: the bundle failed: ${result.logs.map(String).join("; ")}`,
     );
+  if (!result.metafile) {
+    rmSync(out, { recursive: true, force: true });
+    throw new UndeclaredInputError(
+      `${dir}: the bundler gave no list of inputs`,
+    );
+  }
+  return Object.keys(result.metafile.inputs);
+}
+
+/**
+ * Build `<root>/<dir>` into its `dist/`, or into `out` when a check needs its
+ * own copy. Bundles from the repository root, so the comment Bun writes above
+ * each module is a path inside the repository.
+ */
+export async function buildPackage(
+  root: string,
+  dir: string,
+  out: string = join(root, dir, "dist"),
+): Promise<BuildResult> {
+  const packages = listPackages(root);
+  const self = packages.find((p) => p.dir === dir);
+  const allowed = self ? allowedDirs(packages, self.name) : undefined;
+  if (!allowed)
+    throw new BuildError(
+      `${dir}: not a workspace package, or it depends on one that is missing`,
+    );
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  const app = dir === "packages/app";
+  const beside = app ? servedFiles(join(root, dir, "src")) : undefined;
+  const inputs = (beside?.inputs ?? []).map((file) => realpathSync(file));
+  const entries: readonly ("main" | "relay" | "sw")[] = app
+    ? ["main", "relay", "sw"]
+    : ["main"];
+  for (const entry of entries) {
+    inputs.push(
+      ...(await bundleEntry(root, dir, out, entry, beside?.cacheName)),
+    );
+  }
   const outside = outsideInputs(
-    rootRelative(root, Object.keys(result.metafile?.inputs ?? {})),
+    rootRelative(root, inputs),
     allowed,
     npmAllowed(root, packages, self?.name ?? ""),
     observedInput(root, packages, allowed),
   );
-  if (outside.length || !result.metafile) {
+  if (outside.length) {
     rmSync(out, { recursive: true, force: true });
     throw new UndeclaredInputError(
-      `${dir}: ${
-        result.metafile
-          ? outsideProblem("the bundle", outside, allowed).join(" ")
-          : "the bundler gave no list of inputs"
-      }`,
+      `${dir}: ${outsideProblem("the bundle", outside, allowed).join(" ")}`,
     );
   }
-  const source: unknown = JSON.parse(
-    readFileSync(join(root, dir, "package.json"), "utf8"),
-  );
-  const { name, version } = source as { name: string; version: string };
-  writeFileSync(
-    join(out, "package.json"),
-    `${JSON.stringify({ name, version, type: "module", main: "main.js" }, null, 2)}\n`,
-  );
-  return { files: ["main.js", "package.json"], digest: artifactDigest(out) };
+  beside?.write(out);
+  writeManifest(root, dir, out);
+  return { files: artifactFiles(dir), digest: artifactDigest(out) };
 }

@@ -4,7 +4,7 @@
   instruction file at it. It is the written governance model; the mechanical
   enforcement lives in the frontmatter schema, the checker, the index
   generator, and the scar lint (the gates of Jig's docs skill,
-  plugin/skills/docs/scripts/, which /jig:docs runs in one pass).
+  packages/harness/src/skills/docs/, which /jig:docs runs in one pass).
 -->
 
 # Wiki schema — how this docs tree is governed
@@ -84,7 +84,7 @@ value. Write inside it:
   block-scalar header.
 
 The checker's self-test is the exhaustive list, a fixture for each construct
-([frontmatter check](https://github.com/jig-harness/jig/blob/main/plugin/skills/docs/scripts/frontmatter-check/README.md#supported-yaml-subset)).
+([frontmatter check](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/docs/frontmatter-check/README.md#supported-yaml-subset)).
 
 ## Navigation is generated
 

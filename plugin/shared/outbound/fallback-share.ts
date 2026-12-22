@@ -5,8 +5,7 @@
  * belongs to one person or one organization (a GitHub user's tokens, a
  * Linear user's keys) is read by all of them at once. The hub's `hello`
  * answer says, for each service, how many enrolled hosts are approved to
- * read it (`plugin/hub/core/budget-counts.ts`), and the host keeps the last
- * count (`plugin/dispatch/lib/hub-budget-counts.ts`). While it reads for
+ * read it, and the host keeps the last count. While it reads for
  * itself, the dispatcher's share of each window of that service and the
  * change probes' share are each divided by that count, so the hosts together
  * spend no more than one host would.
@@ -41,7 +40,7 @@ function fallbackService(system: string): FallbackService | null {
 }
 
 /** Whether `value` is a count of hosts: a whole number of at least one. */
-export function validHostCount(value: unknown): value is number {
+function validHostCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 

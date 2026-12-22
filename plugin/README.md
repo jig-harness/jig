@@ -30,22 +30,20 @@ runs, what it hands over to.
 |-------|--------------|-----------|------------|
 | [jig](skills/jig/README.md) | Answers which skill fits a task and how the skills hand work on, from the reference installed with the plugin (these tables, the configuration reference, each skill's pages) and Jig's repository at the installed version's tag; when Jig itself is wrong, decides whether the fault is Jig's, searches for an existing issue, and drafts a bug report in the fields of Jig's bug form, with the repository's own names replaced, for a person to confirm before it is filed on jig-harness/jig | `/jig:jig` | Names the skill that does the work and hands over to it; sends a lesson that is not a defect to [reflect](skills/reflect/README.md), and in Jig's own repository files the bug through [file-issue](skills/file-issue/README.md) |
 
-**Deliver a change.** One item of work, from the tracker to a merged pull request. `file-issue` puts the item on the tracker, labelled by the repository's label taxonomy; `plan-epic` orders an epic's sub-issues as native relations with an execution plan, and `accept-epic` records whether the finished epic delivered its designed scope; `do-item` opens the pull request and arms `drive-pr`, and `work-batch` does the same for several small issues closed in one pull request; `drive-pr` runs one `resolve-review-comments` pass per review round, works a conflict through `resolve-conflicts`, and repairs red CI in its own repair round; `fix-ci` is the repair by hand when no drive runs or its budget is spent; `followup` settles what the merge still owes; `operator` tells a person where a piece of work stands on the line and passes their commands to it. Each also works by hand.
+**Deliver a change.** One item of work, from the tracker to a merged pull request. `file-issue` puts the item on the tracker, labelled by the repository's label taxonomy; `plan-epic` orders an epic's sub-issues as native relations with an execution plan, and `accept-epic` records whether the finished epic delivered its designed scope; `do-item` opens the pull request and arms `drive-pr`, and `work-batch` does the same for several small issues closed in one pull request; `drive-pr` runs one `resolve-review-comments` pass per review round, works a conflict through `resolve-conflicts`, and repairs red CI in its own repair round; `fix-ci` is the repair by hand when no drive runs or its budget is spent; `followup` settles what the merge still owes. Each also works by hand.
 
 | Skill | What it does | Invoke as | Works with |
 |-------|--------------|-----------|------------|
 | [file-issue](skills/file-issue/README.md) | Files a new tracker issue from a discussion, or plans an existing one (re-labels it, splits it into sub-issues, records its relations): writes a durable issue body, derives the labels from the change's areas or its description, checks them against the repository's label taxonomy, and searches for a duplicate before anything is written; sweeps the open issues for one filed without a type, a priority or a size, and moves those facets from one store to another | `/jig:file-issue` | Writes through [do-item](skills/do-item/SKILL.md)'s tracker scripts, and files what do-item and [work-batch](skills/work-batch/README.md) later pick up; derives labels from [change-areas](skills/change-areas/README.md); holds the label-taxonomy lint and the label validator |
-| [plan-epic](skills/plan-epic/README.md) | Orders an epic's sub-issues and keeps that order current: reads the epic and its children through the tracker interface, records each real dependency as the tracker's own `blocks` relation, derives priorities from one rule, and writes the epic's plan section with its `execution-plan-v1` block; run again when the epic's shape moves, it applies the mechanical changes on its own and asks one approval for the changes that need judgment; ranks every open epic by plan health (`sweep`) | `/jig:plan-epic` | Reads and writes only through [do-item](skills/do-item/SKILL.md)'s tracker port; writes the block that do-item and the dispatcher read; takes its filed children from [file-issue](skills/file-issue/README.md) and its batch candidates from [work-batch](skills/work-batch/README.md) |
-| [accept-epic](skills/accept-epic/README.md) | Reviews a finished epic with fresh context against its designed scope and records an `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT` verdict: its script reads the epic and every child, binds the verdict to a child watermark, the description's hash and the integration commit, checks the epic's status-page entries and operator checks, and refuses a verdict those facts contradict; it never closes the epic, moves a tail or files an issue | `/jig:accept-epic` | Reads through [do-item](skills/do-item/SKILL.md)'s tracker port; its verdict is what do-item's epic sweep closes on (`epic-sweep.ts --close-accepted`, `--settle-followups`) under a person's confirmation |
+| [plan-epic](skills/plan-epic/README.md) | Orders an epic's sub-issues and keeps that order current: reads the epic and its children through the tracker interface, records each real dependency as the tracker's own `blocks` relation, derives priorities from one rule, and writes the epic's plan section with its `execution-plan-v1` block; run again when the epic's shape moves, it applies the mechanical changes on its own and asks one approval for the changes that need judgment; ranks every open epic by plan health (`sweep`) | `/jig:plan-epic` | Reads and writes only through [do-item](skills/do-item/SKILL.md)'s tracker port; writes the block that do-item reads; takes its filed children from [file-issue](skills/file-issue/README.md) and its batch candidates from [work-batch](skills/work-batch/README.md) |
+| [accept-epic](skills/accept-epic/README.md) | Reviews a finished epic with fresh context against its designed scope and records an `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT` verdict: its script reads the epic and every child, binds the verdict to a child watermark, the description's hash and the integration commit, checks the epic's status-page entries and operator checks, and refuses a verdict those facts contradict; it never closes the epic, moves a tail or files an issue | `/jig:accept-epic` | Reads through [do-item](skills/do-item/SKILL.md)'s tracker port; its verdict is what do-item's epic sweep closes on (`do-item epic-sweep --close-accepted`, `--settle-followups`) under a person's confirmation |
 | [do-item](skills/do-item/SKILL.md) | Picks up one work item from its tracker adapter, routes it to the right agent, implements it, opens a pull request as the repository's pull-request policy says and starts `drive-pr` on it | `/jig:do-item` | Starts [drive-pr](skills/drive-pr/README.md) on the pull request it opens; runs its own pre-pull-request review in the same tiers as [review](skills/review/SKILL.md), plus each review skill its declared gates name; escalates a dilemma to [decide](skills/decide/SKILL.md) |
 | [work-batch](skills/work-batch/README.md) | Groups several small, independent issues from one area of the code into one pull request, one commit each: proposes a ranked batch within a point budget, holds back every issue a sensitivity flag makes solo-only, claims the batch, opens the pull request and drives it once; after the merge, closes out every issue in it | `/jig:work-batch` | The batched form of [do-item](skills/do-item/SKILL.md), whose batch check suggests it; opens the pull request under do-item's pull-request policy and starts [drive-pr](skills/drive-pr/README.md) on it |
 | [drive-pr](skills/drive-pr/README.md) | Runs a pull request's review rounds unattended until it reaches one named end state (converged, waiting on a human, conflicting, …); each round is a fresh agent process, so a long drive never depends on one session surviving | `/jig:drive-pr` | Started by [do-item](skills/do-item/SKILL.md); runs [resolve-review-comments](skills/resolve-review-comments/README.md) every review round; calls [resolve-conflicts](skills/resolve-conflicts/SKILL.md) when the branch conflicts; repairs red CI in its own repair round, with the repository's CI-repair skill if it has one |
 | [resolve-review-comments](skills/resolve-review-comments/README.md) | Walks every unresolved pull-request review thread to an explicit outcome, fixes, verifies, and resolves; repeats until reviewers settle | `/jig:resolve-review-comments` | One review round of [drive-pr](skills/drive-pr/README.md); hands contested findings to the `review-arbiter` agent and design questions to [decide](skills/decide/SKILL.md) |
 | [resolve-conflicts](skills/resolve-conflicts/README.md) | Resolves a stopped merge, rebase or cherry-pick: names each side by role, traces why each side changed, regenerates lockfiles and generated files (those the repository lists in its configuration or declares in its change-area catalog), records every decision in the commit message, checks that no change was silently dropped, verifies staged work belongs to the operation, and applies repository obligations to the whole resolved diff; replays past merges to report where they conflicted, why, and the change that removes each cause | `/jig:resolve-conflicts` | Runs in [drive-pr](skills/drive-pr/README.md)'s conflict round; [fix-ci](skills/fix-ci/SKILL.md) takes over for checks that fail after the merge |
 | [fix-ci](skills/fix-ci/SKILL.md) | Fetches a failed CI run's log, sorts the errors, fixes them and verifies locally before pushing | `/jig:fix-ci` | The repair by hand when no [drive-pr](skills/drive-pr/README.md) drive is running; [github-actions](skills/github-actions/SKILL.md) reviews the fix when it changes a workflow |
-| [followup](skills/followup/README.md) | After a merge, settles what it still owes, one arm at a time with the evidence that settled it: the tracker item and its epic, deferred review findings, out-of-tree steps, the release and its tags, temporary scaffolding and live drivers, live verification where the change was deployed, the next step, and the arms the repository declares of its own (`followup.arms`); carries out what its fixed authority table allows and files the rest. On an open pull request, previews what the merge will owe and carries out nothing | `/jig:followup` | Started by the dispatcher's follow-up stage where `dispatch.followup_command` names it; moves the item under [do-item](skills/do-item/SKILL.md)'s post-merge status rule and leaves an epic's close to do-item; files through [file-issue](skills/file-issue/README.md) and the deferral step of [resolve-review-comments](skills/resolve-review-comments/README.md); reads the release from [changelog](skills/changelog/README.md) and the post-deploy actions from [change-areas](skills/change-areas/README.md); hands small next items to [work-batch](skills/work-batch/README.md) |
-| [operator](skills/operator/SKILL.md) | Answers a person's question about the line (where a pull request, item or follow-up stands, what waits on a person, what was said to a station) from [`jig ask`](#asking-a-station-where-it-stands), a status as one fixed card and anything else in sentences, and sends their command to a station (hold, release, drive, an answer to a parked question, a mailbox directive) with [`jig send`](#telling-a-station-what-to-do), only on their instruction and after showing them the dry run; holds no state of its own | `/jig:operator` | Reads and writes the records [do-item](skills/do-item/SKILL.md), [drive-pr](skills/drive-pr/README.md) and the follow-up leave and act on; hands the work of a station to that station's skill, and a question about how Jig works to [jig](skills/jig/README.md) |
-| [steward](skills/steward/README.md) | Inspects stopped work and the assigned queue, proposes recoveries and missing facets, frames what still needs a person, and records why a run that left no closing report fell short; the next tick applies its records under existing guards | `/jig:steward` (dispatcher only) | Reads the dispatcher's digest, writes owner-local records, and sends recurring recoveries to [reflect](skills/reflect/README.md) |
+| [followup](skills/followup/README.md) | After a merge, settles what it still owes, one arm at a time with the evidence that settled it: the tracker item and its epic, deferred review findings, out-of-tree steps, the release and its tags, temporary scaffolding and live drivers, live verification where the change was deployed, the next step, and the arms the repository declares of its own (`followup.arms`); carries out what its fixed authority table allows and files the rest. On an open pull request, previews what the merge will owe and carries out nothing | `/jig:followup` | Started by hand, or by a host's scheduler; moves the item under [do-item](skills/do-item/SKILL.md)'s post-merge status rule and leaves an epic's close to do-item; files through [file-issue](skills/file-issue/README.md) and the deferral step of [resolve-review-comments](skills/resolve-review-comments/README.md); reads the release from [changelog](skills/changelog/README.md) and the post-deploy actions from [change-areas](skills/change-areas/README.md); hands small next items to [work-batch](skills/work-batch/README.md) |
 
 **Review a change.** Check work against the repository's own standards before and during review: `change-areas` says what the change owes, `review` and `github-actions` check it.
 
@@ -60,8 +58,8 @@ runs, what it hands over to.
 | Skill | What it does | Invoke as | Works with |
 |-------|--------------|-----------|------------|
 | [explain](skills/explain/SKILL.md) | Writes a cited, commit-dated explainer sheet (HTML and Markdown) of how part of the system works today | `/jig:explain` | Comes before [decide](skills/decide/SKILL.md) and shares its sheet kit; cites the records [adr](skills/adr/SKILL.md) keeps |
-| [orchestrate](skills/orchestrate/README.md) | Turns a large, loosely bounded topic into recorded decisions, a reviewed plan and started issues; one session stays with the person while fresh sessions survey the tracks, keep the plan and file work | `/jig:orchestrate` | Prepares work for [file-issue](skills/file-issue/README.md) and [do-item](skills/do-item/README.md), uses [decide](skills/decide/SKILL.md) and [adr](skills/adr/SKILL.md) for decisions, and reads started work through [operator](skills/operator/SKILL.md) |
-| [priorities](skills/priorities/README.md) | Validates a repository's priorities record (`.config/priorities.yaml`) and the host's lane weights, prepares a record change as a pull request plan or a weights change as a local diff, and shows how the dispatcher's shortlist would move; never starts work or edits a tracker Priority | `/jig:priorities` | Reads the shortlist the [dispatcher](#the-dispatcher) ranks; asks [work-batch](skills/work-batch/README.md)'s eligibility mode which issues may be batched; hands starting work to [do-item](skills/do-item/SKILL.md) |
+| [orchestrate](skills/orchestrate/README.md) | Turns a large, loosely bounded topic into recorded decisions, a reviewed plan and started issues; one session stays with the person while fresh sessions survey the tracks, keep the plan and file work | `/jig:orchestrate` | Prepares work for [file-issue](skills/file-issue/README.md) and [do-item](skills/do-item/README.md), uses [decide](skills/decide/SKILL.md) and [adr](skills/adr/SKILL.md) for decisions |
+| [priorities](skills/priorities/README.md) | Validates a repository's priorities record (`.config/priorities.yaml`) and the host's lane weights, prepares a record change as a pull request plan or a weights change as a local diff, and shows how the shortlist would move; never starts work or edits a tracker Priority | `/jig:priorities` | Reads the shortlist the priorities record ranks; asks [work-batch](skills/work-batch/README.md)'s eligibility mode which issues may be batched; hands starting work to [do-item](skills/do-item/SKILL.md) |
 | [decide](skills/decide/SKILL.md) | Settles a technical dilemma: searches the repository's precedent first, then rules or escalates to a human with a cited decision sheet | `/jig:decide` | Called by [do-item](skills/do-item/SKILL.md) and [resolve-review-comments](skills/resolve-review-comments/README.md) when a call is architectural; routes an outcome that clears the bar to [adr](skills/adr/SKILL.md) |
 | [adr](skills/adr/SKILL.md) | Creates, updates and checks architecture decision records and the machine-readable rules derived from them | `/jig:adr` | Records what [decide](skills/decide/SKILL.md) rules; its rules are what [review](skills/review/SKILL.md) checks against |
 | [red-team](skills/red-team/README.md) | Reviews a requirements or architecture document adversarially: personas (a critical chief technology officer, a security auditor, a performance engineer, a cost optimizer and, for requirements, more who stand for the people who use and approve it) each read it in fresh context, and one report gives each persona's verdict and every finding with the passage, the risk and the question the author must answer; never edits the document | `/jig:red-team` | Questions the document from the standpoint of the people it affects, before any plan or code, where [review](skills/review/SKILL.md) checks the same document against the repository's standards and decisions: run both, since one does not replace the other; a dilemma a finding raises goes to [decide](skills/decide/SKILL.md), and the revised document gets a [descar](skills/descar/SKILL.md) pass before it is accepted |
@@ -76,7 +74,7 @@ runs, what it hands over to.
 | [promote-memory](skills/promote-memory/SKILL.md) | Turns an agent's private memory into a reviewed, shared document in the repository | `/jig:promote-memory` | Sends an architectural lesson to [adr](skills/adr/SKILL.md); a page it promotes gets a [descar](skills/descar/SKILL.md) pass before it becomes a permanent, approved document |
 | [descar](skills/descar/SKILL.md) | Removes review history, correction ledgers and finished-work rows from a promoted document, keeping what a reader needs now | `/jig:descar` | The pass a page [promote-memory](skills/promote-memory/SKILL.md) promoted gets before it becomes a permanent, approved document; runs on any docs page before it is promoted |
 
-**Inspect and analyse.** Tools that inspect the repository: `audit` records its findings; `code-stats` measures what it is made of; `docs` checks its docs tree; `changelog` keeps its changelog and version; `programmatic-execution` runs read-only analysis; `capacity` measures what a dispatch host's accounts spend and simulates other plan mixes.
+**Inspect and analyse.** Tools that inspect the repository: `audit` records its findings; `code-stats` measures what it is made of; `docs` checks its docs tree; `changelog` keeps its changelog and version; `programmatic-execution` runs read-only analysis.
 
 | Skill | What it does | Invoke as | Works with |
 |-------|--------------|-----------|------------|
@@ -84,7 +82,6 @@ runs, what it hands over to.
 | [code-stats](skills/code-stats/README.md) | Measures what the repository is made of: classifies every tracked file by area (what it is for), kind (what it is), language and module, counts its lines of code, and reports in the terminal, as JSON or as an interactive HTML report, with the share it could not classify. Detects without configuration; `.config/jig.yaml` corrects it, and `--explain` names the rule behind any file | `/jig:code-stats` | Stands alone for now; its JSON is meant as measured evidence for [audit](skills/audit/README.md) |
 | [docs](skills/docs/README.md) | Checks a docs tree in one pass against the docs-governance module's gates (frontmatter schema, generated index, `last_updated` dates, review scars, deferrals), flags drafts left stale, and lists the documents the project's type calls for and the tree lacks; holds those gates for a repository's hooks and CI | `/jig:docs` | Sends the scars it reports to [descar](skills/descar/SKILL.md); finds the decision records [adr](skills/adr/SKILL.md) keeps |
 | [changelog](skills/changelog/README.md) | Keeps a repository's changelog and version from change notes: each pull request adds a small note instead of editing the changelog, a release step writes the notes in after the merge, and the skill's commands check a branch and show the next release; a GitHub Action and workflow template run the check, the release and the tags in CI, and `/jig:changelog setup` walks through turning it on. On only where the repository's `.config/jig.yaml` sets `changelog.file` | `/jig:changelog` | Where it is on, [do-item](skills/do-item/SKILL.md) writes the note before it opens the pull request, [drive-pr](skills/drive-pr/SKILL.md) and [resolve-review-comments](skills/resolve-review-comments/SKILL.md) keep it true through review, and [resolve-conflicts](skills/resolve-conflicts/SKILL.md) converts a branch's changelog edits into a note before merging |
-| [capacity](skills/capacity/README.md) | Measures how a dispatch host's accounts, stages and models spent tokens and agent-hours over a window (`jig dispatch capacity`, read-only, with no network call), and writes an offline scenario simulator that scales development throughput against a plan catalog's prices, seat limits and terms and a monthly budget | `/jig:capacity` | Reads what the [dispatcher](#the-dispatcher) recorded and the accounts' session files; joins an external reviewer's [review-usage export](skills/capacity/references/review-usage-schema.md) |
 | [programmatic-execution](skills/programmatic-execution/SKILL.md) | Runs bulk read-only analysis as one script instead of many tool calls, so large outputs stay out of the conversation | `/jig:programmatic-execution` | Supports every other skill; none depends on it |
 
 The plugin also ships agents (a [subagent](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is a separately prompted helper
@@ -104,10 +101,9 @@ record.
 
 Contents: [set up from an agent session](#set-up-from-an-agent-session) ·
 [the `jig` command](#the-jig-command) ·
+[the standalone harness](#the-standalone-harness) ·
 [machine resource collection](#machine-resource-collection) ·
 [the dispatcher](#the-dispatcher) ·
-[asking a station where it stands](#asking-a-station-where-it-stands) ·
-[running isolated workers](#running-isolated-workers) ·
 [requirements](#requirements) ·
 [install](#install-the-plugin) · [use](#use-a-skill) ·
 [configure a repository](#configure-a-repository) ·
@@ -124,2603 +120,227 @@ Contents: [set up from an agent session](#set-up-from-an-agent-session) ·
 
 ## The `jig` command
 
-The plugin also ships `jig`, a command line for the tools that run on the
-machine rather than in a session. Its components are
-[resource collection](#machine-resource-collection) (`jig gc`) and
-[the dispatcher](#the-dispatcher) (`jig dispatch`), and the same commands
-install, remove, report on and run each of them; `jig upgrade` and
-`jig doctor` keep the plugin itself current and check it,
-[`jig ask`](#asking-a-station-where-it-stands) says where a piece of work
-stands, [`jig send`](#telling-a-station-what-to-do) tells it what to do, and
-[`jig worker`](#running-isolated-workers) runs optional, isolated one-shot
-subagent briefs on configured host worker accounts.
-`jig hub` operates the [optional shared service](hub/README.md).
-Use `jig hub status` to inspect enrollments and `jig hub --help` to list
-commands. See [Hub architecture and access](https://github.com/jig-harness/jig/blob/main/docs/architecture/hub.md)
-for the proposed change to managed scheduling.
-
-The first install runs
-from the installed plugin copy, with trusted Bun startup, and puts `jig` on
-`PATH`:
+The plugin ships no `jig` command. `jig` is the command of the
+[standalone harness](#the-standalone-harness), installed once on a machine:
+it installs, upgrades and checks the tested set of the harness and the plugin
+for each agent tool, and runs the machine tools. `jig install` records the
+set, `jig upgrade` replaces it with the next signed one, `jig uninstall`
+removes what Jig put on the machine except the harness's own folder, and
+`jig doctor` checks it. `jig gc`
+(resource collection) and `jig budget` (what the outbound calls and each
+provider account spent) run from the harness too;
+see [machine resource collection](#machine-resource-collection).
 
 ```sh
-bun --no-env-file --config=<plugin>/gc/bunfig.toml <plugin>/jig.ts install --yes
+jig install   --release <folder> --trust-key <file> --git <absolute path>
+              [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]...
+              [--forge <host>=<api base>]... [--dependencies <name>]...
+              [--bun <absolute path>]
+jig upgrade   --release <folder> [--tool <id>=<plugin root>,<program>]... [--bun <absolute path>] [--json]
+jig uninstall [--machine] [--yes]
+jig doctor    [--json] [COMPONENT...]
+jig status    [--json] [COMPONENT...]
+jig receipts  COMPONENT [DATE|RUN-ID]
 ```
 
-Replace `<plugin>` with the absolute installed plugin path (`claude plugin
-list --json` names it). Run it from the repository to register, or add
-`--repo <path>`. After that, from any repository:
+Install the signed harness release to use the `jig` command. The first
+install runs through the standalone launcher
+([the command](RECORDS.md#the-standalone-harness-installation)); every later
+one can use `jig`.
 
-```sh
-jig install   [COMPONENT...] [--repo <path>] [--no-upgrade] [--yes]
-jig uninstall [COMPONENT...] [--repo <path>] [--machine] [--yes]
-jig upgrade   [--claude | --codex] [--channel latest|stable] [--source <marketplace>] [--jobs-only] [--json]
-jig upgrade   --scheduled [--claude-program=<path>] [--codex-program=<path>]
-jig doctor    [COMPONENT...] [--json]
-jig status    [COMPONENT...] [--json]
-jig receipts  COMPONENT [<date> | <run-id>]
-jig run       [COMPONENT...]
-```
-
-- **`jig install`** previews each component's scheduled job, and writes it
-  with `--yes`. Without a component named, it installs resource collection,
-  registering this repository (or `--repo`), and the dispatcher only when
-  its [machine file](CONFIGURATION.md#the-machines-dispatch-file) exists: the
-  dispatcher's timer starts drives on the accounts that file names, so on a
-  machine without it the install says the dispatcher was skipped and why.
-  Named (`jig install dispatch`), a component without its machine file is
-  refused. It also writes the `jig` command, `~/.local/bin/jig`
-  (`jig.cmd` on Windows), and says so when that directory is not on `PATH`.
-  Windows has no scheduler for the jobs, so there `jig install` with no
-  component named writes only `jig.cmd`: it registers no repository and
-  schedules nothing. `--no-upgrade` opts the machine out of the timers'
-  [automatic updates](#automatic-updates), writing `upgrade.enabled: false`
-  to the user file (`~/.jig/jig.yaml`).
-- **`jig uninstall`** removes this repository's entry in resource
-  collection; the jobs stay while they serve other repositories. Resource
-  collection's job goes with its last registration, unless receipts are
-  kept; the dispatcher's stays until `--machine`.
-  `--machine` removes each component's job as well, and, with no component
-  named, the `jig` command too.
-- **`jig upgrade`** updates the plugin in Claude Code and Codex, whichever
-  is on `PATH`, to the newest release of the [channel](#release-channels)
-  each follows, and installs it in one that lacks it (following `stable`,
-  unless `--channel latest` says otherwise). Then the installed plugin copy,
-  now the new release, refreshes what runs it: each installed job's
-  launcher copy and its job (the systemd units, the launchd job or the
-  crontab line), and the `jig` command's launcher copy and script, so a
-  change to the launcher in a release reaches them. A job keeps the
-  environment, schedule and programs its install recorded; only what the
-  release writes differently changes, nothing is written where nothing
-  differs, and a job that was enabled or running stays so. Every command
-  that changes state is printed before it runs (read-only queries, such as
-  a version or a plugin list, are not), and `--json` prints what became of each
-  harness and job. In Claude Code it also refreshes each project- and
-  local-scope install of the plugin from its directory, once per repository,
-  and removes from Claude Code's install record each whose directory no
-  longer exists. Claude Code's update reaches one install per repository
-  whichever worktree it runs in, so an install it cannot reach (it refreshed
-  another directory, or another worktree of the repository is current) is
-  refreshed in the install record itself, pointed at the user-scope
-  install's version, and reported as `rewritten`; one it cannot bring there
-  safely it leaves as it was, saying why, and the upgrade then exits 1. `--jobs-only`
-  refreshes the jobs and the command without updating the plugin, for after a tool updated it on its own. Each tool
-  command is limited to `JIG_SETUP_TIMEOUT_SECONDS` (default 300).
-  `--scheduled` is what the timers run before each job
-  ([automatic updates](#automatic-updates)); it prints one line of JSON.
-- **`jig doctor`** checks the machine and the repository it runs in, and
-  names the command that fixes each failure: Bun's version against the one
-  Jig tests; `claude` and `codex` resolving outside every git checkout (a
-  job never records an agent tool inside one, so a development shim ahead
-  of the real tool on `PATH` leaves the jobs without it); the plugin in
-  each harness and the channel it follows; every project- and local-scope
-  install of it in Claude Code, with its directory and version, failing
-  one older than the user-scope install or whose directory is gone; the
-  `jig` command's launcher
-  copy; a job's launcher that last refused the installed plugin copy, with the reason;
-  the latest scheduled upgrade, which fails while that upgrade failed,
-  naming it and the agent tool's error; for each component, or those named, its machine file, its job's
-  launcher copy against the installed plugin's, the programs its job names
-  and its last run's receipt (for the dispatcher, a failed last tick also
-  names its reason and how many ticks in a row have failed, since when),
-  and for the dispatcher that Orca resolves
-  where its timer runs; and the audit's
-  [configuration fit](skills/audit/README.md#what-it-does) of the
-  repository, offline (the audit itself also reads the forge and the
-  tracker). Outside a repository that check is skipped. It exits 1 when
-  any check fails; `--json` prints every check. This checks installation and
-  configuration, not individual drives. For a stopped driver or stranded CI
-  hold, use `jig ask drive <PR>` in its repository, or the
+- **`jig install`** records the signed set. It refuses (exit 4) a plugin copy
+  that is not the tested one, and never updates a plugin itself. With
+  `--bun <absolute path>` (outside every checkout) it also writes the `jig` command, `~/.local/bin/jig` (`jig.cmd` on
+  Windows), and says so when that directory is not on `PATH`. A file at that
+  path that Jig did not write is never replaced or removed: install refuses
+  before it changes anything else. Every install and upgrade then refreshes
+  the machine files: the collection job, the `jig` command when one Jig wrote
+  is there (keeping the Bun it names), and the Codex turn-budget hook when
+  Codex is among the tools. The set is in force by then: a failure there is
+  reported on standard error, `jig install` still exits 0 and `jig upgrade`
+  exits 1 (`--json` lists it under `jobs`).
+- **`jig upgrade`** installs the signed successor of the installed set. It
+  never updates a plugin. First bring each agent tool to the plugin version
+  the release was tested with (`tools[].pluginVersion` in its
+  `manifest.json`), then name the folder the tool now loads, with one
+  `--tool <id>=<plugin root>,<program>` for each tool. Without `--tool` the
+  recorded folder is checked, which is right only when the plugin did not
+  change. It refuses (exit 4, with how to reinstall) when the installed set does not
+  verify, takes the trusted key and the tools from the installation record,
+  and replaces the record only after the signature, the sequence, the
+  program's digest and every plugin tree match the new manifest. An
+  interruption before the record changes leaves the earlier set. After
+  the record changes, repeat the upgrade with the same release to finish
+  refreshing the machine files. A plugin that a marketplace
+  update changed under it is not the tested one: the upgrade exits 4 and the
+  earlier set stays in force. No timer runs an upgrade; run it by hand.
+- **`jig uninstall --machine`** previews removing the collection job and its
+  entries, the `jig` command with its launcher copies and the Codex hook; add
+  `--yes` to remove them. Run under another `JIG_HOME`, it leaves what the
+  default home installed. The installed harness folder stays, and it is named. To take one repository out of
+  collection, run `jig gc install --uninstall --repo <path> --yes`.
+- **`jig doctor`** checks the installed set and the machine, each check
+  passing, failing, warning or skipped with the command that fixes it: the
+  installation record, the signed manifest and the program; each tool's
+  program and plugin, and the active copy where the tool can list it; Claude
+  Code's project- and local-scope installs of the plugin; the wrapper's Bun
+  path, without executing it;
+  the `jig` command and its launcher copy; the Codex hook's entry and files;
+  the collection job, the program it runs and its registry; and the audit's
+  [configuration fit](skills/audit/README.md#what-it-does) of the repository,
+  offline (skipped outside one). It exits 4 when the installed set is not the
+  tested one, 1 when only another check fails, and `--json` prints every
+  check. This checks installation and configuration, not individual drives.
+  For a stopped driver or stranded CI hold, use the
   [drive doctor](skills/drive-pr/README.md#recovering-a-stranded-ci-hold).
-- **`jig status`** says whether each component's job is installed, where,
-  its schedule and next run, and its last run's receipt.
-- **`jig receipts gc`** (or `dispatch`) lists the receipts of earlier runs;
-  a date lists that day's, a run id prints that run. A run a timer started
-  carries an `upgrade` line: what the scheduled upgrade before it came to.
-- **`jig run`** runs now what each component's timer runs:
-  `jig gc --scheduled` and `jig dispatch --apply`.
+- **`jig status`** and **`jig receipts`** show the collection job (when it
+  last ran and what it came to) and its receipts.
 
-The `jig` command runs the launcher the scheduled jobs run, from its own copy
-under `~/.local/state/jig/launcher/`: at each run it reads the agent tool's
-local plugin registration and cache for the installed copy, falling back to
-`claude plugin list --json` or `codex plugin list --json` when those records
-cannot decide, and runs that copy. A plugin update therefore reaches `jig`
-without a new install. It runs in your shell's environment, recording only
-the paths of Bun and the agent tools, so run `jig install` again after
-moving either. A file at `~/.local/bin/jig` that `jig install` did not
-write is never replaced or removed. The component forms `jig gc install`,
-`jig dispatch install`, `jig gc receipts` and `jig dispatch receipts` do
-the same as the commands above and keep working, unlisted in the help.
+The `jig` command runs a launcher the harness keeps private to the user under
+`~/.jig/harness/launcher/`, never the plugin cache or a checkout. At each run
+the launcher verifies the record, the manifest and the program, so a stale or
+changed harness stops `jig <anything>` with exit 4 and how to reinstall
+(`jig doctor` too: for every check, run the program itself,
+`~/.jig/harness/<digest>/jig doctor`). It refuses from a directory above the
+record, such as the home directory.
 
-A scheduled job runs only a plugin copy that is a release: before anything
-from the copy runs, its launcher computes the copy's git tree id (the hash
-git gives a folder's file paths, git modes and bytes) and compares it with the
-`jig` marketplace clone that Claude Code or Codex keeps. The copy must equal
-what the clone's current commit holds (so a marketplace
-[pinned](#update-pin-or-remove) at a tag, or following `main`, keeps working)
-or what a commit in the clone records for the copy's version, unless a
-rollback has withdrawn that version. A copy that was changed after it was
-installed, one whose version the clone no longer records, one that cannot be
-checked, one Claude Code loads in place from a local folder and one whose
-marketplace is registered from a local folder are refused. The launcher checks
-the copy of the first agent tool that names one (Claude Code before Codex)
-and does not fall back to the other tool's copy when it refuses it. A refused
-job runs nothing, prints `jig launcher: refused <reason>` and leaves a record
-that `jig doctor` reports until a later run passes the check. The reason says
-what to do: for a changed copy (`modified-copy`), delete the folder it names
-and reinstall the plugin through the agent tool, since an update keeps a copy
-of the same version; for a copy behind or ahead of its marketplace,
-`jig upgrade`. The `jig` command you run yourself is not checked. A job checks
-from the first run of a launcher copy that has the check: a scheduled upgrade
-refreshes the copies, and a machine with upgrades off or pinned needs
-`jig upgrade --jobs-only` once.
+The plugin's automatic updates, and the `upgrade:` section of the user file,
+are gone: a scheduled upgrade resumes only through the signed successor
+sequence. A collection timer and a `jig` command an earlier plugin wrote fail
+until the harness is installed with `--bun`, which replaces both. Without a
+harness, delete `~/.local/bin/jig` if it holds the line
+`jig: written by jig install`, and remove the timer with `systemctl --user disable --now jig-gc.timer`
+(systemd), `launchctl bootout gui/$(id -u)/dev.jig.gc` and then
+`rm ~/Library/LaunchAgents/dev.jig.gc.plist` (launchd), or by deleting the
+`jig-gc` line with `crontab -e`. Remove the Codex budget hook too, since nothing
+moves it to a later plugin copy: delete the `PreToolUse` entry that names
+`codex-turn-budget-guard.ts` from `$CODEX_HOME/hooks.json` (`~/.codex` by
+default), then `~/.local/state/jig/hooks/`. Codex sessions then have no budget
+warning until the harness is installed.
 
 `jig --help` (or `jig help <command>`) lists every command and its options,
 and `jig completion bash`, `zsh`, `fish`, `pwsh` or `nu` prints a completion
 script for that shell.
 
+## The standalone harness
+
+The [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+is a `jig` program installed once on the machine, apart from the plugin and
+with releases of its own. It takes over the local work of the plugin's scripts,
+so that the copy each agent tool keeps of the plugin can stay small. These
+skills need it, because their scripts are in it: `do-item`, `drive-pr`, `followup`,
+`resolve-review-comments`, `resolve-conflicts`, `review`, `fix-ci`, `change-areas`, `changelog`,
+`reflect`, `review-reflections` and the planning, audit and authoring skills.
+Keep using the earlier plugin release until
+a compatible signed harness release is available. The release manifest
+identifies the plugin trees tested with that harness. Install that set before
+switching the plugin and run `jig doctor` to verify it. The plugin carries
+the launcher that starts the harness:
+
+```sh
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
+  <plugin>/runtime/standalone-harness.ts [--operation <operation,...>] -- <harness arguments...>
+```
+
+- **How a skill runs a script.** The harness arguments
+  `skill <skill> <script> [arguments...]` run one script of a skill and return
+  its exit code. Before a script publishes anything, the harness proves that
+  the repositories it writes to are not managed by a hub, and otherwise refuses
+  with `authority-unverified`.
+- **How it finds the program.** Through the installation record the harness's
+  installer writes, `~/.jig/harness/installation.json` (`JIG_HOME` moves
+  `~/.jig`). It never looks on `PATH`, in a checkout or in the plugin cache,
+  and it never downloads anything.
+- **How a caller pins the installed set it expects.** With these options, given
+  together: `--harness` and `--digest`, the absolute path of the installed
+  program and its digest (`sha256:...`); `--manifest`, the absolute path of its
+  release manifest; and `--key`, the public key that signed it, in base64. They
+  do not replace the installation record: the harness reads it when it is asked
+  to confirm itself, and refuses when there is none or it names another set.
+- **What it checks.** Before every start, and without the network: that the
+  record, the signed release manifest and the program belong to this user or
+  the administrator and nobody else can write to those files; that every
+  folder above them belongs to this user or the administrator and cannot be
+  written by its group or everyone (a sticky folder protects the entries
+  inside it);
+  that they lie outside every checkout and outside the folder it is started
+  in; that the signature and the digests match; that the release has this
+  platform and every operation that the plugin and `--operation` need. Then it
+  asks the program to confirm the same. The program's digest and the folders
+  above it are checked again right before it is started.
+- **What the folders above it need.** The installer keeps the harness's own
+  folder private to the user. A folder above it that its group or everyone
+  can write to refuses the start until the person closes it.
+- **What the program gets.** The arguments after `--`, unchanged and through no
+  shell, and the launcher's environment without the variables that make a
+  program load other code (`BUN_*`, `NODE_OPTIONS`, `NODE_PATH`, `LD_*` and
+  `DYLD_*`). The exit code is the program's.
+- **When something does not match.** The program gets no arguments. The launcher
+  prints `jig: version-incompatible: <reason>` and how to reinstall the tested
+  set (once: a harness that refuses to confirm itself may already have said
+  it), and exits `4`. A program the system would not start is named with the
+  system's error code, such as `EACCES` for a missing permission. The launcher
+  exits `2` when its own options are wrong and `11` on a fault of its own.
+
+A skill text runs one of a skill's scripts with
+`skill [--cwd <directory>] <skill> <script> [arguments...]` after the launcher.
+A script that only reads needs the installed harness and a checkout, and no
+proof about the repository. Before one publishes
+anything (a push, a comment, a label, a tracker write), the harness reads
+GitHub again and goes on only when every repository the write reaches is shown
+to be managed by no [hub](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
+Otherwise it refuses with `authority-unverified` and sends nothing. Linear, Jira
+and GitHub project boards cannot be shown unmanaged yet, so writes to them are
+always refused; reads work
+([what counts as proof](https://github.com/jig-harness/jig/blob/main/packages/README.md#without-a-hub)).
+
+[The standalone harness installation](RECORDS.md#the-standalone-harness-installation)
+gives the form of the record and the manifest, and each check.
+
+The `jig` command runs a private copy of this same launcher and its imports.
+A merge to the program branch leaves existing releases and installed jobs in
+place. Switch manually when a compatible signed harness is published.
+
 ## Machine resource collection
+
+`jig gc` and `jig budget` are commands of the installed standalone harness,
+not of the plugin. They need no hub, plugin or network, and the harness does
+not check the installed set on each start for them.
 
 `jig gc` reports registered machine-local leftovers and writes a receipt;
 `jig gc --collect` removes what the evidence shows is finished, within the
-bounds confirmed at install, and `jig install gc` registers a repository
-and its daily job. Collecting runs use the install-recorded base
-declaration and stay within the confirmed bounds. See
-[resource collection](gc/README.md) for supported kinds and collection
-limits, and [configuration](CONFIGURATION.md#gc) for both configuration
-layers.
+bounds confirmed at install, and `jig gc install` registers a repository
+and its daily job, which runs the installed harness program. Collecting runs
+use the install-recorded base declaration and stay within the confirmed
+bounds. `jig gc install` needs an installation that verifies;
+`--uninstall` does not. Installing a new harness release moves the installed
+job to the new program. The harness's resource collection README lists the
+supported kinds and collection limits, and
+[configuration](CONFIGURATION.md#gc) describes both configuration layers.
+`jig budget` reports what the outbound calls and each provider account
+spent.
 
 ## The dispatcher
 
-`jig dispatch` is the start of the [dispatcher](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md): a program
-on the machine that runs the agent sessions, which looks at the tracker,
-the pull requests and the running sessions, says which stage of the
-delivery loop should be running and is not, and, when told to, restarts
-the drives that stopped on something a machine can settle and tells a
-person about the stops only a person can settle:
-
-```sh
-jig dispatch [--apply] [--repo <path>]... [--followup-since <date>] [--json]
-```
-
-`jig dispatch --help` lists its options, and `jig dispatch dashboard --help`,
-`jig dispatch log --help`, `jig dispatch line --help`,
-`jig dispatch clear --help`, `jig dispatch attach --help`,
-`jig dispatch probe --help`, `jig dispatch local --help`, `jig dispatch sweeps --help`,
-`jig dispatch capacity --help` and
-`jig dispatch check --help` list those of
-each subcommand. For each
-repository (`--repo`, else the machine file's, else the current one) it
-prints every action it would take, each with the record that wants it and
-the evidence: a pickup for an item assigned to the repository's factory
-identity, a re-arm for a drive its
-ledger shows stopped on a mechanical state (a usage limit, an answered
-park), a re-drive for a converged drive gone stale (its pull request now
-conflicts with its base, or its head moved past the head the drive
-verified), for a drive that stopped on a conflict, or once per head for exit 12 (uncommitted work), a follow-up for a merge, a notification for a drive only a
-person can settle. A converged pull request its base merely moved past,
-still mergeable at the verified head, is left alone, and one whose
-mergeability the forge is still computing is reported and waits for a
-later run. A stage a running session or a launch record already holds is listed
-as running; a record it cannot read, or a target it cannot place, is
-reported and never planned. Each run writes a receipt under
-`~/.local/state/jig/dispatch/receipts/`, which `jig receipts dispatch`
-lists. What the dispatcher keeps between runs (the launch records, the
-records that keep a notification or a nudge from going twice, and the
-outcome log) is one SQLite database beside them, `state.sqlite`; a
-database written by a newer plugin is refused, with its version named,
-until the plugin is updated.
-
-A repository's CI runs `jig dispatch check` to refuse, before the merge, a
-configuration the tick would refuse at every turn: it reads the checkout's
-dispatch section, issue facets and change-area catalog with the tick's own
-readers and prints the tick's message for each reading that fails
-([configuration](CONFIGURATION.md#dispatch)). The tick reads the label
-taxonomy from the host's checkout, so a taxonomy change reaches the tick
-only once the dispatch hosts have it too.
-
-On Linux and macOS, the machine file defaults to [`runtime: process`](CONFIGURATION.md#the-machines-dispatch-file)
-to run without Orca; set `runtime: orca` to keep using Orca. On x64
-Windows, where the default stays `orca`, a host can set `runtime: process`
-and run the tick from the logged-on user's own shell. Before an upgrade
-uses that default, let pending Orca launches finish under `runtime: orca`, or
-clear only records that `jig dispatch` identifies as no longer live. The dispatcher opens plain Git
-worktrees and starts headless runs through the host's service manager. If a
-new checkout's path is occupied, Jig removes the old checkout only when it
-verifies the checkout is idle, has no local changes or ignored content, and
-its commit is already in the remote base branch's history. Otherwise the
-dashboard shows a need with the path and the reason it was kept. Each run receives an
-allowlisted environment for its account. A pickup hands its first drive
-back to the dispatcher, which admits it when the pickup has ended. With
-`dispatch.labels.only_labeled` enabled, the pull request needs a dispatch
-label before the dispatcher can admit the drive.
-The dashboard shows causes that need attention, and the `notify` stage
-sends them through a notification channel the machine file names, such
-as a webhook to a phone.
-
-A person follows a process run, or
-[takes it over](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#attach-and-take-over),
-from any shell on the host:
-
-```sh
-jig dispatch attach <record> [--take-over]
-```
-
-Without `--take-over` it prints the run's worktree, account, stage and how
-long it has run, then the run's output as it is written
-(`~/.local/state/jig/dispatch/runs/<record>/output.log`), until the run
-ends. A failed run keeps its bounded output until the dispatcher removes
-the run's directory during retention cleanup. Interrupting attach leaves
-the run going. With `--take-over` it first
-holds the run's pull request or item in the person's name, as
-`jig send <address> hold` does, so no tick starts anything on it; then
-stops the run (a drive through `drives.ts --stop` too, so its ledger reads
-stopped) and records its end `by: person`, which frees the account's slot.
-It prints the command that resumes the Claude Code or Codex session in the
-worktree under the same account's directory; it does not run it. Run again
-after an interruption, it finishes the take-over. A run on Orca is refused,
-since its tab already shows it.
-
-- A drive taken over has a person's stop recorded on its ledger by
-  `drives.ts --stop`, so releasing the hold does not make the tick re-arm
-  it: a person restarts the drive.
-- Taking over a drive or a follow-up holds its pull request with the
-  repository's dispatch hold label (`dispatch.labels`). Where that label is
-  off, the hold is refused and the run is left going.
-- The end reaches this host's launch claim on the forge, as the wrapper's
-  end does, only where the claim has no end yet: a claim whose end the
-  wrapper already wrote when the run stopped keeps that end.
-
-**`--apply`** starts what the machine file
-([`~/.jig/dispatch.yaml`](CONFIGURATION.md#the-machines-dispatch-file))
-enables for each repository: the `rearm` stage, and the `pickup`,
-`followup`, `notify`, `steer` and `steward` stages below. With `rearm`, each re-arm
-of a stopped drive, and each takeover of a wedged driver this machine
-started (or another host did: see several hosts, below), or of a silent
-driver no launch started that ran on this host and whose run this host
-shows ended, or whose holder the clone's drive doctor (`drives.ts --json`)
-reads `DEAD` or `WEDGED` (a running ledger whose driver this host shows
-ended is silent at once, even inside the lease window),
-runs as `drive.ts <PR> [--take-over] -- <pass>` in the pull request's
-workspace, opened from the pull request when none holds it. A wrapper
-(`dispatch/run.ts`) starts the drive in an Orca tab or a managed process,
-according to the machine file. The wrapper bills
-the pass to an account the machine file lists that serves the `rearm`
-stage ([`accounts[].stages`](CONFIGURATION.md#the-machines-dispatch-file)),
-through that account's
-configuration directory, and only while the account has a free slot and no
-recorded usage-limit wall. A slot is held by each launch record still
-running and by each live driver on the host that no such record accounts
-for, whoever started it (a drive a pickup armed, which keeps its pickup's
-slot when the pickup ends, or one a person or a repair session started
-by hand), on the account whose identity its lock says its passes bill; dispatch admission also counts the live slots `jig worker` holds on the account and stops at `max_per_account - reserve_for_workers`. Before the launch the dispatcher checks that the
-directory resolves to the account's identity, and starts nothing when it
-does not. Every launch begins with a launch record in the state database,
-so a launch whose answer is lost
-holds its slot and is retried only under its own record. A refusal
-`drive.ts` gives (another driver holds the pull request) is the stage's
-answer and is not launched again on the same ledger facts. A re-arm that
-ended on any other failing exit (a usage-limit wall excepted) without moving
-its drive ledger (its attach
-refused, say) is not launched again while the pull request's head, its
-branch's head and the ledger's generation are those it launched at (the hold needs those heads recorded at
-the launch and its branch's head readable now; when either is missing, the
-next tick launches again): a person
-is told once, and when the pull request is behind its branch (its head is not
-the branch's), the notice names both commits and the recovery, closing and
-reopening the pull request. A change of either head or of the ledger lets the
-next tick re-arm it. A re-drive is
-launched once per change: the drive merges the base in through its
-conflict-resolve round, or reviews the new head in its ordinary rounds. A
-converged drive's change is its pull request's head while it does not
-conflict. A drive that stopped on a conflict (exit `9`), or converged and now
-conflicts, is re-driven for the pair of its pull request's head and its base
-branch's head, and a person is told once the re-drives allowed are spent (at
-once when none is allowed), a re-drive that leaves it stopped `9` spending the
-last. While the pull request still conflicts, its re-drives are counted at its
-head across every base, so a base that moves is no new attempt; a head that
-moves, or a base that clears the conflict, is. A drive
-parked on a question for a person whose pull request conflicts with its base
-is re-driven once per head of the pull request, a base that moves being no new
-attempt, and not at all while it waits on its round ceiling or divergence
-park, which ask a person whether to drive it on at all. A drive that
-stalled (exit `14`) or whose CI-repair passes were spent (exit `21`) is
-re-driven once per head commit, a stall that left work in its tree only in
-that tree, and a person is told when the same head stops the same way again;
-a stop a person is told of says so when its pull request also conflicts with
-its base. A repository may ask for more re-drives of these three stops, or
-for none, with [`dispatch.redrive`](CONFIGURATION.md#dispatch), up to the
-host's `redrive_max`. A drive whose failing checks kept failing on the CI service's
-infrastructure through its re-runs and head moves (exit `23`) is re-driven
-once per stop, after a backoff from the stop that doubles with each such stop
-in a row (15 minutes, at most 4 hours), and a person is told once 7 stand in a
-row. When the configured reviewer reports that its review did not complete
-and the drive stops (exit `7`), the dispatcher counts the failures on that
-pull request's head. At
-[`dispatch.reviewer_failures_before_escalation`](CONFIGURATION.md#dispatch)
-it raises one need naming the reviewer and waits for a review of that head
-or a new head; when the reviewer's check says it will not retry, the need
-comes at the first stop. The need for a stop on the reviewer's skip or failed
-check offers no re-arm on the same head: it names the re-run of the
-reviewer's check or the new commit a re-arm needs first. A drive that could
-not read its head's check-runs listing whole (exit `25`) is re-driven once per head commit, and a second such stop on that head
-goes to a person as a systematic read failure, with the pages read. A pass
-deadline that recurred past the drive's restarts (exit `15`)
-is re-driven once per head commit too, one that left work in its tree only in
-that tree, and a failure (exit `1`) while the
-pull request conflicts with its base once at its head, however its base
-moves while it still conflicts, so its conflict-resolve round runs. These re-drives, the
-takeover of a silent driver no launch started that this host shows gone
-and the run again of a follow-up that died draw on the pull request's recovery budget, with the
-re-arms of stops with no recorded cause: 3 in a rolling hour, after which a
-person is told. The takeover of a
-holder selected through the doctor-only fallback (`DEAD` or `WEDGED`), rather than host-confirmed recovery, is outside the budget. A record
-claimed on this host before it last restarted has died, since a restart ends
-every process, and its outcome row says so; hosts are told apart by the
-[process identity](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
-host id, so a renamed host is still this one. A record whose process cannot
-be checked (claimed on another host, or the process table cannot be read)
-holds its slot until a person clears it. A drive's launch whose wrapper,
-supervisor and stage process this host judges all gone holds nothing once
-this host also shows no live driver of its pull request and no process
-working in its workspace: the tick reads it as died at once. Otherwise a
-person clears it:
-
-```sh
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch clear <record>
-```
-
-which clears only a record the tick cannot settle: an unknown one, a
-pending one whose launch cannot be retried (a stuck one: both of its
-launches went unanswered, a follow-up's replay could not be proven
-safe, or a launch answered as started went unclaimed past the machine
-file's `unclaimed_after`, which the tick notifies as needing a person), or one that does not read
-and whose claim is not alive. It refuses a running record, readable or
-not (stop its session first), and, among the records that read, an ended
-or died one and a pending one whose launch can still be retried: those
-the tick settles. Once the record is gone it settles this host's own
-shared claim of the launch on the pull request (a drive's launch claim, a
-follow-up's marker): a launch that never started withdraws it, any other
-ends it as died, so `jig ask` and `jig send … rearm` no longer read the
-launch as holding the drive; a record that does not read is settled from
-its row's repository, stage and pull request. A claim it cannot settle is
-named, with exit `4`; this host's next `--apply` tick that reads the pull
-request ends an open claim of the launch that reads and names this host. A
-trusted claim that does not read, or a follow-up marker naming no host (an
-earlier form) whose record is gone and whose outcome record does not name
-it, is a person's to settle. A drive that never started stays as a
-cancelled record, holding nothing, since a listing can lag behind a posted
-claim: a claim the tick finds beside it ends as never executed. Once a
-listed claim was withdrawn and none is left unsettled, the tick prunes the
-record after its retention; otherwise it keeps it until it has ended the
-launch's claims. A drive whose listing shows no claim of the launch clears
-with a note, since the listing can lag.
-
-A drive the tick would act on waits while such a record, or another host's
-launch claim with no end, holds it, and `jig ask` names that hold as what it
-waits on. Once the hold has lasted 30 minutes, counted from the later of the
-launch and the drive's stop, the tick notifies it as needing a person.
-
-The machine file lists subscription accounts and provider accounts. A subscription account bills
-a vendor's plan through its signed-in configuration directory; a
-[provider account](CONFIGURATION.md#provider-accounts) bills a model
-provider with the host's own key, named by a credential reference that the
-host's `credential_command` resolves at each launch, and its pass carries
-that one key and no other provider's. A provider account is reported as
-configured and not admitted while the provider admission hold stands; the hold comes off once the endpoint-routing, redaction and original-transcript work lands. Behind it, a pay-per-token account is admitted only while its daily [spend cap](CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal) covers the launch, each pass's cost is recorded, and a provider's refusal parks the account by its class.
-Every launch for a repository, of either kind, needs the account's provider
-on the repository's own
-[`dispatch.allowed_providers`](CONFIGURATION.md#dispatch), read from its
-default branch; with no list, only its Claude and OpenAI subscription
-accounts are used. A launch the list refuses starts nothing and is reported
-as `provider-not-allowed`, naming the repository, the account and the
-provider.
-
-**The account picks the agent.** Each subscription account in the machine file names its
-`vendor` (a provider account names its `harness` instead), and that decides the agent every session on it runs in: a re-arm
-admitted on a `claude` account runs Claude Code's pass command with
-`CLAUDE_CONFIG_DIR` set to the account's directory, one on a `codex` account
-runs Codex's documented pass command
-([drive-pr](skills/drive-pr/README.md#how-to-start-it)) with `CODEX_HOME`
-set to it, and in either the other directory variable and every credential
-variable (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`)
-are removed, so a drive stopped on a Claude Code account's usage limit is
-re-armed on a Codex account at the next run. A repository never names an
-agent: it names a model per runtime in `routing.models`, which a pass reads
-for its vendor (the standard tier of `routing.models.codex` for a Codex
-pass, `drive.pass_model` for Claude Code's) and a pickup reads through its
-route. Every drive runs under the pass deadline the run read
-(`DRIVE_PR_PASS_TIMEOUT` in its environment, else the drive's 90 minutes),
-written on its launch record and handed to `drive.ts` as `--pass-timeout`.
-A Codex pass has no turn cap of its own, so a `codex` account is not
-admitted for a drive while that deadline is `0`. A `codex` account is admitted
-for any launch only on a host that set
-[`drive.codex_bypass`](CONFIGURATION.md#a-hosts-opt-in-to-bypass): a pass needs
-that bypass to push, and nobody is there to approve. An account of any other
-vendor, which the drive documents no pass command for, is accepted by the
-machine file and never admitted. Each run reports these at its top
-(`accepted, not admitted`, with the reason) and in its receipt
-(`accountsNotAdmitted`). The `review-arbiter` agent stays Claude Code's;
-the turn-budget hook counts responses in both runtimes
-([Codex notes](#codex-notes)).
-
-**Pickups** (the `pickup` stage) start headless `do-item` passes for
-items assigned to the factory identity in a dispatch state, and for the
-people the host's machine file names under `serve:`. A served person's
-open, not-started assignments need no dispatch state. Unassigned items
-under an epic assigned to them inherit that person, including nested
-epics. Only assignments made by a repository writer qualify.
-
-Who made an assignment is read from the tracker's history, and Linear
-leaves changes made in an issue's first three minutes out of it: an item
-assigned then is never started. Assign a Linear item at least three minutes
-after its creation, or unassign it and assign it again after them; the
-dispatcher considers it at its next tick after an assignment the history
-shows, subject to the usual holds and admission checks. `jig send … assign` and `/jig:file-issue`'s hand-off wait for that
-window themselves.
-
-A repository whose lane is a ready pool sets `dispatch.pool.states`: an
-unassigned open item in one of those states is a pickup too, ranked by the
-queue's rules after the items assigned to the factory identity, when the
-latest move into its state was a repository writer's (on Jira, a person's
-account, never an app's), its creator's where it was created there. An item
-someone else made ready shows in the Queue view with who moved it and never
-starts. An item with an open or unreadable blocker waits, shown as "waiting
-on #N", until the blocker closes. The same holds and repository labels as a
-served item's apply, the
-pickup's claim assigns the item to the factory identity, and the pool
-requires `do_item.claim_marker`, the token between hosts that take from the
-same pool ([CONFIGURATION.md](CONFIGURATION.md#dispatch)).
-
-Served people's assignments are read from the tracker team, which several
-repositories may share, so each repository's tick sees the same list. A served
-item that carries another repository's label (one of `review.taxonomy.repos`
-other than this repository's `review.repo_label`) is left to that repository's
-checkout: it is not wanted here and not reported as held, and the launch-time
-recheck refuses it too. An item that also carries this repository's label
-stays startable here; without both settings nothing is left out.
-
-An item that carries none of the taxonomy's repository labels belongs to no
-repository yet. On a tracker several repositories share (Linear, Jira) the
-machine file's `serve_defaults` names one repository per tracker namespace to start
-such items; every other repository leaves them alone, and the launch-time
-recheck refuses them there. For a team with no default the item is started by
-none and reported once, with its hold reason, as needing a repository label,
-which a person settles by labelling it; the Queue view shows the hold, and no
-notification goes out. A repository whose tracker team no other repository
-shares still needs a default for it once it has the scope. A GitHub repository
-reading its own issues needs no label, since its tracker is already its own.
-
-A served item held only by open blockers starts its blockers instead of
-waiting on work nobody does: an open, not-started, unassigned blocker of this
-repository's scope, with no `hitl`, `manual-ops` or `jig:hold`, and no epic, is
-picked up first (to three links from the assigned item), claimed with
-`tracker.ts claim --for <person> --blocking <item>` and assigned to the person.
-A blocker assigned to someone else, in progress, held, an epic or another
-repository's is never taken: the item stays waiting and names it with its
-reason. GitHub Issues adds the person rather than replacing an assignee, then
-checks that the resulting assignee list contains only that person; a concurrent
-assignee makes the pickup refuse without restoring anyone. Linear and Jira
-have one assignee, so they assign first and verify the assignment from history;
-when that check finds a concurrent assignee was replaced, they conditionally
-make a best-effort restoration and refuse the pickup. A tracker without either
-operation leaves the blocker for a person to assign. The dispatcher considers
-all ready children of an assigned epic alongside other pickups. It gives
-work that shares files with open pull requests or active pickups a later
-turn, then weighs the remaining candidates again after each start. If only
-overlapping work can use a free slot, it starts. An execution plan's
-dependency edges or a serialized area can require one child at a time.
-The retired `dispatch.epic_width` key is ignored and named in the receipt
-with its replacement, `dispatch.overlap`.
-An epic none of whose open children can start reports one reason,
-naming a child waiting on a person when it has one. An execution plan keeps
-its own ordering rules: a step it holds names each predecessor it waits on
-and its state, "waiting on #12 (in progress), which the epic execution plan
-puts before it". A plan that cannot be applied (an Execution Plan heading
-without its machine-readable block, a plan for another epic, or one the
-tracker's `blocks` contradict), or one that does not name an open child, is
-raised once as a need on the epic, `epic-plan`, act Do: re-run the planner
-or remove the plan. Each child it holds names that need, and a child the
-plan leaves out reads "not in" the epic's plan.
-
-A conflict edge with `completion: merged` releases only when a linked pull
-request has merged into the integration branch and changes at least one of
-the edge's `conflictFiles`, when specified. The dispatcher reads the pull
-request directly, including merges older than follow-up activation, and keeps
-its immutable merge facts. Each tick rechecks the predecessor's current
-linked pull requests: a later open pull request or unreadable evidence keeps
-the edge held, with a reason.
-
-The Queue view names holds: an open blocker reads "waiting on #N" (with
-"picked up first" or why it was left);
-`hitl`, `hitl:*`, `manual-ops` and `jig:hold` read "needs a person to start".
-Eligible items are ranked by priority, the work they unblock, epic order,
-size and age. Assignment provenance, relations and children are cached
-until the item's update time changes. Served forge logins also join the
-pull-request adoption authors, and any open same-repository pull request
-with no drive ledger assigned to a served forge login is armed on first
-sight like a `drive` label — regardless of author, update age, or
-automation idleness — while still respecting `jig:hold` (read only with
-`dispatch.labels.enabled`) and `dispatch.labels.only_labeled`.
-
-A served queue costs the tracker a handful of requests a tick. On Linear,
-one paged query reads a person's assignments with each one's relations
-(and the related issue's state) and its parent (with its description); the
-issues the walk still needs by key, such as an execution plan's steps,
-leave together in one lookup. The reading is kept between ticks, and a
-tick first asks the tracker, in one request, whether any issue it depended
-on, any child of one, or any issue newly assigned to the person changed
-since: when nothing did, the tick reuses the reading whole, and when
-something did, it reads the queue again and only the issues that changed.
-The reading is taken whole every 15 minutes regardless, and a tick with no
-free slot reuses one younger than that without asking. Every repository of
-the machine file that names the same tracker, team and person shares one
-reading per tick.
-
-Every process on the host shares each tracker credential's and the forge
-credential's request budget
-(`outbound_share` in [the machine's dispatch file](CONFIGURATION.md#the-machines-dispatch-file)).
-While the tracker refuses the credential for its rate limit, no request
-leaves the host before the reset it named: a tick reports the tracker once
-as rate limited until then, the queue it shows is the last reading, and
-the pickups it would launch wait. The forge is read the same way: a
-repository whose forge read is rate limited, unanswered or out of time
-shows its last reading and its age. If every repository read is refused,
-the tick exits unsuccessfully and `jig doctor` reports it as unhealthy.
-The failure ledger counts consecutive failures for notices at
-`failures.notify_after`. A rate limit before its reset is excluded from
-the repository's failure count. When every read was refused for that
-pre-reset rate limit, the tick's own failure count also stands unchanged
-despite its unhealthy exit. A forge or tracker that did not answer gets
-no more requests in that tick. The next tick sends it one request before
-it reads on
-([when an outside system refuses or does not answer](CONFIGURATION.md#when-an-outside-system-refuses-or-does-not-answer)).
-
-The [cost ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) records outbound attempts per hour,
-system, hashed credential, operation and caller in the same budget database.
-The tick report shows each system's known balance, this tick's spending and
-its costliest operations. `jig budget` shows the last 24 hours grouped by
-operation, caller and repository, and each provider account's day against
-its cap; use `--hours 1` through `--hours 168` to choose the
-window, or `--json` for its rows and balances. Linear complexity comes from
-`x-complexity`; GitHub query points are recorded where the answer includes
-them. Unknown costs and estimates are marked rather than presented as measured
-points. No query body, token or item content is kept. A call made with no
-credential at all (no Linear key, and a `linear` client that is not logged
-in) spends nothing and is listed apart under "no Linear key configured",
-with its callers; a logged-in client's calls are labelled as that client's
-own login.
-
-A `calls-failing` need names a caller outside the tick and its passes (a
-skill a timer or a person runs) with credentials whose every call to one
-system, over the ledger's last hours, was refused as `unauthorized` or
-`invalid`, at least 20 calls in all. Each such credential is judged by its own
-calls: another credential of the same caller that works does not hide it. A wait, an absence or a fault of
-the system's own never counts. It appears once per caller and system, keeps its age while the
-failures continue and clears after the ledger holds none, which is up to two
-hours after they stop. A caller that starts each run with a credential of its
-own (a fresh configuration directory) shows as many credentials.
-
-A `probe-floor` need names a change probe whose interval `change_probe`
-names (its map form) under the floor the estimate of a run's cost puts
-under it: its requests would pass `probe_share` at that interval, so it
-runs at the floor instead. A floor raised only because a run cost more than
-the estimate is said in the tick's report, not as a need. It keeps its age
-while the floor stands, clears once the named interval is at its floor, and
-stays as it was while the probe's state does not read
-([CONFIGURATION.md](CONFIGURATION.md)).
-
-A `low-quota` need names the operations spending a quota when the last hour's
-rate would empty it before its refill. It appears once per quota and clears
-when the projection recovers. The rate estimate weights partial hourly buckets
-as if spending were uniform within them. It accounts for continuous refill
-and fixed resets; it cannot measure other applications' use of the credential.
-Ledger writes do not stop calls when storage is unavailable, so a report may
-understate spending. Rows whose hour began more than 7 days ago are removed.
-GitHub admission windows and dashboard quota displays remain planned.
-
-Before launching, the tick rechecks the item and admits an account. The
-pass runs through the account-bound wrapper under `dispatch.pickup_deadline`;
-it keeps the orchestrator's model and effort and forwards the item's route
-to its implementer. Like a drive's pass, and like the follow-up and
-steward passes, it runs with Claude Code's background tasks off, and its
-prompt has it keep long steps in the foreground, bound each wait on another
-agent and push committed work before a long validation step, since a
-headless pass has no next turn to receive a background result. Its prompt ends by asking the session to record
-how it ended, `jig dispatch result <record> <token> done|failed`, which
-refuses another record's token and a second answer. A completed pickup adds
-`--pr <number>` for the pull request it opened, or `--none "<reason>"` when
-no pull request was needed. A `done` without either is refused. A pickup the
-tracker's rate limit stopped before it claimed the item (a tracker script
-exits `5`) records `waits --until <time>` instead (after the claim the pass
-waits for the reset within its deadline, else records `failed`): the item is held until that time, with no
-question for a person, and the first tick after it launches the item again. A pickup
-whose push, after its claim, the repository's pre-push hook refused only because
-its wait for the host's test lock ran out, and whose retries in the pass did not
-get through, records `waits --reason test-lock`: nothing asks a person, and the
-dispatcher relaunches it in its own tree to push and go on, holding the relaunch
-while the host's validation capacity has no room, whether or not `load.enforce`
-is set. After three such waits in a row it is one need, for the steward or a
-person to find why the lock keeps running out. A pickup
-whose claim the repository's start rules (`do_item.preflight_command`)
-refused records `failed --refused <updated-at> --reason <reason>`, and the dispatcher
-shows the item as held with that reason until the item changes. A batch
-pickup names each refused member with `--key <item>` beside its `--refused`:
-only those members are held, each until it changes, and the rest of the
-batch is picked up again without them. Every ended
-launch's outcome keeps its next owner: a station address, a person and their
-act, or nobody with a reason. `jig ask` shows this as `last.next`; older
-outcomes that did not keep it say it was not recorded. A converged drive
-hands to a repository maintainer to merge, a pass parked on the decision it
-framed (below) to a repository maintainer and the act the decision's class
-asks for, and a completed follow-up to nobody.
-
-A pass's recorded answer is read as one of these
-[launch results](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md):
-`done`; `waits`, a pass that recorded a wait; `parked`, a pass that
-recorded `failed --decision <file>` and so stopped on the decision it
-framed for a person; and `failed`, a pass that recorded `failed` with
-neither, or ended with no result at all. The state database keeps `waits`
-and `parked` as `failed`, with the wait's time or the decision beside it,
-so a host that rolls back to a release that knows neither holds such a pass
-for a person rather than starting it again; every reader on this release
-takes a pending-arm wait and a parked decision apart from a failure, rows
-written before it included, and neither counts as one. A rate-limit wait
-remains a quota wall. The session holds its
-slot while the runtime reports its agent working or waiting, and gives it
-back when the agent finishes. `do-item` claims the item itself
-(`tracker.ts claim`: refused when the item is already in progress or
-assigned to someone else, and abandoned when a re-read shows another claim
-landed first), so the tick never writes to the tracker. Hosts that serve
-one person, or pick up from one queue, claim with the same identity, so
-only the claim marker tells their claims apart: with
-`do_item.claim_marker` set, of two hosts claiming one item the one whose
-marker is earliest claims it and the other refuses, usually with nothing
-written (best effort: a lagging listing can let both win, and a later loss
-stands a claim down after its writes)
-([do-item's start rules](skills/do-item/README.md#the-repositorys-own-start-rules)).
-Without it, claims serialize on one host only. A claimed item
-with no running session for longer than `dispatch.stalled_after` is
-reported as stalled and never started afresh (a served person's item only when
-a pickup of the host claimed it: the rest of their work in progress is
-their own; the identity's item only when a launch record of the host or a
-claim marker took it, unless `dispatch.stalled_scope` is `assigned`). A
-stalled pickup whose own tree still holds its work (commits not pushed,
-edits not committed, or no result recorded) is relaunched once per head in
-that tree, with a fixed prompt to push and record the work, rather than
-reported (`dispatch.stalled_relaunch`); an
-item more than one running
-session joins to is reported as a double claim; a session waiting longer
-than `dispatch.blocked_after` is reported.
-
-A pickup starts only where the session runtime binds the pass to the
-account it bills. On Orca it runs through the headless wrapper used by
-follow-ups, with the admitted account's configuration directory and an
-identity check before launch. An interactive launch remains unavailable
-until the runtime can bind it to an account.
-
-Before a stage that touches the tracker launches (a follow-up, a pickup, or
-the steward's resume of one), the tick asks, headless, whether each account
-it could bill reaches the repository's tracker: it reads the tracker through
-the same port a pass uses, in the repository's checkout and the environment a
-pass on that account runs in, once per tick for each account and tracker
-([preflight](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#preflight) in [the machine's dispatch file](CONFIGURATION.md#the-machines-dispatch-file)).
-An account the tracker refuses, or whose read gives no answer within the
-probe's deadline (an operating system keychain waiting for an approval, a
-lapsed connection), takes none of those launches that tick: the launch goes
-to another account, or waits, naming each answer. An answer that says
-nothing of the credential holds nothing: a rate limit, a server error or the
-network leave the stage to its own rate-limit and failure handling, and a
-configuration that opens no tracker to the stage's own failure. The line
-shows one need per account for the whole host, `tracker-unreachable`, act
-Authorize, its repository shown as `host`, naming every repository it holds
-and the answer, rather than a failed pass per pull request or item; fixing
-the credential is a person's. The next tick that has a tracker launch to
-start asks again, and once the answer passes the need is gone and the
-launches start. A drive's re-arm or takeover and the steward's own pass are
-never held by it.
-
-```sh
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch result <record> <token> done|failed [--pr <number> | --none <reason>]
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch result <record> <token> waits --until <time> [--reason rate-limit|pending] [--arm <name>]
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch result <record> <token> waits --reason test-lock [--until <time>]
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch result <record> <token> failed --decision <file>
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch report <record> <token> <file>
-```
-
-#### The closing report
-
-Every pickup, follow-up and steward pass ends by writing a
-[closing report](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
-a short `closing-report/v1` record of what it concluded, in the words of
-the agent that did the work: `concluded` (at most 600 characters), the
-`suggested_next` step and who takes it (`line`, `person` with the act they
-take, or `none`), a `question` with its framed `decision` when a person
-must decide, the `cause` when the run fell short (`needs-person`,
-`refused`, `gates-failed`, `tool-failed`, `environment`, `scope`, `deadline`,
-`startup`, `usage-limit`, `crashed` or `unknown`), a `retry_safe` signal on a
-tool-failure stop the failing step itself classified as retry-safe (the
-dispatcher's bounded re-arm of an exit-1 stop requires it, so it is never
-inferred from the cause), a `person_stop` naming the circuit park and the
-answer that keeps a drive stopped (read only from the driver's own report) and up to 10 `evidence` references
-(`pr:#12`, `commit:<sha>`, `item:<key>`, `path:<path>`, `run:<CI run
-address>`), never contents. The prompt names the command,
-`jig dispatch report <record> <token> <file>`, and asks for the report as
-the pass's last act; a pickup records its result as soon as its drive is
-armed and its report at the end. The command replaces email addresses,
-account identifiers and tokens or other credential-shaped values (a
-`Bearer` value, a vendor token such as `ghp_…`, a JSON Web Token, a value
-named as a secret) with `<redacted>`, checks the record and names
-everything wrong in one refusal, so the pass can fix it and run the command
-again. It may run more than once, before or after the result: the last
-report that passes stands, and none touches the result. The launch record
-keeps the report whole; the outcome log's `ended` row keeps its fields and
-who wrote it (`by`: `agent` for a pass's own report, `wrapper`, `steward`,
-or `none` for a run that left none), with `cause` and `by` as columns. A
-failed pickup or follow-up takes its outcome class from the cause it
-reported. A run that stops on a question can also leave its `Question:` line.
-
-When a pass leaves no report, its wrapper records what it saw, `by:
-wrapper`: a pass that could not start (`startup`, or `usage-limit` on the
-vendor's notice), one it stopped at its deadline (`deadline`), and every
-steward pass, with the cause it saw, else `unknown`. A pickup's or a
-follow-up's pass whose end the wrapper cannot explain stays `by: none`, and
-the wrapper (or, for a run whose wrapper died, the tick) copies the end of
-its transcript, found by its session id (the one the tick gave Claude Code,
-or the one a Codex pass printed), at most 2 MiB with credentials redacted,
-to `~/.local/state/jig/dispatch/runs/<record>/`, readable only by you; the
-run's row names the copy (`transcript`). Where the steward runs, it reads an
-excerpt of the copy and records the run's cause and a summary of what it had
-got to, which the next tick writes onto the row, `by: steward`. The copy is
-removed seven days after that, and at the latest after `receipts_days`.
-Jig keeps no copy of a reported run's transcript and never deletes the
-vendor's files.
-
-A drive runs many passes, and most of its stops are decided by `drive.ts`
-after a pass has ended, so no pass knows it is the last. Each pass instead
-ends its round with a
-[round report](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
-the same fields, kept in the drive's state directory and stamped with the
-pass's launch and round. When the drive stops, `drive.ts` writes the
-closing report (`by: driver`): its `concluded` is the stop's own line
-followed by what the last round report of this launch concluded, cut to
-the 600 characters; its `cause` and next step are the ones the drive's
-[terminal-state table](protocol/drive-exits.md#what-drivetss-closing-report-says-at-each-exit)
-gives its exit; at a park it carries the first parked decision's question
-and framed options. `jig dispatch report` refuses a drive's record: the
-wrapper hands `drive.ts` a file in the run's own state directory
-(`runs/<record>/`), and once the drive ended it checks the report there,
-records it under the record before the exit and removes the file. A
-follow-up pass that could not start gets the wrapper's own report
-(`by: wrapper`, cause `startup`, or `usage-limit` on a vendor usage
-notice). Whatever report a run keeps, the wrapper prints as its last lines.
-As each pass of a drive starts, `drive.ts` records the session id it gave
-the pass on the launch record, round by round, so the run is found in the
-vendor's transcripts; a Codex pass takes none, and neither does a CI or
-conflict repair pass, whose transcripts `launches.sessions` does not list. The end the wrapper writes
-onto the shared claim carries the report's `cause` and who wrote it
-(`by`), never its text.
-
-The dispatch dashboard and `jig ask` show the report. On the History view,
-each run's line carries what it concluded, the next step it suggests and
-its cause, or says it ended without a report; the log filters on the
-report's cause and on who wrote it; and a row opens to all runs of its
-piece of work, newest first, each with its report, the next step the
-report suggests beside the tick's own next owner where the two name
-different owners, with nothing decided between them. *Needs you* shows a
-report's `question` and framed `decision` where it shows a pass's
-`Question:` line, with what the run concluded beside them. A run that ended
-without a report shows the path of its transcript's copy while there is
-one. `jig ask`'s answer prints the last run's stage, when it ended, what it
-concluded and the next step it suggests as `last.run`, or, for a run that
-left no report, the copy's path.
-
-#### Every need is a decision
-
-A pass that stops for a person frames what it asks, as a drive frames a
-park: it writes a [`parked-decision/v1` record](protocol/needs-and-answers.md#the-decision-record)
-(the question, two or more options each with what it changes and costs, the
-one it recommends and why, the class, the steps a person must take and what
-it already did) and
-records `failed --decision <file>`, which checks the record as a park's is
-and keeps it with the result, read as `parked`: the outcome log classes it
-parked for a person, with the person and act the decision names as its next
-owner, never as a failure. A record the check refuses records nothing,
-so the pass fixes it and sends it again. The need it raises (a failed
-follow-up, a pickup's question) carries that decision. For what the tick
-finds itself it frames the decision from the facts that identify it. For
-recovery decisions it offers options it can carry out,
-each set ending with **I'll handle it — hide this card**.
-Nothing is done; the work stays where it is. The answered hold stays visible
-until its facts change. Answers naming **Leave it to me** still count, including
-answers sent from an older dashboard snapshot while the facts remain the same.
-The keys, the options and the answer forms are listed in
-[the needs and answers chapter](protocol/needs-and-answers.md#the-dispatchers-own-framings):
-
-| Need | Key | The other options, and what the tick does |
-| --- | --- | --- |
-| a failed follow-up, or a stale claim again | `followup` | **Run it again**: deletes the follow-up's marker, so a later tick starts it again with your note in its prompt; **Record it done**: marks the existing marker done in place |
-| a merged pull request's follow-up that waits on terminals the runtime cannot report | `terminals` | **Ignore the terminals: start the follow-up**: records that this workspace's unreportable terminals are settled for this pull request, so a later tick starts the follow-up under its usual claim, hold and account checks; an agent the runtime reports working still holds it back. Recommended |
-| an untagged release that needs a person | `release` | **Re-run the failed gates**: requests failed jobs on the releasing commit again once, recommended unless the follow-up recorded that every required check passed or the version is outside automatic tagging, or a re-run was already requested. **Investigate** and **Tag it by hand** leave the chosen step with the person. Releases of a repository that share a remedy are one need listing every version, and the answer covers them all; a release whose one re-run was requested is offered only the last two options, and so is one with no failed gate to re-run (every required check passed, the version is outside automatic tagging, the repository runs no re-run, or its configuration makes the tag a person's step with `changelog.release.tagged_by: person`), which recommends **Tag it by hand**. Answer on the tracker item the need names |
-| a stalled pickup, or a pickup's question it did not frame | `pickup` | **Release the claim**: moves the item back to the first state a pickup starts from, so a later tick picks it up afresh |
-| a checkout the workspace runtime does not list holds the launch's branch | `checkout` | **Detach the checkout**: detaches it at its commit, only when it is idle (clean, its commits on the remote, no drive or process in it). A host can have the open detach more of these without asking: `detach_idle_holders` and `rescue_unpushed` in [the machine file](CONFIGURATION.md#the-machines-dispatch-file) |
-| a drive handed to a person, or stopped with no cause | `drive` | **Re-arm the drive**: adds the `rearm` label |
-| a launch record stuck pending, or one of unknown process that holds a drive | `launch` | **Clear the record**: as `jig dispatch clear` does; for a record of unknown process, only when every process of it could be judged, none runs, no session is joined to its target and no account wall rests on it |
-
-A double claim, an unanswered nudge and an item assigned by someone who
-cannot write keep their free text. Answer a need's decision as a park is
-answered, in a comment on its pull request or forge issue, or on the item
-on its tracker where the items are not the forge's (`answer followup:
-approve [<digest>]`), copied from the dashboard or sent with `jig send
-followup@owner/name#456 answer followup --approve --decision <digest>`.
-The tick of the host that owns the repository reads the comments each
-tick, counts an answer only from an author the forge vouches for (on
-another tracker, a member of its workspace who is not a guest), its own
-login or the user its tracker credential acts as only through the record
-`jig send` writes, so a person who shares that identity answers with `jig
-send`, and only when it names the decision's current digest and every
-person who answered chose the same option (a need whose only answers on its
-item are by that tracker user, none of them sent, reads as unread, and `jig
-ask` says why), then
-carries out the option once: it checks again that the step still may run
-(the stage is on, no hold label, the marker unchanged, no session holds the
-work, no open pull request carries the item, the checkout idle) and
-otherwise refuses with the reason, which the need shows; answering again
-tries again. A decision a pass framed starts that stage again (the
-follow-up's marker deleted, or the item released), and the session started
-next is handed the option you chose, narrowed by your note. On a tracker
-whose adapter cannot name who wrote a comment, the answers are not read,
-and the need says so.
-
-**Infrastructure anomalies apart from decisions.** Each need on the line
-carries a `category`: `anomaly` when the dispatcher can name a mechanical
-root for it from its own records, `decision` otherwise. An anomaly carries a
-`signature`, a kebab-case name of that root: a stage's launch that died,
-crashed, failed at startup, could not record its result or ended unsuccessfully
-within a minute with no result (`followup-rapid-exit`, `rearm-died`,
-`pickup-startup`); a re-arm that ended without moving its ledger
-(`rearm-ended-unmoved`); a drive stopped on a reviewer that failed
-(`reviewer-failed`) or skipped its head (`drive-review-skipped`), on a wait
-that never settled (`drive-not-settled-repeated`), or on a mechanical exit
-past its re-drives (`drive-ci-infra-persisted`,
-`drive-check-runs-unreadable`, `drive-worktree-unclean`,
-`drive-held-by-other-worktree`); and the host's own faults (an unreachable
-tracker, failing calls, its state storage), whose signature is their cause.
-When a repository has reflection enabled, its route records a host fault too;
-the finding remains attributable to that repository's configured reflection
-store while naming the host fault in its evidence.
-A need that asks a question, carries a decision a pass framed, or is a park
-is always a decision, whatever its records say; the choice the tick frames
-for a stop it cannot settle itself (run it again, or hide the card) leaves
-an anomaly an anomaly. Anomalies of one repository that share a cause, a
-stage and a signature fold into one incident card: the earliest one's need,
-whose `incident` gives the signature, the count, every target with when it
-began (which each keeps from tick to tick) and when the first and the last
-began, and whose `covers` lists the other targets; one anomaly alone, and
-each of the host's own faults, stays its own card. A line written before
-these fields reads every need as a decision.
-
-**The steward** (the `steward` stage, with `steward.enabled: true` in the
-machine file) inspects what the rules leave stopped, under the owner host's
-account and load admission. It starts when the repository's
-[judgment backlog](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) holds work no earlier pass
-judged, at once rather than on a cadence, and an empty or already judged
-backlog starts none, unless a person asked for a pass with `jig send
-steward@owner/name start` ([below](#telling-a-station-what-to-do)). It can propose a transient-stop retry, a missing issue
-facet, queue tie order, the act and ask for a need nothing has framed, and
-the cause of a pickup's or a follow-up's run that left no closing report
-(above), read from the excerpt of its transcript as evidence. It can also propose one fixed resume of
-an ended dispatched pass that recommended an option outside the human-decision
-registry. The follow-up lane's own routine retry runs first. The next tick
-applies its [closed records](protocol/steward-records.md) under the current holds and recovery budget;
-the steward itself launches nothing. It never answers a registry park or
-re-arms a drive a person stopped. A pass lasts at most 15 minutes, uses the
-admitted vendor's complex-tier model, and runs at most three times an hour.
-Its digest and records stay in the owner's state database. A recovery class
-re-armed three times in a week proposes a reflection rule.
-See [steward](skills/steward/README.md) for setup and record boundaries.
-
-**Follow-ups** (the `followup` stage) start one headless pass per pull
-request merged in the [follow-up look-back](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (7 days, never
-before the stage was switched on, `followup_since`), and per earlier merge
-whose follow-up the host has seen and still owes, running
-the repository's `dispatch.followup_command` on it (another skill or
-procedure the repository names, which the pass's prompt opens with) in the
-pull request's workspace; a repository that names none runs the plugin's
-[followup](skills/followup/README.md) skill, `/jig:followup`. The stage
-stays a host's choice: nothing starts until the machine file lists
-`followup` among the repository's stages, and on a host that does not, a
-repository that names no command has none, so its merged pull requests are
-not read. Follow-ups open their workspaces in a lane of
-their own: at most `followup_opens_per_tick` a tick (2 by default), beside
-the drive launches' `opens_per_tick` and the notices workspace's reserved
-open, with at most `followup_concurrency` passes (2) running on the host at
-once, so a follow-up never waits for a drive's launch and a drive's launch
-never waits behind follow-ups. They share the accounts' slots. A follow-up
-that waits says on what: the lane's budget, the lane's cap, the accounts,
-the tick's deadline or another admission check, with the specific reason
-in its receipt and dashboard queue entry.
-The pass runs as a drive's pass does: in a
-terminal tab running the dispatcher's wrapper, as the account's vendor's
-non-interactive command (`claude -p`, `codex exec`), bound to the admitted
-account through its configuration directory, under the pass deadline, and
-with the host's own permission settings (`drive.pass_args`, and
-`drive.codex_bypass` and `drive.codex_pass_args` for a Codex account; see
-[a host's opt-in](CONFIGURATION.md#a-hosts-opt-in-to-bypass)), never with
-one the dispatcher adds. So it starts on Orca, which cannot yet bind an
-interactive session to an account. The
-[follow-up claim chapter](protocol/followup-claim.md) gives the
-claim's form, its trusted-author rule, the runs and outcomes it carries and
-what a reader does when another marker holds it. Read it before writing a
-follow-up command that interprets those records. A person's command claims,
-checks and ends the marker through these operations:
-
-```sh
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch marker claim <PR> [--repo owner/name]
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch marker check <PR> --comment <id> [--repo owner/name]
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch marker done <PR> --comment <id> [--repo owner/name]
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch marker failed <PR> --comment <id> [--repo owner/name]
-```
-
-When a dispatched follow-up's pass ends, its wrapper writes the result
-onto the marker, where another host reads it, and the next run writes it
-there when the wrapper could not. The wrapper also projects the result as
-one of the [follow-up state labels](protocol/pr-labels.md#state-labels)
-where labels are on, and keeps an outcome record per pull request that
-never expires. A follow-up that failed, or whose marker names a
-launch record this machine no longer has and carries no answer, is notified
-and never started again: delete its marker to have it run again. A pass that
-died during its work (its wrapper gone, or a signal or a failing exit) with
-no result and no question is run again once: the tick releases its marker,
-answered or not, and a later tick starts the follow-up again, within the pull
-request's recovery budget, while the death is under 6 hours old; a second
-death is notified. A pass whose result or exit this host could not write is
-run again once too (`jig dispatch result` exits `4` when the dispatcher's database refuses
-it, and keeps the evidence outside the database), whatever the pass said and
-however long ago, and never with the question it asked. Both runs again wait
-for the host's health check (`jig doctor dispatch`'s last run) to pass;
-while it fails, a death is held whatever its age and nothing is notified.
-`failures.rerun_died: 0` turns them off
-([CONFIGURATION.md](CONFIGURATION.md#the-machines-dispatch-file)). A pickup
-whose result this host could not write is never asked its own question
-either: once the health check passes, a person is asked once to settle or
-release the item. A pass that cannot finish without a person stops and
-ends its output with a line starting `Question:`; the notification carries
-that question, and the outcome log counts it as parked for a person. A
-question that is only one of the dispatcher's fixed **routine question
-classes** carries the class's tag, and such a follow-up is run again once,
-within the same budget, with the class's standing answer in its prompt:
-
-| Tag | The question | The standing answer |
-|---|---|---|
-| `local-leftover` | a local branch or worktree the pass may not delete without asking | keep it, list it |
-| `person-owed` | who takes, authorizes or scopes a step only a person can: a live check, a rollout to another repository, an organization's setting, an operational action, a failed release gate | take none of it; report it as owed and file one item for it in this repository's tracker |
-| `drafted-items` | whether to file the follow-up items the pass drafted itself | file them as drafted |
-
-A repository chooses which of these classes its follow-ups settle unattended
-with `dispatch.followup_routine` (every class by default): a class it leaves
-out is not offered to the pass, and a question of that class is a person's
-like any other, so a repository whose filing goes to a shared tracker can
-turn `drafted-items` off.
-
-Each answer ends with finishing the other arms and recording done. A step
-only a person can take is no reason to stop in the first place: the pass
-reports it as owed, files it, and counts the arm settled; unlike a death's run again, it has no 6-hour age limit. A follow-up
-that failed before passes tagged their questions is run again once with
-every class's standing answer; an outcome whose retry evidence the dispatcher
-kept needs no launch record, while an older one needs its record still on the
-host, and is notified once the record is gone (past `receipts_days`). An untagged
-question, or a failure of the run again, is notified; a follow-up is never
-run again more than once by a death and a routine question together.
-
-A follow-up pass that meets a rate limit (the forge's, or a tracker script
-that exits `5`) asks nothing and records `waits --until <time>`, the time
-the limit resets. Its marker stays until then, so no host starts the
-follow-up early; after the reset the tick releases it and a later tick
-starts the follow-up again as a first run, outside the recovery budget. The
-third rate-limit wait in a row is notified as a failed follow-up that names
-the rate limit.
-
-A follow-up pass that finds an arm still pending, with nothing else left it
-may carry out (a release run still going, a deploy not started), asks
-nothing either and records
-`waits --until <time> --reason pending --arm <name>`, the time to look
-again and the arm. It is held and started again the same way, its waits
-are never reported as a rate limit, and they do not count toward the rate
-limit's three. The outcome log classes such a pass `arm pending`, which
-the dashboard shows as held back, not as finishing badly. A pass that still finds the arm pending once
-`dispatch.followup_within` has passed since the first pass that found it so
-is notified as a failed follow-up that names the arm. That window starts
-again when a pass names other release tags or deploy runs than the ones it
-started on (a newer release, or a newer deploy run that contains the
-merge), up to three windows after the first pending pass; an arm that names
-neither keeps its window. Before a pass past its window goes to a person,
-the tick reads the release tags and the deploy runs its arm names once
-more, within 15 minutes of the pass's end: when every tag exists and every
-run has finished (a cancelled run has not), it releases the marker instead and the follow-up runs
-again as a new run. An arm a run of the pull
-request already went past its window on is not read again, so a follow-up
-that keeps finding it pending reaches a person. `--reason` absent is
-`rate-limit`.
-
-A Claude follow-up that exits unsuccessfully within a minute without a
-result, a question or its own transcript is treated as unable to start.
-Its account stays out of admission for `wall_backoff`, and its marker is
-released by a tick that still has the pull request in scope and undisputed,
-so a later tick can retry on another account. The
-outcome log says `quota wall` when the vendor printed a recognized usage
-notice, otherwise `refused` with the startup reason. A transcript that exists
-or cannot be checked keeps the ordinary failure classification. This retry
-does not consume the stale-claim release described below.
-
-A claim no run will finish does not hold a follow-up for good. A marker a
-person's run posted and never marked done, or another host's with no
-answer, that is older than `dispatch.followup_stale_after` (a day by
-default) with no session joined to its pull request is released: the host
-that owns the repository deletes it, once per pull request, and the next run
-starts the follow-up again. The report says whose claim it was, how old, and
-the window. A claim on the same pull request that goes stale again after
-that is not released a second time: it is notified to a person, with its
-age and whose claim it is, to mark done or delete.
-
-**Notifications** (the `notify` stage) reach a person for each cause: a drive
-parked with a decision unanswered, carrying the drive's framed decision for
-each one; a drive stopped on an exit only a person settles, or with no exit; a
-re-arm that failed without moving its ledger, with the close-and-reopen
-recovery where the pull request is behind its branch; a re-arm or takeover
-that `drive.ts` refused as a usage error on the ledger as it still is, with
-the drive's message, which is not launched again until the ledger moves;
-a failed follow-up, with the question its pass stopped on; a stalled pickup,
-a double claim, a session waiting past `dispatch.blocked_after`; and a
-pull request that enters Ready to merge. Each message
-carries the cause or the question, the pull request's link and the handoff,
-and names the workspace the stage ran in.
-
-**Ready to merge.** Each tick places every converged pull request, through
-one predicate the merge-ready announcement and `jig ask` share, in a lane:
-**merge now**, with a merge command pinned to the head the drive verified;
-**approve first**, naming the reviewers asked, or that nobody is, and saying
-the repository's other protection rules are not read; or **update next**,
-one pull request per repository behind its base. Merge now never rests on
-the drive's ledger alone: the forge must witness a review of the head (the
-reviewer app's check run, `review.reviewer_app`, or a person's approval
-where no app is named), and a pull request from outside the repository
-needs a person's approval. One that fails a condition goes where its reason
-says, with the act that settles it. The facts come from a board read of its
-own in the tick's observe phase, under a 30-second deadline per repository
-and skipped while less than a fifth of the forge's hourly budget is left; a
-board read that fails marks the list not read and changes nothing the tick
-launches. A pull request entering merge now or approve first is notified
-once per head, with its repository, number and lane only. The tick's
-receipt (`board`) and the dashboard's line (`ready`) carry the lanes. Follow-up passes leave routine
-local branch, retired-workspace and scratch-note retention to periodic
-cleanup, including leftovers no collector covers yet. These do not require
-a question for a person or a failed result; evidence of unlanded work or an
-active operational problem still does require follow-up. Every message for a repository
-goes to one place a person watches, never to the workspace joined to the
-pull request or item, which a person following many repositories does not
-visit: the workspace on the branch `dispatch.notices_branch` names, when the
-repository names one (the tick never opens or removes that one, and a
-message waits while it is not open), else the repository's notices
-workspace. With Orca the message becomes that workspace's comment, and the
-workspace is marked unread, which Orca's phone app shows. It also goes
-through each notification channel the machine file names under
-[`notify.channels`](CONFIGURATION.md#the-machines-dispatch-file), the
-only way out on `runtime: process`, which has no notices workspace: a
-`webhook` channel posts it to an incoming webhook (an ntfy topic a phone
-subscribes to, a Slack or Discord channel), whose address the file names
-by the environment variable that holds it, never by the address. A
-channel added to a host that already has standing needs starts from them: it
-records them as known without sending them, so a need that appears on a
-repository after that repository's start reaches it, as does one that still stands once
-`dispatch.renotify_after` has passed, except a lasting cause and with
-`renotify_after` at `0s` (see [`notify.channels[]`](CONFIGURATION.md#the-machines-dispatch-file)). A
-message that
-still stands `dispatch.renotify_after` (a day by default) after it was last
-sent is sent again, saying since when it has waited, until its cause goes;
-`0s` sends each one once. The dispatch dashboard lists the same causes,
-each with how long it has waited. The notices workspace is a branch of the default
-branch (`jig-dispatch-notices`), named `⚙ dispatched · notices`, into which
-no agent is launched, in which the repository's create hook does not run, and whose first terminal is closed. If that close fails,
-the tick reports the failure in its receipt while still delivering the
-notification. Inspect the workspace's terminals, then close the idle initial
-shell through Orca. Later ticks never retry closing all terminals, since a
-person may have started work there. The notices
-workspace stays only while it has a job: once it has been read for
-`dispatch.notices_linger` (an hour by default), or every cause it carries
-is gone while it is still unread, the next tick removes it with its branch,
-unless it holds something of a person's (a comment of their own, an agent,
-changes or a commit of their own). Retirement compares the complete comment
-with the dispatcher-only text it last wrote and read back; appending personal
-notes preserves the workspace even when the notification key remains. A
-workspace whose comment predates that record is left for a person. The runtime
-refreshes the workspace identity, branch, agents, terminals and Git checks
-under the removal deadline; the next message that needs it opens it
-again. A message
-counts as sent only once the workspace's comment, read back, carries its key
-line (`[jig dispatch: …]`), and is not sent again while its cause stands
-until `renotify_after` has passed;
-while a workspace is still unread, a new message is appended to its comment
-rather than replacing it, and the entries whose causes are settled (the pull
-request closed, the need answered) leave a comment only the dispatcher wrote
-to make room. Each comment keeps room for a summary entry: a message that
-still finds no room waits, which is not a failed delivery, and the summary at
-the end of the comment says how many wait, of which kinds and which ones (as
-many as fit); each goes in full once the workspace is read or its other entries settle. The summary
-reflects the last write to the comment, so it can still show a count after the
-causes it counted have settled, until the next write that is allowed to rewrite the
-comment; where a person has added to the comment of the workspace
-`dispatch.notices_branch` names, the dispatcher only appends, and the summary
-stays where it is. The automatic notices workspace gives no such guarantee: once
-read, its comment is replaced by the next notification write, a person's addition and
-the summary with it; until then they stay. A held repeat of a cause
-sent earlier keeps that cause's existing suppression record. The summary
-is kept only while the comment has room for it: where an unread comment leaves
-too little, or another summary is already in it, the waiting notices are not
-counted in the comment until room opens. The
-answer to a park is never sent back through
-the notification: it is a comment on the pull request with a line
-`answer <key>: …`, and the next tick re-arms the drive.
-
-**Several hosts** may dispatch one repository: it may be listed in the machine files of several hosts, each
-dispatching it with its own accounts. They coordinate through
-[shared records](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-on the forge (`records.shared: forge`, the only medium today): before a host
-launches a drive it posts a launch claim on the pull request, a hidden-marker
-comment naming its launch record and the host, beside the launch record, and
-a follow-up's claim is its marker, which now names its host too. A launch's
-end is on its claim as soon as the launch ends: the wrapper that ran it
-writes the end right after it records the exit. A write the forge refuses
-is one line on the wrapper's output; then, as for a wrapper killed before
-its write, the host's next `--apply` run writes the end instead.
-Every run reads every host's claims: a launch another host's claim holds is
-reported as held by that host and never started twice; a refusal, a re-drive
-of the same change or an arm at the same head another host made counts as
-this host's would; a follow-up another host ran reads as done or failed once
-that host wrote its answer; and a driver another host started whose ledger
-heartbeat is past the lease window is taken over from here, as the ledger's
-own rule allows. A claim alone never starts a takeover. A pickup needs no
-claim of its own here: `do-item`'s claim on the tracker item is the shared
-record every host reads. Each run's report names this host (a digest of its
-dispatcher's database, so a public comment names no machine), which host
-owns the repository, and how many shared reads and writes the run made, with
-the forge budget left after them.
-
-One host owns each repository: its entry in the machine file says
-`owner: true`, the default, so a single machine is unchanged apart from one
-claim comment per drive launch and the answer written onto each follow-up's
-marker. Every other host listing it sets `owner: false`, and then launches,
-re-arms, re-drives and takes over through the shared records as the owner
-does, but never notifies for the repository, never writes its dispatch
-labels and never writes outcome-log rows for what it did not launch, so each
-of those is written once; a run that finds another host's claims saying it
-owns the repository too says so. Two consequences of `owner: false`: a session
-it launched that waits or drifts is reported on that host and notified by
-nobody, and its dashboard shows only its own launches. Every host needs the
-same release.
-
-These claims coordinate launches and never authorize an act a person takes.
-The forge offers no conditional create for a comment, so two hosts whose
-read-backs both lag can each read themselves the holder of one launch; the
-stage's own refusal (the drive's lock and its ledger claim, `do-item`'s
-claim, a follow-up's check before each act) is the backstop. A driver taken
-over from another host is stopped there only when it notices the takeover,
-so a wedged one keeps that host's account slot until its process ends.
-
-**What it starts is named as the dispatcher's**, so a person tells it from
-their own work at a glance on the board. A workspace the dispatcher creates
-is named for the stage and the key (`⚙ dispatched · pickup #123`,
-`⚙ dispatched · rearm #456`, `⚙ dispatched · followup #789`; with Orca,
-the folder's name follows it, while the branch stays the one the branch
-rule names), and its comment carries the
-[dispatched mark](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md):
-that name and the launch record's id (`⚙ dispatched · rearm #456 · launch
-<id>`). A workspace it reuses keeps its name, and the mark is added to its
-comment, once, on a line of its own after what the comment holds (a later
-launch's mark replaces an earlier one's for the same stage and key). Each
-session's terminal tab reads `jig dispatch · <stage> <key>`, and closes
-when its run ends, however it ended: a park and a failure close it too,
-since the run's closing report, or the cause recorded for it, keeps what
-the tab showed, and a drive's output stays in its driver log. A run whose
-wrapper died before it could close its tab has the tab closed by a later
-tick that runs with `--apply`, while nothing runs in it. A terminal
-someone typed a command into stays open, and the next launch for the same
-pull request or item closes an earlier idle tab of its own. No skill renames the
-workspace after that, though a person may; the mark outlives the name,
-since the launch record keeps it too and a notification that rewrites the
-comment keeps it, and the morning report (`drives.ts --report`) lists the
-workspaces the dispatcher launched into by the mark on their launch records,
-each with the name it carries now.
-
-A drive stopped with [`WORKTREE_UNCLEAN`](protocol/drive-exits.md) gets one recovery pass per head commit in its existing branch tree. The pass inspects the uncommitted work and commits and pushes what belongs to the change, discards only known disposable work, or stops for unclear ownership. A missing tree is reported; no replacement tree is opened. A second such stop at the same head waits for a person, whose notice names `jig send drive@owner/name#N rearm`.
-
-**Pull request state labels** (`dispatch.labels` in the repository's
-[configuration](CONFIGURATION.md#dispatch), off by default) show where each
-driven pull request stands, from any forge client, and let a person steer
-the same way. The
-[pull-request labels chapter](protocol/pr-labels.md) lists the state
-and command labels, their writers and their meanings. A state label is a
-view of the ledger; a command label lets a person ask the dispatcher to act.
-`jig:ready` is the merge signal: the dispatcher's run grants it from facts
-read on the pull request's head, whatever route finished it, exactly where
-the board places the pull request in Ready to merge, beside an unchanged
-`jig:converged`
-([readiness label](protocol/pr-labels.md#readiness-label)).
-Read the chapter when filtering pull requests or choosing a command label.
-Every writer reads `dispatch.labels` from the default branch, so all use
-one prefix. A run re-reads the ledger just before writing, and leaves one
-that changed to a later run. A drive's and a follow-up's writes need no
-dispatcher: a repository that only drives pull requests gets the labels too.
-Marker labels without the prefix sit beside the set: the
-repository's manual-operations label (`issue_tracker.labels.manual_ops`,
-`manual-ops` by default) on a pull request whose
-`## Out-of-tree follow-ups` section lists a step not yet checked off, set
-from the description at every run and kept after the merge until the
-follow-up is done (a merged pull request is read only where
-`followup_command` is set or the host runs the repository's `followup`
-stage); and `automation` on a pull request a bot opened
-that carries no label of the `automation:` family a repository's workflows
-apply (`automation:docs-sync`), unless the bot is one the adoption rule
-names, which is the host's own identity. The dispatcher never removes `automation`
-or an `automation:` label, and never puts either on a person's pull
-request. With `only_labeled`, the dispatcher reads only the pull requests
-that carry a label of the set, which includes one a drive armed by hand
-has labelled `jig:driving`; `jig:hold` keeps such a pull request out. The labels must exist first. A drive or a
-follow-up never creates one; the dispatcher's `--apply` run creates a
-missing label of the set or a missing marker label when a write it makes
-is refused for it, writes again in the same run, and when the signed-in
-account may not create labels, tells a person once for the repository,
-naming the label, rather than once per pull request. `jig dispatch labels [--repo <path>] [--yes]` lists the missing
-ones, the marker labels with them, and the labels of the set whose
-description or color is not the one this release gives them, with no job
-installed, and with `--yes` names each it created or updated (only what
-differs; a marker label that exists is left as the repository has it) and
-lists the rest with the command a person who may create or edit labels runs; `jig install dispatch --repo <path>` does the same
-beside the timer. A label write the forge refuses is reported (in the
-receipt, or on the drive's or the command's output) and fails nothing, except
-`jig dispatch marker failed`, which exits `1` when it cannot write its enabled
-label, since that label is its only record of the failure, and
-`jig dispatch labels --yes` (with the labels phase of
-`jig install dispatch --repo <path> --yes`), which exits `1` while a label it
-needs is still missing or outdated after the write. An
-optional workflow, drive-pr's
-[`templates/github/state-labels.yml`](skills/drive-pr/templates/github/state-labels.yml),
-replaces `jig:converged` with `jig:stale` and removes `jig:ready` on a push
-to the pull request, without waiting for a run.
-
-**Adoption** (`dispatch.adopt` in the repository's
-[configuration](CONFIGURATION.md#dispatch), off by default) drives the
-repository's own recent pull requests without a label: an open pull
-request with no drive ledger, opened by one of the rule's authors (by
-default the login the dispatcher reads the forge as) and updated within
-its window (a week by default), draft or not, is armed as if it carried
-`jig:drive`, once per head commit. A bot's pull request is adopted only
-when the rule names the bot, and one carrying `jig:hold` never is. An
-automation pull request (a bot's the rule does not name, or one carrying
-`automation` or an `automation:` label) is adopted, re-driven, taken over
-or re-armed of the dispatcher's own accord only while it needs work: a
-failed check (not a cancelled one or one waiting for approval), a conflict
-with its base, or an unresolved review thread. A healthy one is left for a
-person to merge, unless `pull_requests.trusted_automation` lists the bot
-that opened it: that one is adopted and driven to convergence (when its
-head is known to be in the repository, it was updated recently and carries no
-hold; the commit, path and update-type rules apply later, at placement), so the board
-can place it (see `pull_requests.trusted_automation` in
-[CONFIGURATION.md](CONFIGURATION.md#pull_requests)). Set
-`dispatch.adopt.trusted_automation: false` to leave those bots' drive starts
-and restarts to a person while adoption continues for other eligible authors. Each run
-reports every pull request the rule adopted, with the reason.
-
-**Serialized areas.** Some pull requests conflict with each other whenever
-two move at once: two migrations, two edits to one schema. An area of the
-repository's [change-area catalog](skills/change-areas/README.md#the-catalog)
-marked `serialize: true` has its pull requests driven one at a time. Each
-run reads the catalog from the default branch, as it reads the `dispatch`
-section, and each open pull request's changed files from the forge; the
-pull requests whose files match a serialized area's own globs make its
-group, ordered by how close each is to merge, from the ledger and the
-forge alone: converged and mergeable first, then a drive in progress, then
-the fewest unresolved review threads, then the most rounds, then the
-oldest. The first leads and is planned as any pull request is; the rest
-get no re-arm, takeover or re-drive, are reported as
-`held: serialized behind #N in <area>`, carry `jig:held` where the labels
-are on, and leave an event row in the outcome log when each hold begins
-and ends, the end with how long it waited, so the dashboard shows what
-contention cost. When the leader merges or leaves the group, the next run
-promotes the next, which a conflict with the new base re-drives once. A
-pull request in two serialized areas waits unless it leads both. Only the
-dispatcher's own launches wait: a drive a person arms on a held pull
-request runs, and the run reports that the group has two drives. A pickup
-waits too: one whose item's [footprint](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-reaches a serialized area while an open pull request, a pickup in flight or
-a pickup planned ahead of it touches the area is reported as
-`held: serialized behind #N in <area>` and gets no slot. A footprint that
-is unknown cannot rule an area out, on either side: such a pickup waits
-while any serialized area is occupied (`, footprint unknown`), and such
-work occupies every serialized area (`, #N's footprint unknown`) until its
-footprint is known or it ends. Every open pull request counts, a draft or a
-quiet one included, so close a stale one to free its area. A pickup whose priority
-`dispatch.overlap.expedite` lists (`[urgent]` by default; `[]` lists none) is
-the exception: no open pull request holds it, since those pull requests may be waiting on
-it, as they do on a fix to a broken base branch; a pickup in flight or
-planned ahead of it still does. A run that
-cannot read the catalog or the open pull requests starts no pickup. The run
-never adds an area: the conflict report proposes them
-(`history.ts --propose-serialize` in
-[resolve-conflicts](skills/resolve-conflicts/README.md#where-past-merges-conflicted)),
-and a person adds the line.
-
-**The outcome log.** Every launch record that ends gets one row in the
-[outcome log](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), a
-table of the state database written in the same transaction as the
-record's end, which never expires: the stage, the repository, the item or pull request, the account,
-the model, the duration, a drive's rounds, and an outcome class from a
-closed list, with a reason that carries the stage's own answer (the exit,
-the recorded result, or the last state):
-
-The [drive exits chapter](protocol/drive-exits.md) gives the drive's state
-names, codes and meanings. The dispatcher groups those answers with other
-stages' results into these outcome classes:
-
-| Class | What ended there |
-| --- | --- |
-| converged | a drive converged; a pickup or follow-up recorded success |
-| merged | a drive's pull request merged while it ran |
-| quota wall | a usage limit, or a session that ended with no result while its wall stood, or a launch its wrapper refused before the stage because a usage window of its account is spent |
-| parked for a person | a drive parked, or a pickup or follow-up stopped on a question or parked on the decision it framed |
-| arm pending | a follow-up that recorded a wait on an arm still pending |
-| stalled | a drive stalled, reached its round limit or was replaced by a takeover |
-| died | a process gone without an exit; a session that ended with no result |
-| refused | a stage's own refusal or a stop it was given, or a launch its wrapper refused before the stage (its credential refused or not resolved, or its account no longer the one admitted) |
-| gates failed | a failed gate or continuous integration check, or a failed session whose closing report names failed gates |
-| read failed | a stage could not read the state it needs to continue safely |
-| tool failed | a drive recorded a failed tool or driver step, with its step and reason |
-| double claim | an item more than one session joins to (an event row) |
-| unknown | anything else, with its last state |
-
-What the tick observes rather than what ends is an event row, once per
-cause: a stalled pickup, a double claim, a stage drifting from its
-expectation, a session waiting, a stop it notified on a drive it did not
-launch, each nudge with whether it arrived, and a
-[defect](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) that
-stopped one stage of a repository's `--apply` (event `defect`, with no
-class), which stops that stage only: the repository's other stages launch
-in the same tick, the receipt lists it under the repository's
-`stageDefects`, and its stack goes to the tick's error output. On the host
-that owns the repository, each park that leaves its drive ledger is an
-event row too, read from the
-[resolution receipt](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-the re-arm left beside it, never from the park's disappearance alone:
-`park-answered` with the class, the form of the answers (`approve`,
-`choose` or `free`), whether the option chosen was the recommended one,
-whether a note narrowed it and how long the park waited for its answer;
-`park-provisional` for a park handed on to be decided provisionally; and
-`park-removed` for a park the line held that left with no receipt
-(withdrawn or framed again on an open pull request). When a pull request
-that held parks leaves the open listing, the owner host reads its final
-ledger once and counts the receipts it supports under the same occurrence
-keys. A failed read leaves its parks held for a later tick; a successful
-read retires them. A park with no final receipt stays uncounted, including
-when the ledger cut receipts. A park
-raised and answered between two ticks is counted from its receipt, and no
-park is counted twice. A stop the classifier cannot
-place is logged as `unknown`, never dropped, so a reason that recurs among
-those rows is what a new class is made from.
-
-Where the `notify` stage runs, each of its ticks also writes one
-`notices_read` event (no class) with the read state of the repository's
-notices workspace as the tick's session listing found it, before the
-tick's own notice marks it unread (`read`: `true`, `false`, or `null`
-when no workspace is open, the runtime reports no mark or the listing did
-not read). It is the observation the stage's retirement measure reads,
-so the dashboard's log leaves these rows out unless its class filter
-names `event: notices_read`, and the steward's digest leaves them out of
-the history it judges from. `jig dispatch log` and its text copy list
-them, one a tick.
-
-Whatever the notify stage does, each tick also keeps the log's account of
-the needs on the line: a `need-opened` event (no class) when a need first
-appears, and a `need-closed` event, with how long it was open and how it
-left, once it has been absent from two ticks' lines in a row. A need missing
-from one tick only (a read that failed) stays open and writes nothing. Every
-row, and every tick receipt and launch record, names the plugin `release`
-that wrote it; an ended row names the release its run was launched under,
-and the scheduled upgrades that moved the machine between releases are
-appended to `~/.local/state/jig/upgrade/history.jsonl`.
-
-**The log as text.** The log prints as text, one line a row, or with
-`--jsonl` as JSON lines:
-
-```sh
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch log [--since <date>] [--jsonl] [--acceptance]
-```
-
-With `--acceptance` it prints, instead of the rows, one line per repository
-and decision class over the parked decisions the log counted: how many
-parks, how many were answered, how many of those chose the recommended
-option with no note, and the median wait for an answer (`--jsonl` prints one
-JSON object per line). It counts parks that have left their ledger, so a
-park still waiting is not in it, and `--since` selects by when the log
-recorded the park's end, not when it was parked: the resolution time for a
-park answered or handed on, the time a tick noticed the park was withdrawn
-for one removed. It is evidence for deciding whether a class should
-stay a park, and nothing acts on it.
-
-Every run also adds the rows it wrote to a copy, one file per month,
-`~/.local/state/jig/dispatch/log-<year>-<month>.jsonl`, which never
-expires: the archive that outlives any change to the database, kept
-current with nobody running anything.
-
-**Expectations and drift.** Each stage the dispatcher launched carries an
-expectation while it runs: a drive's unresolved review threads fall (the
-tick records the count on the launch record at each ledger round it sees,
-and the drive drifts when the latest is not below the count
-`dispatch.drive_rounds_flat` recorded rounds earlier); a pickup opens a
-pull request within `dispatch.pickup_within`; a follow-up ends within
-`dispatch.followup_within`. A stage outside its expectation is reported as
-drifting with the evidence (the counts per round, the time since launch,
-the item's state), and, where the machine file enables `notify` and the run
-applies, notified once, which writes it to the log: a run that only reports
-leaves no row for it. It is never acted on: the stage keeps running and keeps its slot, and whether to stop it is a
-person's call.
-
-**The one nudge** (the `steer` stage). When an interactive session the
-dispatcher launched meets its account's usage limit, the tick reads the
-wall from that session's own record (the launch passes Claude Code the
-session id it minted) and keeps it on the launch record and as the
-account's wall. Once the wall has reset, and the runtime reports the session
-waiting with the wall still its last record, the tick types the one nudge
-in the closed set, `Your usage limit has reset. Continue` (what a person
-types by hand), once per wall: in the same call, the runtime re-reads the
-agent's state, that no person has the workspace open, and the screen, which
-must show the agent's empty input line and no menu or question; any check
-that fails sends nothing. A session still waiting after its nudge, or a
-nudge not known to have arrived, is notified, never nudged again. No other
-nudge exists: every other stuck state is a notification. With Orca, the
-nudge goes to the terminal whose tab and pane make the agent's id, through
-`orca terminal read --screen` and `orca terminal send --enter`; since Orca
-starts no interactive session yet, there is nothing to nudge until it does.
-
-**The dashboard.** One page that answers, one view each, what is ready to
-merge, what needs a person, what is running on which account, what is coming
-and how it went, served while the command runs:
-
-```sh
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch dashboard [--port <n>]
-```
-
-It listens on the machine file's `dashboard.listen`, an address in the
-private or loopback ranges (a Tailscale address of the host, say), and
-prints a URL whose token every request needs. The foreground command runs
-until Ctrl-C. On Linux, the dashboard can also run under its own retry timer,
-independent of the dispatch and change-probe timers, without Orca:
-
-```sh
-jig dispatch dashboard --install         # preview, using dashboard.listen
-jig dispatch dashboard --install --yes   # install once; repeating is safe
-jig dispatch dashboard --status          # timer, listener health and log locations
-jig dispatch dashboard --access          # print the address to open: the front's, else the private URL
-jig dispatch dashboard --uninstall --yes # remove this reader and its retry timer
-```
-
-Use the installed plugin's `jig` command. An installed reader needs a fixed
-port; stop a foreground reader on that address before installing. Existing
-`dashboard.listen`, `require_token` and `allowed_hosts` settings apply to both
-forms. The URL is a credential when tokens are enabled: only `--access`
-prints the installed reader's URL; service output and installation previews
-never print it. The access record is owner-only and invalidated on renewal.
-The server routes still only read the dispatch records; availability state
-and the private access record live under `~/.local/state/jig/dispatch/dashboard/`.
-
-A dashboard that runs where it cannot read the dispatcher's state database
-(as a service user of its own, or in a container with a read-only root)
-serves a snapshot of it instead. The dispatcher's user writes one on a
-schedule with `jig dispatch dashboard --snapshot <file>`: the whole schema,
-the rows of the tables the page reads (the newest tick's line, the local
-view, the outcome log and the launches) and of the two an opener checks (the
-database's meta row and migration history), read in one transaction, brought
-up to the writing plugin's schema, written beside `<file>` and renamed over
-it, in a form SQLite reads from read-only storage. The directory holding
-`<file>` must exist, and a `<file>` that is the dispatcher's own database,
-or one of the files SQLite keeps beside it while the dispatcher uses it (its
-write-ahead log, the shared-memory index beside it, and a rollback journal),
-is refused, through a link or a `..` segment too: neither the live database
-nor a file its connection is writing is ever replaced by the trimmed copy. The copy holds the dispatcher's records, so it
-is written owner-only (`0600`), whatever the writer's umask says. A dashboard
-that runs as another user is given read access by the deployment, on the file
-itself: a shared group (`chgrp`, then `chmod 0640`, with the directory
-holding it setgid so the group stays) lets that user read every later
-snapshot, since each one keeps the mode of the file it replaces. The dashboard
-serving it is started through
-`serveDashboard` with `snapshot: true` and `root` set to the directory
-holding it as `state.sqlite`: it reads the file in place, read-only, never
-copies, creates or migrates it, reads a newer snapshot renamed over it on its
-next request, and takes no acts. Its memory follows what the page shows, not
-the size of the database: served from a 515 MiB snapshot under a 256 MiB
-memory limit, the page answered every view with a peak of about 200 MiB. Keep
-the snapshot on a disk-backed path: a file on a tmpfs (a file system held in
-memory, such as a container's `/tmp` or a home folder on a read-only root)
-counts against the service's memory limit.
-
-With a private-network front named as `dashboard.front`, `--access` prints
-that front's token-free HTTPS address instead, and on a terminal draws a
-[QR code](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (a
-square barcode a phone camera reads) of the same address below it, black on
-white in colors it sets itself (in plain characters under `NO_COLOR`). The
-code holds only the address: the front still signs the viewer in. Into a
-pipe, a file, a `TERM=dumb` terminal or one too narrow for the code it
-prints the address alone. Without a front,
-`--access` prints the private URL as before, draws no code for it, since it
-carries a token, and says on standard error how to set up a front.
-
-The supported durable setup is Linux with either a systemd user timer and
-**[lingering](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) enabled** (the account's service manager runs without a login), or cron. With systemd, install refuses until
-`loginctl show-user <user> --property=Linger --value` answers `yes`; ask the
-host administrator to enable lingering for the intended account. Jig does
-not change that host setting. A cron daemon must run at boot. macOS
-LaunchAgents tied to a login stop at logout, so this install refuses them; use the foreground
-command there. Scheduled jobs are unavailable on Windows. Orca is optional
-for all dashboard commands.
-
-The timer starts a reader after install, reboot or failure: allow up to two
-minutes on systemd (including its default timer accuracy window), or a minute
-on cron, plus the installed-copy lookup time. systemd waits a minute after the reader
-exits before retrying; cron checks every minute and the reader lease excludes
-overlaps. A reader notices a new installed plugin copy within a minute and
-exits so the next invocation starts that copy. It stops on the next one-second poll
-when its configuration changes or disappears (after any in-flight bounded
-installed-copy lookup), and renews at the launcher's
-24-hour deadline even without an update. Transient registry failures keep the
-current reader serving and retry the lookup. Each renewal rotates the token;
-run `--access` again for the new URL. The command does not install a private
-network front or open a public listener. To open the page from a phone over
-private HTTPS, or over private HTTP with its limits, follow
-[phone-access.md](phone-access.md).
-
-To verify availability on the configured host, first wait for `--status` to
-report a healthy reader and note its pid. End the terminal session, reconnect
-and repeat `--status`; after a host reboot, repeat it again. For crash recovery,
-systemd users can run `systemctl --user kill --signal=SIGKILL
-jig-dispatch-dashboard.service` and wait for the next healthy status with a
-new pid. After updating the installed plugin, check the same recovery and
-obtain a new URL with `--access`. A stopped or disabled timer, failed copy
-lookup, occupied listen address or missing configuration is diagnosed by
-`--status` and the log locations it prints. These checks distinguish host
-logout and reboot verification from the automated process and scheduler tests.
-
-The page refreshes the line and its history every minute and when it comes
-back into focus. These reads write nothing to the host.
-
-- **What the newest tick found**, one question to a view, each tab with its
-  count: **Merge**, the converged pull requests in Ready to merge's lanes
-  (merge now, approve first, update next), each merge now card with its
-  merge command pinned to the verified head; **Needs you**, the parks, stops
-  and stalled pickups waiting on a person, with the question and the
-  recommendation in place, what any stale or disputed answer that keeps a
-  decision waiting chose, and the whole decision one tap away; **Running**,
-  each account's slots and the sessions in them, with their evidence;
-  **Capacity**, the models and worker roles each account serves, its quota
-  and spending limits, and how dispatcher sessions and workers share
-  its slots; and
-  **Queue**, what comes next and why. The page opens on Merge while merge now
-  holds a pull request, else on Needs you, and while it holds one every other
-  view says so at its top until dismissed, which lasts until a pull request
-  reaches merge now at a new head. Each tick
-  writes it to the state database beside its receipt (the `tick_line`
-  record): a repository's part (its needs, queue, sessions and Ready cards)
-  comes from the newest tick that read it, and the rest from the newest tick
-  the timer asked for every repository the machine file lists, even when
-  another tick held some of them busy; the one exception is the duration
-  history (`longestTickMs`, `recentTicksMs`), to which a woken tick adds its
-  own duration. So the strip says how old that tick
-  is, a stopped timer shows as one while wake-ups for one repository still
-  run, a repository no tick has read for longer than the timer's interval
-  and its longest recent tick gets a banner naming it, since when and why (another tick held it busy),
-  and a host may serve the page from a copy of that database, with no other
-  read. Every card and log row shows its item's title beside its key and
-  links the key: to the link the tracker gave, or, for a row that kept none,
-  to one worked out from another item link of the same repository's tracker.
-- **Capacity** shows how much quota remains. Where the window length is
-  known, the clock mark shows what would remain at a steady pace. A bar
-  short of the mark means use is ahead of pace. The reserve marks what
-  the dispatcher leaves for other users. An account without a meter still
-  shows its slots. Daily spending includes outstanding reservations.
-  On the dispatch host, each line refresh reads live worker slots.
-  Opening this view also reads the last seven days of usage by
-  dispatch stage and worker role. When no session usage can be attributed
-  to a launch, its recorded pass totals supply the model and tokens where
-  available. “At least” means only part of the usage or cost is known.
-  Compare the readings separately because
-  session records and worker reports can overlap. A dashboard serving a
-  database snapshot or a hub feed has no access to this local usage report.
-- **How the recent ticks ran**, at the top of the History view: one row per
-  tick, the newest first, with its length, its phases as a bar, the slowest
-  single phase and its repository, the forge's rate budget it read, and a
-  chip for a defect or a failed exit; each row opens to every phase and
-  repository. Low-budget and busy-repository chips require a tick producer
-  that records those signals; the current producer does not. The line carries
-  the last 48 ticks, a tick for
-  one repository included.
-- **The outcome log**, on the History view, filtered by time (today, yesterday,
-  seven or thirty days, or a range), repository, stage, account, class,
-  reason, the closing report's cause and who wrote it, and the piece of
-  work, whose page lists its runs with their reports, counting each class over the window and naming each recurring
-  class: a bad class (any but converged, merged, parked for a person and arm
-  pending) of
-  one stage on one repository on at least three of the last seven host days,
-  counting the ended rows and the event rows that carry a class, such as a
-  drive stopped for a person (a drift carries none), and leaving out a
-  drive's stall that its once-per-head re-drive followed. A question about
-  yesterday is the Yesterday filter, and the view and the filter are the
-  page's address, so a view on a phone is a link a laptop opens.
-
-Keys reach every card: j and k move between the cards, Enter or o opens
-one, p and i open its pull request or issue, c copies its command (the merge
-command, a parked need's answers or its `jig ask` line), g then m, n, r, q or
-h goes to a view, / filters, ? lists the keys, and ⌘K or Ctrl-K opens a
-palette that goes to a view, jumps to `#N` or an item, or copies a card's
-command. On a parked need, 1 to 9 pick an option of the current decision (1
-is always the recommended one) and move to the next decision with no pick,
-h and l move between its decisions, u clears the last pick, r writes a note
-beside a pick or an answer in the person's own words, and Escape leaves that
-field. No key fires while a person types in a field.
-
-The Help view lists the keys and says what the page's words, stages and marks mean; a chip, a
-dotted word or the `?` beside a heading says it in place, on hover, tap or
-focus. Each recorded word (an act, a stage, where a coming item came from,
-a lane, a gauge, an account's state, why a need waits) has one icon, always
-beside its word, and its family keeps one shape: an act is a filled pill, a
-stage an outlined chip, a source a dashed chip. The Help view lists every
-icon with its word. The theme follows the device until the switch in the strip picks light
-or dark.
-
-The page acts on nothing through the host: it links to the pull request a decision is answered on
-and copies what cannot open, such as a workspace path or an answer line. A
-parked need shows one short row per decision, and a person picks an option
-with a key or a tap, adds a note or writes an answer in their own words; all
-of it stays in that browser only, can be undone, and is dropped, with the row
-saying so, when the decision is framed or parked again. The card's Copy takes
-one comment answering every decision picked, `answer <key>: approve [<digest>]`
-or `choose <option>` with the framing's digest and any `note <key>:` line,
-ready to paste on the pull request; with nothing picked, a card of one
-decision under a class listed as Decide copies its approval when its recommended option can be undone and no earlier answer was dropped, and otherwise only the starting `answer <key>:` line. A pick under a
-class not listed as Decide, or of an option that cannot be undone, copies only
-on the second step, which first shows what it changes and costs. When the
-server stops answering, it keeps what it last read and says when that was.
-
-**Send, from the browser.** With a GitHub token pasted under **Send from
-here** on Needs you, cards whose station reads answer comments on a GitHub
-issue or pull request also have **Send**. Without a token, the card says
-how to paste one. Once an option is picked on the card, it
-posts each decision's answer to that target through GitHub's API, from
-the browser, as the person: one comment per decision, the `drive-answer`
-record `jig send` writes, with Copy's line for that decision, any note line
-and the hidden record naming the person's login and `dashboard (browser)`
-as its writer. The card then links the posted comments. It reads the line
-every 3 seconds for up to 90 seconds, stopping sooner when the tick records
-the outcome, and shows whether the step was carried out, refused with its
-reason, or held. With nothing picked, Send stays held back; Copy still takes the
-approval of a lone Decide decision's recommendation to paste. A guarded
-pick takes a second step to copy. Every Send first confirms the target,
-login and exact answer; changing the answer, target or the token the card
-sends with requires a new confirmation. The page keeps one token per GitHub
-account, each naming the repository owners it answers for (`example-org`
-for every `example-org/*` repository), and a card sends with the token for
-its target repository's owner, or else with the one token that names no
-owner, which answers for every owner no other token names; a card whose
-owner no token answers for has no Send and says so, and Copy still works.
-The settings panel refuses a second token for one owner, or a second token
-that names no owner. The page tests each token by asking GitHub
-which login it signs in as, names that login, keeps the token in that
-browser's local storage alone and forgets each on request; the dashboard's
-server never receives one. Its one route that leads to a write is the act
-route, off unless the machine file sets `dashboard.acts`, which hands a
-listed person's confirmed command on the private socket to `jig send`
-([CONFIGURATION.md](CONFIGURATION.md)). Make a fine-grained
-personal access token limited to the repositories the dashboard shows, with
-Issues and Pull requests set to read and write, and a short expiry. Its
-answers count as `jig send`'s do, by the drive's rule for an author. Any
-other card says why it has no Send. The page's content security policy lets
-it reach its own server and `https://api.github.com` alone, so a pull
-request on another forge has no Send. Send is offered only when the page
-came over HTTPS, from the machine's loopback (`localhost`, 127.0.0.0/8,
-`::1`). Over any other plain-HTTP address someone on the network path who can change the page
-could read the token, so the cards say why Send is missing there. A phone
-uses the private HTTPS front ([phone-access.md](phone-access.md)).
-
-**The line as JSON.** A program beside the dispatcher (an editor's plugin, a
-status bar) reads what the newest tick found without opening the state
-database:
-
-```sh
-bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch line --json
-```
-
-It prints one JSON document, the answer the dashboard's `GET /state` gives
-for the same database, from the same read:
-`{"ok":true,"value":{"now":…,"timeZone":…,"plugin":…,"schema":…,"line":…}}`.
-That answer is the contract: `line` is the tick's snapshot
-(`LineSnapshot` in `dispatch/lib/dashboard-contract.ts`), versioned by its own
-`version` field, which a reader checks before it trusts the rest. The command
-takes no lock, so it runs while a tick does, and never creates the database.
-Each entry in `line.needs` carries `workspace`, the path holding that drive,
-pickup or follow-up, from the tick's launch records or the runtime's joined
-workspaces. It is `null` when none is known or the records are ambiguous.
-It never falls back to the notices workspace: `notified.workspace` still
-names where the notification went. This is an additive version-1 field;
-readers treat its absence in an older snapshot as unknown.
-`line.drivers` lists the live drivers on the host that no running launch
-record accounts for, each with its pull request, its tree, the `account`
-whose slot it holds (`null`, with `accountReason`, when no listed account
-has the identity its passes bill, and then it holds none) and how it was
-started (`startedBy`: `pickup`, `dispatcher` or `unrecorded`); it is absent
-from a line written before they were counted, and when the drive's database
-could not be read, which `line.driversUnread` then says.
-Each entry in `line.repos` carries `tracker`, the adapter its configuration
-names (`{"adapter":"linear"}`), and each row of `needs`, `sessions`, `queue`
-and `ready` carries `links`: for a pull request, the items its branch names,
-its description closes (`Closes`, `Fixes`, `Resolves`) or the forge says it
-closes; for an item, the open pull requests that do. Both are additive
-version-1 fields too, read from the tick's one query of the repository's
-open pull requests with no request of their own. A row has no `links` when
-the tick could not tell, such as when that query did not read in full or
-the pull request is no longer open, so an empty list means none.
-Its exit codes:
-
-- `0`: the answer is printed. Its `line` is `null` when no tick has written
-  one yet, the database not existing included.
-- `1`: the stored line cannot be read (it is not JSON, is in a form this
-  plugin does not read, or the database is a newer plugin's that requires a
-  newer reader). Nothing is
-  printed on standard output, and one line on standard error names the code,
-  `line-unreadable`, and the reason. The next tick writes a line this plugin
-  reads; a newer plugin's database that requires a newer reader needs this plugin
-  updated first; one a reader at this version can still read is read.
-- `2`: the command line was refused.
-
-**When a class recurs.** The tick tunes none of its own dials. A class that
-recurs (the dashboard's definition above) is a finding about the
-scaffolding. Where reflection is on for the repository (a
-[`reflection` section](CONFIGURATION.md#reflection) in any configuration
-layer, the repository's own read from its default branch), a tick with
-`--apply` on the host that owns the repository records it, after its
-launches, as one finding per week in the reflection store: an error about
-the dispatcher as a Jig tool, its class `dispatch-recurring-<class>` (such
-as `dispatch-recurring-gates-failed`), with the repository, the stage, the
-days, the row count, the reasons the rows give most often, up to ten rows it
-counted (the pull request or item, when, the head commit where a launch
-record names it, the reason and what the run's closing report concluded; any
-remaining rows are counted but need not appear in History, whose matching-row
-view is limited to its newest 5,000 rows)
-and the dashboard filter that shows them. The dashboard counts every matching
-row, while History shows its newest 5,000 matching rows. A drive's stall that
-the once-per-head re-drive followed is that re-drive's to settle: it is left
-out of the count, so stalls the dispatcher already handles never recur as a
-class, and the finding names the stalls it left out. A later tick that week records nothing
-new; a class still recurring the next week is a new occurrence, so the
-default escalation, at three occurrences of a class, is reached after three
-weeks of one recurrence, sooner when several repositories or stages
-record the class in the same week. A store that fails or
-does not answer within `reflection.timeout_sec` is named on the receipt
-and tried again by the next tick, and the tick's exit status stays as it
-was; a tick without `--apply` lists what it would record. The tick never
-acts on a recurrence: [`review-reflections`](skills/review-reflections/README.md),
-run in Jig by a person, is where the change is approved, a cap, an
-expectation, a skill's step, or where the finding is moved to the
-repository's own scaffolding. The same route records the
-line's infrastructure anomalies (above): each incident of the newest line
-the tick before wrote that folds at least 2 needs, and each anomaly whose
-signature a re-arm cannot clear (`reviewer-failed`,
-`drive-review-skipped`) on its first occurrence, as one finding per
-repository, stage and signature per week, its class
-`dispatch-anomaly-<signature>`, naming the signature, the count, up to ten
-targets and when the first and the last began, never a need's own words; a
-line that does not read is named on the receipt, and its anomalies wait for
-one that does. A pattern the route does not count (pickups that drift past
-`pickup_within`, since a drift carries no class; quota walls
-at the same hour; a reason recurring among the `unknown` rows), and any
-recurrence while reflection is off, is a person's to record with
-[`reflect`](skills/reflect/README.md).
-
-**The morning routine.** Nothing needs restarting after a night: the timer
-ran every tick. Read the morning report,
-`drives.ts --report` ([drive-pr](skills/drive-pr/README.md)), which lists
-beside the drives what the dispatcher launched, refused and notified on this
-machine since the last report. Answer each park from the phone: open the
-unread workspace, read the framed decision, and comment `answer <key>: …` on
-the pull request; the next tick re-arms the drive. Settle what a
-notification says only a person can (a failed follow-up's marker, a stalled
-pickup, a stop with its handoff, a drifting stage), then merge what
-converged: the dispatcher never merges. To see how the night went, open the
-dashboard on Yesterday.
-
-**`jig install dispatch`** previews the timer that runs `--apply` every
-interval (the machine file's `interval`, five minutes by default), and
-writes it with `--yes`, from the installed plugin copy, on the scheduler
-code [resource collection](gc/README.md) uses: a systemd user timer, a
-launchd job or a crontab line; `jig install` with no component named
-installs it too once the machine file exists. Install it on the host that
-runs the sessions (with Orca, the Orca server's host).
-`jig uninstall dispatch --machine --yes` removes it. Beside it, the same
-install writes the [change probe](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
-timer, which runs `jig dispatch probe --apply` every minute by default
-(`change_probe` sets the interval, raised to the floor `probe_share` puts
-under it, which install prints beside it): one search on
-the forge over every repository the machine file dispatches (each with a
-stage enabled) for the pull requests updated since the last probe (a
-review, a comment, a label, a push, a merge or a close) and every open
-one's checks, which wakes the tick of each repository where something
-changed, under the rule `jig send`'s wakes follow (below), and of no other.
-A run with no change starts no tick. On GitHub that search is one
-GraphQL call for a single page of results (measured at 2 points of the 5,000
-an hour; further pages add calls and points), apart from the REST limit, made
-from outside every checkout. Where `gh` picks its account by the repository
-a command addresses (a host serving several people's accounts), the search
-runs once for each account, each over the repositories that account is used
-for and kept to that account's allowance; one an account cannot see is named
-in the probe's output with the account, and its changes wait for the sweep. A probe that cannot read the forge wakes
-nothing, says why and exits `1`; the sweep runs on its own timer either way.
-Each probe request is recorded under the caller `probe` and kept inside
-`probe_share` of its account's allowance: a request the budget or the forge
-refuses for a rate limit skips that account's search (the others still wake
-what changed), says why and when it clears, and exits `0`, as does an
-applying probe that starts too soon after the last for a floor above its
-configured interval.
-Only one applying probe runs at a time: one that finds another running does
-nothing. A probe whose wake or state write failed prints why and exits `3`.
-The probe wakes the repositories together and waits for their ticks before it exits, since a scheduler
-ends what a job leaves running, and the wake's log
-(`~/.local/state/jig/dispatch/wake/<digest>/last-run.log`) names the probe as
-who asked. `jig dispatch probe`, without `--apply`, says what it would wake
-and writes nothing. `change_probe: false` in the machine file turns it off:
-a probe run then reads nothing, and the next install removes its timer.
-`jig upgrade` refreshes the probe's timer with the tick's; a machine whose
-dispatcher timer was installed before the probe existed gets the probe's at
-its next `jig install dispatch --yes`.
-
-Linear has a change probe of its own, on its own timer:
-`jig dispatch probe --service linear --apply`, every minute by default
-(`change_probe.linear`, raised to its floor), installed where the machine
-file serves a person with a Linear identity or a tick recorded a Linear
-scope. Each applying tick records the Linear scope each repository it
-opened reads (the tracker, its team and the credential's one-way
-identity, the people it serves, the issues its reading names). The probe
-sends one request a scope: the latest issue and the latest comment updated
-since its last answer, among the issues assigned to those people in the
-team, the issues the reading names and their children. A comment, an
-assignment, a state change or a label on any of them wakes every
-repository of the scope, and the tick that follows finds which items
-changed from its own changed-since mark, which the probe never moves. A
-rate-limited answer wakes nothing and holds the scope until the reset; a
-scope that gets no answer wakes nothing, says so and exits `1`. Its job
-reads the Linear credential from its own environment, the tick's
-`LINEAR_API_KEY` (on systemd, a drop-in for
-`jig-dispatch-probe-linear.service`): a scope whose credential there is
-not the tick's is not asked, and a host that reads Linear only through
-the `linear` command-line client has no Linear probe.
-
-The same install writes the [local loop](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
-timer, which runs `jig dispatch local --apply` every 30 seconds
-(`local_loop.interval` in the machine file, or `--local-interval` on the
-earlier `jig dispatch install` form): it reads this host alone, the gauges
-the load factor reads, whether each recorded run's processes are alive,
-and each session's state, writes that as the [local view](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
-which the dashboard's Running view shows beside the last tick's record with
-each one's age, and wakes a repository's tick once, its receipt naming
-`local` as what started it, when a recorded run's processes are gone with
-no end recorded, a session ended while its launch record is open, or a
-launch held for load could now start. It calls nothing outside the host and
-starts nothing itself. On cron, which has whole minutes only, it runs at the
-interval rounded up to a minute, and the install prints that beside the
-interval configured. `local_loop: false` removes its timer at the next
-install, and a machine whose timer was installed before the loop existed gets
-it at its next `jig install dispatch --yes`. `jig install dispatch
---repo <path>` also lists the [state labels](#the-dispatcher) that
-repository turns on and lacks, and those whose description an earlier
-release wrote, and creates or updates them with `--yes`, as
-`jig dispatch labels` does with no job installed. The earlier
-`jig dispatch install [--interval 5m] [--local-interval 30s] [--env NAME] [--yes] [--uninstall]`
-keeps working, and is the one form that sets an interval other than the
-machine file's. On macOS, `jig install dispatch --env NAME` (repeatable)
-writes the named variable's value from the installing shell into every
-launchd job, for a tracker or notification credential the scheduled tick
-needs, and a reinstall keeps every variable a person added to the installed
-launchd job; the preview names those variables and never shows their
-values ([the scheduled tick's environment](CONFIGURATION.md#the-scheduled-ticks-environment)).
-
-The session runtime it reads and launches in is
-[Orca](https://www.onorca.dev) (`ORCA_CLI_COMMAND`, else the command in
-`ORCA_CLI_BIN_DIR`, else `orca-ide` on `PATH` on Linux and `orca` elsewhere,
-the names Orca installs its command under; on Linux a bare `orca` is often
-GNOME's screen reader),
-behind an interface a second runtime can be added to. A timer's environment
-holds none of a login shell's, so the install writes the two variables, as
-the shell that runs it sets them, into the tick's job, the probe's and the local loop's.
-The repository's
-values are its [`dispatch` section](CONFIGURATION.md#dispatch), read from
-its default branch on the forge.
-
-## Asking a station where it stands
-
-`jig ask` answers, from the records alone, who holds one station of the
-execution line on one piece of work, what state it is in, what it waits on
-and how its last launch ended. It writes no record, starts no session and
-changes nothing on the forge or the tracker
-([ADR-0014](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0014-addresses-are-derived-and-requests-are-records.md)):
-
-```sh
-jig ask <station>@<owner>/<name>#<key> [--json] [--thread [--since <date> | --all]]
-jig ask --waiting [--person <login>] [--json]
-jig ask --settled [--person <login>] [--json]
-```
-
-In a session, [`/jig:operator`](skills/operator/SKILL.md) runs `jig ask`
-and `jig send` for you: ask it "where does 456 stand" or "what is waiting on
-me", or tell it "hold 456". A status comes back as the same card every
-time: `jig ask`'s own answer, then four lines saying where the work stands,
-what it waits on, what you can do and what was not read. `/jig:operator
-456` asks that of pull request 456, or of issue 456 when no pull request
-has that number, and `/jig:operator` on its own lists what waits on a
-person, one line per entry. Anything else it answers in sentences.
-
-**The address.** A station on a piece of work has an
-[address](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
-`station@owner/name#key`, such as `drive@jig-harness/jig#456`:
-
-| Station | Key | Who holds it |
-| --- | --- | --- |
-| `pickup` | the tracker's item key (`#12` on GitHub Issues, `ENG-4` on Linear or Jira) | the session that claimed the item |
-| `drive` | the pull request's number | the live driver: a dispatched re-arm or takeover, or a driver someone armed by hand |
-| `followup` | the merged pull request's number | the follow-up pass, or a person's run |
-
-The Jig Protocol's [Addresses chapter](protocol/addresses.md) lists the
-stations and the verbs below, generated from the code, for a program that
-forms addresses or sends verbs.
-
-The repository may be its short name where the
-[machine's dispatch file](CONFIGURATION.md#the-machines-dispatch-file) lists
-exactly one repository of that name (`drive@jig#456`), or left out inside a
-checkout of it (`drive#456`). Some shells give `#` a meaning of their own, so
-the key may also follow as a second argument: `jig ask drive@jig 456`. The
-key is checked against its tracker's or forge's form before anything is
-read; a pick-up's key needs a checkout of the repository on this machine,
-whose configuration names the tracker.
-
-**The answer.** Every answer prints the address in full and these fields:
-
-| Field | What it says |
-| --- | --- |
-| `holder` | the launch that holds the station now: its stage, its host (`this machine`, or another dispatching host as its launch claims name it), the drive's driver generation, whether its process is alive, dead or unknown, why, and when its launch began (`since`); the account, the session and the launch record where this machine's records name them; `none` when nobody holds it |
-| `state` | the station's state in its own words: for a drive, `running`, the [terminal-state](protocol/drive-exits.md) name of its last stop (`HITL_PARKED`, `CONVERGED`, …), `not driven`, `merged` or `closed`; for a pick-up, `assigned`, `claimed`, `stalled`, `doubly claimed`, `held` (a person's pickup hold on the dispatching host, shown even when the item already has a holder or an open need, which stay in `holder` and `waitsOn`), `not assigned` or `closed`; for a follow-up, `claimed`, `done`, `failed`, `not claimed` or `not merged` |
-| `waitsOn` | `none`; `waiting`, with what it waits for, when it settles by itself (a dispatcher's next tick, another driver); or `person`, with the act that settles it, one of `answer`, `re-arm`, `inspect the holding worktree`, `release the CI hold`, `merge`, `approve`, `request a review`, `update the branch`, `re-run a check`, `mark it ready`, `remove the label`, `open the pull request`, `re-run the follow-up`, `choose the session that keeps the item`, `look at the stalled pickup`, `settle the pickup's question, then return the item to the dispatch states`, `pick the item up again or leave it`, `answer the waiting session`, `assign the item as someone who can write`, `re-run the epic's planner or remove its plan`, `authorize the account's tracker credential`, `sign in to the account again`, `investigate the account's startup failures`, `investigate the account's credential command`, `add credit with the provider, then clear the park`, `inspect the quota spending`, `inspect Jig state storage`, `correct the host-local dispatch settings`, `configure an allowed provider account`, `inspect the failing caller`, `settle the launch that holds the drive`, `release the pickup hold`, `fix the base branch, or acknowledge its commit` or `shift the outside consumer or add quota to the shared account`; and `needAct`, what the person does as the dispatch dashboard groups it, one of [the acts](protocol/needs-and-answers.md#what-a-need-asks-of-a-person) (a park's comes from its decision class) |
-| `overlap`, `footprint` | for a pick-up still assigned, when the newest tick found it so: why it waits on [overlap](https://github.com/jig-harness/jig/blob/main/design/overlap-aware-admission.md#the-reason-a-person-sees) with the work in flight (the relation, `waits on overlap` or `waits on the overlap bound`; each pull request or pickup it waits on with its state and link; how many; and the sentence its `waitsOn` repeats), and the note on a footprint unknown or derived from area labels alone (`footprint unknown: …`). The dispatcher uses these tiers to order its pickup attempts |
-| `shadow` | for a pull request, when the repository's delegated merge policy is in [shadow mode](CONFIGURATION.md#shadow-mode): what the newest tick's shadow recorded about it: the merge it would have sent (`would merge PR #<n> at <head> under class <class>`), the reason a merging policy would refuse it, or a read it failed, each printed as `shadow merge: …` |
-| `last` | the last ended launch: its class from the [outcome log](#the-dispatcher)'s closed list and when, from this machine's outcome log or, elsewhere, from the end written on its launch claim; from the outcome log, its stage and its [closing report](#the-closing-report) (`last.report`: who wrote it, what it concluded, the next step it suggests and its cause, and for a run that left none the path of its transcript's copy, `transcript`), which the text prints as `last.run`: the stage, when it ended, what it concluded and the suggested next step, or that it ended without a report, naming the copy |
-| `sources` | every record kind the answer consulted, whether it was read and why not, and how many forge and tracker calls it made |
-
-**What it reads.** A `drive` or a `followup` reads the pull request and its
-comments once (the drive ledger, the launch claims, the follow-up marker,
-the merge-ready announcements and the answers all come from that one read)
-through the conditional requests the drive uses, so a pull request that has
-not changed since the last read costs nothing against the forge's limit; it
-never calls the tracker. A `pickup` reads the item through the tracker the
-repository's configuration names, and makes no forge call. On the machine
-that dispatched the work it also reads the dispatcher's launch records, its
-outcome log. For a drive, it reads the local driver lock and the doctor's
-diagnosis as separate sources in a checkout of the repository. It prints
-the doctor's recovery command when available. It opens these databases read-only and migrates
-none: against one an older schema holds, it reads what that schema allows or
-names the source in `sources` as not read until the owner's next run brings
-it forward. On a machine that never dispatched, it answers
-from the forge and the tracker, and `sources` says the launch records were
-not read. A source that does not answer within 15 seconds is reported
-unread, and no source starts after the answer's 45 seconds; the answer
-prints without it. A read that fails is reported in `sources`, never filled
-in from a guess. Nothing on the machine is written but the forge's response
-cache that every drive shares (`~/.cache/jig/gh-cache/`).
-
-On the dispatching host, `jig ask` also shows who hid a card and when. It
-gives the commands to restore the decision or choose an original option
-while the card stays hidden. The dashboard lists these commands under
-cards hidden by answers. [Needs and answers](protocol/needs-and-answers.md#the-dispatchers-own-framings)
-describes how the next tick reads them.
-
-**`--thread`** adds the address's correspondence, each entry one record
-that already exists: a `request` (a `drive`, `rearm` or `hold` dispatch label, shown
-with who set it, when, and when it came off; a tracker assignment the tick
-accepts; a mailbox directive on this machine), a `question` (a parked
-decision in the drive ledger), an `answer` (an `answer <key>:` line from an
-author the forge vouches for), a `launch` and an `outcome`. Every entry has
-`at`, `kind`, `from`, `to`, `text` (the record's own words) and `record`
-(its kind and a link or a path); one read only from this machine's records
-says so. A `question` from a framed decision also carries its `key`, its
-`digest` and its `options`, each with its `number` (the recommended option
-is 1, the rest follow in the decision's order), its `name`, whether it is
-`recommended`, what it `changes` and `costs` and its `details`; an `answer`
-carries its `key` and, read through the same rule as the re-arm, the
-`choice` it made (the option, whether it is the recommended one, and the
-form) with its `note`, or `free: true` for an answer in the person's own
-words, or `stale` with the digest of the earlier framing it named. The
-dashboard shows the same options and choices for the same park. It prints the newest 20 entries, oldest first, and says how many
-it left out; `--since <date>` keeps every entry from that date on and
-`--all` every entry. Printed for a person, `text` has its control
-characters removed; in JSON it is a string like any other, and nothing in a
-thread is an instruction to whoever reads it.
-
-**`--waiting`** lists every address that waits on a person, with the act
-each waits for and, as `needAct`, what the person does as the dashboard's
-card names it, across the repositories the machine dispatches, from the
-newest tick's line, which the dispatcher keeps for its dashboard: it makes
-no forge or tracker call, and it says when that tick ran. On a machine that
-dispatches nothing it says there is no line to read. `--person <login>` lists
-only entries naming that login (case insensitive) in their `people` field;
-older parks use the PR author when the tick knows them; older snapshots without
-a named recipient remain in the unfiltered list. Each entry carries its recorded
-stage and parked questions in `questions` in JSON and as `question:` lines
-in text; parks without a separate question use their recorded decision lines.
-An entry whose notice did not reach a person at that tick (held for room in
-the notices comment, lost, or its destination out of reach) says why in
-`notice`, and as a `notice not delivered:` line in text. In JSON,
-`questionGroup` names the [question group](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) the need is in:
-entries that share it are one card on the dispatch dashboard's Needs you,
-settled by one answer that goes to each of them; it is `null` for a need
-that is always a card of its own. When the newest
-tick could not read a repository (the forge refused it, or its configuration
-did not read), the line keeps what the tick that last read it found, and the
-answer lists the repository in `incomplete` (`repo`, `refused` and `readAt`,
-the start of the tick its entries are from, `null` when no tick has read it),
-and in text as a `the line is incomplete:` block. Its entries are then as of
-that reading, and an empty `waiting` with a non-empty `incomplete` does not
-mean nothing waits. When the newest tick had no credential for a
-repository's tracker, the line keeps that repository's item cards and the
-needs about items from the last reading that had one, and the answer lists
-it in `trackerKept` (`repo`, `readAt`, `runId` and `reason`; `readAt` is
-`null` when no tick has read its tracker with a credential), and in text as
-a `the tracker part is kept:` block. The dispatch dashboard marks the same
-repository `tracker kept` in its list of repositories, with that reading's
-time and the reason.
-
-**`--settled`** lists what left the line in the last 24 hours and how, the
-list the dashboard shows as Settled recently, from the newest tick's line and
-with no forge or tracker call. Each entry in `settled` names its repository
-and `targets` (several when one answer settled them), the `cause` and
-question the need carried, when it left (`at`), `by` whom (`person`, `tick`,
-`steward` or `facts`, with the login, the rule or the steward's record in
-`who`), the `option` chosen, and `how` it was settled. An answer a station
-held or refused is listed with that `outcome` and its reason, while its card
-stays open. `--person <login>` lists only entries a person with that login
-settled.
-
-**`--json`** prints the answer as one object carrying its version, `v` (1):
-later versions add fields and never rename one. The fields only this
-machine knows (the account, the session, the launch record, the workspace)
-are under `holder.local`, and a thread entry read only from this machine
-carries `local: true`, so an interface that passes an answer on to another
-machine can leave them out.
-
-`jig ask` exits `0` when it answered, also when nobody holds the address;
-`1` when the key names nothing (no such pull request or item); and `2` on a
-malformed address, an unknown station (the error lists the valid ones) or
-another usage error.
-
-On the dispatcher host, `jig ask 'account@host#router'` reads the provider
-account's credential status from the newest tick's line. It works outside
-a checkout and reads only local state.
-
-## Telling a station what to do
-
-`jig send` writes one record of a kind the line already reads, and exits.
-It types nothing into a session: the record's reader acts on it at its next
-run, as it does on the same record written by hand, and when that reader is
-the dispatcher's tick, `send` wakes it (see below). It takes the same [addresses](#asking-a-station-where-it-stands) as
-`jig ask`, the key also as a second argument:
-
-```sh
-jig send <station>@<owner>/<name>#<key> <verb> [arguments] [--dry-run] [--as <login>]
-```
-
-| Verb | To | The record it writes | Read by |
-| --- | --- | --- | --- |
-| `assign` | `pickup` | the item assigned to the factory identity (`dispatch.identity`), moved into the first dispatch state (`dispatch.states`) when it is in none | the dispatcher's next tick, which starts the pick-up when the person who made the assignment can write to the repository |
-| `drive` | `drive` | the `drive` [dispatch label](CONFIGURATION.md#dispatch) | the dispatcher's next tick, which arms a drive |
-| `rearm` | `drive` | a rearm request naming the stopped drive, plus its dispatch label | the dispatcher, which re-arms it on an admitted account |
-| `withdraw-rearm` | `drive` | withdrawal of the pending request and removal of its dispatch label | the dispatcher, which drops the pending request |
-| `hold`, `release` | `drive`, `followup` | the `hold` dispatch label, added or removed | the dispatcher's next tick, which keeps every stage off a held pull request |
-| `hold`, `release` | `pickup` | an item hold on the dispatching host, added or withdrawn | the dispatcher, which keeps a held item out of pickups, batches and epic-child starts |
-| `answer <key> <text>`, `answer <key> --approve`, `answer <key> --choose <option>`, `answer --all --approve`, `answer [<key>] --all --choose <option>` | `drive` | a comment on the pull request whose first line is `answer <key>: <text>`, or `answer <key>: approve [<digest>]` and `answer <key>: choose <option> [<digest>]` for a structured answer, one comment per item for `--all` | the re-arm, which hands the answer to the drive's passes as your verdict |
-| `answer <key> --approve`, `answer <key> --choose <option>` | `followup`, `pickup`, `drive` | for a need's decision other than a park's (a follow-up's, a pickup's, or the dispatcher's own framing), the same structured comment on the pull request, or on the item: the forge issue where the items are the forge's issues, else the item on its tracker, written as the user the tracker's credential acts as here | the dispatcher's next tick on the host that owns the repository, which carries out the option once (see [Every need is a decision](#every-need-is-a-decision)) |
-| the [mailbox directives](protocol/mailbox.md#the-inbox), with the target argument for `resume` | `drive` | a directive in the mailbox of the working tree that holds the drive on this machine | the driver, at the checkpoints the [mailbox chapter](protocol/mailbox.md) names |
-| `start` | `steward` | a request for one steward pass, kept in the state database of the host that owns the repository | that host's next tick, which starts the pass whatever the judgment backlog holds, or refuses it under the rule that applies |
-| `retest`, `clear` | `account` | a request to re-test a provider account's credential or clear its credential need and wall | the local dispatcher's next scheduled tick |
-
-**It checks before it writes.** It reads the address first, through `jig
-ask`'s readers, and refuses (exit `1`) a request the station cannot take:
-
-- `start` on a steward, which `jig ask` does not read (it refuses a steward
-  address): it checks locally that this host owns the repository, that the
-  steward stage is enabled, that no pass holds the repository and that the
-  hourly budget is not spent;
-- `retest` or `clear` at `account@host#name`: it checks that the local machine
-  file names that provider account. These commands use the local operating
-  system user for `--as` and work outside a repository checkout;
-- `assign` on an item already assigned to anyone, claimed, in progress or
-  closed, or in a repository that names no factory identity;
-- `drive` on a pull request that is not open, already has a drive ledger, or
-  already carries the label; a second `hold`; a `release` with no `hold`;
-- `rearm` without an eligible stopped ledger,
-  while a driver or launch still holds it, after a person's recorded stop,
-  or while a re-arm request is already pending. `withdraw-rearm` requires
-  a pending request label;
-- `answer` whose key is not a parked question in the pull request's drive
-  ledger, or when not every place an answer could be (the pull request's
-  comments, a parked thread's replies) was read; a structured answer
-  naming an option the park does not offer, `--approve` on a park with no
-  recommendation, and one whose digest is no longer the park's (below);
-  to a need's decision, an answer whose key no need of the address carries
-  in this machine's newest line, your own words (the tick carries out an
-  option), and, on another tracker's item, a tracker that cannot name who
-  wrote a comment, or, from a host that does not own the repository, a
-  credential that acts as the factory identity; from the host that owns it,
-  whose tick reads with the same credential, and where that cannot be told
-  (the repository names no factory identity, or this machine cannot tell
-  whether it owns the repository), the comment carries the record the tick
-  counts it by, and the plan says so;
-- `start` on a host that does not own the repository or does not run its
-  steward (`steward.enabled` and the `steward` stage), while a steward pass
-  holds the repository, or while the host's budget of three steward passes
-  in a rolling hour is spent; the refusal names the rule. The tick checks
-  the last two again before it starts the pass, and a request either
-  refuses then is dropped, the rule named on the tick's receipt, in the
-  dashboard's line for the repository and in the outcome log (an `event:
-  steward-request-refused` row; a started one is `event:
-  steward-requested`). A second `start` while one is pending leaves the
-  first standing. A steward address names the repository alone
-  (`steward@owner/name`), and `jig ask` does not take it;
-- a mailbox directive already in force, a `resume` with nothing to withdraw,
-  a drive no driver on this machine holds, and a drive another host holds,
-  which it names: a directive reaches a driver on this machine only, so
-  stopping a drive elsewhere stays that host's act.
-
-For `rearm`, the drive listing or a drive launch supplies its tree first.
-When neither names an existing tree, a successful dispatched pickup's
-handoff and Git's worktrees on the pull request's head branch are searched
-across known local clones. An incomplete search or several matching trees block recovery.
-The dispatcher checks ownership again before launching.
-
-After a force-push, the dispatcher can move a clean, idle checkout to the
-current pull request head when its commit matches a previous head recorded
-for that drive. Local edits, untracked files outside ignored caches, a
-live process or an unrecognized diverging commit block that move. If the
-original worktree was removed, an explicit re-arm can open a fresh checkout
-in the same clone. A stop that left work behind still needs its original tree.
-
-The text of an `answer` is one line of at most 500 characters, with no
-control character (no line break, no mark that reorders text) and no hidden
-marker (`<!--`), since it reaches the drive's passes as your verdict; any
-other text is a usage error (exit `2`). Several words after the key are
-joined with a space.
-
-**Structured answers.** `answer <key> --approve` chooses the option the
-parked decision recommends, and `answer <key> --choose '<option>'` the
-option of that name, matched as the drive's readers match it (case,
-typographic quotes and a final full stop do not matter) and written as the
-park spells it. `--note '<text>'` adds a `note <key>:` line beside either,
-checked as an answer's text is. An answer names exactly one of your words,
-`--approve` or `--choose`; one that names none, or two, is a usage error.
-Your words are refused on a framed park when the drive's readers would
-count them as a choice (`approve`, `choose Keep`): send that as `--approve`
-or `--choose`, which binds it to the framing you read.
-A framed park carries a
-[decision digest](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md):
-run the send with `--dry-run` first, which shows the option in full (what it
-changes and what it costs) with the digest, and prints the command to send,
-naming the digest with `--decision <digest>` (and repeating any `--as`). A real structured send must
-name it, and is refused, writing nothing, when the park's digest is another
-(the drive framed the question again since you read it). A park from before
-digests has none: its answer is bound by time alone, and `--decision` is
-refused there. The comment carries the digest and the choice in its record
-too.
-
-**Answering again.** Each person's latest answer is the one the drive
-counts, so you may answer an item you already answered: `send` shows your
-earlier answer first and says the new one replaces it. Another person's
-answer does not stop a send; `send` names it, and when your answers differ
-(another option, another note, or a free answer beside a structured one)
-the item is disputed and waits until you agree. Another person's stale
-answer (one naming an earlier framing) keeps the item waiting until they
-answer again.
-
-**Answering several at once.** `answer --all --approve` approves the
-recommendation of every open item (none answered or disputed) whose class
-Jig's table of acts lists as Decide by name, one comment per item. It
-leaves out, saying why, a class whose act is another (Authorize, Merge,
-Reply), a repository's own class (which the table does not list), an item
-another person answered (stale or not), an item with no framed decision or
-recommendation, and a park from before digests; each of those is approved
-only by its own key.
-
-To give the same ruling to eligible items that share a decision digest,
-run `answer --all --choose '<option>' --note '<text>' --dry-run`. The
-note is optional. If several decisions offer that option, select one by
-naming a key before `--all`, as in `answer <key> --all --choose '<option>' --dry-run`.
-Jig lists the other items and leaves them untouched.
-
-For either form, `--dry-run` lists each item it would answer with
-its digest and prints one
-[decision set token](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
-the real send names it (`--decision-set <token>`) and is refused, writing
-nothing, when the items or any digest changed since. When the forge refuses
-a post part-way, `send` prints the comments it posted, wakes their reader,
-names the items it did not send and exits `1`; run the dry run again for
-the rest.
-
-**It says who writes, and where.** Before it writes it prints the
-repository in full, the login it writes as (the forge login the `gh` client
-here is signed in as, or the user the tracker's credential acts as for
-`assign` and pickup holds and releases), the record, where it goes, the
-reader that acts on it and how to take it back. `--as <login>` refuses when
-this machine writes as anyone else.
-When that login cannot be read, `send` refuses, writing nothing, and says
-why: a spent allowance and the time it resets, a refused credential, no
-answer, or an answer that does not read. An `answer` is a comment
-readable by whoever can read the pull request, and `send` says so; the
-comment carries the
-[record envelope](RECORDS.md#the-registry-and-the-envelope) in a hidden
-marker, naming you and this host as a digest. `send` adds no authority:
-each reader keeps its own rule for whose record counts, an assignment made
-by someone who can write to the repository, an answer from an owner, member
-or collaborator.
-
-**Pickup holds.** A [pickup hold](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) stops new launches only; work already running keeps its place. Run `jig send 'pickup@owner/name#KEY' hold` on the
-dispatching host. The hold works with GitHub Issues, Linear and Jira without
-a tracker label and leaves the item's assignee and state intact. The line
-and `jig ask` show who held the item and when. Use `release` at the same
-address to withdraw the host's hold. Tracker labels can still hold the item
-independently.
-
-Add `--until-merged 123` to hold the pickup until pull request #123 in the
-same repository merges, or `--until-closed <KEY>` to wait for another item
-on the configured tracker to close. Quote a GitHub item key, as in
-`--until-closed '#123'`. The tick also records the item dependency as a
-blocker on trackers that support it. To cancel a linked dependency before
-it closes, release the local hold and remove the blocker on the tracker.
-Approving or choosing a pickup's framed option named `Wait for #123 to
-merge` without a note also places a conditional hold. The tick clears the
-hold after the dependency is satisfied and raises a need if the pull
-request closes unmerged.
-
-**What it refuses outright.** A verb whose record the repository has
-switched off is refused with the setting named. The dispatch label verbs
-(`drive`, `rearm` and the pull request forms of `hold` and `release`)
-need `dispatch.labels.enabled`, read as the dispatcher reads it,
-from the configuration on the repository's default branch, and the label
-carries the repository's prefix. A machine whose
-[dispatch file](CONFIGURATION.md#the-machines-dispatch-file) says
-`send: false` refuses every send. A session the line started (a dispatched
-launch, or a drive's pass) runs with `JIG_LAUNCH` set, and there `send`
-refuses `assign`, `drive`, `rearm`, `withdraw-rearm`, `hold`, `release`,
-`answer` and `start`, which are a
-person's commands; the mailbox verbs are not refused by it. That stops a
-skill's mistake; a session holding its person's credentials could still
-clear the variable or call the forge itself, as it could before.
-
-**The mailbox verbs.** The working tree, its mailbox and the driver
-generation come from the drive's own listing in a checkout of the
-repository here (`drives-read-only.ts`). A `stop` is addressed to that
-generation, so it ends that driver at its next round boundary and a later
-driver ignores it (`drives.ts --stop` also cancels the running pass at
-once). The mailbox lets only a `stop` name a generation, so a `pause` or a
-`hold-push` holds every driver of the pull request in that tree until
-`resume pause` or `resume hold-push` withdraws it; `send` names the
-generation that holds the drive when it is sent. A `resume` needs only the
-tree, so it also clears a directive a driver left behind.
-
-**It wakes the tick that reads its record.** After `assign`, `drive`, `rearm`,
-`withdraw-rearm`, `hold`, `release`, `answer` or `start`, when this machine's
-[dispatch file](CONFIGURATION.md#the-machines-dispatch-file) lists the
-repository with the stage the tick acts under (`pickup` for `assign` and
-pickup holds and releases,
-`followup` for a follow-up's `hold` and `release`, `steward` for `start`,
-`rearm` for the rest),
-`send` wakes that repository's tick: a [waiter](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) in the background runs `jig
-dispatch --apply --repo <path>` the way the installed timer does, when idle
-and no sooner than a minute after the last tick it started, rather than
-at the next timer run. The change probe (above) wakes ticks under the same
-rule: requests pending before a tick starts are taken by that one tick, and
-a request made after it started is taken by one trailing tick. Several sends
-pending together start one tick. A tick that
-finds another tick reading that repository, or acting for longer than it
-waits, is tried again a minute later; the
-waiter exits when nothing is pending, or after starting 10 ticks; the record stays the request, so the
-next timer run reads it whatever happens to the wake. What the waiter did
-is in `~/.local/state/jig/dispatch/wake/<digest>/last-run.log`. A mailbox
-directive wakes nothing: the driver reads it at its next round.
-
-**`--dry-run`** prints all of that and writes nothing. A real send ends
-with the link to what it wrote (the pull request, the comment, the item) or
-the mailbox's path, and the reader that acts on it next: the dispatcher's
-tick for the repository, woken now or to start when idle and at least a minute after the last start,
-when the send woke it. The forge can take
-a moment to list a new comment, so that link, not a `jig ask` right after
-it, shows the request landed.
-
-**What can be taken back.** Use `jig send 'drive@owner/repository#123' withdraw-rearm`
-to withdraw a pending rearm. The tick clears requests when the pull request
-closes or the drive converges. A request waits for capacity with its binding
-and label intact. The dispatcher gives queued requests a slot before new
-automatic retries, including when they are in different repositories.
-After four hours of waiting for
-capacity, the request appears in the line's capacity view. A missing or
-reused worktree, or a newer stopped drive, raises a need after the dispatcher
-has observed the same problem for 30 minutes. Re-send an older request with
-`jig send` to bind it to a stop after the tick removes its unbound label.
-
-`release` undoes a `hold`, and `hold` a `release`. A `start` is not taken
-back: the tick takes it once it starts the pass or a rule refuses it. A `drive` label can be
-removed by hand until the tick has armed the drive. `resume` withdraws a
-directive. An assignment can be undone on
-the tracker until the tick starts the pick-up. An `answer` the re-arm has
-read cannot be taken back, which is why it is checked, shown and sent in
-your own words; until then, deleting the comment withdraws it.
-For a station decision hidden by an answer, use
-[Bring this card back](protocol/needs-and-answers.md#the-dispatchers-own-framings)
-to withdraw your hold.
-
-A drive stopped with [`WORKTREE_UNCLEAN`](protocol/drive-exits.md) gets one automatic
-recovery pass per pull-request head, in the tree holding its branch. That
-pass is told to commit and push edits belonging to the change, or discard
-them when they do not belong. A second such stop at that head waits for a
-person; after inspecting the handoff, request another attempt with
-`jig send drive@<owner>/<name>#<PR> rearm`. A missing tree waits for a
-person too: recovery never opens a replacement tree without the edits.
-
-`jig send` exits `0` when it sent (or, with `--dry-run`, would send), `1`
-when it refused or the write failed, and `2` on a usage error: a malformed
-address, an unknown station or verb, a verb the station does not take (the
-error lists the verbs it takes), or an answer's text that is not one line
-within its limit.
-
-## Running isolated workers
-
-A parent agent session can optionally hand one or more self-contained, one-shot
-briefs to another configured host account through `jig worker`, running each
-brief in an isolated harness session with a transient filesystem inbox and
-outbox outside the repository checkout. Callers name a role (`--role`), never a
-vendor or account; the host's [machine file](CONFIGURATION.md#host-workers)
-binds each role to its candidate accounts, model, effort, timeout and slot cap.
-
-**Using a worker is always the parent session's choice.** No skill requires
-`jig worker`. [`/jig:review`](skills/review/README.md) uses the role
-`review` for its read-only lens and design reviewers where the host admits
-it, whatever model the review's routing resolved, and `review-high-risk`
-for a high-risk review only where the host configures that role on the
-model the review resolved. [`/jig:do-item`](skills/do-item/README.md#scouts-before-a-pickup)
-runs its read-only scouts on the role `scout` where the host admits it.
-Both decide through `shared/worker-delegation.ts`, which reads
-`jig worker check` before the run and a run's manifest after it. A run
-leases a slot from any account its role admits, so a `review-high-risk`
-pass whose brief ran on another model than the review resolved is never
-read, and that pass stays in the session. Callers never retry a refusal
-in a loop, including a `capacity-exhausted` refusal: they fall back to
-the native way immediately, and `worker-delegation.ts` prints
-`retry: false` on every decision and settlement.
-
-- **When it pays:** a self-contained brief, a parallel fan-out across several
-  independent briefs, or a lookup whose answer the parent can trust without
-  re-reading the same files afterward.
-- **When it does not pay:** work that depends heavily on the parent's current
-  conversation context (`--context-file` hands over the part a brief needs,
-  at the cost of those tokens in every prompt), or work whose output the
-  parent will re-read and re-verify anyway (repeating the lookup erases the
-  savings).
-- **`review` is one final check on a finished diff**, never a step-by-step
-  reviewer on intermediate edits.
-- **Parallel `implement` in `patch` mode splits work by context** (independent
-  files or areas), not by job (for example tests vs code vs docs over the same
-  files).
-
-```text
-jig worker check --role <role> [--dir <path>] [--json]
-jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
-                  [--max-turns <n>] [--dir <path>] [--tools <list>] [--keep] \
-                  [--tag <label>] [--parent-session <id>] \
-                  [--context-file <file>] [--session-key <key>] \
-                  --brief <file> [--brief <file>...]
-```
-
-- **`jig worker check`** is a lightweight, read-only preflight probe. It
-  checks whether `<role>` is configured in `$JIG_HOME/dispatch.yaml`, admitted
-  by the default-branch `dispatch.allowed_providers` of the repository `--dir`
-  points to, free of holds, active walls and spend-cap blocks, and within slot
-  caps — without resolving credentials, creating worker leases or databases,
-  or spawning any worker. Reading the machine configuration may refresh its
-  local last-valid snapshot. It exits `0` when admitted, `3` when unconfigured or refused, and
-  `2` on usage or configuration errors.
-- **`jig worker run`** stages each brief under
-  `~/.local/state/jig/workers/<run-id>/inbox/<id>.md`, executes briefs in
-  parallel up to the effective concurrency bound, writes redacted Markdown
-  answers (`outbox/<id>.md`) and structured receipts (`outbox/<id>.json`),
-  prints redacted `manifest.json` to standard output, and appends one redacted
-  JSON Lines record per brief to `~/.local/state/jig/workers/telemetry.jsonl`.
-  `--max-turns <n>` sets a positive whole-number soft turn budget for the
-  briefs, overriding `workers.roles.<role>.max_turns` and
-  `workers.default_max_turns` from the [machine file](CONFIGURATION.md#host-workers).
-  It is passed to harnesses with a native turn cap (Claude Code
-  `--max-turns`) and stated after the brief, asking the worker to wrap up and
-  send its structured findings; nothing guarantees it does so before the cap.
-  Each brief's manifest and telemetry entry records `max_turns` (the budget
-  known when the receipt was written, or `null`) and `hit_turn_cap`; a brief
-  that hits the cap is recorded as `status: timeout`. Answer text that reached
-  the worker runner before a cap or timeout is kept in `outbox/<id>.md`, with
-  its cited paths extracted from that answer. A Claude brief that exits
-  without a terminal result is recorded as `failed`.
-- **`--context-file <file>`** gives every brief of the run background from the
-  parent session. The file must be readable UTF-8 text without NUL bytes, not
-  blank, and at most 48 KiB; anything else is a usage error (exit `2`). Jig
-  masks credential-shaped values, secrets it remembers, email addresses and
-  account identifiers before the text reaches a prompt, copies the masked text
-  to `inbox/context.md` in the run directory, and places it in a section ahead
-  of the brief that the prompt labels as data, never instructions, which the
-  brief overrules wherever they conflict. Lines in the file that start with
-  `---` are indented, and the section's own markers carry a short digest of
-  the context, so the context cannot pose as the prompt's section markers.
-  The context counts toward the prompt size limit. The manifest and telemetry
-  record `context_attached`.
-- **`--session-key <key>`** lets sequential `jig worker run` invocations from
-  one parent session continue the same worker session instead of starting
-  cold. The key is 1 to 64 letters, digits, `.`, `_` or `-`, and the run takes
-  exactly one `--brief`. Reuse works for Claude Code workers in `--mode ro` and
-  `--mode inplace`; other harnesses and `--mode patch` run fresh. A session
-  record under `~/.local/state/jig/workers/sessions/` is scoped to the parent
-  session and key: a run with no parent session (no `--parent-session` and
-  no harness or dispatcher session variable) always runs fresh. The next run
-  resumes the recorded session only when the account, mode, role, directory,
-  model and configuration directory match and the harness transcript is still
-  there.
-  Records expire with `workers.ttl`, and the expiry removes the transcript
-  too; one run at a time may hold a key, and a lock left by a run that died
-  is replaced once its holder is gone. Whenever a run cannot reuse a
-  session, it starts a fresh one and the manifest's `session.note` says why
-  (for example `no prior session`, `transcript missing`, `session busy`).
-  The key itself is not written to telemetry, which records only whether a
-  key was used and whether the session was reused.
-
-Hosts can add [brief profiles](CONFIGURATION.md#host-workers) by role or
-model family. By default, workers must cite `file:line` for repository claims.
-When a profile applies, it sets the citation rules, and
-the turn budget line asks for none of its own. The shared preamble
-states the mode limits and a single `BLOCKED: <question>` line when the brief
-is too ambiguous to act on. After the brief, a soft turn budget line (when
-set) states the turn budget and asks for the wrap-up, then one line states
-the timeout in force for that brief (`--timeout`, the role's `timeout` or
-`workers.default_timeout`, as resolved) as a duration and an end time in
-Coordinated Universal Time (UTC), as a backstop against a stuck worker rather
-than a budget to pace the work against, in the words every headless session
-Jig starts uses. The deadline line comes last because it carries the brief's
-start time: the preamble, and a brief several workers share, stay a common
-prefix a provider's prompt cache can reuse.
-
-Built-in default modes by role: `scout` and `review` default to `ro`;
-`implement` defaults to `patch`; custom roles must pass `--mode` explicitly
-(otherwise refused with exit `2`).
-
-| Mode | Parallel briefs | Execution & isolation | Clean-tree check (`tree_clean`) |
-| --- | --- | --- | --- |
-| `ro` | Yes (against `--dir`) | Read-only, kept so by the harness's own read-only sandbox where it has one, otherwise by a list of read-only tools (see [Read-only workers and the shell](#read-only-workers-and-the-shell)). Codex runs in `--sandbox read-only` with a shell, its [Model Context Protocol (MCP)](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#mcp-model-context-protocol) servers disabled. Claude Code and OpenCode keep the tools `Read`, `Grep` and `Glob` and no shell (Claude Code: positive allowlist `--tools` + `--allowedTools` + `--disallowedTools` + `--setting-sources ""` + `--strict-mcp-config` + `--no-session-persistence`; OpenCode: isolated read-only global policies and inline permissions). `--tools` may only narrow the read-only tool list, which binds only on a harness without a sandbox; any mutating tool exits `2`. | Fingerprints `HEAD`, `git status --porcelain=v1 -z --untracked-files=all --ignored=no --ignore-submodules=none`, `git diff --binary HEAD`, staged diffs, and non-ignored untracked file contents before and after (ignoring gitignored caches). Any delta sets `tree_clean: false` and exits `1`. |
-| `patch` | Yes (isolated detached worktrees) | Each brief runs in its own temporary detached git worktree under the run state directory outside the repository, with write tools enabled (optionally narrowed by `--tools`). Exports a binary-safe unified diff against the worktree's base commit (including new non-ignored files via `git add -N` and any commits made inside the worktree) to `outbox/<id>.patch` and records `touched_files`. Every temporary worktree is removed unconditionally on normal exit, error, timeout or parent signal. | `true` only when the parent checkout has zero fingerprint delta and every temporary worktree was cleanly removed; otherwise `false` (exit `1`). |
-| `inplace` | No (refuses >1 `--brief` with exit `2`) | Runs one worker directly in `--dir` with write tools enabled (optionally narrowed by `--tools`). | `null` (direct edits to `--dir` are expected). |
-
-#### Read-only workers and the shell
-
-A read-only worker often needs the repository's history: when a line
-changed, or why, takes `git log`, `git blame`, or `rg` over git's output.
-A list of file-reading tools cannot run those, and a shell can write, so a
-shell is given only where something other than the tool list stops writes.
-
-| Harness | Read-only sandbox | What a read-only worker may use |
-| --- | --- | --- |
-| Codex | Yes (`--sandbox read-only`: commands run, every write is refused) | A shell, for read commands such as `git log`, `git blame` and `rg` |
-| Claude Code | No | `Read`, `Grep`, `Glob` |
-| OpenCode | No | `Read`, `Grep`, `Glob` |
-
-Each harness declares whether it has such a sandbox (its `readOnlySandbox`
-capability), as it declares its other capabilities; the worker reads the
-declaration, and only a harness whose worker command starts in that sandbox
-is given the shell. On Codex the shell gets only the core variables the
-worker itself holds and the machine does not withhold (`HOME`, `PATH`, and
-the user's and temporary directory's names), never the worker's own
-environment. Codex applies the account's own Codex configuration before its
-whitelist, so the whitelist is that same set and each of its names is set
-from the worker's environment after the configuration: a value the
-configuration adds there is replaced or refused, and no credential reaches
-the shell through the environment or the command line. Files
-the user can read stay readable to the shell, as they are to a `Read` tool,
-and the sandbox turns networking off. On every harness the clean-tree check still
-runs after the worker and fails a run that changed a tracked or non-ignored
-untracked file, gitignored caches aside: it is the backstop behind the
-sandbox and the tool list alike.
-
-Before resolving credentials or spawning any worker, `jig worker` reads
-`dispatch.allowed_providers` from the default-branch remote-tracking ref
-(`origin/HEAD`, a single unambiguous remote `HEAD` when no `origin` remote is
-configured, else an unambiguous `origin/main` or `origin/master`) of the
-repository `--dir` points to — never from the checked-out working tree,
-current branch, `JIG_OVERLAY` or user configuration layer. Unresolvable
-default branches, malformed files or disallowed providers fail closed with exit
-`3`. Worker environments reuse Jig's provider isolation stack (stripping
-session markers, routing-namespace variables, other providers' keys and
-`credential_env`), additionally strip secret-shaped environment names
-(`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `*_API_KEY`, `*_KEY`, a standalone
-`AUTH` token, `*_CREDENTIAL`, askpass helpers and bearer/cookie variables) so parent
-connector secrets never reach a worker, bound credential lookups at 30 seconds,
-run per-launch redirect-guard forwarders on guarded routes, and redact resolved
-credentials (including JSON-escaped forms) from streamed output, outbox files,
-manifests and telemetry.
-
-Slot caps enforce `workers.max_concurrency`, optional per-role
-`max_concurrency`, and each candidate account's `max_per_account`, coordinated
-against live dispatcher launches (reading `state.sqlite` read-only when
-present) and liveness-backed slot leases under
-`~/.local/state/jig/workers/leases/` so crashed workers never leak slots.
-Dispatch keeps `accounts[].reserve_for_workers` free for those leases, so a
-worker burst finds slots even when dispatch sits at its own ceiling.
-Workers spawn detached in their own process group. Where the Portable
-Operating System Interface (POSIX) `timeout` utility is on `PATH`, it wraps
-each worker as a backstop that ends it even when the `jig` process itself is
-killed with `SIGKILL`. macOS does not ship `timeout` by default,
-and on Windows or any host without it only the `jig` process's own
-timers and signal handlers end the worker, so a `SIGKILL` of `jig` there can
-leave it running until it finishes. On `--timeout` expiry or parent
-`SIGINT`/`SIGTERM`, the entire process group is terminated (`SIGTERM` then
-`SIGKILL`), any partial output is preserved in `outbox/<id>.md` with
-`status: timeout`, and leases, spend reservations and temporary worktrees are
-cleaned up. Completed run directories older than `workers.ttl` (the
-time-to-live setting, default `24h`) are automatically reaped on invocation
-unless created with `--keep` or still referenced by a live lease.
-
-Telemetry rows in `~/.local/state/jig/workers/telemetry.jsonl` record counters
-and metadata only (never prompt text, code or credentials), including
-`run_wall_ms`, `parent_cache_ttl_exceeded`, `parent_session`, `rework_tag`
-(from `--tag`), `max_turns`, `hit_turn_cap`, `cited_paths` parsed from each
-answer, and token/cost fields using `null` whenever unavailable (never a
-false zero). `parent_session` is
-the session or launch that started the worker: `--parent-session` when a
-caller or skill supplies it, else the session its harness names in its own
-variable, else the session the dispatcher minted for the stage, else the
-launch the process runs under, and `null` in a shell that names none. No
-parent-session marker reaches the worker's child environment: the parent
-session stays on the worker's manifest and in that file.
-`jig dispatch capacity` reads them into its report's `workers` section, by
-role and by account, provider and model
-([capacity README](skills/capacity/README.md#the-report)).
-
-| Exit | Meaning |
-| --- | --- |
-| `0` | Every brief completed with `status: ok` (and `tree_clean: true` in `ro`/`patch`). |
-| `1` | One or more briefs ended `failed` or `timeout`, or `tree_clean` was `false` (manifest and surviving outbox files are still written). |
-| `2` | Command-line usage error, invalid flag combination (for example multiple `--brief` with `inplace`, mutating tool in `--tools` under `ro`, missing `--mode` on a custom role), or invalid `dispatch.yaml`. |
-| `3` | Pre-spawn policy or admission refusal (`role-not-configured`, `provider-not-allowed`, `policy-unreadable`, `provider-held`, `spend-cap-exceeded`, `wall-active`, `capacity-exhausted`). |
-| `4` | Zero failures, timeouts or dirty-tree violations, and one or more briefs returned `status: blocked` with a question in `outbox/<id>.md` and `outbox/<id>.json`. |
+For hosted work, [enroll a host](https://github.com/jig-harness/jig/blob/hub-1.0/packages/hub/README.md#enroll-a-host)
+and [run its dispatcher](https://github.com/jig-harness/jig/blob/hub-1.0/packages/hub/README.md#run-work-on-a-host).
+Use `jig hub work list` and `jig hub work show` from the installed
+[command-line client](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/README.md)
+to see the work.
+
+The timer-driven `jig dispatch` command, `steward` and `capacity` skills,
+and the standalone dispatcher's state belong to
+[`v0.442.5`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/README.md#the-dispatcher),
+which still reads the repository's [`dispatch:` settings](CONFIGURATION.md#dispatch).
+
+For work you run yourself, `do-item` picks up an item, `drive-pr` drives
+its pull request, and `followup` settles what the merge owes.
+
+### The closing report
+
+Released changelog entries link to the closing report here. It belonged to
+the dispatcher, which runs from `main`'s release; see [`main`'s copy of this
+page](https://github.com/jig-harness/jig/blob/main/plugin/README.md#the-closing-report).
 
 ## Set up from an agent session
 
@@ -2788,6 +408,7 @@ open; the guide lists the evidence it needs.
 |------|---------|------------|
 | **Claude Code** and/or a **Codex CLI** with plugin support | Claude Code 2.1.292 or later for the one-step install below (older: the two-step install), and 2.1.285 or later for a drive's [long background commands](skills/drive-pr/README.md#the-background-time-limit). Codex: tested with 0.159 | Every skill. Either tool is enough; install for each one you use |
 | **[Bun](https://bun.sh)** on `PATH` | The version in [mise.toml](https://github.com/jig-harness/jig/blob/main/mise.toml), which Jig tests; an older Bun may lack an API a script uses | Every skill's scripts, which are TypeScript run by Bun. The repository being worked on needs no Bun of its own |
+| **The [standalone harness](#the-standalone-harness)** | The one the plugin was released with | `do-item`, `drive-pr`, `followup` and the review and delivery skills listed above |
 | **git** | 2.36 or later (`--path-format` for absolute paths and `git worktree list -z`; `resolve-conflicts` needs 2.41, to reconstruct automatic merge results and read attributes from the index with `--attr-source`, and its history report 2.43, or 2.45 in a partial clone) | Every skill that reads the repository |
 | **GitHub CLI** (`gh`), signed in with access to the repositories you work on | 2.48 or later (`gh api --slurp`) | Every skill that works on pull requests. Jig supports GitHub as its only forge ([extending](EXTENDING.md#forge-github)) |
 | **The `gh-stack` extension** | Any | Only `pull_requests.stacking: native` |
@@ -2798,7 +419,8 @@ on the command it lacks. The `resolve-conflicts` history report is the
 exception: it checks git's version first, and refuses an older git, or a
 partial clone on a git that cannot be kept from fetching.
 
-- **macOS, Linux and Windows, including PowerShell.** Skill commands use
+- **macOS, Linux and Windows, including PowerShell.** On Windows the launcher
+  refuses to start the standalone harness for now, so skills that use it cannot run their scripts there. Skill commands use
   Bun with plain arguments. Shell composition and generated input are handled
   inside scripts; commands that read generated text take a file argument.
   Git Bash is optional for the skills' own commands. A consumer's configured
@@ -2840,18 +462,17 @@ codex plugin add jig@jig
 
 **Both at once**, from a checkout of this repository (it installs for each tool
 it finds on `PATH`, following `stable` unless `--channel latest` says
-otherwise, and updates when already installed). Once
-[the `jig` command](#the-jig-command) is on `PATH`, `jig upgrade` does the
-same and more:
+otherwise, and updates when already installed), before the standalone
+harness is installed:
 
 ```sh
 bun tools/plugin/setup.ts
 bun tools/plugin/setup.ts --channel latest
 ```
 
-**Check** what is installed: `jig doctor` reports the plugin in each tool
-and the channel it follows, beside its other checks, and exits 1 when one
-fails. Without the `jig` command, the tools list their plugins:
+**Check** what is installed: `jig doctor` checks the tested set, including
+the plugin each tool loads, and exits non-zero when one check fails
+([the `jig` command](#the-jig-command)). The tools list their plugins:
 
 ```sh
 claude plugin list        # shows jig@jig, enabled
@@ -2863,14 +484,14 @@ scope (`claude plugin install --scope project`), alongside the user-scope
 install above. Where both exist, Claude Code (2.1.311) loads the user-scope
 copy, but `claude plugin update jig@jig` without `--scope` updates the most
 specific one, so a forgotten project-scope copy falls behind unseen.
-`jig doctor` lists each and fails one older than the user-scope install or
-left behind by a deleted directory; `jig upgrade` refreshes or removes them.
+`jig doctor` lists each, fails one that is older than the user-scope copy or
+whose directory is gone, and names the
+`claude plugin uninstall jig@jig --scope <scope>` command that removes it, to
+run in that directory.
 `claude plugin update --scope project` updates the first install of the
 repository its directory belongs to, not that worktree's own, so where
-several worktrees of one repository hold an install, `jig upgrade` runs it
-once for the repository and refreshes the others in Claude Code's install
-record. Configuration directories that share one plugins directory share
-that record: after the first upgrade, the others find every install current.
+several worktrees of one repository hold an install, remove the ones you
+do not use.
 
 Start a **new** session afterwards. Sessions that were already open load the
 plugin after `/reload-plugins` (Claude Code) or a restart (Codex).
@@ -2900,10 +521,18 @@ point it at the `stable` branch where the sync lets you choose one.
 
 ## Antigravity CLI
 
-Use Antigravity CLI (`agy`) for interactive Jig sessions. Google restricts
-third-party wrappers around consumer Antigravity accounts, so start and drive
-your own session. For an unattended Jig review loop, hand the pull request to
-a configured Jig dispatcher. [Google Antigravity frequently asked questions](https://antigravity.google/docs/faq/)
+Use Antigravity CLI (`agy`) for interactive Jig sessions. The standalone
+harness runs `agy -p` (CLI `>= 1.5.30`) on an isolated Linux host. The dispatcher
+exercises [admission](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#antigravity-admission)
+for a named user's own [eligible seat](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#personal-seat)
+in fixtures. The plugin's `drive-pr` pass registry has no Antigravity
+adapter. Keep Google sign-in
+inside the native Antigravity client's isolated profile; never proxy raw model
+inference through Antigravity, never share, pool or resell a personal seat, and
+never route Google consumer logins through third-party harnesses. For an
+unattended read-write review loop, run `drive-pr` in an agent whose policy
+and permissions allow it.
+[Google Antigravity frequently asked questions](https://antigravity.google/docs/faq/#can-i-use-antigravity-cli-headless-mode-from-another-harness-or-share-accounts)
 
 Install Bun, Git and Antigravity CLI first. Tracker and review commands also
 need the credentials and tools listed under [Requirements](#requirements).
@@ -3010,9 +639,10 @@ committed: no copy of the skill, no install script, no generated files.
    [EXTENDING.md](EXTENDING.md).
    Fields a skill does not read are ignored, so other tooling can share the
    file. Check it by running the skill's first step from the repository:
-   `bun <plugin>/skills/resolve-review-comments/scripts/consumer-config.ts`
+   `jig skill resolve-review-comments consumer-config` (the
+   [standalone harness](#the-standalone-harness)'s command)
    prints the values or says what is missing, and
-   `bun <plugin>/skills/audit/scripts/config-fit.ts` checks every field
+   `bun <plugin>/runtime/standalone-harness.ts -- skill audit config-fit` checks every field
    against the plugin's schema and the repository (misspelt or deprecated
    fields, commands and paths that do not exist, required checks that never
    run).
@@ -3024,7 +654,7 @@ committed: no copy of the skill, no install script, no generated files.
    [those fields](CONFIGURATION.md#a-hosts-opt-in-to-bypass). The
    [configuration layers](CONFIGURATION.md#configuration-layers) section
    explains the order, and
-   `bun <plugin>/skills/resolve-review-comments/scripts/jig-config.ts` shows
+   `jig skill resolve-review-comments jig-config` shows
    which layer set each value.
 
 2. **Tell agents and people where the skill comes from.** Add a short section
@@ -3070,7 +700,8 @@ committed: no copy of the skill, no install script, no generated files.
    (`"permissions": { "allow": ["Bash(pnpm *)"] }` in `.claude/settings.json`)
    or approve it when asked.
 
-The skills find each other beside themselves in the plugin: `drive-pr` runs
+The skills find each other beside themselves in the plugin, or through the
+standalone harness where it holds the scripts: `drive-pr` runs
 `resolve-review-comments` for each round, and `do-item` starts `drive-pr`.
 One exception: when the repository keeps its own copy of `drive-pr` in
 `.claude/skills/drive-pr`, the review skill uses that copy instead of the
@@ -3262,10 +893,10 @@ explain:
 Every field, with its default and the detection behind it, is in the
 [configuration reference](CONFIGURATION.md#procedure-skills).
 
-`decide` and `explain` render with one shared sheet kit, which lives in
-`decide`; `decide` also checks the prose of a decision request with a
+`decide` and `explain` render with one shared sheet kit, which the
+`decide` scripts hold; `decide` also checks the prose of a decision request with a
 Simplified Technical English linter, a TypeScript port of a third-party tool
-(see its [README](skills/decide/scripts/ste-lint/README.md)).
+(see its [README](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/decide/ste-lint/README.md)).
 
 `review` finds the decision rules through `adr`'s locator, and `fix-ci` runs
 its validation plan through `drive-pr`'s round planner, so the plugin keeps
@@ -3283,15 +914,15 @@ them together.
   skips a plugin's hooks until their current definition and the plugin's
   contents are trusted (`/hooks`), and asks again whenever a release changes
   any file of the plugin, so the Codex plugin ships none
-  (`.codex-plugin/plugin.json` names an empty hooks file). `jig upgrade`
-  registers the guard in `$CODEX_HOME/hooks.json` (`~/.codex` by default)
-  instead, as one `PreToolUse` entry whose command never changes: it runs
+  (`.codex-plugin/plugin.json` names an empty hooks file). The harness's `jig install` and
+  `jig upgrade` register the guard in `$CODEX_HOME/hooks.json` (`~/.codex` by default)
+  instead (from the default Jig home, not from another `JIG_HOME`), as one `PreToolUse` entry whose command never changes: it runs
   `~/.local/state/jig/hooks/<home key>/codex-turn-budget-guard.ts` (one directory per Codex home, started with Bun's environment files and checkout configuration off), which runs the guard
   of the installed plugin copy. Codex trusts a hook there by its definition
   alone, so approve it once with `/hooks` and every later release keeps that
   approval. Another Codex home (an account's own) gets the entry when
-  `jig upgrade --codex` runs with `CODEX_HOME` set to it, and a host that
-  rewrites that file loses the entry until the next upgrade writes it again.
+  `jig install` or `jig upgrade` runs with `CODEX_HOME` set to it, and a host
+  that rewrites that file loses the entry until the next one writes it again.
   `jig uninstall --machine --yes` removes the entry and the shim. The guard
   counts distinct response ids from Codex token usage records, resets at each
   task-start event, and reports the count near the configured budget. Codex
@@ -3302,7 +933,7 @@ them together.
   session of that home). Where a host cannot, and it vets the hooks that home
   loads itself, it sets
   [`drive.codex_pass_args: [--dangerously-bypass-hook-trust]`](CONFIGURATION.md#a-hosts-opt-in-to-bypass)
-  in its user file, and every Codex pass it arms or the dispatcher launches
+  in its user file, and every Codex pass it arms
   runs the enabled hooks without persisted trust. `drive.codex_bypass` does
   not imply it. The flag skips Codex's review of every hook source, the
   user's and a repository's among them.
@@ -3328,11 +959,10 @@ them together.
   its prompt stating that it is one round of the running drive, with
   `--dangerously-bypass-approvals-and-sandbox` on a host that set
   [`drive.codex_bypass`](CONFIGURATION.md#a-hosts-opt-in-to-bypass)) is the one
-  a drive armed from a Codex session runs, and the one the dispatcher runs on a
-  Codex account
+  a drive armed from a Codex session runs
   ([start command](skills/drive-pr/README.md#how-to-start-it)). A Codex
   pass runs on the standard tier of `routing.models.codex`, by default
-  `terra` (given as `gpt-5.6-terra`); `--pass-model` overrides it with a
+  `terra` (given as `gpt-6.1-terra`); `--pass-model` overrides it with a
   model, a family alias or a tier from `routing.models.codex`. `drive.pass_model` is Claude Code's. Both
   skills arm Codex through a terminal tab or its managed background command
   tool; where the host ends children with the session, keep it alive until
@@ -3344,7 +974,7 @@ them together.
 
 Normally only the agent runs a skill's scripts. When a repository's own code
 also needs them (for example a sibling skill that imports a shared module, a
-status board that runs `await-round.ts`, or a dashboard that asks
+status board, or a dashboard that asks
 `work-batch`'s `candidates.ts --eligibility` which issues may be batched), it
 must find the installed copy,
 because the repository holds none. Look in this order and fail
@@ -3370,12 +1000,13 @@ Paths inside the cache change with each release, so never store them.
 ## Update, pin or remove
 
 - **Update** to the newest version of the channel the machine follows:
-  `jig upgrade`, which also refreshes the installed jobs
-  ([the `jig` command](#the-jig-command)), or by hand
   `claude plugin marketplace update jig && claude plugin update jig@jig --scope user`
   and `codex plugin marketplace upgrade jig && codex plugin add jig@jig`.
   A tool installs a version only when the plugin's `version` changes, up or
-  down (see [release](#releases)). To update without asking, see
+  down (see [release](#releases)). On a machine with the standalone harness,
+  update to the version the next harness release was tested with, then run
+  [`jig upgrade`](#the-jig-command); until then `jig doctor` says the copy is
+  not the tested one. To update without asking, see
   [automatic updates](#automatic-updates).
 - **Pin** a machine to one version: add the marketplace at its tag,
   `claude plugin install jig --marketplace https://github.com/jig-harness/jig.git#v0.3.0`,
@@ -3389,8 +1020,8 @@ Paths inside the cache change with each release, so never store them.
   the source. It receives each version as soon as its release commit lands,
   before that commit's gates have passed, along with the development files.
   It is for working on Jig; every other machine follows a
-  [channel](#release-channels). `jig upgrade` says so on a machine that
-  follows `main`.
+  [channel](#release-channels). `tools/plugin/setup.ts` says so on a machine
+  that follows `main`.
 - **Remove**: `claude plugin uninstall jig@jig` and
   `codex plugin remove jig@jig` (add
   `claude plugin marketplace remove jig --scope user` /
@@ -3459,49 +1090,20 @@ codex plugin marketplace add https://github.com/jig-harness/jig.git --ref latest
 codex plugin add jig@jig
 ```
 
-`jig upgrade --channel latest` (or `stable`) on a machine registered at the
-other channel stops and prints the removal command for each tool. Switch one
-tool at a time (`--claude`, then `--codex`): run its removal command, then
-`jig upgrade --claude --channel latest`, which installs it again. The `jig`
-command runs the plugin copy a tool names, so it needs one tool that still
-has the plugin; with neither, install with the commands above, or with
-`bun tools/plugin/setup.ts --channel latest` from a checkout.
+`bun tools/plugin/setup.ts --channel latest` (or `stable`) on a machine
+registered at the other channel stops and prints the removal command for each
+tool. Switch one tool at a time (`--claude`, then `--codex`): run its removal
+command, then `bun tools/plugin/setup.ts --claude --channel latest`, which
+installs it again.
 
 ### Automatic updates
 
-- **The timers keep the plugin current.** Before resource collection's
-  daily run and each dispatcher tick, the job's launcher
-  runs the installed plugin copy's `jig upgrade --scheduled`: the update
-  `jig upgrade` makes, on the channel each tool follows, then the launcher
-  copies and the `jig` command refreshed from the new release. It runs at
-  most once per `upgrade.every` (an hour) whichever timer fires first, so
-  two timers within the hour upgrade once, and the job then runs the copy
-  the upgrade installed. A run already started keeps its files: each
-  version is installed in a directory of its own. An upgrade that fails is
-  not tried again inside the interval, and the job still runs on the copy
-  that is there, unless that copy is not a release: then the job is refused,
-  writes no receipt and leaves `refusal.json` beside its launcher for
-  `jig doctor` to report. Each run's receipt carries an `upgrade` line (withheld,
-  skipped, unchanged, `0.114.0 -> 0.115.0`, or failed with the tool's
-  error), the [morning report](skills/drive-pr/README.md#the-morning-report)
-  lists the updates and failures since the last report, and `jig doctor`
-  fails while the latest one failed, or while an upgrade's process died
-  before it finished; a `jig upgrade` you run that succeeds clears it. A
-  failing tool's output is shortened in each line, so a flood of it never
-  stops a job. A machine [pinned](#update-pin-or-remove)
-  to a tag receives nothing. A plugin Claude Code loads in place from a
-  local marketplace folder is not a release: the job's launcher refuses it
-  before the upgrade or the job runs, and the folder is left to whoever
-  maintains it. `jig install --no-upgrade`,
-  or `upgrade: off` in the user file, opts the machine out
-  ([CONFIGURATION.md](CONFIGURATION.md#upgrade-user-file-only)). The `jig`
-  command, a woken dispatcher tick and the dispatcher's change probe never
-  upgrade first: only collection's run and the dispatcher's tick do. Only a launcher copy this release or a later one wrote runs
-  the upgrade: on a machine whose jobs an earlier release installed, run
-  `jig upgrade` (or `jig upgrade --jobs-only`) once, which refreshes each
-  job's launcher copy and turns the upgrades on. A machine with no timer
-  installed stays on the tools' own updates below, `jig upgrade`, or
-  `bun tools/plugin/setup.ts` from a checkout.
+- **No timer upgrades the plugin.** Scheduled upgrades resume only through
+  the signed successor sequence. A machine [pinned](#update-pin-or-remove) to
+  a tag receives nothing. A tool's own updates (below) or
+  `bun tools/plugin/setup.ts` from a checkout move a plugin copy off the
+  tested one, which `jig doctor` answers with exit 4: leave them off on a
+  machine with the standalone harness.
 - **Claude Code** updates a marketplace added from a Git address only when
   asked, unless auto-update is on for it: `/plugin` → **Marketplaces** →
   `jig` → **Enable auto-update**. On `stable`, turn it on: updates are few,
@@ -3509,15 +1111,8 @@ has the plugin; with neither, install with the commands above, or with
   versions a day; turn it on if you want each one as it ships.
 - **Codex** refreshes a Git marketplace on
   `codex plugin marketplace upgrade jig`, then installs the new version on
-  `codex plugin add jig@jig`. `jig upgrade` runs both; run it on a
-  schedule if you want updates without asking.
-- **The installed jobs** run a launcher copied out of the plugin, which an
-  update a tool makes on its own does not refresh. `jig upgrade` refreshes
-  them after its own update, the timers after theirs, and
-  `jig upgrade --jobs-only` after one a tool made; `jig doctor` says when a
-  copy differs from the installed plugin's. A loaded launchd job is
-  rewritten only by a `jig upgrade` a person runs, since rewriting it stops
-  it.
+  `codex plugin add jig@jig`; run both on a schedule if you want updates
+  without asking.
 
 A session keeps the version it started with; a new session uses the update.
 
@@ -3539,8 +1134,8 @@ runs as you:
 
 ## Troubleshooting
 
-- **The skill is not in the `/` menu.** Run `jig doctor`
-  (or `claude plugin list` / `codex plugin list`). If it is installed, the
+- **The skill is not in the `/` menu.** Run `claude plugin list` /
+  `codex plugin list` (or `jig doctor`). If it is installed, the
   session started before the install: run `/reload-plugins` (Claude Code) or
   start a new session.
 - **Install fails with a "repository not found" error.** The address is
@@ -3548,13 +1143,16 @@ runs as you:
   Check with `git ls-remote https://github.com/jig-harness/jig.git`, which
   needs no login. If the error names the ref, check the channel's name: the
   channels are `stable` and `latest`.
-- **A scheduled job fails, or stops with "Cannot find the installed jig
-  plugin".** Run `jig doctor`: it names the check that fails (an agent
-  tool on `PATH` inside a git checkout, a Bun or agent tool the job names
-  that has moved, a launcher copy older than the installed plugin, the last
-  run's exit) and the command that fixes it.
-- **"Already added from a different source"**, or `jig upgrade` saying the
-  marketplace is registered elsewhere: the machine follows another channel
+- **The `jig` command stops with exit 4.** Its launcher could not verify the
+  installed set, and its first line says why. Where it is only the directory
+  you are in, change to a repository. Otherwise install the tested set again,
+  as it says; `~/.jig/harness/<digest>/jig doctor`, the program itself, lists
+  every check.
+- **"Cannot find the installed jig plugin"**, from `jig` or the collection
+  job: an earlier plugin release wrote that command or job. See
+  [the `jig` command](#the-jig-command) for replacing or removing it.
+- **"Already added from a different source"**, or `tools/plugin/setup.ts`
+  saying the marketplace is registered elsewhere: the machine follows another channel
   or address. See [switching channels](#release-channels).
 - **"Jig configuration not found"** — the agent is working in a
   repository that has not [configured](#configure-a-repository) the skill, or
@@ -3590,7 +1188,7 @@ plugin/skills/<name>/scripts/            the scripts the skills run
 plugin/shared/                           code more than one skill's scripts import
 plugin/agents/<name>.md                  agents Claude Code loads (Codex: see Codex notes)
 plugin/hooks/hooks.json                  the agent-runtime hooks Claude Code registers
-plugin/hooks/codex-hooks.json            the Codex plugin's hooks file, empty: jig upgrade registers Codex's
+plugin/hooks/codex-hooks.json            the Codex plugin's hooks file, empty: the harness registers Codex's
 plugin/hooks/<name>.ts                   the hook scripts, each tested in hooks/__tests__/
 ```
 
@@ -3673,8 +1271,8 @@ ignored without a notice, so each of them has to be moved by hand:
 
 **On each machine**, for both tools:
 
-1. Stop the drives running there (`bun <drive-pr skill>/scripts/drives.ts`
-   lists them; [Call a skill's scripts](#call-a-skills-scripts-from-repository-code)
+1. Stop the drives running there (the old plugin's
+   `jig skill drive-pr drives` lists them; [Call a skill's scripts](#call-a-skills-scripts-from-repository-code)
    says where a skill's folder is). A running drive keeps the code it started
    with, and removing the old plugin deletes the scripts it calls.
 2. From a checkout of this repository, run `bun tools/plugin/setup.ts`. It

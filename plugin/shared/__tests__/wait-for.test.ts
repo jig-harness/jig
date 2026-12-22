@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { waitFor } from "../wait-for.ts";
+import { waitFor } from "../../../packages/harness/src/shared/wait-for.ts";
 
 test("an already-aborted signal rejects with its reason without waiting", async () => {
   const controller = new AbortController();

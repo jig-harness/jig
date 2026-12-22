@@ -45,7 +45,7 @@ import {
   pySplit,
   pyStrip,
   splitlines,
-} from "../plugin/skills/decide/scripts/ste-lint/ste-lint.ts";
+} from "../packages/harness/src/skills/decide/ste-lint/ste-lint.ts";
 
 const GATE = "check-voice";
 

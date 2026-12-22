@@ -1,4 +1,4 @@
-import { armProcessDeadline } from "./process-deadline.ts";
+import { armProcessDeadline, stopOnCancel } from "./process-deadline.ts";
 import { spawnCommand } from "./windows-command.ts";
 export {
   lastBytes,
@@ -55,7 +55,12 @@ import { fail } from "./cli.ts";
 import { traceEnv, traceGhRunner, traceRunner } from "./trace.ts";
 import { errnoCode, JigError } from "./errors.ts";
 import { detachedTreeRecord } from "./driven-tree.ts";
-import type { OutboundFailure } from "./outbound/failure.ts";
+import { type OutboundFailure, outboundFailure } from "./outbound/failure.ts";
+import {
+  guardedRunner,
+  ManagedPublication,
+  type PublicationRefusal,
+} from "./outbound/publication.ts";
 
 /**
  * Validate a timeout environment variable the way `gh-deadline.sh` did: unset
@@ -146,7 +151,7 @@ export interface RunResult {
   spawnFailed: boolean;
   /**
    * The last `STDERR_TAIL_BYTES` of the child's error output when it failed
-   * (any non-zero `code`), and `""` when it succeeded. Kept past the
+   * (any non-zero `code`) or was cancelled, and `""` otherwise. Kept past the
    * `maxBufferBytes` cap, so a child killed for its output still says why.
    * Empty under `stderr: "inherit"` (the output went to this process's own
    * error stream) and `stderr: "ignore"` (it went nowhere).
@@ -223,6 +228,8 @@ export function writeChildInput(
 export interface RunOptions {
   /** Seconds before the child is killed. Omit for no deadline. */
   timeoutSec?: number;
+  /** A last check right before the start, after any proof of what the run publishes; it throws to stop the run. */
+  beforeStart?: () => Promise<void>;
   /** Stops the child (and its process group when it has one) when aborted. */
   signal?: AbortSignal;
   /**
@@ -304,17 +311,17 @@ interface CancellationRegistry {
   cancelWindows: Map<number, () => Promise<boolean>>;
   inflight?: Promise<boolean>;
 }
-const registryKey = Symbol.for("jig.review.process-cancellation.v1");
-const globalRegistry = globalThis as typeof globalThis & {
-  [key: symbol]: CancellationRegistry | undefined;
-};
-const cancellation = globalRegistry[registryKey] ?? {
+declare global {
+  /** One registry for every copy of this module in the process. */
+  var __jigProcessCancellation: CancellationRegistry | undefined;
+}
+globalThis.__jigProcessCancellation ??= {
   handlerRegistered: false,
   groups: new Map<number, Set<symbol>>(),
   registryDirs: new Map<number, string>(),
   cancelWindows: new Map<number, () => Promise<boolean>>(),
 };
-globalRegistry[registryKey] = cancellation;
+const cancellation = globalThis.__jigProcessCancellation;
 const cancellableGroups = cancellation.groups;
 
 /** Whether any process is left in the group `pgid` leads. */
@@ -501,7 +508,10 @@ if (!cancellation.handlerRegistered) {
  * says so directly instead: `spawnFailed`. Read that, never the
  * code, when the question is whether a child existed at all.
  */
-export const run = traceRunner<RunResult, RunOptions>(runProcess, {});
+export const run = traceRunner<RunResult, RunOptions>(
+  guardedRunner(runProcess, unpublishedRun),
+  {},
+);
 
 /**
  * `gh` with the GH_CALL_TIMEOUT deadline — the `gh_call` of the bash lib.
@@ -519,6 +529,18 @@ export const ghCall = traceGhRunner<RunResult, RunOptions>(
   heldRun,
   true,
 );
+
+/** What a run the publication guard refuses answers: a failed run that started nothing, the refusal its error output. */
+export function unpublishedRun(refusal: PublicationRefusal): RunResult {
+  return heldRun(
+    outboundFailure("unauthorized", refusal.reason, {
+      cause:
+        refusal.managedTarget === true
+          ? new ManagedPublication(refusal.reason)
+          : undefined,
+    }),
+  );
+}
 
 /** What a `gh` call this run holds answers: a failed run that sent nothing, its error output the failure's reason. */
 export function heldRun(failure: OutboundFailure): RunResult {
@@ -657,7 +679,9 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
           spawnFailed,
           ...(terminationSignal ? { signal: terminationSignal } : {}),
           stderrTail:
-            code === 0 ? "" : lastBytes(output.tail || (extraErr ?? "")),
+            code === 0 && !opts.signal?.aborted
+              ? ""
+              : lastBytes(output.tail || (extraErr ?? "")),
           ...(opts.reapGroup
             ? { groupSurvived: groupSurvived || windows.groupSurvived }
             : {}),
@@ -674,7 +698,8 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     //
     const signalTree = (sig: NodeJS.Signals) =>
       windows.signal(child, detached, sig);
-    const stopOnAbort = () => signalTree("SIGTERM");
+    const stopOnAbort = () =>
+      stopOnCancel(child, timers, signalTree, () => settle(timedOut ? 124 : 1));
     if (opts.signal?.aborted) stopOnAbort();
     else opts.signal?.addEventListener("abort", stopOnAbort, { once: true });
 
@@ -729,7 +754,11 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       //. So the kill moves here, where it
       // cannot be raced.
       if (timedOut || output.bufferExceeded) signalTree("SIGKILL");
-      else if (opts.reapGroup && detached && groupAlive(child.pid)) {
+      else if (
+        (opts.reapGroup || opts.signal?.aborted) &&
+        detached &&
+        groupAlive(child.pid)
+      ) {
         groupSurvived = true;
         signalTree("SIGKILL");
       }

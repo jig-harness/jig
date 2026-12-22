@@ -2,6 +2,7 @@
 // package checks compare: the map, the workspace packages with their
 // dependencies and evidence tasks, and the change-area catalog's package
 // facts, read from any source (a git revision or a directory).
+import { posix } from "node:path";
 import { isRecord } from "../../lib/record.ts";
 import { load as loadYaml } from "../../plugin/shared/yaml.ts";
 
@@ -79,6 +80,12 @@ export interface PackageInfo {
   tasks: EvidenceTask[];
   /** Every script name it defines. */
   scripts: string[];
+  /**
+   * Repository folders outside `packages/` whose files its build bundles from
+   * one shared source (`bundledSources` in its manifest). Its inputs, digest
+   * and selection hold them.
+   */
+  bundledSources?: string[];
 }
 
 /** The change-area catalog's facts about one area. */
@@ -106,6 +113,25 @@ function strings(value: unknown, what: string): string[] {
   if (!Array.isArray(value) || value.some((v) => typeof v !== "string"))
     throw new SnapshotError(`${what} must be a list of text`);
   return value as string[];
+}
+
+/** Paths that are normalised, relative and inside the repository, each once; every consumer reads this value and no other. */
+function canonicalDirectories(paths: string[], what: string): string[] {
+  for (const path of paths) {
+    const canonical =
+      path !== "" &&
+      !path.includes("\\") &&
+      !posix.isAbsolute(path) &&
+      posix.normalize(path) === path &&
+      path !== "." &&
+      !path.startsWith("../") &&
+      !path.endsWith("/");
+    if (!canonical)
+      throw new SnapshotError(
+        `${what} lists "${path}", which is not a normalised repository-relative directory path`,
+      );
+  }
+  return paths;
 }
 
 function text(value: unknown, what: string): string {
@@ -245,6 +271,13 @@ export function parsePackage(source: string, dir: string): PackageInfo {
     deps,
     npmDeps,
     scripts,
+    bundledSources: canonicalDirectories(
+      strings(
+        doc.bundledSources === undefined ? [] : doc.bundledSources,
+        `${dir}/package.json bundledSources`,
+      ),
+      `${dir}/package.json bundledSources`,
+    ),
     tasks: EVIDENCE_TASKS.filter((task) => scripts.includes(task)),
   };
 }

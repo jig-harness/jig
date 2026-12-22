@@ -24,7 +24,7 @@ import {
   PASS_GUARD_SHIM_DIR_ENV,
   readPassGuardShimConfig,
   realBinaryForAuthorizedCall,
-} from "../drive-pass-shim.ts";
+} from "../../../packages/harness/src/shared/drive-pass-shim.ts";
 import { spawnSync, withoutLeakyGitEnv } from "../guarded-git-spawn.ts";
 
 const roots: string[] = [];
@@ -812,7 +812,10 @@ describe.skipIf(
     const root = scratch("pass-shim-install-refused-");
     const { tree } = initRepo(root, "driven");
     const shimModule = pathToFileURL(
-      join(import.meta.dir, "../drive-pass-shim.ts"),
+      join(
+        import.meta.dir,
+        "../../../packages/harness/src/shared/drive-pass-shim.ts",
+      ),
     ).href;
     const probe = `
 const m = await import(${JSON.stringify(shimModule)});

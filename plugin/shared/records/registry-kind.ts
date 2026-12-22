@@ -2,7 +2,7 @@
  * The shape of an entry of the records registry (`registry.ts`): one kind of
  * record, and a hidden-marker literal that is not one. The registry's
  * entries are kept by medium beside it (`registry-machine.ts`,
- * `registry-tree.ts`, `registry-forge.ts`, `registry-hub.ts`).
+ * `registry-tree.ts`, `registry-forge.ts`).
  */
 import type { Medium } from "./writer.ts";
 
@@ -11,8 +11,9 @@ export interface RecordKind {
   readonly name: string;
   readonly medium: Medium;
   /**
-   * The plugin file, from `plugin/`, that writes it; for a kind written
-   * outside Jig (`foreign`), the one that reads it.
+   * The file that writes it, from `plugin/`, or, written `harness:<path>`,
+   * from the standalone harness's source; for a kind written outside Jig
+   * (`foreign`), the one that reads it.
    */
   readonly owner: string;
   /** Who writes a kind Jig only reads: another tool, or a person. */

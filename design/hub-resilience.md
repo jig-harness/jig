@@ -14,7 +14,7 @@ of recovery. This design changes no shipped behavior.
 
 ## What time a decision uses
 
-Extend the [portable ports](../plugin/hub/core/ports.ts) with a
+Extend the [portable ports](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/ports.ts) with a
 [clock source](../GLOSSARY.md#clock-source), cancellable waits and
 a source of random samples. Pass them to every transport and supervisor.
 Keep platform APIs and libraries in adapters.
@@ -85,7 +85,8 @@ reuse a generation in an epoch or wrap a counter. A single valid lease
 does not guarantee an expired packet has stopped travelling. This is
 why a probe can only read. An operator can repair or register a safe
 check through controlled configuration. Only its validated probe may
-close the hold.
+close the hold. Configuration takes effect at a start, so a new process
+makes a key due again that an earlier one stopped probing.
 
 Keep the [closed failure policies](hub-reliability.md#when-to-call-again).
 Check local interruption before interpreting transport codes. Quota

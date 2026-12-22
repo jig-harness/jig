@@ -1,0 +1,402 @@
+import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  budgetGovernor,
+  memoryBudgetStore,
+  TrackerRateLimited,
+} from "../../outbound/budget.ts";
+import { jiraAuthorization } from "../../../../packages/harness/src/shared/tracker/jira/credential.ts";
+import {
+  jiraBudgetKey,
+  jiraBudgetKeys,
+  jiraQuotaWindow,
+} from "../../../../packages/harness/src/shared/tracker/jira/quota.ts";
+import { httpTransport } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
+
+describe("Jira's hourly point quota", () => {
+  const now = 1_000_000;
+
+  it("pairs the hourly policy with its balance and ignores the burst window", () => {
+    const headers = new Headers({
+      "RateLimit-Policy":
+        '"jira-burst-based";q=99;w=1, "tenant-app-quota";q=1200;w=3600',
+      RateLimit: '"jira-burst-based";r=2;t=1, "tenant-app-quota";t=600;r=180',
+    });
+    expect(jiraQuotaWindow(headers, now)).toEqual({
+      policy: "tenant-app-quota",
+      window: { limit: 1200, remaining: 180, resetAt: now + 600_000 },
+    });
+  });
+
+  it("records the allowance when a beta answer omits the remaining points", () => {
+    const headers = new Headers({
+      "Beta-RateLimit-Policy": '"global-app-quota";q=65000;w=3600',
+      "Beta-RateLimit": '"global-app-quota";t=3200',
+    });
+    expect(jiraQuotaWindow(headers, now)).toEqual({
+      policy: "global-app-quota",
+      window: { limit: 65_000, remaining: null, resetAt: now + 3_200_000 },
+    });
+  });
+
+  it("reads a quota refusal that reports a zero balance", () => {
+    const headers = new Headers({
+      "RateLimit-Policy": '"global-app-quota";q=65000;w=3600',
+      RateLimit: '"global-app-quota";r=0;t=50',
+    });
+    expect(jiraQuotaWindow(headers, now)?.window.remaining).toBe(0);
+  });
+
+  it("does not turn a request burst ceiling into hourly points", () => {
+    const headers = new Headers({ "X-RateLimit-Limit": "200" });
+    expect(jiraQuotaWindow(headers, now)).toBeUndefined();
+  });
+});
+
+describe("the Jira transport's budget record", () => {
+  it("keeps later legacy app holds when an identity-specific record already exists", () => {
+    const home = mkdtempSync(join(tmpdir(), "jira-legacy-quota-"));
+    const quota = join(
+      import.meta.dir,
+      "../../../../packages/harness/src/shared/tracker/jira/quota.ts",
+    );
+    const budget = join(import.meta.dir, "../../../shared/outbound/budget.ts");
+    const time = join(import.meta.dir, "../../../shared/time.ts");
+    const script = `
+      const { credentialKey, sqliteBudgetStore } = await import(${JSON.stringify(budget)});
+      const { currentMs } = await import(${JSON.stringify(time)});
+      const { admitJira, jiraBudgetKeys } = await import(${JSON.stringify(quota)});
+      const store = sqliteBudgetStore();
+      const base = currentMs() + 1000000;
+      const record = (until) => ({
+        requests: { limit: null, remaining: null, resetAt: null },
+        complexity: { limit: null, remaining: null, resetAt: null },
+        limitedUntil: until,
+        why: null,
+        observedAt: 0,
+      });
+      const legacy = credentialKey("jira", "app quota");
+      const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
+      store.update(keys.app, () => record(base + 100));
+      store.update(legacy, () => record(base + 200));
+      admitJira(undefined, keys, false);
+      const first = store.read(keys.app)?.limitedUntil;
+      store.update(legacy, () => record(base + 400));
+      admitJira(undefined, keys, false);
+      console.log(JSON.stringify([
+        (first ?? 0) - base,
+        (store.read(keys.app)?.limitedUntil ?? 0) - base,
+      ]));
+    `;
+    try {
+      const run = Bun.spawnSync([process.execPath, "-e", script], {
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(run, 0, "later legacy quota holds are preserved");
+      expect(JSON.parse(run.stdout.toString())).toEqual([200, 400]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("migrates a spent legacy global window into a new identity record", () => {
+    const home = mkdtempSync(join(tmpdir(), "jira-legacy-window-"));
+    const quota = join(
+      import.meta.dir,
+      "../../../../packages/harness/src/shared/tracker/jira/quota.ts",
+    );
+    const budget = join(import.meta.dir, "../../../shared/outbound/budget.ts");
+    const time = join(import.meta.dir, "../../../shared/time.ts");
+    const script = `
+      const { credentialKey, sqliteBudgetStore } = await import(${JSON.stringify(budget)});
+      const { currentMs } = await import(${JSON.stringify(time)});
+      const { admitJira, jiraBudgetKeys } = await import(${JSON.stringify(quota)});
+      const store = sqliteBudgetStore();
+      const legacy = credentialKey("jira", "app quota");
+      const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
+      const resetAt = currentMs() + 100000;
+      store.update(legacy, () => ({
+        requests: { limit: null, remaining: null, resetAt: null },
+        complexity: { limit: 100, remaining: 0, resetAt },
+        limitedUntil: null, why: null, observedAt: 0,
+      }));
+      admitJira(undefined, keys, false);
+      const migrated = store.read(keys.app)?.complexity;
+      console.log(JSON.stringify({
+        limit: migrated?.limit,
+        remaining: migrated?.remaining,
+        preserved: migrated?.resetAt === resetAt,
+        active: (migrated?.resetAt ?? 0) > currentMs(),
+      }));
+    `;
+    try {
+      const run = Bun.spawnSync([process.execPath, "-e", script], {
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(run, 0, "spent legacy global window is migrated");
+      expect(JSON.parse(run.stdout.toString())).toEqual({
+        limit: 100,
+        remaining: 0,
+        preserved: true,
+        active: true,
+      });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("does not migrate an expired legacy window and hold to a new identity", () => {
+    const home = mkdtempSync(join(tmpdir(), "jira-legacy-expired-"));
+    const quota = join(
+      import.meta.dir,
+      "../../../../packages/harness/src/shared/tracker/jira/quota.ts",
+    );
+    const budget = join(import.meta.dir, "../../../shared/outbound/budget.ts");
+    const time = join(import.meta.dir, "../../../shared/time.ts");
+    const script = `
+      const { credentialKey, sqliteBudgetStore } = await import(${JSON.stringify(budget)});
+      const { currentMs } = await import(${JSON.stringify(time)});
+      const { admitJira, jiraBudgetKeys } = await import(${JSON.stringify(quota)});
+      const store = sqliteBudgetStore();
+      const legacy = credentialKey("jira", "app quota");
+      const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
+      const now = currentMs();
+      store.update(legacy, () => ({
+        requests: { limit: null, remaining: null, resetAt: null },
+        complexity: { limit: 100, remaining: 0, resetAt: now - 1000 },
+        limitedUntil: now - 1000, why: null, observedAt: 0,
+      }));
+      admitJira(undefined, keys, false);
+      console.log(JSON.stringify(store.read(keys.app) === null));
+    `;
+    try {
+      const run = Bun.spawnSync([process.execPath, "-e", script], {
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(
+        run,
+        0,
+        "expired legacy window and hold are not migrated",
+      );
+      expect(JSON.parse(run.stdout.toString())).toBe(true);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("migrates an active legacy hold without its expired window", () => {
+    const home = mkdtempSync(join(tmpdir(), "jira-legacy-hold-"));
+    const quota = join(
+      import.meta.dir,
+      "../../../../packages/harness/src/shared/tracker/jira/quota.ts",
+    );
+    const budget = join(import.meta.dir, "../../../shared/outbound/budget.ts");
+    const time = join(import.meta.dir, "../../../shared/time.ts");
+    const script = `
+      const { credentialKey, sqliteBudgetStore } = await import(${JSON.stringify(budget)});
+      const { currentMs } = await import(${JSON.stringify(time)});
+      const { admitJira, jiraBudgetKeys } = await import(${JSON.stringify(quota)});
+      const store = sqliteBudgetStore();
+      const legacy = credentialKey("jira", "app quota");
+      const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
+      const now = currentMs();
+      const until = now + 100000;
+      store.update(legacy, () => ({
+        requests: { limit: null, remaining: null, resetAt: null },
+        complexity: { limit: 100, remaining: 0, resetAt: now - 1000 },
+        limitedUntil: until, why: "legacy hold", observedAt: 0,
+      }));
+      admitJira(undefined, keys, false);
+      const migrated = store.read(keys.app);
+      console.log(JSON.stringify(migrated === null
+        ? null
+        : {
+            limit: migrated.complexity.limit,
+            remaining: migrated.complexity.remaining,
+            resetAt: migrated.complexity.resetAt,
+            hold: migrated.limitedUntil === until,
+            why: migrated.why,
+          }));
+    `;
+    try {
+      const run = Bun.spawnSync([process.execPath, "-e", script], {
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(run, 0, "an active legacy hold is migrated alone");
+      expect(JSON.parse(run.stdout.toString())).toEqual({
+        limit: null,
+        remaining: null,
+        resetAt: null,
+        hold: true,
+        why: "legacy hold",
+      });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("observes the hourly limit and holds a refused credential before its next search", async () => {
+    const base = "https://example.atlassian.net";
+    const token = "fixture-jira-hourly-key";
+    const store = memoryBudgetStore();
+    const governor = budgetGovernor(store);
+    const auth = jiraAuthorization({ kind: "bearer", token });
+    const key = jiraBudgetKey(base, `Bearer ${token}`);
+    let calls = 0;
+    const fetchImpl = Object.assign(
+      async () => {
+        calls++;
+        return new Response("{}", {
+          status: 429,
+          headers: {
+            "RateLimit-Policy": '"global-app-quota";q=65000;w=3600',
+            RateLimit: '"global-app-quota";r=0;t=120',
+            "Retry-After": "120",
+            "RateLimit-Reason": "jira-quota-global-based",
+          },
+        });
+      },
+      { preconnect: () => undefined },
+    );
+    const transport = httpTransport(base, auth, fetchImpl, governor);
+    const search = { method: "POST", path: "search/jql", probe: true } as const;
+
+    const first = await transport(search).catch((error: unknown) => error);
+    expect(first).toBeInstanceOf(TrackerRateLimited);
+    const heldUntil = (first as TrackerRateLimited).resetAt;
+    const owner = jiraBudgetKeys(base, `Bearer ${token}`).app;
+    expect(store.read(owner)?.complexity.limit).toBe(65_000);
+    expect(store.read(key)?.limitedUntil).toBe(heldUntil);
+
+    const otherSite = httpTransport(
+      "https://other.atlassian.net",
+      auth,
+      fetchImpl,
+      governor,
+    );
+    const second = await otherSite(search).catch((error: unknown) => error);
+    expect(second).toBeInstanceOf(TrackerRateLimited);
+    expect((second as TrackerRateLimited).resetAt).toBe(heldUntil);
+    expect(calls).toBe(1);
+  });
+
+  it("separates independent Jira credentials in the global app pool", async () => {
+    const base = "https://example.atlassian.net";
+    const store = memoryBudgetStore();
+    const governor = budgetGovernor(store);
+    const calls: string[] = [];
+    const fetchImpl = Object.assign(
+      async (_url: string | URL | Request, init?: RequestInit) => {
+        const header = new Headers(init?.headers).get("Authorization") ?? "";
+        calls.push(header);
+        if (header === "Bearer first-token")
+          return new Response("{}", {
+            status: 429,
+            headers: {
+              "RateLimit-Policy": '"global-app-quota";q=65000;w=3600',
+              RateLimit: '"global-app-quota";r=0;t=120',
+              "Retry-After": "120",
+              "RateLimit-Reason": "jira-quota-global-based",
+            },
+          });
+        return Response.json(
+          { issues: [] },
+          {
+            headers: {
+              "RateLimit-Policy": '"global-app-quota";q=65000;w=3600',
+              RateLimit: '"global-app-quota";r=65000;t=3500',
+            },
+          },
+        );
+      },
+      { preconnect: () => undefined },
+    );
+    const search = {
+      method: "POST",
+      path: "search/jql",
+      probe: true,
+    } as const;
+    const first = httpTransport(
+      base,
+      jiraAuthorization({ kind: "bearer", token: "first-token" }),
+      fetchImpl,
+      governor,
+    );
+    const refused = await first(search).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(TrackerRateLimited);
+    const second = httpTransport(
+      base,
+      jiraAuthorization({ kind: "bearer", token: "second-token" }),
+      fetchImpl,
+      governor,
+    );
+    expect(await second(search)).toEqual({ issues: [] });
+    expect(calls).toEqual(["Bearer first-token", "Bearer second-token"]);
+  });
+
+  it("shares the global app pool across sites for one Basic account across token rotations", () => {
+    const first = `Basic ${Buffer.from("operator@example.com:first-token").toString("base64")}`;
+    const rotated = `Basic ${Buffer.from("operator@example.com:second-token").toString("base64")}`;
+    const other = `Basic ${Buffer.from("other@example.com:third-token").toString("base64")}`;
+    const app = jiraBudgetKeys("https://one.atlassian.net", first).app;
+    expect(jiraBudgetKeys("https://two.atlassian.net", rotated).app).toBe(app);
+    expect(jiraBudgetKeys("https://two.atlassian.net", other).app).not.toBe(
+      app,
+    );
+  });
+});
+
+function runPool(policy: "global" | "tenant"): {
+  calls: number;
+  refusal: string | null;
+  rows: { caller: string; requests: number; cost: number; unit: string }[];
+} {
+  const home = mkdtempSync(join(tmpdir(), "jira-probe-budget-"));
+  const config = join(home, "bunfig.toml");
+  writeFileSync(config, "");
+  try {
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        `--config=${config}`,
+        join(import.meta.dir, "fixtures/jira-probe-budget.ts"),
+        policy,
+      ],
+      { env: { ...process.env, HOME: home, USERPROFILE: home }, timeout: 5000 },
+    );
+    expectSpawnExit(run, 0);
+    return JSON.parse(run.stdout.toString());
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+const probeCharge = { caller: "probe", requests: 1, cost: 2, unit: "points" };
+
+it("charges global app quota to one probe share across Jira sites", () => {
+  const { calls, refusal, rows } = runPool("global");
+  expect(calls).toBe(1);
+  expect(refusal).toContain("change probes' share of Jira's hourly points");
+  expect(rows).toHaveLength(2);
+  expect(rows).toContainEqual(probeCharge);
+  expect(rows).toContainEqual({ ...probeCharge, requests: 0, cost: 0 });
+});
+
+it("keeps the tenant quotas of separate Jira sites independent", () => {
+  const { calls, refusal, rows } = runPool("tenant");
+  expect(calls).toBe(2);
+  expect(refusal).toContain("change probes' share of Jira's hourly points");
+  expect(rows).toEqual([probeCharge, probeCharge]);
+});

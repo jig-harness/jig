@@ -14,7 +14,7 @@ One example per decision in [SKILL.md § Step 4](../SKILL.md#step-4-record-each-
 The code is invented for illustration. In every example the branch
 `feature` merges `main` in, so `ours` is `feature` and `theirs` is `main`.
 Decision commands use the installed skill's script path:
-`bun "<skill-dir>/scripts/record.ts" …`.
+`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record …`.
 
 ## `combined`: both changes still apply
 
@@ -39,7 +39,7 @@ Both intents hold, so the result keeps both:
 ```
 
 ```bash
-bun "<skill-dir>/scripts/record.ts" src/config.ts combined --reason "kept the retry limit from main and this branch's timeout override"
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record src/config.ts combined --reason "kept the retry limit from main and this branch's timeout override"
 ```
 
 ## `ours` or `theirs`: one side already contains the other
@@ -49,7 +49,7 @@ with a new one whose message is already correct. The typo fix has nothing
 left to apply to.
 
 ```bash
-bun "<skill-dir>/scripts/record.ts" src/report.ts theirs --reason "main replaced formatTotal with renderTotal, whose message is already correct; this branch's typo fix is no longer needed"
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record src/report.ts theirs --reason "main replaced formatTotal with renderTotal, whose message is already correct; this branch's typo fix is no longer needed"
 ```
 
 The check then reports the dropped `feature` line as a note, not a failure.
@@ -66,7 +66,7 @@ result is new code:
 ```
 
 ```bash
-bun "<skill-dir>/scripts/record.ts" src/lookup.ts rewritten --reason "combined this branch's case-insensitive lookup with main's fallback instead of throwing"
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record src/lookup.ts rewritten --reason "combined this branch's case-insensitive lookup with main's fallback instead of throwing"
 ```
 
 ## `regenerated`: a derived file
@@ -79,8 +79,8 @@ rebuild and stage the lockfile:
 bun "<skill-dir>/../../shared/command.ts" --timeout-seconds 3600 -- git checkout --theirs -- bun.lock
 bun install
 bun "<skill-dir>/../../shared/command.ts" --timeout-seconds 3600 -- git add package.json bun.lock
-bun "<skill-dir>/scripts/record.ts" package.json combined --reason "kept both new dependencies"
-bun "<skill-dir>/scripts/record.ts" bun.lock regenerated
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record package.json combined --reason "kept both new dependencies"
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record bun.lock regenerated
 ```
 
 ## `deleted`: the deletion wins
@@ -91,7 +91,7 @@ bug in the old file. The map shows `renamedTo: src/parse/index.ts` on the
 
 ```bash
 bun "<skill-dir>/../../shared/command.ts" --timeout-seconds 3600 -- git rm src/legacy/parse.ts
-bun "<skill-dir>/scripts/record.ts" src/legacy/parse.ts deleted --reason "main moved the parser to src/parse/index.ts; this branch's fix for empty input is applied there"
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record src/legacy/parse.ts deleted --reason "main moved the parser to src/parse/index.ts; this branch's fix for empty input is applied there"
 ```
 
 ## `escalate`: a product decision
@@ -100,7 +100,7 @@ bun "<skill-dir>/scripts/record.ts" src/legacy/parse.ts deleted --reason "main m
 owners. The code cannot say which policy is intended.
 
 ```bash
-bun "<skill-dir>/scripts/record.ts" src/export/policy.ts escalate --reason "Should guests still be able to export reports now that main restricts exports to account owners?"
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record src/export/policy.ts escalate --reason "Should guests still be able to export reports now that main restricts exports to account owners?"
 ```
 
 ## Acknowledging a dropped line under `combined`
@@ -110,7 +110,7 @@ sides added a log statement at the same place, and one is enough. After
 resolving and staging:
 
 ```bash
-bun "<skill-dir>/scripts/record.ts" src/sync.ts combined --reason "kept both changes to the sync loop" --dropped "both sides added the same progress log; one copy is kept"
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record src/sync.ts combined --reason "kept both changes to the sync loop" --dropped "both sides added the same progress log; one copy is kept"
 ```
 
 `--dropped` records exactly the lines missing at that moment; a line that goes

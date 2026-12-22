@@ -1,6 +1,6 @@
 /**
  * How the Orca workspace tool runs commands. It reuses the Herdr tool's
- * runner (plugin/shared/orca-workspace/runner.ts): one synchronous call per
+ * runner (packages/harness/src/shared/orca-workspace/runner.ts): one synchronous call per
  * command, with a deadline, through a seam tests replace with a fixture.
  *
  * Two machines take part. Orca's command-line tool runs on this machine and
@@ -10,7 +10,7 @@
  * runs, so every step reads the same `Context` interface.
  *
  * A hook is the one step that differs in kind. On this machine it runs under
- * the shared supervisor (plugin/shared/orca-workspace/supervised-hook.ts):
+ * the shared supervisor (packages/harness/src/shared/orca-workspace/supervised-hook.ts):
  * the leader of a process group of its own, ended with its children when it
  * fails, outlives its limit, or the tool has gone. On a server's host it runs as one SSH
  * command under the call's deadline, with nothing from Jig there to
@@ -23,12 +23,12 @@ import {
   spawnSync,
   withoutLeakyGitEnv,
 } from "../../plugin/shared/guarded-git-spawn.ts";
-import { OrcaError } from "../../plugin/shared/orca-workspace/envelope.ts";
+import { OrcaError } from "../../packages/harness/src/shared/orca-workspace/envelope.ts";
 import {
   boundedHook,
   type HookRunner,
-} from "../../plugin/shared/orca-workspace/port.ts";
-import { supervisedHook } from "../../plugin/shared/orca-workspace/supervised-hook.ts";
+} from "../../packages/harness/src/shared/orca-workspace/port.ts";
+import { supervisedHook } from "../../packages/harness/src/shared/orca-workspace/supervised-hook.ts";
 import { assertHost, SSH_OPTIONS, shellQuote } from "../herdr/remote.ts";
 import {
   COMMAND_TIMEOUT_MS,
@@ -40,9 +40,9 @@ import {
   stderrLog,
 } from "../herdr/runner.ts";
 
-export { OrcaError } from "../../plugin/shared/orca-workspace/envelope.ts";
-export { WAIT_POLL_MS } from "../../plugin/shared/orca-workspace/limits.ts";
-export type { HookRunner } from "../../plugin/shared/orca-workspace/port.ts";
+export { OrcaError } from "../../packages/harness/src/shared/orca-workspace/envelope.ts";
+export { WAIT_POLL_MS } from "../../packages/harness/src/shared/orca-workspace/limits.ts";
+export type { HookRunner } from "../../packages/harness/src/shared/orca-workspace/port.ts";
 
 /** Orca's command and, for a paired server, which one. */
 export interface OrcaTarget {

@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { expectSpawnKilled } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { checkConsumedTime, postgresAuthority } from "./consumed-time.ts";
 
 type Query = (sql: string) => Promise<string>;
 const sha = (s: string) =>
@@ -366,9 +367,12 @@ function session(container: string, dir: string, pg: boolean) {
 type Session = ReturnType<typeof session>;
 
 async function loadSchema({ a, container, pg }: Session) {
-  for (const file of ["authority.sql", "inventory.sql"]) {
-    await a(readFileSync(join(import.meta.dir, "..", file), "utf8"));
-  }
+  const authority = readFileSync(
+    join(import.meta.dir, "../authority.sql"),
+    "utf8",
+  );
+  await a(pg ? postgresAuthority(authority) : authority);
+  await a(readFileSync(join(import.meta.dir, "../inventory.sql"), "utf8"));
   await a(
     "insert into partition_head(p,kind,applied_seq) values('work','work',0)",
   );
@@ -592,6 +596,7 @@ async function trial(container: string, dir: string, pg: boolean) {
   const db = session(container, dir, pg);
   try {
     await loadSchema(db);
+    await checkConsumedTime(db.a, pg ? container : undefined);
     await race(db);
     await checkTimeout(db);
     await interrupt(db);

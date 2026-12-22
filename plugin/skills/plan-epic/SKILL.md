@@ -28,7 +28,9 @@ the plan without anyone noticing.
 containing this `SKILL.md`. Claude Code fills it in. In any other harness,
 replace it with that path yourself before running a command: a shell would
 expand the unset variable to an empty string. Sibling skills are reached the
-same way, e.g. `${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts`.
+same way. `do-item tracker` names a script of the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness),
+which the plugin's launcher runs as the commands below do.
 
 Run every command from the root of the repository the epic belongs to; the
 scripts find the repository, its tracker and its configuration from the working
@@ -36,9 +38,18 @@ directory. Quote an issue key on a command line (`"#12"`): an unquoted `#`
 starts a shell comment. A key is `ENG-12` on Linear and Jira, `#12` on GitHub
 Issues; the scripts also read a bare `12` or an issue's web address as `#12`.
 
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
+
+Before each write to the tracker the harness proves again that no hub manages
+the repository. `authority-unverified` means that this write was not sent:
+stop, report what was written before it, and do not send it another way.
+
 ## What is mechanical and what is judgment
 
-| Mechanical: `scripts/plan-epic.ts` | Judgment: you, in this session |
+| Mechanical: `skill plan-epic plan-epic` | Judgment: you, in this session |
 | --- | --- |
 | Read the epic and its children, and fail closed on a listing it could not read to the end | Which children are obsolete, duplicates or already done |
 | Lint: cycles, stale, outside or reversed blockers, missing sizes, a plan out of date or old | Which order between two children is real, and in which direction |
@@ -65,7 +76,7 @@ Nothing is configured per run; every value is read from the repository's
 | Setting | Meaning |
 | --- | --- |
 | `issue_tracker.*` | Which tracker, its team or repository, its states and labels |
-| `issue_tracker.labels.epic`, `.hitl`, `.manual_ops` | The epic label, the human-in-the-loop flag (its `<hitl>:<stakeholder>` facets count too) and the manual-operations flag: `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" labels` prints them |
+| `issue_tracker.labels.epic`, `.hitl`, `.manual_ops` | The epic label, the human-in-the-loop flag (its `<hitl>:<stakeholder>` facets count too) and the manual-operations flag: `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker labels` prints them |
 | `do_item.execution_plan_block` | The block's name, `execution-plan-v1` by default |
 | `plan_epic.ops_check_command` | The optional ops check ([below](#the-ops-check)) |
 | `plan_epic.max_plan_age_days` | Days after which `lint` calls a plan old; 30 by default |
@@ -130,8 +141,8 @@ as a file name: `ENG-12`, or `issue-12` for `#12`. The commands below write
 ### 1. Snapshot and lint
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/plan-epic.ts" snapshot "ENG-12" --out ".context/plan-epic/ENG-12/snapshot.json"
-bun "${CLAUDE_SKILL_DIR}/scripts/plan-epic.ts" lint --snapshot ".context/plan-epic/ENG-12/snapshot.json"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic snapshot "ENG-12" --out ".context/plan-epic/ENG-12/snapshot.json"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic lint --snapshot ".context/plan-epic/ENG-12/snapshot.json"
 ```
 
 `snapshot` reads the epic, every child and each child's relations in both
@@ -147,8 +158,8 @@ blocker; this skill does, so continue through steps 2 to 5 in that case
 ### 2. Read before you judge
 
 For the epic and **every open child**, read the description and the comments
-(`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/get_issue.ts" "<KEY>"` and
-`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" "<KEY>"`): scope
+(`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item get_issue "<KEY>"` and
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item list_comments "<KEY>"`): scope
 often moved into a comment. Read each outside-epic blocker the lint names too.
 A title and labels are not enough to call anything a duplicate or obsolete,
 or to find a dependency or an overlap.
@@ -159,7 +170,7 @@ Start from the skeleton, which keeps every live blocker and recovers the last
 rendered plan's intent, lanes, edge reasons, batches and notes:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/plan-epic.ts" init-plan --snapshot ".context/plan-epic/ENG-12/snapshot.json" --out ".context/plan-epic/ENG-12/plan.json"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic init-plan --snapshot ".context/plan-epic/ENG-12/snapshot.json" --out ".context/plan-epic/ENG-12/plan.json"
 ```
 
 It writes the skeleton to `plan.json`; edit that file. When the last render was
@@ -196,7 +207,7 @@ into `plan.json` and when `init-plan` must not run over them. Then edit
   Membership alone wires nothing: serialize a pair inside a lane with a
   `conflict` edge only when it truly must not run concurrently.
 - **Batches.** Run
-  `bun "${CLAUDE_SKILL_DIR}/../work-batch/scripts/candidates.ts" "<EPIC>" --format json`
+  `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates "<EPIC>" --format json`
   and record the coherent groups it proposes; `/jig:work-batch`'s solo-only
   exclusions stay authoritative. They are advisory: it recomputes its proposal
   at pickup.
@@ -234,7 +245,7 @@ into `plan.json` and when `init-plan` must not run over them. Then edit
 ### 4. Propose
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/plan-epic.ts" propose --snapshot ".context/plan-epic/ENG-12/snapshot.json" --plan ".context/plan-epic/ENG-12/plan.json"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic propose --snapshot ".context/plan-epic/ENG-12/snapshot.json" --plan ".context/plan-epic/ENG-12/plan.json"
 ```
 
 It refuses a plan that does not fit the snapshot (an unlaned child, a cycle, an
@@ -256,8 +267,8 @@ lane with no edge or not) and the scope candidates, in text and with
 ### 5. Apply: mechanical now, the rest on one approval
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/plan-epic.ts" apply "ENG-12" --plan ".context/plan-epic/ENG-12/plan.json"
-bun "${CLAUDE_SKILL_DIR}/scripts/plan-epic.ts" apply "ENG-12" --plan ".context/plan-epic/ENG-12/plan.json" --approve <digest>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic apply "ENG-12" --plan ".context/plan-epic/ENG-12/plan.json"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic apply "ENG-12" --plan ".context/plan-epic/ENG-12/plan.json" --approve <digest>
 ```
 
 The first writes the automatic rows only; the second runs after the person
@@ -330,7 +341,7 @@ apply on their own are applied, and the rest is one parked decision that names
 the digest, with the options "approve as shown" and "amend".
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/plan-epic.ts" decision --snapshot ".context/plan-epic/ENG-12/snapshot.json" --plan ".context/plan-epic/ENG-12/plan.json" --out ".context/plan-epic/ENG-12/decision.json"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic decision --snapshot ".context/plan-epic/ENG-12/snapshot.json" --plan ".context/plan-epic/ENG-12/plan.json" --out ".context/plan-epic/ENG-12/decision.json"
 ```
 
 It writes the `parked-decision/v1` record (class `human-decision`; `--attempt 2`
@@ -358,7 +369,7 @@ planner never closes such a child.
 ## Sweep
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/plan-epic.ts" sweep --maxPlanAgeDays 30 --format json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic sweep --maxPlanAgeDays 30 --format json
 ```
 
 `sweep` ranks every open epic of the repository's tracker scope by plan health,
@@ -408,5 +419,5 @@ not run it: a relation a person removed is re-planned here, since
 - [`references/filing-handoff.md`](references/filing-handoff.md): read when the
   epic was filed with `## Filing inputs (plan-epic)` or `## Plan inputs
   (plan-epic)` comments, or has children but no rendered plan yet.
-- `scripts/plan-epic.ts`: the command line; `scripts/lib/`: the tracker reads,
+- `skill plan-epic plan-epic`: the command line; its [source](https://github.com/jig-harness/jig/tree/main/packages/harness/src/skills/plan-epic): the tracker reads,
   graph, priority rule, lint, renderer, changeset and apply.

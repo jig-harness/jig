@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import {
   isShipped,
   MARKETPLACE_FILES,
@@ -86,10 +86,13 @@ function git(repo: string, args: string[]): string {
 function install(repo: string, tag: string): { root: string; commit: string } {
   const commit = git(repo, ["rev-parse", "--verify", `${tag}^{commit}`]);
   const root = mkdtempSync(join(tmpdir(), "jig-hub-release-"));
-  if (!relative(repo, root).startsWith(".."))
+  const rel = relative(repo, root);
+  if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
+    rmSync(root, { recursive: true, force: true });
     throw new ReleaseCaptureError(
       `the install directory ${root} is inside the checkout`,
     );
+  }
   let expected: string[];
   try {
     expected = shippedEntries(repo, commit)
@@ -172,7 +175,7 @@ function confinedBatchRunner(
   return async (commands) => {
     const request: SandboxRequest = {
       plugin: "/procedure/plugin",
-      bunfig: "/procedure/plugin/dispatch/bunfig.toml",
+      bunfig: "/procedure/plugin/gc/bunfig.toml",
       preload: "/procedure/fixed-clock.ts",
       clock: CLOCK,
       timeoutMs: COMMAND_TIMEOUT_MS,

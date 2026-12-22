@@ -6,9 +6,8 @@ once and L hands off locally once. Each row gives the deciding reads
 and the state committed together in the named partition. Arrows between
 stores mean successive durable steps with resumable progress. “Event”
 uses `event_record` with the named family, stable entity, revision,
-binding and closed body from the [catalog](../hub-protocol/catalog.md).
-The registry controls scope. Only Slack among the extensions ships at
-cutover.
+binding and closed body of its [registered family](README.md#event-record-families).
+The registry controls scope. Every extension is deferred past cutover.
 
 The primary row names the registry kind. Additional rows use the same
 ID and the suboperation’s exact request kind and route, or just its
@@ -23,21 +22,21 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | Registry ID | Operation or suboperation | Class | Read or guard | Result or atomic change |
 | --- | --- | --- | --- | --- |
 | `OP-ID-01` | `epoch.fetch` | R | External coordinator by instance | Return current epoch for challenge |
-| `OP-ID-02` | `join.start` | A | Join attempts and key fingerprints | Directory join with hashed poll token, challenge and expiry |
-| `OP-ID-03` | `join.approve` | S | Join code, keys, expiry, cap and approved scope | Directory approval, one redemption challenge and audit |
+| `OP-ID-02` | `join.start` | A | Join attempts and key fingerprints | Directory join with `join` family event, hashed poll token, challenge and expiry |
+| `OP-ID-03` | `join.approve` | S | Join code, keys, expiry, cap and approved scope | Directory approval, one redemption challenge and `audit` family event |
 | `OP-ID-04` | `join.status` | R | Join by poll hash and challenge | Return current approval status |
-| `OP-ID-05` | `join.redeem` | A | Approved unused challenge, keys and fresh boot | Directory consume, enrollment, profile, hashed credential, boot and grant propagation |
+| `OP-ID-05` | `join.redeem` | A | Approved unused challenge, keys and fresh boot | Directory consume, `enrollment` family event, profile, hashed credential, boot and grant propagation |
 | `OP-ID-06` | `host.hello` | S | Active or matching previous boot and package set | Directory retire prior boot and enqueue advance → local access and anchor genesis |
 | `OP-ID-07` | `credential.refresh` | K | Active credential, boot, grace and grant | Directory stage one hashed replacement and sealed outcome, retire predecessor on use |
-| `OP-ID-08` | `host.leave` | S | Signing identity and prior revocation | Directory leave tombstone, audit and propagation |
-| `OP-ID-09` | `admin.revoke` | S | Admin and host, viewer or token grant | Directory revoke, block, invalidate tokens and propagate |
+| `OP-ID-08` | `host.leave` | S | Signing identity and prior revocation | Directory leave tombstone, `revocation` and `audit` family events and propagation |
+| `OP-ID-09` | `admin.revoke` | S | Admin and host, viewer or token grant | Directory revoke, `revocation` and `audit` family events, block, invalidate tokens and propagate. For a host, also escalate its open work effects in the same entry, keeping their targets |
 | `OP-ID-10` | `policy.sync` | K | Current owner lease, boot and repository policy | Repository policy event, evidence and invalidation under owner fence |
-| `OP-ID-11` | `mode.verify` | R | Protected external mode registry | Verify pinned instance and generation before action |
+| `OP-ID-11` | `mode.verify` | R | Protected external mode registry, or the [`source-binding` and `source-owner` families](README.md#event-record-families) of the directory | Verify pinned instance and generation before action |
 | `OP-ID-12` | `health.check` | R | Scoped job, breaker, quarantine and freshness state | Return scrubbed health including held scopes and recovery |
 | `OP-ID-12` | `POST /v1/health` | R | Host grant and signature | Return scoped health under the host reply signature |
 | `OP-ID-13` | `viewer.token.manage` | A | Issuer scope, cap, token and grace | Directory issue token and store hash, return raw secret once |
 | `OP-ID-13` | `viewer.token.refresh @ POST /feed/tokens/refresh` | A | Unexpired token, live scope and grace | Directory rotate once, preserve bounded predecessor grace, never replay a raw secret |
-| `OP-ID-13` | `viewer.token.revoke @ POST /feed/tokens/revoke` | S | Token identity and authority | Directory revoke, audit and propagate, preserve first revocation time |
+| `OP-ID-13` | `viewer.token.revoke @ POST /feed/tokens/revoke` | S | Token identity and authority | Directory revoke, `audit` family event and propagate, preserve first revocation time |
 | `OP-ID-13` | `viewer.token.list @ POST /feed/tokens/list` | R | Owner and live scope | Page own metadata to locate orphaned tokens, omit secrets |
 | `OP-ID-14` | `admin.stop-release` | K | Local admin, directory and work locks | Work stop, invalidate offers and emit host events |
 | `OP-ID-14` | `admin.release @ admin-cli` | K | Matching stop, scope and administrator | Work release under directory and work locks, invalidate offers and emit change once |
@@ -65,6 +64,12 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-VIEW-13` | `request.show` | R | Request ID, actor and scope | Return current control disposition |
 | `OP-VIEW-14` | `browser.personal.write` | A | Browser credential and target at source | One direct send attempt, resolve uncertainty at source, no hub credential or write |
 | `OP-VIEW-15` | `host.capacity` | R | Authorized hosts, reports and work | Seek capacity and scoped rolling metrics |
+| `OP-VIEW-16` | `merge.wish` | K | Pull request evidence, policy, `work.merge` and live wish | Work merge wish with its recovery epoch, at most one live per pull request |
+| `OP-VIEW-17` | `merge.withdraw` | K | Live wish and its merge effect | Work end the wish unless its effect is consumed |
+| `OP-VIEW-18` | `merge.show` | R | Pull request evidence, wish, check and grant | Compute the merge controls of the requested items |
+| `OP-VIEW-19` | `work.publication.decide` | K | Human grant, current attempt, preview digest, decision and effects | Update the proposal and its decision in work. Record an approval event for its host and a keyed receipt |
+| `OP-VIEW-20` | `work.publication.show` | R | Human grant and attempt | Read the bounded proposal preview and its decision |
+| `OP-VIEW-21` | `work.dispatch` | K | Human grant, trusted issue evidence, blockers, controls, quarantine and host | Record one pickup offer, its host-feed event and a keyed receipt in work |
 | `OP-HOST-01` | `host.feed` | R | Boot, grant and stream position | Return eligible events, host journals before acknowledgement |
 | `OP-HOST-02` | `host.ack` | S | Prior checkpoint and stream | Host advance checkpoint monotonically |
 | `OP-HOST-03` | `host.status` | S | Current boot and sample sequence | Host report, capacity observation and evaluation event |
@@ -96,16 +101,18 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-WORK-08` | `worker.evidence.refresh` | R | Compatible snapshot and commit pair | Local immutable evidence replacement |
 | `OP-WORK-09` | `local.unmanaged.run` | L | Verified unmanaged proof under `OP-ID-11` and external claims | Standalone local records only, no hub admission |
 | `OP-WORK-10` | `worker.cancel` | S | Local run and prior cancellation | Persist cancellation, retain capacity until confirmed exit |
+| `OP-WORK-11` | `merge.check` | L | Local run, head and base | Persist the order before launch, then its verdict |
 | `OP-EFF-01` | `effect.reserve` | K | Lease, owner, evidence and target exclusivity | Work reservation and provisional locks |
 | `OP-EFF-02` | `effect.consume` | A | Pending invocation, live reservation and proposal | Work consume, anchor progress, possible start or send and retained locks |
 | `OP-EFF-03` | `effect.status` | R | Scoped reservation or caller reserve key | Return status only |
 | `OP-EFF-04` | `effect.reconcile` | K | Invocation and proof against retained anchor or runtime | Work settlement or running state, anchor update, unlock only on proof |
-| `OP-EFF-04` | `admin.effect.resolve @ admin-cli` | K | Local administrator, escalation and invocation-bound proof | Work operator settlement and audit, release only on authoritative resolution |
+| `OP-EFF-04` | `admin.effect.resolve @ admin-cli` | K | Local administrator, escalation and proof bound to the invocation, or to a reservation never consumed | Work operator settlement and audit, release only on authoritative resolution |
 | `OP-EFF-05` | `merge.delegate` | A | Certified head, policy and current merge evidence | Work admission → local journal and merge once → verified settlement or escalation |
 | `OP-EFF-06` | `authority.transfer` | S | Drained authority and old generation | External conditional generation advance → local verified binding |
 | `OP-EFF-07` | `grant.propagate` | S | Grant revision and destination progress | Directory closure or approval → local revision and leases → directory confirmation |
 | `OP-EFF-08` | `effect.abandon` | K | Still reserved | Work abandon and free provisional locks only |
 | `OP-EFF-09` | `effect.escalate` | K | Unresolved invocation and cause | Work escalation and operator event, preserve locks |
+| `OP-EFF-10` | `merge.send` | A | Work wish, readiness and host/viewer grants | Reserve, consume once, and settle the wish with repository exclusivity |
 | `OP-EXT-01` | `chat.slack.notify` | K | Occurrence and destination | Work pending delivery and deduplicated outcome |
 | `OP-EXT-02` | `chat.slack.action` | K | Verified interaction and authority | Work trigger event and checked request or pending comment |
 | `OP-EXT-03` | `outbound.webhook.deliver` | K | Source revision and receiver horizon | Source event with pending delivery, preserve first send and receipt |

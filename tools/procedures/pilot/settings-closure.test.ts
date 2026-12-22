@@ -99,9 +99,9 @@ describe("a module that is asked itself", () => {
   });
 
   test("is refused with the parser's first line when it cannot be parsed", async () => {
-    const sources = { "src/a.ts": "const a = 1;\na = 2;\nexport { a };" };
+    const sources = { "src/a.ts": "break;\nexport const a = 1;" };
     expect(await found(sources, "src/a.ts")).toBe(
-      'src/a.ts could not be parsed: Cannot assign to "a" because it is a constant',
+      'src/a.ts could not be parsed: Cannot use "break" here',
     );
   });
 

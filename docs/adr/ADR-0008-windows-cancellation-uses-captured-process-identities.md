@@ -113,7 +113,7 @@ claiming stronger evidence.
 
 ## Implementation and evidence
 
-The drive's [`proc.ts`](../../plugin/skills/drive-pr/scripts/lib/proc.ts)
+The drive's [`proc.ts`](../../plugin/shared/drive/proc.ts)
 delegates Windows stop to
 [`windows-process.ts`](../../plugin/shared/windows-process.ts), which uses
 the shared process tree and registry code.
@@ -123,7 +123,7 @@ the shared process tree and registry code.
 and [`windows-process.test.ts`](../../plugin/shared/__tests__/windows-process.test.ts)
 cover retained ownership, uncertain reads, deadlines, handoff, completion
 authority and retries.
-[`windows-process-tree.test.ts`](../../plugin/skills/drive-pr/__tests__/windows-process-tree.test.ts)
+[`windows-process-tree.test.ts`](../../tools/drive-pr/__tests__/windows-process-tree.test.ts)
 launches a registered runner outside the pass's tree and checks that its
 observed descendants disappear after cancellation.
 

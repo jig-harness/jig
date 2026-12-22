@@ -31,7 +31,7 @@ the owner duties that wait for the hub's lease
 ([Owner duties](#owner-duties)).
 
 This is the design of [plan.md](plan.md) item 49. The first wave is built
-and documented in [plugin/hub/README.md](../plugin/hub/README.md): the
+and documented in [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md): the
 portable core (`plugin/hub/core/`), partitioned Drizzle SQLite storage
 (`plugin/hub/storage/`), the process adapter (`jig hub serve`,
 `jig install hub`, `jig doctor hub`, `jig hub backup`, and the container
@@ -118,7 +118,7 @@ These rules keep each level whole:
 | A drive pass polls the forge while it waits for checks | The change feed wakes it when its pull request moves, and it reads only the kinds that moved where its waiting cache can reuse the report it held | Whole, from the first wave ([The change feed](#the-change-feed)); the reads themselves stay the drive's |
 | One host per person has its own dashboard | One view of every host, phone included | Whole, from the first wave |
 | Nobody learns that a host stopped | The silent-host notice | Whole from the claims wave; without a hub, a host's tick can send its own heartbeat to an external monitor ([A stopped host, noticed](#a-stopped-host-noticed)) |
-| A dead host's drive waits | Its grant lapses and the hub names the one host that takes it over | Partly: the takeover still takes the forge's own path, after the drive ledger's heartbeat has passed its lease window; the hub stops two hosts racing for it |
+| A dead host's drive waits | Its grant lapses and the hub names the one host that takes it over | Partly: the takeover still posts the forge's own claim, admitted by the heartbeat's own [lease window](../GLOSSARY.md#lease-window), minutes long; the hub stops two hosts racing for it. Once a drive reads the hub's lease, a lapsed lease is proposed to admit it directly, unless the drive ledger shows a beat since it lapsed |
 | A dead host's follow-up waits | Named in the stopped-host notice | Partly: a person resumes it, since a follow-up's marker has no takeover path |
 | Pickups run from one host per repository | A claim before the session opens | Partly: best effort; the tracker claim inside `do-item` stays the fence, and the double-claim watch the backstop |
 
@@ -262,18 +262,18 @@ These rules keep the core portable:
 
 ### Storage
 
-The portable core calls [`StoragePort`](../plugin/hub/core/storage.ts)
+The portable core calls [`StoragePort`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/storage.ts)
 by operation name with typed inputs and results. Each change commits
 atomically within one partition. Put its guard in the operation. For
 example, consuming permission must check the attempt and grant revision
 in the same transaction that records the possible send. A rejected
 condition must leave every dependent change unapplied.
 
-Today the [process adapter](../plugin/hub/process/) uses `bun:sqlite`.
-The [storage implementation](../plugin/hub/storage/) uses the SQLite
+Today the [process adapter](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/process) uses `bun:sqlite`.
+The [storage implementation](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/storage) uses the SQLite
 dialect of [Drizzle](../GLOSSARY.md#drizzle), a library for declaring tables
 and building queries. It can use SQLite functions such as `json_extract`
-and `json_each`. The [contract suite](../plugin/hub/storage/__tests__/contract.ts)
+and `json_each`. The [contract suite](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/storage/__tests__/contract.ts)
 checks the indexes each operation uses. The plugin vendors the pinned
 bundle under [ADR-0001](../docs/adr/ADR-0001-bun-typescript-toolchain.md).
 The development tool `drizzle-kit` generates migrations that the
@@ -428,12 +428,16 @@ also runs sessions:
   session user is, and in no group a session user is in. `jig install hub`
   installs it that way on a machine whose dispatcher is installed, and
   refuses to install it under the dispatcher's user.
-- **Its secrets are readable by that user alone.** The GitHub App's private
-  key, the webhook secrets, the tracker application's secret and the hub's
-  identity key sit in its settings file, mode 0600, owned by the hub's
+- **Its secrets are readable by that user alone.** The webhook secrets,
+  the tracker application's secret, the hub's identity key and the GitHub
+  token of the moment sit in files of mode 0600, owned by the hub's
   user and mounted read-only into the container; its database directory
   is mode 0700. `jig doctor hub` fails when either is readable by any
   other user.
+- **The GitHub App's private key is not among them.** Only a system unit of
+  the host has it. Its timer
+  [renews the hub's token](../packages/hub/README.md#renewing-the-github-tokens),
+  which ends after an hour.
 - **Only `/webhooks/` is public**, through the tunnel; `/v1/` and the feed
   listen as [Reaching the hub](#reaching-the-hub-only-the-webhook-path-is-public)
   says.
@@ -599,13 +603,15 @@ through the scheduling port.
   repositories it serves: one App webhook covers every repository of the
   installation, and the hub's reads count against the installation's own
   limits, not any person's. The App asks for these permissions and no
-  others: Metadata, Pull requests, Issues, Checks, Commit statuses and
-  Actions, each read-only. The App has no Contents or organization
-  Projects permission. The host reads repository files in its clone and
-  reads project-board queues directly. Pull requests read can still
-  expose changed code through a pull request's diff or patch, so a leaked App
-  key exposes the metadata and changed code those endpoints permit, but not
-  general repository-file access. What a host needs from a repository's own
+  others: Metadata, Contents, Pull requests, Issues, Checks, Commit statuses
+  and Actions, each read-only. Contents is for the
+  [source bindings](../packages/hub/src/core/source-bindings/README.md) and
+  the tip of each default branch. The App has no organization Projects
+  permission. The host reads repository files in its clone and reads
+  project-board queues directly. A leaked token shows the repositories'
+  code and metadata until it ends, at most an hour later. Where the same App
+  also gives the host's publisher its token, the App has Contents and Pull
+  requests write, and the hub's token still has neither. What a host needs from a repository's own
   files (its offer policy's name, say) the host reads in its clone and
   sends in `hello`. On Linear it is an OAuth application of the hub's own,
   authorized to act as the application rather than as a person, so it has
@@ -1303,13 +1309,20 @@ The hub's claims sit in front of them:
   claim still fences a launch for every reader, the skills included, since
   they never consult the hub. A replacement that holds a hub grant
   therefore still takes the forge's own path past the old claim, which
-  exists for a drive alone: its takeover, which needs its ledger's
-  heartbeat past the lease window. A follow-up's marker has no such path:
-  the earlier trusted marker keeps precedence, so a silent host's
+  exists for a drive alone: its takeover claim. The drive reads no hub
+  lease until it has a hub client. Once it does, a lapsed lease of the
+  drive's host is proposed to admit that takeover directly, since it already
+  shows the host silent; it would not then also wait for the ledger's
+  heartbeat to pass its lease window. Until then the heartbeat's own lease
+  window, minutes long, is the rule, and it is the rule where no hub runs,
+  or where the hub has no lease for that host to read. A heartbeat renewed
+  since a lapsed lease would refuse that admission: that host is cut off
+  from the hub alone, and the forge's record wins. A
+  follow-up's marker has no such path: the earlier trusted marker keeps precedence, so a silent host's
   unfinished follow-up is not recovered automatically, and the hub names it
   in the stopped-host notice for a person. A lapsed lease alone never
-  releases a forge claim. Making an unfinished claim cease to fence for
-  every reader needs a change to the shared records protocol that every
+  releases a forge claim: it admits the takeover that posts the next one.
+  Making an unfinished claim cease to fence for every reader needs a change to the shared records protocol that every
   reader understands, and is its own item. A host that is not enrolled
   reads the claim as live, as it does today.
 - **A host back from an outage replays.** On its first `hello` after the
@@ -1592,7 +1605,7 @@ This describes the original packaging. The [hosted hub proposal](hosted-hub.md#w
 separates the hub and dispatcher release from the local harness and
 agent plugin. Package locations below refer to the earlier layout.
 
-`jig hub` is `plugin/hub/`, registered in `plugin/jig.ts` beside `dispatch`,
+`jig hub` is `plugin/hub/`, a command of `jig` beside `dispatch`,
 `gc`, `ask` and `send`, and released with the plugin. The portability
 gate covers `plugin/hub/core/` and `plugin/hub/storage/`. The process
 adapter lives in `plugin/hub/process/`. `jig install hub` installs the
@@ -1627,6 +1640,7 @@ hosts announce ([Owner duties](#owner-duties)). The routine work:
   and at once on suspicion. The hub accepts two webhook secrets per source
   while one replaces the other (`jig hub rotate webhook <source>`), and
   GitHub holds two App keys at once, so neither rotation drops a delivery.
+  The App's key is replaced in the host's renewal unit, not in the hub.
 - **Recovering from a compromise**, in this order: stop the hub; revoke
   the App's private key on GitHub and make a new one; rotate every webhook
   secret; revoke the tracker application's tokens and rotate its secret;
@@ -1648,7 +1662,7 @@ The pre-wave spend measurement
 ([#1459](https://github.com/jig-harness/jig/issues/1459)), the world-view
 and GraphQL-budget seams (seams 2 and 4), and the first wave's
 implementation have landed under `plugin/hub/` and are documented in
-[plugin/hub/README.md](../plugin/hub/README.md): the portable core and
+[plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md): the portable core and
 portability gate
 ([`scripts/check-portability.ts`](../scripts/check-portability.ts)),
 partitioned Drizzle SQLite storage and migrations, the process adapter

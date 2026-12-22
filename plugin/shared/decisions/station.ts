@@ -15,9 +15,7 @@
  * A person answers a station's decision as a park is answered: a comment on
  * the need's pull request or item whose line is `answer <key>: approve
  * [<digest>]` or `answer <key>: choose <option> [<digest>]`
- * (`decision-card.ts`), written by hand, copied from the dashboard, or sent
- * with `jig send <station>@<repo>#<key> answer <key> …`
- * (`stationSendCommand`).
+ * (`decision-card.ts`), written by hand or copied from the dashboard.
  *
  * Pure data and functions with no `node:` import: the dashboard's page
  * bundles it. The digest is computed where the decision is stored or framed
@@ -25,30 +23,6 @@
  */
 import { PARKED_DECISION_SCHEMA } from "./decision-values.ts";
 import type { ParkedDecision, ParkedOption } from "./park.ts";
-
-/** The reply that withdraws a hide answer without running a station step. */
-export const RESTORE_CARD_OPTION = "Bring this card back";
-
-export function withRestoreCardOption(
-  decision: ParkedDecision,
-): ParkedDecision {
-  return {
-    ...decision,
-    call: {
-      ...decision.call,
-      options: [
-        ...decision.call.options,
-        {
-          id: "restore",
-          name: RESTORE_CARD_OPTION,
-          summary:
-            "Withdraw your hide answer so the card can return with its original options.",
-          pay: ["Other people who hid the card still hold their own answers."],
-        },
-      ],
-    },
-  };
-}
 
 /** The option ids the tick carries out. `hold` is in every set. */
 export type StationOptionId =
@@ -174,7 +148,7 @@ export const STATION_OPTIONS: Readonly<
   clear: {
     name: "Clear the record",
     summary:
-      "The dispatcher clears the stuck launch record, as jig dispatch clear does, which frees its slot; a later tick may start its stage again.",
+      "The dispatcher clears the stuck launch record, as `jig dispatch clear` does on `main`'s release, which frees its slot; a later tick may start its stage again.",
     pay: ["A session the record still describes is no longer tracked."],
   },
   start: {
@@ -698,54 +672,4 @@ export function frameStationDecision(facts: StationFacts): StationDecision {
     case "launch":
       return launch(facts);
   }
-}
-
-/** The stations `jig send` answers a need's decision through. */
-export type AnswerStation = "drive" | "followup" | "pickup";
-
-/**
- * Where a need's decision is answered: the station `jig send` addresses,
- * its address, where the comment goes, and who framed the decision.
- */
-export interface StationAnswer {
-  station: AnswerStation;
-  /** The address `jig send` takes: `followup@owner/name#456`, `pickup@owner/name#ENG-4`. */
-  address: string;
-  /** Where the answer comment goes: the pull request, an issue on the forge, or an item on another tracker. */
-  on: "pull-request" | "issue" | "tracker";
-  /** The configured GitHub issue repository, when it differs from the code repository. */
-  repository?: string;
-  /** `session`: the stage's own pass framed it; `dispatcher`: the tick did, and carries out the option chosen. */
-  framedBy: "session" | "dispatcher";
-}
-
-/** A word for a shell: as it is when it needs no quoting, else in single quotes. */
-export function shellWord(word: string): string {
-  return /^[A-Za-z0-9._@#/:=+-]+$/.test(word)
-    ? word
-    : `'${word.replaceAll("'", `'\\''`)}'`;
-}
-
-/**
- * The `jig send` command that answers `key` with `choice`, bound to the
- * framing `digest` when there is one: the command a surface that runs
- * commands offers beside the comment it copies.
- */
-export function stationSendCommand(
-  answer: Pick<StationAnswer, "address">,
-  key: string,
-  choice: { form: "approve" } | { form: "choose"; option: string },
-  digest?: string,
-  note?: string,
-): string {
-  const form =
-    choice.form === "approve"
-      ? "--approve"
-      : `--choose ${shellWord(choice.option)}`;
-  const noted =
-    note === undefined || note.trim() === ""
-      ? ""
-      : ` --note ${shellWord(note.trim())}`;
-  const bound = digest === undefined ? "" : ` --decision ${digest}`;
-  return `jig send ${answer.address} answer ${shellWord(key)} ${form}${noted}${bound}`;
 }

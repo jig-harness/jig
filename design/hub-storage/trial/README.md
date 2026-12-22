@@ -36,7 +36,7 @@ estimate follows from this sample.
 
 | Experiment | Observation |
 | --- | --- |
-| Fresh database definitions | Both engines accepted [authority](../authority.sql) then [inventory](../inventory.sql), and [anchor](../anchor.sql) in a separate database. |
+| Fresh database definitions | The runner loads [authority](../authority.sql) then [inventory](../inventory.sql), and [anchor](../anchor.sql) in a separate database. PostgreSQL uses its own form of the consumption timestamp trigger. The trial checks that both engines allow the initial timestamp and reject a subsequent change. |
 | Two claimants | PostgreSQL at `READ COMMITTED` blocked the second connection on the work row under `FOR UPDATE`, observed by a third connection via `pg_blocking_pids`. SQLite returned busy on the second `BEGIN IMMEDIATE`. After the first commit, the waiter or retry reread the state, refused the claim and left the log at sequence 1. |
 | Stop or grant narrowing against admission | With either restriction first, the contender was refused before append. Admission first left the effect possibly sent after the restriction committed at sequence 2. |
 | Timeout before append | Advancing the external coordinator token before reading an empty tail rejected both a late append and the former token at the simulated reply boundary. Wrong instance and stale previous sequence also failed. |

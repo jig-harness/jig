@@ -1,0 +1,12 @@
+{
+  "kind": "work.publication.decide",
+  "v": 1,
+  "id": "p1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 1,
+    "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "idempotencyKey": "approve-w7",
+    "action": "approve"
+  }
+}

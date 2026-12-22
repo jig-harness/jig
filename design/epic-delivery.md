@@ -24,7 +24,9 @@ through acceptance closure without replacing the dispatcher's scheduling,
 parallelism, or merge guards.
 
 This is the design of [plan.md](plan.md) item 61. Nothing in its build order is
-built yet. Existing pieces it builds on:
+built yet. The `plugin/dispatch/` paths below belong to the frozen `main`
+release; they document the former integration boundary, not files an
+implementer can use on this branch. Existing pieces it builds on:
 
 - the verdict and waiver reader in `plugin/shared/epic-closure.ts`
   (`epicChildCensus`, `newestEpicVerdict`, `hasEpicWaiver`), repository
@@ -34,10 +36,10 @@ built yet. Existing pieces it builds on:
   [RECORDS.md](../plugin/RECORDS.md), and
   [comment-markers.md](../plugin/protocol/comment-markers.md);
 - the parent-status decision script
-  `plugin/skills/do-item/scripts/reconcile_parent_status.ts` and the on-demand
-  closure sweep `plugin/skills/do-item/scripts/epic-sweep.ts` with its plan and
-  tracker libraries (`plugin/skills/do-item/scripts/lib/epic-sweep-plan.ts`,
-  `plugin/skills/do-item/scripts/lib/epic-sweep-tracker.ts`);
+  `packages/harness/src/skills/do-item/reconcile_parent_status.ts` and the on-demand
+  closure sweep `packages/harness/src/skills/do-item/epic-sweep.ts` with its plan and
+  tracker libraries (`plugin/shared/pickup/epic-sweep-plan.ts`,
+  `packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts`);
 - the epic planner at `plugin/skills/plan-epic/`
   ([epic-planner.md](epic-planner.md), plan item 56);
 - the served-pickup walk in `plugin/dispatch/lib/sources/served.ts`,
@@ -52,7 +54,7 @@ built yet. Existing pieces it builds on:
   active sessions, queued items, waiting needs, ready-to-merge pull requests,
   and account slots (`plugin/dispatch/lib/dashboard-contract.ts`);
 - the host-local [orchestration notebook](../GLOSSARY.md) in
-  `plugin/skills/orchestrate/scripts/notebook.ts` and mechanical recovery under
+  `packages/harness/src/skills/orchestrate/notebook.ts` and mechanical recovery under
   a [standing grant](../GLOSSARY.md) in
   `plugin/skills/operator/SKILL.md#under-a-standing-grant`.
 
@@ -89,7 +91,7 @@ where no dispatcher runs:
 
 | Capability | On a dispatcher host | Without a dispatcher |
 | --- | --- | --- |
-| Child execution | `jig dispatch` admits ready children in parallel (`tracker.ts start <epic>` or served assignment), batches eligible small items, monitors drives, and launches follow-ups | `/jig:do-epic` reads ready children through `select_execution_issue.ts` and batch candidates through `plugin/skills/work-batch/scripts/candidates.ts "<EPIC>"`, guides local single-child `/jig:do-item` or `/jig:work-batch` runs, hands merges to the person, runs `/jig:followup`, and points to `jig dispatch` for parallel unattended execution |
+| Child execution | `jig dispatch` admits ready children in parallel (`tracker.ts start <epic>` or served assignment), batches eligible small items, monitors drives, and launches follow-ups | `/jig:do-epic` reads ready children through `select_execution_issue.ts` and batch candidates through `packages/harness/src/skills/work-batch/candidates.ts "<EPIC>"`, guides local single-child `/jig:do-item` or `/jig:work-batch` runs, hands merges to the person, runs `/jig:followup`, and points to `jig dispatch` for parallel unattended execution |
 | Epic state view | `jig ask --epic <KEY>` joins live tracker state with the local `LineSnapshot` (sessions, queue, needs, ready-to-merge, idle slots) | `jig ask --epic <KEY>` returns the live tracker, execution-plan, and acceptance-verdict state with `dispatcher: { available: false, reason }` and an explicit `unread` note explaining that no local line snapshot exists |
 | Acceptance trigger | The owner host's dispatcher tick detects finished-but-open and tail-only epics and launches a fresh headless `/jig:accept-epic` pass (or raises a need if the stage is off) | `reconcile_parent_status.ts` and `/jig:followup` direct the person (or `/jig:do-epic`) to run `/jig:accept-epic <KEY>` once children settle |
 | Closure | Wave 1: a framed need — a dispatcher wait card carrying structured options a person answers in one command or click — hands closure of a clean `ACCEPT` to a person via `/jig:do-epic` or `epic-sweep.ts --close-accepted`; an `ACCEPT-WITH-FOLLOWUPS` first needs its tails and status-page cleanup settled and a fresh clean `ACCEPT`. Post-credential-isolation opt-in: deterministic tick auto-close on clean `ACCEPT` once pass credentials are isolated or closure reads an attested human confirmation a pass cannot create | Person settles any follow-ups, then confirms closure of a clean `ACCEPT` via `/jig:do-epic` or `epic-sweep.ts --close-accepted` |
@@ -98,7 +100,7 @@ where no dispatcher runs:
 
 #### Write-permission verification across trackers
 
-On GitHub, `plugin/skills/do-item/scripts/lib/tracker/github/tracker.ts`
+On GitHub, `plugin/shared/tracker/github/tracker.ts`
 derives `CommentFact.trusted` from `authorAssociation` (`OWNER`, `MEMBER`,
 `COLLABORATOR`), which can include organization members or collaborators with
 read-only repository access. Every read that consumes an
@@ -176,7 +178,7 @@ or acceptance criteria invalidate prior verdicts.
 `newestEpicVerdict` and the new `newestEpicAcceptance` reader in
 `plugin/shared/epic-closure.ts` handle `CommentFact.editedAt` fail-closed,
 matching `commentTimes` in
-`plugin/skills/do-item/scripts/lib/epic-sweep-tracker.ts`:
+`packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts`:
 
 - A verdict comment with an unreadable timestamp or with `editedAt < createdAt`
   is rejected as invalid (never silently accepted).
@@ -226,7 +228,7 @@ matching `commentTimes` in
 
 `/jig:accept-epic <epic>` is a standalone skill under
 `plugin/skills/accept-epic/` with a deterministic helper script
-(`plugin/skills/accept-epic/scripts/accept-epic.ts`) and fresh-context review
+(`packages/harness/src/skills/accept-epic/accept-epic.ts`) and fresh-context review
 instructions (`SKILL.md`). Its canonical name is `/jig:accept-epic`, matching
 the verb-first naming of `/jig:plan-epic`, `/jig:do-epic`, and `/jig:do-item`.
 
@@ -341,7 +343,7 @@ Because of that boundary:
 
 To bridge `/jig:accept-epic` cleanly into `epic-sweep.ts` without requiring a
 synthetic `<!-- jig:epic-sweep <hash> -->` proposal comment after an acceptance
-review already ran, `plugin/skills/do-item/scripts/epic-sweep.ts` gains a
+review already ran, `packages/harness/src/skills/do-item/epic-sweep.ts` gains a
 verdict-backed mode alongside its existing `--propose` / `--accept` waiver
 sweep:
 
@@ -400,7 +402,7 @@ steps, each re-checked from fresh reads:
 #### Rejection flow and explicit re-run requests
 
 - **On `REJECT`:** `assertAuthorized`
-  (`plugin/skills/do-item/scripts/lib/epic-sweep-tracker.ts`) and the
+  (`packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts`) and the
   dispatcher both refuse closure. The tick raises a framed need
   (`cause: "epic-acceptance-rejected"`, class `reopen-or-waive`) citing the
   report link, each unmet criterion, and concrete next acts:
@@ -432,12 +434,12 @@ steps, each re-checked from fresh reads:
 
 ### Parent-status reconciliation (`reconcile_parent_status.ts`)
 
-`plugin/skills/do-item/scripts/reconcile_parent_status.ts` enforces the M9
+`packages/harness/src/skills/do-item/reconcile_parent_status.ts` enforces the M9
 closure invariant consistently for epics:
 
 - Update every `/epic-acceptance-review` reference in
   `reconcile_parent_status.ts` and
-  `plugin/skills/resolve-review-comments/__tests__/severity-mapping.test.ts` to
+  `tools/packages/harness/resolve-review-comments/severity-mapping.test.ts` to
   `/jig:accept-epic`.
 - Add an optional `acceptance?: { verdict: "ACCEPT" | "ACCEPT-WITH-FOLLOWUPS" | "REJECT" | "invalid" | null; waived: boolean }`
   field to `ReconcileInput` (populated in `lib/reconcile-answers.ts` when
@@ -501,8 +503,8 @@ In `plugin/dispatch/lib/sources/served.ts`,
     `extractable-tail` under `epicChildDisposition`. Any unread or truncated
     child fails closed and leaves the epic out of `finishedEpics`.
 - **Handle GitHub's 100-sub-issue `onePage` limit.** In
-  `plugin/skills/do-item/scripts/lib/tracker/github/reports.ts` and
-  `plugin/skills/do-item/scripts/lib/tracker/github/dispatch-source.ts`,
+  `plugin/shared/tracker/github/reports.ts` and
+  `plugin/shared/tracker/github/dispatch-source.ts`,
   replace the hard `onePage(raw.subIssues)` throw with a bounded sub-issue read
   (checking `subIssuesSummary` / paginated sub-issue count up to a fixed page
   cap) and isolate any unreadable single epic into a per-epic unplaced/failed
@@ -636,7 +638,7 @@ headroom. It writes nothing.
 #### Shared notebook library (`plugin/shared/notebook.ts`)
 
 Extract the core notebook logic from
-`plugin/skills/orchestrate/scripts/notebook.ts` into `plugin/shared/notebook.ts`,
+`packages/harness/src/skills/orchestrate/notebook.ts` into `plugin/shared/notebook.ts`,
 parameterized by:
 
 ```ts
@@ -652,7 +654,7 @@ export interface NotebookSpec {
 }
 ```
 
-- `plugin/skills/orchestrate/scripts/notebook.ts` becomes a thin CLI wrapper
+- `packages/harness/src/skills/orchestrate/notebook.ts` becomes a thin CLI wrapper
   for `{ namespace: "orchestrate", skill: "jig:orchestrate", sections: STATE_SECTIONS }`,
   preserving its exact CLI, exit codes (`0` to `4`), and
   `$JIG_HOME/orchestrate/<topic>/` layout.
@@ -674,7 +676,7 @@ coordinating session of `/jig:do-epic` may exercise the exact same standing
 grant as `/jig:orchestrate`:
 
 - Identical closed list of mechanical recoveries: `rearm` of a transiently
-  stopped re-armable drive (verified against `jig dispatch line --json` with no
+  stopped re-armable drive (verified against `main`'s release `jig dispatch line --json` with no
   needs on that PR and a fresh repo read), **Release the claim** on a stalled
   pickup with no PR and null question, and **Run it again** on a failed
   follow-up with null question.
@@ -712,7 +714,7 @@ grant as `/jig:orchestrate`:
      for idle slot capacity.
    - *Without a dispatcher:* pick the next eligible child via
      `select_execution_issue.ts` (or batch candidates via
-     `plugin/skills/work-batch/scripts/candidates.ts "<KEY>"`), guide local
+     `packages/harness/src/skills/work-batch/candidates.ts "<KEY>"`), guide local
      `/jig:do-item` or `/jig:work-batch` runs one at a time, wait for the
      person to merge, run `/jig:followup`, and note that `jig dispatch` enables
      parallel unattended execution.
@@ -725,9 +727,10 @@ grant as `/jig:orchestrate`:
      `epic-sweep.ts --close-accepted` with its content-bound scope input to
      close the epic.
    - On `ACCEPT-WITH-FOLLOWUPS`: present the tails and plan/roadmap leftovers;
-     on confirmation, run `epic-sweep.ts --settle-followups`, hand the
-     status-page cleanup to a pull request, and ensure a fresh acceptance
-     pass runs (`jig send ... accept` when the watermark did not move), as
+     on confirmation, hand the status-page cleanup to a pull request and merge
+     it before the tails are settled, run `epic-sweep.ts --settle-followups`,
+     and ensure a fresh acceptance pass runs (`jig send ... accept` when the
+     watermark did not move), as
      [Closing an `ACCEPT-WITH-FOLLOWUPS` epic](#closing-an-accept-with-followups-epic)
      describes; only that pass's clean `ACCEPT` is closed.
    - On `REJECT`: present each unmet criterion and proposed gap sub-issues for
@@ -766,7 +769,7 @@ tests, documentation, and the audit where applicable.
    `epic-acceptance-meta` registration.** Enforce repository write-permission
    checks via `plugin/shared/trusted-authors.ts` (failing closed on
    `unverifiedAuthority`) in
-   `plugin/skills/do-item/scripts/lib/tracker/github/tracker.ts` and verified
+   `plugin/shared/tracker/github/tracker.ts` and verified
    workspace write membership in Linear/Jira for verdict, waiver, claim, and
    sweep reads. Update `plugin/shared/epic-closure.ts` with `editedAt`-safe
    timestamp validation and `newestEpicAcceptance` (preserving
@@ -785,13 +788,13 @@ tests, documentation, and the audit where applicable.
    recorded GitHub/Linear/Jira responses): deterministic snapshot of epic +
    full child list + relations + comments + deterministic integration-branch
    plan/roadmap check (reusing `containsEntry` in
-   `plugin/skills/do-item/scripts/lib/epic-sweep-plan.ts`) +
+   `plugin/shared/pickup/epic-sweep-plan.ts`) +
    `manualOps`/operator-checklist check; `childWatermark` & `epicDescHash`
    computation; comment posting with `epic-acceptance-meta` + last-line
    `<!-- epic-acceptance-verdict: ... -->`; refusal to close the epic or file
    unapproved gap issues. Add `--settle-followups` and `--close-accepted` to
-   `plugin/skills/do-item/scripts/epic-sweep.ts` and
-   `plugin/skills/do-item/scripts/lib/epic-sweep-tracker.ts`, both without a
+   `packages/harness/src/skills/do-item/epic-sweep.ts` and
+   `packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts`, both without a
    synthetic sweep proposal: `--settle-followups` extracts the bound tails and
    records the bound operator steps of a verified `ACCEPT-WITH-FOLLOWUPS`
    under a person's confirmation and never closes, and `--close-accepted`
@@ -802,8 +805,8 @@ tests, documentation, and the audit where applicable.
 3. **Tighten `reconcile_parent_status.ts` and `/jig:do-item` Step 5a now that
    `/jig:accept-epic` exists.** Update `/epic-acceptance-review` →
    `/jig:accept-epic` in
-   `plugin/skills/do-item/scripts/reconcile_parent_status.ts` and
-   `plugin/skills/resolve-review-comments/__tests__/severity-mapping.test.ts`;
+   `packages/harness/src/skills/do-item/reconcile_parent_status.ts` and
+   `tools/packages/harness/resolve-review-comments/severity-mapping.test.ts`;
    add optional `acceptance` input and the `"acceptance_required"` and
    `"followups_required"` verdicts so
    epics (`parentIsEpic !== false`) return `set_status: done` strictly on a
@@ -822,7 +825,7 @@ tests, documentation, and the audit where applicable.
    complete-read (`unread.length === 0`) tail-only epics surface in
    `ServedReading.finishedEpics`, while excluding `isEpicPickup` items from
    `got.claimed`. Replace the hard `onePage` throw for >100 GitHub sub-issues
-   in `plugin/skills/do-item/scripts/lib/tracker/github/reports.ts` and
+   in `plugin/shared/tracker/github/reports.ts` and
    `dispatch-source.ts` with a bounded check that isolates single-epic failures.
    Cache finished-epic reads via `view.itemFact`, cap per-tick inspections at 5,
    restrict `epic-accept` launches to the owner host with `epic-accept-claim`
@@ -830,7 +833,7 @@ tests, documentation, and the audit where applicable.
    lease expiry, supersession by a newer `epic-accept-request`, and request
    consumption recorded in the claim before launch), add
    `jig send pickup@<owner>/<name> <EPIC> accept` (updating
-   `plugin/send/lib/verb-values.ts`, regenerating
+   `plugin/shared/send-verb-values.ts`, regenerating
    [addresses.md](../plugin/protocol/addresses.md), and updating
    `plugin/skills/operator/SKILL.md`), wire `epic-acceptance-needed` /
    `epic-acceptance-ready` / `epic-acceptance-followups` /
@@ -847,7 +850,7 @@ tests, documentation, and the audit where applicable.
    and local `LineSnapshot` (`plugin/dispatch/lib/line-store.ts`) with clean
    no-dispatcher degradation.
 6. **Extract `plugin/shared/notebook.ts`** from
-   `plugin/skills/orchestrate/scripts/notebook.ts` with namespace, skill, and
+   `packages/harness/src/skills/orchestrate/notebook.ts` with namespace, skill, and
    repo-scoped numeric key support, leaving `/jig:orchestrate` behavior
    identical.
 7. **Widen `/jig:operator` § Under a standing grant** to cover `/jig:do-epic`

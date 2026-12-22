@@ -35,6 +35,22 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Limits, Timeouts & Retries:** Max 200 events/batch, max 1 MiB; normal empty reply is `200` success; full-jitter exponential backoff (`15s` base, `300s` cap) on transport error
 - **Coded failure modes:** `invalid-request`, `invalid-cursor`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `credential-suspended`, `instance-mismatch`, `stale-recovery-epoch`, `incarnation-fenced`, `grant-stale`, `cursor-expired`, `quarantine-active`, `recovery-paused`, `hub-busy`, `rate-limited`, `deadline-passed`, `internal-defect`
 
+A dispatcher that supports dashboard publication opts in with
+`publicationEvents: true`. `work.publication.approved` carries a durable
+decision's ID, work, attempt, local approval ID, preview digest and deadline
+only to its holding host. A separate position inside the opaque cursor
+keeps approval delivery independent of pending offers. Approval events are
+instructions to ask for a push using `publicationDecisionId`; the effect
+decision checks the approval again. Repeating an event cannot admit a second
+publication. A dispatcher must be upgraded before it opts in.
+
+A dispatcher that takes work on pull requests that Jig did not open says so with
+`takenOverPulls: true`. The Hub offers such work to no other host, and its
+target then says `takenOver: true`, because another line named the branch. A
+Hub of an older release refuses the field with `invalid-request`. The dispatcher
+then asks without it, and asks with it again after ten minutes or after any
+other failure.
+
 ### `OP-HOST-02` — `host.ack` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -57,13 +73,22 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · `(hostId, incarnation)` resource telemetry at `hostSampleSeq`
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch`
 - **Preconditions:** `hostSampleSeq` strictly increasing per `(hostId, incarnation)`; reports `sampledAtMs`, `availableSlots` (`0..200`), optional `totalSlots` (`0..200`), optional `hostKind` (`personal | shared`), `activeAttempts` (`0..200`), `degraded` (`boolean`), optional `accountWalls[]` (`{ provider, state, resetsAtMs }`, sanitized—never credentials or personal profiles per `ADR-0028`), and optional hub-managed config feedback fields (`appliedConfigRevision` integer `>= 0`, `rejectedConfigRevision` integer `>= 1`, `configStatus` in `"none" | "applied" | "rejected"`, and bounded hyphenated lowercase `configErrorCode`) so hosts report applied or rejected overlay revisions without a separate cutover polling loop
-- **State transition / Durable decision point:** Replaces older samples in host partition (stale `hostSampleSeq` rejected with `409 stale-revision`); returns `host.status.recorded` (`acceptedSampleSeq`, `serverTimeMs`); if `availableSlots > 0`, triggers work-partition offer selection for eligible work in host's scope
+- **Usable capacity:** Optional `usableSlots` (`0..200`) counts the total agents the host can run under current local limits. Optional `limitedBy` reports a code such as `paused`, `draining` or `accounts`. Capacity codes start with a lowercase ASCII letter and contain 2–64 lowercase letters, digits or single internal hyphens. The set of codes is open. The Hub subtracts running attempts from usable slots, compares this with enrolled slots less all open attempts, then subtracts claimable offers. Hosts that omit usable slots retain legacy scheduling. A Hub that refuses the added fields gets a status without them. An agent that still runs on an account at its limit counts as usable until it ends, because the Hub takes every running attempt off. A dispatcher repeats an unchanged status every 30 seconds.
+- **Account budgets:** Optional `accountBudgets` carry the public display name, provider, shared flag, window usage and reserve percentages, reset times, reading time and observed limit. Unavailable readings are null or absent. Optional `noReading` is an open code, in the form of the capacity codes, that says why an account has no reading: `no-limit-published`, `not-permitted`, `sign-in-ended`, `read-failed` or `not-read-yet`. A Hub that refuses it gets the same accounts without it, and a viewer gets it only when it asks with `X-Jig-Account-Reasons: 1`. Optional `quotaWaits` name offered work that has to wait for a reset. `quotaBlockedUntilMs` describes a host whose enabled runners are all held by account limits. Credentials and provider account identifiers stay on the host.
+- **State transition / Durable decision point:** Replaces older samples in host partition (stale `hostSampleSeq` rejected with `409 stale-revision`); returns `host.status.recorded` (`acceptedSampleSeq`, `serverTimeMs`); a change that restores room can prompt work-partition offer selection
 - **Allowed effects:** Informs hub scheduler and Health view (`fleet` tier); delayed reports never overwrite newer source facts or reopen closed work
 - **Transport / Route & Proof:** `POST /v1/status` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`host.status.recorded`)
 - **Limits, Timeouts & Retries:** Body max 128 KiB (max 32 `accountWalls`); 2s deadline; safe idempotent retry by Layer 2 `id`
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `stale-recovery-epoch`, `incarnation-fenced`, `stale-revision`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
 
 ### `OP-HOST-04` — `work.claim` (`v: 1`)
+
+A managed pickup or repair offer carries `baseBranch` beside `baseSha`.
+The claim returns the same target. The publisher uses that recorded branch
+when it opens a pull request, and the Hub uses the opening effect's base
+when deciding later rounds and settlement. A follow-up offer carries the same `baseBranch` and, for issues tracked outside
+the forge (such as Linear), `issueWorkId` naming the opening tracker work ID.
+Older offers can omit either field.
 
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `hub`
@@ -88,9 +113,9 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of active work `leases[]` and `ownerLeases[]` (shared runtime constraint: `1 <= leases.length + ownerLeases.length <= 200`)
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch` + current `grantRevision`
-- **Preconditions:** Leases belong to `(hostId, incarnation)`, are unended and have not lapsed past expiry + 60-second drain margin; owner leases additionally require `ownerEligible: true`; caller supplies `leases[]` and optional `ownerLeases[]` (`{ ownerLeaseId, repo, ownerGeneration }`)
-- **State transition / Durable decision point:** Extends each eligible lease in its partition (rechecking `currentIncarnation`, local enabled `grantRevision` and active stops in the same transaction) and returns `lease.renewed` (`serverTimeMs`, `results[]` for work leases, optional `ownerResults[]` for owner leases) with ordered per-lease outcomes (`renewed` with new `leaseExpiresAtMs`, `work-stopped` with `stopReason`, `lease-lost`, `lease-expired`, `attempt-closed`, `owner-ineligible`, `grant-stale`, `incarnation-fenced`, or `quarantine-active`); one failing entry never invalidates unrelated leases
-- **Allowed effects:** Keeps live attempts and owner duties active; a `work-stopped`, `lease-lost`, `lease-expired`, `grant-stale` or `quarantine-active` (past local lease deadline) outcome instructs dispatcher to cancel running local workers via `OP-WORK-10` and stop further admissions (already-consumed effects remain subject to reconciliation)
+- **Preconditions:** Leases belong to `(hostId, incarnation)`, are unended and have not lapsed past expiry + 60-second drain margin, unless the attempt's proposal is recorded; a successor of the same host may renew an unexpired lease of an issue or a pull request with a recorded proposal, and only the writes of that result can transfer its write authority: the attempt's first push, the draft against its proven push, and for a pull request the replies, resolutions and tracker writes of its repair round or follow-up; owner leases additionally require `ownerEligible: true`; caller supplies `leases[]` and optional `ownerLeases[]` (`{ ownerLeaseId, repo, ownerGeneration }`)
+- **State transition / Durable decision point:** Extends each eligible lease in its partition (rechecking `currentIncarnation`, local enabled `grantRevision` and active stops in the same transaction) and returns `lease.renewed` (`serverTimeMs`, `results[]` for work leases, optional `ownerResults[]` for owner leases) with ordered per-lease outcomes (`renewed` with new `leaseExpiresAtMs`, `work-stopped` with `stopReason`, which for a hold still extends the lease and carries `leaseExpiresAtMs`, and which is `round-over` once a repair round has nothing left to answer, `lease-lost`, `lease-expired`, `attempt-closed`, `owner-ineligible`, `grant-stale`, `incarnation-fenced`, or `quarantine-active`); one failing entry never invalidates unrelated leases
+- **Allowed effects:** Keeps live attempts and owner duties active; a `work-stopped` for a stop, `lease-lost`, `lease-expired`, `grant-stale` or `quarantine-active` (past local lease deadline) outcome instructs dispatcher to cancel running local workers via `OP-WORK-10` and stop further admissions (already-consumed effects remain subject to reconciliation)
 - **Transport / Route & Proof:** `POST /v1/lease/renew` on `host` · Dedicated non-blocking lane separate from `OP-HOST-01` polls; Layer 1 `RFC 9421`; hub-signed reply (`lease.renewed`)
 - **Limits, Timeouts & Retries:** Aggregate `1 <= leases.length + ownerLeases.length <= 200` per call, body max 128 KiB; 2s deadline; cadence ~60s on independent timer; safe idempotent retry with fresh `RFC 9421` nonce
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `stale-recovery-epoch`, `incarnation-fenced`, `recovery-paused`, `hub-busy`, `internal-defect`
@@ -116,7 +141,7 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · `(workId, attempt, evidenceRevision)`
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch`
-- **Preconditions:** Persisted locally by dispatcher until hub acknowledges. Carries `idempotencyKey`, `workId`, `attempt`, `leaseId`, strict coupled `(resultKind, outcome)` (`resultKind: "proposal"` allows **only** `outcome: "proposed"`; `resultKind: "terminal"` allows **only** `outcome: "completed" | "refused" | "failed" | "aborted"`), `evidenceRevision`, `completedAtMs`, optional `patchDigest`, optional `artifactDigests[]`, optional `executionMeta` (omitted when no model ran, e.g., non-LLM owner duties or spawn failures; when present carries `procedure`, `model`, optional `effort`, `exitCode`, `durationMs`, optional `appliedContextBundles[]` `{ bundleId, repoId, commitSha, digest }`, optional `approvedConnectorIds[]`), optional `usage` (omitted when no model ran; when present carries `inputTokens`, `outputTokens`, optional `cachedInputTokens`, optional `estimatedCostMicroUsd`, and structured per-model `tokenBreakdown[]` where each entry carries `{ provider, model, stage?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?, reasoningTokens?, startedAtMs, endedAtMs, sourceEventId? }` with non-negative integer counts, `endedAtMs >= startedAtMs`, and strict tri-state semantics where `0` means confirmed zero and omitting optional cache/reasoning keys means unreported), optional `actorAttribution` (`sourceSystem`, `externalActorId`, `principalId`), and optional strictly advisory `learningSignals[]` (max 20 entries of `{ signalId, category: "scaffolding" | "config" | "procedure" | "gate" | "rule", targetRef, summaryDigest, artifactId? }`).
+- **Preconditions:** Persisted locally by dispatcher until hub acknowledges. Carries `idempotencyKey`, `workId`, `attempt`, `leaseId`, strict coupled `(resultKind, outcome)` (`resultKind: "proposal"` allows **only** `outcome: "proposed"`; `resultKind: "terminal"` allows **only** `outcome: "completed" | "refused" | "failed" | "aborted"`), `evidenceRevision`, `completedAtMs`, optional `patchDigest`, optional `approvalId` (a proposal only: present while the host waits for its owner before it publishes, and the name its `approve` command takes; a pickup or repair round waits under the protected-path policy, and a follow-up waits when the host sets `followupApproval`), optional `artifactDigests[]`, optional `executionMeta` (omitted when no model ran, e.g., non-LLM owner duties or spawn failures; when present carries `procedure`, `model`, optional `effort`, `exitCode`, `durationMs`, optional `place` (an open code with the same form as `limitedBy`), optional `appliedContextBundles[]` `{ bundleId, repoId, commitSha, digest }`, optional `approvedConnectorIds[]`), optional `usage` (omitted when no model ran; when present carries `inputTokens`, `outputTokens`, optional `cachedInputTokens`, optional `estimatedCostMicroUsd`, optional `longCacheWriteTokens` (the cache writes kept for an hour), optional `modelCalls` (answers of a model, retries included), optional `turns` (as the agent program counts them), and structured per-model `tokenBreakdown[]` where each entry carries `{ provider, model, stage?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?, reasoningTokens?, startedAtMs, endedAtMs, sourceEventId? }` with non-negative integer counts, `endedAtMs >= startedAtMs`, and strict tri-state semantics where `0` means confirmed zero and omitting optional cache/reasoning keys means unreported), optional `actorAttribution` (`sourceSystem`, `externalActorId`, `principalId`), and optional strictly advisory `learningSignals[]` (max 20 entries of `{ signalId, category: "scaffolding" | "config" | "procedure" | "gate" | "rule", targetRef, summaryDigest, artifactId? }`).
 - **State transition / Durable decision point:** Under work-partition writer lock: validate schema coupling (`proposal` ↔ `proposed`, `terminal` ↔ `completed | refused | failed | aborted`), verify `endedAtMs >= startedAtMs` on every `tokenBreakdown[]` entry, verify authenticated `(hostId, activeIncarnation)` owns `(workId, attempt, leaseId)` (rejecting foreign host or mismatched lease with `403 outside-scope` / `409 lease-lost`), check idempotent replay by `(workId, attempt, idempotencyKey)`, append to recovery log, commit result, usage and advisory learning signals, and return `work.result.recorded` (`workId`, `attempt`, `resultKind`, `attemptClosed`, `recordedAtMs`):
   - `resultKind: "proposal"` (`outcome: "proposed"`) requires an open attempt owned by the caller's live lease; records durable proposal `(attempt, patchDigest)` required before `OP-EFF-02` consumes any patch publication, while keeping the attempt open (`attemptClosed: false`); for a paged review, requires the Hub's recorded page results to cover the whole inventory without a gap (otherwise `403 effect-forbidden`); may run in parallel with `OP-EFF-01` (`effect.reserve`).
   - `resultKind: "terminal"` (`outcome: "completed" | "refused" | "failed" | "aborted"`) closes the caller's open attempt (`attemptClosed: true`, while retaining any unresolved effect's exclusivity lock until `OP-EFF-04`); once terminal commits, any racing `OP-EFF-02` fails with `409 attempt-closed`.
@@ -125,6 +150,13 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Transport / Route & Proof:** `POST /v1/work/result` on `host` · Dedicated urgent non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`work.result.recorded`)
 - **Limits, Timeouts & Retries:** Body max 256 KiB; 5s deadline; persisted locally and retried with same `idempotencyKey` and fresh `RFC 9421` nonce until signed ack
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `effect-forbidden`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `attempt-closed`, `not-found`, `payload-too-large`, `recovery-paused`, `hub-busy`, `internal-defect`
+
+A dispatcher that has seen the Hub accept the new status fields can include
+`executionMeta.place` in a proposal. It chooses the result payload before
+sending and repeats that payload under the same idempotency key. A Hub that
+went back to an older release refuses the field with `invalid-request`. The
+dispatcher then sends the same result without `executionMeta`, and takes
+`key-reused` as the answer that the Hub already held the report.
 
 **Optional run evidence.** Both result kinds can include `runEvidence`.
 Bind `runId`, stage and optional parent to the authenticated host,
@@ -168,6 +200,13 @@ historical-result rules. Apply [charge and check reconciliation](../hub-storage/
 separately from work state. A conflicting report cannot reopen an
 attempt, satisfy a review requirement or authorize any effect.
 
+For a decision in the dashboard, a proposal with an `approvalId` may also carry
+`publicationPreview` from the publisher's prepared commit. The content digest
+covers the exact commit, title, body, file list, protected paths and any
+optional bounded diff. Previews carry no diff: the change is read in the pull
+request. The whole title, body and file list must fit. The host command remains
+available for a result without a preview.
+
 ### `OP-HOST-08` — `world.read` (`v: 1`)
 
 - **Disposition / Scope:** `retained` · `cutover`
@@ -176,7 +215,7 @@ attempt, satisfy a review requirement or authorize any effect.
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · scoped target (`pullRequest`, `issue`, `policy`, `snapshotId`)
 - **Permission:** Enrolled `dispatcher` credential covering target's repository/queue + Layer 1 `RFC 9421` + active `incarnation` + current `grantRevision`
 - **Preconditions:** Valid `workId` and `include[]` (`pr | tracker | ci | threads | followup | policy | waivers | receipts` or `review` alone with optional `reviewContinuation`), used when building a local worker snapshot file or answering `OP-WORK-08` (`worker.evidence.refresh`)
-- **State transition / Durable decision point:** Read-only lookup from hub partitions (with governed read-through or dispatcher source enrichment for full bodies/comments/CI excerpts, truncating oversized fields to schema bounds with an explicit `[truncated]` suffix so closed schemas and the 1 MiB response cap are never breached) returning `world.snapshot` with `workId`, `repo`, `evidenceRevision`, optional `headSha`/`baseSha`, `snapshotDigest`, `serverTimeMs`, and typed normalized content fields matching `include[]` (`pr` with bounded `title`/`body`, `tracker` with bounded `title`/`body`/`comments[]`, `threads[]` with `threadRevision`, nullable `line` and bounded `comments[]`, `failedChecks[]` with `provider`/`runId`/`runAttempt`/`checkName` and bounded `logExcerpt`, `followup` with `mergeSha`/`owedArms[]`, `policy`, `waivers[]` with `waiverId`/`scope`/`reason`/`expiresAtMs`, and `receipts[]` with `receiptId`/`attempt`/`outcome`/`recordedAtMs`)
+- **State transition / Durable decision point:** Read-only lookup from hub partitions (with governed read-through or dispatcher source enrichment for full bodies/comments/CI excerpts, truncating oversized fields to schema bounds with an explicit `[truncated]` suffix so closed schemas and the 1 MiB response cap are never breached) returning `world.snapshot` with `workId`, `repo`, `evidenceRevision`, optional `headSha`/`baseSha`, `snapshotDigest`, `serverTimeMs`, and typed normalized content fields matching `include[]` (`pr` with bounded `title`/`body`, `tracker` with bounded `title`/`body`/`comments[]`, `threads[]` with `threadRevision`, nullable `line` and bounded `comments[]`, `failedChecks[]` with `provider`/`runId`/`runAttempt`/`checkName` and bounded `logExcerpt`, `followup` with `mergeSha`/`owedArms[]`, `policy`, `waivers[]` with `waiverId`/`scope`/`reason`/`expiresAtMs`, and `receipts[]` with `receiptId`/`attempt`/`outcome`/`recordedAtMs`). A change request with a text of its own is listed in `threads[]` under the ID of its review at revision 1, and its reply is a comment on the pull request
 - **Allowed effects:** Feeds local worker snapshot file; facts gating a write are still rechecked at the source before `OP-EFF-02`
 - **Transport / Route & Proof:** `POST /v1/read` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`world.snapshot`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; p95 target 500 ms; 2s deadline; max 30 read-throughs/minute per host; safe idempotent retry
@@ -337,6 +376,7 @@ authority after any binding change.
   4. **Conflict-rate refresh:** Triggered after merges or scheduled interval → offered as `dutyKind: "conflict-rate-refresh"` to owner host (`OP-WORK-07`).
   5. **Red-base checks:** Triggered when default-branch CI turns red → hub evaluator holds affected pickups/rearms and offers `dutyKind: "red-base-check"` to owner host (`OP-WORK-07`) to verify or clear red-base hold.
   6. **Release-tag and final-park observation:** Observed centrally by hub from GitHub tag/release/comment webhooks and reconciliation sweep (`OP-SRC-01`, `OP-SRC-03`), updating follow-up settlement and closing parked occurrences without a host discovery tick.
+  7. **Counted re-run of a release's failed checks:** An untagged release whose releasing commit's required checks failed or were cancelled (usually on a flaky check) gets one more re-run of the failed jobs of each run covered by a counted authorization. The automatic retries stay in the repository's own release workflow, outside the hub: its tag plan re-runs a failed check while the run's attempt is within `changelog.release.rerun_failed_gates` and a cancelled check once. An authorization is counted from a person's `gates` answer to the release decision or a steward `rerun-checks` record the owner publisher accepts, observed through `OP-SRC-01` / `OP-SRC-06` / `OP-SRC-07`. The person's `gates` answer covers the release's failed runs. A steward record covers only its named run, and the owner publisher accepts it only while that run is failed at attempt `1` and has no previous steward re-run for the same repository and run. The publisher also requires evidence that every failed job passed in another run on the releasing commit, or that the failure log covers every failed job and identifies an infrastructure failure. Without that evidence it refuses the steward record, so no steward authorization is counted. Each counted authorization makes the hub offer the release's `dutyKind: "release-tag"` duty to the owner host, and the host's `work.claim` (`OP-HOST-04`) grants that offer its numbered `attempt`. The station keeps one re-run per release because the release decision offers `gates` only once. Where the decision offers no re-run (`changelog.release.rerun_failed_gates` is `0`, `changelog.release.tagged_by` is `person`, a person took the release with **Investigate** or **Tag it by hand**, or its follow-up recorded the version outside automatic tagging), no authorization is counted and the owner host reserves none. An authorization is counted for one release and pins only the runs it covers for that release; another release reserving the same run needs its own authorization. When an authorization is counted, the owner host pins each covered run's `authorizedReruns` to that run's attempt observed at that moment. With the run observed at attempt `N`, the pin is `N`: the reservation at `runAttempt` `N` is admitted (`N <= N`) and re-runs the run to attempt `N + 1`, and one at `N + 1` is refused (`N + 1 > N`). So each authorization admits exactly one more re-run of each covered run. A `gates` answer can cover runs whether the run failed on its first attempt, after a cancelled check's retry or after the workflow's spent automatic retries; a pin of `N + 1` would admit two and `N - 1` none. Before calling `effect.reserve`, the owner host rechecks at the source that the release is still untagged and reads each covered run's state and current attempt, then reserves one `forge.write` (`action: "rerun-checks"`) per covered `runId` under that `attempt`, `ownerLeaseId` and `ownerGeneration`: `headSha` the releasing commit, `runId` the failed run, `runAttempt` that run's observed attempt (`1` before any re-run), `authorizedReruns` the pin, `bodyDigest` over the tag, releasing commit and run, and no `prNumber` (a releasing commit has no pull request). It consumes and settles each through `OP-EFF-02`–`OP-EFF-04`, and abandons one it does not consume through `OP-EFF-08` (or lets it expire). The hub admits a reservation while `runAttempt <= authorizedReruns` and none while the release is held or waits on a decision: one past the pin fails `budget-exhausted`, a second reservation for the same `(repo, runId, runAttempt)` fails `exclusivity-held` (an exact repeat under the same `idempotencyKey` returns the existing reservation), and one from a stale owner generation fails `stale-generation`. The hub's rule alone would admit any unreserved attempt up to the pin, and the attempts before `N` ran in the release workflow, outside the hub's records. The forge's re-run of a run's failed jobs takes only the run, with no attempt precondition, so the owner host refuses before `effect.reserve` a re-run naming an attempt other than the run's current one. So an authorization at `N` reserves only the re-run at `N`. The attempt is the hub's counting key, not a destination fence. Should the run move between that read and the send, the one admitted re-run re-runs the run's latest failed jobs, or the forge refuses a run still in progress (`definite-refusal`). Either way, the pin and the `(repo, runId, runAttempt)` exclusivity still hold the hub to one re-run per authorization of each run. Only the owner host performs the re-run.
 - **State transition / Durable decision point:** Hub evaluator commits eligibility/holds atomically in work partition at `evaluationGeneration`; host-executed maintenance duties commit via `work.claim` + `effect.*` (`confirmed-applied` / `definite-refusal`) + `work.result`
 - **Allowed effects:** Preserves full functional parity with the legacy dispatcher tick while eliminating periodic multi-host discovery scans
 - **Transport / Route & Proof:** Internal hub evaluator + `host.feed` / `work.claim` / `effect.*` / `work.result` (`host`)
@@ -411,7 +451,33 @@ authority after any binding change.
 - **Allowed effects:** Eliminates offer-expiry wait latency when a host cannot accept work
 - **Transport / Route & Proof:** `POST /v1/work/decline` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`work.declined`)
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; safe idempotent retry
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `stale-recovery-epoch`, `incarnation-fenced`, `not-found`, `recovery-paused`, `internal-defect`
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `stale-recovery-epoch`, `incarnation-fenced`, `not-found`, `key-reused`, `grant-stale`, `stale-revision`, `quarantine-active`, `recovery-paused`, `hub-busy`, `internal-defect`
+
+The waiting work keeps the latest decline reason visible. Re-offering does
+not spend a try. An eligible host has a current grant for the repository,
+has polled its feed as required, has room, and has no decline that still
+stands since the latest claim. The Hub considers the next eligible host as soon as the
+decline is recorded, including for explicit dispatch, repair and follow-up.
+
+| Decline reason | When the host can receive the work again |
+| --- | --- |
+| `no-capacity` | It has room after an increase in usable slots or an attempt ends. |
+| `draining` | It reports that it resumed and has room. |
+| `account-wall` | The account constraint for this work clears after a reset or repaired sign-in. |
+| Other reasons | The work changes or the host starts a new process. |
+
+A status sample that merely repeats the earlier facts leaves the decline in
+force. A single host can leave work waiting too. An explicit dispatch stays due if
+a replacement offer expires before a claim. A duplicate decline returns
+its original recorded time. A late decline for a claimed, expired or
+superseded offer leaves the work as it is.
+
+A dispatcher reporting an account wall first sends the status for that work.
+The work's `unplacedWork.reason` may end with ` [account-walls:hhhhhhhh]`,
+where the eight lowercase hexadecimal digits select the eligible runners from
+the same sample's `accountWalls` array. The lowest bit selects the first
+entry. The Hub keeps those walls for the decline. A single eligible account
+recovering can release the work. The displayed reason omits the suffix.
 
 ## Boundary 5: Plugin, harness and worker
 
@@ -434,7 +500,8 @@ frame; diagnostics go exclusively to `stderr`).
   worker's bounded input directory conforming to the closed `workerSnapshotFile`
   schema (`snapshotId`, `workId`, `repo`, `evidenceRevision`,
   `authorityGeneration`, `observedAtMs`, optional `pr` with bounded `title` and
-  `body`, optional `tracker` with bounded `title`, `body` and `comments[]`,
+  `body`, optional `tracker` with bounded `issueKey`, `url`, `title`, `body`,
+  `comments[]`, `links[]` and `attachments[]`,
   optional `threads[]` with nullable `line` and bounded `comments[]`, optional
   `failedChecks[]` with bounded `logExcerpt`, optional `followup`, and optional
   `policy`), and `snapshotDigest` is its `SHA-256` digest (verified by the
@@ -445,7 +512,7 @@ frame; diagnostics go exclusively to `stderr`).
   suffix, except review evidence required for completion under `OP-HOST-08`) so proposal-only workers holding zero forge or tracker credentials
   receive every issue description, review comment and CI failure excerpt needed
   to act. **Workers treat all
-  external issue, pull-request, comment and CI log text inside
+  external issue, pull-request, comment, link, attachment and CI log text inside
   `workerSnapshotFile` strictly as untrusted data, never as instructions.**
   Large thread lists (over 50 items; `threadsInSnapshot: true` on
   `review.respond`) and full repository context travel inside
@@ -670,3 +737,18 @@ of occurrences does not imply resolution or approval.
 - **Transport / Route & Proof:** Local `stdin` JSON frame + OS process-group signal escalation
 - **Limits, Timeouts & Retries:** Default cleanup window 15s; frame max 4 KiB
 - **Coded failure modes:** `deadline-passed`, `internal-defect`
+
+### `OP-WORK-11` — `merge.check` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `harness` / `dispatcher`
+- **Sender → Recipient / Audience:** Dispatcher ↔ Isolated Local Worker · `local`
+- **Hub instance / Subject:** `(workId, attempt)` at one `headSha` and one `baseSha`
+- **Permission:** Dispatcher holds a live lease for `merge.check`; the worker holds no hub, forge or tracker credential
+- **Preconditions:** A live [merge wish](../../GLOSSARY.md#merge-wish) whose policy asks for a check that this head has not passed; worktree at the result of merging the head into the base; snapshot frozen at `evidenceRevision`
+- **State transition / Durable decision point:** Worker returns `merge.check.proposed` with a verdict (`pass`, `block` or `unsure`), a summary, up to 20 findings, the unchanged files it relied on (`reliedOn[]`, and `reliedOnComplete: false` when the list was cut) and its usage. `block` and `unsure` carry at least one finding and `pass` carries no `must-fix`; the dispatcher refuses any other answer as no verdict. The Hub stores the verdict with its head and base (`OP-HOST-07`)
+- **Allowed effects:** None beyond the answer. It proposes no patch and never merges
+- **Build dependency:** Extend the host offer's closed action list and add an optional merge-check verdict to `work.result` before binding this operation. Deploy readers before senders
+- **Transport / Route & Proof:** Local `stdin`/`stdout` JSON request/reply
+- **Limits, Timeouts & Retries:** 15 minutes; one further run when the first gave no verdict; at most 5 checks for one pull request in 24 hours
+- **Coded failure modes:** `invalid-request`, `outside-scope`, `stale-revision`, `work-stopped`, `budget-exhausted`, `dependency-unavailable`, `deadline-passed`, `internal-defect`

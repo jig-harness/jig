@@ -64,7 +64,6 @@ EOF
 AST
 SQL
 HTTP
-DNS
 ID
 OS
 IaC
@@ -82,6 +81,7 @@ LICENSE
 ISC
 # vendor/product names
 PyYAML
+ChatGPT
 MySQL
 MariaDB
 FastAPI

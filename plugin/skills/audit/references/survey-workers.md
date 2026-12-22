@@ -11,7 +11,7 @@ audit's scratch folder.
 Write the draft record first (step 3), then slice it by survey:
 
 ```bash
-bun "<skill-dir>/scripts/record.ts" slice <scratch>/jig-audit.next.yaml --surveys <scratch>/surveys
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill audit record slice <scratch>/jig-audit.next.yaml --surveys <scratch>/surveys
 ```
 
 That writes `<scratch>/surveys/survey-01.yaml` through `survey-04.yaml`,

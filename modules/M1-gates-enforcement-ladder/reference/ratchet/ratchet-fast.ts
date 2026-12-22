@@ -21,7 +21,7 @@ import type {
 } from "./ratchet-types.ts";
 
 export interface CommandResult {
-  code: number;
+  code: number | null;
   stdout: string;
   stderr: string;
 }
@@ -90,7 +90,9 @@ export async function runAsync(
     throw new CountsError(`${cmd.join(" ")} ended before its output was read`);
   if (!end.reported)
     throw new CountsError(`${cmd.join(" ")} ended without a status`);
-  return { code: end.code, stdout: stdout.text, stderr: stderr.text };
+  // A signalled command has a numeric code here; report it as statusless.
+  const code = end.signalCode ? null : end.code;
+  return { code, stdout: stdout.text, stderr: stderr.text };
 }
 
 /** Give `tree` the head's configuration and support files. */
@@ -117,6 +119,11 @@ export function interpretCommandResult(
   parseBiome: ParseBiomeFn,
   parseTsc: ParseTscFn,
 ): Measured {
+  // Output written before a signal ended the command can parse, and undercounts.
+  if (r.code === null)
+    throw new CountsError(
+      `${c.name}: ${c.command.join(" ")} ended without a status`,
+    );
   if (c.format === "json") {
     if (r.code !== 0)
       throw new CountsError(

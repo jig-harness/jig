@@ -14,12 +14,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { exclusiveFixtureGcLock, sharedGcLock } from "../gc-lock.ts";
+import {
+  exclusiveFixtureGcLock,
+  sharedGcLock,
+} from "../../../packages/harness/src/shared/gc-lock.ts";
 import { encodeIdentity, ownIdentity } from "../liveness.ts";
-import { testFixtureRegistryRoot } from "../fixture-registry-index.ts";
+import { testFixtureRegistryRoot } from "../../../packages/harness/src/shared/fixture-registry-index.ts";
 
-const registry = import.meta.resolve("../test-fixture-registry.ts");
-const index = import.meta.resolve("../fixture-registry-index.ts");
+const registry = import.meta.resolve(
+  "../../../packages/harness/src/shared/test-fixture-registry.ts",
+);
+const index = import.meta.resolve(
+  "../../../packages/harness/src/shared/fixture-registry-index.ts",
+);
 
 test("registration at the cap retires dead entries and refuses a store of live entries", () => {
   const base = mkdtempSync(join(tmpdir(), "fixture-cap-"));
@@ -133,7 +140,9 @@ test("concurrent writers share the cap on a new store", async () => {
 test("inline retirement upgrades nested readers but never another isolate's reader", async () => {
   const base = mkdtempSync(join(tmpdir(), "fixture-cap-lock-"));
   try {
-    const lock = import.meta.resolve("../gc-lock.ts");
+    const lock = import.meta.resolve(
+      "../../../packages/harness/src/shared/gc-lock.ts",
+    );
     const source = join(base, "reader.ts");
     writeFileSync(
       source,

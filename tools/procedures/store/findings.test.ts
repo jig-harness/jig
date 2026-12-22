@@ -91,7 +91,7 @@ describe("finding status", () => {
     const incomplete: Record<string, unknown>[] = [
       { source: "historical-replay" },
       { coverage: "partial", gap: "no workflow" },
-      { scope: "progress_review.other" },
+      { scope: "receipts_other" },
       { revision: "c0" },
       { probes: [{ probe: "omission", result: "pass", evidence: ["R"] }] },
       {

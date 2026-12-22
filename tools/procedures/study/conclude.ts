@@ -1,7 +1,7 @@
 /** The steps after a run: taking the grades, once, and writing the report. */
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
+import { byCodeUnit } from "../../../plugin/shared/code-unit-order.ts";
 import {
   attempt,
   failed,

@@ -1,0 +1,646 @@
+import { mergePublisherOperations } from "./merge-publisher.ts";
+import { mergeWishOperations } from "./merge-wishes.ts";
+import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm/sql";
+import {
+  addedPartitionKind,
+  digestBytes,
+  entryDigest,
+  failure,
+  success,
+  synchronousValue,
+} from "../recovery-log/integrity.ts";
+import type {
+  AppendRecoveryEntry,
+  RecoveryFailureCode,
+  RecoveryPurgeMarker,
+  RecoveryResult,
+} from "../recovery-log/port.ts";
+import {
+  changed,
+  contention,
+  type Decision,
+  HubStorageError,
+  type ListenerStorageConfig,
+  type Mutate,
+  type Queries,
+  orderedPartitions,
+  readHead,
+  refuse,
+  readQuery,
+  storageFailure,
+  storedInteger,
+  unchanged,
+} from "./connection.ts";
+import { claimOperations } from "./claim.ts";
+import { controlOperations, storedViewerRequest } from "./control.ts";
+import { directoryOperations } from "./directory.ts";
+import { effectOutcomeOperations } from "./effect-outcomes.ts";
+import { effectOperations } from "./effects.ts";
+import { evidenceOperations } from "./evidence.ts";
+import { grantStale } from "./replay.ts";
+import { requestReasonOperations } from "./request-reason.ts";
+import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
+import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
+import { feedOperations } from "./feed.ts";
+import { accountBudgetOperations } from "./account-budgets.ts";
+import { accountUseOperations } from "./account-use.ts";
+import { hostOperations } from "./host.ts";
+import { connectorWriter } from "./connector-write.ts";
+import { connectorScanOperations, inventoryOperations } from "./inventory.ts";
+import {
+  enrolledHostOperations,
+  insertNonce,
+  type RequestNonce,
+} from "./hosts.ts";
+import { joinOperations } from "./joins.ts";
+import { measurementOperations } from "./measurement/index.ts";
+import { modelPerformanceOperations } from "./measurement/model-performance.ts";
+import { purgedThrough } from "./purged.ts";
+import { hostCapacityStorage } from "./host-capacity.ts";
+import { hostLoadOperations } from "./host-load.ts";
+import { lapseOperations } from "./lapse.ts";
+import { leaseOperations } from "./lease.ts";
+import {
+  hostGrantMatches,
+  type CheckedHost,
+  quarantineState,
+} from "./records.ts";
+import {
+  advanceHead,
+  applyPurgeMarkers,
+  appliedEntry,
+  checkpoint,
+  diagnose,
+  encodeDecision,
+  insertPartition,
+  type FailureContext,
+  type HubRecoveryOptions,
+  readPosition,
+  recoverDatabase,
+} from "./recover.ts";
+import { rolloutFileOperations } from "./rollout-files.ts";
+import { rolloutHandoverOperations } from "./rollout-handover.ts";
+import { rolloutHostOperations } from "./rollout-switch.ts";
+import { rolloutOperations } from "./rollout.ts";
+import { followupOfferOperations } from "./followup-offers.ts";
+import { offerOperations } from "./offers.ts";
+import { outboundOperations } from "./outbound.ts";
+import { roundOfferOperations } from "./round-offers.ts";
+import { takeOverOperations } from "./take-over-pull.ts";
+import { pickupOperations } from "./pickups.ts";
+import { repoHoldLabelOperations } from "./repo-hold-labels.ts";
+import { operatorOperations } from "./operator-resolution.ts";
+import { publicationDecisionOperations } from "./publication-decisions.ts";
+import { resultOperations } from "./result.ts";
+import { settlementOperations } from "./settlement.ts";
+import { sourceBatchOperations } from "./source-batch.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import { pullReadinessOperations } from "./pull-readiness.ts";
+import { sourceGapOperations } from "./source-gaps.ts";
+import { sourceListingOperations } from "./source-listing.ts";
+import { sourceReadOperations } from "./source-reads.ts";
+import {
+  heldSources,
+  sourceBindingOperations,
+  sourceBindingReads,
+} from "./source-bindings.ts";
+import { sourceOperations } from "./source.ts";
+import { deliveryRepairOperations } from "./delivery-repair.ts";
+import { viewerOperations } from "./viewers.ts";
+import { workOperations } from "./work.ts";
+import { workItemOperations } from "./work-items.ts";
+
+interface MutationConfig {
+  readonly retryKey?: string;
+  /** Evaluated after a decision that appends, so it can name what that created. */
+  readonly evidence?: () => AppendRecoveryEntry["evidence"];
+}
+
+type Refused = Extract<Decision, { ok: false }>;
+
+export type RecoveryMutation = <Result extends Decision>(
+  partition: string,
+  alsoLock: readonly string[],
+  decide: (db: Queries, opId: string) => Result,
+  config?: MutationConfig,
+) => Promise<Result | Refused>;
+
+/** Purge one object's evidence unless `settled` already answers the caller. */
+export type RecoveryPurge = (
+  marker: RecoveryPurgeMarker,
+  settled: (db: Queries) => Decision | undefined,
+) => Promise<Decision>;
+
+function coordinatorWriter(
+  connection: Extract<
+    Awaited<ReturnType<typeof recoverDatabase>>,
+    { ok: true }
+  >["value"],
+  options: HubRecoveryOptions,
+  now: () => number,
+) {
+  const { db, sqlite, reader, fence, capture, writes, run: file } = connection;
+  const listeners = new Set<() => void>();
+  let turn = Promise.resolve();
+  let pending = 0;
+  let paused = false;
+  let disposed = false;
+  // Kept here, because another Hub on the same database writes its own there.
+  let recorded = appliedEntry(db);
+
+  function close() {
+    reader.close();
+    sqlite.close();
+  }
+
+  function finish() {
+    try {
+      if (sqlite.inTransaction) sqlite.run("ROLLBACK");
+    } catch (error) {
+      pause(error);
+    } finally {
+      pending -= 1;
+      if (disposed && pending === 0) close();
+    }
+  }
+
+  /** Decisions and signatures take the one writer in arrival order. A caller
+   * that waited sees the outcome of everything ahead of it, including a pause. */
+  async function exclusively<T>(run: () => Promise<T>): Promise<T> {
+    const previous = turn;
+    const next = Promise.withResolvers<void>();
+    turn = next.promise;
+    pending += 1;
+    await previous;
+    try {
+      return await run();
+    } finally {
+      finish();
+      next.resolve();
+    }
+  }
+
+  function ownsPosition() {
+    const position = readPosition(db);
+    if (
+      !position ||
+      Number(position.fence) !== fence.coordinatorFenceToken ||
+      Number(position.epoch) !== fence.recoveryEpoch
+    ) {
+      pause("stale-fence");
+      return undefined;
+    }
+    if (!file.unchanged()) {
+      pause("database-replaced");
+      return undefined;
+    }
+    return position;
+  }
+
+  /** Pauses for good, and reports why once: callers that find the same cause
+   * while the first one is pausing add nothing. A cause that concerns no single
+   * entry names the last decision this Hub recorded. */
+  function pause(reason?: unknown, context?: FailureContext) {
+    const first = !paused;
+    paused = true;
+    if (first && reason !== undefined)
+      diagnose(options.onFailure, reason, context ?? recorded);
+    return refuse("recovery-paused");
+  }
+
+  /** Another start moved the fence, or the log is no longer the one this run
+   * writes. An unavailable log can come back, so it pauses nothing here. */
+  function pauseForGood(code: RecoveryFailureCode) {
+    if (code === "stale-fence" || code === "invalid-anchor-evidence")
+      pause(code);
+  }
+
+  function write<Result extends Decision>(
+    decide: (
+      position: NonNullable<ReturnType<typeof readPosition>>,
+      /** Names the entry to report if the write fails from here on. */
+      beginDurableWrite: (entry: FailureContext | undefined) => void,
+    ) => Promise<Result>,
+  ): Promise<Result | Refused> {
+    return exclusively<Result | Refused>(async () => {
+      if (paused || disposed) return refuse("recovery-paused");
+      let durable: { entry: FailureContext | undefined } | undefined;
+      try {
+        sqlite.run("BEGIN IMMEDIATE");
+        const position = ownsPosition();
+        if (!position) return refuse("recovery-paused");
+        return await decide(position, (entry) => {
+          durable = { entry };
+        });
+      } catch (error) {
+        // Once the independent store may have changed, close before releasing
+        // the local lock. A new coordinator must verify the outcome.
+        if (durable) return pause(error, durable.entry);
+        const blocked = contention(error);
+        if (blocked && !blocked.ok) return blocked;
+        throw storageFailure(error);
+      }
+    });
+  }
+
+  function lockedHead(partition: string, alsoLock: readonly string[]) {
+    for (const key of orderedPartitions([partition, ...alsoLock])) {
+      if (!readHead(db, key)) return undefined;
+    }
+    return readHead(db, partition);
+  }
+
+  const mutate: RecoveryMutation = (partition, alsoLock, decide, config) =>
+    write(async (position, beginDurableWrite) => {
+      const local = lockedHead(partition, alsoLock);
+      if (!local) return refuse("missing-partition");
+      const previous = checkpoint(local);
+      const opId = randomUUID();
+      const serial = storedInteger(
+        Number(position.serial) + 1,
+        "next recovery serial",
+        1,
+      );
+      const seq = storedInteger(previous.seq + 1, "next partition sequence", 1);
+      const changes = capture(partition);
+      const outcome = decide(db, opId);
+      if (!outcome.ok || !outcome.changed) return outcome;
+      const payload = changes();
+      const feedChange = feedChangeOf(writes(partition, payload));
+      const evidence = config?.evidence?.();
+      const request: AppendRecoveryEntry = {
+        ...fence,
+        partition,
+        expectedPrevSeq: previous.seq,
+        expectedPrevDigest: previous.digest,
+        opId,
+        version: 1,
+        retryKey: config?.retryKey ?? null,
+        decidedTransition: encodeDecision({ serial, opId: position.op_id }),
+        payload,
+        payloadDigest: digestBytes(payload),
+        ...(evidence ? { evidence } : {}),
+      };
+      const expected = entryDigest({ ...request, seq });
+      const entry = { partition, seq };
+      beginDurableWrite(entry);
+      const confirmed = await options.log.append(request);
+      if (!confirmed.ok) return pause(confirmed.code, entry);
+      if (
+        confirmed.value.seq !== seq ||
+        confirmed.value.digest !== expected ||
+        disposed
+      )
+        return pause("unverified-append", entry);
+      advanceHead(db, partition, confirmed.value, opId);
+      db.run(
+        sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
+      );
+      recordFeedChange(db, serial, feedChange);
+      file.commit();
+      recorded = entry;
+      for (const decided of listeners) decided();
+      return outcome;
+    });
+
+  function sign<T>(
+    emit: () => T,
+    host?: Omit<CheckedHost, "nowMs">,
+  ): Promise<RecoveryResult<T> | typeof grantStale> {
+    return exclusively<RecoveryResult<T> | typeof grantStale>(async () => {
+      if (paused || disposed) return failure("unavailable");
+      try {
+        sqlite.run("BEGIN IMMEDIATE");
+        if (!ownsPosition()) return failure("stale-fence");
+        const frame = await options.log.withCurrentFence(fence, () => {
+          if (!file.unchanged()) pause("database-replaced");
+          if (paused || disposed) return failure("unavailable");
+          if (
+            host &&
+            !hostGrantMatches(db, "work", {
+              ...host,
+              nowMs: now(),
+            })
+          )
+            return grantStale;
+          return synchronousValue(emit);
+        });
+        if (!frame.ok) pauseForGood(frame.code);
+        return frame.ok ? frame.value : frame;
+      } catch (error) {
+        diagnose(options.onFailure, error, recorded);
+        return failure("unavailable");
+      }
+    });
+  }
+
+  /** Whether this writer can still decide: it was not paused or disposed, its
+   * file was not replaced, and the independent log still holds its fence. A
+   * fence another start moved or a replaced log pauses it, so the next
+   * decision is refused without a trial. */
+  async function ready(): Promise<boolean> {
+    if (paused || disposed) return false;
+    if (!file.unchanged()) {
+      pause("database-replaced");
+      return false;
+    }
+    const held = await options.log.withCurrentFence(fence, () => true);
+    if (!held.ok) pauseForGood(held.code);
+    return held.ok && !paused && !disposed;
+  }
+
+  const purge: RecoveryPurge = (marker, settled) =>
+    write(async (_position, beginDurableWrite) => {
+      const answer = settled(db);
+      if (answer) return answer;
+      if (purgedThrough(db, marker.objectId) >= marker.throughRevision)
+        return unchanged;
+      // A marker is no log entry, so a failure names where its effect stands.
+      const entry = appliedEntry(db, "work");
+      beginDurableWrite(entry);
+      const erased = await options.log.purgeEvidence(fence, marker);
+      if (!erased.ok) return pause(erased.code, entry);
+      if (disposed) return pause();
+      applyPurgeMarkers(db, [marker]);
+      file.commit();
+      return changed;
+    });
+
+  /** The independent log creates the partition first. If this process stops
+   * before its own commit, the next recovery copies the partition. */
+  function addPartition(partition: string): Promise<Decision> {
+    return write(async (_position, beginDurableWrite) => {
+      if (!addedPartitionKind(partition))
+        throw new HubStorageError(
+          "invalid-input",
+          "expected a Hub host, repository or tracker partition",
+        );
+      if (readHead(db, partition)) return unchanged;
+      // The partition's empty head, before its first entry.
+      const entry = { partition, seq: 0 };
+      beginDurableWrite(entry);
+      const added = await options.log.addPartition(fence, partition);
+      if (!added.ok) return pause(added.code, entry);
+      if (disposed) return pause();
+      insertPartition(db, partition);
+      file.commit();
+      return changed;
+    });
+  }
+
+  /** Commit a request nonce before the request may act. */
+  async function recordNonce(
+    nonce: RequestNonce,
+  ): Promise<"recorded" | "reused" | "unavailable"> {
+    const stored = await write<Decision>(async () => {
+      if (!insertNonce(db, nonce, now())) return unchanged;
+      file.commit();
+      return changed;
+    });
+    if (!stored.ok) return "unavailable";
+    return stored.changed ? "recorded" : "reused";
+  }
+
+  /** Commit rows that follow from what is decided, after every decision ahead
+   * of them. The log does not hold them, and a restore does not need them. */
+  async function keepDerived<T>(
+    run: (db: Queries) => T,
+  ): Promise<{ ok: true; changed: true; value: T } | Refused> {
+    return await write(async () => {
+      const value = run(db);
+      file.commit();
+      return { ok: true, changed: true, value };
+    });
+  }
+
+  /** Hear of every committed decision until the returned function is called. A
+   * listener only notes it: it runs while the decision's caller still waits. */
+  function onDecision(decided: () => void): () => void {
+    listeners.add(decided);
+    return () => listeners.delete(decided);
+  }
+
+  /** End the run after the decisions ahead of it. One more commit and its
+   * number in the independent log then tell this database from every copy that
+   * was made while the run served. A failure leaves what a crash leaves. */
+  async function stop() {
+    if (disposed) return;
+    await exclusively(async () => {
+      try {
+        sqlite.run("BEGIN IMMEDIATE");
+        if (!ownsPosition()) return;
+        const ended = await options.log.recordRun(fence, file.commit());
+        if (!ended.ok) pause(ended.code);
+      } catch (error) {
+        pause(error);
+      } finally {
+        paused = true;
+      }
+    });
+    dispose();
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (pending === 0) close();
+  }
+
+  return {
+    mutate,
+    sign,
+    purge,
+    addPartition,
+    recordNonce,
+    keepDerived,
+    onDecision,
+    serving: () => !paused && !disposed,
+    ready,
+    stop,
+    [Symbol.dispose]: dispose,
+  };
+}
+
+/** Open authority only after a successful fence advance and complete replay. */
+export async function recoverHubStorage(
+  config: ListenerStorageConfig,
+  options: HubRecoveryOptions,
+) {
+  const recovered = await recoverDatabase(config, options);
+  if (!recovered.ok) return recovered;
+  const connection = recovered.value;
+  const { read, fence, anchorHeads } = connection;
+  const now = options.now ?? Date.now;
+  const writer = coordinatorWriter(connection, options, now);
+  const held = heldSources(fence.recoveryEpoch, config.registrySources);
+  const mutate: Mutate<Promise<Decision>> = writer.mutate;
+  // A recovered Hub claims by request key, so the unkeyed claim is left out.
+  const { claimWork: _unkeyed, ...work } = workOperations(read, mutate, now);
+  // Object.assign keeps its types up to three sources, so combine in groups.
+  const directory = directoryOperations(read, mutate, now);
+  const intake = Object.assign(
+    directory,
+    Object.assign(
+      sourceOperations(read, mutate),
+      deliveryRepairOperations(read, mutate, now),
+      sourceBindingReads(read),
+      sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
+    ),
+    Object.assign(
+      hostOperations(mutate, now),
+      accountBudgetOperations(read),
+      accountUseOperations(read),
+    ),
+  );
+  const sources = Object.assign(
+    intake,
+    sourceReadOperations(read, mutate, now),
+    Object.assign(
+      sourceItemOperations(read),
+      sourceListingOperations(read),
+      Object.assign(sourceGapOperations(read), pullReadinessOperations(read)),
+    ),
+    Object.assign(
+      inventoryOperations(read, mutate),
+      outboundOperations(read, mutate),
+    ),
+  );
+  const connector = connectorWriter(writer.mutate, now);
+  const connectors = Object.assign(
+    sources,
+    sourceBatchOperations(connector),
+    connectorScanOperations(connector),
+  );
+  const decisions = Object.assign(
+    work,
+    Object.assign(
+      claimOperations(writer.mutate, now, held),
+      offerOperations(writer.mutate, read, now, held),
+      resultOperations(writer.mutate, now),
+      Object.assign(
+        pickupOperations(writer.mutate, read, now),
+        roundOfferOperations(writer.mutate, read, now, held),
+        Object.assign(
+          followupOfferOperations(writer.mutate, read, now, held),
+          takeOverOperations(writer.mutate, read, now, held),
+        ),
+        Object.assign(
+          leaseOperations(writer.mutate, now),
+          lapseOperations(writer.mutate, now),
+        ),
+      ),
+    ),
+    controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
+      diagnose(options.onFailure, failure, appliedEntry(read, "work")),
+    ),
+  );
+  const load = hostLoadOperations(read, now);
+  const { feedAskedAt } = load;
+  const rollouts = Object.assign(
+    rolloutFileOperations(writer.mutate, now),
+    rolloutOperations(writer.mutate, read, feedAskedAt, now),
+    Object.assign(
+      rolloutHostOperations(writer.mutate, read, feedAskedAt, now),
+      rolloutHandoverOperations(writer.mutate, feedAskedAt, now),
+    ),
+  );
+  const hosts = Object.assign(
+    joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
+    Object.assign(
+      enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
+      viewerOperations(writer.mutate, read, now),
+    ),
+    Object.assign(
+      workItemOperations(read, now),
+      feedOperations(read, writer.keepDerived),
+      Object.assign(
+        load,
+        rollouts,
+        hostCapacityStorage(read, writer.mutate, fence.recoveryEpoch, now),
+      ),
+    ),
+    {
+      onDecision: writer.onDecision,
+      recordNonce: writer.recordNonce,
+      propagateGrant: (subject: string) =>
+        propagateGrant(directory, subject, now),
+      resumeGrants: () => resumeGrants(directory, now),
+    },
+  );
+  const effects = Object.assign(
+    effectOperations(
+      writer.mutate,
+      read,
+      fence.instanceId,
+      writer.sign,
+      now,
+      config.pickupLabels,
+    ),
+    Object.assign(
+      settlementOperations(writer.mutate, read, fence.instanceId, now),
+      effectOutcomeOperations(writer.mutate, now),
+      operatorOperations(writer.mutate, read, now),
+    ),
+    evidenceOperations(
+      writer.mutate,
+      read,
+      options.log,
+      fence,
+      writer.purge,
+      writer.serving,
+    ),
+    requestReasonOperations(
+      read,
+      options.log,
+      fence,
+      writer.purge,
+      writer.serving,
+      (db, requestId) => storedViewerRequest(db, requestId, now()),
+    ),
+  );
+  const measured = measurementOperations(
+    writer.mutate,
+    read,
+    writer.purge,
+    now,
+  );
+  return success(
+    Object.assign(
+      connectors,
+      Object.assign(
+        decisions,
+        effects,
+        measured,
+        modelPerformanceOperations(read, now),
+      ),
+      Object.assign(
+        hosts,
+        repoHoldLabelOperations(writer.mutate, read),
+        Object.assign(
+          publicationDecisionOperations(writer.mutate, read, now),
+          mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
+          mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),
+        ),
+        {
+          addPartition: writer.addPartition,
+          serving: writer.serving,
+          partitionHead: (partition: string) => readHead(read, partition),
+          /** The committed quarantine state at the storage clock. */
+          quarantine: () => readQuery(() => quarantineState(read, now())),
+          fence,
+          sign: writer.sign,
+          ready: writer.ready,
+          stop: writer.stop,
+          anchorHeads,
+          [Symbol.dispose]: writer[Symbol.dispose],
+        },
+      ),
+    ),
+  );
+}
+
+export type RecoveredHubStorage = Extract<
+  Awaited<ReturnType<typeof recoverHubStorage>>,
+  { ok: true }
+>["value"];

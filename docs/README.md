@@ -6,18 +6,8 @@ the same fact drifts apart in several places and nobody can say which copy
 to trust. This is Jig's own form of
 [M4](../modules/M4-docs-governance/README.md).
 
-## Hub documentation
-
-Start with [Hub architecture and access](architecture/hub.md) to identify
-the system and trace a pull request. Use [Operating the Hub](runbooks/hub.md)
-for enrollment, access changes and outage diagnosis. See
-[recovery log choices](runbooks/hub.md#choose-a-recovery-log) for the
-integration build. The
-[managed migration](runbooks/hub.md#switch-to-managed-automation) and
-[recovery procedure](runbooks/hub.md#recover-managed-work) describe the
-hosted design.
-
-## Repository documents
+For the hosted Hub on `hub-1.0`, see [Hub architecture and access](architecture/hub.md)
+and [Operating the Hub](runbooks/hub.md).
 
 This folder holds:
 

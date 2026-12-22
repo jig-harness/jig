@@ -11,7 +11,6 @@
  * after is one wait that flickered, not two: within `reopenMs` the second
  * joins the first and the reopening is counted.
  */
-import type { NeedCause } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import type { ClosedBy, Episode, Family, Interval } from "./episodes.ts";
 import { lastStarting } from "./intervals.ts";
 import type { TimedRow } from "./rows.ts";
@@ -35,7 +34,7 @@ export const OPERATIONS_CAUSES = [
   "probe-floor",
   "state-storage",
   "dispatch-local-settings",
-] as const satisfies readonly NeedCause[];
+] as const;
 
 const OPERATIONS: ReadonlySet<string> = new Set(OPERATIONS_CAUSES);
 

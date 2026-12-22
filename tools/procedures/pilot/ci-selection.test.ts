@@ -253,16 +253,21 @@ describe("an answer that is refused leaves the check's report as it was", () => 
     );
 });
 
-/** Directories that no catalog of this repository holds, so each is a gap of its own whatever the installed one says. */
-const STRAY = ["a", "b", "c", "d", "e"].map((name) => `stray-${name}/`);
+/**
+ * Directories that no catalog of this repository holds, so each is a gap of its
+ * own whatever the installed one says. Each adds a finding to the one request,
+ * which also carries the installed workflow's test steps, so the count leaves
+ * the workflow room to gain a step.
+ */
+const STRAY = ["a", "b", "c"].map((name) => `stray-${name}/`);
 
 /** A change to files of several areas and of none, under this repository's own catalog and workflow as they are installed. */
 function ownRules(): Comparison {
   const installed = (path: string) => readFileSync(join(ROOT, path), "utf8");
   return routedChange(
     {
-      "plugin/skills/drive-pr/scripts/drive.ts": EDIT,
-      "plugin/skills/drive-pr/scripts/drive.test.ts": EDIT,
+      "packages/harness/src/skills/drive-pr/drive.ts": EDIT,
+      "packages/harness/src/skills/drive-pr/drive.test.ts": EDIT,
       "plugin/skills/drive-pr/SKILL.md": "# Drive\n",
       "plugin/shared/example.ts": EDIT,
       "design/example.md": "# Design\n",
@@ -281,9 +286,13 @@ function ownRules(): Comparison {
 confinedTest(
   "a change across this repository's areas, with several gaps, fits in one request",
   async () => {
+    const before = server.requests.length;
     const result = await replay(await frozen("S", ownRules()), {});
     const { findings } = checkOf(result);
     expect(findings.map(({ scope }) => scope)).toEqual(STRAY);
+    expect(server.requests.length, JSON.stringify(result.judge)).toBe(
+      before + 1,
+    );
     const { message, bytes } = lastRequest();
     expect(message.case).toBe("S");
     expect(bytes).toBeLessThan(MOST_BYTES);

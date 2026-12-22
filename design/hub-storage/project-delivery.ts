@@ -2,6 +2,7 @@
 // whose inputs are missing, incomplete or disputed is null, never zero.
 import type { Database } from "bun:sqlite";
 import { isRecord } from "../../lib/record.ts";
+import { EVENT_FAMILIES } from "./families.ts";
 import { chargeKey, pullId } from "./fold-delivery.ts";
 import { disputeKey, type Hub } from "./replay-delivery.ts";
 
@@ -101,14 +102,15 @@ type Latest = ReturnType<typeof latest>[number];
 type Attempt = [string, number];
 
 /** The pulls a scope revision requires, as `repo#number`. */
-const pullsOf = (row: Latest | undefined) =>
-  (
-    (row?.d.requiredPulls ?? []) as {
-      forgeId: string;
-      repo: string;
-      prNumber: number;
-    }[]
-  ).map((pull) => pullId(pull.forgeId, pull.repo, pull.prNumber));
+const pullList = (pulls: unknown) =>
+  (Array.isArray(pulls) ? pulls : [])
+    .filter(isRecord)
+    .map((pull) =>
+      pullId(String(pull.forgeId), String(pull.repo), Number(pull.prNumber)),
+    )
+    .sort(byCodeUnit);
+const pullsOf = (row: { d: Record<string, unknown> } | undefined) =>
+  pullList(row?.d.requiredPulls);
 
 /** What every projection step shares: the hub, its settings and helpers. */
 interface View {
@@ -548,7 +550,7 @@ function acceptanceOf(
     one<string>(
       db,
       `SELECT json_extract(body,'$.disposition') FROM event_record
-        WHERE p='work' AND family='published-verdict' AND entity=? AND revision=?`,
+        WHERE p='work' AND family='${EVENT_FAMILIES["published-verdict"].name}' AND entity=? AND revision=?`,
       String(row.work_id),
       Number(row.d.evidenceRevision),
     ) === "accepted";
@@ -558,18 +560,26 @@ function acceptanceOf(
     .at(-1);
   if (!verdict) return null;
   // The verdict names the evidence revision it saw; the hub's own offer
-  // record says which scope revision that evidence carried.
-  const [scope, revision] =
+  // record says which scope revision, criteria digest and pulls it carried.
+  const [scope, revision, criteriaDigest, requiredPulls] =
     db
-      .query(`SELECT json_extract(body,'$.scope'), json_extract(body,'$.revision') FROM event_record
-        WHERE p='work' AND family='offered-scope' AND entity=? AND revision=?`)
+      .query(`SELECT json_extract(body,'$.scope'), json_extract(body,'$.revision'),
+        json_extract(body,'$.criteriaDigest'), json_extract(body,'$.requiredPulls')
+        FROM event_record
+        WHERE p='work' AND family='${EVENT_FAMILIES["offered-scope"].name}' AND entity=? AND revision=?`)
       .values(String(verdict.work_id), Number(verdict.d.evidenceRevision))[0] ??
     [];
+  const offered =
+    typeof requiredPulls === "string"
+      ? JSON.parse(requiredPulls)
+      : requiredPulls;
   return {
     coversCurrentScope:
       current !== undefined &&
       scope === current.d.eventId &&
-      revision === current.revision,
+      revision === current.revision &&
+      criteriaDigest === current.d.criteriaDigest &&
+      JSON.stringify(pullList(offered)) === JSON.stringify(pullsOf(current)),
     minute: minute(Number(verdict.occurred_ms)),
     completedAtMs: Number(verdict.occurred_ms),
   };

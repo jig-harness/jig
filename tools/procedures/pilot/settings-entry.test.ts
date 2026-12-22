@@ -314,28 +314,28 @@ describe("a row with words beside its default and meaning", () => {
 
 test("rows in the form this repository writes them are read", () => {
   const rows = table(
-    "| `progress_review.enabled` | `false`; runs the host's progress review on each owned repository. A repository whose epic label does not read leaves that source missing |",
-    "| `progress_review.every` | `6h`; how long after the last review the next scheduled one is due: a positive duration such as `90m` or `6h` |",
-    "| `steward.enabled` | `false`; enables the host's [steward](skills/steward/README.md). A record a person took is never read |",
-    "| `steward.every` | none; still read as a duration, so a file that sets it keeps loading, and ignored. A pass starts when the backlog holds a member no earlier pass saw |",
+    "| `receipts` | `false`; enable collection of old receipts |",
+    "| `receipts_days` | 30; positive days to retain receipts; each kind's latest receipt is always kept |",
+    "| `hour` | 4; local hour (0–23) for the daily scheduled run |",
+    "| `legacy.every` | none; still read as a duration, so a file that sets it keeps loading, and ignored. A pass starts when the backlog holds a member no earlier pass saw |",
   );
   const read = (name: string) => {
     const { default: stated, ignored } = readEntry(rows, name);
     return { stated, ignored };
   };
-  expect(read("progress_review.enabled")).toEqual({
+  expect(read("receipts")).toEqual({
     stated: { kind: "literal", value: false },
     ignored: "not-stated",
   });
-  expect(read("progress_review.every")).toEqual({
-    stated: { kind: "literal", value: "6h" },
+  expect(read("receipts_days")).toEqual({
+    stated: { kind: "literal", value: 30 },
     ignored: "not-stated",
   });
-  expect(read("steward.enabled")).toEqual({
-    stated: { kind: "literal", value: false },
+  expect(read("hour")).toEqual({
+    stated: { kind: "literal", value: 4 },
     ignored: "not-stated",
   });
-  expect(read("steward.every")).toEqual({
+  expect(read("legacy.every")).toEqual({
     stated: { kind: "none" },
     ignored: "stated",
   });

@@ -15,7 +15,7 @@ import {
   parkCauses,
   stopKey,
   wantOf,
-} from "../pr-labels/blocked.ts";
+} from "../../../packages/harness/src/shared/pr-labels/blocked.ts";
 
 const JIRA_KEY = "(?<!\\w)ENG-\\d+(?!\\w)";
 const GITHUB_KEY = "(?<![\\w&#])#[1-9]\\d*(?!\\w)";

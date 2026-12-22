@@ -15,7 +15,7 @@ import {
   answerStateWords,
   answerView,
   optionNumbers,
-} from "../decision-card.ts";
+} from "../../../packages/harness/src/shared/decision-card.ts";
 
 const opt = (name: string, recommended = false) => ({ name, recommended });
 

@@ -1,0 +1,156 @@
+/// <reference path="./schema-assets.d.ts" />
+// Versioned local Hub schema. The independent recovery log has its own store.
+import { Database } from "bun:sqlite";
+import { strict as assert } from "node:assert";
+import authority from "./migrations/0001_authority.sql" with { type: "text" };
+import inventory from "./migrations/0002_inventory.sql" with { type: "text" };
+
+import recovery from "./migrations/0003_recovery.sql" with { type: "text" };
+
+import origin from "./migrations/0004_origin.sql" with { type: "text" };
+
+import measurement from "./migrations/0005_measurement.sql" with {
+  type: "text",
+};
+
+import revokedEffects from "./migrations/0006_revoked_effects.sql" with {
+  type: "text",
+};
+
+import mergeWishes from "./migrations/0007_merge_wishes.sql" with {
+  type: "text",
+};
+
+import rollouts from "./migrations/0008_rollouts.sql" with { type: "text" };
+
+import {
+  BACKUP_APPLICATION_ID,
+  HUB_APPLICATION_ID,
+  HUB_SCHEMA_VERSION,
+} from "./version.ts";
+
+// Preserved versioned steps: an upgrade adds a new file and never edits an
+// earlier one, so each predecessor keeps the baseline it was released with.
+const migrations = [
+  authority,
+  inventory,
+  recovery,
+  origin,
+  measurement,
+  revokedEffects,
+  mergeWishes,
+  rollouts,
+];
+
+const ROLLOUT_TABLES = [
+  "rollout_audit",
+  "rollout_handover",
+  "rollout_switch",
+  "rollout_inventory",
+  "rollout_revocation",
+  "rollout_transition",
+  "rollout_manifest",
+  "rollout_state",
+] as const;
+
+/** The version whose release can open a database that `withoutRollouts` left. */
+export const BEFORE_ROLLOUTS = 7;
+
+/** Take the empty rollout tables away again, so that the release before them
+ * opens this database. A row in one is also in the recovery log, which that
+ * release cannot repeat, so then nothing is changed and the table is named. */
+export function withoutRollouts(db: Database): string | undefined {
+  const used = ROLLOUT_TABLES.find((table) =>
+    db.query(`SELECT 1 FROM ${table} LIMIT 1`).get(),
+  );
+  if (used) return used;
+  for (const table of ROLLOUT_TABLES) db.exec(`DROP TABLE ${table}`);
+  assert(
+    schema(db) === expectedSchemas()[BEFORE_ROLLOUTS - 1],
+    "Hub schema mismatch",
+  );
+  db.exec(`PRAGMA main.user_version = ${BEFORE_ROLLOUTS}`);
+  return undefined;
+}
+
+function schema(db: Database) {
+  return JSON.stringify(
+    db
+      .query(
+        "SELECT type,name,sql FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name",
+      )
+      .values(),
+  );
+}
+
+// Compare the actual definitions, including partial indexes and triggers, before
+// trusting a version stamp. Each baseline comes from the preserved steps.
+let expected: string[] | undefined;
+
+function expectedSchemas(): readonly string[] {
+  if (expected !== undefined) return expected;
+  using db = new Database(":memory:");
+  expected = migrations.map((sql) => {
+    db.exec(sql);
+    return schema(db);
+  });
+  return expected;
+}
+
+export function requireHubSchema(
+  db: Database,
+  applicationId = HUB_APPLICATION_ID,
+) {
+  const id = db.query("PRAGMA main.application_id").values()[0]?.[0];
+  const version = Number(db.query("PRAGMA main.user_version").values()[0]?.[0]);
+  assert(Number(id) === applicationId, "foreign SQLite database");
+  // A backup may be older than this program. Its restore upgrades it.
+  assert(
+    version === HUB_SCHEMA_VERSION ||
+      (applicationId === BACKUP_APPLICATION_ID &&
+        version >= 1 &&
+        version < HUB_SCHEMA_VERSION),
+    "unsupported Hub schema version",
+  );
+  assert(schema(db) === expectedSchemas()[version - 1], "Hub schema mismatch");
+}
+
+export function migrateHub(
+  db: Database,
+  beforeCommit?: () => void,
+  applicationId = HUB_APPLICATION_ID,
+) {
+  const expected = expectedSchemas();
+  db.exec("PRAGMA foreign_keys = ON");
+  db.transaction(() => {
+    const id = db
+      .query<{ application_id: number }, []>("PRAGMA main.application_id")
+      .get()?.application_id;
+    const version = db
+      .query<{ user_version: number }, []>("PRAGMA main.user_version")
+      .get()?.user_version;
+    if (
+      id === 0 &&
+      version === 0 &&
+      !db.query("SELECT 1 FROM main.sqlite_schema LIMIT 1").get()
+    ) {
+      db.exec(`PRAGMA main.application_id = ${HUB_APPLICATION_ID}`);
+    } else {
+      assert(id === applicationId, "foreign SQLite database");
+      assert(
+        version && version >= 1 && version <= migrations.length,
+        `unsupported Hub version ${version}`,
+      );
+      assert(schema(db) === expected[version - 1], "Hub schema mismatch");
+    }
+    for (const sql of migrations.slice(version)) db.exec(sql);
+    assert(
+      schema(db) === expected[migrations.length - 1],
+      "Hub schema after migration mismatch",
+    );
+    if (version !== migrations.length) {
+      db.exec(`PRAGMA main.user_version = ${migrations.length}`);
+      beforeCommit?.();
+    }
+  }).immediate();
+}

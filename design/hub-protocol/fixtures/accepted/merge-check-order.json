@@ -1,0 +1,28 @@
+{
+  "kind": "merge.check",
+  "v": 1,
+  "id": "ord-mc-1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 5,
+    "authorityGeneration": 7,
+    "repo": "acme/app",
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "snapshot": {
+      "mode": "file-ref",
+      "snapshotDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "evidenceRevision": 82,
+      "snapshotRef": "snapshots/w7-r82.json"
+    },
+    "execution": {
+      "workspaceRef": "worktrees/w7-a5",
+      "outputDir": "artifacts/w7-a5",
+      "procedure": "merge-check",
+      "model": "claude-opus-5-5",
+      "deadlineAtMs": 1765901500000
+    },
+    "publicationMode": "proposal-only"
+  }
+}

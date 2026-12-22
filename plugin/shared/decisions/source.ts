@@ -7,9 +7,8 @@ export interface SourcedClaim {
 }
 
 export type Json = Record<string, unknown>;
-export const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const COMMIT = /^[0-9a-f]{7,40}$/;
-export const SIMPLE_ID = /^[A-Za-z0-9]{1,8}$/;
+const SIMPLE_ID = /^[A-Za-z0-9]{1,8}$/;
 
 export class Checker {
   readonly problems: string[] = [];

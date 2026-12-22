@@ -1,0 +1,10 @@
+{
+  "kind": "merge.withdraw",
+  "v": 1,
+  "id": "mx-1",
+  "payload": {
+    "workId": "w7",
+    "requestId": "req-mw-1",
+    "idempotencyKey": "withdraw:req-mw-1"
+  }
+}

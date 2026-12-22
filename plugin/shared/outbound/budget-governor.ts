@@ -464,7 +464,7 @@ function carriedBalance(
  * refills continuously, what has refilled since that reading (`readAt`, else
  * the record's `observedAt`), up to its limit.
  */
-export function windowHolds(
+function windowHolds(
   w: BudgetWindow,
   observedAt: number,
   now: number,

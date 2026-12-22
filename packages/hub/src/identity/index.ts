@@ -1,0 +1,100 @@
+// Scope: who may talk to one recovered Hub instance: the proofs its listeners
+// ask of hosts and viewers, the handlers of the identity and effect requests,
+// and the administration that only the server's own account reaches.
+import { effectAdministration } from "../effects/administration.ts";
+import { mergePublisherHandler } from "../effects/merge-publisher-handlers.ts";
+import {
+  availablePublisher,
+  proofOf,
+} from "../storage/merge-publisher-proof.ts";
+import { effectHandlers } from "../effects/handlers.ts";
+import { administration } from "./administration.ts";
+import type { HubHandler } from "../server/types.ts";
+import { controlHandlers, type RepositoryOfWork } from "../work/controls.ts";
+import {
+  rolloutHostHandlers,
+  type RolloutOptions,
+} from "../rollout/host-handlers.ts";
+import { hostStatusHandlers } from "../work/host-status.ts";
+import { mergeHandlers, type MergeOptions } from "../work/merge-handlers.ts";
+import { resultHandlers } from "../work/results.ts";
+import { hostAuth } from "./authentication.ts";
+import { type HubIdentityOptions, identityContext } from "./context.ts";
+import { hostHandlers } from "./hosts.ts";
+import { joinHandlers } from "./joins.ts";
+import { viewerAdministration } from "./viewer-administration.ts";
+import { viewerHandlers } from "./viewer-handlers.ts";
+import { viewerSessions } from "./viewer-sessions.ts";
+import { leaseHandlers, type OfferedTarget } from "../work/leases.ts";
+import { worldHandlers } from "../work/world.ts";
+
+export interface HubHandlerOptions extends HubIdentityOptions {
+  /** Without it no viewer can see a work item, so none can stop one. */
+  readonly repositoryOf?: RepositoryOfWork;
+  readonly merge?: MergeOptions;
+  /** What an offer asks for. Without it this Hub grants no claim. */
+  readonly offeredTarget?: (offerId: string) => OfferedTarget | undefined;
+  /** Without it this Hub takes part in no rolling upgrade. */
+  readonly rollout?: RolloutOptions | undefined;
+}
+
+export async function createHubIdentity({
+  repositoryOf = () => undefined,
+  offeredTarget = () => undefined,
+  merge,
+  rollout,
+  ...options
+}: HubHandlerOptions) {
+  const context = identityContext(options);
+  const viewers = await viewerSessions(context);
+  const { feed, auth } = viewerHandlers(context, viewers);
+  const controls: Readonly<Record<string, HubHandler>> = controlHandlers(
+    context,
+    viewers,
+    repositoryOf,
+  );
+  const mergeOptions: MergeOptions = {
+    repositories: merge?.repositories ?? [],
+    readiness: ({ repoId }, nowMs, epoch, db) => ({
+      identityReady: availablePublisher(repoId, nowMs, epoch, db),
+    }),
+    isolatedHost: (host, nowMs, epoch, db) =>
+      proofOf(db, host, nowMs, epoch) !== undefined,
+    ...merge,
+  };
+  const merges: Readonly<Record<string, HubHandler>> = mergeHandlers(
+    context,
+    viewers,
+    mergeOptions,
+  );
+  return {
+    auth: { ...hostAuth(context), ...viewers.auth },
+    handlers: {
+      host: {
+        ...joinHandlers(context),
+        ...hostHandlers(context),
+        ...rolloutHostHandlers(context, rollout),
+        ...leaseHandlers({ ...context, offeredTarget }),
+        ...effectHandlers(context),
+        "merge.send": mergePublisherHandler(context, mergeOptions),
+        ...resultHandlers(context),
+        ...hostStatusHandlers(context),
+        ...worldHandlers(context),
+      },
+      auth: { ...auth, ...controls, ...merges },
+      feed: { ...feed, ...controls, ...merges },
+    },
+    administration: {
+      ...administration(context),
+      ...viewerAdministration(context, viewers),
+      ...effectAdministration(context),
+    },
+    viewers,
+    /** What a joining host pins before its first request. */
+    keyFingerprint: context.hubKeyFingerprint,
+  };
+}
+
+export type Administration = Awaited<
+  ReturnType<typeof createHubIdentity>
+>["administration"];

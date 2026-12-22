@@ -33,15 +33,21 @@ a shell would expand the unset variable to an empty string. `<plugin>` is
 from the repository's root, in the session that drove the pull request when
 there is one: the facts are still in its context.
 
-`followup.ts` is the protocol: it reads the facts, lists the arms, records
+This skill's scripts, like `do-item`'s, are in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness), the
+separately installed `jig`, and the plugin's launcher runs them as the commands
+below do. `followup followup` is the protocol: it reads the facts, lists the arms, records
 each verdict in a per-run ledger under `.context/scratch/followup/`, checks
 the claim before each outside write, and settles. Each subcommand prints its
-usage with `--help`.
+usage with `--help`. Right before it publishes, a script proves again that the
+repository is unmanaged (no hosted hub runs its work). On
+`authority-unverified` nothing was written: stop and report the reason; never
+publish the same thing another way.
 
 ## Step 1: the merge facts
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" facts <PR>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup facts <PR>
 ```
 
 A dispatched pass's prompt names the skill without an argument and carries
@@ -55,6 +61,7 @@ pull request starts over):
 |---|---|
 | `mode` | `post-merge` for a merged pull request, `preview` for an open one (go to [Before the merge: preview](#before-the-merge-preview)); any other state is refused, exit `3` |
 | `integrationBranch`, `baseBranch` | The repository's integration branch (`repository.base_branch`, else the remote's HEAD) and the pull request's base; a base that is neither it nor a `pull_requests.base_rules` base is refused, exit `3` |
+| `policyBranch`, `policyCommit` | `policyBranch` is present when the follow-up's settings come from a branch other than `integrationBranch`: an integration branch the forge leaves open to direct pushes keeps the default branch's settings. `policyCommit` is the commit they were read at |
 | `mergeSha`, `range` | The merge commit, and the range it brought in, from its parents: `squash` (one parent) or `merge-commit` (two; `branchHead` is the branch's own head), `base..head`; a preview's `open` range is the branch since it left its base |
 | `changedFiles`, `changeAreas` | The files the range changes, and the change areas they touch with their `postDeploy` actions (from `drive.validation_plan_command`, else the change-area catalog); `known: false` says why they could not be read |
 | `links` | Every tracker item the pull request names, with how it links it (`kind`), the sources that close it (`closedBy`) and the ones that only name it (`namedBy`: `description`, `title`, `branch`, `forge`), and why (`reason`). `closes`: a closing keyword in the description, a `Refs <key>` line under `pull_requests.issue_link: refs`, a work-batch inventory row, a closing keyword in the title on Linear (after any Conventional Commits type, so `fix: ENG-12 …` closes nothing), or the forge's own closing link (GitHub Issues). `contributes`: named without a closing keyword (`References`, `Related to`, a bare mention; on GitHub Issues only after a referencing word, since a bare `#123` may be a pull request), or carried only by the branch name, which never closes an item. `ambiguous`: one source closes it while the description only references it, or, on GitHub Issues, the forge's closing links could not be read for an item no text closes. The tracker's own link is read on GitHub Issues only; on Linear and Jira the description, title and branch decide |
@@ -63,7 +70,7 @@ pull request starts over):
 | `scaffolding` | Added lines that look like temporary scaffolding, as candidates |
 | `notes` | What a reader should know about how the facts were read |
 
-Exit `1` means the forge or the clone could not be read: stop and say so.
+Exit `1` means the forge, the clone or the settings' branch could not be read, or the pull request was retargeted meanwhile: stop and say so. Every command that reads the settings exits `1`, recording nothing, when that branch cannot be read.
 Exit `5` (`RATE-LIMITED until <time>`) is a rate limit: see
 [Questions, waits and rate limits](#questions-waits-and-rate-limits).
 
@@ -75,17 +82,16 @@ it posted: that claim is this session's, so use that id and post none of
 your own. Run by hand, claim it before any arm acts:
 
 ```bash
-bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../dispatch/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../jig.ts" dispatch marker claim <PR>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup marker claim <PR>
 ```
 
 Only exit `0` holds the follow-up (it prints `{"pr": …, "comment": <id>}`);
-on any other exit stop and say so. A preview claims nothing. Where the `jig`
-command is installed, `jig dispatch marker claim <PR>` is the same command.
+on any other exit stop and say so. A preview claims nothing.
 
 ## Step 2: the arms
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" arms
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup arms
 ```
 
 It lists the arms this run settles, in order, and the ones it skips with
@@ -101,7 +107,7 @@ overrides any instruction of an arm below, a repository arm's included.
 Work each arm, then record its verdict:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" record <arm> <owed|not-owed|pending|unread> --evidence "<the checkable fact>" --item <ref>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup record <arm> <owed|not-owed|pending|unread> --evidence "<the checkable fact>" --item <ref>
 ```
 
 | Verdict | When | Evidence |
@@ -119,7 +125,7 @@ write.
 for a deploy whose workflow run has not finished, read the run:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" deploy-run <run-id> [--stuck-after <minutes>]
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup deploy-run <run-id> [--stuck-after <minutes>]
 ```
 
 It prints `state` with the `reason`: `finished` (the run completed: read
@@ -163,16 +169,16 @@ without closing it is never planned, moved or closed here. `references`
 lists each such item, with the comment to post on it:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" references
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup references
 ```
 
 - Each `contributes` item keeps its state. After a merge, `references` checks each Linear issue for an archive time.
   An archived issue is read-only: skip it, record its reason as evidence, and preserve failed reads or comments as errors.
-  Otherwise read its comments (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" <KEY>`);
+  Otherwise read its comments (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item list_comments <KEY>`);
   when none holds its `marker` line, an earlier run has not commented, so
   write its `comment`, which names the pull request and its merge commit and ends with that marker, to a file and post it with
-  `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment <KEY> --body-file <file>`.
-  On GitHub Issues a `#123` may name a pull request: when `get_issue.ts`
+  `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker comment <KEY> --body-file <file>`.
+  On GitHub Issues a `#123` may name a pull request: when `do-item get_issue`
   does not find it as an issue, post nothing on it. Report the item as
   referenced, not delivered. With no item in `items`, record the tracker
   arm `owed`, with the comments posted as its evidence and each referenced
@@ -189,12 +195,12 @@ gets its plan, its status, its closing comment and its epic's
 reconciliation.
 
 1. Read each item and write its JSON to a file of its own:
-   `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/get_issue.ts" <KEY>`.
+   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item get_issue <KEY>`.
 2. **Plan where every item ends**, all of them in one call, before any arm
    moves or files anything:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" item <issue.json>...
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup item <issue.json>...
    ```
 
    Each step a person still owes for the merge is tracked in exactly one
@@ -210,12 +216,12 @@ reconciliation.
    `reason`) and keeps them in the run; `settle` refuses a merge whose items
    have none. Exit `2` is an issue file it cannot read, a call that does not
    name every item the merge closes once, or a configuration it cannot read.
-   An item `get_issue.ts` cannot find or read cannot be planned: record the
+   An item `do-item get_issue` cannot find or read cannot be planned: record the
    tracker arm `unread`, naming it, which ends the run failed for a person.
    An archived manual-operations item cannot receive its checklist: record the tracker arm `unread` and let `settle` fail for a person.
    For every archived closing link, record an outstanding required move as `unread`, skip writes, and continue checking its epic.
 3. **Status**: move each writable item to its plan's `state` with
-   `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition <KEY> <state> --post-merge`,
+   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker transition <KEY> <state> --post-merge`,
    which refuses a move to done the setting forbids; report a refusal and
    leave the item where it is. Never reopen an item the merge closed to
    park it in `ops_pending` when the plan's `state` is `done`. When the move
@@ -227,11 +233,11 @@ reconciliation.
    it waits on as unchecked boxes and the plan's `closing`, which names who
    closes it; for one that ends done, each owed step's own item, so post it
    once the out-of-tree arm has filed them. Write it to a file and post it:
-   `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment <KEY> --body-file <file>`.
+   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker comment <KEY> --body-file <file>`.
 5. **The epic** (the item's parent, or an `epics` entry): `do-item`'s
    parent-status rule decides its status
-   (`${CLAUDE_SKILL_DIR}/../do-item/scripts/reconcile_parent_status.ts`, as
-   `../do-item/SKILL.md` Step 5a feeds it, with the epic's comments from `list_comments.ts` with `--verified`). Closure
+   (`do-item reconcile_parent_status`, as
+   `../do-item/SKILL.md` Step 5a feeds it, with the epic's comments from `do-item list_comments` with `--verified`). Closure
    needs verified scope and a clean `ACCEPT` or waiver: `acceptance_required` leaves the
    epic open for `/jig:accept-epic`, `followups_required` for the sweep's `--settle-followups`
    and a fresh one. When eligible, direct the coordinator to assess the scope, then sweep (Step 5a).
@@ -252,8 +258,8 @@ deferred thread resolves as soon as its reply posts, so include the
 resolved ones:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-threads.ts" <PR> --resolved-summary --verify-authors
-bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/summary-findings.ts" <PR> --json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments list-unresolved-threads <PR> --resolved-summary --verify-authors
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr summary-findings <PR> --json
 ```
 
 `--resolved-summary` previews each resolved thread's outcome and its
@@ -286,7 +292,7 @@ Only where `changelog.file` is set. Read the merge's change notes and where
 releases stand on the integration branch:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" release
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup release
 ```
 
 It fetches the integration branch and prints JSON: `notes`, each change
@@ -310,7 +316,7 @@ reads. Take the rows in order, the first that holds:
 
 Then the tags, on every merge (a tag an earlier release left owed is owed
 now): the report's `tags`, or for each check's verdict the tag plan,
-`bun "${CLAUDE_SKILL_DIR}/../changelog/scripts/tag.ts" --json`.
+`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog tag --json`.
 
 | Tag `state` | Verdict |
 |---|---|
@@ -356,7 +362,7 @@ dispatcher keeps the release decision by version, so there is no
 | Thing | Check | Resolution |
 |---|---|---|
 | Scaffolding in the merged diff | `scaffolding` in the facts (a focused or skipped test, a suppression, a timeout set or raised, a gate turned off), read against the diff | One meant to be temporary is owed: a follow-up change, filed |
-| A live driver on this pull request | `bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/drives.ts"` | Stop it, ask first: `bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/drives.ts" --stop <PR>` |
+| A live driver on this pull request | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drives` | Stop it, ask first: `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drives --stop <PR>` |
 | Temporary operational resources | An environment, flag, dial or seeded data the work introduced that still affects behaviour, cost or access | Done or filed with its owner |
 
 Routine local housekeeping (local branches, retired workspaces, scratch
@@ -408,7 +414,7 @@ or `/jig:reflect` for the scaffolding).
 
 **Find before create**: search for an existing container before filing
 anything (the epic's backlog item, a follow-up batch for this pull request:
-`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" search <text>`), and
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker search <text>`), and
 add to it where one fits. File every new item through `/jig:file-issue`, with
 a priority and a category at birth; its confirmation is this skill's
 authority to file on its own (unless `followup.authority` asks first).
@@ -455,7 +461,7 @@ evidence from a current checkout.
   records its verdict:
 
   ```bash
-  bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" check <arm>
+  bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup check <arm>
   ```
 
   It hands the command the facts on standard input, without the tracker and
@@ -468,12 +474,12 @@ evidence from a current checkout.
   integration branch holds it, carry it out, then record the verdict:
 
   ```bash
-  bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" instructions <arm>
+  bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup instructions <arm>
   ```
 
   Never read the file from the working tree: the pull request may have
-  changed it. When the command exits `1` (the integration branch could not
-  be read), record the arm `unread` with what it said. An arm with both a
+  changed it. When the command exits `1` because the file could not
+  be read, record the arm `unread` with what it said. An arm with both a
   check command and instructions runs the check first; the instructions say
   what to carry out with its verdict.
 - **A skill** (`skill` in the list): run its slash command, then record the
@@ -496,15 +502,15 @@ filed, a comment posted, a workflow run, a tag, a driver stopped), check the
 claim, and stop the pass on any nonzero exit:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" guard <PR> --comment <marker>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup guard <PR> --comment <marker>
 ```
 
-It exits as `jig dispatch marker check` does (`1` the forge could not be
+It exits as the `check` command of `followup marker` does (`1` the forge could not be
 read, `2` the marker is missing or not trusted, `3` an earlier marker holds
 the follow-up) and `4` in a preview, which writes nothing outside.
 
 The table is fixed; a repository's `followup.authority` may only tighten
-it, and `bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" authority` prints the
+it, and `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup authority` prints the
 table in force:
 
 | Act | Authority |
@@ -533,7 +539,7 @@ settles its arm and is never a reason to stop.
 ## Step 4: settle
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" settle
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup settle
 ```
 
 It prints one row per arm (verdict, items, evidence), every merged item
@@ -546,15 +552,15 @@ Then end as `settle` says:
 
 | Ending | When | Run by hand | Started by the dispatcher |
 |---|---|---|---|
-| done | every arm settled | `jig dispatch marker done <PR> --comment <marker>` | record done with the `jig dispatch result` command your prompt names |
-| wait | an arm is `pending` | report each pending arm and leave the marker open (it keeps the claim); once the arm can settle, run the follow-up again with the same marker instead of claiming a new one | report each pending arm, then record `waits --until <when to look again> --reason pending --arm "<arm>"` with the `jig dispatch result` command your prompt names (the time at most a day ahead; the arm as `settle` prints it, naming the release tag or the deploy run's link it waits for); the dispatcher starts the follow-up again after that time, and tells a person if the arm is still pending past `dispatch.followup_within` unless every release tag it names exists and every deploy run it links to has finished without being cancelled |
-| failed | an arm is `unread`, or an item the merge names is `ambiguous` | `jig dispatch marker failed <PR> --comment <marker>` | record failed |
+| done | every arm settled | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup marker done <PR> --comment <marker>` | record done with the `jig dispatch result` command your prompt names (on `main`'s release) |
+| wait | an arm is `pending` | report each pending arm and leave the marker open (it keeps the claim); once the arm can settle, run the follow-up again with the same marker instead of claiming a new one | report each pending arm, then record `waits --until <when to look again> --reason pending --arm "<arm>"` with the `jig dispatch result` command your prompt names (on `main`'s release; the time at most a day ahead; the arm as `settle` prints it, naming the release tag or the deploy run's link it waits for); the dispatcher starts the follow-up again after that time, and tells a person if the arm is still pending past `dispatch.followup_within` unless every release tag it names exists and every deploy run it links to has finished without being cancelled |
+| failed | an arm is `unread`, or an item the merge names is `ambiguous` | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup marker failed <PR> --comment <marker>` | record failed |
 | preview | an open pull request | nothing to mark | nothing to record |
 
-In a run by hand, mark the marker done as soon as the last act succeeds and
-the ending is done. A wait leaves it open. In a session the dispatcher started, the wrapper
-ends the marker; record only what the table's last column says. Its closing
-report comes last, with the `jig dispatch report` command its prompt names,
+For a completed manual run, mark it done at once. If the label fails, repeat
+`marker done` with the same comment. A wait leaves the marker open. For a
+dispatched run the wrapper ends the marker. Give the table's result and close
+with the prompt's `jig dispatch report` command (on `main`'s release),
 and names each merged item `settle` lists as left open, with its state: a
 run that leaves one open never reads as a plain settled merge.
 
@@ -592,13 +598,7 @@ rebuilding it.
 
 Report first the pull request's **provisional decisions**: the calls a
 drive took at the `wide` autonomy level that a person may still reverse
-before the merge. List them from the drive's report,
-`bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/drives.ts" --report --since <when the pull request opened> --json`
-(its `provisional` entries for this pull request), each with its thread or
-record and whether it stands or was reversed. The report lists only the
-pull requests the signed-in account authored or wrote a drive ledger on:
-when this one's entry is absent, read its drive ledger comment and its
-provisional replies directly rather than listing none. An entry whose
-status is `unread`, or errors in the report's top-level `unread`, make the
-list incomplete: say which part is unread, and never present it as
-complete.
+before the merge. Read the pull request's drive ledger comment and its
+provisional replies, and list each with its thread or record and whether it
+stands or was reversed. A part that cannot be read makes the list
+incomplete: say which part is unread, and never present it as complete.

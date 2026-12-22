@@ -2,8 +2,8 @@ import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import type {
   GhApi,
   GhResult,
-} from "../../../../plugin/skills/changelog/scripts/github-rules.ts";
-import { gitEnv } from "../../../../plugin/skills/changelog/scripts/notes-dir.ts";
+} from "../../../../packages/harness/src/skills/changelog/github-rules.ts";
+import { gitEnv } from "../../../../plugin/shared/changelog/notes-dir.ts";
 
 /** When each live operation signal's deadline falls, on `performance.now()`. */
 const dues = new WeakMap<AbortSignal, number>();

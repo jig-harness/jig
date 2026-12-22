@@ -28,7 +28,7 @@ import {
   recordRunTab,
   tabState,
   runTabEnv,
-} from "../orca-tabs.ts";
+} from "../../../packages/harness/src/shared/orca-tabs.ts";
 import { type ProcessRow, processTable } from "../process-table.ts";
 
 const SHELL = 4242;
@@ -625,7 +625,10 @@ describe.skipIf(
     const closer = Bun.spawn(
       [
         process.execPath,
-        join(import.meta.dir, "..", "orca-tabs.ts"),
+        join(
+          import.meta.dir,
+          "../../../packages/harness/src/shared/orca-tabs.ts",
+        ),
         "close",
         "term_old",
         String(run.pid),
@@ -675,7 +678,10 @@ describe.skipIf(
       const closer = Bun.spawnSync(
         [
           process.execPath,
-          join(import.meta.dir, "..", "orca-tabs.ts"),
+          join(
+            import.meta.dir,
+            "../../../packages/harness/src/shared/orca-tabs.ts",
+          ),
           "close",
           "term_old",
           String(run.pid),
@@ -725,7 +731,10 @@ describe.skipIf(
       const closed = Bun.spawnSync(
         [
           process.execPath,
-          join(import.meta.dir, "..", "orca-tabs.ts"),
+          join(
+            import.meta.dir,
+            "../../../packages/harness/src/shared/orca-tabs.ts",
+          ),
           "close",
           "term_old",
           String(run.pid),

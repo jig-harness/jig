@@ -7,12 +7,25 @@
 // - local `bun run gates` and nightly runs still run `bun run packages` when
 //   JIG_GATES_SKIP_PACKAGES is unset.
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { repoFiles } from "../lib/files.ts";
 import { isRecord } from "../lib/record.ts";
 import { load } from "../lib/vendor/js-yaml.mjs";
+import {
+  PACKAGE_SHARDS,
+  validateWorkflowShards,
+} from "../tools/packages/ci-shards.ts";
+import { requiredRetryCases } from "../tools/packages/hub-retry-cases.ts";
 import { planChange, validDocument } from "./change-areas.ts";
 import { gateRun, SKIP_PACKAGES_ENV } from "./gates.ts";
 import { fileReader, runnableTests } from "./test-reach.ts";
@@ -39,9 +52,7 @@ test("root test discovery leaves package replay tests to the package gate", () =
 
 test("change-area planning selects packages for package and toolchain edits, not docs", () => {
   const doc = validDocument(ROOT);
-  const tracked = repoFiles(ROOT);
-  const read = fileReader(ROOT);
-  for (const file of [
+  const packageChanges = [
     "packages/app/src/display.ts",
     "packages/protocol/src/index.ts",
     "packages/boundaries.json",
@@ -49,15 +60,27 @@ test("change-area planning selects packages for package and toolchain edits, not
     "package.json",
     "bun.lock",
     "lib/cli.ts",
-  ]) {
-    const planned = planChange([file], doc, tracked, read);
-    expect(planned.areas).toContain("packages");
-  }
-  for (const file of [
+  ];
+  const otherChanges = [
     "design/plan.md",
     "README.md",
     "plugin/skills/audit/SKILL.md",
-  ]) {
+  ];
+  // Use the live catalog with a representative inventory. Each plan walks
+  // its inventory, and each path here needs an independent selection.
+  const tracked = [
+    ...packageChanges,
+    ...otherChanges,
+    "bunfig.toml",
+    "scripts/test.ts",
+    "tools/packages/hub-viewer-cli.test.ts",
+  ];
+  const read = fileReader(ROOT);
+  for (const file of packageChanges) {
+    const planned = planChange([file], doc, tracked, read);
+    expect(planned.areas).toContain("packages");
+  }
+  for (const file of otherChanges) {
     const planned = planChange([file], doc, tracked, read);
     expect(planned.areas).not.toContain("packages");
   }
@@ -127,7 +150,18 @@ test("gates.yml runs the workspace packages in their own cached job and skips th
   ])
     expect(key).toContain(part);
 
-  expect(steps.some((step) => step.run === "bun run packages")).toBe(true);
+  const packagesStep = steps.find((step) =>
+    String(step.run ?? "").includes("bun run packages"),
+  );
+  expect(packagesStep).toBeDefined();
+  const stepEnv = isRecord(packagesStep?.env) ? packagesStep.env : {};
+  expect(stepEnv.EVENT_NAME).toBe("$" + "{{ github.event_name }}");
+  expect(stepEnv.BEFORE_SHA).toBe("$" + "{{ github.event.before }}");
+  // A pull request compares with the first parent of the merge it checks out,
+  // as the area resolver does, not with a branch name that can move.
+  expect(String(packagesStep?.run)).toContain(
+    'if [ "$EVENT_NAME" = pull_request ]; then\n  bun run packages --base HEAD^1\nelif',
+  );
 
   const gatesJob = wf.jobs.gates;
   expect(gatesJob?.needs).toContain("packages");
@@ -141,6 +175,165 @@ test("gates.yml runs the workspace packages in their own cached job and skips th
   );
 });
 
+// The step's script runs for real against a scratch repository, with `bun`
+// replaced by a recorder, so each arm is checked by what it does: the
+// arguments `bun run packages` receives, and whether a previous tip that cannot
+// be compared with fails the step before anything runs. The script is bash and
+// the recorder a bash file, so these tests run where bash is the shell, not on
+// the Windows nightly.
+const posixOnly = test.skipIf(process.platform === "win32");
+function packagesStepRun(): string {
+  const wf = load(
+    readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
+  ) as { jobs: Record<string, Job> };
+  const step = stepsOf(wf.jobs.packages).find(
+    (candidate) => candidate.name === "Run package boundary checks",
+  );
+  expect(typeof step?.run).toBe("string");
+  return String(step?.run);
+}
+
+type Tips = { first: string; head: string; rewritten: string };
+
+function runPackagesStep(
+  env: Record<string, string>,
+  beforeSha?: (tips: Tips) => string,
+): {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  bunCalls: string[];
+  tips: Tips;
+} {
+  const dir = mkdtempSync(join(tmpdir(), "jig-packages-step-"));
+  try {
+    const repo = join(dir, "repo");
+    const bin = join(dir, "bin");
+    const log = join(dir, "bun.log");
+    mkdirSync(repo);
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "bun"),
+      '#!/usr/bin/env bash\necho "$*" >> "$BUN_LOG"\n',
+      { mode: 0o755 },
+    );
+    // Global and system configuration (signing, hooks) must not reach the
+    // scratch repository's commits.
+    const scratch = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.invalid",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.invalid",
+    };
+    const gitIn = (cwd: string, ...args: string[]): string => {
+      const result = Bun.spawnSync(["git", ...args], {
+        cwd,
+        env: scratch,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(result, 0, `git ${args.join(" ")}`);
+      return result.stdout.toString().trim();
+    };
+    const git = (...args: string[]): string => gitIn(repo, ...args);
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "first");
+    const first = git("rev-parse", "HEAD");
+    git("commit", "-q", "--allow-empty", "-m", "second");
+    const head = git("rev-parse", "HEAD");
+    git("checkout", "-q", "-b", "rewritten", first);
+    git("commit", "-q", "--allow-empty", "-m", "rewritten");
+    const rewritten = git("rev-parse", "HEAD");
+    git("checkout", "-q", "main");
+    const result = Bun.spawnSync(["bash", "-c", packagesStepRun()], {
+      cwd: repo,
+      env: {
+        ...scratch,
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+        BUN_LOG: log,
+        ...env,
+        ...(beforeSha
+          ? { BEFORE_SHA: beforeSha({ first, head, rewritten }) }
+          : {}),
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const calls = existsSync(log)
+      ? readFileSync(log, "utf8").trim().split("\n")
+      : [];
+    return {
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+      bunCalls: calls,
+      tips: { first, head, rewritten },
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const NO_TIP = "0000000000000000000000000000000000000000";
+
+posixOnly(
+  "the packages step compares a pull request with the first parent of its merge",
+  () => {
+    const run = runPackagesStep({
+      EVENT_NAME: "pull_request",
+      BEFORE_SHA: "",
+    });
+    expectSpawnExit(run, 0);
+    expect(run.bunCalls).toEqual(["run packages --base HEAD^1"]);
+  },
+);
+
+posixOnly("the packages step takes main's base only for a new branch", () => {
+  for (const before of ["", NO_TIP]) {
+    const run = runPackagesStep({
+      EVENT_NAME: "push",
+      BEFORE_SHA: before,
+    });
+    expectSpawnExit(run, 0);
+    expect(run.bunCalls).toEqual(["run packages --all"]);
+  }
+});
+
+posixOnly(
+  "the packages step compares a push with the tip the branch had before it",
+  () => {
+    const run = runPackagesStep({ EVENT_NAME: "push" }, (tips) => tips.first);
+    expectSpawnExit(run, 0);
+    expect(run.bunCalls).toEqual([
+      `run packages --all --base ${run.tips.first}`,
+    ]);
+  },
+);
+
+posixOnly(
+  "the packages step fails when the previous tip cannot be compared with",
+  () => {
+    const unloadable = runPackagesStep({
+      EVENT_NAME: "push",
+      BEFORE_SHA: "1234567890abcdef1234567890abcdef12345678",
+    });
+    expectSpawnExit(unloadable, 1);
+    expect(unloadable.stdout).toContain("cannot be loaded");
+    expect(unloadable.bunCalls).toEqual([]);
+
+    const rewritten = runPackagesStep(
+      { EVENT_NAME: "push" },
+      (tips) => tips.rewritten,
+    );
+    expectSpawnExit(rewritten, 1);
+    expect(rewritten.stdout).toContain("not an ancestor");
+    expect(rewritten.bunCalls).toEqual([]);
+  },
+);
+
 test("JIG_GATES_SKIP_PACKAGES omits only the packages stage when set to 1", () => {
   const skipped = gateRun(false, "checks", ROOT, {
     CI: "true",
@@ -151,4 +344,195 @@ test("JIG_GATES_SKIP_PACKAGES omits only the packages stage when set to 1", () =
 
   const kept = gateRun(false, "checks", ROOT, { CI: "true" });
   expect(kept.stages.map((s) => s.name)).toContain("bun run packages");
+});
+
+// The PostgreSQL shards each start a disposable primary with a synchronous
+// standby and refuse to run without its URL; the boundary shard skips
+// PostgreSQL and runs only package boundary checks.
+test("the packages job starts the PostgreSQL pair before the walkthrough and refuses an empty URL", () => {
+  const wf = load(
+    readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
+  ) as { jobs: Record<string, Job> };
+  const steps = stepsOf(wf.jobs.packages);
+  const setup = steps.findIndex(
+    (step) =>
+      step.id === "hub-postgres" &&
+      String(step.run).includes("tools/packages/start-hub-postgres.sh"),
+  );
+  const shardRun = steps.findIndex((step) =>
+    String(step.run ?? "").includes("tools/packages/ci-shards.ts --run"),
+  );
+  expect(setup).toBeGreaterThan(-1);
+  expect(shardRun).toBeGreaterThan(setup);
+  // A failing setup or shard run must fail the job.
+  for (const index of [setup, shardRun])
+    expect(steps[index]?.["continue-on-error"]).toBeUndefined();
+  expect(steps.some((step) => step.id === "install")).toBe(true);
+  expect(steps[setup]?.if).toBe(
+    "$" +
+      "{{ !cancelled() && matrix.shard != 'boundary' && steps.install.outcome == 'success' }}",
+  );
+  expect(steps[shardRun]?.if).toBe(
+    "$" + "{{ !cancelled() && steps.hub-postgres.outcome == 'success' }}",
+  );
+  const env = steps[shardRun]?.env as Record<string, string>;
+  expect(env.JIG_HUB_POSTGRES_TEST_URL).toBe(
+    "$" + "{{ steps.hub-postgres.outputs.url }}",
+  );
+  expect(env.PACKAGE_SHARD).toBe("$" + "{{ matrix.shard }}");
+  expect(String(steps[shardRun]?.run)).toContain(
+    '"${JIG_HUB_POSTGRES_TEST_URL:?',
+  );
+  expect(validateWorkflowShards(ROOT)).toEqual([]);
+  // The image is pinned by digest, as the actions are by commit.
+  const image = (steps[setup]?.env as Record<string, string> | undefined)
+    ?.HUB_POSTGRES_VERSION;
+  expect(image).toMatch(/^[0-9][0-9.]*-alpine@sha256:[0-9a-f]{64}$/);
+});
+
+test("the retry PostgreSQL gate rejects a missing, skipped or failed case", () => {
+  const retryPhases = PACKAGE_SHARDS.flatMap((s) => s.phases).filter(
+    (p) => p.kind === "retry",
+  );
+  expect(retryPhases.map((p) => p.files)).toEqual([
+    ["tools/packages/hub-retry.test.ts"],
+  ]);
+  const passed = requiredRetryCases.map((name) => `(pass) ${name} [1.25ms]`);
+  for (const [cases, status] of [
+    [passed, 0],
+    [passed.slice(1), 1],
+    [[...passed.slice(1), "(pass) extra case [1.25ms]"], 1],
+    [[...passed, "(skip) extra case"], 1],
+    [[...passed, "(fail) extra case [1.25ms]"], 1],
+  ] as const) {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-retry-"));
+    try {
+      const report = join(dir, "hub-retry.out");
+      writeFileSync(report, `${cases.join("\n")}\n`);
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          join(ROOT, "tools/packages/hub-retry-cases.ts"),
+          report,
+        ],
+        { cwd: ROOT },
+      );
+      expectSpawnExit(
+        {
+          exitCode: result.exitCode,
+          stdout: result.stdout.toString(),
+          stderr: result.stderr.toString(),
+        },
+        status,
+        "PostgreSQL retry report check",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+function runPostgresScript(replication: string, hostPort?: string) {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-postgres-"));
+  try {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    // Docker publishes the primary on loopback and reports its binding.
+    // Container and network IDs must never reach the script's stdout.
+    writeFileSync(
+      join(bin, "docker"),
+      `#!/usr/bin/env bash
+case "$1" in
+  inspect) exit 1 ;;
+  run)
+    if [ "$3" = --name ] && [ "$4" = jig-hub-postgres-primary ]; then
+      [ "$7" = -p ] && [ "$8" = '127.0.0.1:${hostPort ?? ""}:5432' ] || exit 1
+    fi
+    echo stub-id ;;
+  port)
+    [ "$2" = jig-hub-postgres-primary ] && [ "$3" = 5432/tcp ] || exit 1
+    echo '127.0.0.1:${hostPort ?? "46127"}' ;;
+  *)
+    case "$*" in *pg_stat_replication*) echo '${replication}';; *) echo stub-id;; esac ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const result = Bun.spawnSync(
+      ["bash", join(ROOT, "tools/packages/start-hub-postgres.sh")],
+      {
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          HUB_POSTGRES_DEADLINE_SECONDS: "1",
+          ...(hostPort === undefined ? {} : { HUB_POSTGRES_PORT: hostPort }),
+        },
+      },
+    );
+    return {
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+posixOnly(
+  "the PostgreSQL setup fails without a URL unless the standby is synchronous",
+  () => {
+    const result = runPostgresScript("sb|async");
+    expectSpawnExit(result, 1, "start-hub-postgres.sh");
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(
+      "waiting for the standby to be synchronous",
+    );
+  },
+);
+
+posixOnly(
+  "the PostgreSQL setup prints Docker's published port in the owner URL",
+  () => {
+    const result = runPostgresScript("sb|sync");
+    expectSpawnExit(result, 0, "start-hub-postgres.sh");
+    expect(result.stdout).toBe(
+      "postgres://hub_owner@127.0.0.1:46127/jig_hub_test\n",
+    );
+  },
+);
+
+posixOnly("the PostgreSQL setup accepts an explicit host port", () => {
+  const result = runPostgresScript("sb|sync", "15432");
+  expectSpawnExit(result, 0, "start-hub-postgres.sh");
+  expect(result.stdout).toBe(
+    "postgres://hub_owner@127.0.0.1:15432/jig_hub_test\n",
+  );
+});
+
+test("the recovery gate runs after a merge, with a server, time for its verdict and no way to pass unseen", () => {
+  const { jobs } = load(
+    readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
+  ) as { jobs: Record<string, Job> };
+  const job = jobs["recovery-gate"];
+  expect(job?.if).toBe("$" + "{{ github.event_name == 'push' }}");
+  expect(job).not.toHaveProperty("continue-on-error");
+  const steps = stepsOf(job);
+  const at = (command: string) =>
+    steps.findIndex((step) => String(step.run ?? "").includes(command));
+  const gate = at("bun tools/packages/hub-recovery-gate.ts");
+  expect(at("tools/packages/start-hub-postgres.sh")).toBeGreaterThan(
+    at("bun install --frozen-lockfile"),
+  );
+  expect(gate).toBeGreaterThan(at("tools/packages/start-hub-postgres.sh"));
+  const { run, env, "timeout-minutes": minutes } = steps[gate] ?? {};
+  expect(steps[gate]).not.toHaveProperty("continue-on-error");
+  expect(steps[gate]).not.toHaveProperty("if");
+  expect(env).toMatchObject({
+    JIG_HUB_POSTGRES_TEST_URL: "$" + "{{ steps.hub-postgres.outputs.url }}",
+  });
+  expect(run).toContain('"${JIG_HUB_POSTGRES_TEST_URL:?');
+  // The command ends before the runner stops the step, or a hung suite would
+  // leave neither its evidence nor a verdict.
+  const within = /--within (\d+)/.exec(String(run))?.[1];
+  expect(Number(within)).toBeLessThan(Number(minutes) * 60);
 });

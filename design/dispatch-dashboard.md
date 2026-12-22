@@ -47,10 +47,12 @@ This is the design of [plan.md](plan.md) item 42. The approved Relay prototype
 in [`design/prototypes/relay-dashboard/`](prototypes/relay-dashboard/README.md)
 (reviewed in its [scorecard](prototypes/relay-dashboard.scorecard.md)) is the
 visual and interaction reference for both standalone Dispatch and Hub. The
-local dashboard's initial views, filters and Send, which posts a parked
-decision's answer from the browser, are implemented; the Relay views, the
-cross-machine source feed, the hub integration and browser writes beyond Send
-described below follow the [Build order](#build-order). It serves the setup the
+local dashboard's initial views, filters and Send, which posted a parked
+decision's answer from the browser, were implemented and have been removed
+from the `hub-1.0` line (they are history, and the sections below that describe
+them state requirements for the hosted page, not available workflows); the
+Relay views, the cross-machine source feed, the hub integration and browser
+writes described below follow the [Build order](#build-order). It serves the setup the
 dispatcher is built for: a host that dispatches while people start and steer
 work from their own machines. Its first stage is of use wherever the dispatcher
 runs; the later stages matter where work runs on more than one machine, and
@@ -58,7 +60,7 @@ whether they are built is decided once the first is in use. It grows from the
 dispatch line
 ([dark-factory-dispatch.md § Control](dark-factory-dispatch.md#control-observe-record-report-steer),
 item 33), from [the address commands](../plugin/protocol/addresses.md) and
-the [operator skill](../plugin/skills/operator/SKILL.md),
+the [operator skill](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/operator/SKILL.md),
 and from the Jig plugin for Orca
 ([orca-integration.md](orca-integration.md#the-jig-plugin-for-orca),
 item 34). Most of its status per pull request is the
@@ -547,7 +549,7 @@ the view shows the path and the command as text.
 
 The page draws each word the records give a closed set with one icon, so a
 reader learns a drawing once and finds it on every view. One map in the
-page's source (`dashboard/src/icons.ts`) ties each word to its icon from
+page's source (the removed `dashboard/src/icons.ts`) ties each word to its icon from
 the pinned `lucide-react` package, matching the approved
 [Relay prototype](prototypes/relay-dashboard/README.md) across navigation,
 priority levels, pull request standing, decision acts and outcomes, work
@@ -580,7 +582,8 @@ row's state badge and detail pane.
 
 `do-item` and `work-batch` write a `pickup-progress` record on the machine
 that runs the session, through a script called at each phase boundary
-(`plugin/skills/do-item/scripts/progress.ts`, best-effort, exit 0). Its
+(`plugin/skills/do-item/scripts/progress.ts`, best-effort, exit 0, in the
+frozen release that retained the dispatcher). Its
 phases follow the skill's steps: claimed, scouting, implementing, gate
 review, validating, pre-PR review, PR opened, armed. Its waits are a
 person's input, a suggested batch, a pattern stop and "cannot tell". The
@@ -1219,8 +1222,8 @@ worker reads it through `jig ask --waiting --json`, which runs the same
 fold, so a rule is changed and tested in one place. Notifications stay
 Orca's notices, each linking to its Inbox decision.
 
-**What a team runs, stage by stage.** Stage 1 uses
-`jig dispatch dashboard`; today a person starts it in a terminal. Phone
+**What a team runs, stage by stage.** On `main`'s release, Stage 1 uses
+`jig dispatch dashboard`; a person starts it in a terminal. Phone
 access needs the setup and availability work below, independent of whether
 the later dashboard stages are built. From stage 2 a laptop runs `jig dashboard` by
 hand when the person wants the page, or installs it, and reads other
@@ -1269,7 +1272,7 @@ proves nothing to the forge or the line. Every write is made by the person's
 browser, never by the host. Copying text is not sending it. All supported acts
 have visible buttons or links; no hover or keyboard shortcut is required.
 
-**First run, using today's dashboard.** On the host, start
+**First run, using `main`'s release dashboard.** On the host, start
 `jig dispatch dashboard` with `dashboard.listen` set to its private address
 literal in the dispatch file, and leave token checking on. Join the same
 private network on the phone, transfer the printed token-bearing URL by a
@@ -1280,7 +1283,7 @@ repository in that dashboard's state root, as
 [the board's reader boundary](dispatch-board.md#who-reads-it) describes.
 The foreground command stops with its terminal. For availability across
 logout and reboot on Linux, install the dashboard's independent retry timer
-with `jig dispatch dashboard --install --yes` and inspect it with `--status`;
+with `main`'s release `jig dispatch dashboard --install --yes` and inspect it with `--status`;
 `--access` explicitly prints its private URL. The
 [dashboard availability contract](../plugin/README.md#the-dispatcher) names
 the service-manager prerequisites and recovery checks. This private HTTP
@@ -1291,11 +1294,11 @@ provides an HTTPS (HTTP with transport encryption) address and authenticates
 the reader before the dashboard sees the request. Tailscale Serve is the first
 implementation; a reverse proxy with an identity provider is the browser
 path without Tailscale or Orca. The
-[phone-access guide](../plugin/phone-access.md) is the setup, with its
+phone-access guide (removed with the dashboard) was the setup, with its
 verification record. Setup must:
 
 1. Install the Stage 1 dashboard retry timer before installing the front,
-   using `jig dispatch dashboard --install --yes` on a supported Linux
+   using `main`'s release `jig dispatch dashboard --install --yes` on a supported Linux
    service manager. Check `--status` after a failure, logout, host reboot
    and installed-copy update. This uses the existing job machinery,
    independent of Stage 2, and leaves the dispatch timer unchanged.
@@ -1310,7 +1313,7 @@ verification record. Setup must:
    headers on that port or promise per-repository grants. When the front
    preserves its public `Host` header, add that hostname to
    `dashboard.allowed_hosts` as
-   [the dashboard configuration](../plugin/CONFIGURATION.md#dashboard) requires;
+   [the dashboard configuration](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#the-machines-dispatch-file) requires;
    alternatively configure the upstream to send an allowed host. Do not
    widen the allowlist beyond the front names in use.
 3. Print the token-free HTTPS address and a QR (quick response) code for
@@ -1581,7 +1584,7 @@ own figures say when it is slow:
 - **An isolated host stays supported.** A dashboard run as a service user with no
   network and a copy of the database shows the views from the line alone,
   and threads as not read. That copy is the dashboard's snapshot
-  (`jig dispatch dashboard --snapshot`), holding the rows of the tables the
+  (written by the removed `jig dispatch dashboard --snapshot`; the hosted page needs an equivalent), holding the rows of the tables the
   page reads and of the two an opener checks, and the dashboard reads it in place, read-only, so its
   memory does not grow with the database. It is written owner-only, and the
   deployment grants its dashboard's user access to it on the file.
@@ -1671,8 +1674,8 @@ before that step is built.
 
 ### Where it lives
 
-`jig dashboard` is `plugin/dashboard/`, registered in `plugin/jig.ts`: `jig dashboard` serves
-the page on loopback and prints its address. The page grows from today's
+`jig dashboard` is `plugin/dashboard/`, a command of `jig`: `jig dashboard` serves
+the page on loopback and prints its address. The page grows from `main`'s release
 (`plugin/dispatch/dashboard-page/`), and from stage 2
 `jig dispatch dashboard` starts the same server, read-only, on loopback.
 The fold library is in `plugin/shared/`, for the dispatcher, `ask` and the
@@ -1814,11 +1817,11 @@ a requirement whatever that result.
    sources behind the shared host display filter, cross-host Merge and Inbox
    derived by `jig ask --waiting`, and multi-host Health with host status,
    capacity excluding stale hosts and outcome history by piece of work.
-5. The `resident` job kind and `jig install dashboard`, with
+5. The `resident` job kind and `jig install dashboard`, with `main`'s release
    `jig dispatch dashboard` starting the dashboard's server on loopback.
 6. The private-network front: the socket the service manager hands the
    dashboard, the scope filter on every call and notice, and `jig doctor dashboard`'s
-   checks of Tailscale Serve. With it, `jig dispatch dashboard` drops the
+   checks of Tailscale Serve. With it, `main`'s release `jig dispatch dashboard` drops the
    private-address bind (`dashboard.listen`) and the token in its URL, and
    a dispatch file that still sets `dashboard.listen` gets a warning naming
    the front.

@@ -102,109 +102,20 @@ restarts the drive.
 drive that hit a usage limit waits for morning."
 
 The [dispatcher](GLOSSARY.md) is a program on the machine that runs the
-agent sessions. Every few minutes it reads the issue tracker, the pull
-requests and the running sessions. It works out which stage of the work
-should be running and is not, and reports each one with its evidence. It
-starts only the stages the machine allows it to start.
-
-It restarts a review drive that stopped on a usage limit, on another
-account, or on a question a person has answered. It drives a converged pull
-request again once it conflicts with its base or gains a commit the drive
-did not check. It starts a session for an item assigned to the team's
-[factory identity](GLOSSARY.md), and the repository's follow-up after a
-merge, which settles what the merge still owes. Those two start only where
-each session can be tied to the account it bills. Every session bills a
-subscription account the machine lists, within a cap per account. The
-account decides whether the session runs in Claude Code or Codex.
-
-What only a person can settle reaches their phone, once: a parked decision
-with its question framed, a failed follow-up, an item claimed and then left
-alone. The dispatcher merges only where a repository opted into
-[delegated merge](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged),
-and never answers a parked question. It
-never restarts a drive a person stopped.
-
-An agent inspects work the rules leave waiting, as soon as work no earlier
-pass has judged appears. This [steward](GLOSSARY.md) proposes routine
-recoveries and values for missing issue fields. It frames what needs a
-person and does not already carry a decision. The
-dispatcher checks each proposal before acting.
-
-Every session it started leaves a row in the [outcome log](GLOSSARY.md)
-when it ends: the stage, the account, how long it ran and how it ended. One
-dashboard opens on the pull requests ready to merge, or on what needs a person
-when none are ready. Its other views show which account holds which session,
-what comes next, and the log, filtered by time, repository, stage, account and
-outcome. A stage that falls behind what it should achieve is reported as
-[stage drift](GLOSSARY.md), and a person decides what happens to it. The one
-prompt the dispatcher types into a session by itself is "continue", once a
-usage limit has reset.
-
-With [dispatch labels](GLOSSARY.md) turned on, each pull request shows its
-state as a label: driving, converged, parked or held, among others. A person
-steers with two labels of their own. One asks for a drive, and the other
-keeps the dispatcher away from that pull request.
-
-A person can also ask the line in a sentence: "where does 456 stand", or
-"what is waiting on me". The [operator](GLOSSARY.md) skill reads the answer
-from the line's records with `jig ask`. Told to hold a pull request or to
-answer a parked question, it shows what `jig send` would write and sends it
-once the person agrees.
-
-Some pull requests conflict whenever two of them move at once, such as two
-database migrations. A team marks such an area of its code as
-[serialized](GLOSSARY.md), and the dispatcher drives its pull requests one
-at a time, the one closest to merge first. The others are
-[held](GLOSSARY.md) until each leads, and the outcome log records how long
-each waited. New work expected to touch the area waits too, until the area
-is free.
-
-A repository can also write down what matters most in a
-[priorities record](GLOSSARY.md). The dispatcher ranks a shortlist from it
-and the host's lane weights, and reports that shortlist beside what it
-started. A host that opts in has its pickups start in the shortlist's order;
-how many start is still the host's to say.
-
-To plan the accounts behind the line, `jig dispatch capacity` reports what
-each account, stage and model spent over the last days. It reads only what
-the host already recorded and sends nothing. `/jig:capacity` turns that
-report into an offline page. There a person scales development work, edits
-the mix of plans and sees what the mix carries and what it costs.
-
-Nothing needs restarting after a night: the timer ran every few minutes. In
-the morning a person reads one report of what the drives and the dispatcher
-did. They answer each park from the phone and merge what converged.
-
-The dispatcher is one part of the [`jig` command](plugin/README.md#the-jig-command),
-which installs, checks, updates and removes the plugin's tools on a machine.
-Its timers also keep the plugin on its channel's newest version. A pinned
-machine stays where it is. A machine whose jobs an older release installed
-runs `jig upgrade` once to turn this on.
-The dispatcher starts sessions through a [session runtime](GLOSSARY.md).
-Each host picks one in the file where it says what it dispatches, its
-[machine dispatch file](GLOSSARY.md). Orca is one. On Linux and macOS, the
-other is the [process runtime](GLOSSARY.md), the default there. It runs each
-session through the host's service manager in a plain Git worktree, with no
-workspace app. Hosts can choose Orca explicitly. On x64 Windows, a host can
-choose the process runtime, which starts each session through Task
-Scheduler. Another runtime joins by implementing the same
-interface. In Orca, a [plugin](https://github.com/jig-harness/orca-plugin)
-shows the line in the status bar and opens a panel on the person's inbox,
-where they answer a park. It also refuses a launch into a worktree `jig gc`
-is removing.
+agent sessions: it reads the issue tracker and the pull requests, and starts
+the stages that should be running. It runs from the release on `main` until
+the hosted hub takes its place. This line of Jig has no dispatcher. A person
+or a scheduler of their own runs the same stages: `do-item` picks up an item,
+`drive-pr` drives its pull request, and `followup` settles what the merge
+still owes.
 
 - **Skills:** [`do-item`](plugin/skills/do-item/SKILL.md),
-  [`steward`](plugin/skills/steward/README.md),
   [`drive-pr`](plugin/skills/drive-pr/README.md),
-  [`operator`](plugin/skills/operator/SKILL.md),
-  [`priorities`](plugin/skills/priorities/README.md),
-  [`capacity`](plugin/skills/capacity/README.md)
+  [`priorities`](plugin/skills/priorities/README.md)
 - **Practice:** [M7](modules/M7-pr-lifecycle-review/),
   [M12](modules/M12-parallel-agent-ergonomics/),
   [M11](modules/M11-process-observability/),
   [M3](modules/M3-change-area-catalog/)
-- **On the roadmap:** answer picks and a merge button in the Orca panel
-  (item 34)
 
 ## Review in tiers, with an arbiter for contested findings
 
@@ -368,11 +279,7 @@ month's worktrees fill the disk."
 Several agents on one machine and one repository collide on ports, shared
 resources and the files every pull request edits. The module gives each
 workspace its own ports and locks, sets the worktree lifecycle, and nudges a
-reflection before a worktree is removed. The [launcher](GLOSSARY.md) wires
-an issue tracker's "open in coding agent" button to a workspace. It assigns
-the issue and writes the whole issue to a file the agent reads. It picks the
-repository from the issue's label and opens the workspace through a
-[provider](GLOSSARY.md#workspace-provider). Herdr is the [workspace runtime](GLOSSARY.md) the
+reflection before a worktree is removed. Herdr is the [workspace runtime](GLOSSARY.md) the
 tooling targets first, on macOS, Linux and remote hosts. The
 [Herdr workspace tool](tools/herdr/README.md) opens an issue's branch as a
 worktree workspace, starts its agent and sends its first prompt, once. It
@@ -390,8 +297,8 @@ directory needs its own install
 ([where it works](plugin/README.md#where-it-works)).
 
 Agent sessions also leave worktrees, scratch directories and tool state
-behind. The [`jig gc`](plugin/gc/README.md) command, shipped with the plugin,
-reports what remains, checks whether it is still in use, and writes a
+behind. The standalone harness's [`jig gc`](packages/harness/src/gc/README.md)
+reports what remains and checks whether it is still in use. It writes a
 [collection receipt](GLOSSARY.md) for every run. A repository declares the
 resource kinds and paths its tools create. A person confirms those bounds
 when installing a machine's daily job, on launchd on macOS, systemd user

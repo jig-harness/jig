@@ -1,0 +1,25 @@
+{
+  "kind": "work.offered",
+  "v": 1,
+  "id": "ev-taken-01",
+  "payload": {
+    "streamSeq": 960,
+    "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0002",
+    "workId": "pull:github.com:1001:7",
+    "repo": "acme/app",
+    "actionKind": "review.respond",
+    "target": {
+      "targetKind": "pr-branch",
+      "prNumber": 7,
+      "branch": "bot/update-parser",
+      "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "baseBranch": "main",
+      "takenOver": true
+    },
+    "evidenceRevision": 81,
+    "evaluationGeneration": 12,
+    "grantRevision": 5,
+    "offerExpiresAtMs": 1765900046000
+  }
+}

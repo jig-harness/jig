@@ -14,7 +14,6 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { isMapping } from "../config-layers.ts";
 import { errnoCode, swallow } from "../errors.ts";
 import { failed } from "../outcome.ts";
 import { isoFromMs, parseMs } from "../time.ts";
@@ -55,8 +54,6 @@ const ARCHIVED_ENTRIES = 50_000;
 const HEAD_CHUNK = 32 * 1024;
 const HEAD_BYTES = 256 * 1024;
 const MAX_HEAD_LINES = 16;
-const SESSION =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** `$CODEX_HOME/auth.json`, or `~/.codex/auth.json` when unset: the same override the quota adapter's `sessions/` read honours. */
 function effectiveCodexAuthPath(env: Env): string {
@@ -153,42 +150,6 @@ function authIdentity(path: string, parsed: unknown): AccountIdentity {
     PROVENANCE,
     `${path} carries no id_token email claim or account_id`,
   );
-}
-
-/** The escape character a terminal's color codes start with. */
-const ESC = String.fromCharCode(27);
-
-/** `text` without a terminal's color codes. */
-function withoutColor(text: string): string {
-  return text
-    .split(ESC)
-    .map((part, i) => (i === 0 ? part : part.replace(/^\[[0-9;]*m/, "")))
-    .join("");
-}
-
-function threadId(line: string): string | null {
-  if (!line.startsWith("{") || !line.includes('"thread.started"')) return null;
-  try {
-    const event: unknown = JSON.parse(line);
-    return isMapping(event) &&
-      event.type === "thread.started" &&
-      typeof event.thread_id === "string"
-      ? event.thread_id
-      : null;
-  } catch (error) {
-    swallow(error, "Codex's startup event does not read as JSON");
-    return null;
-  }
-}
-
-/** The session id from Codex's text header (`session id: …`) or its JSON startup event. */
-export function codexSessionIn(text: string | undefined): string | null {
-  for (const raw of (text ?? "").split(/\r?\n/)) {
-    const line = withoutColor(raw).trim();
-    const id = /^session id:\s*(\S+)$/i.exec(line)?.[1] ?? threadId(line);
-    if (id !== null && SESSION.test(id)) return id.toLowerCase();
-  }
-  return null;
 }
 
 /** Codex's rollout of the session, in the day directories around when the run was made. */
@@ -537,7 +498,6 @@ const environment: HarnessEnvironment = {
 };
 
 const capabilities: HarnessCapabilities = {
-  sessionId: "printed",
   turnCap: false,
   bypassOptIn: true,
   hostArgsAt: "admission",
@@ -599,7 +559,6 @@ export const codex: AgentHarness = {
   environment,
   accountIdentity,
   wallReader: NAME,
-  sessionIdIn: codexSessionIn,
   transcript,
   subagentTranscripts,
   usage: codexUsage,

@@ -204,7 +204,7 @@ describe("several interventions and decisions", () => {
     const cases: [Record<string, unknown>, string, string][] = [
       [{ source: "historical-replay" }, "none", "historical replay"],
       [{ at: "2026-12-16T12:00:00.000Z" }, "none", "before the change"],
-      [{ scope: "progress_review.other" }, "none", "another scope"],
+      [{ scope: "receipts_other" }, "none", "another scope"],
       [{ coverage: "partial", gap: "no workflow" }, "none", "no workflow"],
       [{ revision: "c0" }, "none", "c0"],
       [{ probes: [pass] }, "none", "explicit"],

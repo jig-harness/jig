@@ -26,14 +26,39 @@ describe("the known families", () => {
 
   it("names OpenAI's models by their ids", () => {
     expect(familyOf("codex", "luna")?.model).toBe("gpt-6-luna");
-    expect(familyOf("codex", "terra")?.model).toBe("gpt-5.6-terra");
+    expect(familyOf("codex", "terra")?.model).toBe("gpt-6.1-terra");
     expect(familyOf("codex", "sol")?.model).toBe("gpt-6.2-sol");
-    expect(familyOf("codex", "astra")?.model).toBe("gpt-6-astra");
+    expect(familyOf("codex", "astra")?.model).toBe("gpt-6.3-astra");
   });
 
-  it("recognises an earlier full model id as its family", () => {
-    expect(familyOfModel("codex", "gpt-6.1-sol")?.alias).toBe("sol");
+  it("names the current Fable model by its id", () => {
+    expect(familyOf("claude-code", "fable")?.model).toBe("claude-fable-5-2");
   });
+
+  it.each([
+    ["codex", "gpt-6.1-sol", "sol"],
+    ["codex", "gpt-5.6-terra", "terra"],
+    ["codex", "gpt-6-astra", "astra"],
+    ["claude-code", "claude-fable-5-1", "fable"],
+  ])("recognises %s's earlier id %s as %s", (runtime, model, alias) => {
+    expect(familyOfModel(runtime, model)?.alias).toBe(alias);
+    expect(runtimeModel(runtime, model)).toBe(model);
+  });
+
+  it.each([
+    ["claude-opus-5-6", "opus", "strategic"],
+    ["claude-sonnet-5-6", "sonnet", "execution"],
+  ])(
+    "classifies the newer id %s with %s before the alias names it",
+    (model, alias, tier) => {
+      expect(familyOfModel("claude-code", model)).toMatchObject({
+        alias,
+        tier,
+      });
+      expect(familyOf("claude-code", alias)?.model).not.toBe(model);
+      expect(runtimeModel("claude-code", model)).toBe(model);
+    },
+  );
 
   it("has no list for another runtime", () => {
     expect(familiesOf("other")).toBeUndefined();

@@ -12,14 +12,18 @@ on each repository and tracker.
    [local schema](README.md#physical-layout) with empty directory and
    work partitions. Pair each partition with an independent sequence-zero
    checkpoint before acknowledging any decisions. Keep admissions closed.
-2. Check each protected mode binding under
+2. For an owner without a registry, bind each source in the hub's own store
+   once the hub runs. Exclude earlier automation first, as below. For an owner
+   with a registry, check each protected mode binding under
    [`OP-ID-11`](../hub-protocol/catalog-identity-and-sources.md). Verify
    initial absence or the current generation. If earlier automation
    exists, follow the exclusion procedure below first. Record the new
    managed binding conditionally against that proof, pinning this instance
    and using the first or next generation. Verify it by readback. A missing
    local database cannot prove that a binding is new.
-3. Grant access explicitly. Establish source subscriptions and record
+3. Where a GitHub App gives the tokens, start their
+   [renewal](../../packages/hub/README.md#renewing-the-github-tokens) first.
+   Grant access explicitly. Establish source subscriptions and record
    deliveries while scanning current forge and tracker state. Reconcile
    overlapping revisions, gaps, claims and hold markers. Check completeness
    before granting eligibility. With no hosts enrolled an authorized viewer

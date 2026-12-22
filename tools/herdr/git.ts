@@ -1,1 +1,1 @@
-export * from "../../plugin/shared/orca-workspace/git.ts";
+export * from "../../packages/harness/src/shared/orca-workspace/git.ts";

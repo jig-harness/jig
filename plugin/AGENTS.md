@@ -41,34 +41,34 @@ here reaches every repository at once.
 - **Shared code lives in `shared/`**, beside `skills/`: skills import it by
   relative path, and nothing in `shared/` imports from a skill. Move a module
   there (with `shared/__tests__/`) when a second skill needs it.
-- **A skill holds the templates and gates it uses.** Move them from the module
-  into `templates/` or `scripts/` (with `__tests__/`), never copy, and link
-  from the module ([modules/AGENTS.md](../modules/AGENTS.md#the-module-contract)).
+  `scripts/check-skill-groups.ts` enforces it, and fails too when a skill's
+  scripts import another [move group](../GLOSSARY.md#move-group)'s scripts
+  (the groups are named in that script).
+- **A skill holds the templates and gates it uses.** Put templates in
+  `templates/` and move gates with the skill's execution code and tests.
+  Link both from the module
+  ([modules/AGENTS.md](../modules/AGENTS.md#the-module-contract)).
   List skill templates (MIT-0) in root `NOTICE` and copy to [NOTICE](NOTICE)
   (`cp NOTICE plugin/`).
-- **The `jig` command's components** (`gc/`, `dispatch/`, `hub/`) implement
-  `runtime/component.ts` and register in `jig.ts` beside non-job commands
-  (`ask/`, `send/`, `budget/`, each a `CommandComponent`); `runtime/verbs.ts`
-  reaches them only through that interface. Installed jobs run copies of
-  `runtime/launcher.ts` and `runtime/released-copy.ts` (`LAUNCHER_FILES`) from
-  earlier releases, so cross-release CLI flags, `installed-job.ts` format and
-  env vars (`JIG_SCHEDULED_UPGRADE`, `JIG_LAUNCHER_ROLE`,
-  `JIG_UPGRADE_SCHEDULED`, `JIG_STARTED_BY`) must keep their meaning—read
-  [CONTRIBUTING.md § Plugin runtime and launcher contract](../CONTRIBUTING.md#plugin-runtime-and-launcher-contract)
-  before changing `runtime/`, `jig.ts`, `gc/` or `dispatch/`.
+- **The plugin has no `jig` command.** `jig install`, `uninstall`, `upgrade`,
+  `doctor`, `gc`, `budget` and the rest belong to the
+  [standalone harness](../GLOSSARY.md#standalone-harness).
+- **The standalone harness**, a separately installed `jig`, starts through
+  `runtime/standalone-harness.ts`. It imports only `node:` and small
+  `shared/` modules and refuses an unverifiable installation with exit 4.
+  See [the launcher contract](../CONTRIBUTING.md#plugin-runtime-and-launcher-contract).
 - **Failures are values; a throw is a defect**
   ([ADR-0012](../docs/adr/ADR-0012-failures-as-values.md)). Domain code
   returns an `Outcome` (`shared/outcome.ts`) with a stable `code` and a
   human-readable `reason`, and never throws; I/O edges wrap throws with
   `attempt`. A bug is a `Defect` (`shared/outcome.ts`); a refused CLI is
   `ExitError(USAGE_EXIT, …)`; a failure that must travel to a skill-script
-  catch subclasses `JigError`. In `dispatch/`, `gc/` and `hub/`,
+  catch subclasses `JigError`. In the harness's `gc`,
   `scripts/check-throws.ts` fails any other throw.
 - **The hub's core is portable** ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
-  `hub/core/` reaches its platform only through `hub/core/ports.ts` under
-  `hub/core/unit.ts`'s `runUnit` deadline/signal, and imports no `bun:` or
-  `node:` module, package or runtime global (`Bun`, `process`); enforced by
-  `scripts/check-portability.ts` (including portable shared modules).
+  The hosted hub's core and the shared modules
+  declared portable import no `bun:` or `node:` module, package or runtime
+  global (`Bun`, `process`); enforced by `scripts/check-portability.ts`.
 - **Time is Temporal** ([ADR-0018](../docs/adr/ADR-0018-time-is-temporal.md)).
   Use `shared/time.ts` (`currentMs`, `currentIso`, `isoFromMs`, `parseMs`) and
   `Temporal.Instant` (stored as UTC to the millisecond, never bare
@@ -80,8 +80,10 @@ here reaches every repository at once.
   tracker adapters, `ghCall` for the forge, and store clients for reflection.
   Every call carries a deadline, list queries set a page size, recurring reads
   reuse per-tick results before sending, and states its measured single-request cost in the pull request.
-- **Skills call each other by sibling path** (`../<skill>/scripts/…`), never
-  through a path in the consumer repository.
+- **Skills call each other by sibling path** (`../<skill>/scripts/…`), or
+  through `runtime/standalone-harness.ts -- skill <skill> <script>` where the
+  standalone harness holds the scripts (in code, `skillArgv` of
+  `shared/skill-program.ts`), never through a path in the consumer repository.
 - **A runtime-specific capability names its fallback**
   ([M0](../modules/M0-instruction-architecture/README.md#invariant)).
   Host-injected tools are always optional; sibling slash commands
@@ -93,7 +95,8 @@ here reaches every repository at once.
   ([CONTRIBUTING.md § Paths and runtime-specific fallbacks](../CONTRIBUTING.md#adding-or-changing-a-plugin-skill)).
 - **A hook** lives in `hooks/<name>.ts`, registers in `hooks/hooks.json` via
   `${CLAUDE_PLUGIN_ROOT}` (Codex ships an empty `hooks/codex-hooks.json`;
-  `jig upgrade` registers Codex hooks via `runtime/codex-hook.ts`), follows
+  the standalone harness's `jig install` and `jig upgrade` register Codex
+  hooks), follows
   [M1 core piece 8](../modules/M1-gates-enforcement-ladder/README.md#core-pieces),
   has tests in `hooks/__tests__/`, and runs from a copy in
   `tools/plugin/plugin.test.ts`.
@@ -118,9 +121,9 @@ Write each part for the moment it is read
 - **No incident history or time-sensitive phrasing** in `SKILL.md` or
   references: state the rule, condition or version.
 - **Discovery controls**: use `paths:` for file-area skills;
-  `disable-model-invocation: true` for explicit-only or dispatcher-only skills
+  `disable-model-invocation: true` for explicit-only skills
   (verify no model workflow relies on implicit discovery); never set
-  `user-invocable: false` on a skill a dispatched pass or script starts via
+  `user-invocable: false` on a skill a pass or script starts via
   `/<name>` (it hides the menu, saves no budget, and makes Claude Code refuse
   `/<name>` prompts).
 
@@ -144,4 +147,4 @@ first (`env $(env | grep -o '^DRIVE_PR_[A-Z_]*' | sed 's/^/-u /') bun test …`)
 Read [skills/drive-pr/references/consistency.md](skills/drive-pr/references/consistency.md)
 first—it holds the state-sync, test-root, protocol-chapter
 (`bun tools/protocol/generate.ts --check`), outbound-call deadline
-(`skills/drive-pr/scripts/lib/proc.ts`), and safe once-per-pass skip rules.
+(`shared/drive/proc.ts`), and safe once-per-pass skip rules.

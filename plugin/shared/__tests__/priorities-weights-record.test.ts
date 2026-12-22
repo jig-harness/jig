@@ -8,12 +8,12 @@ import {
   parsePrioritiesRecord,
   referenceProblems,
   validatePrioritiesRecord,
-} from "../priorities/record.ts";
+} from "../../../packages/harness/src/shared/priorities/record.ts";
 import {
   parseLaneWeights,
   readLaneWeights,
   weightsFilePath,
-} from "../priorities/weights.ts";
+} from "../../../packages/harness/src/shared/priorities/weights.ts";
 import { record } from "./priorities-fixtures.ts";
 
 const dirs: string[] = [];

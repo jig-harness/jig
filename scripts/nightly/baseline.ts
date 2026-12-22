@@ -10,7 +10,7 @@
 // `(unnamed)`, under the blocks it sits in. Every hook in a scope fails under
 // that one name, so a recorded hook failure also names the text its failure
 // message holds, and excuses only a hook failure whose message holds it.
-import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
+import { load as loadYaml } from "../../plugin/shared/yaml.ts";
 import { isRecord } from "../../lib/record.ts";
 
 /** A nightly command that cannot go on: a usage error, or input it cannot read. */

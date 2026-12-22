@@ -22,11 +22,12 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { ReadableStreamReadResult } from "node:stream/web";
 import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
 import { scopeTestTmpdir } from "./test-tmpdir.ts";
@@ -55,7 +56,12 @@ test('probe', () => {
  */
 function isContainedIn(parent: string, child: string): boolean {
   const rel = relative(parent, child);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  return (
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith(`..${sep}`) &&
+    !isAbsolute(rel)
+  );
 }
 
 /**
@@ -260,6 +266,7 @@ setDefaultLedgerPath(join(tmpdir(),"outbound-child.sqlite"));
 recordCall({system:"github",credential:"test-key",operation:"ChildRead",cost:1,durationMs:1});
 if(ledgerReport().rows.length!==1 || existsSync(budgetPath())) process.exit(1);
 `;
+  const closerLog = join(fixture, "closer.json");
   writeFileSync(
     join(fixture, "bunfig.toml"),
     `[test]\npreload = [${JSON.stringify(PRELOAD_PATH)}]\n`,
@@ -268,12 +275,28 @@ if(ledgerReport().rows.length!==1 || existsSync(budgetPath())) process.exit(1);
     join(fixture, "probe.test.ts"),
     `
 import { test, expect } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordCall, ledgerReport } from ${JSON.stringify(ledger)};
 import { budgetPath } from ${JSON.stringify(budget)};
 import { expectSpawnExit } from ${JSON.stringify(join(import.meta.dir, "test-helpers/expect-spawn-exit.ts"))};
+// Wrap the registered closers so the run records that teardown called one
+// while the scoped scratch directory and its database file still existed.
+const closers = globalThis.__jigDatabaseClosers;
+let closeCalls = 0;
+for (const close of [...(closers ?? [])]) {
+  closers?.delete(close);
+  closers?.add((path: string) => {
+    const observed = {
+      calls: ++closeCalls,
+      rootPresent: existsSync(process.env.JIG_TEST_TMPDIR ?? ""),
+      ledgerPresent: existsSync(path),
+    };
+    close(path);
+    writeFileSync(${JSON.stringify(closerLog)}, JSON.stringify(observed));
+  });
+}
 test("ledger isolation", () => {
   recordCall({system:"linear",credential:"test-key",operation:"Read",cost:1,durationMs:1});
   expect(ledgerReport().rows).toHaveLength(1);
@@ -301,4 +324,13 @@ test("ledger isolation", () => {
     stderr: "pipe",
   });
   expectSpawnExit(child, 0);
+  expect(child.stderr.toString()).not.toContain(
+    "[test-tmpdir] could not remove",
+  );
+  expect(readdirSync(systemTmp)).toEqual([]);
+  expect(JSON.parse(readFileSync(closerLog, "utf8"))).toEqual({
+    calls: 1,
+    rootPresent: true,
+    ledgerPresent: true,
+  });
 });

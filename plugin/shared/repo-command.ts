@@ -2,20 +2,20 @@
  * A command a repository supplies, run under the rules every such command
  * shares (design/tracker-facets.md § Later: the command store):
  *
- * - **Only the repository sets it, from its default branch.** The setting is
- *   read from `.config/jig.yaml` as the default branch holds it
- *   (`defaultBranchSetting`), never from the user layer, an environment
- *   variable, an overlay file or a working tree on another branch. Its field
- *   is listed in `REPOSITORY_ONLY_FIELDS` as well.
+ * - **Only the repository sets it, from the branch the work merges into.**
+ *   The setting is read from `.config/jig.yaml` as that base branch holds
+ *   it on the remote (`policySnapshot`; the default branch when no base is
+ *   known), never from the user layer, an overlay file or a working tree
+ *   under review. Its field is listed in `REPOSITORY_ONLY_FIELDS` as well.
  * - **Its environment is scrubbed** of the tracker and forge tokens the
  *   adapters read (`SCRUBBED_ENV`), so they stay out of its environment and
  *   its logs. That is not containment: it runs as the same user, so what
- *   bounds it is the review of the default branch that names it.
+ *   bounds it is the review of the base branch that names it.
  * - **It is bounded**: a deadline, and at most `MAX_OUTPUT_BYTES` of
  *   standard output.
  * - **Its failures are redacted** to one bounded line (`oneLine`).
  * - **A caller that runs a program from the repository opts in** to the
- *   default branch's files (`withDefaultBranchTree`), so the setting and the
+ *   base branch's files (`withPolicyTree`), so the setting and the
  *   files it runs come from the same commit. `runRepoCommand` itself runs in
  *   the `cwd` it is given; the CI-log read opts in, the preflight does not.
  *
@@ -30,6 +30,11 @@ import { remoteName } from "./consumer.ts";
 import { attempt, failed, ok, type Outcome } from "./outcome.ts";
 import { git, gitIdentityEnv, run } from "./proc.ts";
 import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "./repo-commands.ts";
+import {
+  chooseBase,
+  isBranchName,
+  parseBaseRules,
+} from "./drive/pr-conventions.ts";
 import { load } from "./yaml.ts";
 
 /** The tokens a repository's command never sees. */
@@ -46,16 +51,16 @@ export const SCRUBBED_ENV: readonly string[] = [
 
 /** The most standard output a command may write; more fails the run. */
 const MAX_OUTPUT_BYTES = REPO_COMMAND_MAX_OUTPUT_BYTES;
-/** How long the default branch's fetch may take before its last-fetched copy is read. */
+/** How long a branch's fetch may take before its last-fetched copy is read. */
 const FETCH_TIMEOUT_SEC = 30;
-/** How long copying the default branch's files may take. */
+/** How long copying the base branch's files may take. */
 const EXPORT_TIMEOUT_SEC = 120;
 /**
  * The git flags of every read of the repository here: no replacement objects
  * (they would show a commit other than the one asked for), and no
  * working-tree hook or file-system monitor, which a pull request could set.
  */
-export const GIT_READ_FLAGS = [
+const GIT_READ_FLAGS = [
   "--no-optional-locks",
   "--no-replace-objects",
   "-c",
@@ -76,7 +81,7 @@ function readOptions(
   };
 }
 
-/** A full commit id: the only form `withDefaultBranchTree` takes. */
+/** A full commit id: the only form `withPolicyTree` takes. */
 const COMMIT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 /** How many characters of a reason or a failure's output a line keeps. */
 const LINE_CHARS = 300;
@@ -194,6 +199,15 @@ function remoteOf(root: string): Outcome<string, "unreadable"> {
   }
 }
 
+/** One branch's `.config/jig.yaml` as read: the ref, its commit and the parsed file (`null` when it has none). */
+export interface BranchConfig {
+  ref: string;
+  commit: string;
+  config: unknown;
+  /** The fetch failed, so this is the copy the clone last fetched. */
+  stale: boolean;
+}
+
 /**
  * `.config/jig.yaml` as the default branch holds it, parsed; `null` when
  * that branch has no such file. The branch is fetched first, within a
@@ -203,18 +217,206 @@ function remoteOf(root: string): Outcome<string, "unreadable"> {
 export async function defaultBranchConfig(
   root: string,
   { fresh = false }: { fresh?: boolean } = {},
-): Promise<
-  Outcome<{ ref: string; commit: string; config: unknown }, "unreadable">
-> {
+): Promise<Outcome<BranchConfig, "unreadable">> {
   const remote = remoteOf(root);
   if (!remote.ok) return remote;
   const ref = await defaultBranchRef(root, remote.value);
-  if (ref === null)
+  if (ref === null) return noDefaultBranch(remote.value);
+  return branchConfig(root, remote.value, ref, fresh);
+}
+
+function noDefaultBranch(remote: string): Outcome<never, "unreadable"> {
+  return failed(
+    "unreadable",
+    `this clone names no default branch (${remote}/HEAD is unset; git remote set-head ${remote} --auto sets it)`,
+  );
+}
+
+/**
+ * What a policy read knows of the branch the work merges into. Policy comes
+ * from that branch, never from the head under review; the default branch
+ * answers only when no base is known.
+ */
+export interface MergeTarget {
+  /** The branch the work merges into (a pull request's base), without the remote's prefix. */
+  base?: string;
+  /**
+   * The labels of the item the work is for, asked only when the default
+   * branch routes items to bases by label (`pull_requests.base_rules`).
+   */
+  itemLabels?: () => Promise<Outcome<readonly string[], "unreadable">>;
+  /**
+   * Whether the forge requires a pull request for changes into `branch`,
+   * asked of every base other than the default branch: only such a base's
+   * policy was reviewed. Without it, such a base is not read.
+   */
+  reviewed?: (branch: string) => Promise<Outcome<boolean, "unreadable">>;
+}
+
+/**
+ * Why a policy read failed: `unreadable` when the default branch could not
+ * be read (callers keep their behaviour for a clone with no readable
+ * default branch); `base-unreadable` when a base was known, or the routing
+ * to it, and could not be read or checked, which always refuses.
+ */
+export type PolicyFailure = "unreadable" | "base-unreadable";
+
+/**
+ * One decision's policy: the file one commit of one branch holds, and
+ * whether the work's base was known. A decision reads it once and takes
+ * every setting from it (`policyFields`), so two of its settings never come
+ * from two commits or two bases.
+ */
+export type PolicySnapshot = BranchConfig & { fromBase: boolean };
+
+/** The variable a launcher names the work's base branch in. */
+const BASE_VARIABLE = "DRIVE_PR_BASE_BRANCH";
+
+/** `read`, its failure counted as a known base's. */
+function ofBase<T>(
+  read: Outcome<T, "unreadable">,
+): Outcome<T, "base-unreadable"> {
+  return read.ok
+    ? read
+    : failed("base-unreadable", read.failure.reason, read.failure.cause);
+}
+
+/**
+ * `.config/jig.yaml` as the branch the work merges into holds it: `base`
+ * when the caller knows it, else the base `DRIVE_PR_BASE_BRANCH` names,
+ * else the base the default branch chooses (`pull_requests.base_rules` for
+ * the item's labels, then `repository.base_branch`), else the default
+ * branch itself. The routing is read from the default branch, since the
+ * base is not known before it. A base other than the default branch is read
+ * only where `reviewed` says the forge requires a pull request for changes
+ * into it; one open to direct pushes gives way to the default
+ * branch's policy.
+ *
+ * A known base needs a fresh read: a branch that cannot be fetched, does
+ * not exist or cannot be checked fails it, and neither the clone's last
+ * copy nor the default branch stands in. Only with no base known is the
+ * default branch's last fetched copy read when the fetch fails.
+ */
+export async function policySnapshot(
+  root: string,
+  { base, itemLabels, reviewed }: MergeTarget = {},
+): Promise<Outcome<PolicySnapshot, PolicyFailure>> {
+  const named = base ?? nonEmpty(process.env[BASE_VARIABLE]);
+  if (named !== undefined && !isBranchName(named))
+    return failed(
+      "base-unreadable",
+      `the base branch ${oneLine(JSON.stringify(named), 80)} is not a branch name`,
+    );
+  // With a base named, nothing that keeps it from being read counts as a
+  // clone with no default branch.
+  const known = (
+    failure: Outcome<never, "unreadable">,
+  ): Outcome<never, PolicyFailure> =>
+    named === undefined ? failure : ofBase(failure);
+  const remote = remoteOf(root);
+  if (!remote.ok) return known(remote);
+  const ref = await defaultBranchRef(root, remote.value);
+  if (ref === null) return known(noDefaultBranch(remote.value));
+  // A base's own policy where the forge reviews the base; else, and for the
+  // default branch itself, the default branch's.
+  const atBase = async (
+    branch: string,
+    atDefault: () => Promise<Outcome<BranchConfig, "unreadable">>,
+  ): Promise<Outcome<PolicySnapshot, PolicyFailure>> => {
+    const own = `${remote.value}/${branch}`;
+    const trusted =
+      own === ref ? ok(false) : await baseReviewed(branch, reviewed);
+    if (!trusted.ok) return trusted;
+    const read = ofBase(
+      trusted.value
+        ? await branchConfig(root, remote.value, own, true)
+        : await atDefault(),
+    );
+    return read.ok ? ok({ ...read.value, fromBase: true }) : read;
+  };
+  if (named !== undefined)
+    return atBase(named, () => branchConfig(root, remote.value, ref, true));
+  const read = await branchConfig(root, remote.value, ref, false);
+  if (!read.ok) return read;
+  const chosen = ofBase(await routedBase(read.value, itemLabels));
+  if (!chosen.ok) return chosen;
+  if (chosen.value === null) return ok({ ...read.value, fromBase: false });
+  return read.value.stale
+    ? failed(
+        "base-unreadable",
+        `${ref}, which names the base ${chosen.value}, could not be fetched`,
+      )
+    : atBase(chosen.value, async () => read);
+}
+
+/** Whether `branch`'s policy may be read, as `reviewed` says; a failure when it cannot say. */
+async function baseReviewed(
+  branch: string,
+  reviewed: MergeTarget["reviewed"],
+): Promise<Outcome<boolean, "base-unreadable">> {
+  if (reviewed === undefined)
+    return failed(
+      "base-unreadable",
+      `nothing can tell whether the forge requires a pull request for changes into the base ${branch}, so its policy is not read`,
+    );
+  return ofBase(await reviewed(branch));
+}
+
+function nonEmpty(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed === undefined || trimmed === "" ? undefined : trimmed;
+}
+
+/**
+ * The base the default branch's configuration chooses for the work, `null`
+ * for the default branch: the base of the first `pull_requests.base_rules`
+ * entry the item's labels match, else `repository.base_branch`.
+ */
+async function routedBase(
+  { ref, config }: BranchConfig,
+  itemLabels: MergeTarget["itemLabels"],
+): Promise<Outcome<string | null, "unreadable">> {
+  if (!isMapping(config)) return ok(null);
+  const repository = config.repository;
+  const declared = isMapping(repository) ? repository.base_branch : undefined;
+  if (
+    declared !== undefined &&
+    declared !== null &&
+    (typeof declared !== "string" || !isBranchName(declared))
+  )
     return failed(
       "unreadable",
-      `this clone names no default branch (${remote.value}/HEAD is unset; git remote set-head ${remote.value} --auto sets it)`,
+      `repository.base_branch in ${OVERLAY_RELPATH} on ${ref} is not a branch name`,
     );
-  const source = `refs/heads/${ref.slice(remote.value.length + 1)}`;
+  const fallback = typeof declared === "string" ? declared : null;
+  const pulls = config.pull_requests;
+  const raw = isMapping(pulls) ? pulls.base_rules : undefined;
+  const rules = attempt(
+    "unreadable",
+    `pull_requests.base_rules in ${OVERLAY_RELPATH} on ${ref}`,
+    () => parseBaseRules(raw),
+  );
+  if (!rules.ok) return rules;
+  if (rules.value.length === 0 || itemLabels === undefined) return ok(fallback);
+  const labels = await itemLabels();
+  if (!labels.ok) return labels;
+  const chosen = chooseBase(rules.value, labels.value, fallback ?? "");
+  return ok(chosen.base === "" ? null : chosen.base);
+}
+
+/**
+ * `.config/jig.yaml` at `ref` (`<remote>/<branch>`), fetched first within a
+ * deadline. `fresh` refuses when that fetch fails, a branch the remote does
+ * not have included; without it the clone's last copy is read and marked
+ * `stale`.
+ */
+async function branchConfig(
+  root: string,
+  remote: string,
+  ref: string,
+  fresh: boolean,
+): Promise<Outcome<BranchConfig, "unreadable">> {
+  const source = `refs/heads/${ref.slice(remote.length + 1)}`;
   const fetched = await git(
     [
       "-C",
@@ -222,15 +424,16 @@ export async function defaultBranchConfig(
       ...GIT_READ_FLAGS,
       "fetch",
       "--quiet",
-      remote.value,
-      fresh ? `+${source}:refs/remotes/${ref}` : source,
+      remote,
+      // A clone's fetch refspec may track only other branches.
+      `+${source}:refs/remotes/${ref}`,
     ],
     readOptions(),
   );
   if (fresh && fetched.code !== 0)
     return failed(
       "unreadable",
-      `${ref} could not be refreshed before the write: ${oneLine(fetched.stderrTail || fetched.stderr)}`,
+      `${ref} could not be fetched: ${oneLine(fetched.stderrTail || fetched.stderr)}`,
     );
   const resolved = await git(
     [
@@ -246,25 +449,26 @@ export async function defaultBranchConfig(
     readOptions(),
   );
   const commit = resolved.stdout.trim();
+  const stale = fetched.code !== 0;
   if (resolved.code !== 0 || commit === "")
     return failed("unreadable", `${ref} names no commit in this clone`);
   const show = await git(
     ["-C", root, ...GIT_READ_FLAGS, "show", `${commit}:${OVERLAY_RELPATH}`],
     readOptions(),
   );
-  // A default branch with no configuration file sets nothing.
+  // A branch with no configuration file sets nothing.
   if (
     show.code !== 0 &&
     /does not exist|exists on disk, but not in/.test(show.stderr)
   )
-    return ok({ ref, commit, config: null });
+    return ok({ ref, commit, config: null, stale });
   if (show.code !== 0)
     return failed(
       "unreadable",
       `${OVERLAY_RELPATH} on ${ref} could not be read: ${oneLine(show.stderrTail || show.stderr)}`,
     );
   try {
-    return ok({ ref, commit, config: load(show.stdout) });
+    return ok({ ref, commit, config: load(show.stdout), stale });
   } catch (error) {
     return failed(
       "unreadable",
@@ -274,77 +478,41 @@ export async function defaultBranchConfig(
 }
 
 /**
- * Fields of `.config/jig.yaml` as the repository's default branch holds
- * them (`section.field`), each `null` when that branch does not set it, all
- * from one fetch and one parse, so they answer together or fail together,
- * with the commit they were read from. A clone with no default branch to
- * read (`<remote>/HEAD` unset), or a file there that does not parse, is a
- * failure: the caller decides whether that refuses.
+ * Fields of a snapshot's `.config/jig.yaml` (`section.field`), each `null`
+ * when it does not set it, with the ref and the commit it holds them at. A
+ * snapshot that was not read, or whose file or
+ * section is no mapping, is a failure: the caller decides whether that
+ * refuses.
  */
-async function defaultBranchSettingsAt(
-  root: string,
+export function policyFields(
+  read: Outcome<PolicySnapshot, PolicyFailure>,
   section: string,
   fields: readonly string[],
-): Promise<
-  Outcome<{ values: Record<string, unknown>; commit: string }, "unreadable">
+): Outcome<
+  { values: Record<string, unknown>; ref: string; commit: string },
+  PolicyFailure
 > {
-  const read = await defaultBranchConfig(root);
   if (!read.ok) return read;
-  const { ref, commit, config } = read.value;
-  const values: Record<string, unknown> = {};
-  for (const field of fields) values[field] = null;
-  if (config === null || config === undefined) return ok({ values, commit });
-  if (!isMapping(config))
-    return failed(
-      "unreadable",
-      `${OVERLAY_RELPATH} on ${ref} is not a mapping`,
+  const { ref, commit, config, fromBase } = read.value;
+  const malformed = (what: string) =>
+    failed(
+      fromBase ? "base-unreadable" : "unreadable",
+      `${what} is not a mapping`,
     );
-  const part = config[section];
-  if (part === undefined || part === null) return ok({ values, commit });
+  if (config !== null && config !== undefined && !isMapping(config))
+    return malformed(`${OVERLAY_RELPATH} on ${ref}`);
+  const part = config?.[section] ?? {};
   if (!isMapping(part))
-    return failed(
-      "unreadable",
-      `${section} in ${OVERLAY_RELPATH} on ${ref} is not a mapping`,
-    );
-  for (const field of fields) values[field] = part[field] ?? null;
-  return ok({ values, commit });
-}
-
-/** The fields of `defaultBranchSettingsAt`, without the commit. */
-export async function defaultBranchSettings(
-  root: string,
-  section: string,
-  fields: readonly string[],
-): Promise<Outcome<Record<string, unknown>, "unreadable">> {
-  const read = await defaultBranchSettingsAt(root, section, fields);
-  return read.ok ? ok(read.value.values) : read;
-}
-
-/** One field of `.config/jig.yaml` as the default branch holds it; see `defaultBranchSettings`. */
-export async function defaultBranchSetting(
-  root: string,
-  section: string,
-  field: string,
-): Promise<Outcome<unknown, "unreadable">> {
-  const read = await defaultBranchSettings(root, section, [field]);
-  return read.ok ? ok(read.value[field]) : read;
-}
-
-/** One field as the default branch holds it, and the commit it was read from. */
-export async function defaultBranchSettingAt(
-  root: string,
-  section: string,
-  field: string,
-): Promise<Outcome<{ value: unknown; commit: string }, "unreadable">> {
-  const read = await defaultBranchSettingsAt(root, section, [field]);
-  return read.ok
-    ? ok({ value: read.value.values[field], commit: read.value.commit })
-    : read;
+    return malformed(`${section} in ${OVERLAY_RELPATH} on ${ref}`);
+  const values = Object.fromEntries(
+    fields.map((field) => [field, part[field] ?? null]),
+  );
+  return ok({ values, ref, commit });
 }
 
 /**
  * Run `use` in a directory holding the files of `commit` (a commit of the
- * default branch, as `defaultBranchSettingAt` names it), and remove the
+ * base branch, as `policySnapshot` names it), and remove the
  * directory afterwards, however `use` ends, a termination signal included.
  * The copy is made in a scratch repository of its own that reads the
  * clone's objects: the clone's index, working tree, branches, configuration
@@ -356,7 +524,7 @@ export async function defaultBranchSettingAt(
  * output) is in it, and it is not a git checkout. `commit` is a full commit
  * id.
  */
-export async function withDefaultBranchTree<T>(
+export async function withPolicyTree<T>(
   root: string,
   commit: string,
   use: (dir: string) => Promise<T>,
@@ -364,7 +532,7 @@ export async function withDefaultBranchTree<T>(
   if (!COMMIT_ID.test(commit))
     return failed(
       "unreadable",
-      `the default branch's files could not be copied: ${oneLine(commit, 80)} is not a full commit id`,
+      `the base branch's files could not be copied: ${oneLine(commit, 80)} is not a full commit id`,
     );
   let scratch: string;
   try {
@@ -377,7 +545,7 @@ export async function withDefaultBranchTree<T>(
   } catch (error) {
     return failed(
       "unreadable",
-      `a copy of the default branch's files could not be started: ${oneLine(error instanceof Error ? error.message : String(error))}`,
+      `a copy of the base branch's files could not be started: ${oneLine(error instanceof Error ? error.message : String(error))}`,
     );
   }
   const remove = () => {
@@ -458,7 +626,7 @@ async function readCloneObjects(
   const absentFrom = async (): Promise<Outcome<string[], "unreadable">> => {
     const listed = await readClone(
       root,
-      `the default branch's files at ${short} could not be read`,
+      `the base branch's files at ${short} could not be read`,
       ["rev-list", "--objects", "--no-walk", "--missing=print", commit],
     );
     if (!listed.ok) return listed;
@@ -482,7 +650,7 @@ async function readCloneObjects(
     if (absent.value.length > 0)
       return failed(
         "unreadable",
-        `the default branch's files at ${short} are not all in the clone`,
+        `the base branch's files at ${short} are not all in the clone`,
       );
   }
   return ok({
@@ -538,14 +706,14 @@ function promisorName(key: string, value: string): string | undefined {
 
 const UNFETCHED = failed(
   "unreadable",
-  "the default branch's missing files are not all on the clone's promisor remotes",
+  "the base branch's missing files are not all on the clone's promisor remotes",
 );
 
 /** Fetch `ids` from one remote of the clone, in one request. */
 function fetchFrom(root: string, name: string, ids: string[]) {
   return readClone(
     root,
-    "the default branch's missing files could not be fetched",
+    "the base branch's missing files could not be fetched",
     ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", name, "--stdin"],
     `${ids.join("\n")}\n`,
   );
@@ -570,7 +738,7 @@ async function hydrate(
   if (remotes.length === 0)
     return failed(
       "unreadable",
-      "some of the default branch's files could not be fetched: the clone has no remote to fetch them from",
+      "some of the base branch's files could not be fetched: the clone has no remote to fetch them from",
     );
   let wanted = ids;
   let last: Outcome<null, "unreadable"> = UNFETCHED;
@@ -624,7 +792,7 @@ async function copyCommit(
       ? ok(null)
       : failed(
           "unreadable",
-          `the default branch's files at ${commit.slice(0, 12)} could not be copied: ${oneLine(result.stderrTail || result.stderr)}`,
+          `the base branch's files at ${commit.slice(0, 12)} could not be copied: ${oneLine(result.stderrTail || result.stderr)}`,
         );
   };
   const initialised = await run(

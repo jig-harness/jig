@@ -6,8 +6,8 @@ import {
   ledgerReport,
   withLedgerPath,
 } from "../../plugin/shared/outbound/ledger.ts";
-import { daySpend } from "../../plugin/shared/outbound/provider-budget.ts";
-import { capDay } from "../../plugin/shared/outbound/provider-money.ts";
+import { daySpend } from "../../packages/harness/src/shared/outbound/provider-budget.ts";
+import { capDay } from "../../packages/harness/src/shared/outbound/provider-money.ts";
 import { failed } from "../../plugin/shared/outcome.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import { canonicalJson } from "./canonical.ts";
@@ -351,6 +351,19 @@ describe("nothing is sent", () => {
     run.abort();
     await Bun.write(stopped, "");
     nothingSent(await judged, "cancelled");
+  });
+
+  test("a stop while the credential is resolved ends the command, which is not waited for", async () => {
+    const asked = join(host.dir, "asked");
+    host.onCredential(`touch '${asked}'; sleep 30`);
+    const run = new AbortController();
+    const began = performance.now();
+    const judged = judge(undefined, run.signal);
+    const until = performance.now() + 10_000;
+    while (!existsSync(asked) && performance.now() < until) await Bun.sleep(2);
+    run.abort();
+    nothingSent(await judged, "cancelled");
+    expect(performance.now() - began).toBeLessThan(10_000);
   });
 
   test("when the send cannot be recorded first", async () => {

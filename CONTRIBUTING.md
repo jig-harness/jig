@@ -16,7 +16,13 @@ the repository, and a contributor can skip them.
 ## Commits and pull requests
 
 - Conventional Commits (`feat:`, `docs:`, `chore:`, …), on feature branches
-  with pull requests against `main`.
+  with pull requests against `main`. Hosted hub program work targets the
+  `hub-1.0` [program branch](GLOSSARY.md#program-branch) instead, and `main`
+  stays frozen meanwhile.
+  There, code with no place in the target architecture is
+  deleted once kept code no longer imports it, and the delivery tooling keeps
+  working at every step
+  ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 - **One cohesive pull request per piece of work.** Related changes, such as
   the accepted recommendations of one audit or a round of documentation
   fixes, go in one pull request. Split only where a part needs its own
@@ -117,15 +123,16 @@ The `fixtureStartup` option on `scopeTestTmpdir` is for a runner's initial
 preload, before fixture code can launch work. The caller must ensure that
 it runs before user or global startup hooks and environment changes. It
 asserts a startup order the caller owns. A helper first called later cannot
-claim that coverage. See [test scratch](plugin/gc/README.md#test-scratch)
+claim that coverage. See [test scratch](packages/harness/src/gc/README.md#test-scratch)
 for collection setup and the checks before removal.
 
 ## Pull-request lifecycle
 
 Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECYCLE.md):
 
-1. Before opening, read your whole diff against `main` as a reviewer
-   would and run `bun run gates`.
+1. Before opening, read your whole diff against the pull request's base
+   (`main`, or `hub-1.0` for program work) as a reviewer would and run
+   `bun run gates`.
 2. Open the pull request as a draft. Jig's AI reviewer reviews drafts
    (`drive.reviews_drafts: true`), so the reviewers that skip drafts spend
    their pass on a head it has already cleaned.
@@ -140,18 +147,17 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    run: it skips the heavy jobs, cancels no run, and its `gates` waits for the
    newest real run on the head and repeats its result, holding a runner while
    it waits. The label only saves CI: a drive adopts one it did not add, and
-   a person stops a running drive with `drives.ts --stop`. The dispatcher's
-   `jig:hold` label prevents new launches and re-arms. A drive that
+   a person stops a running drive with `drives.ts --stop`. A drive that
    stopped for good can leave the label behind; remove it by hand
    (`gh pr edit <PR> --remove-label ci:hold`), never by rerunning the held
    run.
 4. The pull request may merge once a round after Ready has settled: every
    reviewer has reported on the current head, no thread or summary finding is
-   left unanswered, and the required checks are green. A person merges
-   unless the dispatcher admits the head under
+   left unanswered, and the required checks are green. A person merges,
+   or the dispatcher on `main`'s release admits the head under
    [ADR-0030](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
 5. Maintainers: after the merge, run `/jig:followup <PR>`
-   ([followup](plugin/skills/followup/README.md)), or let the dispatcher
+   ([followup](plugin/skills/followup/README.md)), or let a scheduler
    start it: the plugin's core arms (the tracker item and deferred findings,
    the out-of-tree steps, the release tag, active scaffolding, live
    verification, the next step) and Jig's own repository arms, declared in
@@ -162,7 +168,14 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    local branch, workspace and scratch-note cleanup is left to periodic
    maintenance. What it finds to fix is filed as one item, which a follow-up
    pull request takes up. A contributor's pull request owes nothing here;
-   the maintainer who merges it runs this step.
+   the maintainer who merges it runs this step. A program pull request
+   merged into `hub-1.0` owes the arms that do not need `main`: the
+   tracker item and deferred findings, the out-of-tree steps and live
+   verification. The release tag and the website arm wait for the merge of
+   the program to `main`, since the release and website workflows run from
+   there. The follow-up being branch-aware, so it files neither against
+   `main`, is a prerequisite of the first program merge in
+   [ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md).
 
 **A host that drives Jig opts in.** Jig's pull requests edit its own skills
 under `.claude/skills/**`, and a pass started without a terminal is denied every
@@ -192,6 +205,8 @@ script (the links are gitignored):
 bun modules/M0-instruction-architecture/reference/sync-skills-mirror.ts
 ```
 
+- [`proof-review`](.claude/skills/proof-review/SKILL.md) checks changes to
+  proof obligations and the evidence for retiring tests.
 - [`website-update`](.claude/skills/website-update/SKILL.md): brings the
   site up to date with the commits since its last check, recorded in
   `website/content-sync.yaml`.
@@ -211,7 +226,7 @@ sub-issues, and a pull request that builds one says `Part of #<epic>` or
 
 A maintainer files with `/jig:file-issue`, which checks the labels against
 the taxonomy before it writes, or from a script with
-`bun "$plugin_dir/skills/do-item/scripts/tracker.ts" create` (`plugin_dir`
+`bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" skill do-item tracker create` (`plugin_dir`
 as below), the issue as JSON on standard input with its `type`, `priority`
 and `size`. Both write through the tracker interface, which refuses an
 issue without a type, a priority or a size (an epic needs no size), naming
@@ -219,10 +234,35 @@ what it lacks. An issue filed with `gh issue create` by hand skips that
 check: the `issue-opened` workflow reads it again for two minutes once its
 run has started, and moves one still lacking a facet or a required label to
 triage with a comment naming what it lacks, unless it is started, closed or
-already in triage. The weekly `issue-fields` workflow
-(`/jig:file-issue`'s sweep) catches one that loses a facet later. That
-workflow reads the stores with
-its own token, which a maintainer's local run does not stand for: after a
+already in triage.
+
+When a hub manages a target, as it does for this repository, Jig refuses
+the write with `authority-unverified` and a reason identifying the hub's
+involvement. The agent stops and gives the person filing the remaining
+drafts, already-filed issue keys, outstanding relations and the checks
+printed by `tracker create`.
+
+From the same checkout, the person filing runs the read-only commands below.
+Use `jig skill` or replace `jig` with the installed plugin launcher invocation
+shown below, through its `--` separator.
+
+- Run `jig skill file-issue validate-labels --check-tracker --input "<draft.json>"`
+  for each draft, with the parent context from the [validation step](plugin/skills/file-issue/SKILL.md#8-validate-every-label-set).
+- Run `jig skill do-item tracker search -- "<text>"` to find duplicate
+  candidates. Try alternative phrasings and review plausible hits. Add
+  `--include-closed` before `--` when the work may have been closed.
+- Run `jig skill do-item tracker facet-stores` to find where to set each
+  applicable facet.
+
+The person files with `gh issue create --repo "<configured-issue-repository>"`
+using the GitHub repository named in the handoff. Attach the validated labels
+at creation with `--label` and set each applicable facet in its store. File
+the parent before any remaining children, then record the outstanding relations.
+Run `jig skill file-issue check-fields check --issue "<key>"` to report
+missing fields or labels without writing.
+
+The weekly `issue-fields` workflow (`/jig:file-issue`'s sweep) catches one
+that loses a facet later. That workflow reads the stores with its own token, which a maintainer's local run does not stand for: after a
 change of where Jig keeps a facet, run it from main
 (`gh workflow run issue-fields.yml --ref main`) and read its log. A maintainer picks
 work up with `/jig:do-item #<n>`. A contributor opens an issue with the bug
@@ -238,8 +278,8 @@ check the taxonomy and a set of proposed labels:
 
 ```sh
 plugin_dir=/absolute/path/to/installed/jig/plugin
-bun "$plugin_dir/skills/file-issue/scripts/check-label-taxonomy.ts"
-bun "$plugin_dir/skills/file-issue/scripts/validate-labels.ts" --check-tracker "<label>" "<another-label>"
+bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" -- skill file-issue check-label-taxonomy
+bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker "<label>" "<another-label>"
 ```
 
 Replace the label placeholders with the intended labels. The first checks
@@ -248,8 +288,7 @@ the signed-in `gh` command-line client.
 
 ## Where models write Jig's code
 
-At run time no model executes or changes Jig's implementation: the
-dispatcher, `jig gc`, the launcher and the drive's loop control are scripts,
+At run time no model executes or changes Jig's implementation: `jig gc`, the launcher and the drive's loop control are scripts,
 and the sessions they start write the consuming repository's code. Models do
 read Jig's skill instructions (a skill's description every session, the rest
 when the skill runs), and a running session does not modify the installed
@@ -260,7 +299,7 @@ Jig is built with its own tools:
 
 - an implementer building a step of a plan, picked up by `/jig:do-item`;
 - a drive pass fixing what a reviewer flagged, in whatever file the reviewer
-  flagged, the dispatcher's own code included;
+  flagged;
 - a follow-up session (`followup`) checking what a merge owes the status
   pages and the site's copy, and a site-update session (`website-update`)
   editing them in a pull request of its own.
@@ -269,8 +308,8 @@ What a part is held to follows from who writes it and who runs it:
 
 | Kind of code | Written by | Read or run at run time by | Held to |
 |--------------|------------|----------------------------|---------|
-| Loop control and machine tools: `plugin/dispatch/`, `plugin/gc/`, `plugin/skills/drive-pr/scripts/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
-| Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`plugin/skills/drive-pr/__tests__/terminal-states*.test.ts`) |
+| Loop control and machine tools: `packages/harness/src/gc/`, `packages/harness/src/skills/drive-pr/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
+| Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`tools/drive-pr/__tests__/terminal-states*.test.ts`) |
 | A consuming repository's own code and records | models, at run time | that repository's gates and reviewers | that repository's gates, review rounds, and a person's merge |
 
 ## Toolchain
@@ -289,8 +328,7 @@ natively under the pinned Bun runtime. That version has one source,
 `bun run pins` (in the gates) fails when one differs
 ([M2](modules/M2-generated-artifact-freshness/README.md#one-version-source)).
 
-The [Orca workspace tool](tools/orca/README.md) and the launcher's `orca`
-provider run only on POSIX hosts: the tool drives the host it works on, this
+The [Orca workspace tool](tools/orca/README.md) runs only on POSIX hosts: the tool drives the host it works on, this
 machine or a paired Orca server's, with `sh`, `test` and `mkdir`. A hook on
 this machine runs under the supervisor it shares with the Herdr tool, which
 reads `/proc` or `ps`; one on a server's host runs as one SSH command under
@@ -302,11 +340,11 @@ says how a suite gets there), and Windows support is deferred, as is the
 supervision of a hook on a server's host: the plan's "Orca: what is left"
 item in [design/plan.md](design/plan.md) lists both.
 
-A dispatched session's resource limits (`process.tasks_max` and
-`process.memory_max`,
-[CONFIGURATION.md](plugin/CONFIGURATION.md)) are systemd service properties:
-Task Scheduler tasks on Windows, launchd jobs and detached cron runs have
-none.
+The standalone dispatcher in `v0.442.5` applied `process.tasks_max` and
+`process.memory_max` as systemd service properties. Its Task Scheduler
+tasks on Windows, launchd jobs and detached cron runs had neither limit.
+See [running work on a Hub host](packages/hub/README.md#run-work-on-a-host)
+for the current service setup.
 
 ## Quality gates
 
@@ -318,8 +356,11 @@ for the whole set. The stages below are listed cheapest first.
    (`scripts/check-context-budget.ts`: M0's instruction-chain and
    skill-description budgets, which CI also runs before installing
    dependencies);
-2. format, lint (Biome, with Jig's GritQL rules in `tools/quality/grit/`),
-   types (`bun check`);
+2. format, lint (Biome, with the GritQL rules its `plugins` list in
+   `biome.json` registers: Jig's own in `tools/quality/grit/`, the contract and
+   error rules in `modules/M15-contracts-errors/reference/lint-rules/` and the
+   hosted hub's convention rules in `tools/quality/hub-grit/`), types
+   (`bun check`);
 3. the repository checks (`CHECKS` in `scripts/gates.ts`): the supply-chain
    policy lockstep (`scripts/check-supply-chain-lockstep.ts`: `bunfig.toml`,
    `package.json`, `website/bunfig.toml`, `website/package.json` and
@@ -338,8 +379,8 @@ for the whole set. The stages below are listed cheapest first.
    `scripts/tracker-boundary-allow.txt`); every hidden marker, drive state
    family and table the plugin's code names held by the
    [records registry](GLOSSARY.md), and every registry entry still named
-   (`scripts/check-records-registry.ts`); no throw in the dispatcher,
-   resource collection or the hub but a defect, the usage exit or a rethrow
+   (`scripts/check-records-registry.ts`); no throw in
+   resource collection but a defect, the usage exit or a rethrow
    (`scripts/check-throws.ts`,
    [ADR-0012](docs/adr/ADR-0012-failures-as-values.md)); nothing one runtime
    alone gives (a `bun:` or `node:` module, a package, the `Bun`, `process`
@@ -368,10 +409,7 @@ for the whole set. The stages below are listed cheapest first.
    matching the catalog's `reviewRisk: high` areas
    (`bun scripts/review-risk.ts --write` regenerates them); every
    ROADMAP.md item in `design/plan.md` in the same group and order
-   (`scripts/check-roadmap.ts`); and the configuration the dispatcher's
-   tick reads from this repository (its `dispatch` section, its issue
-   facets, its change-area catalog) read with the tick's own readers
-   (`bun plugin/jig.ts dispatch check`);
+   (`scripts/check-roadmap.ts`);
 4. unused code, and the changed files' complexity and duplication (fallow);
 5. the ratchet (below);
 6. gate self-tests, the plugin hook's tests among them, then build;
@@ -519,14 +557,34 @@ deepest profile and for a change to what every test run loads
 dependent test lies in it, and whenever the whole suite runs. Manual runs use the same
 fallback for changes that affect every test. CI adds dependent tests
 and suites reached through `impliedBy` beyond the local plan. A push
-to main and the nightly run still run every suite. A new area, or a new
-directory of tests, declares its profile and own tests in the same change, or
+to main and the nightly run still run every suite; after the full run,
+[`scripts/selection-audit/`](scripts/selection-audit/audit.ts) compares any
+observed test or package task failure against what the merged pull request's
+narrowed selection ran (and weekly replays recent merged pull requests against
+their full runs on `main`), reporting misses in the run summary and opening or
+updating a high-priority tracking issue (its type and Priority field are set
+natively, a failed update is reported, and the next miss sets a field the
+issue still lacks without touching one a person set). Evidence that cannot be read never
+reads as clean: a failed job that never started or wrote no record, a test
+file that failed to load, an abnormal test exit, a package failure whose
+task could not be named, a required package task with neither a record nor a
+result in turbo's run summary (unless turbo skipped it for a failed
+dependency), a job status or a failed job's step outcome GitHub does not
+report, a recording job that has not finished, and a failed job the run's own
+workflow definition cannot identify each leave the daily audit unverified and
+its step unsuccessful. A failed lookup of a replayed run is separate: the weekly
+section says the replay proved nothing (the headline too, when the replay
+found no miss and the daily comparison has no miss or incomplete evidence),
+while the daily comparison keeps its own verdict and the step its exit
+status. A new area,
+or a new directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
 
 ### Local validation in dispatched passes
 
-Jig's `gates.dispatch_fast` setting selects the fast checks, the protocol's
-generate step, the change-scoped audit, the changed-file ratchet
+Jig's `gates.dispatch_fast` setting selects the
+[targeted local checks](GLOSSARY.md#targeted-local-checks) — the fast checks,
+the protocol's generate step, the change-scoped audit, the changed-file ratchet
 (`bun run quality --changed-only`, covering the local per-file counters such as
 source size and suppressions on changed files only), the package gate
 (`bun run packages`) whenever files under `packages/` or the package toolchain
@@ -534,7 +592,14 @@ changed, and targeted tests for the sessions the dispatcher starts: pickups,
 drives it launched and its other passes, and the drives a dispatched session
 arms, in a terminal tab or in the background. A tab's login shell does not
 inherit the session's `JIG_LAUNCH`, so the arm hands the tab the launch as
-`JIG_DISPATCHED_FROM`, which the driver passes on.
+`JIG_DISPATCHED_FROM`, which the driver passes on. A drive nobody dispatched
+takes the same form when its arm opts in (`arm-drive.ts --targeted-checks`):
+the driver records the choice with the drive, so a re-arm, a restart and a
+takeover keep it (`--no-targeted-checks` withdraws it), and hands every pass
+`JIG_TARGETED_CHECKS=1`, a variable of its own that is never a launch id. The
+setting still has to be true, CI keeps its existing required checks and
+selection policy, and the run's output says it ran the targeted local checks
+because the drive opted in and counts the test files it left to CI.
 The targeted run selects changed test files, then nearby tests named for
 changed files, then tests reached through the same transitive test reach CI
 uses (`scripts/test-reach.ts`), up to 40 files; the rest are left to CI and
@@ -543,8 +608,8 @@ installed. These tests run through the suite's runner with bounded parallelism
 (up to four workers on POSIX, one on Windows, never more than the selected
 files), holding a share of the shared `heavy` lock sized to those workers
 (`LOCK_RUN_COST`), and without the session's `JIG_LAUNCH`,
-`JIG_DISPATCHED_FROM` and `DRIVE_PR_*` variables. When full suites hold the
-lock, the targeted run waits for a share, naming the holder; a wait that
+`JIG_DISPATCHED_FROM`, `JIG_TARGETED_CHECKS` and `DRIVE_PR_*` variables. When
+full suites hold the lock, the targeted run waits for a share, naming the holder; a wait that
 outlasts `LOCK_TIMEOUT` (an hour by default) exits 3, and the gates report
 the stage as not passed (exit 2) rather than a failure of the change. The
 gates runner also bounds every command stage at `JIG_COMMAND_TIMEOUT_SEC`
@@ -552,7 +617,56 @@ gates runner also bounds every command stage at `JIG_COMMAND_TIMEOUT_SEC`
 the wait first and reports the stage as could not check (exit 2).
 Required CI jobs still run the full checks and suites.
 
-Turn the setting off to return dispatched passes to the full local gates.
+Turn the setting off to return dispatched passes to the full local gates, and
+an opted-in drive's passes to the manual selection.
+
+### Integration branches start light
+
+A long programme can run on an integration branch cut from main (the hosted
+hub's is `hub-1.0`), with its configuration on that branch. Its first-wave
+rules are lighter than main's and each later tightening has to show it costs
+little:
+
+- `gates` is the only required check; the AI review stays advisory and is not
+  in the branch's ruleset. `gates.yml` lists the branch under `push`, so each
+  pushed tip that lands on it runs the checks (a push of several commits at
+  once is checked at its tip). Pull requests into the branch are reviewed by
+  the same reviewer as any other, and the instructions, reviewer
+  configuration, workflows and audit scoring that
+  [`.config/ai-review.yaml`](.config/ai-review.yaml) protects get their
+  independent review on the merge into main, whose ruleset keeps the AI-review
+  check.
+- `drive.max_total_rounds` is 12, the pull request's round ceiling across
+  every launch, re-arm and takeover (the default is 8). Each drive keeps
+  main's budget of 12 rounds (`drive.max_rounds`), its structural-churn brake
+  (`drive.churn_rounds`, default 4) and its divergence and stall stops; there
+  is no lighter per-drive round cap.
+- The decline ladder in `.config/review-triage.yaml` fixes every finding the
+  triage rubric accepts in rounds 1 and 2. From round 3 it keeps only `high`
+  and `blocker` findings, regressions the pull request's own fixes caused,
+  and security and data-integrity findings; every other finding is declined,
+  `deferred` to a follow-up issue when the work is owed
+  ([ADR-0025](docs/adr/ADR-0025-deferred-findings-stay-outside-epic-scope.md))
+  and `wont-fix` otherwise.
+- `gates.single_file_test_cap: warn` makes a test file over the 90 s
+  single-file cap a warning (`scripts/test-durations.ts`); main leaves the
+  field unset, which fails the run. The slow-tests baseline's own rules
+  (`scripts/check-slow-tests-baseline.ts`) are unchanged.
+- The branch's ruleset should require `gates` and resolved review threads, and
+  block deletion and force-push. It is a repository setting a person applies,
+  from the JSON the setup issue records; until it is applied and checked, these
+  are the setup's requirements, not enforced settings.
+
+Merging a branch does not restore main's values, so the merge-back pull request
+has to: it removes `drive.max_total_rounds` and
+`gates.single_file_test_cap` from `.config/jig.yaml`, keeps main's
+`drive.max_rounds: 12` there, restores main's bands in
+`.config/review-triage.yaml` with their test
+(`scripts/review-triage-config.test.ts`), and it drops the branch
+from the `push` list of `gates.yml` and from `PR_TRIGGERS` in
+`scripts/gates-workflow-contract.ts` (the contract tests follow that
+constant). Retiring the branch also removes the `pull_requests.base_rules`
+route that sends the programme's items to it.
 
 ### Known failures on the nightly run
 
@@ -592,7 +706,8 @@ excuses hook failures in that scope whose message contains the recorded text.
 `describe`, `test` or `it` titles as the test file or a file it imports
 declares them. The gate reads the source without running it, so a computed
 title or a shared helper nothing calls can keep an entry; the nightly reports
-such an entry as stale once its file's results no longer name it.
+such an entry as stale once the report is complete, includes results for that
+file, has no failed hook in that file, and no longer names the entry.
 
 ### Where Jig's gates fall short
 
@@ -614,7 +729,6 @@ meet a rule:
 | `check-licences`, `check-changelog`, `check-audit-fit`, `change-areas --check`, `review-risk --check`, `check-workflow-safety` | Findings name no rule and are not annotated in CI | Their messages already name the file and the fix in prose; moving them to the shared format is open work |
 | `check-instruction-paths` | Findings name no rule or fix | It reports through M2's referenced-paths check, whose output format belongs to M2 |
 | `check-schedules-declared` | Findings name no rule and no file or line, and are not annotated in CI | It reports through M11's heartbeat check (`UNDECLARED <id> …`), whose output format belongs to M11 |
-| `check-hub-telemetry` | Findings name no rule and are not annotated in CI | It reports through M11's no-dark-instruments, event-schema and heartbeat checks, whose output formats belong to M11 |
 | The ratchet (`bun run quality`) | A missing merge base passes locally, reported as skipped | So the pre-push hook works in a shallow clone; CI, the authority, exits 2 |
 | Unused code (`bun run deadcode`, fallow) | Entry points are declared by folder pattern in `.fallowrc.jsonc` (the scripts, tools, skill scripts and reference gates folders) rather than file by file | Those folders hold the scripts a hook, CI, a skill or a reader runs by path; listing each from its invocation is open work |
 
@@ -690,6 +804,57 @@ whatever the earlier ones found. To see them:
 ```sh
 bun modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts --list .config/change-areas.yaml
 ```
+
+`bun run gates` runs every declared check except where it can show the change
+leaves a check's inputs alone. That narrowing applies only to a pull request
+into main whose base commit's own push run passed, and to a manual run
+against its merge base with origin/main; `--full`, every push to main and the
+nightly run run all of them, and so does any run whose base cannot be
+resolved. A check's inputs are its entry's `source` and `outputs`, the files
+its command names with every module they import and every file beside
+those, the directories it names, and the toolchain pins, manifests and
+lockfiles every check shares (`scripts/scope-inputs.ts`). The scope
+planner is the base revision's (`scripts/gates-scope.ts`, run from the
+base's own copy by `scripts/gates-scope-base.ts`), so a change cannot edit
+how its own diff is read. The guarantee is that narrow: the gate runner of
+the checkout under test still asks for the plan and applies it, so scoping
+is not a second trust boundary beside the required check. A manual run
+trusts that origin/main's own push runs checked its merge base in full; it
+does not look for a record of that run. The planner runs every check
+whenever it cannot follow the change: a symlink, a merge in progress, an
+edit to the catalog, the routing or a global input, a tracked file at an
+ignored path, or a change git's diff hides (an assume-unchanged or
+skip-worktree flag, ignored file modes, bytes a line-ending conversion or
+other filter normalizes away, which it finds by comparing each unchanged
+tracked file's raw bytes with the base's blob). `ALWAYS_RUN` checks, whose
+inputs files cannot bound (git's revision state, io_uring), run on every
+change with their reason. In CI, the checks leg runs each other check it
+runs under strace (`scripts/trace-reads.ts`), and fails one that reads a file
+outside its inputs or whose inputs the model cannot bound: declare the file
+in the entry's `source`; for files read at one pinned commit, declare the
+full commit id and the paths in `GIT_READ_MODELS` and read each with
+`git --no-replace-objects show <commit>:<path> --`; otherwise list the check in
+`ALWAYS_RUN` with its reason. A `GIT_READ_MODELS` check runs on every change
+in a checkout that cannot read one of its objects without fetching, such as a
+shallow or partial clone.
+Checks listed in `ALWAYS_RUN` are not audited.
+
+The same planner, on the same base, decides which of the gate stages in
+`STAGE_MODELS` (`scripts/gates-scope.ts`) a change owes. A stage is left out
+only when every changed file matches at least one area's path pattern, all
+matching areas use the catalog's `docs` profile, and none of the files is a
+stage input under the same rules as generated-file checks. Generated-source
+matches and implied areas still contribute to the area validation plan.
+Full runs and edits the planner cannot follow keep every stage selected
+by the run profile.
+Today the listed stage is `bun run build`. Its input model covers the
+source trees it walks, the imports it follows and the fixtures its smoke
+tests read, including fixture Markdown.
+The code scanners, the ratchet, format and lint read documents across the
+repository, so a docs change still runs them. In CI the checks leg runs
+each listed stage under the same read audit (`scripts/gates-stage-scope.ts`)
+and fails one that reads a file outside its model: declare the file in the
+stage's `source`, or take the stage out of `STAGE_MODELS`.
 
 The example indexes open with a "generated" header naming their generator.
 The lockfiles and the vendored js-yaml builds cannot carry one, since each
@@ -808,6 +973,11 @@ work as part of the plugin:
 
 - **Location:** `plugin/skills/<name>/SKILL.md`, with `name: <name>` in its
   frontmatter. Supporting files sit beside it (`scripts/`, `references/`).
+  The scripts of the delivery skills are in the standalone harness instead,
+  `packages/harness/src/skills/<name>/` with their tests in
+  `tools/packages/harness/<name>/`
+  ([packages/README.md](packages/README.md#the-skills-scripts)): a new one
+  gets its name in that directory's `scripts.ts`.
   Code more than one skill uses lives in `plugin/shared/` and is imported by
   relative path ([plugin/AGENTS.md](plugin/AGENTS.md)).
 - **Assets from a module:** a template or a gate the skill uses moves in from
@@ -855,9 +1025,10 @@ work as part of the plugin:
   every [configuration layer](plugin/CONFIGURATION.md#configuration-layers); never
   parse `.config/jig.yaml` directly, or the user file and the environment are
   silently skipped. A procedure whose agent reads a value itself tells it to
-  run `plugin/skills/resolve-review-comments/scripts/jig-config.ts <field>`,
-  reached from the skill by its sibling path, not to open the file. Fail with a clear message when a required value is
-  missing, and accept older files. Never bake a repository's values into
+  run `jig skill resolve-review-comments jig-config <field>` through the
+  plugin's `plugin/runtime/standalone-harness.ts`, not to open the file. Fail
+  with a clear message when a required value is missing, and accept older
+  files. Never bake a repository's values into
   `SKILL.md`.
 - **Dependencies:** the plugin cache has no `node_modules`. Use Bun's
   built-ins (its own APIs and the `node:` modules it provides), or vendor a
@@ -871,15 +1042,6 @@ work as part of the plugin:
   Optique, the command-line parser, built by `bun tools/plugin/vendor-optique.ts`
   from the names `tools/plugin/optique-entry.ts` lists, so a script that
   needs another of its functions adds the name there and runs that command.
-  Drizzle, the object-relational mapper the hub's storage is written with,
-  is built the same way by `bun tools/plugin/vendor-drizzle.ts`, from two
-  entries in one split build: `plugin/shared/vendor/drizzle.mjs` holds the
-  portable parts, `drizzle-bun-sqlite.mjs` the `bun:sqlite` driver and its
-  migrator, and both import `drizzle-shared.mjs`.
-  A page the plugin serves is built the same way from source outside
-  `plugin/`, and minified, since a phone loads it: `plugin/dispatch/dashboard-page/`
-  is built by `bun dashboard/build.ts`
-  ([ADR-0001](docs/adr/ADR-0001-bun-typescript-toolchain.md)).
 - **Windows cancellation:** follow the scope and reconsideration conditions
   in [ADR-0008](docs/adr/ADR-0008-windows-cancellation-uses-captured-process-identities.md)
   when changing process launch, cancellation or the evidence that a
@@ -902,8 +1064,8 @@ work as part of the plugin:
   `tools/plugin/plugin.test.ts` when the skill reads consumer files. A suite
   that can only run on a POSIX system is listed in `POSIX_ONLY_SUITES` in
   [scripts/gates.ts](scripts/gates.ts), with the reason, so Windows CI
-  leaves it out (the launcher's, the Herdr tool's and the Orca tool's suites
-  today; § Toolchain says why the Orca tool's are); a suite too long for the
+  leaves it out (the Herdr and Orca tools' suites among them; § Toolchain
+  says why the Orca tool's are); a suite too long for the
   gate job is marked `validation.separateSuite: true` on its area in
   `.config/change-areas.yaml` (`scripts/gates.ts` reads the separate suites
   from there) and gets its own sharded job in
@@ -945,42 +1107,26 @@ repository.
 
 ### Plugin runtime and launcher contract
 
-The `jig` command's components (`plugin/gc/`, `plugin/dispatch/`, `plugin/hub/`)
-each implement `plugin/runtime/component.ts` and are registered in
-`plugin/jig.ts`, beside commands with no job to install (`ask/`, `send/`,
-`budget/`, each a `CommandComponent`); the lifecycle verbs
-(`plugin/runtime/verbs.ts`) reach them only through that interface, and shared
-scheduler and launcher code lives in `plugin/runtime/`.
+The plugin ships no `jig` command and no `jig.ts`. The `jig` command, and with
+it `install`, `uninstall`, `upgrade`, `doctor`, `status`, `receipts`, `gc` and
+`budget`, belong to the standalone harness
+(`packages/harness/src/`), including the scheduler code that installs
+collection's timer (`packages/harness/src/gc/scheduler/`) and the Codex
+turn-budget hook's registration. The plugin's launcher lives in `plugin/runtime/`:
 
-Installed jobs and the `jig` command execute copies of
-`plugin/runtime/launcher.ts` (and `plugin/runtime/released-copy.ts`, which
-imports only `node:` modules, listed with the launcher in `LAUNCHER_FILES`)
-that earlier releases wrote, so the following cross-release contracts keep
-their place and meaning:
-
-- `plugin/jig.ts`, `plugin/gc/bunfig.toml`, and the job command lines
-  (`gc --scheduled`, `dispatch --apply`).
-- `jig upgrade --jobs-only --json` and its `jobs` list (the old release's
-  `jig upgrade` invokes the new release's copy); a job is rewritten only from
-  what `plugin/runtime/installed-job.ts` reads back from the form `jobFiles`
-  writes—change one, change the other.
-- Before `gc --scheduled` and `dispatch --apply`, each launcher copy runs the
-  installed copy's
-  `jig upgrade --scheduled [--claude-program=<path>] [--codex-program=<path>]`
-  and passes the last line it prints—one JSON object with `outcome`, `detail`
-  and `at` (`plugin/runtime/upgrade-record.ts`), at most 8 KiB—to the job in
-  `JIG_SCHEDULED_UPGRADE`, replacing a longer or malformed line with a short
-  `failed` line. A failed upgrade never stops the job by itself, whereas a
-  copy that is not a released one does (checked before the upgrade and again
-  before the job).
-- The upgrade is skipped when `JIG_LAUNCHER_ROLE` is set (set by the `jig`
-  command script and a woken tick), and `jig upgrade --jobs-only` reads
-  `JIG_UPGRADE_SCHEDULED=1` as a timer's refresh.
-- A `dispatch` job reads its starter from `JIG_STARTED_BY` (`timer`, or the
-  launcher's role unless already set; the wake waiter sets the requesters of
-  the requests it takes, `wake` for one that names none; the local loop sets
-  `local`), which the tick records on its receipt (`timer` as `sweep`) and on
-  each launch record.
+- `plugin/runtime/standalone-harness.ts` starts the
+  [standalone harness](GLOSSARY.md#standalone-harness), the separately
+  installed `jig` program, and runs nothing from the plugin. It and its
+  `standalone-harness-*.ts` parts import only `node:` modules and small
+  `plugin/shared/` helpers, never anything from `packages/`; the harness
+  carries their text (its `launcher` files) and writes it as the `jig`
+  command's private launcher, and a test fails when that list differs from
+  the launcher's import closure. Every uncertain case is a refusal with exit
+  `4`. The harness's installer writes
+  [the files it reads](plugin/RECORDS.md#the-standalone-harness-installation),
+  so a change to their form changes both sides and that page together.
+A host whose command and timer an earlier plugin wrote can replace both by
+installing a published harness with `--bun <absolute path>`.
 
 ## Releasing the plugin
 
@@ -1005,7 +1151,12 @@ A release goes like this:
    `plugin/` without a note that asks for a release). A `since:` the change
    adds names `next`.
 2. Merge it with green gates.
-3. The release workflow (`.github/workflows/release.yml`) then runs the
+3. Releases are paused: the workflow has no push trigger, so the note waits.
+   The next release is the smaller plugin, which
+   [ADR-0004](docs/adr/ADR-0004-change-notes-released-after-the-merge.md) keeps
+   off the release channels, while the `latest` job (step 5) moves the channel
+   to any tagged version; settle that before the trigger comes back. The
+   release workflow (`.github/workflows/release.yml`) then runs the
    `changelog` skill's release step on main, through the skill's action from
    this checkout (`./plugin/skills/changelog`), so Jig releases with the
    version being changed: it moves `version` in both manifests to the next
@@ -1057,8 +1208,8 @@ uses that environment, loads its code from current main and mints a separate
 read-only token of the same App; it changes no host settings. When the
 workflow cannot push (the App was uninstalled, its key revoked, or the ruleset
 no longer names it), the notes wait on `main` and nothing is lost: restore it,
-then run the workflow by hand (`gh workflow run release.yml`, or Run
-workflow on its Actions page). It writes every waiting note as one release.
+and the next push to `main` writes every waiting note as one release. While
+releases are paused (step 3), nothing does.
 `bun scripts/release.ts --dry-run` shows locally what the next run writes. A release cannot go through a pull request instead: the gates refuse a
 branch that moves the version or writes a release section, which only the
 release step may.

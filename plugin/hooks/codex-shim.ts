@@ -6,25 +6,29 @@
  * The problem. Codex trusts a hook it did not ship itself by the hash of its
  * definition, and trusts a plugin's hooks by the hash of the plugin's whole
  * contents as well, so a plugin hook asks for a new approval with every
- * release. `jig upgrade` therefore registers this entry in Codex's own
- * `hooks.json` instead (`runtime/codex-hook.ts`): its command line names this
- * file under the user's state directory and never changes, so one approval
- * stands across releases, while the guard it runs is whichever copy the
- * plugin installed last.
+ * release. The standalone harness's `jig install` and `jig upgrade` therefore
+ * register this entry in Codex's own `hooks.json` instead: its command line
+ * names this file under the user's state directory and never changes, so one
+ * approval stands across releases, while the guard it runs is the plugin copy
+ * the harness recorded last.
  *
- * Which copy. `jig upgrade` copies this file to `~/.local/state/jig/hooks/<home key>/`
- * beside `turn-budget-guard.path`, one line naming the installed copy's guard.
- * The shim runs that guard with the payload on standard input and exits with
- * its status. A pointer that is missing, or names a guard that is gone, exits
- * 1 and says why on standard error, which Codex shows as a hook error: a
- * guard that is silent when it cannot run reads as checked and clear.
+ * Which copy. The harness's `jig install` and `jig upgrade` copy this file to
+ * `~/.local/state/jig/hooks/<home key>/` beside `turn-budget-guard.path`, one
+ * line naming the installed copy's guard, and `turn-budget-guard.ts`, a module that re-exports it so the shim's
+ * in-process import is a fixed literal path. The shim runs that guard with
+ * the payload on standard input and exits with its status. A pointer that is
+ * missing, or names a guard that is gone, exits 1 and says why on standard
+ * error, which Codex shows as a hook error: a guard that is silent when it
+ * cannot run reads as checked and clear.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
 
 /** The file beside the shim that names the installed copy's guard. */
 export const POINTER = "turn-budget-guard.path";
+
+/** The module beside the shim that re-exports the installed copy's guard. */
+export const GUARD = "turn-budget-guard.ts";
 
 /** The startup configuration beside the shim, read in place of a checkout's. */
 export const BUNFIG = "bunfig.toml";
@@ -43,7 +47,7 @@ function messageOf(error: unknown): string {
  */
 async function inProcessExit(guard: string): Promise<number | null> {
   try {
-    const mod = (await import(pathToFileURL(guard).href)) as {
+    const mod = (await import("./turn-budget-guard.ts")) as {
       runGuard?: () => Promise<number>;
     };
     if (typeof mod.runGuard === "function") return await mod.runGuard();
@@ -52,7 +56,7 @@ async function inProcessExit(guard: string): Promise<number | null> {
     // rejection with no actionable message, so the cause and the fix are
     // named here and the command path follows.
     console.error(
-      `jig turn-budget guard: cannot import ${guard} in-process (${messageOf(error)}); run \`jig upgrade --codex\``,
+      `jig turn-budget guard: cannot import ${guard} in-process (${messageOf(error)}); run \`jig doctor\`, which names the fix`,
     );
   }
   return null;
@@ -65,7 +69,7 @@ async function main(): Promise<number> {
     guard = readFileSync(pointer, "utf8").trim();
   } catch (error) {
     console.error(
-      `jig turn-budget guard: cannot read ${pointer} (${messageOf(error)}); run \`jig upgrade --codex\``,
+      `jig turn-budget guard: cannot read ${pointer} (${messageOf(error)}); run \`jig doctor\`, which names the fix`,
     );
     return 1;
   }
@@ -95,7 +99,7 @@ async function main(): Promise<number> {
   );
   if (result.exitCode === null) {
     console.error(
-      `jig turn-budget guard: ${guard} did not run (${result.signalCode ?? "no exit status"}); run \`jig upgrade --codex\``,
+      `jig turn-budget guard: ${guard} did not run (${result.signalCode ?? "no exit status"}); run \`jig doctor\`, which names the fix`,
     );
     return 1;
   }

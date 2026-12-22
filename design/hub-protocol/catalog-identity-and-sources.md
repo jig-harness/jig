@@ -127,7 +127,8 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Permission:** Hub server OS administrator
 - **Preconditions:** Target enrollment, viewer or viewer token exists (or idempotently already revoked)
 - **State transition / Durable decision point:** Under directory writer lock: append to authorization ledger, block new admissions and reject active/staged credentials or viewer tokens, close held polls, disable old `grantRevision` and leases in every affected partition (`OP-EFF-07`), then commit revocation confirmation and durable fence
-- **Allowed effects:** Immediately blocks future admissions and viewer reads; any already-consumed effect retains its exclusivity lock until settled (`OP-EFF-04`)
+  - A host revocation, also a repeated one, moves that host's `reserved`, `possibly-started`, `running` and `possibly-sent` effects to `escalated` in the same transaction and recovery log entry, with the reason `host-revoked`. Each keeps its target. A host's own `host.leave` (`OP-ID-08`) does not
+- **Allowed effects:** Immediately blocks future admissions and viewer reads. Never settles, releases or retries an effect; an administrator resolves each one (`OP-EFF-04`)
 - **Transport / Route & Proof:** Local server admin CLI; audited in `hub_enrollment_audit`
 - **Limits, Timeouts & Retries:** Idempotent; fails closed (`recovery-paused`) if external ledger append is unconfirmed
 - **Coded failure modes:** `invalid-request`, `not-found`, `recovery-paused`, `internal-defect`
@@ -150,9 +151,24 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `dispatcher` / `harness` / `hub`
-- **Sender → Recipient / Audience:** Every publication entry point (hub, dispatcher, standalone local harness) → Owner-controlled forge/tracker mode registry · `outbound`
+- **Sender → Recipient / Audience:** Every publication entry point (hub, dispatcher, standalone local harness) → Owner-controlled forge/tracker mode registry · `outbound`; or the hub → its own store, with no request
 - **Hub instance / Subject:** Stable `(forgeId, repoId)` or `(trackerInstanceId, trackerNamespace, itemId)`
-- **Permission:** Read access to the organization's trusted forge/tracker mode registry
+- **Permission:** For a source that a registry binds, read access to that registry. For one that the hub's own store binds, none outside the hub: only the hub reads its store
+- **Where the answer is:** One place per source. A registry that the operator's
+  configuration names for the owner always decides alone, and a missing or
+  unreadable one fails closed. Without such an entry the hub's own store decides
+  for each owner it holds a binding of. For any other owner the hub looks for the
+  conventional registry below. A confirmed `404` there means that this hub does not serve the source; it is never
+  proof that the source is unmanaged. A store binding is a
+  `ModeRecord` as below, and holds only while its owner is confirmed for the
+  current `recoveryEpoch`: a restore ends the confirmation, and only an operator
+  gives it again. An owner whose bindings moved into a registry is marked so
+  in the store, which then answers for none of its sources. A source in which the
+  hub read another hub's mark on a pull request (`jig:hub <instanceId>`) is
+  stopped until the operator confirms its owner again. An owner whose named
+  registry answered with a version that the store does not hold is marked as in a
+  registry too. Other callers cannot read a hub's store
+  ([ADR-0035](../../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)).
 - **Registry location, format and unambiguous proof of unmanaged status:**
   - **Discovery (never from repository checkout):** Each forge organization or
     personal namespace may host one protected, append-only registry repository
@@ -179,6 +195,13 @@ Detailed specifications for Boundaries 1, 2 and 3. See
        visibility over `<org>`) together with a confirmed `404` on
        `<org>/.jig-hub-authority`.
     Otherwise, the caller fails closed with `authority-unverified`.
+    For a repository of a personal account there is no organization to ask: the
+    third proof is then the account's own token with the `repo` scope, which sees
+    each of its private repositories, together with the confirmed `404`.
+  - **A hub without a registry (local runs):** The third proof cannot show a hub
+    that keeps the binding in its own store. So a caller that found no registry
+    also reads the newest 100 open pull requests of the repository, and fails
+    closed when one carries a hub's mark. No mark is no proof of absence.
   - **Fail-closed on uncertainty:** An HTTP `401`/`403`/`5xx`/timeout, a narrow
     token that cannot prove organization visibility, an unreadable or corrupt
     registry file, or a mismatch with a local hub profile never proves absence
@@ -186,7 +209,7 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **State transition / Durable decision point:** Read-only verification; caches verified `(mode, pinnedInstanceId, authorityGeneration, verifiedAtMs)` for bounded freshness (rechecked before every grant, launch and publication)
 - **Allowed effects:** Confirmed unmanaged status permits `OP-WORK-09`; confirmed managed match `(instanceId, authorityGeneration)` permits managed admission
 - **Transport / Route & Proof:** Governed forge/tracker read (`ADR-0021`)
-- **Limits, Timeouts & Retries:** 5s deadline; one governed read retry on transient transport failure; never fails open
+- **Limits, Timeouts & Retries:** 5s per-read deadline, 15s pass deadline; one governed read retry on transient transport failure; never fails open
 - **Coded failure modes:** `authority-unverified`, `dependency-unavailable`, `rate-limited`, `deadline-passed`
 
 ### `OP-ID-12` — `health.check` (`v: 1`)
@@ -207,7 +230,7 @@ The proposed cutover version of `health.status` requires
 [`hubCircuitBreakers`](schemas/common.schema.json). Reuse it in
 `viewer.snapshot` under `health` and in `viewer.batch` under `healthDelta`
 when Health is requested and `health.read` is granted. Do not mix earlier
-drafts or the [existing plugin](../../plugin/hub/README.md) with cutover
+drafts or the [existing plugin](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md) with cutover
 readers. Verify [package and message versions](../hub-interfaces.md#one-definition-for-each-message)
 before activation. After release change the message version for any
 incompatible shape, including added fields rejected by closed readers.
@@ -275,8 +298,8 @@ incompatible shape, including added fields rejected by closed readers.
 - **Hub instance / Subject:** Listener-bound `instanceId` + route-specific webhook secret · GitHub delivery
 - **Permission:** `X-Hub-Signature-256` (`HMAC-SHA256`) verified over exact raw request bytes before JSON parsing. Because GitHub sends **no** signed delivery timestamp header and `X-GitHub-Delivery` is unsigned, `OP-SRC-01` binds duplicate/freshness decisions to the authenticated payload identity (repository and pull IDs, action, stable review or request and event identity where present, signed payload fields and body digest) and governed conditional re-reads (`OP-SRC-03`), treating `X-GitHub-Delivery` only as a diagnostic correlation hint.
 - **Preconditions:** Raw body `<= 25 MiB`; repository in hub's configured scope
-- **State transition / Durable decision point:** Under repository partition lock: atomically persist authenticated event fingerprint, source facts, advanced `latestSourceWatermark`, and a **resumable work-partition invalidation obligation** (`appliedToWork: false`) before returning `202`. Duplicate delivery checks the obligation by authenticated payload identity: if `appliedToWork: false`, resumes work-partition invalidation idempotently by `sourceWatermark` before returning `200`; if already applied, returns `200` no-op.
-- **Allowed effects:** Updates source facts, invalidates affected merge comparisons on base/head or confirmed review changes, emits `pr.changed` / `repo.default-branch-moved` on host feed and `viewer.batch` on viewer feed. Never grants execution directly.
+- **State transition / Durable decision point:** Under repository partition lock: atomically persist authenticated event fingerprint, advanced `latestSourceWatermark`, and a **resumable work-partition invalidation obligation** (`appliedToWork: false`) before returning `202`. Duplicate delivery checks the obligation by authenticated payload identity: if `appliedToWork: false`, resumes work-partition invalidation idempotently by `sourceWatermark` before returning `200`; if already applied, returns `200` no-op.
+- **Allowed effects:** Marks the named item for a governed re-read (`OP-SRC-03`), which updates its source facts; invalidates affected merge comparisons on base/head or confirmed review changes, emits `pr.changed` / `repo.default-branch-moved` on host feed and `viewer.batch` on viewer feed. Never grants execution directly.
 - **Transport / Route & Proof:** `POST /webhooks/github` on `webhooks` listener · `X-Hub-Signature-256`
 - **Limits, Timeouts & Retries:** 25 MiB cap; 1s p99 ack target; failed deliveries redriven from GitHub delivery log
 - **Coded failure modes:** `unauthorized`, `invalid-request`, `payload-too-large`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
@@ -296,8 +319,8 @@ notifications through `OP-SRC-03`. A replay cannot restore an approval.
 - **Hub instance / Subject:** Listener-bound `instanceId` + route-specific Linear webhook secret · delivery ID and issue occurrence
 - **Permission:** `Linear-Signature` (`HMAC-SHA256`) verified over exact raw bytes before parse, **plus** freshness check strictly against Linear's signed JSON body field `webhookTimestamp` (within bounded replay window, default 5 minutes; no unsigned header fallback)
 - **Preconditions:** Team/queue in configured served namespaces
-- **State transition / Durable decision point:** Under tracker partition lock: atomically persist authenticated event key, normalized tracker facts, advanced `latestSourceWatermark`, and a resumable work-partition invalidation obligation (`appliedToWork: false`) before returning `202`; duplicate delivery resumes any unapplied obligation idempotently by `sourceWatermark` before returning `200`
-- **Allowed effects:** Refreshes Work view priority/state/assignee and prompts hub eligibility evaluation
+- **State transition / Durable decision point:** Under tracker partition lock: atomically persist authenticated event key, advanced `latestSourceWatermark`, and a resumable work-partition invalidation obligation (`appliedToWork: false`) before returning `200` (the tracker retries and may disable its webhook on any other status); duplicate delivery resumes any unapplied obligation idempotently by `sourceWatermark` before returning `200`
+- **Allowed effects:** Marks the named issue for a governed re-read (`OP-SRC-04`), which refreshes Work view priority/state/assignee and prompts hub eligibility evaluation
 - **Transport / Route & Proof:** `POST /webhooks/linear` on `webhooks` listener · `Linear-Signature` + native Linear timestamp
 - **Limits, Timeouts & Retries:** 25 MiB cap; 1s p99 ack target
 - **Coded failure modes:** `unauthorized`, `invalid-request`, `payload-too-large`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
@@ -389,6 +412,24 @@ Neither observation authorizes mutation. Apply the
 [event revision rules](ordering-and-recovery.md#source-batch-replay)
 for both kinds.
 
+### Intake quota
+
+Each integration credential may send 120 requests a minute and 64 MiB of
+request bodies an hour, counted together across `OP-SRC-05` through
+`OP-SRC-08`. Past either limit the Hub answers `rate-limited` with the
+`retryMs` to the next minute or hour, records nothing and does not count the
+refused request. The connector keeps the page and sends it again. The Hub
+counts in memory, so a restart begins a new allowance.
+
+The quota is also the growth bound of ordinary observations, which the Hub
+does not remove yet. An accepted source revision adds one observation, at most
+one approval decision, one invalidation and one row for each new event
+revision. A stale report can add only event revisions the Hub has not seen and
+one dispute for each subject until a trusted read settles it. Small reports can take about six times their
+size once stored and indexed, so plan for up to 400 MiB an hour from a
+credential that spends its whole quota. Incomplete approval histories have
+[their own bounds](ordering-and-recovery.md#approval-replay).
+
 ### `OP-SRC-05` — `tracker.observed` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -397,10 +438,10 @@ for both kinds.
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of 1..100 observations keyed by canonical `(trackerInstanceId, trackerNamespace, issueId)`
 - **Permission:** Enrolled `role: "integration"` credential whose approved `integrationGrants` explicitly cover `(trackerInstanceId, trackerNamespace, "tracker-issue")`—rechecked against enabled `grantRevision` at commit + Layer 1 `RFC 9421` + current `recoveryEpoch`. Cannot claim work, launch sessions or approve writes.
 - **Preconditions:** Connector supplies its own monotonic `sourceRevision` (distinct from hub-assigned `evidenceRevision`), `observedAtMs <= hubClock + 30s`, optional `issueKey`, `title`, `url`, normalized `workflowState` (`done | in-progress | queued | blocked | backlogged | cancelled`), `closedAtMs` (nullable integer; items closed within the hub's recent-done retention window—default 14 days—remain queryable for Epic Progress), optional `actorAttribution`, and tri-state optional fields (`epicId` and `parentIssueId`: `null` = confirmed standalone, omitted = unknown; `blockedBy[]` of `{ trackerInstanceId, namespace, issueId, issueKey }`: `[]` = confirmed unblocked, omitted = unknown; `assignee`: `null` = confirmed unassigned, omitted = unknown; `issueLabels[]`: `[]` = confirmed empty, omitted = unknown, preserving exact source spelling)
-- **State transition / Durable decision point:** Under tracker partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned monotonic `evidenceRevision` (persisted in write-ahead log), persist resumable work-partition invalidation obligation, and return `intake.accepted` naming assigned `evidenceRevision` per item
+- **State transition / Durable decision point:** Under tracker partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; the compared digest leaves out `observedAtMs`, so a later re-read of an unchanged revision is a repeat; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned monotonic `evidenceRevision` (persisted in write-ahead log), persist resumable work-partition invalidation obligation, and return `intake.accepted` naming assigned `evidenceRevision` per item
 - **Allowed effects:** Unverified connector observations update display/hints only until a trusted tracker read/adapter confirms assignment or mutation preconditions at claim/publish
 - **Transport / Route & Proof:** `POST /v1/intake/tracker` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
-- **Limits, Timeouts & Retries:** Body max 1 MiB (1..100 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
+- **Limits, Timeouts & Retries:** Body max 1 MiB (1..100 observations/batch); [intake quota](#intake-quota) per credential; 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `digest-mismatch`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-revision`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
 ### `OP-SRC-06` — `forge.observed` (`v: 1`)
@@ -411,10 +452,10 @@ for both kinds.
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of 1..50 pull-request observations keyed by canonical `(forgeId, repoId, pullId)`
 - **Permission:** Enrolled `role: "integration"` credential whose `integrationGrants` cover `(forgeId, repoId, factFamilies)` rechecked at commit + Layer 1 `RFC 9421` + current `recoveryEpoch`
 - **Preconditions:** Connector supplies monotonic `sourceRevision`, 40-char `headSha`/`baseSha`, `mergeableState`, `unresolvedThreadCount`, `observedAtMs <= hubClock + 30s`, optional `title`, `url`, `author`, `requestedReviewers[]`, `isDraft`, `commentCount`, `additions`, `deletions`, `changedFiles`, tri-state `pullLabels[]` (`[]` = confirmed empty, omitted = unknown, exact source spelling), `requiredChecksPassed`, `actorAttribution` and optional `approvalEvidence` under the `forge` fact family
-- **State transition / Durable decision point:** Under repository partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned `evidenceRevision` (write-ahead logged), invalidate dependent readiness comparisons on head/base move, persist resumable work-partition invalidation, emit `pr.changed` and `viewer.batch`
+- **State transition / Durable decision point:** Under repository partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; the compared digest leaves out `observedAtMs`, so a later re-read of an unchanged revision is a repeat; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned `evidenceRevision` (write-ahead logged), invalidate dependent readiness comparisons on head/base move, persist resumable work-partition invalidation, emit `pr.changed` and `viewer.batch`
 - **Allowed effects:** Updates Work display and prompts refresh. Unverified connector observations **cannot** independently certify merge readiness (`ADR-0029`) or trigger follow-up from a `merged` claim until confirmed by a trusted source read (`OP-SRC-03` or trusted host/dispatcher forge verification at `OP-EFF-01`).
 - **Transport / Route & Proof:** `POST /v1/intake/forge` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
-- **Limits, Timeouts & Retries:** Body max 1 MiB (1..50 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
+- **Limits, Timeouts & Retries:** Body max 1 MiB (1..50 observations/batch); [intake quota](#intake-quota) per credential; 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `digest-mismatch`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-revision`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
 ### Pull request approval evidence
@@ -489,7 +530,7 @@ authority and does not change [delegated merge admission](../../docs/adr/ADR-003
 - **State transition / Durable decision point:** Commits CI run observation in repository partition, advances hub `evidenceRevision`, persists resumable work-partition invalidation
 - **Allowed effects:** Displays CI status and may prompt `ci.repair` evaluation; **cannot** certify a required check for merge readiness alone (`ADR-0029` / `ADR-0030`)
 - **Transport / Route & Proof:** `POST /v1/intake/ci` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
-- **Limits, Timeouts & Retries:** Body max 256 KiB (1..100 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
+- **Limits, Timeouts & Retries:** Body max 256 KiB (1..100 observations/batch); [intake quota](#intake-quota) per credential; 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
 ### `OP-SRC-08` — `intake.inventory` (`v: 1`)
@@ -534,7 +575,8 @@ authority and does not change [delegated merge admission](../../docs/adr/ADR-003
        providerSignature }`. Here
        `pageChainDigest = sha256(page1Digest || ... || pageNDigest)`
        (each `pageKDigest = sha256(RFC 8785({ scanBoundaryId, pageSeq: K,
-       presentIds }))`) and `providerSignature` signs the exact `RFC 8785`
+       presentIds }))`, and the digests are joined in their
+       `sha256:<64 hex>` form) and `providerSignature` signs the exact `RFC 8785`
        canonical JSON bytes of `{ baselineEvidenceRevision,
        completenessScope: "full-scope-complete", generatedAtMs,
        pageChainDigest, providerId, scanBoundaryId, scope, sourceInstanceId,
@@ -584,7 +626,7 @@ read supplies neither a merge target nor a way to submit a review.
   Enforce the [observation deadline](../hub-storage/evidence.md#pull-request-approvals)
   at emission. Never reconstruct the decision from
   requests, review counts, threads, checks or an unverified connector report.
-- **Jig.** Read the [existing readiness rules](../../plugin/skills/drive-pr/scripts/lib/merge-ready.ts).
+- **Jig.** Read the [existing readiness rules](../../packages/harness/src/skills/drive-pr/lib/merge-ready.ts).
   Report a qualifying person's effective approval of this exact head in
   `humanHeadApproval`. Verify identity and repository association before
   reporting `present`, and require complete current visibility for `missing`.
@@ -626,7 +668,25 @@ and disables the corresponding action. Never infer permission from a field.
   number and revision must match the row. Require `checking: false`,
   `mergeReadiness: "ready"` and a live `readinessExpiresAtMs`. On any
   change of head, base or readiness, drop the target and confirmation.
-  Treat `mergeCommand` as display text only. Never offer merge on a phone.
+  Treat `mergeCommand` as display text only. Never offer this merge, sent
+  with a token the browser holds, on a phone. A merge the Hub carries out
+  ([merge-from-dashboard.md](../merge-from-dashboard.md)) may be asked for there.
+- **Times.** `agentStartedAtMs` and `agentEndedAtMs` say when the agent of the
+  newest attempt ran, from the host's `launch-started` and `launch-exited`
+  proofs. A pull request without an attempt of its own tells of the attempt
+  that opened it. A grant or an admission is no start, so without the proof
+  the field is left out, never sent as zero. A start without an end is a
+  running agent only while `state` is `running`. `approvalAskedAtMs` says
+  since when a result waits for approval, and is left out once it does not.
+  Send all three only to a viewer who may see the attempt's host and whose
+  HTTP request accepts `application/json; profile="urn:jig:work-timing"`.
+  Readers may ask an earlier Hub with this header and receive rows without times.
+- **Model and repair rounds.** `agentModel` is the recorded launch model of the
+  item's newest attempt, once its host proved that it started. Only a viewer
+  who may see that host receives the model. `repairRounds` counts started
+  repair attempts on a pull request the Hub opened, including zero when none
+  started. For other items the count is omitted. Clients with the updated row
+  schema request both fields with `X-Jig-Work-Run-Facts: 1`.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's
@@ -670,10 +730,10 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Hub instance / Subject:** Listener-bound `instanceId` · authenticated viewer session or scoped token
 - **Permission:** Valid front header (`feed`), short-lived scoped viewer token (`feed`), or `__Host-jig_session` cookie (`auth`)
 - **Preconditions:** Caller supplies `clientKind` (`browser | cli | mcp`), `protocolVersions[]`, and optional `packageDigest`
-- **State transition / Durable decision point:** Read-only grant lookup returning `viewer.hello` with `instanceId`, `principalId`, `principalKind` (`human | service`), `fleetScope` (4-tier host visibility: `none` at cutover, `owned` at cutover for the individual's own hosts, `team-scoped` reserved for the post-cutover hierarchical teams extension covering team-member hosts plus shared team pool hosts without private workstation paths or host takeover controls, and `all` at cutover for fleet administrators), `capabilities[]` (closed subset of `["work.read", "health.read", "fleet.read", "work.operate", "fleet.admin"]`, where `"fleet.admin"` is strictly separate from `"work.operate"`, `"work.read"`, `"health.read"` and `"fleet.read"` and is required—alongside `Origin` + `X-Jig-Csrf` on browser writes, `idempotencyKey` and immutable audit logging—for central host configuration `OP-EXT-18` and host ownership/team reassignment `OP-EXT-19`, never granted to `"work.operate"` or read-only team managers), `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, optional `manifestDigest`, `serverTimeMs` and (for browser sessions on `feed`/`auth`) `csrfToken`
+- **State transition / Durable decision point:** Read-only grant lookup returning `viewer.hello` with `instanceId`, `principalId`, `principalKind` (`human | service`), `fleetScope` (4-tier host visibility: `none` at cutover, `owned` at cutover for the individual's own hosts, `team-scoped` reserved for the post-cutover hierarchical teams extension covering team-member hosts plus shared team pool hosts without private workstation paths or host takeover controls, and `all` at cutover for fleet administrators), `capabilities[]` (closed subset of `["work.read", "health.read", "fleet.read", "work.operate", "fleet.admin", "work.merge"]`, where `"work.merge"` is a separate grant that requires a recorded forge login and is returned only to the human’s dashboard session, and `"fleet.admin"` is strictly separate from `"work.operate"`, `"work.read"`, `"health.read"` and `"fleet.read"` and is required—alongside `Origin` + `X-Jig-Csrf` on browser writes, `idempotencyKey` and immutable audit logging—for central host configuration `OP-EXT-18` and host ownership/team reassignment `OP-EXT-19`, never granted to `"work.operate"` or read-only team managers), `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, optional `manifestDigest`, `serverTimeMs` and (for browser sessions on `feed`/`auth`) `csrfToken`
 - **Allowed effects:** Initializes client state, clock-offset calculation (`serverTimeMs`), CSRF token and capability gating; rejects incompatible versions before any feed read
 - **Transport / Route & Proof:** `POST /feed/hello` on `feed`/`auth` · Front header, scoped bearer token, or session cookie
-- **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; safe idempotent retry
+- **Limits, Timeouts & Retries:** Body max 16 KiB; 5s deadline, as for the reads that follow it, since a Hub that is reading a long list answers nothing else; safe idempotent retry
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `outside-scope`, `version-incompatible`, `recovery-paused`, `internal-defect`
 
 ### `OP-VIEW-02` — `viewer.snapshot` (`v: 1`)
@@ -685,6 +745,8 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Permission:** Active viewer grant with `work.read` (and `health.read`/`fleet.read` for Health/fleet fields); `public` / `fleet` / `machine` field scrubbing applied before aggregation and serialization
 - **Preconditions:** Valid `views[]`, optional `repoFilter`, optional `pageCursor` (keyset paging only; `offset` forbidden), optional `limit` (`1..200`, default `50`); zero upstream forge/tracker reads spent
 - **State transition / Durable decision point:** Consistent snapshot read across partitions returning `viewer.snapshot` (with optional Layer 2 `meta` tracing block): HMAC-signed `cursor` bound to `(instanceId, principalId, grantRevision, scopeDigest, views, streamSeq)`—**page 1's `cursor` (pinned to the snapshot's starting `streamSeq`) seeds subsequent `OP-VIEW-03` (`viewer.changes`) polls once all pages finish so zero updates occurring during multi-page reads are lost**—`page` (`pageInfo: { limit, nextCursor, hasMore, watermarkRevision, totalEstimate }`), `streamSeq`, `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, `rows[]` (each row carrying `workId`, `repoId`, optional `hostId`, `prNumber`, `issueKey`, `issueRef`, `mergeTarget`, `approval`, `title`, `url`, `state`, `evidenceRevision`, `updatedAtMs`, nullable `priority` `0..4`, `checking`, `readinessExpiresAtMs`, `mergeCommand`, tri-state `epicId`/`parentIssueId`/`blockedBy[]`/`assignee`/`issueLabels[]`/`pullLabels[]`, `workflowState`, `closedAtMs`, native PR stats `author`/`requestedReviewers[]`/`isDraft`/`commentCount`/`unresolvedThreadCount`/`mergeableState`/`ciStatus`/`additions`/`deletions`/`changedFiles`, first-class hub `driveState`/`blockerKinds[]`/`mergeReadiness`, and many-to-many `linkedIssues[]`/`linkedPulls[]`), `inbox[]` (carrying `inboxId`, `workId`, `repoId`, optional `occurrenceId`, `questionDigest`, `decision`, `category`, `summary`, `createdAtMs`) and `health` summary (with raw analytics fields preserved from cutover plus optional `hosts[]` of `hostCapacityEntry`, scrubbed per `OP-VIEW-15`)
+- **Health account budgets:** `health.accounts` carries a budget once per provider and operator display name for declared shared accounts, and is present only for `fleetScope: "all"`. `health.capacityWaitUntilMs` is the earliest reset that can unblock work the viewer may see.
+- **Health sources:** `health.degradedSources` names each source with a read that the Hub still owes itself, that it cannot read now, or that it never listed to the end: a repository as `owner/name`, the issues of a separate tracker as `linear:owner/name`, both within the grant. It comes with `health.hubCircuitBreakers` for a viewer with `health.read`. Without that field an empty list says nothing about the sources; with it, an empty list says that none is short of facts.
 - **Allowed effects:** Populates Work, Merge, Inbox and Health atomically; client enforces `hubNow < readinessExpiresAtMs` and `hubNow < grantExpiresAtMs` offline using `meta.serverTimeMs` / `payload.serverTimeMs` clock offset
 - **Transport / Route & Proof:** `POST /feed/snapshot` on `feed`/`auth` · Front/token/cookie auth
 - **Limits, Timeouts & Retries:** Response max 4 MiB; p95 latency target 300 ms; 5s deadline; safe idempotent retry
@@ -698,10 +760,10 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Hub instance / Subject:** Listener-bound `instanceId` · viewer's subscribed feed from `cursor`
 - **Permission:** Active viewer grant (`work.read`); rechecked at admission and again before releasing a held poll reply
 - **Preconditions:** Valid HMAC-authenticated `cursor` matching `(instanceId, principalId, grantRevision, scopeDigest)`; optional `waitMs` in `0..30000`; optional `batchId` and `partIndex` when requesting continuation part `2..N` of a split batch
-- **State transition / Durable decision point:** Long-poll wait up to 30s; answers immediately with `viewer.batch` carrying `cursor` (`null` on intermediate split parts `1..N-1`, non-null commit cursor on final part `batchPart === batchTotal`), optional `batchId`, `batchPart`, `batchTotal`, `streamSeq`, `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, optional top-level `reset: true`, `updates[]`, `removals[]`, optional `inboxUpdates[]`, `inboxRemovals[]`, `healthDelta`, and optional `scopeInvalidation: { reason: "scope-changed" | "grant-narrowed" | "cursor-expired", removedRepositories?, removedHostIds? }`. When more than 200 row changes occur in one atomic revision, the hub emits split part 1 with `cursor: null`, `batchId`, `batchPart: 1`, `batchTotal: N`; the client requests each subsequent part by passing `(cursor, batchId, partIndex: k)` and advances its saved `cursor` only after receiving part `N` with the non-null commit cursor.
+- **State transition / Durable decision point:** Long-poll wait up to 30s; answers immediately with `viewer.batch` carrying `cursor` (`null` on intermediate split parts `1..N-1`, non-null commit cursor on final part `batchPart === batchTotal`), optional `batchId`, `batchPart`, `batchTotal`, `streamSeq`, `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, optional top-level `reset: true`, `updates[]`, `removals[]`, optional `inboxUpdates[]`, `inboxRemovals[]`, `healthDelta`, and optional `scopeInvalidation: { reason: "scope-changed" | "grant-narrowed" | "cursor-expired", removedRepositories?, removedHostIds? }`. When more than 200 row changes occur in one atomic revision, the hub emits split part 1 with `cursor: null`, `batchId`, `batchPart: 1`, `batchTotal: N`; the client requests each subsequent part by passing `(cursor, batchId, partIndex: k)` and advances its saved `cursor` only after receiving part `N` with the non-null commit cursor. `streamSeq` stays strictly increasing across parts: part `k` carries part 1's `streamSeq` + `k` − 1, part 1's is greater than the last committed `streamSeq`, and the committed `streamSeq` is the final part's. The next revision is numbered above it; only a reply without changes may repeat the committed `streamSeq`. A client refuses any other numbering as an inconsistent batch. A client resuming from a saved `cursor` does not know the committed `streamSeq`, so it checks from the first batch it receives.
 - **Allowed effects:** Client applies `updates`, `removals`, `inboxUpdates`, `inboxRemovals` and `healthDelta` atomically (using `repoId` and `hostId` to drop invalidated rows without marking occurrences settled) before saving `cursor`; rejects any late response with `grantRevision < latestSeen`
 - **Transport / Route & Proof:** `POST /feed/changes` on `feed`/`auth` · 30s HTTPS long poll (40s HTTP deadline)
-- **Limits, Timeouts & Retries:** Max 200 row deltas per part; normal empty reply is `200` success; immediate reconnect on success; jittered backoff on error; reload `OP-VIEW-02` on `reset: true` or `410 cursor-expired`
+- **Limits, Timeouts & Retries:** Max 200 row deltas per part; normal empty reply is `200` success; immediate reconnect on success; jittered backoff on error; reload `OP-VIEW-02` on `reset: true` or `410 cursor-expired`; one viewer holds at most 24 of the 128 active-request slots, at most 8 of them `/feed/changes` requests; all `/feed/changes` requests together hold at most 96, so polls can never take the slots left for other requests, operator requests included; each continuation part counts as a `/feed/changes` request, and a client refused one restarts the batch from its saved `cursor`; a viewer over its own share gets a retryable `rate-limited`, and a request that finds the shared slots taken gets a retryable `hub-busy`, each with `retryMs`
 - **Coded failure modes:** `invalid-request`, `invalid-cursor`, `unauthorized`, `token-revoked`, `instance-mismatch`, `outside-scope`, `grant-stale`, `cursor-expired`, `rate-limited`, `recovery-paused`, `hub-busy`, `deadline-passed`, `internal-defect`
 
 ### `OP-VIEW-04` — `work.list` (`v: 1`)
@@ -731,6 +793,15 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Transport / Route & Proof:** `POST /feed/work/show` (`feed`/`auth`) & `POST /mcp` (`hub_work_show`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; 5s deadline; returns `404 not-found` if work is outside scope to avoid disclosure
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `not-found`, `grant-stale`, `rate-limited`, `recovery-paused`, `internal-defect`
+
+Viewers that send `X-Jig-Work-Ran-On: 1` receive optional `ranOn`, with a
+display `name` or null and an optional `place` code in the form specified
+by `OP-HOST-03`, under the shared-label exception in `OP-VIEW-15`. Any
+viewer authorized to read the work item receives the shared host's
+display name for its newest attempt; a personal host outside the viewer's
+`fleetScope` returns `name: null`. The reply omits `ranOn` when the host is
+unknown or the name to show is empty or a network address. The field
+contains no host ID.
 
 ### `OP-VIEW-06` — `feed.watch` (`v: 1`)
 
@@ -866,12 +937,99 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Hub instance / Subject:** Listener-bound `instanceId` · paged summary of hosts visible under the viewer's `fleetScope`
 - **Permission:** Viewer holds `health.read` or `fleet.read` capability; returned rows and fields are strictly filtered by the viewer's `fleetScope` tier and repository/team grant **before** computing workload-derived counts:
   - `fleetScope: "none"`: returns an empty list (`items: []`); no host existence is disclosed.
-  - `fleetScope: "owned"`: returns only hosts owned by the caller (`ownership: "mine"`) plus shared hosts eligible for the caller's authorized repositories (`hostKind: "shared"`, `ownerPrincipalId: null`). On shared hosts, host-wide posture fields (`status`, `lastSeenAtMs`, `incarnation`, `packageSetStatus`, `totalSlots`, `accountWalls[]`, `circuitBreakerStates[]`) are visible, whereas workload-derived counts (`usedSlots`, `availableSlots`, `activeAttemptCount`, `unresolvedEffectCount`, `ownerLeaseRepos[]`, `metrics24h`) are computed strictly **after** intersecting with the caller's repository/team grant so hidden work on unauthorized repositories cannot be inferred by subtraction.
+  - `fleetScope: "owned"`: returns only hosts owned by the caller (`ownership: "mine"`) plus shared hosts eligible for the caller's authorized repositories (`hostKind: "shared"`, `ownerPrincipalId: null`). On shared hosts, host-wide posture fields (`status`, `lastSeenAtMs`, `incarnation`, `packageSetStatus`, `totalSlots`, `limitedBy`, `accountWalls[]`, `circuitBreakerStates[]`) are visible, whereas workload-derived counts (`usedSlots`, `availableSlots`, `activeAttemptCount`, `unresolvedEffectCount`, `ownerLeaseRepos[]`, `metrics24h`) are computed strictly **after** intersecting with the caller's repository/team grant so hidden work on unauthorized repositories cannot be inferred by subtraction.
   - `fleetScope: "team-scoped"` (post-cutover teams extension): returns team-member hosts (`ownership: "team"`) and team shared hosts (`hostKind: "shared"`, `ownerPrincipalId: null`) with workload-derived counts computed strictly over `team subtree ∩ readRepositories`, omitting private workstation paths and host admin controls.
   - `fleetScope: "all"`: returns full fleet-wide capacity, occupancy and rolling 24-hour operational metrics across all enrolled hosts (`ownerPrincipalId: null` enforced by schema for `hostKind: "shared"`).
 - **Preconditions:** Optional `limit` (`1..200`, default `50`), optional HMAC-bound `pageCursor` (no `offset` allowed; authenticated to `(instanceId, audience, "host.capacity", principal, grantRevision, scopeDigest, watermarkRevision, seekTuple)` and rechecked against live grant before reply emission)
 - **State transition / Durable decision point:** Read-only `PagedCollection<HostCapacityEntry>` query returning `host.capacity` (with optional Layer 2 `meta`) carrying `grantRevision`, `grantExpiresAtMs`, `scopeDigest`, `serverTimeMs`, `items[]` (strict `oneOf` between `sharedHostCapacityEntry` requiring `hostKind: "shared"` and `ownerPrincipalId: null` vs `personalHostCapacityEntry` with `hostKind: "personal"`), and `page`
+- **Slot reports:** `usedSlots`, `availableSlots`, and `totalSlots` are all null before the first report. A numeric zero means the host reported zero. A last report may be stale and is kept out of current totals. `ownerLeaseRepos[]` names only repositories of the caller's grant, whatever the `fleetScope`.
+- **Last 24 hours:** `metrics24h` counts how each attempt ended. An attempt's duration and tokens come from the newest report of it that states them, and a run that reported neither takes its duration from the Hub's record of the launch. `tokenSummary` adds up the attempts that reported their tokens and is left out when none did. The whole field is left out while a duration or the slots in use are unknown, or when it rests on work outside the caller's grant. Only `fleetScope: "all"` gets it, because the slots in use tell of all the host's work.
+- **Limit reason:** Viewers that send `X-Jig-Host-Capacity-Reason: 1` may receive optional `limitedBy` from the present host process in a capacity entry. This applies to Health snapshots and updates as well as capacity pages and uses the code form in `OP-HOST-03`. A viewer can omit codes it does not recognize.
+- **Shared-label exception (`OP-VIEW-05` `work.show`):** `host.capacity` and `health.hosts[]` keep the `fleetScope` restrictions above unchanged. As a bounded exception on `OP-VIEW-05` (`work.show`), viewers that send `X-Jig-Work-Ran-On: 1` and hold `work.read` for the work item's repository receive optional `ranOn` for the host of its newest attempt, also after that host left: the shared host's current display `name` (never a `hostId`, slot count, status, or peer workload) and optional `place` code when known, or `name: null` for a personal host outside the viewer's `fleetScope`. A viewer whose `fleetScope` covers a personal host receives its name. A record whose host is unknown, or whose name to show is empty or a network address, omits `ranOn`.
 - **Allowed effects:** Populates Fleet Health cards and host filter pickers without leaking cross-grant workload activity
 - **Transport / Route & Proof:** `POST /feed/fleet/hosts` (`feed`/`auth`) & `POST /mcp` (`hub_host_capacity`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; 2s deadline; safe idempotent retry; grant change between page construction and reply emission fails closed with `403 grant-changed`
 - **Coded failure modes:** `invalid-request`, `cursor-invalid`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `grant-changed`, `rate-limited`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-16` — `merge.wish` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`. The `jig hub` command line and MCP have no such verb
+- **Hub instance / Subject:** Listener-bound `instanceId` · one pull request of one `workId`
+- **Permission:** The `work.merge` viewer capability, which the build adds to `viewerCapability`; `work.operate` does not include it. `principalKind: human` through the person's own dashboard session. On `feed` the configured front must name the person, and on `auth` a Hub browser session cookie must vouch for them. A service token, a command-line token and an MCP token get `403 outside-scope`. The Hub refuses every wish (`403 effect-forbidden`) while a host that runs agents has not shown that they can neither read nor use such a session
+- **Preconditions:** Same-origin session with exact `Origin` and `X-Jig-Csrf`; `expectedHeadSha`, `expectedBaseRef` and `expectedEvidenceRevision` still current (`409 stale-revision`); `mode` still offered by the repository's policy (`409 stale-revision`); for a change to protected paths, `mode` is not `when-ready`, the browser's headers show a computer, `protectedPathsDigest` equals the digest shown, and the change has at most 50 protected paths, which is what one answer can show (`403 effect-forbidden`); a merge identity is set up (`403 effect-forbidden`); no live wish and no unresolved merge for this pull request (`409 exclusivity-held`); no hold or stop on the work (`409 work-stopped`); the head has not failed a merge check (`403 effect-forbidden`)
+- **State transition / Durable decision point:** Records one [merge wish](../../GLOSSARY.md#merge-wish) with its mode, head, base, actor, time limit and recovery epoch, and returns `request.recorded`. The [dashboard-authorized effect contract](../merge-from-dashboard.md#how-it-merges) requires reservation and consumption through `merge.send` against current wish authority and evidence
+- **Allowed effects:** Offers a merge check (`OP-WORK-11`) and then one dashboard-authorized merge at the wished head. A `when-ready` wish follows new heads that Jig itself pushed
+- **Transport / Route & Proof:** `POST /feed/merge/wish` (`feed`/`auth`)
+- **Limits, Timeouts & Retries:** Body max 8 KiB; 2s deadline; safe retry of an unanswered request with the same `idempotencyKey`. A request sent again after `stale-revision` has another payload and so takes a new key. A `merge` or `check-and-merge` wish ends after 1 hour, a `when-ready` wish after 7 days
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `stale-revision`, `effect-forbidden`, `exclusivity-held`, `work-stopped`, `key-reused`, `rate-limited`, `hub-busy`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-17` — `merge.withdraw` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · the `requestId` of one merge wish
+- **Permission:** `work.merge` or `work.operate` on the repository, `principalKind: human`; anyone who may stop the work may withdraw another person's wish
+- **Preconditions:** Same-origin dashboard session with exact `Origin` and `X-Jig-Csrf`, using the same front or browser proof as `merge.wish`. No expected revision, so a moving pull request never blocks a withdrawal
+- **State transition / Durable decision point:** Ends the wish with the reason `withdrawn` and returns `request.recorded`. Withdrawal and consumption in `merge.send` commit in the same partition, so one of them comes first: once the merge effect is consumed the answer is `409 already-consumed`. A wish that has already ended returns `request.recorded` again
+- **Allowed effects:** Cancels a running merge check through `OP-WORK-10` and abandons an unconsumed reservation through `OP-EFF-08`
+- **Transport / Route & Proof:** `POST /feed/merge/withdraw` (`feed`/`auth`)
+- **Limits, Timeouts & Retries:** Body max 4 KiB; 2s deadline; safe retry with the same `idempotencyKey`
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `already-consumed`, `key-reused`, `rate-limited`, `hub-busy`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-18` — `merge.show` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · up to 50 `workId`s
+- **Permission:** `work.read`. A viewer without `work.merge` gets `button: "none"`, `whenReady: "unavailable"` and `unavailable: "not-permitted"`, with the waiting reasons still shown
+- **Preconditions:** 1 to 50 distinct `workIds`
+- **State transition / Durable decision point:** Read-only answer `merge.status` with one `mergeControl` for each pull request of the requested items: the button and switch on offer, what it waits for, the protected paths it changes, its live or most recent wish and its last merge check with whether that still holds (`current`). Only an answer for a single `workId` carries the check's findings and the protected paths themselves; a longer one carries their counts (`findingCount`, `total`). `protectedPaths` holds the whole list or only its count, never both, and above 50 paths only the count. `digest` is the SHA-256 of the list as canonical JSON, sorted by code point; the app recomputes it and offers no confirmation when it differs
+- **Allowed effects:** Display only. A shown button admits nothing; `merge.wish` evaluates everything again
+- **Transport / Route & Proof:** `POST /feed/merge/show` (`feed`/`auth`). A wish or check changes without a new `evidenceRevision`, so the app asks again after every `viewer.changes` answer for the rows on screen that have a live wish, at most 30 seconds apart, and after each of its own commands. No feed message changes. Viewers that send `X-Jig-Merge-Wait-Reason: 1` may receive `waitReason` in a control's wish; others get the same answer without it, because an older app refuses the field
+- **Limits, Timeouts & Retries:** Response max 1 MiB and 50 controls; 2s deadline; safe idempotent retry. `truncated: true` marks a cut answer. Items the grant does not cover are left out
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `rate-limited`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-19` — `work.publication.decide` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · one work item and attempt
+- **Permission:** A human dashboard principal with repository-scoped `work.read` and `work.operate`. A bearer credential cannot decide. The installation enables these decisions only for hosts whose agent isolation has been verified against the dashboard.
+- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The current unpublished proposal has the named digest, which covers its commit, title, body and review material. A protected change requires acknowledgement of the protected files. The same approval is available on phones and computers. Unknown or incomplete file evidence leaves approval on the host. A withdrawn or expired approval cannot authorize a push.
+- **State transition / Durable decision point:** Record approval or withdrawal with its actor and time in the work partition and return `request.recorded`. The host feed carries `work.publication.approved` to the host holding the proposal. The publisher binds its push to the decision and the Hub checks it again with effect consumption. Withdrawal is refused once the push is consumed. The original CLI approval remains available.
+- **Allowed effects:** One publication through the existing publisher effect ledger. No browser credential is sent to the host.
+- **Transport / Route & Proof:** `POST /feed/work/publication/decide` (`feed`/`auth`).
+- **Limits, Timeouts & Retries:** 8 KiB request, 5s deadline. Approval lasts one hour and ends on restore. Retry an unanswered decision with the same idempotency key.
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `not-found`, `stale-revision`, `effect-forbidden`, `already-consumed`, `work-stopped`, `key-reused`, `rate-limited`, `recovery-paused`, `internal-defect`.
+
+### `OP-VIEW-20` — `work.publication.show` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · one work item
+- **Permission:** A human dashboard principal with scoped `work.read` and `work.operate`.
+- **State transition / Durable decision point:** Read the publisher's bounded preview and current decision. A preview contains the exact title, body, commit, complete path list and the protected paths among them, with no diff. The dashboard lists the protected paths above the button, whose label says the result changes protected paths. Inspect the change in the pull request.
+- **Allowed effects:** Display only. The decision operation checks eligibility again.
+- **Transport / Route & Proof:** `POST /feed/work/publication/show` (`feed`/`auth`).
+- **Limits, Timeouts & Retries:** 2s deadline. Safe to read again after a feed update or decision.
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `outside-scope`, `not-found`, `grant-stale`, `recovery-paused`, `internal-defect`.
+
+### `OP-VIEW-21` — `work.dispatch` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · one open GitHub issue as work
+- **Permission:** A human dashboard principal with scoped `work.operate` and `work.read` covering the issue's repository. A bearer credential cannot dispatch.
+- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The issue's `expectedEvidenceRevision` matches the Hub's current revision, the Hub is not in recovery quarantine, no hold (`work.hold`, `work.stop`, or `jig:hold`), open blocker, active offer, open attempt, completion, published pull request, or exhausted attempt budget blocks the issue, and one eligible host is enrolled for its repository.
+- **State transition / Durable decision point:** Checks replay for `(principalId, OP-VIEW-21, idempotencyKey)` first so retries return the original `request.recorded` receipt and never create a second offer. Serializes on the Hub's offer turn (`inTurn`) and atomically records one pickup offer, its `work.offered` host-feed event, and the keyed replay receipt in the work partition. Uses already-committed trusted issue evidence and the last known repository base when the Hub's GitHub read budget is exhausted so no GitHub read is spent waiting. Relay sends this command first and adds `jig:hub-pickup` on GitHub second (`ADR-0023` v1.2, `ADR-0019` v1.3).
+- **Allowed effects:** One pickup offer on the enrolled host's feed. No forge write is performed by the Hub and no new credential is stored in the browser.
+- **Transport / Route & Proof:** `POST /feed/work/dispatch` (`feed`/`auth`).
+- **Limits, Timeouts & Retries:** 4 KiB request, 10s deadline. Safe retry with the same `idempotencyKey`.
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `stale-revision`, `work-stopped`, `effect-forbidden`, `exclusivity-held`, `attempt-closed`, `budget-exhausted`, `key-reused`, `quarantine-active`, `dependency-unavailable`, `rate-limited`, `hub-busy`, `recovery-paused`, `deadline-passed`, `internal-defect`.

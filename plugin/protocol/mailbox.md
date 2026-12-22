@@ -6,7 +6,7 @@ A [drive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pr-drive-loop
 loop that works a pull request's review rounds until it is ready to merge)
 runs headless, with nobody at its keyboard. Its mailbox is the one way to
 steer or stop it while it runs: a person, the session that started the
-drive, `drives.ts --stop` or `jig send` writes a message, and the drive acts
+drive or `drives.ts --stop` writes a message, and the drive acts
 on it at its next checkpoint. This chapter is for a program that writes to
 a running drive or reads what it answered.
 
@@ -25,7 +25,7 @@ of at most 4096 bytes with its newline, appended and never rewritten.
 
 A sender appends one whole line under the per-file lock the mailbox's own
 writer takes, so the simplest correct sender is the mailbox's command line,
-`bun <plugin>/skills/drive-pr/scripts/mailbox.ts send`. Every line names
+`bun <plugin>/runtime/standalone-harness.ts -- skill drive-pr mailbox send`. Every line names
 the pull request it is for, and a drive reads only its own pull request's
 lines. A line whose `kind` or `command` is not listed here, or that lacks a
 field its kind always carries, is not a valid message, and a field the
@@ -50,7 +50,7 @@ program in any language: [data/mailbox.json](data/mailbox.json).
 
 The kinds of message, in an inbox line's `kind` field:
 
-<!-- protocol:generated source=plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts#MESSAGE_KINDS -->
+<!-- protocol:generated source=harness:skills/drive-pr/lib/state/mailbox-values.ts#MESSAGE_KINDS -->
 
 | Kind | Meaning |
 | --- | --- |
@@ -63,7 +63,7 @@ The directives, in a `directive` line's `command` field. For each of the
 directives a `resume` may target, the latest such directive in the inbox
 wins:
 
-<!-- protocol:generated source=plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts#MAILBOX_DIRECTIVES -->
+<!-- protocol:generated source=harness:skills/drive-pr/lib/state/mailbox-values.ts#MAILBOX_DIRECTIVES -->
 
 | Command | `resume` may target it | Meaning |
 | --- | --- | --- |
@@ -78,7 +78,7 @@ The fields of an inbox line, and the kinds of message that carry each.
 "Always" means every line of that kind carries the field, "sometimes" that
 some do; a line of a kind the column does not name never carries it:
 
-<!-- protocol:generated source=plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts#INBOX_FIELDS -->
+<!-- protocol:generated source=harness:skills/drive-pr/lib/state/mailbox-values.ts#INBOX_FIELDS -->
 
 | Field | Type | Carried by | Meaning |
 | --- | --- | --- | --- |
@@ -100,7 +100,7 @@ some do; a line of a kind the column does not name never carries it:
 The statuses of an outbox line, in its `status` field, and which side of
 the drive writes each:
 
-<!-- protocol:generated source=plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts#OUTBOX_STATUSES -->
+<!-- protocol:generated source=harness:skills/drive-pr/lib/state/mailbox-values.ts#OUTBOX_STATUSES -->
 
 | Status | Written by | Meaning |
 | --- | --- | --- |
@@ -112,7 +112,7 @@ the drive writes each:
 
 The fields of an outbox line, and the statuses that carry each:
 
-<!-- protocol:generated source=plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts#OUTBOX_FIELDS -->
+<!-- protocol:generated source=harness:skills/drive-pr/lib/state/mailbox-values.ts#OUTBOX_FIELDS -->
 
 | Field | Type | Carried by | Meaning |
 | --- | --- | --- | --- |

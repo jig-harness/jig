@@ -24,15 +24,49 @@
 // records), which a scheduled host sweep covers. The hooks carry their own
 // timeout rather than inheriting the runner's (5 s for a bare `bun test`),
 // which one process-table read and the reap's own deadline can outlast.
+//
+// Whether anything ran before this preload is read from the runtime's module
+// registry, which holds every module evaluated so far whatever loaded it (a
+// `bunfig.toml`, `--config`, `--preload`, BUN_OPTIONS). Only built-in modules
+// are imported statically, so the registry is read before any repository
+// module of this preload's own joins it; the rest load afterwards.
 import { afterAll, afterEach } from "bun:test";
 import { writeFileSync } from "node:fs";
-import { swallow } from "../plugin/shared/errors.ts";
-import { fixtureObserverActive } from "../plugin/shared/fixture-observer.ts";
-import {
-  recordDescendants,
-  reapSurvivingDescendants,
-} from "./test-reap-children.ts";
-import { currentMs } from "../plugin/shared/time.ts";
+import type { ShellCallable } from "../plugin/shared/fixture-observer.ts";
+import type { ReapReport } from "./test-reap-children.ts";
+
+/** Why the module registry could not be read, reported once `swallow` loads. */
+let registryUnreadable: unknown;
+
+/**
+ * Whether a module was evaluated before this preload: a launch-capable module
+ * ahead of the wrappers could start a child this realm never observes, so the
+ * teardown read is kept whenever one was (or the registry cannot be read).
+ */
+function precededByModule(): boolean {
+  try {
+    const self = import.meta.path;
+    return Object.keys(require.cache).some((path) => path !== self);
+  } catch (error) {
+    registryUnreadable = error;
+    return true;
+  }
+}
+
+const preceded = precededByModule();
+const { swallow } = await import("../plugin/shared/errors.ts");
+if (registryUnreadable !== undefined)
+  swallow(
+    registryUnreadable,
+    "the module registry could not be read; keeping the teardown read",
+  );
+const { fixtureObserverActive, wrapShellTemplate } = await import(
+  "../plugin/shared/fixture-observer.ts"
+);
+const { recordDescendants, reapSurvivingDescendants } = await import(
+  "./test-reap-children.ts"
+);
+const { currentMs } = await import("../plugin/shared/time.ts");
 
 const CAPTURE_INTERVAL_MS = 2_000;
 const HOOK_TIMEOUT_MS = 30_000;
@@ -52,8 +86,12 @@ interface SpawnActivityState {
   liveAsyncChildren: number;
   /** A shell template was applied, whose run this realm cannot observe. */
   shellApplied: boolean;
+  /** Any worker thread was ever started in this realm: its launches bypass it. */
+  workerStarted: boolean;
   /** Workers this realm created and has not seen exit: their launches bypass it. */
   liveWorkers: number;
+  /** True when a spawn/worker wrapper could not be installed: fail closed and reap. */
+  observerIncomplete: boolean;
   onActivity: () => void;
 }
 
@@ -115,11 +153,15 @@ const activity: SpawnActivityState = globals[activityKey] ?? {
   hasSpawned: false,
   liveAsyncChildren: 0,
   shellApplied: false,
+  workerStarted: false,
   liveWorkers: 0,
+  observerIncomplete: false,
   onActivity: ensureSampler,
 };
 activity.shellApplied ??= false;
+activity.workerStarted ??= false;
 activity.liveWorkers ??= 0;
+activity.observerIncomplete ??= false;
 activity.onActivity = ensureSampler;
 globals[activityKey] = activity;
 
@@ -127,7 +169,7 @@ globals[activityKey] = activity;
 function noteLaunch(): void {
   activity.hasSpawned = true;
   lastLaunch = currentMs();
-  ensureSampler();
+  activity.onActivity();
 }
 
 /**
@@ -176,36 +218,21 @@ function trackAsyncPromise(promise: unknown): void {
   (promise as PromiseLike<unknown>).then(done, done);
 }
 
-type ShellCallable = (...args: unknown[]) => unknown;
-function observeShell(shell: ShellCallable): ShellCallable {
-  return new Proxy(shell, {
-    apply(target, receiver, args) {
-      const result: unknown = Reflect.apply(target, receiver, args);
-      // Building a Bun shell promise does not run it, and subscribing to its
-      // `then` would start it before the caller configures or awaits it, so
-      // only note the launch and poll until teardown.
-      if (!fixtureObserverActive()) {
-        activity.shellApplied = true;
-        noteLaunch();
-      }
-      return result;
-    },
-    get(target, property) {
-      const value: unknown = Reflect.get(target, property, target);
-      if (typeof value !== "function") return value;
-      return (...args: unknown[]) => {
-        const configured: unknown = Reflect.apply(value, target, args);
-        return typeof configured === "function"
-          ? observeShell(configured as ShellCallable)
-          : configured;
-      };
-    },
-  });
+// Building a Bun shell promise does not run it, and subscribing to its
+// `then` would start it before the caller configures or awaits it, so
+// only note the launch and poll until teardown.
+function noteShellApply(): void {
+  if (fixtureObserverActive()) return;
+  activity.shellApplied = true;
+  noteLaunch();
 }
 
 /** Wrap a worker constructor: a worker thread may spawn through its own globals. */
 function observeWorker(creator: unknown): unknown {
-  if (typeof creator !== "function") return creator;
+  if (typeof creator !== "function") {
+    activity.observerIncomplete = true;
+    return creator;
+  }
   return new Proxy(creator as new (...args: unknown[]) => object, {
     construct(target, args) {
       // A worker's own `Bun.spawn` cannot be observed from this realm, so a
@@ -213,7 +240,10 @@ function observeWorker(creator: unknown): unknown {
       // while it can still launch: this realm's captures read the whole
       // process tree, including what the worker starts long afterwards.
       const observed = !fixtureObserverActive();
-      if (observed) noteLaunch();
+      if (observed) {
+        activity.workerStarted = true;
+        noteLaunch();
+      }
       const worker = Reflect.construct(target, args, target) as object;
       if (observed) noteWorkerLifetime(worker);
       return worker;
@@ -221,32 +251,51 @@ function observeWorker(creator: unknown): unknown {
   });
 }
 
+/** Install one wrapper: a failure keeps observation incomplete and the teardown read. */
+function install(what: string, apply: () => void): void {
+  try {
+    apply();
+  } catch (error) {
+    activity.observerIncomplete = true;
+    swallow(error, `could not observe ${what}`);
+  }
+}
+
 function installSpawnObserver(): void {
   if (activity.installed) return;
   activity.installed = true;
+  if (preceded) activity.observerIncomplete = true;
   const origSpawn = Bun.spawn.bind(Bun);
   const origSpawnSync = Bun.spawnSync.bind(Bun);
-  Bun.spawn = ((...args: Parameters<typeof Bun.spawn>) => {
-    const child = origSpawn(...args);
-    if (!fixtureObserverActive()) {
-      noteLaunch();
-      trackAsyncPromise(child?.exited);
-    }
-    return child;
-  }) as typeof Bun.spawn;
-  Bun.spawnSync = ((...args: Parameters<typeof Bun.spawnSync>) => {
-    if (!fixtureObserverActive()) noteLaunch();
-    return origSpawnSync(...args);
-  }) as typeof Bun.spawnSync;
-  Bun.$ = observeShell(Bun.$ as unknown as ShellCallable) as typeof Bun.$;
+  install("Bun.spawn", () => {
+    Bun.spawn = ((...args: Parameters<typeof Bun.spawn>) => {
+      const observed = !fixtureObserverActive();
+      if (observed) noteLaunch();
+      const child = origSpawn(...args);
+      if (observed) trackAsyncPromise(child?.exited);
+      return child;
+    }) as typeof Bun.spawn;
+  });
+  install("Bun.spawnSync", () => {
+    Bun.spawnSync = ((...args: Parameters<typeof Bun.spawnSync>) => {
+      if (!fixtureObserverActive()) noteLaunch();
+      return origSpawnSync(...args);
+    }) as typeof Bun.spawnSync;
+  });
+  install("Bun.$", () => {
+    Bun.$ = wrapShellTemplate(
+      Bun.$ as unknown as ShellCallable,
+      noteShellApply,
+    ) as typeof Bun.$;
+  });
   const globalsWithWorker = globalThis as { Worker?: unknown };
-  globalsWithWorker.Worker = observeWorker(globalsWithWorker.Worker);
-  try {
+  install("a global Worker", () => {
+    globalsWithWorker.Worker = observeWorker(globalsWithWorker.Worker);
+  });
+  install("node:worker_threads", () => {
     const workers = require("node:worker_threads") as { Worker?: unknown };
     workers.Worker = observeWorker(workers.Worker);
-  } catch (error) {
-    swallow(error, "could not observe worker threads");
-  }
+  });
 }
 
 installSpawnObserver();
@@ -259,10 +308,25 @@ Object.defineProperty(globalThis, Symbol.for("jig.test-reap.captured"), {
   value: () => [...captured.values()],
 });
 
+/** Whether teardown must read the process table: only skipped when provably idle. */
+function needsTeardownReap(): boolean {
+  return (
+    activity.hasSpawned ||
+    activity.shellApplied ||
+    activity.workerStarted ||
+    activity.liveWorkers > 0 ||
+    activity.liveAsyncChildren > 0 ||
+    activity.observerIncomplete ||
+    captured.size > 0
+  );
+}
+
 /** The telemetry a test reads: the two table reads count capture and the teardown reap. */
 function statsValue() {
   return {
     hasSpawned: activity.hasSpawned,
+    shellApplied: activity.shellApplied,
+    workerStarted: activity.workerStarted,
     liveAsyncChildren: activity.liveAsyncChildren,
     captureCalls,
     reapCalls,
@@ -294,30 +358,19 @@ afterEach(async () => {
     await capture();
 }, HOOK_TIMEOUT_MS);
 
-afterAll(async () => {
-  if (sampler !== null) {
-    clearInterval(sampler);
-    sampler = null;
+function writeTeardownStats(): void {
+  if (process.env.JIG_TEST_REAP_STATS === undefined) return;
+  try {
+    writeFileSync(
+      process.env.JIG_TEST_REAP_STATS,
+      JSON.stringify(statsValue()),
+    );
+  } catch (error) {
+    swallow(error, "could not write the test-reap telemetry");
   }
-  await capturing;
-  // Always read the table once here: this realm only observes its own Bun
-  // globals, and a worker thread can start a process through its own, so the
-  // teardown scan is the safe fallback for an unrecorded launch.
-  reapCalls++;
-  // A test that asserts the teardown read writes the final telemetry here,
-  // since the harness may not run an `exit` listener.
-  if (process.env.JIG_TEST_REAP_STATS !== undefined)
-    try {
-      writeFileSync(
-        process.env.JIG_TEST_REAP_STATS,
-        JSON.stringify(statsValue()),
-      );
-    } catch (error) {
-      swallow(error, "could not write the test-reap telemetry");
-    }
-  const report = await reapSurvivingDescendants(process.pid, {}, [
-    ...captured.values(),
-  ]);
+}
+
+function reportReap(report: ReapReport | null): void {
   if (report === null) {
     console.error(
       "test-reap: the process table could not be read; processes a test left running were not reaped",
@@ -336,4 +389,22 @@ afterAll(async () => {
     console.error(
       `test-reap: ${report.survived.length} process(es) a test left running could not be confirmed stopped (pid ${report.survived.join(", ")})`,
     );
+}
+
+afterAll(async () => {
+  if (sampler !== null) {
+    clearInterval(sampler);
+    sampler = null;
+  }
+  await capturing;
+  // Skip the teardown process-table read only when this test process provably
+  // started no child, applied no shell template, and created no worker thread
+  // (whose own globals can spawn unseen).
+  const shouldReap = needsTeardownReap();
+  if (shouldReap) reapCalls++;
+  writeTeardownStats();
+  if (!shouldReap) return;
+  reportReap(
+    await reapSurvivingDescendants(process.pid, {}, [...captured.values()]),
+  );
 }, HOOK_TIMEOUT_MS);

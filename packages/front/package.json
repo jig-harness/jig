@@ -1,0 +1,14 @@
+{
+  "name": "@jig/front",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@jig/protocol": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "bun ../../tools/packages/task.ts typecheck",
+    "build": "bun ../../tools/packages/task.ts build",
+    "install-test": "bun ../../tools/packages/task.ts install-test"
+  }
+}

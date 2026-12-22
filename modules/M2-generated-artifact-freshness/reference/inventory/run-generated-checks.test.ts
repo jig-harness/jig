@@ -13,8 +13,10 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import {
   entryProblems,
   generatedListProblems,
+  main,
   outcomeOf,
   parseInventory,
+  runChecks,
 } from "./run-generated-checks.ts";
 
 const runner = join(import.meta.dir, "run-generated-checks.ts"),
@@ -71,6 +73,48 @@ test("a pass names the checks, outputs and entries it covered", () => {
     "generated-files: OK — 2 check(s) passed for 2 declared output(s) in 2 entries",
   );
   expect(result.stdout).toContain("checking summary");
+});
+
+test("a directory declaration counts its nested outputs and detects overlaps", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-generated-tree-"));
+  try {
+    mkdirSync(join(root, "out/nested"), { recursive: true });
+    writeFileSync(join(root, "source.txt"), "source");
+    writeFileSync(join(root, "out/.generated-tree"), "generated tree");
+    writeFileSync(join(root, "out/a.txt"), "one");
+    writeFileSync(join(root, "out/nested/b.txt"), "two");
+    const inventory = join(root, "generated.yaml");
+    const entry = {
+      outputs: ["out/.generated-tree"],
+      source: ["source.txt"],
+      command: "exit 0",
+      check: "exit 0",
+    };
+    writeFileSync(inventory, JSON.stringify({ generated: [entry] }));
+    const runTree = () =>
+      Bun.spawnSync([process.execPath, runner, inventory], {
+        cwd: root,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    const good = runTree();
+    expectSpawnExit(good, 0);
+    expect(good.stdout.toString()).toContain("3 declared output(s)");
+
+    writeFileSync(
+      inventory,
+      JSON.stringify({
+        generated: [entry, { ...entry, outputs: ["out/nested/b.txt"] }],
+      }),
+    );
+    const overlap = runTree();
+    expectSpawnExit(overlap, 1);
+    expect(overlap.stderr.toString()).toContain(
+      "out/nested/b.txt` is already declared",
+    );
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
 });
 
 test("a shared check command runs once for every entry that declares it", () => {
@@ -544,4 +588,67 @@ test("a parallel check's output and verdict print in declaration order, not comp
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a filter runs only the checks it keeps, and the declarations are still checked", async () => {
+  const stale = join(fixtures, "stale");
+  expect(await main(["generated-files.yaml"], { cwd: stale })).toBe(1);
+  expect(
+    await main(["generated-files.yaml"], { cwd: stale, filter: () => false }),
+  ).toBe(0);
+  const missing = join(fixtures, "missing-output");
+  expect(
+    await main(["generated-files.yaml"], { cwd: missing, filter: () => false }),
+  ).toBe(1);
+});
+
+test("a spawn wrapper replaces the command a check starts, and the result still names the check", async () => {
+  const stale = join(fixtures, "stale");
+  const entries = parseInventory({
+    generated: [
+      {
+        outputs: ["out/report.txt"],
+        source: ["src/*.txt"],
+        command: "true",
+        check: "exit 1",
+      },
+    ],
+  });
+  const results = await runChecks(entries, stale, {
+    spawnCommand: () => "exit 0",
+  });
+  expect(results.map((r) => [r.check, r.outcome])).toEqual([
+    ["exit 1", "passed"],
+  ]);
+});
+
+test("a spawn wrapper that throws for one check leaves that check undecided and runs the rest", async () => {
+  const stale = join(fixtures, "stale");
+  const entries = parseInventory({
+    generated: [
+      {
+        outputs: ["out/a.txt"],
+        source: ["src/*.txt"],
+        command: "true",
+        check: "exit 0",
+      },
+      {
+        outputs: ["out/b.txt"],
+        source: ["src/*.txt"],
+        command: "true",
+        check: "exit 7",
+      },
+    ],
+  });
+  const results = await runChecks(entries, stale, {
+    maxConcurrency: 1,
+    spawnCommand: (check) => {
+      if (check === "exit 7") throw new Error("cannot wrap");
+      return check;
+    },
+  });
+  expect(results.map((r) => [r.check, r.outcome, r.reason])).toEqual([
+    ["exit 0", "passed", undefined],
+    ["exit 7", "cannot-start", "cannot wrap"],
+  ]);
 });

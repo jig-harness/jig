@@ -605,7 +605,7 @@ beyond the seam.
 
 `plugin/chat/`: the channel port, the `webhook` channel
 (`plugin/chat/webhook.ts`) and the Slack channel (`plugin/chat/slack/`), the bridge (`plugin/chat/bridge.ts`) and the
-commands, registered in `plugin/jig.ts` as `jig chat`. The `orca-card`
+commands, a command of `jig` as `jig chat`. The `orca-card`
 channel stays in `plugin/dispatch/lib/runtime/`. The hub starts the bridge
 from `plugin/hub/` when its settings name a chat.
 

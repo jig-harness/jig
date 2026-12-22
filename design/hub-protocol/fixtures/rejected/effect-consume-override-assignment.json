@@ -1,0 +1,28 @@
+{
+  "kind": "effect.consume",
+  "v": 1,
+  "id": "ec-1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "grantRevision": 5,
+    "expectedEvidenceRevision": 81,
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "journalTipSeq": 41,
+    "journalTipDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "ownerLeaseId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a0001",
+    "ownerGeneration": 2,
+    "reviewAssignment": {
+      "inventoryDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "offset": 200,
+      "count": 1,
+      "total": 201,
+      "orderId": "order-w7-a3-p2",
+      "assignmentDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+      "predecessorReservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001"
+    }
+  }
+}
