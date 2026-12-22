@@ -768,6 +768,44 @@ export function createPublisher(options: PublisherOptions) {
     finish,
   );
 
+  /** Tell the Hub what the person is asked now. */
+  async function ask(
+    request: PublishRequest,
+    { publication, pause }: Work,
+    prepared: Prepared,
+  ): Promise<Prepared> {
+    await propose(request, pause, prepared);
+    publication.propose(prepared.id);
+    return prepared;
+  }
+
+  /** Go on with a pickup that an earlier process never pushed. */
+  async function publishUnsent(
+    work: Work,
+    {
+      prepared,
+      patchDigest,
+      untold,
+    }: NonNullable<ReturnType<typeof neverPushed>>,
+  ): Promise<Ended> {
+    const { request, publication } = work;
+    if (untold) await ask({ ...request, ...untold }, work, prepared);
+    const pushed = await pushWithRecheck(
+      prepared,
+      (current) =>
+        afterApproval(work, current, (decision) =>
+          push(work, current, patchDigest, decision),
+        ),
+      async (current, preview) => {
+        const saved = publication.kept();
+        if (!saved) throw person("protected-files-changed");
+        const next = reprepareProtected(publication, current, preview);
+        return await ask({ ...request, ...saved }, work, next);
+      },
+    );
+    return { state: "published", pullRequest: await openPull(work, pushed) };
+  }
+
   async function resume(
     request: ResumeRequest,
     history: () => readonly EffectTry[],
@@ -799,31 +837,7 @@ export function createPublisher(options: PublisherOptions) {
             throw person("destination-changed");
           const token = tokenOf(claim.repo);
           const work = { request, publication, pause, effects, token };
-          if (unsent) {
-            if (unsent.untold) {
-              await propose({ ...request, ...unsent.untold }, pause, prepared);
-              publication.propose(prepared.id);
-            }
-            const pushed = await pushWithRecheck(
-              prepared,
-              (current) =>
-                afterApproval(work, current, (decision) =>
-                  push(work, current, unsent.patchDigest, decision),
-                ),
-              async (current, preview) => {
-                const saved = publication.kept();
-                if (!saved) throw person("protected-files-changed");
-                const next = reprepareProtected(publication, current, preview);
-                await propose({ ...request, ...saved }, pause, next);
-                publication.propose(next.id);
-                return next;
-              },
-            );
-            return {
-              state: "published",
-              pullRequest: await openPull(work, pushed),
-            };
-          }
+          if (unsent) return await publishUnsent(work, unsent);
           await pause.answered(() =>
             requireApprovedHead(claim, prepared, places(prepared.repo)),
           );

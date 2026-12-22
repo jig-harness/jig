@@ -1,6 +1,7 @@
 // Scope: observe and send one prepared push under the publisher's effect ledger.
 import type { PublicationPreview } from "@jig/protocol/contract";
 import { hubMark } from "@jig/protocol/hub-mark";
+import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { previewOf, requireUnguarded } from "./dashboard-preview.ts";
 import type { AppliedProof } from "./effects.ts";
 import type { githubForge, ShownPull } from "./forge.ts";
@@ -68,17 +69,26 @@ async function requireTakenOver(
     throw new Unanswered(`The earlier dispatcher works on #${prNumber} now`);
 }
 
-/** Re-prepare a pickup with an expanded protected-files preview and new ID. */
+/** Re-prepare a pickup with an expanded protected-files preview and new ID. The
+ * list only grows: a policy that goes back to an earlier list would otherwise
+ * bring back a question that the Hub knows already, and an old answer to it. */
 export function reprepareProtected(
   publication: Publication,
   prepared: Prepared,
   preview: NonNullable<Prepared["preview"]>,
 ): Prepared {
   const { id: previousId, version: _version, ...content } = prepared;
+  const protectedFiles = [
+    ...new Set([
+      ...(prepared.preview?.protectedFiles ?? []),
+      ...preview.protectedFiles,
+    ]),
+  ].sort();
+  const { digest: _digest, ...shown } = { ...preview, protectedFiles };
   const next = publication.prepare({
     ...content,
-    protectedFiles: [...preview.protectedFiles],
-    preview,
+    protectedFiles,
+    preview: { ...shown, digest: digestOf(publicationPreviewBytes(shown)) },
   });
   if (next.id === previousId) throw person("protected-files-changed");
   return next;

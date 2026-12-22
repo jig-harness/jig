@@ -239,7 +239,7 @@ test("never pushes an unseen protected file even if base policy changes right be
   expect(host.forge.pulls).toHaveLength(1);
 });
 
-test("re-asks when the protected-files list swaps to a different file not previously approved", async () => {
+test("a list that swaps to another file asks once more, and none is asked again when it swaps back", async () => {
   await using host = publisherScratch();
   const baseSha = host.remote.commit(POLICY, protecting("a.md"));
   host.remote.git("push", "--quiet", "origin", "main");
@@ -263,7 +263,10 @@ test("re-asks when the protected-files list swaps to a different file not previo
       return;
     }
     expect(host.remote.branches()).not.toContain(BRANCH);
-    expect(preview.protectedFiles).toEqual(["b.md"]);
+    // The Hub knows the first question already, so it is never asked anew.
+    expect(preview.protectedFiles).toEqual(["a.md", "b.md"]);
+    host.remote.commit(POLICY, protecting("a.md"));
+    host.remote.git("push", "--quiet", "origin", "main");
     approved = decisionFor(nowMs, "dec-2", approvalId, preview.digest);
   });
 
