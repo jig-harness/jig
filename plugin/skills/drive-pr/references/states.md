@@ -286,7 +286,8 @@ non-reviewer CI verdict to be green before it writes the PR-global
 active hold while the driver still owns the pull request:
 
 - **Released on stop** through `ci-hold.ts`'s guarded `release` against the live
-  pull request head (and its recorded transition when the label is still live):
+  pull request head and its recorded transition (nothing is invoked when the
+  label is already absent):
   parks ([`HITL_PARKED`](../../../protocol/drive-exits.md),
   [`QUOTA_PARKED`](../../../protocol/drive-exits.md)), error stops
   ([`INDETERMINATE`](../../../protocol/drive-exits.md),

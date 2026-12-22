@@ -55,7 +55,7 @@ import { probeStopOf } from "../status/probe-stop.ts";
 import { recordCiAction } from "./ci-actions.ts";
 import {
   isStopCiHold,
-  releaseHoldCommand,
+  publicReleaseHoldCommand,
   type StopCiHold,
   stopCiHoldOf,
 } from "./stop-ci-hold-record.ts";
@@ -150,7 +150,7 @@ function stopCiHoldSummary(
 ): string | null {
   const kept = endedCiHold(events, driver);
   if (kept === null) return null;
-  const command = releaseHoldCommand(String(pr), kept);
+  const command = publicReleaseHoldCommand(String(pr), kept);
   const release = postable(command)
     ? `release with \`${command}\``
     : "the drive's handoff file and drive-status.ts name the release command";

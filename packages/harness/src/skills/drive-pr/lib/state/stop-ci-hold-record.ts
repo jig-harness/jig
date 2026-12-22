@@ -80,11 +80,9 @@ export function holdFallbackHead(
   return hold.phase === "held" ? hold.addedAtHead : hold.head;
 }
 
-/** The single guarded command that releases a kept CI hold. */
-export function releaseHoldCommand(
+function releaseHoldArgs(
   pr: string,
   kept: Pick<StopCiHold, "head" | "transition">,
-  releaseScript: string = driveScript("ci-hold"),
 ): string {
   const args = [
     "release",
@@ -95,5 +93,22 @@ export function releaseHoldCommand(
       ? []
       : ["--expect-transition", kept.transition]),
   ];
-  return `${scriptCommand(releaseScript)} ${args.map(shellQuote).join(" ")}`;
+  return args.map(shellQuote).join(" ");
+}
+
+/** The single guarded command that releases a kept CI hold on this host. */
+export function releaseHoldCommand(
+  pr: string,
+  kept: Pick<StopCiHold, "head" | "transition">,
+  releaseScript: string = driveScript("ci-hold"),
+): string {
+  return `${scriptCommand(releaseScript)} ${releaseHoldArgs(pr, kept)}`;
+}
+
+/** The path-free guarded release command safe to post on the pull request ledger. */
+export function publicReleaseHoldCommand(
+  pr: string,
+  kept: Pick<StopCiHold, "head" | "transition">,
+): string {
+  return `jig skill drive-pr ci-hold ${releaseHoldArgs(pr, kept)}`;
 }

@@ -596,7 +596,13 @@ async function leaveRunning(
   // Kept on this host before the attempt, so the decision survives a write
   // that does not land: the next `--stop` or `--doctor` publishes it.
   const saved = updateRetained(stateDir, pr, driver.started, true);
-  await recordKeptHold();
+  try {
+    await recordKeptHold();
+  } catch (error) {
+    console.error(
+      `ledger: PR #${pr}'s kept CI hold could not be recorded (${failureText(error)}); still publishing the retained ledger.`,
+    );
+  }
   const code = await writeRetainedHandoff(pr, driver, RETAINED);
   const next = afterHandoff(code);
   if (next === "refused") {

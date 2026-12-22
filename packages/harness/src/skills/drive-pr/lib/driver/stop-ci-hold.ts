@@ -321,7 +321,7 @@ async function releaseHold(
       transition,
     );
   }
-  if (snap.value.state !== "OPEN") return null;
+  if (snap.value.state !== "OPEN" || !snap.value.held) return null;
   if (driverRuntime.compromised !== "" || driverRuntime.displaced) {
     console.error(
       `drive.ts: ownership moved to another driver — not releasing CI hold '${holdLabel}' on PR #${pr}.`,
@@ -330,14 +330,22 @@ async function releaseHold(
   }
 
   const liveHead = snap.value.head;
+  if (transition === null) {
+    return recordKeptHold(
+      pr,
+      holdLabel,
+      "the recorded CI hold has no verified label transition to release safely",
+      liveHead,
+      null,
+    );
+  }
   const args = [
     "release",
     pr,
     "--expect-head",
     liveHead,
-    ...(snap.value.held && transition !== null
-      ? ["--expect-transition", transition]
-      : []),
+    "--expect-transition",
+    transition,
   ];
   const release = await run(scriptArgv(ciHold, args), {
     timeoutSec: ciHoldTimeoutSeconds(),

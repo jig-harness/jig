@@ -28,6 +28,7 @@ import * as snapshots from "../../../packages/harness/src/skills/drive-pr/lib/st
 import * as store from "../../../packages/harness/src/skills/drive-pr/lib/state/store.ts";
 import { READY_FAILURE_CI_HOLD } from "../../../packages/harness/src/skills/drive-pr/lib/status/probe-stop.ts";
 import * as policy from "../../../plugin/shared/drive/ci-policy.ts";
+import * as proc from "../../../plugin/shared/drive/proc.ts";
 import { DRIVE_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts";
 
 const SHA = "a".repeat(40);
@@ -192,6 +193,59 @@ describe("settleStopCiHold", () => {
   }
   const opts = { dryRun: false, locksRetained: false, signal: false };
 
+  it("does not start a release when the live hold is already absent", async () => {
+    watch(console, "error").mockImplementation(() => undefined);
+    watch(store, "peekResolvedStateDir").mockResolvedValue("/state");
+    watch(snapshots, "readStateSnapshot").mockReturnValue({
+      ok: true,
+      state: { ...freshState(42), ciHold: HELD },
+    });
+    watch(policy, "holdLabelPolicy").mockReturnValue("ci:hold");
+    watch(holdReads, "readPrSnapshot").mockResolvedValue({
+      ok: true,
+      value: { state: "OPEN", head: SHA, held: false },
+    });
+    const release = watch(proc, "run").mockRejectedValue(
+      new Error("unexpected release"),
+    );
+    expect(
+      await settleStopCiHold("42", DRIVE_EXIT.HITL_PARKED, opts),
+    ).toBeNull();
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it("keeps the hold when the live transition changes before release runs", async () => {
+    watch(console, "error").mockImplementation(() => undefined);
+    watch(store, "peekResolvedStateDir").mockResolvedValue("/state");
+    watch(snapshots, "readStateSnapshot").mockReturnValue({
+      ok: true,
+      state: { ...freshState(42), ciHold: HELD },
+    });
+    watch(policy, "holdLabelPolicy").mockReturnValue("ci:hold");
+    watch(holdReads, "readPrSnapshot").mockResolvedValue({
+      ok: true,
+      value: { state: "OPEN", head: SHA, held: true },
+    });
+    const release = watch(proc, "run").mockResolvedValue({
+      code: 4,
+      stdout: "",
+      stderr: "ci-hold: diagnosed CI hold transition changed",
+      timedOut: false,
+      bufferExceeded: false,
+      spawnFailed: false,
+      stderrTail: "ci-hold: diagnosed CI hold transition changed",
+    });
+    expect(await settleStopCiHold("42", DRIVE_EXIT.HITL_PARKED, opts)).toEqual({
+      reason: expect.stringContaining("release was not confirmed"),
+      head: SHA,
+      transition: "LE_1",
+    });
+    expect(release).toHaveBeenCalledTimes(1);
+    const argv = release.mock.calls[0]?.[0] as string[];
+    expect(argv).toContain("--expect-transition");
+    expect(argv).toContain("LE_1");
+  });
+
   it("keeps the hold with the failure as its reason when a forge read rejects", async () => {
     watch(console, "error").mockImplementation(() => undefined);
     watch(store, "peekResolvedStateDir").mockResolvedValue("/state");
@@ -351,8 +405,9 @@ describe("stop event ciHold records", () => {
     expect(lines[0]).toContain("CI hold kept:");
     expect(lines[0]).toContain("@\u200Balice");
     expect(lines[0]).toContain(
-      `release 42 --expect-head ${SHA} --expect-transition LE_1`,
+      `jig skill drive-pr ci-hold release 42 --expect-head ${SHA} --expect-transition LE_1`,
     );
+    expect(lines[0]).not.toContain("packages/harness");
 
     const redacted = redactedFinish({
       ...stopEvent,
