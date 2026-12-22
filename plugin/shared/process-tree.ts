@@ -10,7 +10,11 @@ import {
   processIdentityUnwitnessed,
   processRegistrySnapshot,
 } from "./process-registry.ts";
-import { processTable, type ProcessRow } from "./process-table.ts";
+import {
+  processTable,
+  processTableSync,
+  type ProcessRow,
+} from "./process-table.ts";
 import { currentMs } from "./time.ts";
 
 type Table = () => Promise<ProcessRow[] | null>;
@@ -25,6 +29,68 @@ export async function captureProcessTree(
   if (!root) return null;
   const captured = partitionProcessTree(root.pid, rows);
   return captured.uncertain.length > 0 ? null : captured.targets;
+}
+
+/**
+ * Every POSIX process group under `roots`, including the roots themselves,
+ * captured before any signal so a middle process that cannot relay in time
+ * cannot strand the group it launched. A missing snapshot keeps only the roots.
+ */
+export function cancellationGroups(
+  roots: Iterable<number>,
+  table: () => ProcessRow[] | null = processTableSync,
+): Set<number> {
+  const groups = new Set(roots);
+  if (groups.size === 0) return groups;
+  const rows = table();
+  if (rows === null) return groups;
+  const owned = new Set<number>();
+  const ownPgid = rows.find((row) => row.pid === process.pid)?.pgid;
+  for (const row of rows)
+    if (
+      row.pid !== process.pid &&
+      groups.has(row.pid) &&
+      row.ppid === process.pid
+    )
+      owned.add(row.pid);
+  const byPid = new Map<number, ProcessRow>();
+  const children = new Map<number, ProcessRow[]>();
+  const queue: number[] = [];
+  for (const row of rows) {
+    byPid.set(row.pid, row);
+    let list = children.get(row.ppid);
+    if (list === undefined) {
+      list = [];
+      children.set(row.ppid, list);
+    }
+    list.push(row);
+    if (row.pid !== process.pid && (owned.has(row.pid) || owned.has(row.pgid)))
+      queue.push(row.pid);
+  }
+  const seen = new Set<number>();
+  for (let index = 0; index < queue.length; index++) {
+    const pid = queue[index] as number;
+    if (seen.has(pid)) continue;
+    seen.add(pid);
+    const row = byPid.get(pid);
+    if (row && row.pgid > 0 && row.pgid !== ownPgid) groups.add(row.pgid);
+    for (const child of children.get(pid) ?? []) queue.push(child.pid);
+  }
+  return groups;
+}
+
+/** Signal each group; a group that is already gone is the outcome wanted anyway. */
+export function signalProcessGroups(
+  groups: Iterable<number>,
+  signal: NodeJS.Signals,
+): void {
+  for (const pgid of groups) {
+    try {
+      process.kill(-pgid, signal);
+    } catch {
+      // ESRCH — already gone.
+    }
+  }
 }
 
 /** A reused pid belongs to somebody else; unreadable identity never authorizes a kill. */

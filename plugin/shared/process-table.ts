@@ -1,5 +1,5 @@
 /** One bounded, platform-native snapshot for identity and descendant checks. */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { swallow } from "./errors.ts";
 import { parseMs } from "./time.ts";
@@ -213,6 +213,30 @@ export function parseWindowsProcessTable(output: string): ProcessRow[] | null {
 // a locale/runtime-dependent wrapper and loses the creation identity's precision.
 const WINDOWS_SNAPSHOT =
   "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, @{Name='CreationDate';Expression={if ($null -ne $_.CreationDate) {$_.CreationDate.ToUniversalTime().ToString('o')} else {$null}}}, CommandLine) | ConvertTo-Json -Compress";
+
+/**
+ * A synchronous POSIX snapshot for a cancellation path that must complete
+ * before the signal listeners registered after it can exit the process. An
+ * unavailable, failed or malformed probe is unknown, never an empty tree.
+ */
+export function processTableSync(timeoutSec = 1): ProcessRow[] | null {
+  if (process.platform === "win32") return null;
+  const result = spawnSync(
+    "ps",
+    ["-A", "-o", "pid=,ppid=,pgid=,lstart=,stat=,args="],
+    {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
+      timeout: timeoutSec * 1000,
+      maxBuffer: 16 * 1024 * 1024,
+      windowsHide: true,
+    },
+  );
+  if (result.error || result.status !== 0 || typeof result.stdout !== "string")
+    return null;
+  const rows = parsePosixProcessTable(result.stdout);
+  return rows?.filter((row) => row.pid !== result.pid) ?? null;
+}
 
 /** Unavailable or malformed enumeration is unknown, never an empty tree. */
 export async function processTable(

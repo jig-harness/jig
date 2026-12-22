@@ -12,7 +12,11 @@ import {
   lastBytes,
 } from "./process-output.ts";
 import { windowsProcessLifecycle } from "./windows-process.ts";
-import { stopWindowsTree } from "./process-tree.ts";
+import {
+  cancellationGroups,
+  signalProcessGroups,
+  stopWindowsTree,
+} from "./process-tree.ts";
 import { registerSignalHandler, shutdownRequested } from "./cleanup.ts";
 import { gitIdentityEnv } from "./git-env.ts";
 export { GIT_LOCATION_VARS, gitIdentityEnv } from "./git-env.ts";
@@ -421,17 +425,9 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** Signal a whole process GROUP; a gone group is the outcome we wanted anyway. */
-function signalGroup(pgid: number, sig: NodeJS.Signals): void {
-  try {
-    process.kill(-pgid, sig);
-  } catch {
-    // ESRCH — already gone.
-  }
-}
-
 /**
- * SIGTERM every tracked group, then SIGKILL whatever the grace did not end.
+ * SIGTERM every tracked tree — each tracked group and every group nested
+ * under it — then SIGKILL whatever the grace did not end.
  *
  * SYNCHRONOUS, and both halves of that are load-bearing.
  *
@@ -448,6 +444,12 @@ function signalGroup(pgid: number, sig: NodeJS.Signals): void {
  * whose only member had already exited. So the grace is a fixed wait, not a
  * witnessed one, and `CANCEL_ESCALATE_MS` is sized for a blocking cost rather
  * than a free one.
+ *
+ * The snapshot is taken before the first signal so nested deadlined runs are
+ * reached directly. One such run's middle process forwards the SIGTERM to its
+ * own tracked group, but it runs on the same 250ms clock and can be SIGKILLed
+ * before its handler relays; capturing the descendants lets this cancellation
+ * end every level itself.
  */
 async function cancelTrackedGroups(): Promise<boolean> {
   const groups = [...cancellableGroups.keys()];
@@ -466,9 +468,10 @@ async function cancelTrackedGroups(): Promise<boolean> {
     );
     return results.every(Boolean);
   }
-  for (const pgid of groups) signalGroup(pgid, "SIGTERM");
+  const targets = cancellationGroups(groups);
+  signalProcessGroups(targets, "SIGTERM");
   sleepSync(CANCEL_ESCALATE_MS);
-  for (const pgid of groups) signalGroup(pgid, "SIGKILL");
+  signalProcessGroups(targets, "SIGKILL");
   return true;
 }
 

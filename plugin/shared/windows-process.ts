@@ -9,7 +9,9 @@ import {
   clearProcessRegistryUnconfirmed,
 } from "./process-registry.ts";
 import {
+  cancellationGroups,
   reapRegisteredProcessTrees,
+  signalProcessGroups,
   stopWindowsTree,
   type WindowsTreeState,
 } from "./process-tree.ts";
@@ -27,6 +29,7 @@ export function windowsProcessLifecycle(
     ? { ...(env ?? process.env), [PROCESS_REGISTRY_ENV]: dir }
     : env;
   let stopping: Promise<boolean> | undefined;
+  let posixGroups: Set<number> | undefined;
   let child: ChildProcess | undefined;
   let confirmedStop = false;
   let keepRegistry = false;
@@ -155,15 +158,15 @@ export function windowsProcessLifecycle(
         );
         return;
       }
+      if (detached) {
+        posixGroups ??= cancellationGroups([pid]);
+        signalProcessGroups(posixGroups, signal);
+        return;
+      }
       try {
-        if (detached) process.kill(-pid, signal);
-        else child.kill(signal);
+        child.kill(signal);
       } catch {
-        try {
-          child.kill(signal);
-        } catch {
-          /* Already gone. */
-        }
+        /* Already gone. */
       }
     },
   };
