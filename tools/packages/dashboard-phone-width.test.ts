@@ -131,14 +131,35 @@ test("all dashboard pages fit a 390 px and a 320 px phone", async () => {
           const scroller = page.getByRole("region", {
             name: "Delivered change figures",
           });
+          await scroller
+            .getByRole("table", {
+              name: "Per delivered change: median (range) over those with complete counts",
+            })
+            .waitFor({ timeout: 2_000 });
           expect(
             await scroller.evaluate((node) => {
+              const documentView = node.ownerDocument.scrollingElement;
+              if (!documentView)
+                throw new Error("Missing page scroll container");
+              const { scrollLeft, scrollTop } = documentView;
               node.scrollLeft = node.scrollWidth;
-              const canReadLastColumn = node.scrollLeft > 0;
+              const last = node.querySelector(
+                "tbody tr:last-child td:last-child",
+              );
+              const column = last?.getBoundingClientRect();
+              const clip = node.getBoundingClientRect();
+              const canReadLastColumn =
+                node.scrollLeft > 0 &&
+                !!column &&
+                column.left >= clip.left - 1 &&
+                column.right <= clip.right + 1;
+              const pageStayedPut =
+                documentView.scrollLeft === scrollLeft &&
+                documentView.scrollTop === scrollTop;
               node.scrollLeft = 0;
-              return canReadLastColumn;
+              return { canReadLastColumn, pageStayedPut };
             }),
-          ).toBe(true);
+          ).toEqual({ canReadLastColumn: true, pageStayedPut: true });
         }
         await page
           .locator("body")

@@ -16,6 +16,7 @@ import { diagnostic, ViewerError } from "./protocol.ts";
 const readMs = 60_000;
 const unservedMs = 20 * readMs;
 const DAYS = 14;
+const captionId = "delivered-figures-caption";
 
 const STAGE_NAMES: Readonly<Record<DeliveryStage, string>> = {
   pickup: "Pickup",
@@ -57,7 +58,7 @@ function stageRow(figures: DeliveryStageFigures): HTMLTableRowElement {
   );
 }
 
-function table(payload: HealthDeliveriesPayload): HTMLElement {
+function table(payload: HealthDeliveriesPayload): HTMLTableElement {
   const head = h(
     "tr",
     "",
@@ -72,11 +73,8 @@ function table(payload: HealthDeliveriesPayload): HTMLElement {
     h("thead", "", head),
     h("tbody", "", ...payload.stages.map(stageRow)),
   );
-  const scroller = h("div", "deliveries-scroll", table);
-  scroller.tabIndex = 0;
-  scroller.setAttribute("role", "region");
-  scroller.setAttribute("aria-label", "Delivered change figures");
-  return scroller;
+  table.setAttribute("aria-labelledby", captionId);
+  return table;
 }
 
 function notes(payload: HealthDeliveriesPayload): HTMLElement[] {
@@ -114,6 +112,15 @@ function notes(payload: HealthDeliveriesPayload): HTMLElement[] {
 
 export class DeliveredUsageSection {
   readonly root = h("section", "health-card health-deliveries");
+  readonly #headline = h("strong", "");
+  readonly #status = h("p", "checking-text");
+  readonly #caption = h(
+    "p",
+    "muted deliveries-caption",
+    "Per delivered change: median (range) over those with complete counts",
+  );
+  readonly #scroller = h("div", "deliveries-scroll");
+  readonly #notes = h("div", "deliveries-notes");
   readonly #viewer: LiveViewer;
   #scopeEpoch: number;
   #reading: AbortController | undefined;
@@ -127,6 +134,22 @@ export class DeliveredUsageSection {
   constructor(viewer: LiveViewer) {
     this.#viewer = viewer;
     this.#scopeEpoch = viewer.state.scopeEpoch;
+    this.#caption.id = captionId;
+    this.#scroller.tabIndex = 0;
+    this.#scroller.setAttribute("role", "region");
+    this.#scroller.setAttribute("aria-label", "Delivered change figures");
+    this.root.append(
+      h(
+        "div",
+        "health-heading",
+        h("h2", "", this.#headline, " tokens per delivered change"),
+        h("span", "deliveries-window", `${DAYS} days`),
+      ),
+      this.#status,
+      this.#caption,
+      this.#scroller,
+      this.#notes,
+    );
     this.#render();
   }
 
@@ -183,28 +206,13 @@ export class DeliveredUsageSection {
     this.root.hidden = !this.#allowed || !this.#served;
     const payload = this.#payload;
     const all = payload?.stages.find(({ stage }) => stage === "all");
-    const headline = all ? spreadText(all.totalTokens) : "Unknown";
-    paint(this.root, [
-      h(
-        "div",
-        "health-heading",
-        h("h2", "", h("strong", "", headline), " tokens per delivered change"),
-        h("span", "deliveries-window", `${DAYS} days`),
-      ),
-      ...(this.#problem ? [h("p", "checking-text", this.#problem)] : []),
-      ...(payload
-        ? [
-            h(
-              "p",
-              "muted deliveries-caption",
-              "Per delivered change: median (range) over those with complete counts",
-            ),
-            table(payload),
-            ...notes(payload),
-          ]
-        : this.#problem
-          ? []
-          : [h("p", "checking-text", "Loading delivered changes…")]),
-    ]);
+    this.#headline.textContent = all ? spreadText(all.totalTokens) : "Unknown";
+    const status =
+      this.#problem ?? (payload ? "" : "Loading delivered changes…");
+    this.#status.textContent = status;
+    this.#status.hidden = !status;
+    this.#caption.hidden = this.#scroller.hidden = !payload;
+    paint(this.#scroller, payload ? [table(payload)] : []);
+    paint(this.#notes, payload ? notes(payload) : []);
   }
 }

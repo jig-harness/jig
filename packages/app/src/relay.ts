@@ -568,12 +568,11 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const syncConnection = () => {
     vault.check();
     const visible = document.visibilityState === "visible";
-    if (visible && !looking) {
-      word.looked();
-      if (!left && pointers.size === 0) workList?.restoreOnReturn();
-    }
+    const returned = visible && !looking;
+    if (returned) word.looked();
     looking = visible;
     viewer.setActive(!left && navigator.onLine && visible);
+    if (returned && !left && pointers.size === 0) workList?.restoreOnReturn();
   };
   const returned = () => {
     if (document.visibilityState === "visible") left = false;
