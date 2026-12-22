@@ -115,7 +115,7 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
     label: "Ready to merge",
     ask: (name) => `Merge ${name}?`,
     why: "Its checks and review requirements are met for this commit.",
-    next: "After you press Merge, you see the commit and confirm it. The Hub then asks a host to merge it on GitHub.",
+    next: "If this commit can be merged now, a Merge button stands below. It shows the commit and asks you to confirm. The Hub then asks a host to merge it on GitHub.",
   },
   refused: {
     label: "Publishing stopped",

@@ -201,6 +201,9 @@ export class InboxView {
   readonly #settlement: InboxSettlement | undefined;
   readonly #pressed = new Map<string, Pressed>();
   #state: LiveState;
+  #route: { selected?: string | undefined; opensFirst: boolean } = {
+    opensFirst: false,
+  };
   #item: ViewerInboxItem | undefined;
   /** The item that stands open without a choice, kept while it is here so
    * that an answer's receipt is not replaced by the next item. */
@@ -227,8 +230,15 @@ export class InboxView {
       viewer &&
       new InboxSettlement(viewer, (workId, press) => {
         const item = this.#item;
-        if (item?.workId === workId && pressOf(item) === press)
-          this.#pressed.set(item.inboxId, { item, press, atMs: deviceNow() });
+        if (item?.workId !== workId || pressOf(item) !== press) return;
+        this.#pressed.set(item.inboxId, { item, press, atMs: deviceNow() });
+        // The feed may have dropped the item before this reply, and may have
+        // nothing more to say. The control finishes its own step first.
+        queueMicrotask(() => {
+          const { selected, opensFirst } = this.#route;
+          if (this.#item === item)
+            this.update(this.#state, selected, opensFirst);
+        });
       });
     this.root.tabIndex = -1;
     this.detail.tabIndex = -1;
@@ -242,13 +252,19 @@ export class InboxView {
     opensFirst = false,
   ): void {
     this.#state = state;
-    if (state.scopeEpoch !== this.#scopeEpoch) {
+    this.#route = { selected, opensFirst };
+    const sameScope = state.scopeEpoch === this.#scopeEpoch;
+    if (!sameScope) {
       this.#scopeEpoch = state.scopeEpoch;
       this.#asks = false;
       this.#pressed.clear();
     }
     const kept = Boolean(state.kept);
-    const all = [...(state.view?.inbox.values() ?? [])];
+    const sending = sameScope && !kept ? this.#sending() : undefined;
+    const all = [
+      ...(state.view?.inbox.values() ?? []),
+      ...(sending ? [sending] : []),
+    ];
     this.#asks ||= all.some(({ category }) => category === "needs-decision");
     const open = all
       .filter((item) => !this.#writes.answered(item))
@@ -304,6 +320,18 @@ export class InboxView {
       shown,
     );
     this.#renderCard(find(shown), shown, selected !== undefined, kept);
+  }
+
+  /** The open item, if the feed dropped it while its press waits for the
+   * Hub's reply. Closing its card now would abandon the press. */
+  #sending(): ViewerInboxItem | undefined {
+    const item = this.#item;
+    return item &&
+      this.#settlement?.busy &&
+      !this.#pressed.has(item.inboxId) &&
+      !this.#state.view?.inbox.has(item.inboxId)
+      ? item
+      : undefined;
   }
 
   dispose(): void {
@@ -422,7 +450,9 @@ export class InboxView {
       this.#paintOrigin(entry, kept);
       if (settled) this.#paintReceipt(settled);
     }
-    this.#settlement?.update(this.#state, kept || settled ? undefined : item);
+    // An item held for its reply may have lost its row with its place.
+    if (!item || item !== this.#sending())
+      this.#settlement?.update(this.#state, kept || settled ? undefined : item);
     this.#offer();
   }
 

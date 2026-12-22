@@ -1,10 +1,12 @@
 // Scope: Edge cases for Hub viewer Inbox: host visibility on escalated effects,
 // explicit truncation reporting above 200 items, kept multi-page snapshot Inbox
-// consistency after cache eviction, and repo-scoped candidate SQL.
+// consistency after cache eviction, repo-scoped candidate SQL, and work held
+// after a refused result.
 import { strict as assert } from "node:assert";
 import { createPrivateKey } from "node:crypto";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
+import { publicationRefusals } from "../../packages/protocol/src/publication-preview.ts";
 import { EnrollmentFailure } from "../../packages/protocol/src/enrollment-failure.ts";
 import { createHubClient } from "../../packages/protocol/src/hub-client.ts";
 import {
@@ -32,7 +34,7 @@ import {
   keep as keepMergePull,
   newWish,
 } from "./hub-merge-fixture.ts";
-import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
+import { asAlice, ask, frame, signIn, terms } from "./hub-viewer-requests.ts";
 import {
   FORGE,
   ISSUE,
@@ -153,12 +155,14 @@ async function enrollHost(
   };
 }
 
-test("escalated effects stay hidden from viewers without host visibility", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch);
-  const { hostId, boot, hubClient, signer } = await enrollHost(hub, scratch);
-  const nowMs = scratch.clock.now();
-
+/** Offer the issue to the host and claim it. The names tell two apart. */
+async function claimIssue(
+  hub: TestHub,
+  nowMs: number,
+  { hostId, boot }: { readonly hostId: string; readonly boot: string },
+  name: string,
+  leaseId: string,
+) {
   const ref = sourceItemOf(ISSUE);
   assert(ref);
   const inv = hub.hub.nextSourceInvalidation(ref.partition);
@@ -172,7 +176,7 @@ test("escalated effects stay hidden from viewers without host visibility", async
     boot,
     grantRevision: 1,
     workId: ISSUE,
-    offerId: "o-host-vis",
+    offerId: `o-${name}`,
     target: ISSUE,
     evidenceRevision: 1,
     evaluation: 1,
@@ -182,7 +186,7 @@ test("escalated effects stay hidden from viewers without host visibility", async
       {
         ...branch,
         repositoryId: WIDGETS.repositoryId,
-        ref: "refs/heads/topic-vis",
+        ref: `refs/heads/topic-${name}`,
       },
       { ...assignment, itemId: ISSUE },
     ],
@@ -198,13 +202,30 @@ test("escalated effects stay hidden from viewers without host visibility", async
     expectedEvidenceRevision: 1,
     evaluationGeneration: 1,
     authorityGeneration: 1,
-    id: "claim-host-vis",
-    offerId: "o-host-vis",
-    leaseId: "9".repeat(32),
+    id: `claim-${name}`,
+    offerId: `o-${name}`,
+    leaseId,
     expiresAtMs: nowMs + 10 * MINUTE,
   });
   expect(claimed).toMatchObject({ ok: true });
   assert(claimed.ok && claimed.changed);
+  return claimed.value;
+}
+
+test("escalated effects stay hidden from viewers without host visibility", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { hostId, boot, hubClient, signer } = await enrollHost(hub, scratch);
+  const nowMs = scratch.clock.now();
+
+  const leaseId = "9".repeat(32);
+  const { attempt } = await claimIssue(
+    hub,
+    nowMs,
+    { hostId, boot },
+    "host-vis",
+    leaseId,
+  );
 
   await hubClient.signed(
     "/v1/work/result",
@@ -215,8 +236,8 @@ test("escalated effects stay hidden from viewers without host visibility", async
       payload: {
         idempotencyKey: "prop-host-vis",
         workId: ISSUE,
-        attempt: claimed.value.attempt,
-        leaseId: "9".repeat(32),
+        attempt,
+        leaseId,
         resultKind: "proposal",
         outcome: "proposed",
         evidenceRevision: 1,
@@ -263,7 +284,7 @@ test("escalated effects stay hidden from viewers without host visibility", async
   await ledger.perform(
     {
       workId: ISSUE,
-      attempt: claimed.value.attempt,
+      attempt: attempt,
       leaseId: "9".repeat(32),
       grantRevision: 1,
       evidenceRevision: 1,
@@ -681,4 +702,85 @@ test("human-blocked merges appear in Inbox while automatic checks and repairs do
       category: "merge-ready",
     }),
   ]);
+});
+
+test("work the Hub holds after a refused result appears until a person releases it, and a person's own hold does not", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const enrolled = await enrollHost(hub, scratch);
+  const { hubClient, signer } = enrolled;
+  const before = await snapshot(hub, { views: ["inbox"] });
+  expect(before.inbox).toEqual([]);
+
+  const leaseId = "2".repeat(32);
+  const nowMs = scratch.clock.now();
+  const { attempt } = await claimIssue(
+    hub,
+    nowMs,
+    enrolled,
+    "refused",
+    leaseId,
+  );
+  await hubClient.signed(
+    "/v1/work/result",
+    {
+      kind: "work.result",
+      v: 1,
+      id: "res-refused",
+      payload: {
+        idempotencyKey: "end-1",
+        workId: ISSUE,
+        attempt,
+        leaseId,
+        resultKind: "terminal",
+        outcome: "refused",
+        evidenceRevision: 1,
+        completedAtMs: nowMs,
+        summary: publicationRefusals["branch-moved"],
+      } satisfies WorkResultRequest["payload"],
+    } as { id: string },
+    signer(),
+    isWorkResultReply,
+  );
+  const added = await changes(hub, before.cursor);
+  expect(added.inboxUpdates).toEqual([
+    expect.objectContaining({
+      inboxId: expect.stringMatching(/^refused:/),
+      workId: ISSUE,
+      category: "budget-exhausted",
+      summary: expect.stringMatching(/^Publishing stopped: .*Fix the widget/),
+    }),
+  ]);
+  const heldId = added.inboxUpdates?.[0]?.inboxId;
+  assert(heldId);
+
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read", "work.operate"],
+  });
+  const { write } = await signIn(hub);
+  const act = (kind: "work.release" | "work.hold", key: string) =>
+    ask(
+      hub,
+      "auth",
+      kind === "work.release"
+        ? "/feed/requests/release"
+        : "/feed/requests/hold",
+      write,
+      frame(kind, {
+        workId: ISSUE,
+        idempotencyKey: key,
+        expectedEvidenceRevision: 1,
+        reason: "Checked",
+      }),
+    );
+  // Releasing would lift the person's hold too, so the card steps back.
+  expect((await act("work.hold", "hold-1")).status).toBe(200);
+  expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
+  expect((await act("work.release", "release-1")).status).toBe(200);
+  expect(
+    (await snapshot(hub, { views: ["inbox"] })).inbox.map(
+      ({ inboxId }) => inboxId,
+    ),
+  ).not.toContain(heldId);
 });

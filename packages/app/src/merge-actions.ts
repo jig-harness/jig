@@ -216,6 +216,11 @@ export class MergeActions {
     this.#paint();
   }
 
+  /** A request is on its way, or the Hub's answer to it is being read. */
+  get busy(): boolean {
+    return this.#sending;
+  }
+
   dispose(): void {
     this.#reset();
     this.#target = undefined;

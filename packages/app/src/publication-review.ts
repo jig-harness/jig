@@ -155,6 +155,10 @@ export class PublicationReview {
     }
   }
 
+  get busy(): boolean {
+    return this.#sending;
+  }
+
   dispose(): void {
     this.#session?.abort();
     this.#session = undefined;

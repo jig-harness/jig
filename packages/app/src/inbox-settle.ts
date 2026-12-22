@@ -42,7 +42,8 @@ export function mayPress(state: LiveState, press: Press): boolean {
   if (press === "Merge") return capabilities.includes("work.merge");
   return (
     capabilities.includes("work.operate") &&
-    (press !== "Publish" || principalKind === "human")
+    (press !== "Publish" ||
+      (principalKind === "human" && capabilities.includes("work.read")))
   );
 }
 
@@ -80,6 +81,11 @@ export class InboxSettlement {
       case "Merge":
         return [this.#merge.root, this.#merge.dialog];
     }
+  }
+
+  /** A press on the open card waits for the Hub's reply. */
+  get busy(): boolean {
+    return this.#publication.busy || this.#actions.busy || this.#merge.busy;
   }
 
   /** `item` is the open one while it waits and the Hub has confirmed it. */

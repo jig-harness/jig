@@ -241,6 +241,10 @@ export class HubActions {
     this.#paint();
   }
 
+  get busy(): boolean {
+    return this.#task.busy;
+  }
+
   dispose(): void {
     this.#task.stop();
   }

@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
-import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
+import type {
+  MergeControl,
+  ViewerInboxItem,
+  ViewerRowUpdate,
+} from "@jig/protocol/contract";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { InboxView } from "../inbox-view.ts";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
@@ -43,9 +47,11 @@ async function inbox(
   capabilities: readonly string[],
   item: ViewerInboxItem = publication,
   shown: ViewerRowUpdate = row,
+  merges: readonly MergeControl[] = [],
 ) {
   const fixture = await writesFixture();
   const asked: string[] = [];
+  let reply: Promise<unknown> | undefined;
   const viewer = {
     get state() {
       return fixture.state;
@@ -58,11 +64,12 @@ async function inbox(
     }),
     change: async (kind: string) => {
       asked.push(kind);
+      await reply;
       return { requestId: "req-1", state: "recorded" };
     },
     merge: async (workId: string) => {
       asked.push(`merge.show ${workId}`);
-      return { items: [], truncated: false };
+      return { items: merges, truncated: false };
     },
   } as unknown as LiveViewer;
   const view = new InboxView(fixture.state, fixture.writes, viewer);
@@ -70,6 +77,7 @@ async function inbox(
     items: readonly ViewerInboxItem[],
     current: ViewerRowUpdate = shown,
     over: Partial<LiveState> = {},
+    selected?: string,
   ) => {
     const { view: seen } = fixture.state;
     if (!seen) throw new Error("No view");
@@ -83,7 +91,7 @@ async function inbox(
       },
       ...over,
     });
-    view.update(fixture.state, undefined, true);
+    view.update(fixture.state, selected, true);
   };
   set([item]);
   const press = async (label: string) => {
@@ -94,7 +102,13 @@ async function inbox(
     await until(() => find() !== undefined);
     find()?.click();
   };
-  return { view, set, press, asked };
+  /** The Hub's next reply waits until the answer of this is called. */
+  const holdReply = (): ((fault?: Error) => void) => {
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    reply = promise;
+    return (fault) => (fault ? reject(fault) : resolve());
+  };
+  return { view, set, press, asked, holdReply };
 }
 
 test("a pressed Publish leaves a receipt with what the Hub reports now", async () => {
@@ -146,30 +160,33 @@ test("an item settled elsewhere leaves no receipt, and another person's scope se
   view.dispose();
 });
 
+const pull: ViewerRowUpdate = {
+  workId: "pull:github.com:1001:7",
+  repoId: REPO,
+  prNumber: 7,
+  title: "Export report",
+  state: "ready-to-merge",
+  evidenceRevision: 1,
+  updatedAtMs: NOW,
+};
+const ready: ViewerInboxItem = {
+  ...publication,
+  inboxId: "merge-ready:x",
+  workId: pull.workId,
+  category: "merge-ready",
+  summary: "Ready to merge: PR #7 · Export report",
+};
+
 test("a ready pull request can be merged on its card, by those who may", async () => {
-  const pull: ViewerRowUpdate = {
-    workId: "pull:github.com:1001:7",
-    repoId: REPO,
-    prNumber: 7,
-    title: "Export report",
-    state: "ready-to-merge",
-    evidenceRevision: 1,
-    updatedAtMs: NOW,
-  };
-  const ready: ViewerInboxItem = {
-    ...publication,
-    inboxId: "merge-ready:x",
-    workId: pull.workId,
-    category: "merge-ready",
-    summary: "Ready to merge: PR #7 · Export report",
-  };
   const may = await inbox(["work.read", "work.merge"], ready, pull);
   await until(() => may.asked.length > 0);
   expect(may.asked).toEqual([`merge.show ${pull.workId}`]);
   expect(
     may.view.detail.querySelector(".merge-standing:not([hidden])"),
   ).not.toBeNull();
-  expect(may.view.detail.textContent).toContain("After you press Merge");
+  expect(may.view.detail.textContent).toContain(
+    "If this commit can be merged now, a Merge button stands below.",
+  );
   may.view.dispose();
 
   const reads = await inbox(["work.read"], ready, pull);
@@ -213,4 +230,117 @@ test("work held after a refused result says why and is released on its card", as
   set([]);
   expect(view.detail.textContent).toContain("You · Release");
   view.dispose();
+});
+
+test("a Publish that the person may not read is not promised", async () => {
+  const { view } = await inbox(["work.operate"]);
+  expect(view.detail.textContent).not.toContain("After you press");
+  expect(view.detail.textContent).toContain(
+    "Your access does not allow this here.",
+  );
+  view.dispose();
+});
+
+test("the feed may drop an item before the Hub's reply: its press still ends in a receipt", async () => {
+  const { view, set, press, asked, holdReply } = await inbox([
+    "work.read",
+    "work.operate",
+  ]);
+  const answer = holdReply();
+  await press("Publish");
+  await until(() => asked.length > 0);
+  set([]);
+  expect(view.detail.textContent).not.toContain("no longer in your Inbox");
+  answer();
+  // No further news from the feed is needed.
+  await until(() => !!view.detail.textContent?.includes("You · Publish"));
+  expect(view.root.textContent).toContain("Recent outcomes · 1");
+  expect(view.root.textContent).not.toContain("Needs your action · 1");
+  view.dispose();
+});
+
+test("a press the Hub did not record leaves no receipt for an item that is gone", async () => {
+  const { view, set, press, asked, holdReply } = await inbox([
+    "work.read",
+    "work.operate",
+  ]);
+  const answer = holdReply();
+  await press("Publish");
+  await until(() => asked.length > 0);
+  set([]);
+  answer(new Error("offline"));
+  await until(() => !view.detail.textContent?.includes("Recording decision"));
+  set([]);
+  expect(view.detail.textContent).not.toContain("Decision receipt");
+  expect(view.root.textContent).toContain("Recent outcomes · 0");
+  view.dispose();
+});
+
+test("Retry and Merge end in receipts too, the newest first", async () => {
+  const kept = new Map<string, string>();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
+    },
+  });
+  try {
+    const spent: ViewerInboxItem = {
+      ...publication,
+      inboxId: "exhausted:abc",
+      category: "budget-exhausted",
+      summary: "Attempts spent: #22 · Export report",
+    };
+    const control = {
+      workId: pull.workId,
+      repoId: REPO,
+      prNumber: 7,
+      title: "Export report",
+      evidenceRevision: 1,
+      headSha: "a".repeat(40),
+      baseRef: "main",
+      comparison: {
+        baseSha: "b".repeat(40),
+        files: [{ path: "src/export.ts" }],
+        checks: [],
+      },
+      button: "merge",
+      waitsFor: [],
+    } as unknown as MergeControl;
+    const { view, set, press, asked, holdReply } = await inbox(
+      ["work.read", "work.operate", "work.merge"],
+      spent,
+      row,
+      [control],
+    );
+    await press("Retry");
+    await press("Retry it");
+    await until(() => asked.includes("work.retry"));
+    set([ready], pull);
+    await until(() => !!view.root.textContent?.includes("Recent outcomes · 1"));
+    set([ready], pull, {}, ready.inboxId);
+    await press("Merge");
+    const answer = holdReply();
+    const confirm = view.detail.querySelector<HTMLButtonElement>(
+      "[data-confirm-merge]",
+    );
+    confirm?.click();
+    await until(() => asked.includes("merge.wish"));
+    set([], pull, {}, ready.inboxId);
+    answer();
+    await until(() => !!view.root.textContent?.includes("Recent outcomes · 2"));
+    expect(
+      [...view.root.querySelectorAll(".inbox-rows .inbox-row")].map(
+        ({ textContent }) => /PR #7/.test(textContent ?? ""),
+      ),
+    ).toEqual([true, false]);
+    expect(kept.size).toBe(0);
+    view.dispose();
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
 });
