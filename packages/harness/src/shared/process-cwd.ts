@@ -171,10 +171,10 @@ function parseEntries(listing: string): CwdEntry[] {
   return entries;
 }
 
-/** The entries' pids working in `top`, the pids whose directory it could not read and the names lsof gave only in part. */
+/** The entries' pids working under any name of the tree, unreadable pids and partial names. */
 function readEntries(
   entries: CwdEntry[],
-  top: string,
+  tops: readonly string[],
   within: (cwd: string, top: string) => boolean = inside,
 ): { pids: string[]; unread: string[]; partial: string[] } {
   const pids: string[] = [];
@@ -182,7 +182,7 @@ function readEntries(
   const partial: string[] = [];
   for (const entry of entries) {
     if (entry.unread) unread.push(entry.pid);
-    else if (entry.names.some((name) => within(name, top)))
+    else if (entry.names.some((name) => tops.some((top) => within(name, top))))
       pids.push(entry.pid);
     else if (entry.partial) partial.push(entry.names[0] as string);
   }
@@ -194,7 +194,7 @@ export function parseCwdListing(
   listing: string,
   top: string,
 ): { pids: string[]; unread: string[]; partial: string[] } {
-  return readEntries(parseEntries(listing), top);
+  return readEntries(parseEntries(listing), [top]);
 }
 
 /**
@@ -408,20 +408,12 @@ function mountAnswer(
     : { unknown: `lsof could not stat the file system at ${mount}` };
 }
 
-/**
- * Why `top` has no answer because `lsof` could not stat one of `mounts` that
- * holds it or lies inside it, or `null` when every such warning was
- * unrelated. `top` is resolved on the probed host before comparing.
- */
-function hiddenByMount(
-  run: ProbeRun,
-  top: string,
-  mounts: readonly string[],
-): { unknown: string } | null {
-  if (mounts.length === 0) return null;
-  const names = treeNames(run, top);
-  if ("unknown" in names) return names;
-  return mountAnswer(mounts, names.names);
+/** Names safe to compare after accounting for the mounts that lsof could not stat. */
+function cwdTreeNames(run: ProbeRun, top: string, mounts: readonly string[]) {
+  if (mounts.length === 0) return { names: [top] };
+  const tree = treeNames(run, top);
+  if ("unknown" in tree) return tree;
+  return mountAnswer(mounts, tree.names) ?? tree;
 }
 
 /**
@@ -480,9 +472,12 @@ export function cwdHolders(
     );
   const probed = readProbe(run(["sh", "-c", CWD_PROBE], "/"));
   if ("unknown" in probed) return probed;
-  const hidden = hiddenByMount(run, top, probed.mounts);
-  if (hidden !== null) return hidden;
-  const { pids, unread, partial } = parseCwdListing(probed.listing, top);
+  const tree = cwdTreeNames(run, top, probed.mounts);
+  if ("unknown" in tree) return tree;
+  const { pids, unread, partial } = readEntries(
+    parseEntries(probed.listing),
+    tree.names,
+  );
   if (partial.length > 0) return partialAnswer(partial[0] as string);
   const blocked = unreadableAnswer(run, new Set([...probed.denied, ...unread]));
   if (blocked !== null) return blocked;
@@ -675,15 +670,13 @@ export function holdersIn(
   resolved?: string,
 ): CwdAnswer {
   if ("unknown" in scan) return scan;
-  const hidden = mountAnswer(
-    scan.mounts,
-    resolved === undefined ? null : [top, resolved],
-  );
+  const names = resolved === undefined ? null : [top, resolved];
+  const hidden = mountAnswer(scan.mounts, names);
   if (hidden !== null) return hidden;
   const { pids, partial } =
     scan.windows === true
-      ? readEntries(scan.entries, windowsTreeName(top), insideWindows)
-      : readEntries(scan.entries, top);
+      ? readEntries(scan.entries, [windowsTreeName(top)], insideWindows)
+      : readEntries(scan.entries, names ?? [top]);
   if (partial.length > 0) return partialAnswer(partial[0] as string);
   if (scan.blocked !== null) return { unknown: scan.blocked };
   return { pids };

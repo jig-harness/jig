@@ -320,6 +320,33 @@ describe("lsof's warnings about mounts it cannot stat", () => {
     ).toEqual([free, free]);
   });
 
+  test("an unrelated warning still lets both probes find a holder under the resolved tree", async () => {
+    const held = { pids: ["7"] };
+    expect(await answers(unrelated, "/alias/tree", TOP)).toEqual([held, held]);
+  });
+
+  test("OpenBSD's cwd listing ignores a warning only outside the queried tree", async () => {
+    // Recorded from lsof 4.99.7 on OpenBSD 7.9 after the device cache was warm.
+    const mount = "/tmp/hidden/mount";
+    const stderr = `lsof: WARNING: can't stat() mfs file system ${mount}\n      Output information may be incomplete.\n      assuming "dev=0" from mount table\n`;
+    const { run } = runner(
+      result(0, "p76864\nn/tmp/work\np93583\nn/tmp/work\n", stderr),
+    );
+    const held = { pids: ["76864", "93583"] };
+    const unknown = {
+      unknown: `lsof could not stat the file system at ${mount}`,
+    };
+    const scan = await scanCwds(
+      async (argv, cwd) => run(argv, cwd),
+      {},
+      "openbsd",
+    );
+    expect(cwdHolders(run, "/tmp/work", "openbsd")).toEqual(held);
+    expect(holdersIn(scan, "/tmp/work", "/tmp/work")).toEqual(held);
+    expect(cwdHolders(run, mount, "openbsd")).toEqual(unknown);
+    expect(holdersIn(scan, mount, mount)).toEqual(unknown);
+  });
+
   test("a tree that cannot be resolved on the host is no answer beside a warning", async () => {
     const { run, calls } = runner(
       result(1, listing, warning("/Volumes/Backups")),

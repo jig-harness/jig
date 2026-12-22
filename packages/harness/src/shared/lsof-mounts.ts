@@ -1,8 +1,7 @@
 /**
  * `lsof`'s warnings about mounts it cannot stat, and which of them say
- * nothing about a tree. `lsof` warns about every such mount, whatever it was
- * asked about, and exits 1 for it, so a reader has to tell a warning that
- * could hide a process in the tree from one that could not.
+ * nothing about a tree. `lsof` can warn about a mount outside the tree and
+ * can report that warning with either exit 0 or exit 1.
  */
 
 const UNSTATTABLE_MOUNT =
