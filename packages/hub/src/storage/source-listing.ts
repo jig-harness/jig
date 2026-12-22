@@ -25,6 +25,9 @@ export interface ListedIssue {
   /** All its labels, or null when the source did not list them all. */
   readonly labels: readonly string[] | null;
   readonly priority?: number | null;
+  readonly state?: string;
+  /** A closed issue discovered by the change poll only matters if we knew it. */
+  readonly closed?: boolean;
 }
 
 export interface IssueListing {
@@ -33,6 +36,9 @@ export interface IssueListing {
   readonly issues: readonly ListedIssue[];
   /** The listing holds every open issue, so a missing one is not open. */
   readonly complete: boolean;
+  /** The IDs of a complete listing whose pages were processed separately. */
+  readonly presentIds?: readonly string[];
+  readonly ignoreBudgetHold?: boolean;
   readonly nowMs: number;
   /** The partition's position before the source was asked. What the Hub wrote
    * later is as new as the listing, so only a later update time counts. */
@@ -60,6 +66,27 @@ export function sourceListingOperations(db: Queries) {
     listingStart: (partition: string) =>
       readHead(db, checkSourcePartition(partition))?.sequence ?? 0,
 
+    /** Capture the team's fences before a page can supply facts. A delivery
+     * during the request must still be read, even if its timestamp matches. */
+    captureIssueListing(partition: string, namespace: string) {
+      const p = checkSourcePartition(partition);
+      return readQuery(() => ({
+        since: readHead(db, p)?.sequence ?? 0,
+        watermarks: new Map(
+          db
+            .all<{ target: string; latest: bigint }>(
+              sql`SELECT target,latest FROM source_fence
+              WHERE p=${p} AND
+                CASE WHEN json_valid(target) THEN json_extract(target,'$[0]') END=${identifier(namespace)}`,
+            )
+            .map(({ target, latest }) => [
+              target,
+              storedInteger(latest, "listing watermark", 1),
+            ]),
+        ),
+      }));
+    },
+
     /** The targets to read, as the source ordered them, then those it left
      * out, each with its newest evidence now. One whose last read failed stays
      * out until its hold ends. */
@@ -77,15 +104,17 @@ export function sourceListingOperations(db: Queries) {
       /** State and labels can change within the same source timestamp. */
       const changedFacts = (
         target: string,
-        { labels, priority }: ListedIssue,
+        { labels, priority, state, closed }: ListedIssue,
       ): boolean => {
         const item = items.sourceItem(p, target);
         if (!item || item.evidenceRevision > since) return false;
+        if (state !== undefined && state !== item.state) return true;
         if (
-          item.state === "closed" ||
-          item.closedAtMs !== null ||
-          item.workflow === "done" ||
-          item.workflow === "cancelled"
+          !closed &&
+          (item.state === "closed" ||
+            item.closedAtMs !== null ||
+            item.workflow === "done" ||
+            item.workflow === "cancelled")
         )
           return true;
         if (
@@ -105,17 +134,34 @@ export function sourceListingOperations(db: Queries) {
       };
       const held = (target: string) => {
         const gap = latestGap(db, { partition: p, target });
-        return !!gap?.open && (gap.holdUntilAtMs ?? 0) > now;
+        return (
+          !!gap?.open &&
+          (gap.holdUntilAtMs ?? 0) > now &&
+          !(listing.ignoreBudgetHold && gap.reason === "budget-exhausted")
+        );
       };
       return readQuery(() => {
         const changed = [...listed].flatMap(([target, issue]) => {
           const known = confirmedUpdate(db, p, target);
+          if (
+            known === undefined &&
+            issue.closed &&
+            !items.sourceItem(p, target)
+          )
+            return [];
           return known === undefined ||
             known < issue.updatedAtMs ||
             changedFacts(target, issue)
             ? [target]
             : [];
         });
+        const present = listing.presentIds
+          ? new Set(
+              listing.presentIds.map((id) =>
+                issueItem(namespace, identifier(id)),
+              ),
+            )
+          : listed;
         const left = listing.complete
           ? db
               .all<{ item: string }>(
@@ -127,7 +173,7 @@ export function sourceListingOperations(db: Queries) {
                   ORDER BY item`,
               )
               .map(({ item }) => storedIdentifier(item))
-              .filter((item) => !listed.has(item))
+              .filter((item) => !present.has(item))
           : [];
         return [...changed, ...left]
           .filter((target) => !held(target))

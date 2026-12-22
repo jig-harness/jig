@@ -29,7 +29,7 @@ export interface SourceRequest {
   /** The query's operation name. */
   readonly operation: string;
   readonly query: string;
-  readonly variables: Readonly<Record<string, string | number | null>>;
+  readonly variables: Readonly<Record<string, unknown>>;
   readonly deadline: Deadline;
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
@@ -125,7 +125,7 @@ export interface SourceReader {
   read(
     target: SourceTarget,
     signal?: AbortSignal,
-    priority?: "pickup" | "repair",
+    priority?: "pickup" | "repair" | "poll",
   ): Promise<ReadOutcome<TargetAnswer>>;
   /** One page of every item in a scope, from `cursor`. */
   list(
