@@ -42,6 +42,9 @@ export interface GithubContext {
 
 type Found = Extract<TargetAnswer, { readonly kind: "found" }>;
 const MAX_MEMBERS = 64;
+/** A pull's closing references are gathered over up to 20 pages of 64, and
+ * every one of them is kept: a link left out would let its issue start. */
+const MAX_CLOSING = 20 * 64;
 /** Observations are checked as the contract states them, with a revision. */
 const anyRevision = { sourceRevision: 1 } as const;
 
@@ -101,7 +104,9 @@ function unresolvedThreads(threads: readonly unknown[]): number | undefined {
   return count(unresolved, 1_000);
 }
 
-/** The issues a pull closes: the producer's complete set, or none at all. */
+/** The issues a pull closes: what the list shows, and whether it is whole. A
+ * cut list still names the issues it shows, and a partial read retracts none
+ * of the links it leaves out. */
 function closingLinks(
   pull: Json,
   context: GithubContext,
@@ -116,21 +121,22 @@ function closingLinks(
         peer && { partition, item: issueTarget(peer.namespace, peer.itemId) }
       );
     },
-    MAX_MEMBERS,
+    MAX_CLOSING,
   );
-  // A cut list would retract the links it leaves out.
-  if (!peers.complete) return { links: [], complete: false };
   return {
-    links: [
-      {
-        producer: forgeId,
-        scope: repositoryId,
-        factFamily: "closing-references",
-        relation: "closes",
-        peers: peers.values,
-      },
-    ],
-    complete: true,
+    links:
+      peers.values === undefined
+        ? []
+        : [
+            {
+              producer: forgeId,
+              scope: repositoryId,
+              factFamily: "closing-references",
+              relation: "closes",
+              peers: peers.values,
+            },
+          ],
+    complete: peers.complete,
   };
 }
 

@@ -488,6 +488,15 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or was not read since it changed. |
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
 
+Before it decides that a pull request closes an issue, the Hub reads every
+page of the pull request's closing references and keeps every one it read. A
+list cut by a failed later page or by the read's page limit still blocks the
+issues it showed, keeps the pull request due for another read, and never
+retracts links an earlier read recorded. A closing list that cannot be read at all leaves the
+pull request unread and due for another read, rather than taking it to close
+nothing; one unreadable pull request does not stop offers for every issue of
+the repository.
+
 `host.feed` returns the host's open offers after the position in its cursor,
 oldest first, and waits up to 30 seconds for one. An offer keeps its position
 when the Hub restarts. It leaves the feed once it is claimed, held or stopped,

@@ -100,6 +100,9 @@ export type TargetAnswer =
         readonly holdLabels: readonly string[] | null;
         readonly observedAtMs: number;
       };
+      /** The read stopped short of the whole item. What it saw is recorded,
+       * and the item keeps this gap so that it is read again. */
+      readonly gap?: { readonly code: CoverageGapReason } & ReadHold;
     }
   /** The answer shows the enclosing repository or team, and not the item. */
   | { readonly kind: "absent"; readonly authorityGeneration: number };

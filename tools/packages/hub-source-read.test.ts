@@ -145,6 +145,11 @@ describe("a read that gives no facts", () => {
       "incomplete-read",
     ],
     [
+      "a closing list that cannot be read",
+      pullAnswer({ closingIssuesReferences: { ...list([]), nodes: null } }),
+      "incomplete-read",
+    ],
+    [
       "a timeline without its nodes",
       pullAnswer({ timelineItems: { ...list([]), nodes: null } }),
       "incomplete-read",

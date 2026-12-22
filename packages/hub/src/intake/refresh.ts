@@ -228,7 +228,10 @@ export function createSourceRefresher(
     });
     if (decision.ok) {
       await keepHoldLabels(answer.value);
-      return { kind: "refreshed" };
+      const { gap } = answer.value;
+      if (!gap) return { kind: "refreshed" };
+      const { partition, target } = captured;
+      return await leaveGap({ partition, target }, gap.code, gap.holdUntilAtMs);
     }
     return decision.code === "stale-evidence"
       ? undefined
