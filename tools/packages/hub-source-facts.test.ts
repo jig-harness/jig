@@ -287,6 +287,16 @@ describe("a refreshed pull request", () => {
     reads.answer("JigPull", () =>
       pullAnswer({
         closingIssuesReferences: list([closing(12)], "next"),
+      }),
+    );
+    expect(await reads.refresher.refresh(PULL)).toMatchObject({
+      kind: "unread",
+      reason: "incomplete-read",
+    });
+    expect(links()).toHaveLength(2);
+    reads.answer("JigPull", () =>
+      pullAnswer({
+        closingIssuesReferences: list([closing(12), null]),
         labels: list([{ name: "ready" }], "next"),
       }),
     );

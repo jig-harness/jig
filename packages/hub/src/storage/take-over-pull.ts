@@ -35,7 +35,11 @@ import { type HeldSources, sourceId } from "./source-bindings.ts";
 import { pullItem } from "./source-facts.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
-import type { SourceItemRef, SourceItemView } from "./source-model.ts";
+import {
+  CLOSING_REFERENCES,
+  type SourceItemRef,
+  type SourceItemView,
+} from "./source-model.ts";
 import { targetKey } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -109,7 +113,7 @@ function issuesStated(
         direction !== "incoming" &&
         producers.some(
           ({ producer, factFamily }) =>
-            producer === forgeId && factFamily === "closing-references",
+            producer === forgeId && factFamily === CLOSING_REFERENCES,
         ),
     )
     .flatMap(({ peer }) => workIdOf(peer) ?? [])

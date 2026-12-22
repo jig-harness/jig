@@ -31,7 +31,7 @@ import { blockingControls } from "./controls-in-force.ts";
 import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
-import { linkedPullOpen } from "./linked-pulls.ts";
+import { closersObstacle, linkedPullOpen } from "./linked-pulls.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
 import { pullRepositoryId, repoHoldLabels } from "./repo-hold-labels.ts";
 import { retrySlotObstacle } from "./retry.ts";
@@ -456,6 +456,7 @@ export function offerStands(
   return (
     !coveredByTakeover(tx, workId) &&
     !linkedPullOpen(tx, workId) &&
+    !closersObstacle(tx, workId) &&
     inputs.every((position) =>
       offerEvidenceMatches(tx, position, feedOffer, addedLabel),
     )

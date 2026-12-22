@@ -1,6 +1,10 @@
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
-import { linkedPullOpen } from "./linked-pulls.ts";
+import {
+  closersObstacle,
+  closersUnseen,
+  linkedPullOpen,
+} from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
@@ -47,6 +51,7 @@ import {
 import { settlementOf } from "./pull-settlement.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
 import { closedSinceDispatch } from "./source.ts";
+import type { SourceTarget } from "./source-model.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   blockingControls,
@@ -316,6 +321,8 @@ function recordOffer(
     (terms.evaluated && pickupBlocked(tx, terms.inputs))
   )
     return refuse("stale-evidence");
+  const closers = closersObstacle(tx, workId);
+  if (closers) return refuse(closers);
   const expiresAtMs = nowMs + terms.lifetimeMs;
   const stored = insertOffer(
     tx,
@@ -598,6 +605,11 @@ export function offerOperations(
     /** Refuses what `offerWork` would refuse before it looks at the source.
      * Reading an item again ends the offers made on its earlier evidence, so
      * a caller asks this first. */
+    /** Whether an issue must be read again before it can start, because a pull
+     * that may close it could not be read since. */
+    closersUnseen: ({ partition, target }: SourceTarget): boolean =>
+      readQuery(() => closersUnseen(read, { partition, item: target })),
+
     offerObstacle: (work: Pick<OfferTerms, "workId" | "target" | "targets">) =>
       readQuery(() => obstacle(read, work, now())),
 

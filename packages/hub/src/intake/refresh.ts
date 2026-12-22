@@ -11,7 +11,12 @@ import type {
 } from "../storage/index.ts";
 import { faultKind } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
-import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
+import type {
+  ReadHold,
+  ReadOutcome,
+  SourceReader,
+  TargetAnswer,
+} from "./read.ts";
 import type { StoragePort } from "./storage-port.ts";
 import { targetNamespace } from "./targets.ts";
 
@@ -152,6 +157,7 @@ export function createSourceRefresher(
     item: SourceTarget | CapturedTarget,
     reason: CoverageGapReason,
     named: number | null,
+    closing?: ReadHold["closing"],
   ): Promise<RefreshResult> {
     const { partition, target } = item;
     const observedAtMs = nowMs();
@@ -163,7 +169,9 @@ export function createSourceRefresher(
       holdUntilAtMs,
       observedAtMs,
       ...("watermark" in item ? { watermark: item.watermark } : {}),
+      ...(closing ? { closing } : {}),
     });
+    if (decision.ok && closing) await notifyWork(options, partition);
     return decision.ok
       ? { kind: "unread", reason, holdUntilAtMs }
       : { kind: "refused", code: decision.code };
@@ -203,10 +211,12 @@ export function createSourceRefresher(
   ): Promise<RefreshResult | undefined> {
     if (!answer.ok) {
       const { partition } = captured;
-      const { code, holdUntilAtMs, cause } = answer.failure;
+      const { code, holdUntilAtMs, cause, closing } = answer.failure;
       if (cause !== undefined)
         options.onDefect?.({ stage: "read", partition, cause });
-      return unlessOvertaken(await leaveGap(captured, code, holdUntilAtMs));
+      return unlessOvertaken(
+        await leaveGap(captured, code, holdUntilAtMs, closing),
+      );
     }
     if (answer.value.kind === "absent") return await settleAbsence(captured);
     const {
@@ -228,10 +238,7 @@ export function createSourceRefresher(
     });
     if (decision.ok) {
       await keepHoldLabels(answer.value);
-      const { gap } = answer.value;
-      if (!gap) return { kind: "refreshed" };
-      const { partition, target } = captured;
-      return await leaveGap({ partition, target }, gap.code, gap.holdUntilAtMs);
+      return { kind: "refreshed" };
     }
     return decision.code === "stale-evidence"
       ? undefined
@@ -362,7 +369,12 @@ export function createSourceRefresher(
     captured: CapturedTarget,
     answer: ReadOutcome<TargetAnswer>,
   ): Promise<RefreshResult | undefined> {
-    if (answer.ok || !waitsForQuota(answer.failure.code))
+    // Closing references already seen are kept, whatever ended the read.
+    if (
+      answer.ok ||
+      answer.failure.closing ||
+      !waitsForQuota(answer.failure.code)
+    )
       return settle(captured, answer);
     // The poll takes this hold, but a delivery can still use the reserve.
     const current = await storage.captureSourceTarget(captured);

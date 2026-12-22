@@ -288,7 +288,7 @@ export function workDispatchActions(
     target: { partition: string; target: string },
     signal: AbortSignal,
   ) {
-    if (hub.readUpToDate(target)) return;
+    if (hub.readUpToDate(target) && !hub.closersUnseen(target)) return;
     const refreshed = await source.refresher.refresh(target, signal, "pickup");
     if (refreshed.kind === "absent") throw new RequestRefusal("not-found");
     if (refreshed.kind === "refused") throw mapDispatchRefusal(refreshed.code);

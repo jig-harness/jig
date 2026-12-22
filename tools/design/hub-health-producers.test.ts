@@ -99,7 +99,7 @@ test("pull queries select mergedAt and mergeCommit parents outside mergeReadFing
 
 test("pullFacts populates landed for merged pulls and omits it when absent or open", () => {
   const merged = pullFacts(
-    { pull: githubPull(), threads: [], timeline: [] },
+    { pull: githubPull(), closing: [], threads: [], timeline: [] },
     context,
   );
   expect(merged?.reads[0]).toMatchObject({
@@ -123,6 +123,7 @@ test("pullFacts populates landed for merged pulls and omits it when absent or op
       pull: githubPull({
         mergeCommit: { oid: sha("f"), parents: { nodes: [{ oid: sha("b") }] } },
       }),
+      closing: [],
       threads: [],
       timeline: [],
     },
@@ -141,7 +142,7 @@ test("pullFacts populates landed for merged pulls and omits it when absent or op
     githubPull({ mergeCommit: { oid: sha("e"), parents: { nodes: [] } } }),
   ]) {
     const found = pullFacts(
-      { pull: incomplete, threads: [], timeline: [] },
+      { pull: incomplete, closing: [], threads: [], timeline: [] },
       context,
     );
     expect(found?.reads[0]?.kind).toBe("forge");

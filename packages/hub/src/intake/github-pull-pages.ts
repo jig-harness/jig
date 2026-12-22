@@ -1,7 +1,8 @@
-// Scope: the pages of one pull request, which must describe one comparison
-// and whose closing references are gathered over every page.
+// Scope: the pages of one pull request, which must describe one comparison,
+// and what a read that breaks between them may keep.
 import { object } from "../server/wire.ts";
-import { nextCursor, nodesOf } from "./graphql.ts";
+import { closingLinks, type GithubContext } from "./github-facts.ts";
+import type { Gathered } from "./graphql.ts";
 import type { CoverageGapReason } from "../storage/source-model.ts";
 import { againstBaseTip, comparisonMoved } from "./github-readiness.ts";
 import { type ReadHold, type ReadOutcome, unread } from "./read.ts";
@@ -40,46 +41,42 @@ export function comparison(pull: Json): string {
   ]);
 }
 
-/** The pages of one pull's closing references. A first page that cannot be
- * read leaves the whole read unread; one that breaks after some pages keeps
- * what it showed as a partial list, and so does a read that stops before the
- * last page. */
-export class ClosingRead {
-  readonly nodes: unknown[] = [];
-  cursor: string | null = null;
-  done = false;
-  partial = false;
-  readonly #seen = new Set<string | null>();
+/** Failures that say nothing about whose repository this is. Whatever else ends
+ * a read, such as a source that left the Hub or a pull that moved, also takes
+ * back what the earlier pages showed. */
+const KEEPS_SEEN: ReadonlySet<CoverageGapReason> = new Set([
+  "unreachable",
+  "server-fault",
+  "breaker-open",
+  "budget-exhausted",
+  "budget-unavailable",
+  "quota-wait",
+  "local-contention",
+  "reservation-unknown",
+  "store-unavailable",
+  "deadline-passed",
+  "invalid-reply",
+  "incomplete-read",
+]);
+/** Failures of an answer that did come, and that can hide a closing link. */
+const HIDES_LINKS: ReadonlySet<CoverageGapReason> = new Set([
+  "invalid-reply",
+  "incomplete-read",
+]);
 
-  /** Take the list's part of one page. False when the first page holds no
-   * consistent list; after a page that did, the list ends as a partial one. */
-  add(connection: unknown): boolean {
-    if (this.done) return true;
-    const nodes = nodesOf(connection);
-    const next = nextCursor(connection);
-    if (!nodes || next === undefined || this.#seen.has(next)) {
-      if (this.nodes.length === 0) return false;
-      this.partial = true;
-      this.done = true;
-      return true;
-    }
-    this.#seen.add(next);
-    this.nodes.push(...nodes);
-    this.done = next === null;
-    this.cursor = next ?? this.cursor;
-    return true;
-  }
-
-  /** What the read saw of the list, as `closingLinks` reads a connection. */
-  connection(): unknown {
-    const complete = this.done && !this.partial;
-    return {
-      ...(complete || this.nodes.length > 0 ? { nodes: this.nodes } : {}),
-      pageInfo: complete
-        ? { hasNextPage: false, endCursor: null }
-        : { hasNextPage: true, endCursor: this.cursor },
-    };
-  }
+/** A failed read with the closing references that its pages did show. */
+export function withSeenClosing(
+  failed: Unread,
+  closing: Gathered,
+  context: Pick<GithubContext, "forgeId" | "repositoryId">,
+): Unread {
+  const { nodes, done } = closing;
+  const keeps = nodes.length > 0 ? KEEPS_SEEN : HIDES_LINKS;
+  // A whole list that is empty hides nothing.
+  if (!keeps.has(failed.failure.code) || (done && nodes.length === 0))
+    return failed;
+  const { links } = closingLinks(nodes, context);
+  return { ...failed, failure: { ...failed.failure, closing: links } };
 }
 
 /** Whether a later look at an open pull still shows the comparison read. */

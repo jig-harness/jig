@@ -24,7 +24,13 @@ import {
   stop,
   WORK_ID,
 } from "./hub-offers-fixture.ts";
-import { issueAnswer, list, outage } from "./hub-read-fixture.ts";
+import {
+  issueAnswer,
+  list,
+  outage,
+  PULL,
+  pullAnswer,
+} from "./hub-read-fixture.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 
@@ -123,6 +129,27 @@ async function openPickups(join = true) {
 }
 
 type Pickups = Awaited<ReturnType<typeof openPickups>>;
+
+test("a marked issue is read again before its offer when a pull request hides what it closes", async () => {
+  await using pickups = await openPickups();
+  const { hub, reads, scratch } = pickups;
+  expect((await hub.hub.addPartition(PULL.partition)).ok).toBe(true);
+  await pickups.change(12);
+  await pickups.change(13);
+  scratch.advance(5_000);
+  reads.answer("JigPull", () =>
+    pullAnswer({ closingIssuesReferences: { ...list([]), nodes: null } }),
+  );
+  await reads.refresher.refresh(PULL);
+  // The pull request was opened after the Hub read both issues.
+  pickups.set(12, {
+    closedByPullRequestsReferences: list([
+      { number: 7, state: "OPEN", repository: { databaseId: REPO_ID } },
+    ]),
+  });
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([workId(13)]);
+});
 
 test("a marked issue is offered once, and the offer and a wait outlive a restart", async () => {
   await using pickups = await openPickups();

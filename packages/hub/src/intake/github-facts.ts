@@ -11,13 +11,18 @@ import {
 } from "@jig/protocol/contract";
 import { createHash } from "node:crypto";
 import { object } from "../server/wire.ts";
-import { trackerPartition } from "../storage/records.ts";
-import type { LinkAssertion, TrustedRead } from "../storage/source-model.ts";
+import { repoPartition, trackerPartition } from "../storage/records.ts";
+import {
+  CLOSED_BY_REFERENCES,
+  CLOSING_REFERENCES,
+  type LinkAssertion,
+  type TrustedRead,
+} from "../storage/source-model.ts";
 import { approvalEvidence } from "./github-approval.ts";
 import { reviewThreadsOf } from "./github-review-threads.ts";
 import { members, named, wholeList } from "./graphql.ts";
 import type { TargetAnswer } from "./read.ts";
-import { issueTarget } from "./targets.ts";
+import { issueTarget, pullTarget } from "./targets.ts";
 import {
   commitSha,
   count,
@@ -42,9 +47,6 @@ export interface GithubContext {
 
 type Found = Extract<TargetAnswer, { readonly kind: "found" }>;
 const MAX_MEMBERS = 64;
-/** A pull's closing references are gathered over up to 20 pages of 64, and
- * every one of them is kept: a link left out would let its issue start. */
-const MAX_CLOSING = 20 * 64;
 /** Observations are checked as the contract states them, with a revision. */
 const anyRevision = { sourceRevision: 1 } as const;
 
@@ -90,6 +92,8 @@ const PULL_STATE = {
 /** The whole history of one pull, gathered over its pages. */
 export interface PullPages {
   readonly pull: Json;
+  /** The issues it closes. */
+  readonly closing: readonly unknown[];
   readonly threads: readonly unknown[];
   readonly timeline: readonly unknown[];
 }
@@ -104,40 +108,77 @@ function unresolvedThreads(threads: readonly unknown[]): number | undefined {
   return count(unresolved, 1_000);
 }
 
-/** The issues a pull closes: what the list shows, and whether it is whole. A
- * cut list still names the issues it shows, and a partial read retracts none
- * of the links it leaves out. */
-function closingLinks(
-  pull: Json,
-  context: GithubContext,
+/** The issues a pull closes, of the references its pages showed. One that
+ * cannot be named makes them incomplete, and they retract nothing then. */
+export function closingLinks(
+  closing: readonly unknown[],
+  { forgeId, repositoryId }: Pick<GithubContext, "forgeId" | "repositoryId">,
 ): { links: readonly LinkAssertion[]; complete: boolean } {
-  const { forgeId, repositoryId } = context;
   const partition = trackerPartition(forgeId);
-  const peers = members(
-    pull.closingIssuesReferences,
-    (issue) => {
-      const peer = issueIdentity(issue);
-      return (
-        peer && { partition, item: issueTarget(peer.namespace, peer.itemId) }
-      );
-    },
-    MAX_CLOSING,
-  );
+  const peers = closing.flatMap((node) => {
+    const peer = issueIdentity(object(node) ?? {});
+    return peer
+      ? [{ partition, item: issueTarget(peer.namespace, peer.itemId) }]
+      : [];
+  });
+  const complete = peers.length === closing.length;
+  if (!complete && peers.length === 0) return { links: [], complete };
   return {
-    links:
-      peers.values === undefined
-        ? []
-        : [
-            {
-              producer: forgeId,
-              scope: repositoryId,
-              factFamily: "closing-references",
-              relation: "closes",
-              peers: peers.values,
-            },
-          ],
-    complete: peers.complete,
+    links: [
+      {
+        producer: forgeId,
+        scope: repositoryId,
+        factFamily: CLOSING_REFERENCES,
+        relation: "closes",
+        peers,
+      },
+    ],
+    complete,
   };
+}
+
+/** The open pulls that say they close this issue, as the issue itself lists
+ * them. Undefined when the list is not whole: an open pull may then be hidden,
+ * and nothing tells which one. A closed issue needs none. */
+function closerLinks(
+  issue: Json,
+  { forgeId, repositoryId }: GithubContext,
+): readonly LinkAssertion[] | undefined {
+  if (issue.state === "CLOSED") return [];
+  const closers = wholeList(
+    members(
+      issue.closedByPullRequestsReferences,
+      (pull) => {
+        const repository = stableId(object(pull.repository)?.databaseId);
+        const number = itemNumber(pull.number);
+        const state = named(PULL_STATE, pull.state);
+        return repository && number && state
+          ? {
+              state,
+              peer: {
+                partition: repoPartition(forgeId, repository),
+                item: pullTarget(number),
+              },
+            }
+          : undefined;
+      },
+      MAX_MEMBERS,
+    ),
+  );
+  return (
+    closers && [
+      {
+        producer: forgeId,
+        scope: repositoryId,
+        factFamily: CLOSED_BY_REFERENCES,
+        relation: "links",
+        peers: closers
+          .filter(({ state }) => state === "open")
+          .map(({ peer }) => peer),
+        whole: true,
+      },
+    ]
+  );
 }
 
 /** The landed range and merge timestamp of a merged pull request. Left out
@@ -173,10 +214,10 @@ export function pullFacts(
   pages: PullPages,
   context: GithubContext,
 ): Found | undefined {
-  const { pull, threads, timeline } = pages;
+  const { pull, closing: references, threads, timeline } = pages;
   const labels = members(pull.labels, labelName, MAX_MEMBERS);
   const reviewers = members(pull.reviewRequests, reviewerName, MAX_MEMBERS);
-  const closing = closingLinks(pull, context);
+  const closing = closingLinks(references, context);
   const baseRef = text(pull.baseRefName, 255);
   const sourceUpdatedAtMs = instantMs(pull.updatedAt);
   const observation = {
@@ -283,11 +324,13 @@ function parentOf(issue: Json, context: GithubContext) {
 export const issueLabels = (issue: Json) =>
   wholeList(members(issue.labels, labelName, MAX_MEMBERS));
 
+/** The facts of an issue. Without the whole list of what closes it there are
+ * none: the issue waits, and no other one does. */
 export function issueFacts(
   issue: Json,
   context: GithubContext,
   priority?: number | null,
-): Found | undefined {
+): Found | "incomplete-read" | undefined {
   const { forgeId, repositoryId, observedAtMs } = context;
   const labels = members(issue.labels, labelName, MAX_MEMBERS);
   const blockers = members(
@@ -307,6 +350,7 @@ export function issueFacts(
   );
   const { complete: assigned, ...assignee } = soleAssignee(issue);
   const { complete: placed, ...parent } = parentOf(issue, context);
+  const links = closerLinks(issue, context);
   const number = itemNumber(issue.number);
   const sourceUpdatedAtMs = instantMs(issue.updatedAt);
   const closedAtMs = issue.closedAt === null ? null : instantMs(issue.closedAt);
@@ -336,6 +380,7 @@ export function issueFacts(
     !isTracker(observation)
   )
     return undefined;
+  if (!links) return "incomplete-read";
   const whole =
     !context.partial &&
     labels.complete &&
@@ -353,7 +398,7 @@ export function issueFacts(
         verifiedRepositoryId: repositoryId,
       },
     ],
-    links: [],
+    links,
   };
 }
 

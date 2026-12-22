@@ -107,11 +107,11 @@ import {
   unread,
 } from "./read.ts";
 import {
-  ClosingRead,
   comparison,
   pullReadFailure,
   stillCompares,
   type Unread,
+  withSeenClosing,
 } from "./github-pull-pages.ts";
 import {
   type ParsedTarget,
@@ -268,7 +268,7 @@ function factContext(
 class PullRead {
   readonly threads = new Gathered();
   readonly timeline = new Gathered();
-  readonly closing = new ClosingRead();
+  readonly closing = new Gathered();
   #compared: string | undefined;
   #partial = false;
   #multiplePages = false;
@@ -316,42 +316,22 @@ class PullRead {
     if (this.#managed && !this.#compareReadiness(pull, policy))
       return "source-moved";
     this.#partial ||= partial;
-    if (!this.closing.add(pull.closingIssuesReferences))
-      return "incomplete-read";
-    return this.threads.add(pull.reviewThreads) &&
+    return this.closing.add(pull.closingIssuesReferences) &&
+      this.threads.add(pull.reviewThreads) &&
       this.timeline.add(pull.timelineItems)
       ? undefined
       : "incomplete-read";
   }
 
-  /** A read that stopped short on the same comparison after it saw closing
-   * references keeps them: its facts count as partial, it publishes no
-   * readiness, and its failure stays as a gap so the pull is read again. */
-  short(session: Session, last: Found | undefined, failed: Unread) {
-    if (!last || !this.closing.nodes.length) return failed;
-    if (failed.failure.code === "source-moved") return failed;
-    this.#readiness = undefined;
-    this.#partial = true;
-    const answer = this.finish(session, last);
-    return answer.ok && answer.value.kind === "found"
-      ? ok({ ...answer.value, gap: failed.failure })
-      : failed;
-  }
-
   finish(session: Session, found: Found): ReadOutcome<TargetAnswer> {
     const facts = pullFacts(
       {
-        pull: {
-          ...found.item,
-          closingIssuesReferences: this.closing.connection(),
-        },
+        pull: found.item,
+        closing: this.closing.nodes,
         threads: this.threads.nodes,
         timeline: this.timeline.nodes,
       },
-      factContext(session, {
-        ...found,
-        partial: this.#partial || this.closing.partial,
-      }),
+      factContext(session, { ...found, partial: this.#partial }),
     );
     if (!facts) return unread("invalid-reply");
     return ok(
@@ -537,7 +517,11 @@ async function readPull(
   const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
   const read = new PullRead(managed);
   const { threads, timeline, closing } = read;
-  let last: Found | undefined;
+  const short = (failed: Unread) =>
+    withSeenClosing(failed, closing, {
+      forgeId: session.forgeId,
+      repositoryId: session.repository.repositoryId,
+    });
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const variables = {
       number,
@@ -553,7 +537,7 @@ async function readPull(
         { field: "pullRequest", id: "number", value: number },
       ));
     firstPage = undefined;
-    if (!located.ok) return read.short(session, last, located);
+    if (!located.ok) return short(located);
     // A pull that disappears between two pages settles nothing.
     if (located.value.kind === "absent")
       return page === 0
@@ -561,12 +545,10 @@ async function readPull(
         : pullReadFailure("source-moved", managed);
     const found = read.compared(located.value);
     const broken = read.take(found);
-    if (broken)
-      return read.short(session, last, pullReadFailure(broken, managed));
+    if (broken) return short(pullReadFailure(broken, managed));
     if (read.done) return finishPull(session, number, found, read);
-    last = found;
   }
-  return read.short(session, last, unread("incomplete-read"));
+  return short(unread("incomplete-read"));
 }
 
 async function readPullBatch(
@@ -628,6 +610,7 @@ async function readIssue(
   if (holdLabels !== undefined)
     session.rememberHoldLabels(holdLabels, observedAtMs);
   const facts = issueFacts(item, factContext(session, located.value), priority);
+  if (facts === "incomplete-read") return unread(facts);
   return facts
     ? ok({
         ...facts,

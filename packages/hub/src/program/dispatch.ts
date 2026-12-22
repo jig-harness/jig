@@ -386,13 +386,11 @@ async function renewDispatch(
 ) {
   const { storage, random } = options;
   const issue = readDispatchIssue(source, repository, workId, number);
-  if (
-    !issue ||
-    issue.work.workId !== workId ||
-    !storage.readUpToDate(issue.source)
-  )
-    return;
+  if (!issue || issue.work.workId !== workId) return;
   if (!storage.offerObstacle(issue.work).ok) return;
+  if (storage.closersUnseen(issue.source))
+    await source.refresher.refresh(issue.source, signal, "pickup");
+  if (!storage.readUpToDate(issue.source)) return;
   try {
     const [, tracker, team] = workId.split(":");
     const linear = tracker !== source.forgeId;

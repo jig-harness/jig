@@ -82,6 +82,9 @@ export interface ReadHold {
   readonly cause?: string;
   /** A moved comparison has a published readiness that may need withdrawing. */
   readonly retireReadiness?: true;
+  /** Set when the read broke before the end of a pull's closing references:
+   * the ones it saw. The pull may close issues that these do not name. */
+  readonly closing?: readonly LinkAssertion[];
 }
 export type ReadOutcome<Value> = Outcome<Value, CoverageGapReason, ReadHold>;
 
@@ -100,9 +103,6 @@ export type TargetAnswer =
         readonly holdLabels: readonly string[] | null;
         readonly observedAtMs: number;
       };
-      /** The read stopped short of the whole item. What it saw is recorded,
-       * and the item keeps this gap so that it is read again. */
-      readonly gap?: { readonly code: CoverageGapReason } & ReadHold;
     }
   /** The answer shows the enclosing repository or team, and not the item. */
   | { readonly kind: "absent"; readonly authorityGeneration: number };

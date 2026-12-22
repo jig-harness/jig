@@ -8,6 +8,8 @@ import type {
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import {
+  CLOSED_BY_REFERENCES,
+  CLOSING_REFERENCES,
   type LinkedItem,
   type LinkedItems,
   type SourceItemView,
@@ -41,7 +43,10 @@ interface Peer {
 }
 
 const sourceOf = ({ producers }: LinkedItem) =>
-  producers.some(({ factFamily }) => factFamily === "closing-references")
+  producers.some(
+    ({ factFamily }) =>
+      factFamily === CLOSING_REFERENCES || factFamily === CLOSED_BY_REFERENCES,
+  )
     ? "pr-body"
     : "tracker";
 

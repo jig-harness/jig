@@ -277,6 +277,27 @@ export function createPickups(options: PickupOptions) {
       );
   }
 
+  /** Read the issues about to be offered whose own list of closing pulls is
+   * older than a pull that could not be read. */
+  async function readClosers(
+    looked: Looked,
+    offers: EligibilityResult["offers"],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { partition } = githubNames;
+    const offered = new Set(offers.map(({ workId }) => workId));
+    const due = looked.githubIssues
+      .filter(({ workId }) => offered.has(workId))
+      .map(({ item, watermark }) => ({
+        partition,
+        target: item.item,
+        watermark,
+      }))
+      .filter((captured) => storage.closersUnseen(captured));
+    for (const captured of due.slice(0, MAX_READS))
+      await source.refresher.refreshUnmoved(captured, signal, "pickup");
+  }
+
   async function persistBaseHolds(
     repositoryId: string,
     base: Awaited<ReturnType<IssueSource["reader"]["base"]>>,
@@ -454,6 +475,7 @@ export function createPickups(options: PickupOptions) {
       holdLabels: initialHoldLabels,
     };
     const offers = offersBeforeBases(looked, before);
+    await readClosers(looked, offers, signal);
     const wanted = policyRefreshRepos(
       offers.map(({ repo }) => repo),
       looked.candidates,

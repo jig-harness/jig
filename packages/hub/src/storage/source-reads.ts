@@ -28,7 +28,11 @@ import {
 } from "./source-events.ts";
 import { CHECKS_FAMILY, reportedFamilies } from "./source-facts.ts";
 import { pageLimit } from "./source-items.ts";
-import { isLinkRelation, replaceAssertions } from "./source-links.ts";
+import {
+  isLinkRelation,
+  replaceAssertions,
+  retractItemLinks,
+} from "./source-links.ts";
 import {
   type CapturedTarget,
   COVERAGE_GAP_REASONS,
@@ -153,11 +157,8 @@ function checkAnswers(input: TrustedReadCommit): ReadonlySet<string> {
   return entities;
 }
 
-function checkLinks(
-  reads: readonly TrustedRead[],
-  links: readonly LinkAssertion[],
-) {
-  if (links.length > 0 && reads.every(({ kind }) => kind === "ci"))
+function checkLinks(links: readonly LinkAssertion[], onCommit: boolean) {
+  if (links.length > 0 && onCommit)
     invalid("only an issue or a pull has links");
   for (const { producer, scope, factFamily, relation, peers } of links) {
     for (const name of [producer, scope, factFamily]) identifier(name);
@@ -175,7 +176,13 @@ function checkLinks(
  * events of a history count their own corrections and have no part in it. */
 function allocateRevision(
   tx: Queries,
-  { captured: { partition, target }, sourceUpdatedAtMs }: TrustedReadCommit,
+  {
+    captured: { partition, target },
+    sourceUpdatedAtMs,
+  }: {
+    readonly captured: SourceTarget;
+    readonly sourceUpdatedAtMs: number;
+  },
   entities: ReadonlySet<string>,
 ): number {
   const keys = JSON.stringify(
@@ -372,10 +379,13 @@ interface GapBody {
   readonly holdUntilAtMs: number | null;
   /** The target's fence when the gap was written: the changes it covers. */
   readonly watermark: number;
+  /** Since when a pull can close issues that the Hub does not know of. Null
+   * when no closing reference is hidden. */
+  readonly closingHiddenAtMs: number | null;
 }
 
 function gapBody(body: Readonly<Record<string, unknown>>): GapBody {
-  const { status, reason, holdUntilAtMs, watermark } = body;
+  const { status, reason, holdUntilAtMs, watermark, closingHiddenAtMs } = body;
   if ((status !== "open" && status !== "closed") || !isGapReason(reason))
     throw new HubStorageError("invalid-database", "invalid stored Hub gap");
   return {
@@ -386,6 +396,11 @@ function gapBody(body: Readonly<Record<string, unknown>>): GapBody {
         ? null
         : storedInteger(holdUntilAtMs, "coverage gap hold"),
     watermark: storedInteger(watermark, "coverage gap watermark"),
+    // A gap written before this was recorded does not state it.
+    closingHiddenAtMs:
+      closingHiddenAtMs == null
+        ? null
+        : storedInteger(closingHiddenAtMs, "hidden closing references"),
   };
 }
 
@@ -455,7 +470,7 @@ export const pickupBlocked = (tx: Queries, inputs: readonly SourceTarget[]) =>
 function appendGap(
   tx: Queries,
   { partition, target }: SourceTarget,
-  { open, reason, holdUntilAtMs }: Omit<GapBody, "watermark">,
+  { open, ...gap }: Omit<GapBody, "watermark">,
   occurredAtMs: number,
 ) {
   appendEvent(tx, {
@@ -466,8 +481,7 @@ function appendGap(
     occurredAtMs,
     body: {
       status: open ? "open" : "closed",
-      reason,
-      holdUntilAtMs,
+      ...gap,
       watermark: latestWatermark(tx, { partition, target }),
     },
   });
@@ -483,7 +497,12 @@ export function closeGap(
     appendGap(
       tx,
       target,
-      { open: false, reason: gap.reason, holdUntilAtMs: null },
+      {
+        open: false,
+        reason: gap.reason,
+        holdUntilAtMs: null,
+        closingHiddenAtMs: null,
+      },
       observedAtMs,
     );
 }
@@ -509,8 +528,61 @@ export function settleAbsence(
   );
 }
 
+/** Keep the closing references that a broken read of a pull did show. They
+ * retract nothing. The pull is due even where no delivery named it since its
+ * last whole read, because nothing else would ask for the rest. */
+function keepSeenClosing(
+  tx: Queries,
+  captured: SourceTarget,
+  closing: readonly LinkAssertion[],
+  observedAtMs: number,
+) {
+  const { partition, target } = captured;
+  const sourceRevision = allocateRevision(
+    tx,
+    { captured, sourceUpdatedAtMs: 0 },
+    new Set(),
+  );
+  replaceAssertions(
+    tx,
+    { partition, item: target, sourceRevision, observedAtMs, partial: true },
+    closing,
+  );
+  const due = first(
+    tx,
+    sql`SELECT 1 FROM source_fence AS f JOIN invalidation AS n
+      ON n.p=f.p AND n.target=f.target AND n.watermark=f.latest
+      WHERE f.p=${partition} AND f.target=${target} AND ${trustedDelta("n")} IS NOT 'trusted'`,
+  );
+  if (!due)
+    addInvalidation(
+      tx,
+      partition,
+      target,
+      canonicalJson({ version: 1, kind: "incomplete-read", entity: target }),
+    );
+}
+
+/** Since when a failed read leaves open which issues a pull closes: from this
+ * failure, or from an earlier one that nothing newer than it was heard of. */
+function closingHiddenSince(
+  tx: Queries,
+  target: SourceTarget,
+  prior: GapBody | undefined,
+  input: CoverageGapWrite,
+): number | null {
+  if (input.closing) return input.observedAtMs;
+  if (!prior?.open || prior.closingHiddenAtMs === null) return null;
+  return prior.watermark === latestWatermark(tx, target)
+    ? prior.closingHiddenAtMs
+    : input.observedAtMs;
+}
+
 /** When the newest confirmed answer about a target was observed. */
-function confirmedAt(tx: Queries, { partition, target }: SourceTarget): number {
+export function confirmedAt(
+  tx: Queries,
+  { partition, target }: SourceTarget,
+): number {
   const row = first<{ observed: bigint | null }>(
     tx,
     sql`SELECT MAX(occurred_ms) AS observed FROM event_record
@@ -552,7 +624,10 @@ export function sourceReadOperations<Result>(
       if (read.evidenceExpiresAtMs !== undefined)
         safeInteger(read.evidenceExpiresAtMs, "evidence expiry");
       const entities = checkAnswers(read);
-      checkLinks(read.reads, read.links ?? []);
+      checkLinks(
+        read.links ?? [],
+        read.reads.every(({ kind }) => kind === "ci"),
+      );
       return mutate(
         read.captured.partition,
         read.pullReadiness ? ["work"] : [],
@@ -578,6 +653,17 @@ export function sourceReadOperations<Result>(
         if (latestWatermark(tx, captured) !== captured.watermark)
           return refuse("stale-evidence");
         if (readRow(tx, partition, target)) return refuse("revision-conflict");
+        // A broken read can have left links of an item that has no row.
+        retractItemLinks(tx, {
+          partition,
+          item: target,
+          sourceRevision: allocateRevision(
+            tx,
+            { captured, sourceUpdatedAtMs: 0 },
+            new Set(),
+          ),
+          observedAtMs: verifiedAtMs,
+        });
         settleAbsence(tx, captured, verifiedAtMs);
         return changed;
       });
@@ -636,15 +722,17 @@ export function sourceReadOperations<Result>(
     },
 
     /** Record that a target, or the scan of a whole scope, could not be read.
-     * No fact changes. */
+     * No fact changes, except that a pull keeps the closing references its
+     * broken read did show. */
     recordCoverageGap(input: CoverageGapWrite): Result {
       const target = checkedTarget(input);
       const { reason, holdUntilAtMs } = input;
       if (!isGapReason(reason)) invalid("unknown coverage gap reason");
       if (holdUntilAtMs !== null) safeInteger(holdUntilAtMs, "retry time");
       const observedAtMs = safeInteger(input.observedAtMs, "gap time");
-      const { watermark } = input;
+      const { watermark, closing } = input;
       if (watermark !== undefined) safeInteger(watermark, "gap watermark");
+      if (closing) checkLinks(closing, !!commitOf(target.target));
       return mutate(target.partition, [], (tx) => {
         if (
           watermark !== undefined &&
@@ -664,10 +752,12 @@ export function sourceReadOperations<Result>(
         );
         if (repeated || known > observedAtMs) return unchanged;
         withholdPullReadiness(tx, target);
+        const closingHiddenAtMs = closingHiddenSince(tx, target, prior, input);
+        if (closing) keepSeenClosing(tx, target, closing, observedAtMs);
         appendGap(
           tx,
           target,
-          { open: true, reason, holdUntilAtMs },
+          { open: true, reason, holdUntilAtMs, closingHiddenAtMs },
           observedAtMs,
         );
         return changed;

@@ -489,13 +489,19 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
 
 Before it decides that a pull request closes an issue, the Hub reads every
-page of the pull request's closing references and keeps every one it read. A
-list cut by a failed later page or by the read's page limit still blocks the
-issues it showed, keeps the pull request due for another read, and never
-retracts links an earlier read recorded. A closing list that cannot be read at all leaves the
-pull request unread and due for another read, rather than taking it to close
-nothing; one unreadable pull request does not stop offers for every issue of
-the repository.
+page of the pull request's closing references, up to 20 pages of 64. When a
+read breaks off or reaches that limit, the references it saw still block their
+issues, no link of an earlier read is retracted, and the pull request stays
+due for another read. A read that ends because the repository left the Hub, or
+because the pull request changed between two pages, keeps nothing.
+
+Where the closing references cannot all be read, the pull request may close an
+issue that it does not name. The Hub therefore also reads, with each open
+issue, the pull requests that GitHub says close it. An issue that names an
+open one waits, and an issue that was last read before the broken read is read
+again before it starts. Other issues of the repository start as usual. An issue
+whose own list is not whole, or is longer than 64, stays unread and waits
+alone. Once the Hub has read all of a pull request, its own references decide.
 
 `host.feed` returns the host's open offers after the position in its cursor,
 oldest first, and waits up to 30 seconds for one. An offer keeps its position
@@ -1509,7 +1515,7 @@ changes nothing. A refusal records nothing and names the reason:
 | `base-branch`, `other-base` | Its branch is one that other work is merged into, or it goes into another branch than the [managed one](#configuring-the-sources). |
 | `own-pull` | An attempt opened it, so the Hub looks after it already. |
 | `several-issues`, `issue-unknown` | More than one issue may be behind it, or the Hub knows no issue in this repository by the name you gave. |
-| `issues-unread` | GitHub did not list everything that it closes (the Hub reads up to 64), so work on one of those issues may run. Try again, or let it close fewer issues. |
+| `issues-unread` | GitHub hid part of what it closes, so work on one of those issues may run. Try again. |
 | `already-claimed`, `publication-unsettled` | A host works on it or on its issue, or nobody knows how an earlier write for one of them ended. |
 | `earlier-line-driven` | An earlier dispatcher drives it, or its record of that cannot be read. Stop that drive first. |
 | `earlier-line-asked` | The label `drive` or `rearm` asks an earlier dispatcher to drive it. |

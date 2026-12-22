@@ -41,7 +41,14 @@ export interface LinkAssertion {
   readonly factFamily: string;
   readonly relation: LinkRelation;
   readonly peers: readonly SourceItemRef[];
+  /** This set is complete whatever else the read could not see. */
+  readonly whole?: true;
 }
+
+/** The fact family of the issues that a pull says it closes. */
+export const CLOSING_REFERENCES = "closing-references";
+/** The fact family of the open pulls that an issue says close it. */
+export const CLOSED_BY_REFERENCES = "closed-by-references";
 
 /** One answer of a governed read. The Hub allocates its source revision. */
 export type TrustedRead =
@@ -151,6 +158,9 @@ export interface CoverageGap extends SourceTarget {
  * moved the target's fence past it. */
 export interface CoverageGapWrite extends CoverageGap {
   readonly watermark?: number;
+  /** The closing references that a broken read of a pull did show. They are
+   * kept with the gap, retract nothing, and leave the pull due. */
+  readonly closing?: readonly LinkAssertion[];
 }
 
 export type FieldPresence = "absent" | "null" | "empty" | "value";

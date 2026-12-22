@@ -21,6 +21,8 @@ import {
   issueAnswer,
   list,
   openIssuesAnswer,
+  PULL,
+  pullAnswer,
   REPOSITORY,
 } from "./hub-read-fixture.ts";
 import {
@@ -142,6 +144,39 @@ test("direct dispatch of a changed issue waits for no background read", async ()
       work?.order?.evidenceRevision ?? work?.item.evidenceRevision ?? 0,
   });
   expect(await next.json()).toMatchObject({ kind: "request.recorded" });
+});
+
+test("direct dispatch reads the issue again after a pull request hid what it closes", async () => {
+  await using env = await openDirectDispatch();
+  expect((await env.hub.hub.addPartition(PULL.partition)).ok).toBe(true);
+  expect((await env.reads.github.base(REPOSITORY)).ok).toBe(true);
+  const rev = await env.seedIssue(12);
+  env.scratch.advance(1_000);
+  env.reads.answer("JigPull", () =>
+    pullAnswer({ closingIssuesReferences: { ...list([]), nodes: null } }),
+  );
+  await env.source.refresher.refresh(PULL);
+  env.reads.answer("JigIssue", () =>
+    issueAnswer({
+      closedByPullRequestsReferences: list([
+        { number: 7, state: "OPEN", repository: { databaseId: REPO_ID } },
+      ]),
+    }),
+  );
+  const before = env.reads.requests.length;
+  await env.dispatchRequest({ expectedEvidenceRevision: rev });
+  expect(
+    env.reads.requests.slice(before).map(({ operation }) => operation),
+  ).toContain("JigIssue");
+  const work = env.hub.hub.workItem(WORK_ID, [String(REPO_ID)]);
+  const next = await env.dispatchRequest({
+    expectedEvidenceRevision:
+      work?.order?.evidenceRevision ?? work?.item.evidenceRevision ?? 0,
+  });
+  expect(await next.json()).toMatchObject({
+    kind: "error",
+    payload: { code: "exclusivity-held" },
+  });
 });
 
 test("dispatch without a valid session, Origin, CSRF token or work.operate grant is refused", async () => {

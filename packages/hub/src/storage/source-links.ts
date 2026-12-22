@@ -34,6 +34,7 @@ interface AssertionSet {
   readonly scope: string;
   readonly factFamily: string;
   readonly edges: Map<string, Edge>;
+  whole?: boolean;
 }
 
 /** What one observation of an item decided. */
@@ -57,6 +58,7 @@ function assertionSets(assertions: readonly LinkAssertion[]) {
       factFamily,
       edges: new Map<string, Edge>(),
     };
+    set.whole ||= assertion.whole === true;
     for (const { partition, item } of assertion.peers)
       set.edges.set(canonicalJson([relation, partition, item]), {
         relation,
@@ -102,7 +104,10 @@ function replaceSet(
         },
       ]),
   );
-  const kept = origin.partial ? new Map([...stored, ...set.edges]) : set.edges;
+  const kept =
+    origin.partial && !set.whole
+      ? new Map([...stored, ...set.edges])
+      : set.edges;
   const retracted = [...stored].filter(([key]) => !kept.has(key));
   for (const [, edge] of retracted)
     tx.run(sql`DELETE FROM item_edge WHERE p=${partition} AND item=${item}

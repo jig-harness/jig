@@ -372,6 +372,7 @@ export function issueData(overrides: Record<string, unknown> = {}) {
     labels: list([]),
     parent: null,
     blockedBy: list([]),
+    closedByPullRequestsReferences: list([]),
     ...overrides,
   };
 }
