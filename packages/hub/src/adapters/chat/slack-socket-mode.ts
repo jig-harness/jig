@@ -43,7 +43,31 @@ export interface SlackSocketModeOptions {
   }) => void;
 }
 
+export type SlackSocketModeTerminalReason =
+  | "reconnect-exhausted"
+  | "unauthorized";
+
+export type SlackSocketModeStatus =
+  | { readonly state: "connected" }
+  | { readonly state: "reconnecting"; readonly attempts: number }
+  | {
+      readonly state: "failed";
+      readonly reason: SlackSocketModeTerminalReason;
+    }
+  | { readonly state: "stopped" };
+
+export type SlackSocketModeClosed =
+  | { readonly state: "stopped" }
+  | {
+      readonly state: "failed";
+      readonly reason: SlackSocketModeTerminalReason;
+    };
+
 export interface SlackSocketModeHandle {
+  /** Current connection lifecycle state, including terminal failure once reconnects end. */
+  status(): SlackSocketModeStatus;
+  /** Resolves once when the client stops cleanly or enters a terminal failure state. */
+  readonly closed: Promise<SlackSocketModeClosed>;
   stop(): Promise<void>;
 }
 
@@ -484,6 +508,9 @@ export async function startSlackSocketModeClient(
   const allowLoopbackHttp = options.allowLoopbackHttp === true;
   const controller = new AbortController();
   let stopped = false;
+  let terminalFailed = false;
+  let lifecycleStatus: SlackSocketModeStatus = { state: "connected" };
+  const closedDeferred = Promise.withResolvers<SlackSocketModeClosed>();
   const reconnectDelayMs = Math.max(1, options.reconnectDelayMs ?? 1_000);
   const maxReconnectAttempts = Math.max(1, options.maxReconnectAttempts ?? 6);
   const handshakeTimeoutMs = Math.max(
@@ -497,6 +524,13 @@ export async function startSlackSocketModeClient(
   let attempts = 0;
   let socket: WebSocket | null = null;
   const inFlight = new Set<Promise<unknown>>();
+
+  function enterTerminalFailure(reason: SlackSocketModeTerminalReason): void {
+    if (stopped || terminalFailed) return;
+    terminalFailed = true;
+    lifecycleStatus = { state: "failed", reason };
+    closedDeferred.resolve({ state: "failed", reason });
+  }
 
   const report = (
     phase: "connect" | "envelope" | "reply" | "disconnect",
@@ -543,8 +577,9 @@ export async function startSlackSocketModeClient(
   }
 
   function scheduleReconnect(reason: string): void {
-    if (stopped || reconnecting || !opened) return;
+    if (stopped || terminalFailed || reconnecting || !opened) return;
     reconnecting = true;
+    lifecycleStatus = { state: "reconnecting", attempts };
     report("disconnect", reason);
     trackTask(reconnectLoop());
   }
@@ -594,12 +629,22 @@ export async function startSlackSocketModeClient(
         }
         if (stopped) return;
         attempts += 1;
+        lifecycleStatus = { state: "reconnecting", attempts };
         const end = await attemptReconnect();
         // A socket that closed while this loop still ran scheduled nothing.
-        if (end === "open" && socket?.readyState === WebSocket.OPEN) return;
-        if (end === "refused") return;
+        if (end === "open" && socket?.readyState === WebSocket.OPEN) {
+          lifecycleStatus = { state: "connected" };
+          return;
+        }
+        if (end === "refused") {
+          enterTerminalFailure("unauthorized");
+          return;
+        }
       }
-      if (!stopped) report("connect", "reconnect-exhausted");
+      if (!stopped) {
+        report("connect", "reconnect-exhausted");
+        enterTerminalFailure("reconnect-exhausted");
+      }
     } finally {
       reconnecting = false;
     }
@@ -731,8 +776,16 @@ export async function startSlackSocketModeClient(
   }
 
   return ok({
+    status() {
+      return lifecycleStatus;
+    },
+    closed: closedDeferred.promise,
     async stop() {
       stopped = true;
+      if (!terminalFailed) {
+        lifecycleStatus = { state: "stopped" };
+        closedDeferred.resolve({ state: "stopped" });
+      }
       controller.abort();
       if (socket !== null) {
         try {

@@ -40,7 +40,10 @@ export type {
   ViewerTokenDirectory,
   ViewerTokenTransaction,
 } from "./core/viewer/ports.ts";
-export { createWorkRequests } from "./core/viewer/work-requests.ts";
+export {
+  createWorkRequests,
+  type WorkRequestAttribution,
+} from "./core/viewer/work-requests.ts";
 export {
   createPrivateViewerFeed,
   type PrivateViewerFeedOptions,
@@ -79,8 +82,10 @@ export {
   type SlackWebhookTransport,
 } from "./core/chat/notify-types.ts";
 export {
+  CHAT_LINK_RETENTION,
   chatLinkEntity,
   validateChatLinkKey,
+  validateChatLinkPrincipal,
   validateUpsertChatLink,
   type ChatIdentityLink,
   type ChatLinkErrorCode,
@@ -95,26 +100,30 @@ export {
   type SlackActionBridge,
   type SlackActionBridgeOptions,
 } from "./core/chat/bridge.ts";
-export type {
-  AdmitInteractionResult,
-  AdmittedInteraction,
-  BridgeActionOutcome,
-  BridgeDecisionPort,
-  BridgeFailureCode,
-  BridgeFailureEvidence,
-  ChatActionAttribution,
-  ChatActionReceipt,
-  ChatActorDirectory,
-  ChatInteractionJournal,
-  DecisionAnswerReceipt,
-  SlackActionPayload,
-  SlackActor,
-  SlackBridgeConfig,
-  SlackDecisionAction,
-  SlackInteractionEnvelope,
-  SlackInteractionResponder,
-  SlackUserMembershipVerifier,
-  SlackWorkAction,
+export {
+  BRIDGE_FAILURE_CODES,
+  CHAT_INTERACTION_RETENTION,
+  type AdmitInteractionResult,
+  type AdmittedInteraction,
+  type BridgeActionOutcome,
+  type BridgeDecisionPort,
+  type BridgeFailureCode,
+  type BridgeFailureEvidence,
+  type ChatActionAttribution,
+  type ChatActionReceipt,
+  type ChatActorDirectory,
+  type ChatInteractionJournal,
+  type DecisionAnswerReceipt,
+  type PersistedInteractionInput,
+  type RecoveredInteractionResult,
+  type SlackActionPayload,
+  type SlackActor,
+  type SlackBridgeConfig,
+  type SlackDecisionAction,
+  type SlackInteractionEnvelope,
+  type SlackInteractionResponder,
+  type SlackUserMembershipVerifier,
+  type SlackWorkAction,
 } from "./core/chat/bridge-types.ts";
 export { createMemoryDeliveryStore } from "./adapters/chat/memory-delivery-store.ts";
 export {
@@ -139,9 +148,12 @@ export {
   parseSlashCommandAction,
   parseSocketModeEnvelope,
   startSlackSocketModeClient,
+  type SlackSocketModeClosed,
   type SlackSocketModeErrorCode,
   type SlackSocketModeHandle,
   type SlackSocketModeOptions,
+  type SlackSocketModeStatus,
+  type SlackSocketModeTerminalReason,
 } from "./adapters/chat/slack-socket-mode.ts";
 
 // Every binding the hub answers on its listeners. Given the path of a file of

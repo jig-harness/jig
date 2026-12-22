@@ -123,13 +123,95 @@ describe("Slack Socket Mode connection resilience", () => {
     });
     try {
       expect(handle.ok).toBe(true);
+      if (!handle.ok) return;
+      expect(handle.value.status()).toEqual({ state: "connected" });
       await waitUntil(() => slack.sockets() === 1);
       slack.dropSocket();
-      await waitUntil(() => events.includes("connect:reconnect-exhausted"));
+      const closed = await handle.value.closed;
+      expect(closed).toEqual({
+        state: "failed",
+        reason: "reconnect-exhausted",
+      });
+      expect(handle.value.status()).toEqual({
+        state: "failed",
+        reason: "reconnect-exhausted",
+      });
+      expect(events).toContain("connect:reconnect-exhausted");
       expect(slack.opens()).toBe(4);
     } finally {
       if (handle.ok) await handle.value.stop();
       slack.server.stop(true);
+    }
+  });
+
+  test("exposes terminal unauthorized failure status and clean stopped status", async () => {
+    let opens = 0;
+    let current: Bun.ServerWebSocket<undefined> | null = null;
+    const server: ReturnType<typeof Bun.serve<undefined>> =
+      Bun.serve<undefined>({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request, srv) {
+          if (new URL(request.url).pathname === "/api/apps.connections.open") {
+            opens += 1;
+            if (opens > 1) return new Response("denied", { status: 401 });
+            return Response.json({
+              ok: true,
+              url: `ws://127.0.0.1:${server.port}/socket`,
+            });
+          }
+          if (srv.upgrade(request)) return undefined;
+          return new Response("no", { status: 400 });
+        },
+        websocket: {
+          open(ws) {
+            current = ws;
+          },
+          message() {
+            // Not needed here.
+          },
+        },
+      });
+    const handle = await startSlackSocketModeClient({
+      appToken: TOKEN,
+      bridge,
+      apiBaseUrl: `http://127.0.0.1:${server.port}/api`,
+      allowLoopbackHttp: true,
+      reconnectDelayMs: 1,
+    });
+    try {
+      expect(handle.ok).toBe(true);
+      if (!handle.ok) return;
+      expect(handle.value.status()).toEqual({ state: "connected" });
+      await waitUntil(() => current !== null);
+      current?.close();
+      const closed = await handle.value.closed;
+      expect(closed).toEqual({ state: "failed", reason: "unauthorized" });
+      expect(handle.value.status()).toEqual({
+        state: "failed",
+        reason: "unauthorized",
+      });
+    } finally {
+      if (handle.ok) await handle.value.stop();
+      server.stop(true);
+    }
+
+    const cleanSlack = fakeSlack(0);
+    const cleanHandle = await startSlackSocketModeClient({
+      appToken: TOKEN,
+      bridge,
+      apiBaseUrl: `http://127.0.0.1:${cleanSlack.server.port}/api`,
+      allowLoopbackHttp: true,
+    });
+    try {
+      expect(cleanHandle.ok).toBe(true);
+      if (!cleanHandle.ok) return;
+      expect(cleanHandle.value.status()).toEqual({ state: "connected" });
+      await cleanHandle.value.stop();
+      expect(cleanHandle.value.status()).toEqual({ state: "stopped" });
+      expect(await cleanHandle.value.closed).toEqual({ state: "stopped" });
+    } finally {
+      cleanSlack.server.stop(true);
     }
   });
 

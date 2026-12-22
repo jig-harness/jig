@@ -23,6 +23,7 @@ const tables = [
   "exclusive_target",
   "control_request",
   "event_record",
+  "pending_delivery",
   "source_fence",
   "invalidation",
   "work_input",

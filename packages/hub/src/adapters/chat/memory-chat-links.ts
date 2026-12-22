@@ -8,10 +8,15 @@ import type {
   ChatInteractionJournal,
 } from "../../core/chat/bridge-types.ts";
 import {
+  validatePersistedInteractionInput,
+  validateSettleInput,
+} from "../../core/chat/bridge-validate.ts";
+import {
   chatLinkEntity,
   type ChatIdentityLink,
   type ChatLinkStore,
   validateChatLinkKey,
+  validateChatLinkPrincipal,
   validateUpsertChatLink,
 } from "../../core/chat/links.ts";
 import {
@@ -53,6 +58,25 @@ export function createMemoryChatLinkStore(): ChatLinkStore {
       });
       return ok(true);
     },
+
+    eraseLink(key) {
+      const checked = validateChatLinkKey(key);
+      if (!checked.ok) return checked;
+      return ok(links.delete(chatLinkEntity(checked.value)));
+    },
+
+    erasePrincipal(principalId) {
+      const checked = validateChatLinkPrincipal(principalId);
+      if (!checked.ok) return checked;
+      let removed = 0;
+      for (const [entity, link] of links.entries()) {
+        if (link.principalId === checked.value) {
+          links.delete(entity);
+          removed += 1;
+        }
+      }
+      return ok(removed);
+    },
   };
 }
 
@@ -63,6 +87,17 @@ export function createMemoryInteractionJournal(): ChatInteractionJournal {
 
   return {
     admit(input) {
+      const validatedInput =
+        input.input === undefined
+          ? undefined
+          : validatePersistedInteractionInput(
+              input.input,
+              input.workspaceId,
+              input.interactionId,
+            );
+      if (input.input !== undefined && validatedInput === undefined) {
+        return failed("store-unavailable");
+      }
       const key = keyOf(input.workspaceId, input.interactionId);
       const existing = entries.get(key);
       if (existing !== undefined) {
@@ -80,35 +115,108 @@ export function createMemoryInteractionJournal(): ChatInteractionJournal {
         payloadDigest: input.payloadDigest,
         status: "pending",
         admittedAtMs: input.nowMs,
+        ...(validatedInput === undefined ? {} : { input: validatedInput }),
       };
       entries.set(key, record);
       return ok<AdmitInteractionResult>({ kind: "admitted", record });
     },
 
     settle(input) {
+      const validated = validateSettleInput(input);
+      if (validated === undefined) return failed("store-unavailable");
       const key = keyOf(input.workspaceId, input.interactionId);
       const existing = entries.get(key);
       if (existing === undefined || existing.status === "done")
         return ok(undefined);
-      if (existing.status === "pending" || input.status === "done") {
+      if (existing.status === "pending" || validated.status === "done") {
         const { workspaceId, interactionId, payloadDigest, admittedAtMs } =
           existing;
-        entries.set(key, {
-          workspaceId,
-          interactionId,
-          payloadDigest,
-          admittedAtMs,
-          status: input.status,
-          ...(input.receipt === undefined ? {} : { receipt: input.receipt }),
-          ...(input.refusalCode === undefined
-            ? {}
-            : { refusalCode: input.refusalCode }),
-          ...(input.refusalReason === undefined
-            ? {}
-            : { refusalReason: input.refusalReason }),
-        });
+        entries.set(
+          key,
+          validated.status === "done"
+            ? {
+                workspaceId,
+                interactionId,
+                payloadDigest,
+                admittedAtMs,
+                status: "done",
+                receipt: validated.receipt,
+              }
+            : {
+                workspaceId,
+                interactionId,
+                payloadDigest,
+                admittedAtMs,
+                status: "refused",
+                refusalCode: validated.refusalCode,
+                refusalReason: validated.refusalReason,
+              },
+        );
       }
       return ok(undefined);
+    },
+
+    listPending(input) {
+      const limit = Math.max(0, Math.min(input.limit ?? 100, 500));
+      const pending = [...entries.values()]
+        .filter(
+          (entry) =>
+            entry.workspaceId === input.workspaceId &&
+            entry.status === "pending",
+        )
+        .sort(
+          (a, b) =>
+            a.admittedAtMs - b.admittedAtMs ||
+            (a.interactionId < b.interactionId ? -1 : 1),
+        )
+        .slice(0, limit);
+      return ok(pending);
+    },
+
+    pruneSettled(input) {
+      const limit = Math.max(0, Math.min(input.limit ?? 500, 500));
+      const targets = [...entries.entries()]
+        .filter(
+          ([, entry]) =>
+            entry.workspaceId === input.workspaceId &&
+            entry.status !== "pending" &&
+            entry.admittedAtMs <= input.settledBeforeMs,
+        )
+        .sort(
+          ([, a], [, b]) =>
+            a.admittedAtMs - b.admittedAtMs ||
+            (a.interactionId < b.interactionId ? -1 : 1),
+        )
+        .slice(0, limit);
+      for (const [key] of targets) entries.delete(key);
+      return ok(targets.length);
+    },
+
+    eraseSubject(input) {
+      if (input.chatUserId === undefined && input.principalId === undefined) {
+        return ok(0);
+      }
+      let removed = 0;
+      for (const [key, entry] of entries.entries()) {
+        if (
+          input.workspaceId !== undefined &&
+          entry.workspaceId !== input.workspaceId
+        ) {
+          continue;
+        }
+        const matchUser =
+          input.chatUserId !== undefined &&
+          (entry.input?.actor.chatUserId === input.chatUserId ||
+            entry.receipt?.attribution.chatUserId === input.chatUserId);
+        const matchPrincipal =
+          input.principalId !== undefined &&
+          entry.receipt?.attribution.principalId === input.principalId;
+        if (matchUser || matchPrincipal) {
+          entries.delete(key);
+          removed += 1;
+        }
+      }
+      return ok(removed);
     },
   };
 }
