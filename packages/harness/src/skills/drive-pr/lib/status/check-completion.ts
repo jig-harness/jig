@@ -1,14 +1,31 @@
 /**
- * Pending and completed non-reviewer CI check names, separated by source
- * (check runs vs legacy commit statuses) so callers can test required checks
- * with exact check-run names and case-insensitive commit-status contexts.
+ * Pending, unsettled, and completed non-reviewer CI check names, separated by
+ * source (check runs vs legacy commit statuses) so callers can test required
+ * checks with exact check-run names and case-insensitive commit-status
+ * contexts.
  */
 import {
   type CommitStatus,
+  isAbortedStatus,
   isFailingStatus,
 } from "../../../../shared/ci-status.ts";
 import type { CheckRun } from "./commit-observations.ts";
 import { type WorkflowRun, withoutSuperseded } from "./workflow-runs.ts";
+
+/** Non-skipped runs in `newest`'s `(app, name)` group, oldest first. */
+export function nonSkippedRunsOf(
+  counted: readonly CheckRun[],
+  newest: CheckRun,
+): CheckRun[] {
+  return counted
+    .filter(
+      (r) =>
+        r.app === newest.app &&
+        r.name === newest.name &&
+        r.conclusion !== "skipped",
+    )
+    .sort((a, b) => a.id - b.id);
+}
 
 /** Names from `pending`, deduplicated, or `null` when runs could not be read. */
 export function pendingCheckRunNamesFrom(
@@ -29,32 +46,43 @@ export function pendingStatusNames(
 }
 
 /**
- * Non-reviewer check-run names whose every `(app, name)` group has a
- * non-skipped, non-cancelled completed result and no pending or cancelled run.
- * A trailing `skipped` run behind a completed non-cancelled run still counts
- * as completed, while a check with only `skipped` runs does not. `null` when
- * the check runs could not be read.
+ * Legacy commit-status contexts that remain unsettled (pending or aborted);
+ * `null` when unread.
  */
-export function completedCheckRunNamesFrom(
+export function unsettledStatusNames(
+  statuses: CommitStatus[] | null,
+): string[] | null {
+  if (statuses === null) return null;
+  return [
+    ...new Set(
+      statuses
+        .filter((s) => s.state === "pending" || isAbortedStatus(s))
+        .map((s) => s.context),
+    ),
+  ];
+}
+
+/**
+ * Partition non-reviewer check-run names into completed and unsettled sets.
+ * A name is completed only when every `(app, name)` group has a non-skipped,
+ * non-cancelled completed result and is absent from `unsettled` (pending,
+ * rerunning, or cancelled across both the main and later-attempt readings).
+ * Every name in `unsettled` or with any incomplete/cancelled/skip-only group
+ * is reported as unsettled. Both fields are `null` when check runs could not
+ * be read.
+ */
+export function checkRunCompletionFrom(
   ownRuns: readonly CheckRun[],
   runsUnreadable: boolean,
   workflowRuns: readonly WorkflowRun[] | null,
   unsettled: ReadonlySet<string>,
   latestGroups: readonly CheckRun[],
-): string[] | null {
-  if (runsUnreadable) return null;
+): { completed: string[] | null; unsettled: string[] | null } {
+  if (runsUnreadable) return { completed: null, unsettled: null };
   const counted = withoutSuperseded([...ownRuns], workflowRuns);
   const completedByName = new Map<string, boolean>();
   for (const newest of latestGroups) {
-    const ran = counted
-      .filter(
-        (r) =>
-          r.app === newest.app &&
-          r.name === newest.name &&
-          r.conclusion !== "skipped",
-      )
-      .sort((a, b) => a.id - b.id);
-    const lastRan = ran.at(-1);
+    const lastRan = nonSkippedRunsOf(counted, newest).at(-1);
     const groupDone =
       !unsettled.has(newest.name) &&
       lastRan !== undefined &&
@@ -66,9 +94,13 @@ export function completedCheckRunNamesFrom(
       (completedByName.get(newest.name) ?? true) && groupDone,
     );
   }
-  return [...completedByName.entries()]
-    .filter(([, done]) => done)
-    .map(([name]) => name);
+  const completed: string[] = [];
+  const unsettledNames = new Set(unsettled);
+  for (const [name, done] of completedByName) {
+    if (done) completed.push(name);
+    else unsettledNames.add(name);
+  }
+  return { completed, unsettled: [...unsettledNames] };
 }
 
 /** Legacy commit-status contexts that completed with success or failure (neither pending nor aborted); `null` when unread. */

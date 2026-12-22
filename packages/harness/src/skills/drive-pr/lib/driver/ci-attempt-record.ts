@@ -29,7 +29,7 @@ export async function recordCiAttempt(
  * it describes already happened while the ledger's record of it did not —
  * the record is owed, never the push's undoing.
  */
-export async function recordUnheldCiRepair(
+async function recordUnheldCiRepair(
   pr: string,
   report: Report,
   runState: DriveStateRunner = runDriveState,
@@ -83,7 +83,11 @@ export async function stampHeldAfterPush(
     ...(retryingRepair ? ["--unheld-ci-repair"] : []),
   ];
   const res = await runState(args, { stderr: "inherit", timeoutSec });
-  if (res.code === 0 && retryingRepair) report.ciRepairRecorded = true;
+  if (res.code === 0 && retryingRepair) {
+    report.ciRepairRecorded = res.stdout
+      .split(/\r?\n/)
+      .includes("ciRepairRecorded=true");
+  }
   return res;
 }
 

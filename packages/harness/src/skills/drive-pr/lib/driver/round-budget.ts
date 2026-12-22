@@ -224,11 +224,45 @@ function stringListOrNull(value: unknown): string[] | null {
     : null;
 }
 
+function lowerSet(items: readonly string[]): Set<string> {
+  return new Set(items.map((s) => s.toLowerCase()));
+}
+
+function deadlockCheckSets(status: Record<string, unknown>) {
+  const failingRuns = stringListOrNull(status.failingCheckRunNames);
+  const failingStatuses = stringListOrNull(status.failingStatusNames);
+  const pendingRuns = stringListOrNull(status.pendingCheckRunNames);
+  const pendingStatuses = stringListOrNull(status.pendingStatusNames);
+  const unsettledRuns = stringListOrNull(status.unsettledCheckRunNames);
+  const unsettledStatuses = stringListOrNull(status.unsettledStatusNames);
+  const completedRuns = stringListOrNull(status.completedCheckRunNames);
+  const completedStatuses = stringListOrNull(status.completedStatusNames);
+  if (
+    failingRuns === null ||
+    failingStatuses === null ||
+    pendingRuns === null ||
+    pendingStatuses === null ||
+    unsettledRuns === null ||
+    unsettledStatuses === null ||
+    completedRuns === null ||
+    completedStatuses === null
+  )
+    return null;
+  return {
+    failingRunSet: new Set(failingRuns),
+    failingStatusSet: lowerSet(failingStatuses),
+    unsettledRunSet: new Set([...pendingRuns, ...unsettledRuns]),
+    unsettledStatusSet: lowerSet([...pendingStatuses, ...unsettledStatuses]),
+    completedRunSet: new Set(completedRuns),
+    completedStatusSet: lowerSet(completedStatuses),
+  };
+}
+
 /**
  * Whether the gate's fresh CI read proves a required check failed on the head
- * and every required check has completed (none is pending, cancelled, or
- * unobserved). Fails closed to `false` when required checks or any CI listing
- * is unreadable or incomplete.
+ * and every required check has completed (none is pending, cancelled, skip-only,
+ * aborted, or unobserved on either check runs or commit statuses). Fails closed
+ * to `false` when required checks or any CI listing is unreadable or incomplete.
  */
 async function requiredCheckDeadlock(
   status: Record<string, unknown>,
@@ -245,37 +279,19 @@ async function requiredCheckDeadlock(
     return false;
   }
   if (requiredChecks.length === 0) return false;
-  const failingRuns = stringListOrNull(status.failingCheckRunNames);
-  const failingStatuses = stringListOrNull(status.failingStatusNames);
-  const pendingRuns = stringListOrNull(status.pendingCheckRunNames);
-  const pendingStatuses = stringListOrNull(status.pendingStatusNames);
-  const completedRuns = stringListOrNull(status.completedCheckRunNames);
-  const completedStatuses = stringListOrNull(status.completedStatusNames);
-  if (
-    failingRuns === null ||
-    failingStatuses === null ||
-    pendingRuns === null ||
-    pendingStatuses === null ||
-    completedRuns === null ||
-    completedStatuses === null
-  )
-    return false;
-  const failingRunSet = new Set(failingRuns);
-  const failingStatusSet = new Set(failingStatuses.map((s) => s.toLowerCase()));
-  const pendingRunSet = new Set(pendingRuns);
-  const pendingStatusSet = new Set(pendingStatuses.map((s) => s.toLowerCase()));
-  const completedRunSet = new Set(completedRuns);
-  const completedStatusSet = new Set(
-    completedStatuses.map((s) => s.toLowerCase()),
-  );
-  const isPending = (name: string): boolean =>
-    pendingRunSet.has(name) || pendingStatusSet.has(name.toLowerCase());
+  const sets = deadlockCheckSets(status);
+  if (sets === null) return false;
+  const isUnsettled = (name: string): boolean =>
+    sets.unsettledRunSet.has(name) ||
+    sets.unsettledStatusSet.has(name.toLowerCase());
   const isFailing = (name: string): boolean =>
-    !isPending(name) &&
-    (failingRunSet.has(name) || failingStatusSet.has(name.toLowerCase()));
+    !isUnsettled(name) &&
+    (sets.failingRunSet.has(name) ||
+      sets.failingStatusSet.has(name.toLowerCase()));
   const isCompleted = (name: string): boolean =>
-    !isPending(name) &&
-    (completedRunSet.has(name) || completedStatusSet.has(name.toLowerCase()));
+    !isUnsettled(name) &&
+    (sets.completedRunSet.has(name) ||
+      sets.completedStatusSet.has(name.toLowerCase()));
   return requiredChecks.some(isFailing) && requiredChecks.every(isCompleted);
 }
 

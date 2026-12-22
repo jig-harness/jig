@@ -1,10 +1,10 @@
 /**
- * drive-pr suite: `recordUnheldCiRepair` (`ci-attempt-record.ts`) — the
- * ledger event for a landed unheld repair push. A state store that refuses
- * to record it surfaces as `false`: the push the event describes already
- * landed, so a caller that swallowed the refusal would leave the ledger
- * without the repair record the pull request says it keeps. The success
- * path is held end-to-end by the finish-round fixtures
+ * drive-pr suite: `recordUnheldRepairAfterPush` and `stampHeldAfterPush`
+ * (`ci-attempt-record.ts`) — the ledger event for a landed unheld repair push.
+ * A state store that refuses to record it surfaces as `false`: the push the
+ * event describes already landed, so a caller that swallowed the refusal would
+ * leave the ledger without the repair record the pull request says it keeps.
+ * The success path is held end-to-end by the finish-round fixtures
  * (`ci-hold-skipped-newest.test.ts` asserting the recorded `ciActions`).
  */
 import { describe, expect, it } from "bun:test";
@@ -25,26 +25,25 @@ useDrivePrSuite();
 let sequence = 0;
 
 /**
- * Run `recordUnheldCiRepair` in a subprocess for the given hold outcome,
- * with `stateEnv` added to the environment, and read back its boolean: the
- * event landed (`true`), was refused by the state store (`false`), or —
- * for an outcome that is not an unheld repair — was never owed.
+ * Run `recordUnheldRepairAfterPush` in a subprocess for the given hold
+ * outcome, with `stateEnv` added to the environment, and read back
+ * `report.ciRepairRecorded`: `true` once recorded, `false` when refused by the
+ * state store, or `undefined` when no unheld repair event was owed.
  */
 async function unheldRepairRecorded(
   ciHoldOutcome: string,
   stateEnv: Record<string, string | undefined>,
-): Promise<{ recorded: boolean; stderr: string }> {
+): Promise<{ recorded: boolean | undefined; stderr: string }> {
   const probeDir = join(tmpRoot, `ci-attempt-record-${++sequence}`);
   mkdirSync(probeDir, { recursive: true });
   const script = join(probeDir, "probe.ts");
   writeFileSync(
     script,
     [
-      `import { recordUnheldCiRepair } from ${JSON.stringify(join(SCRIPTS, "lib", "driver", "ci-attempt-record.ts"))};`,
-      "console.log(String(await recordUnheldCiRepair('999', {",
-      `  ciHoldOutcome: ${JSON.stringify(ciHoldOutcome)},`,
-      `  head: ${JSON.stringify("a".repeat(40))},`,
-      "} as never)));",
+      `import { recordUnheldRepairAfterPush } from ${JSON.stringify(join(SCRIPTS, "lib", "driver", "ci-attempt-record.ts"))};`,
+      `const report: Record<string, unknown> = { ciHoldOutcome: ${JSON.stringify(ciHoldOutcome)}, head: ${JSON.stringify("a".repeat(40))} };`,
+      `await recordUnheldRepairAfterPush('999', report as never);`,
+      `console.log(JSON.stringify({ recorded: report.ciRepairRecorded ?? null }));`,
     ].join("\n"),
   );
   const r = Bun.spawnSync([process.execPath, script], {
@@ -54,8 +53,11 @@ async function unheldRepairRecorded(
     stderr: "pipe",
   });
   expectSpawnExit(r, 0);
+  const parsed = JSON.parse(r.stdout.toString()) as {
+    recorded: boolean | null;
+  };
   return {
-    recorded: r.stdout.toString().trim() === "true",
+    recorded: parsed.recorded ?? undefined,
     stderr: r.stderr.toString(),
   };
 }
@@ -93,7 +95,7 @@ describe("recording a landed unheld repair", () => {
     const out = await unheldRepairRecorded("added", {
       DRIVE_PR_STATE_DIR: join(tmpRoot, `ci-attempt-record-held-${++sequence}`),
     });
-    expect(out.recorded).toBe(true);
+    expect(out.recorded).toBeUndefined();
   });
 
   it("recovers a transient record-event failure atomically inside stamp-held --unheld-ci-repair without duplicating", async () => {
@@ -240,5 +242,160 @@ describe("recording a landed unheld repair", () => {
     });
     expectSpawnExit(r, 0);
     expect(r.stdout.toString()).toContain("ciRepairRecorded: false");
+  });
+});
+
+describe("when diagnosis receipts fill ciActions", () => {
+  it("fails record-event and keeps ciRepairRecorded false while still stamping held items", async () => {
+    const stateDir = join(tmpRoot, `ci-attempt-full-${++sequence}`);
+    mkdirSync(stateDir, { recursive: true });
+    const tree = makeScratchRepo(`ci-attempt-full-tree-${++sequence}`).dir;
+    const env = {
+      ...gitCleanEnv(),
+      DRIVE_PR_STATE_DIR: stateDir,
+      DRIVE_PR_HANDOFF_DIR: join(stateDir, "handoff"),
+      JIG__dispatch__person: "maintainer",
+    };
+    const runStateCli = (...args: string[]) =>
+      Bun.spawnSync(
+        [process.execPath, join(SCRIPTS, "drive-state.ts"), ...args],
+        {
+          cwd: tree,
+          env,
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+
+    // Record a held thread first so we can verify stamp-held still stamps it.
+    const ladderOk = runStateCli("get", "999");
+    expectSpawnExit(ladderOk, 0);
+    const initialState = JSON.parse(ladderOk.stdout.toString()) as Record<
+      string,
+      unknown
+    >;
+    expect(Array.isArray(initialState.ciActions ?? [])).toBe(true);
+
+    // Fill all 10 slots with distinct diagnosis receipts.
+    for (let i = 0; i < 10; i++) {
+      const diagHead = i.toString(16).padStart(40, "0");
+      const r = Bun.spawnSync(
+        [
+          process.execPath,
+          join(SCRIPTS, "drive-state.ts"),
+          "record-event",
+          "999",
+        ],
+        {
+          cwd: tree,
+          env,
+          stdin: Buffer.from(
+            JSON.stringify({
+              kind: "ci",
+              cause: `repair: diagnosis: head ${diagHead}: issue #${i}`,
+            }),
+          ),
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expectSpawnExit(r, 0);
+    }
+
+    const repairedHead = "f".repeat(40);
+    const recordRes = Bun.spawnSync(
+      [
+        process.execPath,
+        join(SCRIPTS, "drive-state.ts"),
+        "record-event",
+        "999",
+      ],
+      {
+        cwd: tree,
+        env,
+        stdin: Buffer.from(
+          JSON.stringify({
+            kind: "ci",
+            cause: `repair: required-check-failed: pushed ${repairedHead} without the CI hold`,
+          }),
+        ),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(recordRes, 1);
+    expect(recordRes.stderr.toString()).toContain("diagnosis receipts");
+
+    // Hold an unconfirmed thread so stamp-held has a real hold to stamp.
+    const holdRes = runStateCli(
+      "hold",
+      "999",
+      "--key",
+      "PRRT_full_test",
+      "--kind",
+      "thread",
+      "--outcome",
+      "accepted",
+      "--comment-url",
+      "https://example.test/comment/1",
+      "--unconfirmed",
+    );
+    expectSpawnExit(holdRes, 0);
+
+    // Run recordUnheldRepairAfterPush + stampHeldAfterPush against the real store.
+    const probeDir = join(tmpRoot, `ci-attempt-full-probe-${++sequence}`);
+    mkdirSync(probeDir, { recursive: true });
+    const script = join(probeDir, "probe.ts");
+    writeFileSync(
+      script,
+      [
+        `import { recordUnheldRepairAfterPush, stampHeldAfterPush } from ${JSON.stringify(join(SCRIPTS, "lib", "driver", "ci-attempt-record.ts"))};`,
+        `const report: Record<string, unknown> = { pr: 999, head: ${JSON.stringify(repairedHead)}, state: "FINISHED", reason: "", pushed: true, ciHoldOutcome: "required-check-failed", stamped: false, headSynced: false, items: [] };`,
+        `await recordUnheldRepairAfterPush("999", report as never);`,
+        `const afterInitial = report.ciRepairRecorded;`,
+        `const stampRes = await stampHeldAfterPush("999", report as never, 60);`,
+        // A stamp-held exit 0 without explicit confirmation must not claim success.
+        `const unconfirmed: Record<string, unknown> = { pr: 999, head: ${JSON.stringify(repairedHead)}, state: "FINISHED", reason: "", pushed: true, ciHoldOutcome: "required-check-failed", ciRepairRecorded: false, stamped: false, headSynced: false, items: [] };`,
+        `await stampHeldAfterPush("999", unconfirmed as never, 60, async () => ({ code: 0, stdout: "", stderr: "" }));`,
+        `console.log(JSON.stringify({ afterInitial, stampCode: stampRes.code, stampStdout: stampRes.stdout, afterStamp: report.ciRepairRecorded, unconfirmedRecorded: unconfirmed.ciRepairRecorded }));`,
+      ].join("\n"),
+    );
+    const probe = Bun.spawnSync([process.execPath, script], {
+      cwd: tree,
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(probe, 0);
+    const out = JSON.parse(probe.stdout.toString()) as {
+      afterInitial: boolean;
+      stampCode: number;
+      stampStdout: string;
+      afterStamp: boolean;
+      unconfirmedRecorded: boolean;
+    };
+    expect(out.afterInitial).toBe(false);
+    expect(out.stampCode).toBe(0);
+    expect(out.stampStdout.trim()).toBe("ciRepairRecorded=false");
+    expect(out.afterStamp).toBe(false);
+    expect(out.unconfirmedRecorded).toBe(false);
+
+    // Held item was still stamped, and all 10 diagnosis receipts survived.
+    const after = runStateCli("get", "999");
+    expectSpawnExit(after, 0);
+    const state = JSON.parse(after.stdout.toString()) as {
+      ciActions: Array<{ detail: string }>;
+      held: Array<{ key: string; verifiedSha?: string }>;
+    };
+    expect(state.ciActions).toHaveLength(10);
+    expect(
+      state.ciActions.every((a) => a.detail.startsWith("diagnosis: head ")),
+    ).toBe(true);
+    expect(state.held).toEqual([
+      expect.objectContaining({
+        key: "PRRT_full_test",
+        verifiedSha: repairedHead,
+      }),
+    ]);
   });
 });

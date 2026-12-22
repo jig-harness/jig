@@ -14,10 +14,11 @@ import { join } from "node:path";
 
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
-  completedCheckRunNamesFrom,
+  checkRunCompletionFrom,
   completedStatusNames,
   pendingCheckRunNamesFrom,
   pendingStatusNames,
+  unsettledStatusNames,
 } from "../../../packages/harness/src/skills/drive-pr/lib/status/check-completion.ts";
 import {
   gitCleanEnv,
@@ -109,6 +110,8 @@ describe("what a stall's stop records", () => {
       failingStatusNames: [],
       pendingCheckRunNames: [],
       pendingStatusNames: [],
+      unsettledCheckRunNames: [],
+      unsettledStatusNames: [],
       completedCheckRunNames: ALL_REQUIRED,
       completedStatusNames: [],
     });
@@ -126,6 +129,8 @@ describe("what a stall's stop records", () => {
       failingStatusNames: ["Tests"],
       pendingCheckRunNames: [],
       pendingStatusNames: [],
+      unsettledCheckRunNames: [],
+      unsettledStatusNames: [],
       completedCheckRunNames: ["code-quality-and-build", "Schema gate"],
       completedStatusNames: ["Tests"],
     });
@@ -163,6 +168,8 @@ describe("what a stall's stop records", () => {
       failingStatusNames: [],
       pendingCheckRunNames: [],
       pendingStatusNames: [],
+      unsettledCheckRunNames: [],
+      unsettledStatusNames: [],
       completedCheckRunNames: ["optional-lint", ...ALL_REQUIRED],
       completedStatusNames: [],
     });
@@ -196,6 +203,8 @@ describe("what a stall's stop records", () => {
       failingStatusNames: [],
       pendingCheckRunNames: [],
       pendingStatusNames: [],
+      unsettledCheckRunNames: [],
+      unsettledStatusNames: [],
       completedCheckRunNames: ["code-quality-and-build", "tests"],
       completedStatusNames: [],
     });
@@ -228,6 +237,8 @@ describe("what a stall's stop records", () => {
       failingStatusNames: [],
       pendingCheckRunNames: [],
       pendingStatusNames: [],
+      unsettledCheckRunNames: [],
+      unsettledStatusNames: [],
       completedCheckRunNames: ALL_REQUIRED,
       completedStatusNames: [],
     });
@@ -263,6 +274,8 @@ describe("what a stall's stop records", () => {
       failingStatusNames: [],
       pendingCheckRunNames: [],
       pendingStatusNames: [],
+      unsettledCheckRunNames: [],
+      unsettledStatusNames: [],
       completedCheckRunNames: ALL_REQUIRED,
       completedStatusNames: [],
     });
@@ -271,6 +284,58 @@ describe("what a stall's stop records", () => {
     expect(out.stderr).toContain(
       "could not read local commits against the pull request head",
     );
+  });
+
+  it("keeps the wait ordinary when a completed commit status shares a name with a cancelled or skip-only check run", async () => {
+    const repo = repoAheadOfUpstream("stall-outcome-unsettled-check-run");
+    const out = await stallOutcome(repo.dir, {
+      head: { api: repo.prHead },
+      failingCheckNames: ["tests"],
+      failingCheckRunNames: ["tests"],
+      failingStatusNames: [],
+      pendingCheckRunNames: [],
+      pendingStatusNames: [],
+      unsettledCheckRunNames: ["Schema gate"],
+      unsettledStatusNames: [],
+      completedCheckRunNames: ["code-quality-and-build", "tests"],
+      completedStatusNames: ["Schema gate"],
+    });
+    expect(out.stallFinish).toEqual(HELD);
+    expect(out.stderr).not.toContain("CI hold deadlock");
+  });
+
+  it("keeps the wait ordinary when a completed check run shares a name with an aborted commit status", async () => {
+    const repo = repoAheadOfUpstream("stall-outcome-unsettled-status");
+    const out = await stallOutcome(repo.dir, {
+      head: { api: repo.prHead },
+      failingCheckNames: ["tests"],
+      failingCheckRunNames: ["tests"],
+      failingStatusNames: [],
+      pendingCheckRunNames: [],
+      pendingStatusNames: [],
+      unsettledCheckRunNames: [],
+      unsettledStatusNames: ["schema gate"],
+      completedCheckRunNames: ALL_REQUIRED,
+      completedStatusNames: [],
+    });
+    expect(out.stallFinish).toEqual(HELD);
+    expect(out.stderr).not.toContain("CI hold deadlock");
+  });
+
+  it("fails closed when unsettled check-name lists are absent from the status payload", async () => {
+    const repo = repoAheadOfUpstream("stall-outcome-missing-unsettled");
+    const out = await stallOutcome(repo.dir, {
+      head: { api: repo.prHead },
+      failingCheckNames: ["tests"],
+      failingCheckRunNames: ["tests"],
+      failingStatusNames: [],
+      pendingCheckRunNames: [],
+      pendingStatusNames: [],
+      completedCheckRunNames: ALL_REQUIRED,
+      completedStatusNames: [],
+    });
+    expect(out.stallFinish).toEqual(HELD);
+    expect(out.stderr).not.toContain("CI hold deadlock");
   });
 });
 
@@ -305,17 +370,21 @@ describe("pending and completed check-name extraction", () => {
     expect(pendingCheckRunNamesFrom(pending, false)).toEqual(["dual-app"]);
     expect(pendingCheckRunNamesFrom(pending, true)).toBeNull();
     expect(
-      completedCheckRunNamesFrom(
+      checkRunCompletionFrom(
         own,
         false,
         null,
         new Set(["dual-app", "cancelled-check"]),
         latest,
       ),
-    ).toEqual(["tests"]);
-    expect(
-      completedCheckRunNamesFrom(own, true, null, new Set(), latest),
-    ).toBeNull();
+    ).toEqual({
+      completed: ["tests"],
+      unsettled: ["dual-app", "cancelled-check", "skip-only"],
+    });
+    expect(checkRunCompletionFrom(own, true, null, new Set(), latest)).toEqual({
+      completed: null,
+      unsettled: null,
+    });
   });
 
   it("separates pending, completed, and aborted legacy commit statuses", () => {
@@ -326,8 +395,10 @@ describe("pending and completed check-name extraction", () => {
       { context: "aborted", state: "error", description: "build was aborted" },
     ];
     expect(pendingStatusNames(statuses)).toEqual(["lint"]);
+    expect(unsettledStatusNames(statuses)).toEqual(["lint", "aborted"]);
     expect(completedStatusNames(statuses)).toEqual(["tests", "build"]);
     expect(pendingStatusNames(null)).toBeNull();
+    expect(unsettledStatusNames(null)).toBeNull();
     expect(completedStatusNames(null)).toBeNull();
   });
 });

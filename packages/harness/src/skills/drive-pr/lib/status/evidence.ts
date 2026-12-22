@@ -50,10 +50,12 @@ import {
 import { type ReviewerSticky, reviewerStickyIn } from "./reviewer-sticky.ts";
 export type { ReviewerSticky } from "./reviewer-sticky.ts";
 import {
-  completedCheckRunNamesFrom,
+  checkRunCompletionFrom,
   completedStatusNames,
+  nonSkippedRunsOf,
   pendingCheckRunNamesFrom,
   pendingStatusNames,
+  unsettledStatusNames,
 } from "./check-completion.ts";
 import {
   type CommitStatus,
@@ -426,14 +428,7 @@ function readChecks(
   const failing = (r: CheckRun) =>
     !pending(r) && !absent(r) && !PASSING_CONCLUSIONS.has(r.conclusion ?? "");
   const reading = latestPerName(counted).map((newest) => {
-    const ran = counted
-      .filter(
-        (r) =>
-          r.app === newest.app &&
-          r.name === newest.name &&
-          r.conclusion !== "skipped",
-      )
-      .sort((a, b) => a.id - b.id);
+    const ran = nonSkippedRunsOf(counted, newest);
     const lastRan = ran.at(-1);
     if (lastRan === undefined) return newest;
     // A newer skip looked at nothing, so it never answers a live job, and it
@@ -695,6 +690,10 @@ export interface CiReport {
   pendingCheckRunNames: string[] | null;
   /** Legacy commit-status contexts in state `pending`; `null` when unread. */
   pendingStatusNames: string[] | null;
+  /** Non-reviewer check-run names that are pending, rerunning, cancelled, or skip-only; `null` when unread. */
+  unsettledCheckRunNames: string[] | null;
+  /** Legacy commit-status contexts that are pending or aborted; `null` when unread. */
+  unsettledStatusNames: string[] | null;
   /** Non-reviewer check-run names whose every publisher completed (not pending, cancelled or skip-only); `null` when unread. */
   completedCheckRunNames: string[] | null;
   /** Legacy commit-status contexts that completed (success or failure, neither pending nor aborted); `null` when unread. */
@@ -788,6 +787,15 @@ export async function ciReportFor(
     ...laterPending,
     ...(laterReading?.cancelled.map((r) => r.name) ?? []),
   ]);
+  const runCompletion = checkRunCompletionFrom(
+    ownRuns,
+    runsUnreadable,
+    workflowRuns,
+    unsettled,
+    runsUnreadable
+      ? []
+      : latestPerName(withoutSuperseded(ownRuns, workflowRuns)),
+  );
   const verdict =
     preservedVerdict === "green" ? laterVerdict : preservedVerdict;
   return {
@@ -815,15 +823,9 @@ export async function ciReportFor(
       laterPending,
     ),
     pendingStatusNames: pendingStatusNames(statuses),
-    completedCheckRunNames: completedCheckRunNamesFrom(
-      ownRuns,
-      runsUnreadable,
-      workflowRuns,
-      unsettled,
-      runsUnreadable
-        ? []
-        : latestPerName(withoutSuperseded(ownRuns, workflowRuns)),
-    ),
+    unsettledCheckRunNames: runCompletion.unsettled,
+    unsettledStatusNames: unsettledStatusNames(statuses),
+    completedCheckRunNames: runCompletion.completed,
     completedStatusNames: completedStatusNames(statuses),
     failingRuns: failingRunsOf(runs, workflowRuns, heldIds),
     failingStatuses: failingStatusesOf(statuses),
