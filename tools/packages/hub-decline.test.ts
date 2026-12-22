@@ -317,7 +317,7 @@ test("a new host process with room releases an earlier capacity decline", async 
   expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: id });
 });
 
-test("a pickup decline is not lifted by a review or follow-up ending, and is lifted when a pickup ends", async () => {
+test("a pickup decline is not lifted by a review or follow-up ending, even once the host has total room, and is lifted when a pickup ends", async () => {
   await using offers = await openOffers();
   const { hub, host, scratch } = offers;
   await offers.join();
@@ -328,6 +328,10 @@ test("a pickup decline is not lifted by a review or follow-up ending, and is lif
   const pullWorks = [
     `pull:github.com:${REPO_ID}:41`,
     `pull:github.com:${REPO_ID}:42`,
+  ];
+  const pullOffers = [
+    { round: { task: "review.respond" } },
+    { followup: { merged: "1".repeat(40) } },
   ];
   storeWork(hub, (db) => {
     for (const [workId, item] of [
@@ -350,10 +354,31 @@ test("a pickup decline is not lifted by a review or follow-up ending, and is lif
           nowMs,
         ],
       );
+    for (const [index, workId] of pullWorks.entries()) {
+      const pullOffer = `stage-offer-${index}`;
+      db.run(
+        "INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload) VALUES ('work',?,?,?,?,1,1,'claimed',?,?)",
+        [
+          pullOffer,
+          enrollment.hostId,
+          enrollment.incarnation,
+          workId,
+          nowMs + 60_000,
+          JSON.stringify(pullOffers[index]),
+        ],
+      );
+      db.run(
+        "INSERT INTO attempt_recovery(p,work_id,attempt_no,offer_id,grant_rev) VALUES ('work',?,1,?,1)",
+        [workId, pullOffer],
+      );
+    }
   });
+  // Every slot runs work, so the decline is recorded without total room. The
+  // pickup stage still has room for one more, so ending a review or a
+  // follow-up gives the host total room for a pickup and nothing else.
   expect(
     await status(offers, 1, 3, [], undefined, {
-      stageSlots: { pickup: 1, repair: 3, followup: 3, review: 3 },
+      stageSlots: { pickup: 2, repair: 0, followup: 1, review: 1 },
     }),
   ).toMatchObject({ status: 200 });
   expect(await decline(offers, offerId, "no-capacity")).toMatchObject({

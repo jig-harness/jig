@@ -17,6 +17,7 @@ import {
   HOST_STAGES,
   type HostStage,
   openAttemptStages,
+  stageOfAttempt,
 } from "./host-stages.ts";
 import { declinedHosts } from "./offer-declines.ts";
 import { claimable, type PendingOffer } from "./offers.ts";
@@ -34,6 +35,8 @@ export interface HostLoad {
   readonly waiting: number;
   /** Its attempts for which no proposal has been recorded, by stage. */
   readonly stageRunning: Readonly<Record<HostStage, number>>;
+  /** The offers to it that it may still claim, by stage. */
+  readonly stageWaiting: Readonly<Record<HostStage, number>>;
   /** The usable slots of a present host, or its legacy degraded sample. */
   readonly capacity:
     | Pick<
@@ -101,6 +104,7 @@ function loadOf(
     sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
       WHERE p='work' AND host_id=${hostId} AND status='pending' AND expires_ms>${nowMs}`,
   );
+  const waiting = pending.filter((offer) => claimable(db, offer, nowMs));
   return {
     ready: hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
     held: attempts.held,
@@ -108,7 +112,15 @@ function loadOf(
     stageRunning: Object.fromEntries(
       HOST_STAGES.map((stage) => [stage, attempts.stages[stage].running]),
     ) as Record<HostStage, number>,
-    waiting: pending.filter((offer) => claimable(db, offer, nowMs)).length,
+    waiting: waiting.length,
+    stageWaiting: Object.fromEntries(
+      HOST_STAGES.map((stage) => [
+        stage,
+        waiting.filter(
+          (offer) => stageOfAttempt(offer.work_id, offer.payload) === stage,
+        ).length,
+      ]),
+    ) as Record<HostStage, number>,
     capacity: reportedCapacity(db, host, nowMs, askedAtMs),
   };
 }

@@ -1,5 +1,6 @@
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
+import type { HostStage } from "./host-stages.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
@@ -80,6 +81,8 @@ export interface PickupRecord {
   readonly offerId?: string;
   /** Work could be offered except that no serving host could take it. */
   readonly waitingForHost?: true;
+  /** The stage no serving host had room for. */
+  readonly waitingStage?: HostStage;
   /** Why the issue is not offered. */
   readonly waiting?: Pick<WaitingItem, "status" | "reasons" | "nextDeadlineMs">;
 }

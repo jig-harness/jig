@@ -61,12 +61,12 @@ export function hostChoice(storage: Storage, nowMs: number) {
       running: 0,
       waiting: 0,
       stageRunning: { pickup: 0, repair: 0, followup: 0, review: 0 },
+      stageWaiting: { pickup: 0, repair: 0, followup: 0, review: 0 },
       capacity: undefined,
     };
   const free = (host: StoredEnrollment, stage?: HostStage) => {
-    const { capacity, held, running, waiting, stageRunning } = loadOf(
-      host.hostId,
-    );
+    const { capacity, held, running, waiting, stageRunning, stageWaiting } =
+      loadOf(host.hostId);
     const enrolledFree = host.totalSlots - held;
     // Claims since the sample also use the reported room. A pause or a
     // completely exhausted host reports zero until its next update.
@@ -81,7 +81,8 @@ export function hostChoice(storage: Storage, nowMs: number) {
     if (stage === undefined || capacity?.stageSlots === undefined) return total;
     const reported = capacity.stageSlots[stage];
     if (reported === undefined) return total;
-    const stageFree = reported - (stageRunning[stage] ?? 0);
+    const stageFree =
+      reported - (stageRunning[stage] ?? 0) - (stageWaiting[stage] ?? 0);
     return Math.min(total, stageFree);
   };
   const servingRepo = (repo: string) =>

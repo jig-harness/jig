@@ -582,6 +582,26 @@ test("a pickup waits when every host has reached its pickup cap, and starts once
   });
 });
 
+test("an offer a host may still claim takes the room of its stage", async () => {
+  const { offers, hosts, idOf } = await twoHosts(SCOPE, 3);
+  await using _offers = offers;
+  const [first, second] = hosts;
+  if (!first || !second) throw new Error("two hosts");
+  for (const { feed } of hosts) await feed.poll(null);
+  await reportCapacity({ ...offers, host: first.host }, 3, [], 1, {
+    usableSlots: 3,
+    stageSlots: { pickup: 1, repair: 3, followup: 3, review: 3 },
+  });
+  await reportCapacity({ ...offers, host: second.host }, 0, [], 1, {
+    usableSlots: 0,
+    stageSlots: { pickup: 0, repair: 0, followup: 0, review: 0 },
+  });
+  expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: idOf(first) });
+  await expect(
+    offers.dispatch({ repo: REPO, number: "13" }),
+  ).rejects.toMatchObject({ code: "hosts-busy" });
+});
+
 async function reportCapacity(
   { hub, scratch, host }: Awaited<ReturnType<typeof openOffers>>,
   availableSlots: number,

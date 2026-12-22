@@ -87,7 +87,14 @@ function keptOf(
   const kept = keptPickup(candidate.issue, item, wait, refusal);
   return [
     waitingForHost
-      ? { ...kept, record: { ...kept.record, waitingForHost: true as const } }
+      ? {
+          ...kept,
+          record: {
+            ...kept.record,
+            waitingForHost: true as const,
+            waitingStage: "pickup" as const,
+          },
+        }
       : kept,
   ];
 }

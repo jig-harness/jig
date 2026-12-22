@@ -592,8 +592,9 @@ reported total room for every stage. These slots
 are the most attempts the Hub gives such a host at once; a host that should
 take more joins again with more. A host that has not asked for its feed in the
 last two minutes is passed over too, so work does not wait on a host that went
-away. A single host is offered every issue and claims each as it can. Among
-the rest the Hub prefers, for a repair round or a follow-up, the host of the
+away. A single host whose process does not report its room is offered every
+issue and claims each as it can; a single host that reports its room needs a
+free slot for the work's stage as well. Among the rest the Hub prefers, for a repair round or a follow-up, the host of the
 pull request's last attempt, or of the attempt that opened it, and otherwise
 the host with the most free room for that stage. It chooses in the same turn as it records
 the offer, so two offers never take one slot.

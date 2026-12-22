@@ -13,7 +13,7 @@ import {
 } from "./runner-choice.ts";
 
 /** The stages a host may report room for, and an offer may ask for. */
-export const RUNNER_STAGES: readonly RunnerStage[] = [
+const RUNNER_STAGES: readonly RunnerStage[] = [
   "pickup",
   "repair",
   "followup",
@@ -141,7 +141,8 @@ export function openSeats(
 
   /** Usable slots for each stage under the runners' stages, stage caps,
    * account limits, the host's limit and memory room. Running attempts of a
-   * stage are counted in its room, so the Hub takes them off. */
+   * stage are counted in its room, so the Hub takes them off; attempts of
+   * other stages take theirs from the runners they run on and the host. */
   function allStageSlots(): Readonly<Record<RunnerStage, number>> {
     const able = enabled.filter(isUsable);
     const byMemory = memory?.agents();
@@ -150,16 +151,21 @@ export function openSeats(
       RUNNER_STAGES.map((stage) => {
         const usable = able
           .filter((runner) => servesStage(runner, stage))
-          .reduce(
-            (sum, runner) =>
-              sum +
-              Math.min(runner.slots, runner.stageCaps?.[stage] ?? runner.slots),
-            0,
-          );
+          .reduce((sum, runner) => {
+            const here = atStage(runner, stage);
+            const slotsFree = runner.slots - (running.get(runner) ?? 0);
+            const capFree = (runner.stageCaps?.[stage] ?? runner.slots) - here;
+            return sum + here + Math.max(0, Math.min(slotsFree, capFree));
+          }, 0);
         const inUse = runners
           .filter((runner) => !able.includes(runner))
           .reduce((sum, runner) => sum + atStage(runner, stage), 0);
-        return [stage, Math.min(cap, usable + inUse)];
+        const ofStage = runners.reduce(
+          (sum, runner) => sum + atStage(runner, stage),
+          0,
+        );
+        const hostRoom = Math.max(0, cap - (agents() - ofStage));
+        return [stage, Math.min(hostRoom, usable + inUse)];
       }),
     ) as Record<RunnerStage, number>;
   }

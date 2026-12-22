@@ -76,7 +76,7 @@ describe("a host that keeps memory free", () => {
     expect(seats.take()).toBeUndefined();
     expect(seats.capacity()).toEqual({
       usableSlots: 1,
-      stageSlots: { pickup: 1, repair: 1, followup: 1, review: 1 },
+      stageSlots: { pickup: 1, repair: 0, followup: 0, review: 0 },
       limitedBy: "load",
     });
     expect(seats.open()).toBe("");
@@ -94,7 +94,7 @@ describe("a host that keeps memory free", () => {
     expect(seats.take()).toBeUndefined();
     expect(seats.capacity()).toEqual({
       usableSlots: 4,
-      stageSlots: { pickup: 4, repair: 4, followup: 4, review: 4 },
+      stageSlots: { pickup: 4, repair: 0, followup: 0, review: 0 },
       limitedBy: "load",
     });
     // A later reading that still shows their memory free raises nothing
@@ -105,7 +105,7 @@ describe("a host that keeps memory free", () => {
     seats.recount();
     expect(seats.capacity()).toEqual({
       usableSlots: 4,
-      stageSlots: { pickup: 4, repair: 4, followup: 4, review: 4 },
+      stageSlots: { pickup: 4, repair: 0, followup: 0, review: 0 },
       limitedBy: "load",
     });
     // They use it now, and an agent that ends gives its memory back.
@@ -137,7 +137,7 @@ describe("a host that keeps memory free", () => {
       seats.recount();
     expect(seats.capacity()).toEqual({
       usableSlots: 2,
-      stageSlots: { pickup: 2, repair: 2, followup: 2, review: 2 },
+      stageSlots: { pickup: 2, repair: 1, followup: 1, review: 1 },
       limitedBy: "load",
     });
     seats.take()?.started();
@@ -212,7 +212,7 @@ describe("a host that keeps memory free", () => {
     expect(seats.take()).toBeUndefined();
     expect(seats.capacity()).toEqual({
       usableSlots: 2,
-      stageSlots: { pickup: 2, repair: 2, followup: 2, review: 2 },
+      stageSlots: { pickup: 2, repair: 0, followup: 0, review: 0 },
       limitedBy: "load",
     });
     expect(seats.counts().activeAttempts).toBe(2);
@@ -220,7 +220,7 @@ describe("a host that keeps memory free", () => {
     seats.recount();
     expect(seats.capacity()).toEqual({
       usableSlots: 1,
-      stageSlots: { pickup: 1, repair: 1, followup: 1, review: 1 },
+      stageSlots: { pickup: 1, repair: 0, followup: 0, review: 0 },
       limitedBy: "load",
     });
   });
@@ -230,14 +230,14 @@ describe("a host that keeps memory free", () => {
     seats.take()?.started();
     expect(seats.capacity()).toEqual({
       usableSlots: 8,
-      stageSlots: { pickup: 8, repair: 8, followup: 8, review: 8 },
+      stageSlots: { pickup: 8, repair: 7, followup: 7, review: 7 },
     });
     now.ms = WARM_MS;
     now.reading = { freeBytes: 3 * GIB };
     seats.recount();
     expect(seats.capacity()).toEqual({
       usableSlots: 2,
-      stageSlots: { pickup: 2, repair: 2, followup: 2, review: 2 },
+      stageSlots: { pickup: 2, repair: 1, followup: 1, review: 1 },
       limitedBy: "load",
     });
     now.ms = RAISE_MS * 2;
@@ -246,7 +246,7 @@ describe("a host that keeps memory free", () => {
     seats.recount();
     expect(seats.capacity()).toEqual({
       usableSlots: 2,
-      stageSlots: { pickup: 2, repair: 2, followup: 2, review: 2 },
+      stageSlots: { pickup: 2, repair: 1, followup: 1, review: 1 },
       limitedBy: "load",
     });
     expect(
@@ -264,7 +264,7 @@ describe("a host that keeps memory free", () => {
     expect(seats.take()).toBeDefined();
     expect(seats.capacity()).toEqual({
       usableSlots: 4,
-      stageSlots: { pickup: 4, repair: 4, followup: 4, review: 4 },
+      stageSlots: { pickup: 4, repair: 3, followup: 3, review: 3 },
     });
   });
 });

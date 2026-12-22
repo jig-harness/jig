@@ -107,7 +107,6 @@ interface Decline {
   readonly stageSlots?: number;
   readonly stageHeld?: number;
   readonly stageRunning?: number;
-  readonly stageStartable?: boolean;
   readonly walls: ReturnType<typeof accountWalls>;
 }
 
@@ -183,7 +182,6 @@ function markDeclined(tx: Queries, input: DeclineInput, payload: string) {
           stageSlots,
           stageHeld: stageCounts.held,
           stageRunning: stageCounts.running,
-          stageStartable: canStartStage(sample, open, stage),
         }),
     walls: reason === "account-wall" ? accountWalls(tx, workId, sample) : [],
   };
@@ -262,6 +260,32 @@ interface Timing {
   readonly repeated: boolean;
 }
 
+/** Whether a decline for lack of room for its stage no longer holds: the
+ * host can start that stage, and its stage room grew, its process was replaced
+ * or an attempt of that stage ended. Undefined when either the decline or the
+ * host's latest sample has no room by stage. */
+function stageRoomReturned(
+  db: Queries,
+  host: Host,
+  priorBoot: string,
+  decline: Decline,
+  sample: ReturnType<typeof latestHostSample>,
+): boolean | undefined {
+  const { stage, stageSlots } = decline;
+  if (stage === undefined || stageSlots === undefined) return undefined;
+  const reported = sample?.stageSlots?.[stage];
+  if (reported === undefined) return undefined;
+  const open = openAttemptStages(db, host.hostId);
+  if (!canStartStage(sample, open, stage)) return false;
+  const now = open.stages[stage];
+  return (
+    reported > stageSlots ||
+    host.boot !== priorBoot ||
+    now.running < (decline.stageRunning ?? now.running) ||
+    now.held < (decline.stageHeld ?? now.held)
+  );
+}
+
 function lifted(
   db: Queries,
   host: Host,
@@ -272,30 +296,13 @@ function lifted(
 ) {
   const sample = latestHostSample(db, host);
   switch (decline.reason) {
-    case "no-capacity": {
-      if (
-        decline.stage !== undefined &&
-        decline.stageSlots !== undefined &&
-        decline.stageStartable !== undefined &&
-        sample?.stageSlots?.[decline.stage] !== undefined
-      ) {
-        const open = openAttemptStages(db, host.hostId);
-        if (!canStartStage(sample, open, decline.stage)) return false;
-        if (!decline.stageStartable) return true;
-        const now = open.stages[decline.stage];
-        return (
-          (sample.stageSlots[decline.stage] ?? 0) > decline.stageSlots ||
-          host.boot !== priorBoot ||
-          now.running < (decline.stageRunning ?? now.running) ||
-          now.held < (decline.stageHeld ?? now.held)
-        );
-      }
+    case "no-capacity":
       return (
-        capacity(sample) > decline.slots ||
-        (host.boot !== priorBoot && (sample?.availableSlots ?? 0) > 0) ||
-        attempts(db, host.hostId) < decline.held
+        stageRoomReturned(db, host, priorBoot, decline, sample) ??
+        (capacity(sample) > decline.slots ||
+          (host.boot !== priorBoot && (sample?.availableSlots ?? 0) > 0) ||
+          attempts(db, host.hostId) < decline.held)
       );
-    }
     case "draining":
       return (
         sample !== undefined &&

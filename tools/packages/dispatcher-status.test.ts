@@ -3,9 +3,14 @@
 import { describe, expect, test } from "bun:test";
 import type { HostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
-import type { HostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import {
+  type HostHub,
+  hostHub,
+} from "../../packages/dispatcher/src/host/hub.ts";
 import { statusReport } from "../../packages/dispatcher/src/host/status.ts";
 import { hubResults } from "../../packages/dispatcher/src/publisher/results.ts";
+import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
+import { isHostStatusRequest } from "../../packages/protocol/src/contract/entry.ts";
 import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
 import type {
   HostClock,
@@ -13,6 +18,11 @@ import type {
   HubClient,
 } from "../../packages/protocol/src/hub-client.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+} from "./hub-enrollment-fixture.ts";
 
 describe("what the host says of its slots", () => {
   test("is said again when the Hub refused it while the grant changed", async () => {
@@ -172,6 +182,72 @@ test("a host reports usable room for every stage after stages, caps and its limi
     stageSlots: { pickup: 0, repair: 0, followup: 0, review: 0 },
   });
   ending.abort();
+});
+
+test("a stage has no room while other stages fill the runners that serve it", () => {
+  const runner = {
+    name: "claude",
+    kind: "claude",
+    model: "claude-sonnet",
+    procedure: "do-item",
+    minutes: 45,
+    slots: 1,
+  } as const;
+  const seats = openSeats(
+    {
+      runners: [
+        { ...runner, stages: ["pickup", "repair"] },
+        { ...runner, name: "reviewer", stages: ["review"] },
+      ],
+      limit: 9,
+    },
+    () => true,
+    () => undefined,
+  );
+  expect(seats.take(undefined, { stage: "repair" })?.runner().name).toBe(
+    "claude",
+  );
+  expect(seats.take(undefined, { stage: "pickup" })).toBeUndefined();
+  // The repair counts in its own room, and leaves none for a pickup.
+  expect(seats.stageSlots()).toEqual({
+    pickup: 0,
+    repair: 1,
+    followup: 0,
+    review: 1,
+  });
+});
+
+test("a Hub before the room by stage still gets the total room", async () => {
+  using scratch = enrollmentScratch();
+  const tried: object[] = [];
+  await using hub = await openHub(scratch, "old-stage-room", {
+    status: (handle) => (input) => {
+      if (!isHostStatusRequest(input.message))
+        throw new Error("invalid sample");
+      const { payload } = input.message;
+      tried.push(payload);
+      if ("stageSlots" in payload) throw new RequestRefusal("invalid-request");
+      return handle(input);
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  await client.status({
+    hostSampleSeq: 1,
+    sampledAtMs: scratch.clock.now(),
+    availableSlots: 1,
+    activeAttempts: 0,
+    degraded: false,
+    usableSlots: 1,
+    limitedBy: "accounts",
+    stageSlots: { pickup: 1, repair: 1, followup: 0, review: 0 },
+    accountBudgets: [],
+  });
+  expect(tried).toHaveLength(2);
+  expect(tried.at(-1)).not.toHaveProperty("stageSlots");
+  expect(tried.at(-1)).toMatchObject({ usableSlots: 1, limitedBy: "accounts" });
+  expect(client.acceptsExecutionPlace()).toBe(true);
 });
 
 test.each(["refused", "held already"])(
