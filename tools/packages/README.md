@@ -212,8 +212,7 @@ transport records each call's caller, budget and cost, and `node:net`, because
 it passes an isolated agent's connections on to its model, with `node:http` and
 `node:https`, because it adds Codex's sign-in to them; `@jig/dispatcher`
 may import `node:child_process`, because it starts the harness, git, gh and the
-package manager of an attempt's repository, `node:async_hooks` for the shared
-repository command runner's async-local context, `bun:sqlite`, because a locked
+package manager of an attempt's repository, `bun:sqlite`, because a locked
 database file keeps a second dispatcher out, and `node:net`, because it passes
 that package manager's connections on to the public registry; and `@jig/hub` may import `node:net`, because it holds its listening sockets from before the
 recovery fence moves), a

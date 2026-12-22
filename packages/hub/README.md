@@ -3453,8 +3453,9 @@ and the same applied effect is never reserved again. A repair round gets one
 launch, one push to the branch of its pull request and one reply to each thread
 it was offered, which it may also resolve after the reply. The follow-up of a
 merge gets one launch, and pushes nothing. With a recorded proposal it may write
-to the issue of that merge: comment once, close it or leave it waiting for an
-operator step once, and file one issue for each title. The Hub refuses every other kind of effect. A pull request needs a settled push of its
+to the issue of that merge: comment once, explain an owed operator step once,
+close or park the issue, and file one issue for each title. The Hub refuses
+every other kind of effect. A pull request needs a settled push of its
 branch. Its proof names the repository, both branches and the head commit, and
 the Hub compares them with the reservation and that push. An attempt pushes to, and opens a pull request
 from, only a branch that it claimed. The Hub does not yet store the repository
