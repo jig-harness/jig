@@ -494,6 +494,29 @@ describe("followup.ts with repository arms", () => {
     expect((JSON.parse(checked.stdout) as Row).verdict).toBe("owed");
   });
 
+  test("a check command through a mise shim runs under the integration branch's mise.toml", () => {
+    const root = integrated(
+      [
+        "followup:",
+        "  arms:",
+        "    - id: ledger",
+        `      check_command: ${yamlCheck("mise")}`,
+        "",
+      ].join("\n"),
+      { "mise.toml": '[tools]\nbun = "latest"\n' },
+    );
+    expectSpawnExit(runScript(root, ["arms"]), 0, "arms");
+    const checked = runScript(root, ["check", "ledger"], {
+      MISE_TRUSTED_CONFIG_PATHS: join(root, "elsewhere"),
+    });
+    expectSpawnExit(checked, 0);
+    const verdict = JSON.parse(checked.stdout) as Row;
+    expect({ verdict: verdict.verdict, evidence: verdict.evidence }).toEqual({
+      verdict: "owed",
+      evidence: expect.stringContaining("tokens: none"),
+    });
+  });
+
   test("record, check and settle replan against the declaration as it stands", () => {
     const instructionsOnly = [
       "followup:",

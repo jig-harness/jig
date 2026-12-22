@@ -86,7 +86,7 @@ none), and is settled under the same rules as the core arms. It runs one of:
 | Form | What runs | Read from |
 |---|---|---|
 | `instructions` | An instructions (prompt) file the agent carries out | The integration branch, never the pull request's tree, so a pull request cannot rewrite the arm that follows it up |
-| `check_command` | A read-only command: the merge facts as JSON on standard input, one verdict JSON on standard output; the script records it | The integration branch's configuration; it runs without the tracker and forge tokens, within a time and output limit, and anything but a verdict is recorded unread, never not owed |
+| `check_command` | A read-only command: the merge facts as JSON on standard input, one verdict JSON on standard output; the script records it | The integration branch's configuration; it runs from a copy of that branch's files whose mise configuration it trusts, without the tracker and forge tokens, within a time and output limit, and anything but a verdict is recorded unread, never not owed |
 | `skill` | A skill's slash command, from the repository, the user's home or an installed plugin; a preview runs none | Wherever the skill is installed |
 
 An arm may pair an instructions file with a check command. No repository

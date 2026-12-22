@@ -22,8 +22,14 @@
  * The caller reads the exit code and the output; what they mean is the
  * caller's contract (a preflight's exit 3, a facet store's JSON).
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { delimiter, join, resolve } from "node:path";
 import { registerCleanup } from "./cleanup.ts";
 import { OVERLAY_RELPATH, isMapping, jigHome } from "./config-layers.ts";
 import { remoteName } from "./consumer.ts";
@@ -107,6 +113,12 @@ export interface RepoCommand {
   timeoutSec: number;
   /** How a reason names it, such as `do_item.preflight_command`. */
   name: string;
+  /**
+   * `cwd` is a `withPolicyTree` copy of the base branch's files, which the
+   * repository already trusts: the command trusts the copy's mise
+   * configuration on its behalf, as the repository's own checkout does.
+   */
+  policyTree?: boolean;
 }
 
 /** The environment a repository's command runs in. */
@@ -121,6 +133,31 @@ export function scrubbedEnv(
   return out;
 }
 
+/** The mise setting naming the directories whose configuration is trusted. */
+const MISE_TRUSTED = "MISE_TRUSTED_CONFIG_PATHS";
+
+/**
+ * The environment `spec` runs in: `scrubbedEnv`, and for a command in a
+ * policy tree the tree added to `MISE_TRUSTED`. mise compares a
+ * configuration file's resolved path, so the tree is named resolved too.
+ */
+function commandEnv(spec: RepoCommand): Record<string, string | undefined> {
+  const env = scrubbedEnv();
+  if (spec.policyTree !== true) return env;
+  const real = attempt("unreadable", "the copy's directory", () =>
+    realpathSync(spec.cwd),
+  );
+  const tree = real.ok ? real.value : resolve(spec.cwd);
+  const trusted = env[MISE_TRUSTED];
+  return {
+    ...env,
+    [MISE_TRUSTED]:
+      trusted === undefined || trusted === ""
+        ? tree
+        : `${trusted}${delimiter}${tree}`,
+  };
+}
+
 /** Run a repository's command and read how it ended. */
 export async function runRepoCommand(
   spec: RepoCommand,
@@ -131,7 +168,7 @@ export async function runRepoCommand(
       : ["sh", "-c", spec.command];
   const result = await run(argv, {
     cwd: spec.cwd,
-    env: scrubbedEnv(),
+    env: commandEnv(spec),
     timeoutSec: spec.timeoutSec,
     maxBufferBytes: MAX_OUTPUT_BYTES,
     ...(spec.stdin === undefined ? {} : { stdin: spec.stdin }),
