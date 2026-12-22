@@ -62,6 +62,12 @@ export function readHostLoad(
   };
 }
 
+/**
+ * The load one run adds when `LOCK_RUN_COST` is unset, and the conservative
+ * floor for a fresh holder that recorded no cost of its own.
+ */
+export const DEFAULT_RUN_COST = 4;
+
 /** How much of the host one more run may take. */
 export interface AdmissionPolicy {
   /** The share of the cores the predicted load must stay under. */
@@ -72,10 +78,14 @@ export interface AdmissionPolicy {
   minAvailableBytes: number;
 }
 
-/** The runs already admitted: how many, and how many started too recently for the load average to show. */
+/**
+ * The runs already admitted: how many, and the recorded load cost of each run
+ * started too recently for the load average to show (`null` when an older
+ * holder recorded none).
+ */
 export interface Running {
   count: number;
-  fresh: number;
+  freshCosts: readonly (number | null)[];
 }
 
 export type Admission =
@@ -84,10 +94,11 @@ export type Admission =
 
 /**
  * Whether one more run fits. The first run always does, so a queue always
- * moves. Otherwise the predicted load (the one-minute average, plus one
- * run's cost for each run started too recently for the average to show)
- * with one more run's cost on top must stay under the cores times the
- * target, and the available memory must stay above the floor.
+ * moves. Otherwise the predicted load (the one-minute average, plus each
+ * recently started run's own cost, falling back conservatively to at least
+ * `DEFAULT_RUN_COST` and `policy.runCost` when a holder recorded none) with
+ * one more run's cost on top must stay under the cores times the target, and
+ * the available memory must stay above the floor.
  */
 export function roomForOneMore(
   host: HostLoad,
@@ -97,8 +108,14 @@ export function roomForOneMore(
   if (running.count === 0)
     return { admit: true, reason: "no run holds a slot" };
   const limit = host.cores * policy.targetUtilization;
-  const predicted =
-    host.load1 === null ? null : host.load1 + policy.runCost * running.fresh;
+  const unknownCost = Math.max(DEFAULT_RUN_COST, policy.runCost);
+  const freshLoad = running.freshCosts.reduce<number>(
+    (sum, cost) =>
+      sum +
+      (cost !== null && Number.isFinite(cost) && cost > 0 ? cost : unknownCost),
+    0,
+  );
+  const predicted = host.load1 === null ? null : host.load1 + freshLoad;
   if (predicted !== null && predicted + policy.runCost > limit)
     return {
       admit: false,

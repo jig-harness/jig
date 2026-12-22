@@ -12,6 +12,7 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -177,6 +178,168 @@ test("with the predicted load above the target a run waits beside free slots, na
   });
   expectSpawnExit(first, 0);
   expect(first.stdout.trim()).toBe("ran");
+});
+
+test("mixed-cost runs sum each fresh holder's own cost and fall back conservatively for older holders", async () => {
+  const fourCoreIdle = JSON.stringify({
+    load1: 0,
+    cores: 4,
+    availableBytes: 2 ** 40,
+  });
+  const eightCoreIdle = JSON.stringify({
+    load1: 0,
+    cores: 8,
+    availableBytes: 2 ** 40,
+  });
+  const sixteenCoreIdle = JSON.stringify({
+    load1: 0,
+    cores: 16,
+    availableBytes: 2 ** 40,
+  });
+
+  // 1. A just-started full run (cost 4) blocks a discounted one-file run (0.25)
+  // on an idle 4-core host (limit 3.4): 0 + 4 + 0.25 > 3.4.
+  const fullLog = join(scratch, "mixed-full.log"),
+    fullGate = join(scratch, "mixed-full.gate");
+  appendFileSync(fullLog, "");
+  const fullHolder = spawn([process.execPath, "-e", barrier, "full"], {
+    LOCK_NAME: "mixed-full",
+    LOCK_SLOTS: "4",
+    LOCK_RUN_COST: "4",
+    PROBE: fourCoreIdle,
+    LOG: fullLog,
+    GATE: fullGate,
+  });
+  try {
+    await until(
+      () => readFileSync(fullLog, "utf8").includes("ENTER full"),
+      "full holder to enter",
+    );
+    const small = await run([process.execPath, "-e", "console.log('ran')"], {
+      LOCK_NAME: "mixed-full",
+      LOCK_SLOTS: "4",
+      LOCK_RUN_COST: "0.25",
+      LOCK_TIMEOUT: "1",
+      PROBE: fourCoreIdle,
+    });
+    expectSpawnExit(small, 3);
+    expect(small.stderr).toContain(
+      "predicted load 4.0 + 0.25 for one more run exceeds 3.4",
+    );
+  } finally {
+    appendFileSync(fullGate, "");
+    await expectSpawnExited(fullHolder, 0, "full holder");
+  }
+  expect(leftovers("mixed-full")).toEqual([]);
+
+  // 2. Inverse: two fresh small holders (0.25 each) do not block a full run (4)
+  // on an idle 8-core host (limit 6.8): 0 + 0.5 + 4 <= 6.8.
+  const smallLog = join(scratch, "mixed-small.log"),
+    smallGate = join(scratch, "mixed-small.gate");
+  appendFileSync(smallLog, "");
+  const smallHolders = ["S1", "S2"].map((id) =>
+    spawn([process.execPath, "-e", barrier, id], {
+      LOCK_NAME: "mixed-small",
+      LOCK_SLOTS: "4",
+      LOCK_RUN_COST: "0.25",
+      PROBE: eightCoreIdle,
+      LOG: smallLog,
+      GATE: smallGate,
+    }),
+  );
+  try {
+    await until(
+      () => (readFileSync(smallLog, "utf8").match(/ENTER/g)?.length ?? 0) === 2,
+      "two small holders to enter",
+    );
+    const full = await run([process.execPath, "-e", "console.log('ran')"], {
+      LOCK_NAME: "mixed-small",
+      LOCK_SLOTS: "4",
+      LOCK_RUN_COST: "4",
+      LOCK_TIMEOUT: "2",
+      PROBE: eightCoreIdle,
+    });
+    expectSpawnExit(full, 0);
+    expect(full.stdout.trim()).toBe("ran");
+  } finally {
+    appendFileSync(smallGate, "");
+    await Promise.all(
+      smallHolders.map((c, i) => expectSpawnExited(c, 0, `small holder ${i}`)),
+    );
+  }
+  expect(leftovers("mixed-small")).toEqual([]);
+
+  // 3. An older holder without a recorded cost falls back conservatively to at
+  // least the default cost (4) for a discounted caller, and to the caller's
+  // own cost when higher (8).
+  hold(lockFile("older-cost"));
+  try {
+    writeFileSync(
+      `${lockFile("older-cost")}.holder`,
+      JSON.stringify({
+        hostId: "",
+        host: "",
+        bootId: "",
+        pid: process.pid,
+        start: "",
+        workspace: scratch,
+      }),
+    );
+    const small = await run([process.execPath, "-e", ""], {
+      LOCK_NAME: "older-cost",
+      LOCK_SLOTS: "4",
+      LOCK_RUN_COST: "0.25",
+      LOCK_TIMEOUT: "1",
+      PROBE: fourCoreIdle,
+    });
+    expectSpawnExit(small, 3);
+    expect(small.stderr).toContain(
+      "predicted load 4.0 + 0.25 for one more run exceeds 3.4",
+    );
+
+    const heavy = await run([process.execPath, "-e", ""], {
+      LOCK_NAME: "older-cost",
+      LOCK_SLOTS: "4",
+      LOCK_RUN_COST: "8",
+      LOCK_TIMEOUT: "1",
+      PROBE: sixteenCoreIdle,
+    });
+    expectSpawnExit(heavy, 3);
+    expect(heavy.stderr).toContain(
+      "predicted load 8.0 + 8 for one more run exceeds 13.6",
+    );
+
+    // A stale `.holder` written before the lock symlink is ignored even if it
+    // carries a small cost, so it still falls back conservatively to 4.
+    writeFileSync(
+      `${lockFile("older-cost")}.holder`,
+      JSON.stringify({
+        hostId: "",
+        host: "",
+        bootId: "",
+        pid: process.pid,
+        start: "",
+        workspace: scratch,
+        runCost: 0.25,
+      }),
+    );
+    const earlier = new Date(Date.now() - 60_000);
+    utimesSync(`${lockFile("older-cost")}.holder`, earlier, earlier);
+    const afterStale = await run([process.execPath, "-e", ""], {
+      LOCK_NAME: "older-cost",
+      LOCK_SLOTS: "4",
+      LOCK_RUN_COST: "0.25",
+      LOCK_TIMEOUT: "1",
+      PROBE: fourCoreIdle,
+    });
+    expectSpawnExit(afterStale, 3);
+    expect(afterStale.stderr).toContain(
+      "predicted load 4.0 + 0.25 for one more run exceeds 3.4",
+    );
+  } finally {
+    rmSync(`${lockFile("older-cost")}.holder`, { force: true });
+    rmSync(lockFile("older-cost"), { force: true });
+  }
 });
 
 test("a load reading that fails admits, so the slot ceiling decides", async () => {

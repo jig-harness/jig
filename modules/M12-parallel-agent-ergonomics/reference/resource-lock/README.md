@@ -71,10 +71,13 @@ Slots 1 and up are `jig-lock.<name>-slot-<n>`, each the same atomic
 process-id lock. A waiter takes a free slot 0 at once. For any other slot it
 first asks whether the machine has room for one more run:
 
-- the **predicted load**, the one-minute load average plus `LOCK_RUN_COST`
-  for each run that took its slot in the last minute (the average has not
-  caught up with those yet), plus one more run's cost, must stay under the
-  cores times `LOCK_TARGET_UTIL`;
+- the **predicted load**, the one-minute load average plus the recorded
+  `LOCK_RUN_COST` of each run that took its slot in the last minute (the
+  average has not caught up with those yet; a holder from an earlier version
+  that recorded no cost falls back conservatively to the greater of the
+  default `4` and the arriving run's `LOCK_RUN_COST`), plus the arriving
+  run's own `LOCK_RUN_COST`, must stay under the cores times
+  `LOCK_TARGET_UTIL`;
 - the **available memory** must stay above `LOCK_MIN_MEM_GB`;
 - the **first run** is always admitted, so the queue always moves.
 
@@ -147,7 +150,8 @@ reclaimer, so a crash can never wedge recovery.
 Process-id reuse is told apart by the holder's
 [process identity](../../../../GLOSSARY.md) (its host, its boot, its process id
 and its start time), which a holder writes beside the lock, in
-`<lock>.holder`, once it holds it, and removes before it releases. The lock
+`<lock>.holder` (along with its working directory and declared `LOCK_RUN_COST`),
+once it holds it, and removes before it releases. The lock
 itself still names only the process id, so a wrapper from an earlier version
 excludes this one as before. When the lock's process id answers, a contender
 reads the start time of the process that has it now, and a lock whose process

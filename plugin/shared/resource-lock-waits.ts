@@ -3,11 +3,23 @@
  * the lock's signal handling so a reader can import them without taking on
  * the lock's process-wide handlers. Older lock readers still read the identity.
  */
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   decodeIdentity,
+  legacyIdentity,
   ownIdentity,
   type ProcessIdentity,
 } from "./liveness.ts";
@@ -17,6 +29,9 @@ import { isMapping } from "./config-layers.ts";
 
 /** The most slots a lock has, and so the slots an exclusive holder takes. */
 export const MAX_SLOTS = 64;
+
+/** The largest `LOCK_RUN_COST` a holder may declare or record. */
+export const MAX_RUN_COST = 4096;
 
 /**
  * Whether `candidate` names `lockName` itself (slot 0) or one of its numbered
@@ -75,11 +90,12 @@ function readAnnouncement(path: string): string | null {
   }
 }
 
-/** Read identity and optional workspace from a bounded, nonblocking metadata file. */
+/** Read identity, optional workspace and optional run cost from a bounded, nonblocking metadata file. */
 export function readLockMetadata(path: string): {
   identity: ProcessIdentity;
   workspace: string | null;
   since: string | null;
+  runCost: number | null;
 } | null {
   const text = readAnnouncement(path);
   if (text === null) return null;
@@ -92,6 +108,13 @@ export function readLockMetadata(path: string): {
   }
   const identity = decodeIdentity(data);
   if (identity === null || !isMapping(data)) return null;
+  const runCost =
+    typeof data.runCost === "number" &&
+    Number.isFinite(data.runCost) &&
+    data.runCost > 0 &&
+    data.runCost <= MAX_RUN_COST
+      ? data.runCost
+      : null;
   return {
     identity,
     workspace:
@@ -99,7 +122,59 @@ export function readLockMetadata(path: string): {
         ? data.workspace
         : null,
     since: typeof data.since === "string" ? data.since : null,
+    runCost,
   };
+}
+
+/** The metadata file that stands beside `path` while a holder keeps it. */
+export const holderFile = (path: string) => `${path}.holder`;
+
+/**
+ * The holder metadata recorded beside `path` when it names `pid` and is no
+ * older than `path` itself; otherwise the pid alone, as an earlier holder
+ * wrote it.
+ */
+export function recordedHolder(
+  path: string,
+  pid: string,
+): ProcessIdentity & { workspace: string | null; runCost: number | null } {
+  try {
+    const data = readLockMetadata(holderFile(path));
+    if (
+      data !== null &&
+      String(data.identity.pid) === pid &&
+      statSync(holderFile(path)).mtimeMs >= lstatSync(path).mtimeMs
+    )
+      return {
+        ...data.identity,
+        workspace: data.workspace,
+        runCost: data.runCost,
+      };
+  } catch (error) {
+    swallow(error, "no holder recorded beside the lock; its pid decides");
+  }
+  return { ...legacyIdentity(Number(pid)), workspace: null, runCost: null };
+}
+
+/** Record this holder's identity and optional run cost beside `lock`. */
+export function recordHolder(lock: string, runCost?: number): void {
+  const staged = `${lock}.holder.${process.pid}.${crypto.randomUUID()}`;
+  try {
+    writeFileSync(staged, encodeLockHolder(runCost), { flag: "wx" });
+    renameSync(staged, holderFile(lock));
+  } catch (error) {
+    swallow(error, "the holder's identity is not recorded; its pid decides");
+    rmSync(staged, { force: true });
+  }
+}
+
+/** The process identity, working directory, and optional run cost recorded beside a held lock. */
+function encodeLockHolder(runCost?: number): string {
+  return JSON.stringify({
+    ...ownIdentity(),
+    workspace: process.cwd(),
+    ...(runCost === undefined ? {} : { runCost }),
+  });
 }
 
 /** The process identity and working directory are captured before waiting. */
