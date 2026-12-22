@@ -639,6 +639,7 @@ export class MergeActions {
 
   #actions(item: MergeControl): HTMLElement[] {
     if (this.#sending || this.#retry || !this.#live) return [];
+    if (!this.#isShown(item)) return this.#elsewhere(item);
     const { wish, workId } = item;
     if (wish && ["merged", "verifying"].includes(wish.stage)) return [];
     if (
@@ -649,7 +650,6 @@ export class MergeActions {
       return [
         this.#cancelWish(workId, wish.requestId, wish.mode === "when-ready"),
       ];
-    if (!this.#isShown(item)) return this.#elsewhere(item);
     const releases = this.#canLift
       ? (item.releases ?? []).flatMap((release) => this.#releases(release))
       : [];

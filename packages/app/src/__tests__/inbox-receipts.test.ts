@@ -88,6 +88,41 @@ test("a ready pull request can be merged on its card, by those who may", async (
   reads.view.dispose();
 });
 
+test("a stale card cannot cancel a merge wish without a matching occurrence", async () => {
+  const { occurrenceId: _older, ...control } = mergeable();
+  const wish = {
+    stage: "waiting",
+    requestId: "another-wish",
+    mode: "merge",
+    askedBy: "another-operator",
+    askedAtMs: 1,
+    endsAtMs: 2,
+    headSha: "a".repeat(40),
+  } as const;
+  for (const shown of [
+    { ...control, wish },
+    { ...control, wish, occurrenceId: "merge-ready:later" },
+  ]) {
+    const { view } = await inbox(["work.read", "work.merge"], ready, pull, [
+      shown,
+    ]);
+    try {
+      await until(() =>
+        Boolean(
+          view.detail.querySelector(".merge-standing a.button") ||
+            view.detail.textContent?.includes("Cancel merge"),
+        ),
+      );
+      expect(view.detail.textContent).not.toContain("Cancel merge");
+      expect(
+        view.detail.querySelector(".merge-standing a.button")?.textContent,
+      ).toBe("occurrenceId" in shown ? "Look again in Merge" : "Open in Merge");
+    } finally {
+      view.dispose();
+    }
+  }
+});
+
 test("work held after a refused result says why and is released on its card", async () => {
   const { view, set, press, asked } = await inbox(
     ["work.read", "work.operate"],
