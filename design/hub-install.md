@@ -7,9 +7,8 @@ and the [operator guide](../docs/runbooks/hub.md): a dozen commands by hand.
 This design makes it one command that **runs the same steps in order**, each
 one safe to run again. It adds no new way to sign in, no new service model and
 no new release: each program and step is the guide's and runs on the live
-hub, which only lacks the guide's separate accounts. What the
-earlier drafts added (a local browser sign-in, ports held by systemd, a
-privileged helper, a skipped wait) is cut into [later steps](#later-steps).
+hub, which only lacks the guide's separate accounts. A local browser
+sign-in, ports held by systemd and a skipped wait are [later steps](#later-steps).
 Nothing is built yet; this extends [plan items 49 and 64](plan.md).
 
 The output says Jig, the hub, the dashboard, this machine and the agents.
@@ -105,8 +104,8 @@ Jig is running.
   Dashboard   https://builder.example.ts.net:8450 on your phone or another
               computer of your tailnet; this machine itself is refused
   Start work  open an issue there and choose Dispatch
-  Changes     without webhooks Jig reads issues every 5 minutes, its own pull
-              requests every 90 seconds and other pull requests every hour
+  Changes     without webhooks Jig normally reads issues every 5 minutes, its
+              own pull requests every 90 seconds, others every hour
   Again       run the same command: it finishes what is missing
 ```
 
