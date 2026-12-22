@@ -205,6 +205,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   let state = viewer.state;
   const word = new ConnectionWord(() => paint());
   let content: { root?: HTMLElement; dispose(): void } | undefined;
+  let workList: WorkList | undefined;
   let refresh: () => void;
   let pickEpic = () => false;
   let defaultSelection: string | undefined;
@@ -245,6 +246,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       grid.replaceChildren(list.root, detail.root);
       return;
     }
+    workList = list;
     const activity = new Activity(viewer, letters);
     pickEpic = () => activity.pickEpic();
     refresh = () => {
@@ -261,6 +263,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   }
 
   function rebuild() {
+    workList = undefined;
     content?.dispose();
     pickEpic = () => false;
     detail.dispose();
@@ -561,10 +564,14 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   for (const query of [narrow, ...ownPage.values()])
     query.addEventListener("change", paint, { signal });
   let looking = false;
+  const pointers = new Set<number>();
   const syncConnection = () => {
     vault.check();
     const visible = document.visibilityState === "visible";
-    if (visible && !looking) word.looked();
+    if (visible && !looking) {
+      word.looked();
+      if (!left && pointers.size === 0) workList?.restoreOnReturn();
+    }
     looking = visible;
     viewer.setActive(!left && navigator.onLine && visible);
   };
@@ -584,6 +591,22 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     vault.resume();
     syncConnection();
   };
+  const holdOrder = () => workList?.keepCurrentOrder();
+  const interaction = { signal, capture: true, passive: true };
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      pointers.add(event.pointerId);
+      holdOrder();
+    },
+    interaction,
+  );
+  const releasePointer = (event: PointerEvent) =>
+    pointers.delete(event.pointerId);
+  window.addEventListener("pointerup", releasePointer, interaction);
+  window.addEventListener("pointercancel", releasePointer, interaction);
+  for (const event of ["wheel", "keydown", "scroll"] as const)
+    window.addEventListener(event, holdOrder, interaction);
   window.addEventListener("online", syncConnection, { signal });
   window.addEventListener("offline", syncConnection, { signal });
   window.addEventListener("pageshow", back, { signal });

@@ -57,7 +57,7 @@ function stageRow(figures: DeliveryStageFigures): HTMLTableRowElement {
   );
 }
 
-function table(payload: HealthDeliveriesPayload): HTMLTableElement {
+function table(payload: HealthDeliveriesPayload): HTMLElement {
   const head = h(
     "tr",
     "",
@@ -66,17 +66,17 @@ function table(payload: HealthDeliveriesPayload): HTMLTableElement {
     ),
   );
   for (const cell of head.children) cell.setAttribute("scope", "col");
-  return h(
+  const table = h(
     "table",
     "deliveries-table",
-    h(
-      "caption",
-      "",
-      "Per delivered change: median (range) over those with complete counts",
-    ),
     h("thead", "", head),
     h("tbody", "", ...payload.stages.map(stageRow)),
   );
+  const scroller = h("div", "deliveries-scroll", table);
+  scroller.tabIndex = 0;
+  scroller.setAttribute("role", "region");
+  scroller.setAttribute("aria-label", "Delivered change figures");
+  return scroller;
 }
 
 function notes(payload: HealthDeliveriesPayload): HTMLElement[] {
@@ -193,7 +193,15 @@ export class DeliveredUsageSection {
       ),
       ...(this.#problem ? [h("p", "checking-text", this.#problem)] : []),
       ...(payload
-        ? [table(payload), ...notes(payload)]
+        ? [
+            h(
+              "p",
+              "muted deliveries-caption",
+              "Per delivered change: median (range) over those with complete counts",
+            ),
+            table(payload),
+            ...notes(payload),
+          ]
         : this.#problem
           ? []
           : [h("p", "checking-text", "Loading delivered changes…")]),

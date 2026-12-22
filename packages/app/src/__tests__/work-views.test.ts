@@ -549,3 +549,81 @@ test("Work drops a pull request that becomes a draft when drafts are excluded", 
     work.dispose();
   }
 });
+
+async function changedOrder() {
+  const fixture = setup(() => ({ items: [first, second] }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  await until(() => workTitles(work).length === 2);
+  work.update(
+    fixture.feed([
+      {
+        ...second,
+        updatedAtMs: second.updatedAtMs + 1,
+        evidenceRevision: second.evidenceRevision + 1,
+      },
+    ]),
+    undefined,
+  );
+  return { fixture, work };
+}
+
+test("Work offers to restore the chosen order and keeps rows still until pressed", async () => {
+  const { fixture, work } = await changedOrder();
+  try {
+    expect(workTitles(work)).toEqual([first.title, second.title]);
+    expect(work.root.querySelector(".work-order-note")?.textContent).toContain(
+      "chosen order",
+    );
+    control(work.root, "Sort rows").click();
+    expect(workTitles(work)).toEqual([second.title, first.title]);
+    expect(work.root.querySelector(".work-order-note")).toBeNull();
+    expect(fixture.starts).toHaveLength(1);
+  } finally {
+    work.dispose();
+  }
+});
+
+test("Work restores the chosen order on a safe return", async () => {
+  const { fixture, work } = await changedOrder();
+  try {
+    work.update(
+      { ...fixture.state, phase: "offline", current: false },
+      undefined,
+    );
+    work.restoreOnReturn();
+    expect(workTitles(work)).toEqual([first.title, second.title]);
+    work.update(fixture.state, undefined);
+    expect(workTitles(work)).toEqual([second.title, first.title]);
+    expect(fixture.starts).toHaveLength(1);
+  } finally {
+    work.dispose();
+  }
+});
+
+test("Work keeps the display order after a return when the reader is in the list or starts interacting", async () => {
+  for (const reason of ["scrolled", "interacting"]) {
+    const { fixture, work } = await changedOrder();
+    try {
+      const panel = work.root.querySelector<HTMLElement>(".results-panel");
+      if (!panel) throw new Error("Missing results panel");
+      work.update(
+        { ...fixture.state, phase: "offline", current: false },
+        undefined,
+      );
+      work.restoreOnReturn();
+      if (reason === "scrolled") {
+        spyOn(panel, "getBoundingClientRect").mockReturnValue({
+          ...panel.getBoundingClientRect(),
+          top: -70,
+        });
+      } else {
+        work.keepCurrentOrder();
+      }
+      work.update(fixture.state, undefined);
+      expect(workTitles(work)).toEqual([first.title, second.title]);
+      expect(work.root.querySelector(".work-order-note")).not.toBeNull();
+    } finally {
+      work.dispose();
+    }
+  }
+});

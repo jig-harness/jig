@@ -1,6 +1,7 @@
+.deliveries-scroll { min-width: 0; overflow-x: auto; }
 .deliveries-window { flex: none; color: var(--muted); font: 11px/1.45 var(--mono); letter-spacing: 0.085em; text-transform: uppercase; }
 .deliveries-table { width: 100%; margin-block-start: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.deliveries-table caption { margin-block-end: 6px; color: var(--muted); text-align: start; }
+.deliveries-caption { margin: 0; }
 .deliveries-table :is(th, td) { padding: 6px 8px; border-block-end: 1px solid var(--line); text-align: end; white-space: nowrap; }
 .deliveries-table :is(th:first-child) { text-align: start; }
 .deliveries-table thead th { color: var(--muted); font-weight: 500; }
