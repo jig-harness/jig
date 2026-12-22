@@ -34,6 +34,7 @@ import { standingObservation } from "./standing-merge.ts";
 
 const FAMILY = "pull-readiness";
 const FRESH_MS = 120_000;
+const QUIET_POLL_MS = 300_000;
 
 const generationOf = (db: Queries) =>
   Number(
@@ -290,6 +291,8 @@ export function pullReadinessOperations(db: Queries) {
             sql`SELECT 1 FROM (${authoredNumbers(partition, authors)}) WHERE number=${String(number)}`,
           ),
       ),
+    // A check or pull delivery clears the expiry immediately. A quiet poll
+    // can wait longer without extending the lifetime of a merge verdict.
     pullsToRead(
       partition: string,
       repo: string,
@@ -307,6 +310,9 @@ export function pullReadinessOperations(db: Queries) {
         )
         SELECT o.number FROM opened AS o
         LEFT JOIN source_item AS i ON i.p=${partition} AND i.pr_number=CAST(o.number AS INTEGER)
+        LEFT JOIN event_record AS readiness ON readiness.p=i.p AND readiness.entity=i.item
+          AND readiness.family=${FAMILY} AND readiness.revision=(SELECT MAX(r.revision)
+            FROM event_record AS r WHERE r.p=i.p AND r.entity=i.item AND r.family=${FAMILY})
         LEFT JOIN source_fence AS f ON f.p=${partition} AND f.target=json_array('pull',CAST(o.number AS INTEGER))
         LEFT JOIN event_record AS gap ON gap.p=${partition}
           AND gap.entity=json_array('pull',CAST(o.number AS INTEGER)) AND gap.family='coverage-gap'
@@ -319,9 +325,16 @@ export function pullReadinessOperations(db: Queries) {
           AND (gap.body IS NULL OR json_extract(gap.body,'$.status')<>'open' OR
             json_extract(gap.body,'$.watermark')<COALESCE(f.latest,0) OR
             COALESCE(json_extract(gap.body,'$.holdUntilAtMs'),0)<=${nowMs})
-        ORDER BY i.source_state IS 'closed',COALESCE(
-          (SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item AND family=${FAMILY}),0
-        ),o.number LIMIT 100`)
+          AND NOT (
+            i.source_state IS 'open' AND i.readiness_expires IS NOT NULL
+            AND COALESCE(readiness.occurred_ms,0)>${nowMs - QUIET_POLL_MS}
+            AND NOT EXISTS (SELECT 1 FROM json_each(readiness.body,'$.verdict.reasons')
+              WHERE value IN ('checks','check-failed','conflict','behind-base','threads','changes-requested'))
+            AND (i.draft IS 1 OR (
+              json_extract(readiness.body,'$.verdict.checks') IS 'passed'
+              AND EXISTS (SELECT 1 FROM json_each(readiness.body,'$.verdict.reasons')
+                WHERE value IN ('review','approval','hold')))))
+        ORDER BY i.source_state IS 'closed',COALESCE(readiness.occurred_ms,0),o.number LIMIT 100`)
           .flatMap(({ number }) =>
             /^[1-9]\d{0,14}$/.test(number)
               ? [{ partition, target: pullItem(Number(number)) }]

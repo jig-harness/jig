@@ -209,7 +209,16 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
         priority,
         destination: GRAPHQL_URL[source],
       });
-    return sendOperation(sendRead, {
+    // A GitHub pull can fail by itself while other queries on the same
+    // installation still work. The reader retries a batch as smaller reads.
+    const isolate =
+      source === "github" &&
+      (operation === "JigPullBatch" || operation === "JigPullReadiness");
+    const send = isolate
+      ? (options: HttpOptions, request: HttpRequest) =>
+          sendRead(options, request, "isolate-server-faults")
+      : sendRead;
+    return sendOperation(send, {
       operation,
       query,
       variables,

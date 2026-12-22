@@ -914,13 +914,13 @@ export function sourceOperations<Result>(
         }
         tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
           VALUES (${partition},'delivery',${identity},1,${target},${input.receivedAtMs},${body})`);
-        retireJudgments(tx, partition, target);
-        addInvalidation(
-          tx,
-          partition,
-          target,
-          canonicalJson({ version: 1, kind: "delivery", entity: identity }),
-        );
+        const delta = canonicalJson({
+          version: 1,
+          kind: "delivery",
+          entity: identity,
+        });
+        for (const due of [target, ...retireJudgments(tx, partition, target)])
+          addInvalidation(tx, partition, due, delta);
         return changed;
       });
     },

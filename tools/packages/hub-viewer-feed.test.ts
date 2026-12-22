@@ -8,6 +8,11 @@ import type {
   ViewerRowUpdate,
   ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
+import {
+  GITHUB_READS,
+  githubSourceBudget,
+  repositoryBudgetKey,
+} from "../../packages/hub/src/program/github-source-budget.ts";
 import { createRecoveredFeed } from "../../packages/hub/src/adapters/viewer/recovered-feed.ts";
 import {
   BatchAssembly,
@@ -872,23 +877,39 @@ test("the live feed carries a newly exhausted GitHub budget and its recovery", a
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const retryAtMs = scratch.clock.now() + MINUTE;
+  const ownerId = "7";
+  const { repositoryId } = WIDGETS;
+  const budget = githubSourceBudget(
+    {
+      registries: [],
+      checkpointKeys: [],
+      github: {
+        callsPerHour: 10,
+        webhookSecretFiles: [],
+        owners: [{ ownerId, tokenFile: "/token" }],
+        repositories: [
+          { ownerId, owner: "sample", name: "widgets", repositoryId },
+        ],
+      },
+    },
+    scratch.clock.now,
+  );
   const wait = {
-    ownerId: "7",
-    repositoryId: WIDGETS.repositoryId,
+    ownerId,
+    repositoryId,
     activity: "background",
-    resource: "core",
-    used: 4000,
-    limit: 5000,
+    resource: "hub",
+    used: 7,
+    limit: 7,
     retryAtMs,
   } as const;
-  let waiting = false;
   const feed = createRecoveredFeed({
     storage: hub.hub,
     repositories: [WIDGETS],
     cursorKey: new Uint8Array(32),
     recoveryEpoch: 0,
     now: scratch.clock.now,
-    budgetHealth: () => (waiting ? [wait] : []),
+    budgetHealth: budget.health,
   });
   const access = {
     instanceId: "test-hub",
@@ -906,13 +927,16 @@ test("the live feed carries a newly exhausted GitHub budget and its recovery", a
   } as const;
   const first = feed.snapshot({ views: ["health"] }, access);
   assert(first?.ok);
-  waiting = true;
+  budget.exhausted({
+    source: repositoryBudgetKey(`${GITHUB_READS}.${ownerId}`, repositoryId),
+    retryAtMs,
+  });
   const next = feed.changes({ cursor: first.value.cursor }, access);
   assert(next.ok);
   expect(next.value.healthDelta?.sourceBudgetWaits).toEqual([wait]);
   expect(next.value.streamSeq).toBeGreaterThan(first.value.streamSeq);
   assert(next.value.cursor);
-  waiting = false;
+  scratch.advance(MINUTE);
   const recovered = feed.changes({ cursor: next.value.cursor }, access);
   assert(recovered.ok);
   expect(recovered.value.healthDelta).toBeDefined();

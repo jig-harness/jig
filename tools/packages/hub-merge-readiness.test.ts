@@ -256,8 +256,8 @@ async function setup(compareFiles = false) {
         hub.hub.tracksPullReadiness(repo, number),
     });
   let reader = newReader();
-  const read = () => {
-    scratch.advance(1_000);
+  const read = (elapsedMs = 1_000) => {
+    scratch.advance(elapsedMs);
     const refresher = createSourceRefresher({
       storage: hub.hub,
       readers: [reader],
@@ -349,8 +349,11 @@ async function setup(compareFiles = false) {
   };
 }
 
-async function establishReady(run: Awaited<ReturnType<typeof setup>>) {
-  await run.read();
+async function establishReady(
+  run: Awaited<ReturnType<typeof setup>>,
+  elapsedMs?: number,
+) {
+  await run.read(elapsedMs);
   expect(run.row()).toMatchObject({
     mergeReadiness: "ready",
     mergeTarget: { headSha: HEAD, baseSha: BASE },
@@ -629,7 +632,8 @@ test.skipIf(!postgresAddress)(
       blockerKinds: ["review-needed"],
     });
     run.setReply(() => config(HEAD));
-    await establishReady(run);
+    // The review witness changed without a delivery. Let the quiet poll run.
+    await establishReady(run, 300_000);
     run.setReply(() => config(HEAD, true));
     await run.read();
     expect(run.row()).toMatchObject({

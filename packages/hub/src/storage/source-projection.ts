@@ -490,19 +490,24 @@ export function projectDisputedHistory(
   writeRow(tx, row, decidingRevision(tx, partition));
 }
 
-/** A signed change ends what was judged from it until the reread: a pull's own
- * approval and readiness, or the readiness of every pull a commit heads. */
+/** A signed change retires the judgment. For a commit, return the open pulls
+ * with readiness evidence so the delivery also moves each pull's read fence. */
 export function retireJudgments(
   tx: Queries,
   partition: string,
   target: string,
-) {
+): readonly string[] {
   const headSha = commitOf(target);
   if (headSha)
-    tx.run(sql`UPDATE source_item SET readiness_expires=NULL
-      WHERE p=${partition} AND head_sha=${headSha} AND readiness_expires IS NOT NULL`);
-  else
-    tx.run(sql`UPDATE source_item SET readiness_expires=NULL,approval_expires=NULL
-      WHERE p=${partition} AND item=${target}
-        AND (readiness_expires IS NOT NULL OR approval_expires IS NOT NULL)`);
+    return tx
+      .all<{ item: string }>(sql`UPDATE source_item SET readiness_expires=NULL
+      WHERE p=${partition} AND head_sha=${headSha} AND source_state='open'
+      AND EXISTS (SELECT 1 FROM event_record AS r
+        WHERE r.p=${partition} AND r.entity=source_item.item AND r.family='pull-readiness')
+      RETURNING item`)
+      .map(({ item }) => item);
+  tx.run(sql`UPDATE source_item SET readiness_expires=NULL,approval_expires=NULL
+    WHERE p=${partition} AND item=${target}
+      AND (readiness_expires IS NOT NULL OR approval_expires IS NOT NULL)`);
+  return [];
 }
