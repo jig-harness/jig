@@ -59,9 +59,12 @@ import {
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import {
   commonDirectory,
+  holdReviewSession,
   publishReviewOwner,
   reviewLeaseExpired,
+  reviewSessionBusy,
   REVIEW_SESSION_PREFIX,
+  samePath,
   SESSION_FILE,
   withReviewSessionFence,
 } from "../../shared/review-session.ts";
@@ -696,9 +699,11 @@ async function setup(args: string[]): Promise<void> {
 async function cleanup(state: Session): Promise<void> {
   const directory = dirname(state.files);
   const fenced = await withReviewSessionFence(directory, () =>
-    removeReviewSession(git, state.root, directory, state.baseTree),
+    reviewSessionBusy(directory)
+      ? null
+      : removeReviewSession(git, state.root, directory, state.baseTree),
   );
-  if (fenced === null)
+  if (fenced === null || fenced.value === null)
     throw new ReviewError(
       "the review session is busy; retry cleanup after the command ends",
     );
@@ -952,11 +957,11 @@ async function operate(): Promise<void> {
   try {
     await operation(admitted.value.state, operationArgs);
   } finally {
-    closeSync(admitted.value.descriptor);
+    admitted.value.release();
   }
 }
 /** Open the session, check its lease and renew it; the descriptor stays open for the operation. */
-function admitSession(file: string): { descriptor: number; state: Session } {
+function admitSession(file: string): { release: () => void; state: Session } {
   if (!existsSync(file))
     throw new ReviewError("the review session is gone; run review setup again");
   // Keep the session file open throughout the operation, so a holder scan
@@ -969,8 +974,11 @@ function admitSession(file: string): { descriptor: number; state: Session } {
         "the review session expired; run review setup again",
       );
     const state = readState(file, descriptor);
+    const directory = dirname(file);
+    if (!samePath(directory, dirname(state.files)))
+      throw new ReviewError("use the session file from review setup");
     futimesSync(descriptor, stat.atime, currentMs() / 1000);
-    return { descriptor, state };
+    return { state, release: holdReviewSession(directory, descriptor) };
   } catch (error) {
     closeSync(descriptor);
     throw error;

@@ -10,6 +10,7 @@
   clear an interrupted `git worktree add` when its ownership record exists,
   the session file has yet to be written, and Git reports the `initializing`
   lock. Automatic collection keeps a base worktree a person locked. The
-  explicit `review cleanup` command reports such a lock and otherwise ends
-  the session on request. Setup also removes Git registrations for missing
+  explicit `review cleanup` command reports such a lock or asks the caller
+  to retry while a review command is active. It ends an idle session on
+  request. Setup also removes Git registrations for missing
   review sessions and reports Git removal errors so cleanup can be retried.

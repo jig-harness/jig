@@ -422,6 +422,84 @@ test("review commands renew a session's lease", () => {
   expect(statSync(state.session).mtimeMs).toBeGreaterThan(previous);
 });
 
+test("cleanup refuses while concurrent review commands use the base snapshot", async () => {
+  const root = fixture();
+  writeFileSync(
+    join(root, "pause.ts"),
+    `import { existsSync } from "node:fs";
+import { join } from "node:path";
+const [ready, resume] = process.argv.slice(2);
+await Bun.write(ready, "");
+const deadline = Date.now() + 15000;
+while (!existsSync(resume)) {
+  if (Date.now() >= deadline) throw new Error("review operation was not resumed");
+  await Bun.sleep(10);
+}
+console.log(await Bun.file(join(import.meta.dir, "kept.ts")).text());`,
+  );
+  git(root, "add", "pause.ts");
+  git(root, "commit", "-m", "add pausing policy");
+  git(root, "branch", "-f", "main", "HEAD");
+  const state = setup(root, "kept.ts");
+
+  function startOperation(name: string) {
+    const ready = join(root, `${name}-ready`);
+    const resume = join(root, `${name}-resume`);
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        ...launch,
+        "run",
+        state.session,
+        "reviewed",
+        "pause.ts",
+        ready,
+        resume,
+      ],
+      { cwd: root, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+    );
+    const result = Promise.all([
+      child.exited,
+      child.stdout.text(),
+      child.stderr.text(),
+    ]).then(([exitCode, stdout, stderr]) => ({ exitCode, stdout, stderr }));
+    return { ready, resume, result };
+  }
+
+  const operations = [startOperation("first"), startOperation("second")];
+  const cleanup = () =>
+    run(root, process.execPath, [...launch, "cleanup", state.session]);
+  function expectBusy() {
+    const refused = cleanup();
+    expectSpawnExit(refused, 1);
+    expect(refused.stderr).toContain("the review session is busy");
+    expect(existsSync(state.session)).toBe(true);
+    expect(git(root, "worktree", "list")).toContain(state.baseTree);
+  }
+  try {
+    const deadline = Date.now() + 5000;
+    while (operations.some(({ ready }) => !existsSync(ready))) {
+      if (Date.now() >= deadline)
+        throw new Error("both review operations did not start");
+      await Bun.sleep(10);
+    }
+
+    for (const operation of operations) {
+      expectBusy();
+      writeFileSync(operation.resume, "");
+      const completed = await operation.result;
+      expectSpawnExit(completed, 0);
+      expect(completed.stdout.trim()).toBe("base");
+    }
+    expectSpawnExit(cleanup(), 0);
+    expect(existsSync(dirname(state.session))).toBe(false);
+    expect(git(root, "worktree", "list")).not.toContain(state.baseTree);
+  } finally {
+    for (const { resume } of operations) writeFileSync(resume, "");
+    await Promise.all(operations.map(({ result }) => result));
+  }
+});
+
 test.skipIf(process.platform === "win32")(
   "setup removes an expired session abandoned without cleanup",
   () => {

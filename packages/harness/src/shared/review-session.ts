@@ -1,12 +1,16 @@
 /** The review skill's session directories and the base worktrees they own. */
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
   fsyncSync,
   lstatSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -14,7 +18,13 @@ import { basename, dirname, join, normalize, resolve } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { withFileLock } from "../../../../plugin/shared/file-lock.ts";
 import { isRecord, isString } from "../../../../plugin/shared/guards.ts";
-import { SESSION_LEASE_MIN } from "../../../../plugin/shared/liveness.ts";
+import {
+  decodeIdentity,
+  encodeIdentity,
+  isAliveSync,
+  ownIdentity,
+  SESSION_LEASE_MIN,
+} from "../../../../plugin/shared/liveness.ts";
 import { currentMs } from "../../../../plugin/shared/time.ts";
 
 /** The prefix of a review session's temporary directory. */
@@ -22,6 +32,48 @@ export const REVIEW_SESSION_PREFIX = "jig-review-";
 
 /** What a review command works from; written when setup completes. */
 export const SESSION_FILE = "session.json";
+
+const COMMAND_PREFIX = "command-";
+
+/** Register an admitted command under the session fence and take ownership of its open session file. */
+export function holdReviewSession(
+  directory: string,
+  descriptor: number,
+): () => void {
+  const id = randomUUID();
+  const staged = join(directory, `pending-${id}`);
+  const record = join(directory, `${COMMAND_PREFIX}${id}`);
+  try {
+    writeFileSync(staged, encodeIdentity(ownIdentity()), { flag: "wx" });
+    renameSync(staged, record);
+  } finally {
+    rmSync(staged, { force: true });
+  }
+  return () => {
+    closeSync(descriptor);
+    rmSync(record, { force: true });
+  };
+}
+
+/** Check command registrations under the same fence that admits new commands. */
+export function reviewSessionBusy(directory: string): boolean {
+  for (const name of readdirSync(directory)) {
+    if (!name.startsWith(COMMAND_PREFIX)) continue;
+    let record: string;
+    try {
+      record = readFileSync(join(directory, name), "utf8");
+    } catch (error) {
+      // The command can finish and remove its registration during the check.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    const identity = decodeIdentity(record);
+    if (identity === null) return true;
+    const status = isAliveSync(identity);
+    if (!status.ok || status.value.state !== "dead") return true;
+  }
+  return false;
+}
 
 /** Names the clone a session belongs to; written before Git registers its base worktree. */
 const OWNER_FILE = "owner.json";
