@@ -283,7 +283,7 @@ export function hostEffects(
             );
           }
         },
-        async undoClaim(grant, record, ended, refusedHolds) {
+        async undoClaim(grant, record, ended, refusedHolds, liveHolds) {
           const { workId, attempt } = grant;
           const tries = ledger.history(workId, attempt);
           const written = writtenClaim(record, tries);
@@ -298,6 +298,7 @@ export function hostEffects(
             written,
             ended,
             refusedHolds,
+            liveHolds,
           );
           log(left ? "claim-left" : "claim-undone", {
             workId,

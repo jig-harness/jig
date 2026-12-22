@@ -298,8 +298,14 @@ export type Holds = () => boolean | Promise<boolean>;
 
 /** Whether an attempt may still write to its issue after `ended`, and not
  * wait for an answer. */
-const mayStillWrite = (ended: AbortSignal) =>
+const mayWriteNow = (ended: AbortSignal) =>
   !ended.aborted || STILL_HELD.has(ended.reason);
+
+/** Whether an attempt may still write to its issue after its last read of the
+ * issue. `live` answers from the last lease check and the clock, without
+ * waiting, so the check does not open a window for a person's change. */
+const mayStillWrite = (ended: AbortSignal, live: () => boolean = () => true) =>
+  mayWriteNow(ended) && live();
 
 /** Whether an attempt may still write to its issue. `holds` can wait, and
  * `ended` is read after it, because it may come while the lease is asked
@@ -307,7 +313,7 @@ const mayStillWrite = (ended: AbortSignal) =>
 const mayWrite =
   (ended: AbortSignal, holds: Holds = () => true) =>
   async () =>
-    (await holds()) && mayStillWrite(ended);
+    (await holds()) && mayWriteNow(ended);
 
 /** Take back what a claim wrote, unless somebody has changed the issue since.
  * The attempt still holds the issue, and its ledger admits one write of each
@@ -319,6 +325,7 @@ export async function undoLinearClaim(
   { before, claimed = {}, state, revision }: ClaimRecord,
   ended: AbortSignal,
   holds?: Holds,
+  live?: () => boolean,
 ): Promise<{ readonly state: string; readonly reason: string } | undefined> {
   const work = parseLinearWorkId(workId);
   const org = work && settings.linear?.[work.organizationId];
@@ -341,7 +348,7 @@ export async function undoLinearClaim(
       claimed,
       revision,
       mayWrite(ended, holds),
-      () => mayStillWrite(ended),
+      () => mayStillWrite(ended, live),
     );
     return shown === "undone"
       ? undefined

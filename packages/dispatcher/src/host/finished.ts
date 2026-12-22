@@ -85,10 +85,12 @@ export function executionDetails(
 
 /** Take a claim back. Only a worker's refusal takes back that of an attempt
  * whose worker started, and `refusedHolds` then says whether the attempt still
- * has its lease. */
+ * has its lease. `liveHolds` answers the same without waiting, for the final
+ * check after the last read of the issue. */
 export type UndoClaim = (
   ended: AbortSignal,
   refusedHolds?: Holds,
+  liveHolds?: () => boolean,
 ) => Promise<void>;
 
 /** Keep a question, or the refusal of a claimed issue, on disk before anything
@@ -126,7 +128,7 @@ export async function finishExecution(
   if (offer.target.targetKind === "pickup" && answer.kind === "refused") {
     // Without a worker the lease can run out here while the signal stays open.
     const holds = () => lease.obstacle() !== "hub";
-    await undoClaim?.(signal, holds);
+    await undoClaim?.(signal, holds, holds);
     if (isBudgetRefusal(answer)) return "runner-budget-exhausted";
   }
   const root = join(config.attempts, grant.leaseId);

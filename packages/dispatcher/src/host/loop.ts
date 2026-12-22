@@ -41,6 +41,16 @@ const STILL_OURS = new Set<Renewal["status"]>([
   "incarnation-fenced",
 ]);
 
+/** Whether a renewal still keeps another attempt from the work now that its
+ * lease may have run out. A stop ends the lease without another attempt taking
+ * it; the other answers hold it only until the lease ends. */
+const stillOurs = (renewal: Renewal, nowMs: number) => {
+  if (!STILL_OURS.has(renewal.status)) return false;
+  if (renewal.status === "work-stopped" && renewal.stopReason !== "hold")
+    return true;
+  return nowMs < renewal.endsAtMs;
+};
+
 type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
 
 export interface LoopPorts extends HostPorts {
@@ -144,15 +154,23 @@ export async function runHost(
     const { grant, claim } = held;
     const linear = ports.linear;
     if (!claim || !linear) return;
+    let last: Renewal | undefined;
     const holds = async () => {
-      const renewal = await untilAnswered(() => hub.renew(grant), ending).catch(
+      last = await untilAnswered(() => hub.renew(grant), ending).catch(
         () => undefined,
       );
-      return renewal !== undefined && STILL_OURS.has(renewal.status);
+      return last !== undefined && stillOurs(last, clock.now());
     };
+    const live = () => last !== undefined && stillOurs(last, clock.now());
     if (!(await holds())) return;
     const isRefused = held.phase === "launched" && held.refused;
-    await linear.undoClaim(grant, claim, ending, isRefused ? holds : undefined);
+    await linear.undoClaim(
+      grant,
+      claim,
+      ending,
+      isRefused ? holds : undefined,
+      isRefused ? live : undefined,
+    );
   }
 
   /** Finish what an earlier process left of an attempt, and say how its lease

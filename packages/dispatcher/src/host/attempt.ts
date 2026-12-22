@@ -261,7 +261,6 @@ export function hostAttempts(
   const readGithubIssue = issueReads(config, withHolds);
   /** The runner each offered issue names. A changed issue is a new offer. */
   const wishes = new Map<string, { wish: string | undefined; route: Route }>();
-
   const rootOf = ({ leaseId }: Grant) => join(config.attempts, leaseId);
   const workspaceOf = (offer: Offer, grant: Grant) =>
     attemptWorkspace(
@@ -833,6 +832,7 @@ export function hostAttempts(
       return workspace.freeze(name, offer, grant, said, clock.now());
     };
     const prevented = new ProgramFailed("The attempt can no longer launch");
+    const leaseHolds = () => lease.obstacle() !== "hub";
     let refusal: (() => Promise<void>) | undefined;
     const beforeHandOver = async () => {
       refusal = await staleConflict(true);
@@ -843,7 +843,7 @@ export function hostAttempts(
       beforeHandOver,
     }).catch(async (error: unknown) => {
       if (error !== prevented) {
-        await assignment.undoClaim?.(signal);
+        await assignment.undoClaim?.(signal, leaseHolds, leaseHolds);
         throw error;
       }
       if (refusal) await refusal();
@@ -851,7 +851,7 @@ export function hostAttempts(
       return undefined;
     });
     if (!started) {
-      await assignment.undoClaim?.(signal);
+      await assignment.undoClaim?.(signal, leaseHolds, leaseHolds);
       // Only the Hub knows whether a launch was admitted, and then it counts.
       return assignment.undoClaim && signal.reason === "host-shutdown"
         ? "source-ineligible"

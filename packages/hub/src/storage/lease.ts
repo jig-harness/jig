@@ -67,11 +67,15 @@ type LeaseOutcome =
     }
   | {
       readonly leaseId: string;
+      readonly status: "incarnation-fenced";
+      readonly leaseExpiresAtMs: number;
+    }
+  | {
+      readonly leaseId: string;
       readonly status:
         | "lease-lost"
         | "lease-expired"
         | "grant-stale"
-        | "incarnation-fenced"
         | "attempt-closed"
         | "quarantine-active";
     };
@@ -168,6 +172,53 @@ function markLeaseReleased(
     recordSourceIneligible(tx, workId, attempt, leaseId, nowMs);
 }
 
+/** Renew a lease that an earlier process held, or say why it may not. A lapsed
+ * lease of an earlier process lets other work take the attempt, so it says it
+ * lapsed even though the earlier incarnation is fenced. */
+function predecessorRenewal(
+  leaseId: string,
+  lease: StoredLease,
+  workId: string,
+  expiresAtMs: number,
+  recovering: boolean,
+  nowMs: number,
+): LeaseOutcome | undefined {
+  if (!recovering || (keepsResult(workId) && lease.proposal !== null))
+    return undefined;
+  return expiresAtMs > nowMs
+    ? { leaseId, status: "incarnation-fenced", leaseExpiresAtMs: expiresAtMs }
+    : { leaseId, status: "lease-expired" };
+}
+
+/** Why a lease stops instead of renewing, if it does. */
+function stoppedRenewal(
+  tx: Queries,
+  held: HeldLease,
+  controls: readonly string[],
+  round: ReturnType<typeof roundOfAttempt>,
+): "stop" | "round-over" | undefined {
+  if (controls.includes("stop")) return "stop";
+  return round &&
+    !roundRuns(tx, { workId: held.workId, attempt: held.attempt, round })
+    ? "round-over"
+    : undefined;
+}
+
+/** What a lease that was renewed says about the work. */
+function renewedOutcome(
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+  leaseId: string,
+  controls: readonly string[],
+  round: ReturnType<typeof roundOfAttempt>,
+  leaseExpiresAtMs: number,
+): LeaseOutcome {
+  return controls.includes("hold") || (round && roundHeld(tx, workId, nowMs))
+    ? { leaseId, status: "work-stopped", stopReason: "hold", leaseExpiresAtMs }
+    : { leaseId, status: "renewed", leaseExpiresAtMs };
+}
+
 /** Extend a lease, or say why it must end. A stop is named before anything that
  * could pass by itself, because only a person can end it. So does a repair
  * round that has nothing left to repair, or whose branch moved on. A hold keeps the
@@ -184,27 +235,26 @@ function renewed(
   if (lease?.host_id !== input.hostId) return { leaseId, status: "lease-lost" };
   if (lease.terminal !== null) return { leaseId, status: "attempt-closed" };
   const recovering = lease.boot !== input.boot;
-  const lapsed = () => storedInteger(lease.expires_ms, "lease expiry") <= nowMs;
-  // A lapsed lease of an earlier process lets other work take the attempt,
-  // so it says it lapsed even though the earlier incarnation is fenced.
-  if (recovering && !(keepsResult(workId) && lease.proposal !== null))
-    return {
-      leaseId,
-      status: lapsed() ? "lease-expired" : "incarnation-fenced",
-    };
+  const expiresAtMs = storedInteger(lease.expires_ms, "lease expiry");
+  const predecessor = predecessorRenewal(
+    leaseId,
+    lease,
+    workId,
+    expiresAtMs,
+    recovering,
+    nowMs,
+  );
+  if (predecessor) return predecessor;
   const controls = leaseControls(tx, held, lease, nowMs);
-  if (controls.includes("stop"))
-    return { leaseId, status: "work-stopped", stopReason: "stop" };
-  const { attempt } = held;
-  const round = roundOfAttempt(tx, workId, attempt);
-  if (round && !roundRuns(tx, { workId, attempt, round }))
-    return { leaseId, status: "work-stopped", stopReason: "round-over" };
+  const round = roundOfAttempt(tx, workId, held.attempt);
+  const stopped = stoppedRenewal(tx, held, controls, round);
+  if (stopped) return { leaseId, status: "work-stopped", stopReason: stopped };
   if (!renewalMatches(tx, input, lease, recovering))
     return { leaseId, status: "grant-stale" };
   if (quarantined(tx, nowMs)) return { leaseId, status: "quarantine-active" };
   // A worker whose lease ran out may still run. A proposal has none any more,
   // and waits for its owner however long this Hub was away.
-  if (lapsed() && (lease.proposal === null || recovering))
+  if (expiresAtMs <= nowMs && (lease.proposal === null || recovering))
     return { leaseId, status: "lease-expired" };
   const leaseExpiresAtMs = safeInteger(
     nowMs + WORK_LEASE_MS,
@@ -215,9 +265,15 @@ function renewed(
   tx.run(
     sql`UPDATE attempt SET expires_ms=${leaseExpiresAtMs} WHERE p='work' AND lease_id=${leaseId}`,
   );
-  return controls.includes("hold") || (round && roundHeld(tx, workId, nowMs))
-    ? { leaseId, status: "work-stopped", stopReason: "hold", leaseExpiresAtMs }
-    : { leaseId, status: "renewed", leaseExpiresAtMs };
+  return renewedOutcome(
+    tx,
+    workId,
+    nowMs,
+    leaseId,
+    controls,
+    round,
+    leaseExpiresAtMs,
+  );
 }
 
 /** Free the attempt's targets, unless an effect of it may still act on one.
@@ -336,7 +392,12 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
       return mutate("work", ["directory"], (tx) => {
         const input = decidedNow(request, now);
         const value = input.leases.map((held) => renewed(tx, input, held));
-        const extended = value.some((outcome) => "leaseExpiresAtMs" in outcome);
+        const extended = value.some(
+          (outcome) =>
+            outcome.status === "renewed" ||
+            (outcome.status === "work-stopped" &&
+              outcome.stopReason === "hold"),
+        );
         return { ...(extended ? changed : unchanged), value };
       });
     },

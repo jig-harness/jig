@@ -349,6 +349,75 @@ test("a refused attempt's claim stays when a person edits the issue during the H
   expectHeld(world);
 }, 40_000);
 
+test("a refused attempt's claim stays when its lease expires while the final issue read arrives", async () => {
+  await using world = await openClaimWorld({}, REFUSED);
+  const { ledger } = world.host.ports;
+  if (!ledger) throw new Error("The host has no ledger");
+  using _killed = spyOn(ledger, "exited").mockRejectedValue(
+    new Error("killed"),
+  );
+  const taken = await world.host.start();
+  await expect(taken.ended).rejects.toThrow("killed");
+  const realNow = world.host.ports.clock.now.bind(world.host.ports.clock);
+  let ahead = 0;
+  using _clock = spyOn(world.host.ports.clock, "now").mockImplementation(() => {
+    const at = realNow() + ahead;
+    ahead = 0;
+    return at;
+  });
+  let reads = 0;
+  world.linear.setOnBeforeRead(() => {
+    reads += 1;
+    if (reads === 3) ahead = 6 * 60_000;
+  });
+  await restart(world);
+  expect(reads).toBe(3);
+  expect(world.issue).toMatchObject({
+    state: { name: "In Progress" },
+    assignee: { id: VIEWER_A.id },
+  });
+  expect(logged(world, "claim-left")).toBe(true);
+  expect(logged(world, "claim-undone")).toBe(false);
+  expect(world.linear.mutations).toMatchObject({
+    stateUpdates: 1,
+    assignUpdates: 1,
+  });
+  expectHeld(world);
+}, 40_000);
+
+test("a refused attempt's claim stays when its lease lapses while the final issue read is answered", async () => {
+  await using world = await openClaimWorld({}, REFUSED);
+  const { ledger } = world.host.ports;
+  if (!ledger) throw new Error("The host has no ledger");
+  using _killed = spyOn(ledger, "exited").mockRejectedValue(
+    new Error("killed"),
+  );
+  const taken = await world.host.start();
+  await expect(taken.ended).rejects.toThrow("killed");
+  using db = new Database(world.hub.config.databasePath, { readwrite: true });
+  let reads = 0;
+  world.linear.setOnBeforeRead(() => {
+    reads += 1;
+    if (reads === 2)
+      db.query(
+        "UPDATE attempt SET expires_ms=? WHERE work_id=? AND attempt_no=1",
+      ).run(now() - 1_000, WORK_ID);
+  });
+  await restart(world);
+  expect(reads).toBe(2);
+  expect(world.issue).toMatchObject({
+    state: { name: "In Progress" },
+    assignee: { id: VIEWER_A.id },
+  });
+  expect(logged(world, "claim-left")).toBe(true);
+  expect(logged(world, "claim-undone")).toBe(false);
+  expect(world.linear.mutations).toMatchObject({
+    stateUpdates: 1,
+    assignUpdates: 1,
+  });
+  expectHeld(world);
+}, 40_000);
+
 test.each([
   ["incarnation-fenced", true],
   ["grant-stale", false],
@@ -367,7 +436,11 @@ test.each([
     const taken = await world.host.start();
     await expect(taken.ended).rejects.toThrow("killed");
     using _renewed = spyOn(hub, "renew").mockImplementation(
-      async ({ leaseId }) => ({ leaseId, status, endsAtMs: 0 }),
+      async ({ leaseId }) => ({
+        leaseId,
+        status,
+        endsAtMs: now() + 60_000,
+      }),
     );
     await restart(world);
     expect(world.issue.state.name).toBe(isUndone ? "Todo" : "In Progress");

@@ -861,7 +861,19 @@ export function linearClient(
       if (!(await mayWrite()))
         throw new ProgramFailed("The attempt no longer holds the issue");
       // A person may have changed the issue while the Hub answered. Compare
-      // Linear once more, after the last wait, before the undo write.
+      // Linear once more before the lease is asked about again.
+      const next = compare(
+        await readIssue(teamId, itemId, {
+          openOnly: false,
+          timeoutMs: UNDO_READ_MS,
+        }),
+      );
+      if (next !== undefined) return next;
+      // The lease may have run out while the issue was read. Ask the Hub
+      // again, and read the issue once more, so a person's change during that
+      // answer still stops the write.
+      if (!(await mayWrite()))
+        throw new ProgramFailed("The attempt no longer holds the issue");
       const last = compare(
         await readIssue(teamId, itemId, {
           openOnly: false,

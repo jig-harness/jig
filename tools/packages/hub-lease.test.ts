@@ -362,7 +362,15 @@ test("a new incarnation cannot renew its predecessor's lease but can release it"
   const leaseId = leaseOf(await w.claim());
   await w.host.restart();
   expect(await w.renew(leaseId)).toMatchObject({
-    payload: { results: [{ leaseId, status: "incarnation-fenced" }] },
+    payload: {
+      results: [
+        {
+          leaseId,
+          status: "incarnation-fenced",
+          leaseExpiresAtMs: scratch.clock.now() + 5 * MINUTE,
+        },
+      ],
+    },
   });
   expect(await w.release(leaseId)).toMatchObject({ status: 200 });
 });
