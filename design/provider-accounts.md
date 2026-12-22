@@ -71,11 +71,11 @@ For metered OpenCode passes, Jig settles costs reported by completed steps
 and estimates unpriced usage when configured model rates cover it. When
 usage may be incomplete or some usage cannot be priced, the ledger marks
 the total unknown and retains any known amount. The budget keeps the
-reservation alongside that amount. A drive's OpenCode passes do not apply
-the `routing.models` row. A Claude Code or Codex pass that more than one
-model ran is priced model by model from the configured rates, and its cost is
-unknown when one of them has none. Each of a launch's cost writes is keyed by
-the launch, so a failed one is tried again without counting the pass twice.
+reservation alongside that amount. A Claude Code or Codex pass that more
+than one model ran is priced model by model from the configured rates,
+and its cost is unknown when one of them has none. Each of a launch's cost
+writes is keyed by the launch, so a failed one is tried again without
+counting the pass twice.
 
 ## How it works
 
