@@ -127,7 +127,7 @@ interface Assignment {
   ) => Promise<Evidence>;
   /** Optional idempotent tracker claim before taking the initial snapshot. */
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
-  /** Take that claim back, because no agent starts. */
+  /** Take that claim back, because no agent starts or the attempt was refused. */
   readonly undoClaim?: (ended: AbortSignal, why?: unknown) => Promise<void>;
   readonly claim?: ClaimRecord;
   /** Its time starts when this is called. */

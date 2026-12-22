@@ -83,17 +83,23 @@ export async function finishExecution(
     "offer" | "grant" | "answer" | "signal" | "executionMeta"
   >,
   lease: KeptLease,
-  undoClaim: ((signal: AbortSignal) => Promise<void>) | undefined,
+  undoClaim:
+    | ((signal: AbortSignal, why?: unknown) => Promise<void>)
+    | undefined,
 ): Promise<ReleaseReason | undefined> {
   const { offer, grant, answer, signal } = result;
   const { config } = ports;
-  if (
-    offer.target.targetKind === "pickup" &&
-    answer.kind === "refused" &&
-    answer.code === "budget-exhausted"
-  ) {
-    await undoClaim?.(signal);
+  const refused =
+    offer.target.targetKind === "pickup" && answer.kind === "refused";
+  if (refused && answer.code === "budget-exhausted") {
+    await undoClaim?.(signal, { afterWorker: true });
     return "runner-budget-exhausted";
+  }
+  if (refused) {
+    const why = answer.reason
+      ? `${answer.code}: ${answer.reason}`
+      : answer.code;
+    await undoClaim?.(signal, { afterWorker: true, reason: why });
   }
   const root = join(config.attempts, grant.leaseId);
   const measured = measuredIn(root, grant);

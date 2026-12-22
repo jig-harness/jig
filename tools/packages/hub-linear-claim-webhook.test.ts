@@ -83,12 +83,15 @@ describe("a claim whose own writes come back while it goes on", () => {
         expect.objectContaining({ event: "started" }),
       );
       expect(world.host.agentRan()).toBe(true);
-      expect(world.issue.state.name).toBe("In Progress");
-      expect(world.issue.assignee?.id).toBe(VIEWER_A.id);
+      // The stub agent refused, so the claim went back with its reason.
+      expect(world.issue.state.name).toBe("Todo");
+      expect(world.issue.assignee).toBeNull();
       expect(world.linear.mutations).toMatchObject({
-        stateUpdates: 1,
-        assignUpdates: 1,
+        stateUpdates: 2,
+        assignUpdates: 2,
+        commentCreates: 1,
       });
+      expect(world.issue.comments.at(-1)?.body).toContain("outside-scope");
     },
     60_000,
   );

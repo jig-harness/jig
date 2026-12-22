@@ -22,6 +22,7 @@ export const now = () => Temporal.Now.instant().epochMilliseconds;
 /** A host, the Hub and one Linear issue that is offered for pickup. */
 export async function openClaimWorld(
   overrides: Partial<StandInLinearIssue> = {},
+  harness: Parameters<typeof openAttempts>[1] = {},
 ) {
   const world = await openE2eWorld(false);
   const issue = makeLinearIssue(ID, overrides);
@@ -50,7 +51,7 @@ export async function openClaimWorld(
     issue,
     /** Opened when it is first used, as only one process may hold its ledger. */
     get host() {
-      host ??= openAttempts(world);
+      host ??= openAttempts(world, harness);
       return host;
     },
     announce,

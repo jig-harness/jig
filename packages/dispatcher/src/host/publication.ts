@@ -274,16 +274,20 @@ export function hostEffects(
         },
         async undoClaim(grant, record, ended, why) {
           const { workId, attempt } = grant;
+          const options = (why ?? {}) as {
+            readonly afterWorker?: boolean;
+            readonly reason?: string;
+          };
           const tries = ledger.history(workId, attempt);
           const written = writtenClaim(record, tries);
-          if (written.revision === undefined || workerMayHaveStarted(tries))
-            return;
+          if (written.revision === undefined) return;
+          if (!options.afterWorker && workerMayHaveStarted(tries)) return;
           const left = await undoLinearClaim(
             settings,
             grant,
             written,
             ended,
-            why,
+            options.afterWorker ? options.reason : undefined,
           );
           log(left ? "claim-left" : "claim-undone", {
             workId,

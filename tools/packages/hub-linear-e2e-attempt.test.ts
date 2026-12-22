@@ -185,10 +185,13 @@ describe("Linear production hostAttempts integration", () => {
     if ("reason" in taken) throw new Error(taken.reason);
     await taken.ended;
     expect(nextReadAfterMs ?? 0).toBeGreaterThanOrEqual(200);
-    expect(world.linear.mutations.claimStateUpdates).toBe(1);
-    expect(world.linear.mutations.assignUpdates).toBe(1);
-    expect(issue.state.name).toBe("In Progress");
-    expect(issue.assignee?.displayName).toBe(VIEWER_A.displayName);
+    // The stub agent refused, so its claim went back.
+    expect(world.linear.mutations.claimStateUpdates).toBe(2);
+    expect(world.linear.mutations.assignUpdates).toBe(2);
+    expect(issue.state.name).toBe("Todo");
+    expect(issue.assignee).toBeNull();
+    expect(issue.comments.at(-1)?.body).toContain("outside-scope");
+    expect(issue.comments.at(-1)?.body).toContain("stub-captured");
 
     const captured = JSON.parse(readFileSync(captureFile, "utf8")) as {
       order: Order;

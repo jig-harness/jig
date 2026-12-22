@@ -1,6 +1,8 @@
 // Scope: idempotent Linear pickup claim (state move and/or assignee) through
-// the host's shared effect ledger, taking a claim back that ends before an agent
-// starts, plus recovery observation without a prepared publication record.
+// the host's shared effect ledger, taking a claim back when an attempt ends
+// before an agent starts or is refused after it, plus recovery observation
+// without a prepared publication record.
+import { stripVTControlCharacters } from "node:util";
 import type { EffectTry, Step } from "../effects/journal.ts";
 import { type EffectLedger, linearRateRefusal } from "../effects/ledger.ts";
 import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
@@ -292,45 +294,85 @@ export async function claimLinearIssue(options: ClaimOptions): Promise<void> {
  * other end another attempt may already work on the issue. */
 const STILL_HELD = new Set<unknown>(["work-stopped", "host-shutdown"]);
 
+/** A comment on a refused attempt, once, even when its hidden mark was dropped. */
+async function commentRefused(
+  client: ReturnType<typeof linearClient>,
+  teamId: string,
+  itemId: string,
+  workId: string,
+  attempt: number,
+  refused: string,
+): Promise<string | undefined> {
+  const mark = `<!-- jig:refused ${digestOf(JSON.stringify(["refused", workId, attempt]))} -->`;
+  const text = stripVTControlCharacters(refused)
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 512);
+  const body = `${text ? `The attempt was refused: ${text}` : "The attempt was refused."}\n\n${mark}`;
+  try {
+    if (await client.commented(teamId, itemId, mark)) return undefined;
+    await client.comment(teamId, itemId, body, mark);
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 /** Take back what a claim wrote, unless somebody has changed the issue since.
  * The attempt still holds the issue, and its ledger admits one write of each
  * kind, so this one asks for no admission. It repeats nothing: whatever stops
- * it leaves the claim's writes, and is told as the state they left. */
+ * it leaves the claim's writes, and is told as the state they left. A refused
+ * attempt also says why in a comment, so the reason outlives the claim's state. */
 export async function undoLinearClaim(
   settings: PublisherSettings,
-  { workId }: Pick<Grant, "workId">,
+  { workId, attempt }: Pick<Grant, "workId" | "attempt">,
   { before, claimed = {}, state, revision }: ClaimRecord,
   ended: AbortSignal,
-  _why?: unknown,
+  refused?: string,
 ): Promise<{ readonly state: string; readonly reason: string } | undefined> {
   const work = parseLinearWorkId(workId);
   const org = work && settings.linear?.[work.organizationId];
-  if (!work || !org || !before || revision === undefined) return undefined;
+  if (!work || !org) return undefined;
   const left = (reason: string, shown = state) => ({
     state: shown ?? "assigned",
     reason,
   });
-  try {
-    const client = linearClient(
-      work.organizationId,
-      org.endpoint,
-      tokenUse.of(org.tokenFile),
-    );
-    const { teamId, itemId } = work;
-    const shown = await client.undoClaim(
-      teamId,
-      itemId,
-      before,
-      claimed,
-      revision,
-      () => !ended.aborted || STILL_HELD.has(ended.reason),
-    );
-    return shown === "undone"
-      ? undefined
-      : left("The issue was changed since the claim", shown.stateName);
-  } catch (error) {
-    return left(error instanceof Error ? error.message : String(error));
+  const client = linearClient(
+    work.organizationId,
+    org.endpoint,
+    tokenUse.of(org.tokenFile),
+  );
+  const { teamId, itemId } = work;
+  let result: { readonly state: string; readonly reason: string } | undefined;
+  if (before && revision !== undefined) {
+    try {
+      const shown = await client.undoClaim(
+        teamId,
+        itemId,
+        before,
+        claimed,
+        revision,
+        () => !ended.aborted || STILL_HELD.has(ended.reason),
+      );
+      result =
+        shown === "undone"
+          ? undefined
+          : left("The issue was changed since the claim", shown.stateName);
+    } catch (error) {
+      result = left(error instanceof Error ? error.message : String(error));
+    }
   }
+  if (refused === undefined) return result;
+  const comment = await commentRefused(
+    client,
+    teamId,
+    itemId,
+    workId,
+    attempt,
+    refused,
+  );
+  return comment === undefined ? result : (result ?? left(comment));
 }
 
 /** Wait, and say whether the work may go on after it: not once `signal` ends or
