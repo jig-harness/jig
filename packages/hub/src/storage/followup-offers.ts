@@ -12,42 +12,35 @@ import {
   storedInteger,
 } from "./connection.ts";
 import { FOLLOWUP_ARMS, followupOfAttempt, followupState } from "./followup.ts";
-import {
-  announce,
-  claimable,
-  nextEvaluation,
-  type PendingOffer,
-} from "./offers.ts";
+import { announce, nextEvaluation } from "./offers.ts";
 import { managedNumbers, managedPulls, openingBase } from "./publication.ts";
 import { takeoverOf } from "./pull-takeover.ts";
-import {
-  canonicalJson,
-  type CheckedHost,
-  hostGrantMatches,
-  quarantined,
-} from "./records.ts";
+import { canonicalJson, hostGrantMatches, quarantined } from "./records.ts";
+import { type PullOfferTerms, isPullOffered } from "./pull-offer.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceId, sourceIds } from "./source-bindings.ts";
 import { latestWatermark } from "./source-reads.ts";
 import { insertOffer, offerBody, targetKey } from "./work.ts";
 import { sourceItemOf } from "./work-id.ts";
 
-export interface FollowupTerms extends Omit<CheckedHost, "nowMs"> {
-  readonly workId: string;
-  readonly offerId: string;
-  readonly lifetimeMs: number;
+interface FollowupTerms extends PullOfferTerms {
   /** The configured GitHub pickup label, which the close must leave alone. */
   readonly pickupLabel?: string | undefined;
 }
 
-/** A host can still claim an earlier offer of the same follow-up. */
-const isOffered = (tx: Queries, workId: string, nowMs: number) =>
-  tx
-    .all<PendingOffer>(
-      sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
-        WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
-    )
-    .some((offer) => claimable(tx, offer, nowMs));
+function followupIssueTarget(
+  issue: string,
+  takenOver: boolean,
+  pickupLabel?: string,
+) {
+  const isGitHubIssue = issue.startsWith("issue:github.com:");
+  return {
+    ...(takenOver || !isGitHubIssue ? { issueWorkId: issue } : {}),
+    ...(isGitHubIssue ? { clearStateLabels: true as const } : {}),
+    ...(isGitHubIssue && pickupLabel ? { pickupLabel } : {}),
+    ...(takenOver ? { takenOver: true as const } : {}),
+  };
+}
 
 function decide(
   tx: Queries,
@@ -62,7 +55,7 @@ function decide(
   const state = followupState(tx, workId, nowMs);
   const ref = sourceItemOf(workId);
   if (state?.kind !== "due" || !ref) return refuse("stale-evidence");
-  if (isOffered(tx, workId, nowMs)) return refuse("already-offered");
+  if (isPullOffered(tx, workId, nowMs)) return refuse("already-offered");
   const { followup, repo } = state;
   const { prNumber, mergeSha, issue } = followup;
   const [, sourceInstanceId = "", workspaceId = "", itemId = ""] =
@@ -111,10 +104,9 @@ function decide(
   if (!stored.ok) return stored;
   const baseBranch = openingBase(tx, ref);
   const isTaken = takeoverOf(tx, ref) !== undefined;
-  const isGitHubIssue = issue.startsWith("issue:github.com:");
   // An earlier follow-up spent the slot. How many there are is decided above.
   tx.run(
-    sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,
+    sql`UPDATE work_order SET remaining=1, eligibility='' || json_remove(eligibility,'$.dispatchBaseRefusal') WHERE p='work' AND work_id=${workId}`,
   );
   announce(tx, terms, {
     offerId,
@@ -127,12 +119,11 @@ function decide(
       mergeSha,
       ...(baseBranch === undefined ? {} : { baseBranch }),
       owedArms: [...FOLLOWUP_ARMS],
-      ...(isTaken || !isGitHubIssue ? { issueWorkId: issue } : {}),
-      ...(isGitHubIssue && terms.pickupLabel
-        ? { pickupLabel: terms.pickupLabel }
-        : {}),
-      ...(isTaken ? { takenOver: true } : {}),
+      ...followupIssueTarget(issue, isTaken, terms.pickupLabel),
     },
+    ...(terms.allowedProviders
+      ? { allowedProviders: terms.allowedProviders }
+      : {}),
     evidenceRevision,
     evaluationGeneration: evaluation,
     grantRevision,
@@ -193,7 +184,7 @@ export function followupOfferOperations(
           .filter(
             (workId) =>
               followupState(read, workId, nowMs)?.kind === "due" &&
-              !isOffered(read, workId, nowMs),
+              !isPullOffered(read, workId, nowMs),
           );
       });
     },

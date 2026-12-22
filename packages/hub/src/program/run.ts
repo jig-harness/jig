@@ -25,6 +25,7 @@ import {
   githubParkingFor,
   takeTurns,
 } from "./issue-offers.ts";
+import { providerRefusalFor } from "./provider-policy.ts";
 import { startAdoptions } from "./adoptions.ts";
 import { startFollowups } from "./followups.ts";
 import { startLapses } from "./lapses.ts";
@@ -271,6 +272,7 @@ async function serve(
     ...(sources?.github ? { repositoryOf } : {}),
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
+    providerRefusal: providerRefusalFor(issueSource),
     merge: { repositories },
     ...pushCleanupHooks(pushStore, getPushDelivery),
   };

@@ -19,11 +19,15 @@ interface Props {
 const { station, tag, compact = false, arrow = false, href, handoff } = Astro.props;
 const held = station.actors[0]?.kind === "person" && station.id.startsWith("b");
 const kinds = new Set(station.actors.map((a) => a.kind));
+const hasDefaultTool = station.actors.some((a) => a.kind === "tool" && a.mode !== "opt-in");
+const hasOptInTool = station.actors.some((a) => a.kind === "tool" && a.mode === "opt-in");
+const hasDefaultPerson = station.actors.some((a) => a.kind === "person" && a.mode === "default");
 const aria = `${partOf(station) === "Design" ? "Design stage" : "Line station"} ${station.n}, ${station.name}: ${[
   kinds.has("skill") && "run by a skill",
   kinds.has("agent") && "with an agent",
-  kinds.has("tool") && "with a tool",
-  kinds.has("person") && "run by a person",
+  hasDefaultTool && "with a tool",
+  hasOptInTool && "with an opt-in tool",
+  kinds.has("person") && (hasDefaultPerson ? "run by a person by default" : "run by a person"),
   kinds.has("todo") && "part on the roadmap",
 ]
   .filter(Boolean)

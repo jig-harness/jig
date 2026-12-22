@@ -105,9 +105,10 @@ The [pull-request labels chapter](../../../protocol/pr-labels.md#which-stop-earn
 the stop-to-label mapping the drive and dispatcher share. Use it when
 interpreting a pull request's state label.
 
-Where the repository names `issue_tracker.states.blocked`, a stop labelled
-parked also moves the items the pull request links to `blocked`, and the
-next arm's driving label moves them back
+Where the repository names `issue_tracker.states.blocked`, a stop whose
+canonical ledger class projects to `parked` (not the `stale` or `re-armable`
+label override) also moves the items the pull request links to `blocked`, and
+`driving`, `converged` or `stale` moves them back
 ([configuration reference](../../../CONFIGURATION.md#issue_tracker)).
 
 ## The forge's spent rate limit

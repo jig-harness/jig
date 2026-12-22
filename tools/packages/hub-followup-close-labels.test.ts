@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { hubEffects } from "../../packages/dispatcher/src/effects/hub.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { claimOf } from "../../packages/dispatcher/src/host/publication.ts";
 import { digestOf } from "../../packages/dispatcher/src/publisher/proposal.ts";
 import { startFollowups } from "../../packages/hub/src/program/followups.ts";
@@ -100,17 +101,20 @@ async function claimedFollowup(
       .find(({ payload }) => payload.workId === taken.workId)?.payload;
   });
   await loop?.[Symbol.asyncDispose]();
-  const claimed = await on.claim(taken.workId);
-  assert(typeof claimed === "object", String(claimed));
-
-  const enrollment = openEnrollmentState(
+  const state = openEnrollmentState(
     join(on.scratch.directory, "host"),
     on.hub.pin.instanceId,
-  ).current();
-  const lease = {
-    ...claimed,
-    grantRevision: enrollment.grantRevision,
-  };
+  );
+  const enrollment = state.current();
+  const host = hostHub(state, on.scratch.clock);
+  const lease = await host.claim({
+    idempotencyKey: `claim-${offer.offerId}`,
+    offerId: offer.offerId,
+    workId: offer.workId,
+    expectedEvidenceRevision: offer.evidenceRevision,
+    evaluationGeneration: offer.evaluationGeneration,
+    grantRevision: offer.grantRevision,
+  });
   recordProposal(on.hub, lease);
 
   const client = createHubClient(
@@ -173,7 +177,7 @@ async function claimedFollowup(
       attempt: lease.attempt,
       reason: "superseded-before-consume",
     });
-  return { offer, reserveClose, abandon };
+  return { offer, lease, reserveClose, abandon };
 }
 
 test("Hub effect.reserve binds GitHub close removeLabels to the current managed-branch policy and keeps hold labels out", async () => {
@@ -280,7 +284,11 @@ test("the Hub names its pickup label in a follow-up only to a host that reads it
       forgeId: "github.com",
       pickupLabel: PICKUP,
     });
-    const { offer } = await claimedFollowup(on, { text: OVERLAPPING }, asks);
+    const { offer, lease } = await claimedFollowup(
+      on,
+      { text: OVERLAPPING },
+      asks,
+    );
     const { target } = offer;
     assert(target.targetKind === "followup");
     // An older host refuses the whole batch over a field it does not know.
@@ -289,6 +297,13 @@ test("the Hub names its pickup label in a follow-up only to a host that reads it
     );
     expect("pickupLabel" in target).toBe(asks.followupPickupLabel === true);
     expect(target).toMatchObject({ prNumber: 7, takenOver: true });
+    expect(target.clearStateLabels).toBe(asks.followupPickupLabel);
+    const {
+      clearStateLabels: _cleanup,
+      pickupLabel: _label,
+      ...compatibleTarget
+    } = target;
+    expect(lease.target).toEqual(compatibleTarget);
   }
 });
 
@@ -297,20 +312,17 @@ test("the publisher closes an issue at the Hub and keeps a pickup label that is 
     forgeId: "github.com",
     pickupLabel: PICKUP,
   });
-  const { offer, reserveClose, abandon } = await claimedFollowup(on, {
+  const { offer, lease, reserveClose, abandon } = await claimedFollowup(on, {
     text: OVERLAPPING,
   });
   // What the host makes of the Hub's offer is all the publisher is told.
-  const told = claimOf({
-    offer,
-    grant: { workId: offer.workId, attempt: 1 },
-  } as Parameters<typeof claimOf>[0]);
+  const told = claimOf({ offer, grant: lease });
 
   for (const state of ["open", "closed"]) {
     await using host = publisherScratch();
     const { request } = followupRequest(host, { policy: OVERLAPPING });
-    const { followup } = request.claim;
-    assert(followup);
+    const prNumber = request.claim.followup?.prNumber;
+    assert(prNumber);
     const [issue] = host.forge.issues;
     assert(issue);
     Object.assign(issue, {
@@ -328,10 +340,14 @@ test("the publisher closes an issue at the Hub and keeps a pickup label that is 
       await abandon(answer.reservationId);
       return undefined;
     };
-    const pickupLabel = told?.followup?.pickupLabel;
+    const { clearStateLabels, pickupLabel } = told?.followup ?? {};
     const claim = {
       ...request.claim,
-      followup: { ...followup, ...(pickupLabel ? { pickupLabel } : {}) },
+      followup: {
+        prNumber,
+        ...(pickupLabel ? { pickupLabel } : {}),
+        ...(clearStateLabels ? { clearStateLabels } : {}),
+      },
     };
     expect(await host.start().publish({ ...request, claim })).toMatchObject(
       published,

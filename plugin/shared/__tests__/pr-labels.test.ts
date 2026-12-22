@@ -14,6 +14,7 @@ import {
   type LabelConfig,
   ledgerState,
   type Projected,
+  STATE_LABELS,
 } from "../pr-labels/projection.ts";
 import {
   type OwnForge,
@@ -73,6 +74,28 @@ describe("a writer's own state label", () => {
     expect(ledgerState({ class: "needs-person" }, EXITS)).toEqual({
       state: "parked",
     });
+  });
+
+  it("projects a re-armable ledger to stale rather than driving until a drive runs", () => {
+    const rearmable = ledgerState({ class: "re-armable" }, EXITS);
+    expect(rearmable).toEqual({ state: "stale" });
+    expect(labelChange(ON, 7, ["jig:parked"], rearmable, false)).toEqual({
+      pr: 7,
+      add: ["jig:stale"],
+      remove: ["jig:parked"],
+    });
+
+    const driven = ledgerState({ class: "driven" }, EXITS);
+    expect(driven).toEqual({ state: "driving" });
+    expect(labelChange(ON, 7, ["jig:stale"], driven, false)).toEqual({
+      pr: 7,
+      add: ["jig:driving"],
+      remove: ["jig:stale"],
+    });
+
+    expect(STATE_LABELS.driving.meaning).toBe(
+      "A drive runs on this pull request",
+    );
   });
 
   it("writes nothing when the labels already agree", async () => {

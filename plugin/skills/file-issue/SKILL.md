@@ -139,14 +139,15 @@ level, which the level itself answers.
 
 1. **Validate before every write.** Every issue that will be written (a new
    issue, a child, an existing issue after the change) passes
-   `validate-labels.ts` with `--check-tracker` first, its facets beside its
-   labels: a new issue's JSON file (the one step 10 files), or an existing
-   issue's labels after the change with its type, priority (1 to 4) and
-   size:
+   `validate-labels.ts` with `--check-tracker --json` first, its facets beside
+   its labels: a new issue's validation draft (the JSON file carrying its
+   labels, including any field-only values; rule 2 writes step 10's filing
+   draft from the returned `labels`), or an existing issue's labels after the
+   change with its type, priority (1 to 4) and size:
 
    ```bash
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker --input .context/scratch/file-issue/<n>.json
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker --type <type> --priority <priority> --size <size> [--native-type <issue type>] <label>...
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker --json --input .context/scratch/file-issue/<n>-validate.json
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker --json --type <type> --priority <priority> --size <size> [--native-type <issue type>] <label>...
    ```
 
    For an existing issue, pass `--native-type` the native type it will have
@@ -156,35 +157,34 @@ level, which the level itself answers.
    field leaves the native type as it is, so an epic keeps meeting a
    `requires` or `requires_one_of` naming the epic label when its label-backed type changes.
 
-   For a Jira filing draft, the check uses the selected issue type’s create
+   For a Jira validation draft, the check uses the selected issue type’s create
    screen to determine which custom-field facets it requires. Exit `0`:
-   valid (read any `WARNING` and act on it or say why not). Exit
-   `3`: invalid; fix the labels it names and run it again. Exit `1`: the
-   taxonomy is missing or fails its lint, or the tracker could not be read;
-   stop and report it, and write nothing. Exit `2`: a usage error in your
-   command.
+   valid (read any `warnings` and act on them or say why not). Exit `3`:
+   invalid; fix the labels it names and run it again. Exit `1`: the taxonomy
+   is missing or fails its lint, or the tracker could not be read; stop and
+   report it, and write nothing. Exit `2`: a usage error in your command.
 
 2. **Only taxonomy labels.** A label the taxonomy lacks is a change to the
-   taxonomy, not to this issue: say so and leave it off. Never create a
-   label in the tracker from here. A value an open category defines whose
-   label the tracker does not carry yet is a person's step, not a taxonomy
-   change: the `--check-tracker` refusal names it, so name it to the user
-   and stop, and file once they have created it in the tracker.
-   A label of a category the taxonomy marks `field_only: true` is a value
-   the tracker keeps in a field it reads as labels but never writes (a Jira
-   field behind `issue_tracker.jira.field_labels`, such as Fix versions as
-   `fixversion:2.4`). Keep two drafts: the validation draft carries the
-   value among its `labels`, so `validate-labels.ts` reports it under
-   `fieldOnly`, with a `WARNING`, and returns the set to write in `labels`;
-   the filing draft, the JSON file [step 10](#10-write) files, carries that
-   returned `labels` and never the value (the adapter refuses it). Keep the
-   `fieldOnly` values from the validation for the confirmation and the
-   report. With `--check-tracker`, a field-only category whose prefix no
-   `field_labels` entry names is invalid. No Jig script writes that field,
-   so never set the value yourself, by the tracker scripts or the tracker's
-   own interface: it is a step a person owes in the tracker after filing,
-   and the confirmation and the report name it as owed. Under a drive,
-   record it with the filing (drive-pr § 8), so a person finds it.
+   taxonomy, not to this issue: say so and leave it off. Never create a label
+   in the tracker from here. A value an open non-field-only category defines
+   whose label the tracker does not carry yet is a person's step, not a
+   taxonomy change: the `--check-tracker` refusal names it, so name it to the
+   user and stop, and file once they have created it in the tracker.
+   A label of a `field_only: true` category is a value the tracker keeps in a
+   field it reads as labels and does not write through labels (such as Fix
+   versions as `fixversion:2.4` via `issue_tracker.jira.field_labels`). Keep
+   two drafts: the validation draft carries the value in `labels`, so
+   `validate-labels.ts` (with `--json`) reports it in `fieldOnly` and returns
+   the set to write in `labels`; the filing draft ([step 10](#10-write))
+   carries that returned `labels` and never the value (the adapter refuses
+   it). Keep `fieldOnly` for the confirmation and report.
+   Once local validation passes, `--check-tracker` verifies every field-only
+   category (used or not) maps to one non-facet tracker field of a supported
+   type, or fails. `field_only` keeps the value out of label writes and does
+   not itself set that field (another filing field such as `project` may still
+   write Fix versions): name any value owed on the field in the confirmation
+   and report for a person to set after filing. Under a drive, record it with
+   the filing (drive-pr § 8).
 3. **A gate's flag goes on the item that ships the change.** A flag whose
    `scope` is `shipping-item` goes on the issue (or sub-issue) whose pull
    request makes the change, never on the container above it; a
@@ -536,7 +536,7 @@ hand-off. The command preserves an existing assignment.
 ## Filed <KEY>: <title>
 
 - Labels: <labels> (warnings: <any, or none>)
-- Owed on the tracker field, by a person (Jig does not write it): <each field-only value (rule 2), or none>
+- Owed on the tracker field, by a person (not written through labels): <each field-only value (rule 2), or none>
 - Priority: <priority> · Category: <category>
 - Parent: <key, or none> · Sub-issues: <keys, or none>
 - Relations: <KEY blocks …, related …, or none>

@@ -30,7 +30,10 @@ nothing, and a host whose hub is unreachable works as it does today, bar
 the owner duties that wait for the hub's lease
 ([Owner duties](#owner-duties)).
 
-This is the design of [plan.md](plan.md) item 49. The first wave is built
+This is the design of retired plan item 49 ([#865](https://github.com/jig-harness/jig/issues/865)). The
+[hosted hub](hosted-hub.md) replaces it, and its open work is
+[plan item 64](plan.md#64-the-hosted-hub-in-daily-use) and the order that
+[post-hub-operations.md](post-hub-operations.md) sets. The first wave is built
 and documented in [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md): the
 portable core (`plugin/hub/core/`), partitioned Drizzle SQLite storage
 (`plugin/hub/storage/`), the process adapter (`jig hub serve`,
@@ -41,18 +44,25 @@ protocol (`plugin/hub/core/host-routes.ts`), signed GitHub and Linear
 webhook intake with redrive, the world view with active re-validation and
 the hourly reconciliation sweep, the change feed for dispatchers and
 waiting drive passes, observability, and the multi-host source feed for the
-dispatch dashboard. Remaining first-wave work is the live acceptance week
-([#1471](https://github.com/jig-harness/jig/issues/1471)) and its
-correctness and scope tails: stale open pull-request listings
-([#3090](https://github.com/jig-harness/jig/issues/3090)), enrolled
+dispatch dashboard. Of the first wave's later tails, enrolled
 change-probe wake-up on the change feed
-([#1899](https://github.com/jig-harness/jig/issues/1899)), trimming closed
-and departed tracker issues
-([#2438](https://github.com/jig-harness/jig/issues/2438)), and settling
+([#1899](https://github.com/jig-harness/jig/issues/1899)) shipped on the
+earlier plugin line, the live acceptance week
+([#1471](https://github.com/jig-harness/jig/issues/1471)), stale open
+pull-request listings
+([#3090](https://github.com/jig-harness/jig/issues/3090)) and trimming
+closed and departed tracker issues
+([#2438](https://github.com/jig-harness/jig/issues/2438)) were closed as
+not planned when the hosted hub replaced that service, and settling
 remaining integration permissions and scope
-([#2460](https://github.com/jig-harness/jig/issues/2460)).
-The [build order](#build-order) covers claims, owner leases, silent-host
-notice, work offers and the chat bridge.
+([#2460](https://github.com/jig-harness/jig/issues/2460)) remains open.
+The [build order](#build-order) records the waves this design planned
+after it: claims, owner leases, silent-host notice, work offers and the
+chat bridge. They are no plan item of their own; on `main` the
+[hosted hub](../docs/architecture/hub.md) replaces the optional plugin
+service, and owner leases for contributor-only fleets return under
+[enterprise hub authentication](hub-enterprise-auth.md) (plan item 63)
+ahead of [chat](chat.md) (plan item 54).
 It answers the conditions on which
 [ADR-0013](../docs/adr/ADR-0013-records-not-a-daemon.md#when-to-reopen)
 reopens, and its decision record is
@@ -1656,6 +1666,12 @@ One pull request per step, each shippable alone. Waves after the next one
 are listed at one line each and planned in detail only once the wave before
 is in use.
 
+With plan item 49 retired, these waves record this design, not open plan
+work. The hub's open work is [plan item 64](plan.md#64-the-hosted-hub-in-daily-use),
+[enterprise hub authentication](hub-enterprise-auth.md) (plan item 63,
+which carries owner leases forward for contributor-only fleets), and the
+order that [post-hub-operations.md](post-hub-operations.md) sets.
+
 ### First wave: built, with live acceptance and tails open
 
 The pre-wave spend measurement
@@ -1677,17 +1693,18 @@ drive passes, observability (`health` and signals), and the multi-host
 source feed for the dispatch dashboard.
 
 In this wave `hello` names no owner and no lease exists: each repository's
-owner is the host its machine file names. Remaining first-wave work is the
-live acceptance week
-([#1471](https://github.com/jig-harness/jig/issues/1471)) and its
-correctness and scope tails: stale open pull-request listings
-([#3090](https://github.com/jig-harness/jig/issues/3090)), enrolled
+owner is the host its machine file names. Of its later tails, enrolled
 change-probe wake-up on the change feed
-([#1899](https://github.com/jig-harness/jig/issues/1899)), trimming closed
-and departed tracker issues
-([#2438](https://github.com/jig-harness/jig/issues/2438)), and settling
+([#1899](https://github.com/jig-harness/jig/issues/1899)) shipped on the
+earlier plugin line, the live acceptance week
+([#1471](https://github.com/jig-harness/jig/issues/1471)), stale open
+pull-request listings
+([#3090](https://github.com/jig-harness/jig/issues/3090)) and trimming
+closed and departed tracker issues
+([#2438](https://github.com/jig-harness/jig/issues/2438)) were closed as
+not planned when the hosted hub replaced that service, and settling
 remaining integration permissions and scope
-([#2460](https://github.com/jig-harness/jig/issues/2460)).
+([#2460](https://github.com/jig-harness/jig/issues/2460)) remains open.
 
 First-wave acceptance holds when, on about 5 hosts dispatching the same
 repositories through one hub:
@@ -1709,18 +1726,19 @@ repositories through one hub:
 
 ### Second wave: claims, owner leases, and silent-host notice
 
-Built next on the portable core (`plugin/hub/core/`) and partitioned
+Planned on the portable core (`plugin/hub/core/`) and partitioned
 Drizzle SQLite storage (`plugin/hub/storage/`), run by the process adapter
 (`jig hub serve`)
 ([ADR-0016 v1.9](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-14--reorder-claims-and-owner-leases-ahead-of-the-cloudflare-adapter-v19)).
-Every step stays inside
-[`scripts/check-portability.ts`](../scripts/check-portability.ts) and
-single-partition SQLite discipline, and proceeds in parallel with the first
-wave's live acceptance week
-([#1471](https://github.com/jig-harness/jig/issues/1471)) while first-wave
-correctness tails ([#3090](https://github.com/jig-harness/jig/issues/3090),
-[#1899](https://github.com/jig-harness/jig/issues/1899)) are fixed
-alongside.
+Steps 1, 2 and 4 ([#3216](https://github.com/jig-harness/jig/issues/3216),
+[#3217](https://github.com/jig-harness/jig/issues/3217),
+[#3219](https://github.com/jig-harness/jig/issues/3219)) shipped on the
+earlier plugin line; steps 3 and 5
+([#3218](https://github.com/jig-harness/jig/issues/3218),
+[#3220](https://github.com/jig-harness/jig/issues/3220)) were closed as
+not planned when the hosted hub replaced that service, and owner leases
+for contributor-only fleets are carried forward in
+[enterprise hub authentication](hub-enterprise-auth.md) (plan item 63).
 
 1. **Seams 1 & 3 — `records.shared` factory and pickup work keys.** Wire a
    `records.shared` factory returning `SharedRecords` across the tick,

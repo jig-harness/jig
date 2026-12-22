@@ -198,6 +198,7 @@ export async function openHub(
     readonly forge?: HubIdentityOptions["forge"];
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
+    readonly providerRefusal?: HubIdentityOptions["providerRefusal"];
     /** The address people open, when a test needs another than `ORIGIN`. */
     readonly dashboardOrigin?: string;
     readonly merge?: Omit<
@@ -315,6 +316,7 @@ export async function openHub(
         : {}),
       ...(options.repositories ? { repositoryOf } : {}),
       offeredTarget: options.offeredTarget ?? hub.offeredTarget,
+      providerRefusal: options.providerRefusal,
       merge: {
         repositories,
         ...options.merge,

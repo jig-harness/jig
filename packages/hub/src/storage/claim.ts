@@ -115,13 +115,34 @@ function replayClaim(tx: Queries, input: KeyedWorkClaim, outcome: unknown) {
   return { ...changed, value: null };
 }
 
+function endOfferForProviderPolicy(
+  tx: Queries,
+  { workId, offerId, hostId, boot, grantRevision }: KeyedWorkClaim,
+  reason: string,
+) {
+  const ended = first<{ offer_id: string }>(
+    tx,
+    sql`UPDATE offer SET status='declined'
+      WHERE p='work' AND offer_id=${offerId} AND work_id=${workId} AND host_id=${hostId}
+      AND boot=${boot} AND grant_rev=${grantRevision} AND status='pending'
+      RETURNING offer_id`,
+  );
+  if (!ended) return refuse("work-unavailable");
+  // An explicit pickup stays in the retry queue while the policy is unreadable.
+  tx.run(sql`UPDATE work_order SET eligibility='' || json_set(eligibility,'$.dispatchBaseRefusal',${reason})
+    WHERE p='work' AND work_id=${workId} AND evaluation=(
+      SELECT evaluation FROM offer WHERE p='work' AND offer_id=${offerId}
+    )`);
+  return { ...changed, value: null };
+}
+
 export function claimOperations(
   mutate: RecoveryMutation,
   now: () => number,
   held: HeldSources,
 ) {
   return {
-    async claimWork(request: KeyedWorkClaim) {
+    async claimWork(request: KeyedWorkClaim, providerRefusal?: string) {
       const {
         workId,
         offerId,
@@ -161,6 +182,8 @@ export function claimOperations(
           if (!checked.ok) return checked;
           if (checked.replay.kind === "prior")
             return replayClaim(tx, input, checked.replay.outcome);
+          if (providerRefusal !== undefined)
+            return endOfferForProviderPolicy(tx, input, providerRefusal);
           if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
           if (retrySlotObstacle(tx, workId)) return refuse("work-unavailable");
           const decided = decideWorkClaim(tx, input, held);
@@ -183,7 +206,10 @@ export function claimOperations(
       );
       // Reply with the refusal only after the closure is durable.
       if (!decision.ok) return decision;
-      if (decision.value === null) return conflict("lease-expired");
+      if (decision.value === null)
+        return conflict(
+          providerRefusal === undefined ? "lease-expired" : "work-unavailable",
+        );
       return { ...decision, value: decision.value };
     },
   };

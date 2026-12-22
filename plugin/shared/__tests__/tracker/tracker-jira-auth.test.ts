@@ -5,6 +5,7 @@ import {
   httpFailure,
 } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 import {
+  type Call,
   GATEWAY,
   issue,
   jira,
@@ -164,7 +165,7 @@ describe("Jira authentication before protected reads", () => {
     ]);
   });
 
-  it("lets a cancelled caller stop waiting for a shared authentication read", async () => {
+  it("lets a cancelled caller stop waiting for a shared authentication read while another waiter keeps it alive", async () => {
     let finish!: (profile: unknown) => void;
     const profile = new Promise((resolve) => {
       finish = resolve;
@@ -177,15 +178,33 @@ describe("Jira authentication before protected reads", () => {
     );
     const controller = new AbortController();
     const stopped = client.issue("ENG-1", controller.signal);
+    const continuing = client.issue("ENG-1");
     controller.abort();
     await expect(stopped).rejects.toThrow();
-    const continuing = client.issue("ENG-1");
     finish(MEMBER);
     await continuing;
     expect(calls.map((c) => c.route)).toEqual([
       "GET myself",
       "GET issue/ENG-1",
     ]);
+  });
+
+  it("cancels an in-flight authentication read once its last waiter aborts", async () => {
+    const { client, calls } = jira(
+      routes({
+        "GET myself": (call: Call) =>
+          new Promise((_resolve, reject) => {
+            call.signal?.addEventListener("abort", () =>
+              reject(new Error("aborted myself")),
+            );
+          }),
+      }),
+    );
+    const controller = new AbortController();
+    const stopped = client.authenticate(controller.signal);
+    controller.abort();
+    await expect(stopped).rejects.toThrow();
+    expect(calls[0]?.signal?.aborted).toBe(true);
   });
 });
 

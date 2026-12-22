@@ -16,6 +16,10 @@ import {
 import type { GithubRepository, ManagedBase } from "./github-reader-types.ts";
 import { priorityPolicyError } from "./github-priority.ts";
 import { BASE_QUERY } from "./github-queries.ts";
+import {
+  providerPolicyOf,
+  UNREAD_PROVIDER_POLICY,
+} from "./github-provider-policy.ts";
 import { answerErrors, missing } from "./graphql.ts";
 import {
   type PageReader,
@@ -146,11 +150,26 @@ function validateBaseAnswer(
         priorityPolicyError(error) && !missing(error, ISSUE_POLICY_PATH),
     )
   )
-    return { ok: false, invalidPolicy: true, failure: INVALID_POLICY };
+    return {
+      ok: false,
+      invalidPolicy: true,
+      failure: unread("invalid-reply", null, UNREAD_PROVIDER_POLICY),
+    };
   if (errors.some((error) => !missing(error, ISSUE_POLICY_PATH)))
     return { ok: false, invalidPolicy: false, failure: unread("not-visible") };
   const base = baseAt(found, configured);
   if (!base.ok) return { ok: false, invalidPolicy: false, failure: base };
+  const providerPolicy = providerPolicyOf(
+    errors.some((error) => missing(error, ISSUE_POLICY_PATH))
+      ? null
+      : found.priorityPolicy,
+  );
+  if (!providerPolicy.ok)
+    return {
+      ok: false,
+      invalidPolicy: !locateHoldLabels(found, errors),
+      failure: unread("invalid-reply", null, providerPolicy.reason),
+    };
   const holdLabels = locateHoldLabels(found, errors);
   if (!holdLabels)
     return { ok: false, invalidPolicy: true, failure: INVALID_POLICY };
@@ -165,6 +184,7 @@ function validateBaseAnswer(
     ok: true,
     base: {
       ...base.value,
+      allowedProviders: providerPolicy.providers,
       ...(githubParking ? { githubParking } : {}),
       ...(githubCloseLabels ? { githubCloseLabels } : {}),
     },

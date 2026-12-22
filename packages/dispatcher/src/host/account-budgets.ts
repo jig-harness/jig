@@ -63,7 +63,7 @@ export type NoReading =
   | "not-read-yet";
 
 /** The provider behind a gateway's address, when it is a known one. */
-function gatewayProvider(baseUrl: string): AccountBudgetProvider {
+export function gatewayProvider(baseUrl: string): AccountBudgetProvider {
   const { hostname } = new URL(baseUrl);
   const isAt = (domain: string) =>
     hostname === domain || hostname.endsWith(`.${domain}`);
@@ -71,6 +71,9 @@ function gatewayProvider(baseUrl: string): AccountBudgetProvider {
   if (isAt("melious.ai")) return "melious";
   return isAt("opencode.ai") ? "opencode" : "other";
 }
+
+export const runnerProvider = ({ account, baseUrl, kind }: Runner) =>
+  account?.provider ?? (baseUrl ? gatewayProvider(baseUrl) : providers[kind]);
 
 /** Whether the runner's program or provider can say how much is used. */
 export const publishesLimit = (runner: Runner) =>
@@ -283,7 +286,7 @@ function budgetFor(
   nowMs: number,
 ): AccountBudget {
   const runner = runners.find(({ account }) => account) ?? runners[0];
-  const { account, kind, baseUrl } = runner;
+  const { account } = runner;
   const active =
     read && read.atMs !== null && read.atMs <= nowMs
       ? read.windows.filter(
@@ -304,9 +307,7 @@ function budgetFor(
     .slice(0, 24);
   return {
     name: account?.name ?? safeRunnerName,
-    provider:
-      account?.provider ??
-      (baseUrl ? gatewayProvider(baseUrl) : providers[kind]),
+    provider: runnerProvider(runner),
     shared: runners.some((member) => member.account?.shared),
     readAtMs: active.length > 0 && read ? read.atMs : null,
     windows: formatWindows(active, runners),

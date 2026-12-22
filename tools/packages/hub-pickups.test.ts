@@ -24,7 +24,7 @@ import {
   stop,
   WORK_ID,
 } from "./hub-offers-fixture.ts";
-import { issueAnswer, list, outage } from "./hub-read-fixture.ts";
+import { baseAnswer, issueAnswer, list, outage } from "./hub-read-fixture.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { signedBy } from "./hub-enrollment-fixture.ts";
@@ -788,3 +788,59 @@ test("repositories alternate as one slot frees, with priority and age within eac
     `${firstName}#14`,
   ]);
 });
+
+test.each(
+  (
+    [
+      [
+        "dispatch: {allowed_providers: [openai]}",
+        "No runner allowed by dispatch.allowed_providers",
+      ],
+      ["dispatch: {allowed_providers: [unknown-provider]}", "unknown-provider"],
+      ["dispatch: {allowed_providers: openai}", "dispatch.allowed_providers"],
+      ["dispatch: {}", "could not read dispatch.allowed_providers", true],
+      [
+        "dispatch: {allowed_providers: []}",
+        "No runner allowed by dispatch.allowed_providers",
+      ],
+      ["dispatch: {allowed_providers: null}", null],
+      ["dispatch: {}", null],
+      [
+        "dispatch: {allowed_providers: [openai], allowed_providers: null}",
+        "is invalid",
+      ],
+    ] as const
+  ).map(([yaml, reason, truncated = false]) => ({ yaml, reason, truncated })),
+)(
+  "pickup reads provider policy at the repository base ($yaml)",
+  async ({ yaml, reason, truncated }) => {
+    await using pickups = await openPickups();
+    const { hub, reads, scratch } = pickups;
+    reads.answer("JigBase", ({ variables }) => {
+      expect(variables.policy).toBe("HEAD:.config/jig.yaml");
+      return baseAnswer(undefined, {
+        isTruncated: truncated,
+        text: yaml,
+      });
+    });
+    await pickups.change(12);
+    await pickups.evaluate();
+    expect(await pickups.offered()).toEqual(reason ? [] : [WORK_ID]);
+    if (reason) {
+      const projection = createRecoveredWorkProjection({
+        storage: hub.hub,
+        repositories: [{ repositoryId: String(REPO_ID), repoId: ISSUE.repo }],
+        now: scratch.clock.now,
+      });
+      expect(
+        await projection["work.show"]({ workId: WORK_ID }, {
+          access: { repositories: [ISSUE.repo], visibleHostIds: [] },
+          signal,
+        } as unknown as ViewerReadContext),
+      ).toMatchObject({
+        ok: true,
+        value: { row: { reason: expect.stringContaining(reason) } },
+      });
+    }
+  },
+);

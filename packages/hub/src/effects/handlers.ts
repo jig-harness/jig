@@ -19,6 +19,8 @@ import { reply } from "../identity/joins.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { StorageRefusal } from "../storage/connection.ts";
+import { UNREAD_PROVIDER_POLICY } from "../intake/github-provider-policy.ts";
+import { keepWorkProviderRefusal } from "../storage/provider-refusal.ts";
 import { pullRepositoryId } from "../storage/repo-hold-labels.ts";
 
 /** A reservation lives a minute, and its effect then has a minute to show. */
@@ -181,6 +183,18 @@ export function effectHandlers(
     return { lastAnchoredJournalSeq: seq, lastAnchoredTipDigest: digest };
   };
 
+  async function launchProviderRefusal(
+    input: Parameters<typeof hub.reservedLaunchOffer>[0],
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    if (!context.providerRefusal) return undefined;
+    const offer = hub.reservedLaunchOffer(input);
+    if (offer === undefined) return undefined;
+    return offer
+      ? context.providerRefusal(offer, signal)
+      : UNREAD_PROVIDER_POLICY;
+  }
+
   return {
     async "effect.reserve"(request) {
       const { message } = request;
@@ -248,10 +262,13 @@ export function effectHandlers(
         throw new RequestRefusal("invalid-request");
       const { host } = caller(request);
       const { payload } = message;
-      const result = await hub.consumeEffect(
-        { ...host, ...payload, id: message.id },
-        dashboardApprovalHosts,
-      );
+      const input = { ...host, ...payload, id: message.id };
+      const policy = await launchProviderRefusal(input, request.signal);
+      if (policy !== undefined) {
+        await keepWorkProviderRefusal(hub, payload.workId, policy);
+        return refused(message, payload, "effect-forbidden");
+      }
+      const result = await hub.consumeEffect(input, dashboardApprovalHosts);
       if (!result.ok) return refused(message, payload, result.code);
       // The listener signs this very receipt once, so it must stay the same object.
       return reply(context, message, "effect.admitted", result.value);

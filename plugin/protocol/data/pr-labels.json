@@ -42,7 +42,7 @@
       "kind": "state",
       "name": "driving",
       "writers": "drive, tick",
-      "meaning": "A drive runs on this pull request, or the dispatcher re-arms the one that stopped"
+      "meaning": "A drive runs on this pull request"
     },
     {
       "kind": "state",

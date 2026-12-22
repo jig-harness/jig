@@ -105,7 +105,7 @@ export function claimOf({
     return { ...claim, baseSha: target.baseSha, baseBranch: target.baseBranch };
   if (target.targetKind === "followup") {
     const { prNumber, mergeSha, baseBranch } = target;
-    const { issueWorkId, pickupLabel, takenOver } = target;
+    const { clearStateLabels, issueWorkId, pickupLabel, takenOver } = target;
     return {
       ...claim,
       baseSha: mergeSha,
@@ -113,6 +113,7 @@ export function claimOf({
       followup: {
         prNumber,
         ...(issueWorkId ? { issueWorkId } : {}),
+        ...(clearStateLabels ? { clearStateLabels } : {}),
         ...(pickupLabel ? { pickupLabel } : {}),
         ...(takenOver ? { takenOver } : {}),
       },

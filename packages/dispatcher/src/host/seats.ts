@@ -239,7 +239,9 @@ export function openSeats(
     },
 
     explain: (name: string | undefined, route: Route) =>
-      routing ? choose(name, route).reason : undefined,
+      routing || route.allowedProviders
+        ? choose(name, route).reason
+        : undefined,
 
     take(name?: string, route: Route = { stage: "pickup" }): Seat | undefined {
       if (held >= limit) return undefined;

@@ -10,9 +10,11 @@
  * (`needs-person`), and a recorded person's stop (`drives.ts --stop`, a
  * mailbox stop) reads as `stopped-by-person` whatever its exit.
  *
- * The drive writes its state from the same class, except that it never
- * writes `stale`: where a stop could be re-driven, the drive labels it
- * `parked`, since a person is the one who acts.
+ * The drive writes its state label from the same class, except that it never
+ * writes `stale`: where a stop could be re-driven or re-armed, the drive
+ * labels it `parked`, since a person is the one who acts. The tracker's
+ * `blocked` projection reads the canonical class from `exitClass`, not this
+ * label override.
  */
 import type { LedgerClass } from "../../../../../../../plugin/shared/pr-labels/projection.ts";
 import { DRIVE_EXIT, type DriveExitName } from "./terminal-states.ts";
@@ -70,8 +72,9 @@ export function exitClass(exit: number): ExitClass {
 
 /**
  * The class the drive labels its stop by: the table's, a recorded person's
- * stop as `stopped-by-person`, and a stop that could be re-driven
- * (`stale`) as `needs-person`.
+ * stop as `stopped-by-person`, and a stop that could be re-driven (`stale`)
+ * or re-armed (`re-armable`) as `needs-person`. Use `exitClass` for the
+ * canonical class (including the tracker's `blocked` projection).
  */
 export function driveStopClass(
   exit: number,
@@ -79,5 +82,8 @@ export function driveStopClass(
 ): { class: LedgerClass; exit: number } {
   if (byPerson) return { class: "stopped-by-person", exit };
   const read = exitClass(exit).class;
-  return { class: read === "stale" ? "needs-person" : read, exit };
+  return {
+    class: read === "stale" || read === "re-armable" ? "needs-person" : read,
+    exit,
+  };
 }

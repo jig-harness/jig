@@ -53,11 +53,11 @@ other failure.
 
 A dispatcher that reads the pickup label of a follow-up says so with
 `followupPickupLabel: true`, under the same rule for an older Hub. Only then
-does the `followup` target of a GitHub issue name the Hub's configured GitHub
-pickup label as `pickupLabel`; it has no such field where none is configured.
-The label can also be a workflow state label. The dispatcher then leaves it out
-of the labels it removes when it closes the issue. The Hub refuses a close that
-would remove it.
+does the `followup` target of a GitHub issue include `clearStateLabels: true`
+and name the Hub's pickup label as `pickupLabel` if one is configured. The
+publisher leaves that label alone and the Hub refuses a close that would
+remove it. Without `clearStateLabels`, a close removes no labels. The claim
+reply omits both fields. The publisher reads them from the feed's offer.
 
 A dispatcher that carries its agents' questions says so with `questions: true`,
 under the same rule for an older Hub. Only then can an offer of an issue say

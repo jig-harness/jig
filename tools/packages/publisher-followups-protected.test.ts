@@ -436,6 +436,29 @@ test("a forge-closed issue clears state:in-progress without reopening or patchin
   ).toEqual([]);
 });
 
+test("a follow-up from an older Hub closes without a label-removal effect", async () => {
+  await using host = publisherScratch();
+  const { request } = followupRequest(host, {
+    policy: `issue_tracker:
+  states: { in_progress: "state:in-progress" }
+`,
+  });
+  const [issue] = host.forge.issues;
+  Object.assign(issue ?? {}, {
+    state: "open",
+    labels: [{ name: "state:in-progress" }],
+  });
+  const claim = { ...request.claim, followup: { prNumber: 41 } };
+  expect(await host.start().publish({ ...request, claim })).toMatchObject(
+    published,
+  );
+  expect(issue?.state).toBe("closed");
+  expect(issue?.labels).toEqual([{ name: "state:in-progress" }]);
+  expect(host.effects.effects.at(-1)?.target).not.toHaveProperty(
+    "removeLabels",
+  );
+});
+
 test("a base change at handover re-prepares a forge-closed issue's label cleanup", async () => {
   await using host = publisherScratch();
   const policy = `issue_tracker:

@@ -95,7 +95,7 @@ export interface OfferTerms
     >,
     Pick<WorkOffer, "targets">,
     Omit<CheckedHost, "nowMs">,
-    Pick<OfferedWork, "repo" | "actionKind"> {
+    Pick<OfferedWork, "repo" | "actionKind" | "allowedProviders"> {
   readonly lifetimeMs: number;
   readonly checkTrackerQueue?: true;
   /** The pickup label that a dispatch from the dashboard adds afterwards. */
@@ -306,6 +306,13 @@ const heldTargets = (
   },
 ];
 
+function clearBaseRefusal(tx: Queries, workId: string) {
+  // The prefix makes the value text again, which is all a row may hold.
+  tx.run(sql`UPDATE work_order SET eligibility='' || json_remove(eligibility,'$.dispatchBaseRefusal','$.baseRefusal')
+    WHERE p='work' AND work_id=${workId} AND (json_type(eligibility,'$.dispatchBaseRefusal') IS NOT NULL
+      OR json_type(eligibility,'$.baseRefusal') IS NOT NULL)`);
+}
+
 function recordOffer(
   tx: Queries,
   terms: OfferTerms,
@@ -339,17 +346,15 @@ function recordOffer(
     const record: PickupRecord = { ...(wait ? { wait } : {}), offerId };
     tx.run(sql`UPDATE work_order SET eligibility=${canonicalJson(record)}
       WHERE p='work' AND work_id=${workId}`);
-  } else {
-    // The prefix makes the value text again, which is all a row may hold.
-    tx.run(sql`UPDATE work_order SET eligibility='' || json_remove(eligibility,'$.dispatchBaseRefusal','$.baseRefusal')
-      WHERE p='work' AND work_id=${workId} AND (json_type(eligibility,'$.dispatchBaseRefusal') IS NOT NULL
-        OR json_type(eligibility,'$.baseRefusal') IS NOT NULL)`);
-  }
+  } else clearBaseRefusal(tx, workId);
   announce(tx, terms, {
     offerId,
     workId,
     repo: terms.repo,
     actionKind: terms.actionKind,
+    ...(terms.allowedProviders
+      ? { allowedProviders: terms.allowedProviders }
+      : {}),
     target: terms.offered,
     evidenceRevision,
     evaluationGeneration: evaluation,
@@ -394,6 +399,7 @@ function decodeEvent(delta: string, streamSeq: bigint): OfferedWork {
 
 type Reoffer = Omit<CheckedHost, "nowMs"> & {
   readonly previous: OfferedWork;
+  readonly allowedProviders?: OfferedWork["allowedProviders"] | null;
   readonly offerId: string;
   readonly lifetimeMs: number;
 };
@@ -444,7 +450,15 @@ function replaceDeclined(
   held: HeldSources,
 ): Decision {
   const { previous, offerId, lifetimeMs } = input;
-  const { workId, evidenceRevision, streamSeq: _, ...original } = previous;
+  const {
+    workId,
+    evidenceRevision,
+    streamSeq: _,
+    allowedProviders: prior,
+    ...original
+  } = previous;
+  const allowedProviders =
+    input.allowedProviders === undefined ? prior : input.allowedProviders;
   const row = declinedOrder(tx, previous.offerId);
   if (!row) return refuse("stale-evidence");
   if (
@@ -488,9 +502,11 @@ function replaceDeclined(
     },
     row.payload,
   );
-  if (stored.ok)
+  if (stored.ok) {
+    clearBaseRefusal(tx, workId);
     announce(tx, input, {
       ...original,
+      ...(allowedProviders ? { allowedProviders } : {}),
       workId,
       offerId,
       evidenceRevision,
@@ -499,6 +515,7 @@ function replaceDeclined(
       offerExpiresAtMs: expiresAtMs,
       offeredAtMs: nowMs,
     });
+  }
   return stored;
 }
 
@@ -616,6 +633,63 @@ export function offerOperations(
       );
     },
 
+    /** Check policy only for a new claim of an offer to this host. */
+    pendingOfferedWork({
+      offerId,
+      workId,
+      hostId,
+      boot,
+      grantRevision,
+    }: Omit<CheckedHost, "nowMs"> & Pick<OfferedWork, "offerId" | "workId">):
+      | OfferedWork
+      | undefined {
+      return readQuery(() => {
+        const pending = first<{ offer_id: string }>(
+          read,
+          sql`SELECT offer_id FROM offer WHERE p='work' AND offer_id=${offerId}
+            AND work_id=${workId} AND host_id=${hostId} AND boot=${boot}
+            AND grant_rev=${grantRevision} AND status='pending' AND expires_ms>${now()}`,
+        );
+        const event = pending && offeredEventRow(read, offerId);
+        return event && decodeEvent(event.delta, event.stream_seq);
+      });
+    },
+
+    /** The offer behind a launch admission about to be consumed. A matching
+     * reservation without a recorded offer cannot establish its policy. */
+    reservedLaunchOffer({
+      reservationId,
+      workId,
+      attempt,
+      leaseId,
+      hostId,
+      boot,
+    }: {
+      readonly reservationId: string;
+      readonly workId: string;
+      readonly attempt: number;
+      readonly leaseId: string;
+      readonly hostId: string;
+      readonly boot: string;
+    }): OfferedWork | null | undefined {
+      return readQuery(() => {
+        const launch = first<{ offer_id: string | null }>(
+          read,
+          sql`SELECT r.offer_id FROM effect e JOIN attempt a USING (p,work_id,attempt_no)
+            LEFT JOIN attempt_recovery r USING (p,work_id,attempt_no)
+            WHERE e.p='work' AND e.reservation=${reservationId}
+              AND e.effect_kind='launch' AND e.status='reserved'
+              AND a.work_id=${workId} AND a.attempt_no=${attempt} AND a.lease_id=${leaseId}
+              AND a.host_id=${hostId} AND a.boot=${boot} AND a.terminal IS NULL
+              AND a.expires_ms>${now()}`,
+        );
+        if (!launch) return undefined;
+        if (launch.offer_id === null) return null;
+        const event = offeredEventRow(read, launch.offer_id);
+        return event ? decodeEvent(event.delta, event.stream_seq) : null;
+      });
+    },
+
     /** A claim may need the target again after the offer left the feed. */
     offeredTarget(offerId: string): OfferedWork["target"] | undefined {
       return readQuery(() => {
@@ -676,7 +750,11 @@ function offerForHost(
   if (!takesOver && "takenOver" in event.target) return "waits";
   if (event.target.targetKind === "followup" && !readsPickupLabel) {
     // An older host refuses a target with a field it does not know.
-    const { pickupLabel: _unread, ...target } = event.target;
+    const {
+      clearStateLabels: _cleanup,
+      pickupLabel: _unread,
+      ...target
+    } = event.target;
     return { ...event, target };
   }
   if (event.target.targetKind !== "pickup") return event;

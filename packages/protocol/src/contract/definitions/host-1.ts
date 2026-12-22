@@ -2,8 +2,10 @@
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/host.schema.json.
 import { Type } from "typebox";
 import { BoundedCode, OneOf } from "../portable.ts";
+import { providerRouting } from "./provider-routing.ts";
 
 export const hostPart1 = {
+  ...providerRouting,
   workOfferTarget: OneOf([
     Type.Object(
       {
@@ -56,14 +58,11 @@ export const hostPart1 = {
           minItems: 1,
           maxItems: 16,
         }),
-        // Opening tracker work ID for issues tracked outside the forge (e.g.
-        // Linear), and always for a pull request that was taken over. One
-        // without an issue names its own number there.
+        // The originating item for an outside tracker or a taken-over pull.
         issueWorkId: Type.Optional(
           Type.Ref("common.schema.json#/$defs/subjectId"),
         ),
-        // The Hub's GitHub pickup label, for a GitHub issue. The close never
-        // removes it, even where it is also a workflow state label.
+        clearStateLabels: Type.Optional(Type.Literal(true)),
         pickupLabel: Type.Optional(
           Type.String({ minLength: 1, maxLength: 64 }),
         ),
@@ -262,6 +261,7 @@ export const hostPart1 = {
             { type: "string" },
           ),
           target: Type.Ref("#/$defs/workOfferTarget"),
+          allowedProviders: Type.Optional(Type.Ref("#/$defs/allowedProviders")),
           evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
           evaluationGeneration: Type.Ref("common.schema.json#/$defs/posSeq"),
           grantRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
@@ -731,7 +731,6 @@ export const hostPart1 = {
           publicationEvents: Type.Optional(Type.Literal(true)),
           // The host takes work on pull requests that Jig did not open.
           takenOverPulls: Type.Optional(Type.Literal(true)),
-          // The host reads `pickupLabel` in a follow-up target.
           followupPickupLabel: Type.Optional(Type.Literal(true)),
           questions: Type.Optional(Type.Literal(true)),
           ackedStreamSeq: Type.Optional(
@@ -912,6 +911,9 @@ export const hostPart1 = {
           degraded: Type.Boolean(),
           accountWalls: Type.Optional(
             Type.Array(Type.Ref("#/$defs/accountWallSample"), { maxItems: 32 }),
+          ),
+          runnerProviderRoutes: Type.Optional(
+            Type.Ref("#/$defs/runnerProviderRoutes"),
           ),
           accountBudgets: Type.Optional(
             Type.Array(Type.Ref("common.schema.json#/$defs/accountBudget"), {

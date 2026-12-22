@@ -235,8 +235,7 @@ Where the host has not enabled the steward, or its hourly passes are spent,
 the row stays `by: none`, and the dashboard shows the run as "ended without
 a report", with the path of its transcript's copy on the host. A run on a
 host that does not own its repository keeps `by: none` there, since the
-steward runs on the owner host; recording its cause waits for the hub
-(item 49).
+steward runs on the owner host; recording its cause waits for [the hub](control-plane.md).
 
 A run the wrapper can already explain keeps that explanation: a pass that
 could not start (a quick unsuccessful exit with no transcript, or a vendor
@@ -662,7 +661,7 @@ it still explains the dependencies:
   make the report's shape one of its chapters; this design defines the
   fields only.
 - **Causes for runs on a host that does not own the repository**, which
-  wait for the hub (item 49) to bring those hosts' records together.
+  wait for [the hub](control-plane.md) to bring those hosts' records together.
 - **A Herdr session runtime**, which ADR-0011 leaves for when Herdr can
   supply what the dispatcher needs; with the dispatcher keeping its own
   account roster, what Herdr would still have to give is a session registry

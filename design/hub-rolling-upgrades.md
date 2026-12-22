@@ -5,7 +5,7 @@ waiting for every laptop to reconnect or interrupting every job. They
 also need to know when replacing one program would make another lose a
 result, repeat a write or accept an obsolete permission.
 
-This proposal extends [plan item 49](plan.md) under
+This proposal extends [the hub](control-plane.md) (retired plan item 49) under
 [ADR-0034](../docs/adr/ADR-0034-rolling-upgrades-after-hub-activation.md).
 Keep [O3 through O5](post-hub-operations.md#preserve-first-activation)
 on one signed set. Preserve the registry and PostgreSQL priorities.

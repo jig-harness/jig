@@ -4,7 +4,7 @@
 executor need different inboxes. Giving one person another repository to
 watch must never give them the other person's account, work history or bill.
 
-Proposed extension to [plan](plan.md) items 49 and 63 after scoped activation.
+Proposed extension to [the hub](control-plane.md) (retired plan item 49) and [plan](plan.md) item 63 after scoped activation.
 The [hosted contract](hub-protocol/README.md) and [server administration
 work](https://github.com/jig-harness/jig/issues/3532) separate viewer sessions
 from enrolled machines. A scoped bearer credential can narrow access when

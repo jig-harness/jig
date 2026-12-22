@@ -489,10 +489,10 @@ describe("followup.ts item", () => {
     expect(writes(calls)).toEqual([]);
 
     for (const [config, key] of [
-      ["issue_tracker:\n  adapter: linear\n  team: ENG\n", "ENG-12"],
+      ["issue_tracker:\n  adapter: linear\n  team: ENG\n", input().key],
       [
         "issue_tracker:\n  adapter: jira\n  team: ENG\n  jira:\n    site: https://example.atlassian.net\n",
-        "ENG-12",
+        input().key,
       ],
     ] as const) {
       const otherRoot = makeRepo(config, key);

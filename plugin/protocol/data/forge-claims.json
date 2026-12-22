@@ -2,13 +2,7 @@
   "chapter": "forge-claims",
   "title": "Forge claims: takeover and merge-ready",
   "version": 1,
-  "status": "provisional",
-  "planItems": [
-    {
-      "item": 49,
-      "epic": 865
-    }
-  ],
+  "status": "stable",
   "fields": {
     "kind": {
       "type": "string",

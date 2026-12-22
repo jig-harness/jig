@@ -5,12 +5,18 @@
 // With several hosts, it also needs free room for the work's stage and a
 // recent feed request. An automatic offer gets a shorter window when another
 // host could serve it.
+import type { AllowedProviders } from "@jig/protocol/contract";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { HostStage } from "../storage/host-stages.ts";
 import type { DeclineReason } from "../storage/offer-declines.ts";
 import type { HostLoad } from "../storage/host-load.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
-import { grantedHosts, type InTurn, OFFER_MS } from "./issue-offers.ts";
+import {
+  grantedHosts,
+  type InTurn,
+  type issueWork,
+  OFFER_MS,
+} from "./issue-offers.ts";
 
 /** A host asks for its feed at least every 30 s while it runs. */
 const PRESENT_MS = 120_000;
@@ -29,7 +35,12 @@ export type NoHost =
    * work whose agent has to be told what a person answered. */
   | "hosts-outdated"
   /** Each host that may serve it has no free slot now, or no runner. */
-  | "hosts-busy";
+  | "hosts-busy"
+  /** No eligible host reports a runner permitted by the repository. */
+  | "provider-not-allowed";
+
+export const NO_ALLOWED_RUNNER =
+  "No runner allowed by dispatch.allowed_providers serves this work.";
 
 export type HostChoice =
   | { readonly host: StoredEnrollment }
@@ -100,6 +111,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     workId?: string,
     takenOver = false,
     stage: HostStage = "pickup",
+    allowedProviders?: AllowedProviders | null,
   ): HostChoice {
     if (!hosts.length) return { why: "no-host" };
     const serving = servingRepo(repo);
@@ -115,9 +127,19 @@ export function hostChoice(storage: Storage, nowMs: number) {
         (!answers || storage.carriesQuestions(hostId)),
     );
     if (!ready.length) return { why: "hosts-outdated" };
+    const permitted = allowedProviders
+      ? ready.filter(({ hostId }) =>
+          loadOf(hostId)
+            .runnerProviderRoutes?.find((route) => route.repo === repo)
+            ?.[stage].some((provider) => allowedProviders.includes(provider)),
+        )
+      : ready;
+    if (!permitted.length) return { why: "provider-not-allowed" };
     const declined =
-      workId === undefined ? undefined : storage.declinedHosts(workId, serving);
-    const open = ready.filter(
+      workId === undefined
+        ? undefined
+        : storage.declinedHosts(workId, allowedProviders ? permitted : serving);
+    const open = permitted.filter(
       (host) =>
         !declined?.has(host.hostId) &&
         ((!several && !loadOf(host.hostId).capacity) || free(host, stage) > 0),
@@ -158,11 +180,38 @@ export function hostChoice(storage: Storage, nowMs: number) {
   };
 }
 
+/** Keep a provider refusal in Work even when a person requested the pickup. */
+export async function choosePickupHost(
+  storage: RecoveredHubStorage,
+  repo: string,
+  { work, source }: Pick<ReturnType<typeof issueWork>, "work" | "source">,
+  watermark: number,
+  nowMs: number,
+  allowedProviders: AllowedProviders | null | undefined,
+) {
+  const chosen = hostChoice(storage, nowMs).pick(
+    repo,
+    undefined,
+    work.workId,
+    false,
+    "pickup",
+    allowedProviders,
+  );
+  if (!chosen.host && chosen.why === "provider-not-allowed")
+    await storage.keepDispatchBaseRefusal(
+      work,
+      source,
+      watermark,
+      NO_ALLOWED_RUNNER,
+    );
+  return chosen;
+}
+
 export type HostChoices = ReturnType<typeof hostChoice>;
 
 /** Choose a host for one offer and record the offer, in one turn, so that no
- * other offer takes the slot in between. Answers undefined when no host may
- * take it now, else whether the offer was recorded. */
+ * other offer takes the slot in between. Reports why no host could take it
+ * or whether the offer was recorded. */
 export const offerToHost = (
   {
     storage,
@@ -179,20 +228,31 @@ export const offerToHost = (
     workId,
     takenOver,
     stage = "pickup",
+    allowedProviders,
   }: {
     readonly repo: string;
     readonly prefer?: string | undefined;
     readonly workId: string;
     readonly takenOver?: boolean;
     readonly stage?: HostStage;
+    readonly allowedProviders?: AllowedProviders | null | undefined;
   },
   offer: (
     host: StoredEnrollment,
     lifetimeMs: number,
   ) => Promise<{ readonly ok: boolean }>,
-): Promise<boolean | undefined> =>
+): Promise<boolean | NoHost | DeclineReason> =>
   inTurn(async () => {
     const choices = hostChoice(storage, clock.wallMs());
-    const { host } = choices.pick(repo, prefer, workId, takenOver, stage);
-    return host ? (await offer(host, choices.lifetime(repo))).ok : undefined;
+    const chosen = choices.pick(
+      repo,
+      prefer,
+      workId,
+      takenOver,
+      stage,
+      allowedProviders,
+    );
+    return chosen.host
+      ? (await offer(chosen.host, choices.lifetime(repo))).ok
+      : chosen.why;
   });
