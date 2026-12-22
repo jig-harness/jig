@@ -1,0 +1,604 @@
+// Scope: CommonMark link reference definitions and the shortcut and
+// collapsed reference labels that resolve to a code-labeled definition, plus
+// the source-line helpers the code scanner shares with them.
+
+// Blockquote and list-item markers before a fence. Each whitespace run belongs
+// to exactly one `[ \t]*` (a list marker only looks ahead at its space), so a
+// failing suffix backtracks through one split of the prefix, not exponentially
+// many.
+export const CONTAINERS = String.raw`(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t])))*[ \t]*`;
+export const FENCE_LINE = new RegExp(
+  String.raw`^${CONTAINERS}(\`{3,}|~{3,})(.*)$`,
+);
+// The blockquote markers at a line's start, which blanking keeps so a blanked
+// quoted block still separates the prose around it.
+export const QUOTE_MARKERS = /^(?:[ \t]*>)*/;
+const DEF_PREFIX = new RegExp(`^(${CONTAINERS} {0,3})\\[`);
+const ATX_OR_RULE =
+  /^[ \t]*(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
+const LABEL_LINE_BREAK = /\r?\n|\r/g;
+const STRIP_LINE_CONTAINERS = new RegExp(`^${CONTAINERS}`);
+const MAX_LABEL_LEN = 999;
+
+export interface SourceLine {
+  start: number;
+  end: number;
+  text: string;
+}
+
+interface LinkDef {
+  rawTail: string;
+  labelStart: number;
+  labelEnd: number;
+}
+
+export interface RefLabel {
+  labelStart: number;
+  labelEnd: number;
+  key: string;
+}
+
+export interface LinkRefs {
+  defs: Map<string, LinkDef>;
+  defLabels: [number, number][];
+  labels: RefLabel[];
+}
+
+interface ParsedLinkDef {
+  def: LinkDef;
+  endLine: number;
+  key: string;
+}
+
+interface LinkDefBrackets {
+  labelStart: number;
+  labelEnd: number;
+  closeBracket: number;
+}
+
+interface DestinationStart {
+  curLine: number;
+  curText: string;
+  pos: number;
+}
+
+interface LinkDefTail {
+  rawTail: string;
+  endLine: number;
+}
+
+interface LabelCursor {
+  i: number;
+  lineIndex: number;
+  hasNonSpace: boolean;
+}
+
+interface DefScan {
+  defs: Map<string, LinkDef>;
+  defLabels: [number, number][];
+  fencedRanges: [number, number][];
+  defRanges: [number, number][];
+}
+
+interface DefScanState {
+  openFence: FenceOpen | undefined;
+  canStartDef: boolean;
+}
+
+interface FenceOpen {
+  mark: string;
+  start: number;
+}
+
+interface RefHit {
+  label?: RefLabel;
+  next: number;
+}
+
+export function findLineIndex(lines: SourceLine[], offset: number): number {
+  let low = 0;
+  let high = lines.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if ((lines[mid]?.start ?? 0) <= offset) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
+export function leadingBackslashes(content: string, index: number): number {
+  let count = 0;
+  for (let p = index - 1; p >= 0 && content[p] === "\\"; p--) count++;
+  return count;
+}
+
+function isEscaped(content: string, index: number): boolean {
+  return leadingBackslashes(content, index) % 2 === 1;
+}
+
+export function flattenLabel(label: string): string {
+  return label
+    .replace(LABEL_LINE_BREAK, "\n")
+    .split("\n")
+    .map((line, i) => (i === 0 ? line : line.replace(/^[ \t]*>[ \t]?/, "")))
+    .join(" ")
+    .replace(/[ \t\r\n]+/g, " ")
+    .trim();
+}
+
+function normalizeLabel(label: string): string {
+  return flattenLabel(label).toLowerCase();
+}
+
+function isBlankRest(text: string): boolean {
+  return text.replace(STRIP_LINE_CONTAINERS, "").trim() === "";
+}
+
+function skipHorizSpace(text: string, from: number): number {
+  let i = from;
+  while (text[i] === " " || text[i] === "\t") i += 1;
+  return i;
+}
+
+export function isClosingFenceLine(text: string, openMark: string): boolean {
+  const match = FENCE_LINE.exec(text);
+  if (!match) return false;
+  const [, mark = "", rest = ""] = match;
+  return (
+    mark[0] === openMark[0] &&
+    mark.length >= openMark.length &&
+    rest.trim() === ""
+  );
+}
+
+export function mergeRanges(ranges: [number, number][]): [number, number][] {
+  if (ranges.length === 0) return [];
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: [number, number][] = [sorted[0] as [number, number]];
+  for (let i = 1; i < sorted.length; i++) {
+    const [start, end] = sorted[i] as [number, number];
+    const prev = merged[merged.length - 1] as [number, number];
+    if (start <= prev[1]) prev[1] = Math.max(prev[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
+}
+
+function isLabelNewline(ch: string): boolean {
+  return ch === "\r" || ch === "\n";
+}
+
+function isLabelSpace(ch: string): boolean {
+  return ch === " " || ch === "\t";
+}
+
+function labelLinePosition(
+  content: string,
+  lines: SourceLine[],
+  cursor: LabelCursor,
+  i: number,
+): LabelCursor | undefined {
+  const newline = content[i] as string;
+  const next = i + (newline === "\r" && content[i + 1] === "\n" ? 2 : 1);
+  const nextLine = lines[cursor.lineIndex + 1];
+  if (nextLine === undefined || isBlankRest(nextLine.text)) return undefined;
+  return { ...cursor, i: next, lineIndex: cursor.lineIndex + 1 };
+}
+
+function labelCharStep(
+  content: string,
+  lines: SourceLine[],
+  openBracket: number,
+  cursor: LabelCursor,
+): number | LabelCursor | undefined {
+  const i = cursor.i;
+  if (i - (openBracket + 1) > MAX_LABEL_LEN) return undefined;
+  const ch = content[i] as string;
+  if (ch === "\\") return { ...cursor, i: i + 2, hasNonSpace: true };
+  if (ch === "[") return undefined;
+  if (ch === "]") return cursor.hasNonSpace ? i : undefined;
+  if (isLabelNewline(ch)) return labelLinePosition(content, lines, cursor, i);
+  return {
+    i: i + 1,
+    lineIndex: cursor.lineIndex,
+    hasNonSpace: cursor.hasNonSpace || !isLabelSpace(ch),
+  };
+}
+
+function scanLinkLabel(
+  content: string,
+  lines: SourceLine[],
+  openBracket: number,
+): number | undefined {
+  let cursor: LabelCursor = {
+    i: openBracket + 1,
+    lineIndex: findLineIndex(lines, openBracket),
+    hasNonSpace: false,
+  };
+  while (cursor.i < content.length) {
+    const step = labelCharStep(content, lines, openBracket, cursor);
+    if (step === undefined) return undefined;
+    if (typeof step === "number") return step;
+    cursor = step;
+  }
+  return undefined;
+}
+
+function isDestinationSpace(code: number): boolean {
+  return code <= 0x20 || code === 0x7f;
+}
+
+function escapedStep(text: string, i: number): number {
+  return i + (i + 1 < text.length ? 2 : 1);
+}
+
+function parsePointyDestination(
+  text: string,
+  from: number,
+): number | undefined {
+  for (let i = from + 1; i < text.length; i++) {
+    const ch = text[i] as string;
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (ch === "<") return undefined;
+    if (ch === ">") return i + 1;
+  }
+  return undefined;
+}
+
+function plainDestinationEnd(
+  text: string,
+  from: number,
+): { end: number; parens: number } {
+  let parens = 0;
+  let i = from;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (isDestinationSpace(ch.charCodeAt(0))) break;
+    if (ch === "\\") {
+      i = escapedStep(text, i);
+      continue;
+    }
+    if (ch === "(") parens += 1;
+    else if (ch === ")") {
+      if (parens === 0) break;
+      parens -= 1;
+    }
+    i += 1;
+  }
+  return { end: i, parens };
+}
+
+function parseDestination(text: string, from: number): number | undefined {
+  if (from >= text.length) return undefined;
+  if (text[from] === "<") return parsePointyDestination(text, from);
+  const { end, parens } = plainDestinationEnd(text, from);
+  return end > from && parens === 0 ? end : undefined;
+}
+
+function titleOpening(
+  char: string | undefined,
+): { opener: string; closer: string } | undefined {
+  if (char === '"' || char === "'") return { opener: char, closer: char };
+  if (char === "(") return { opener: char, closer: ")" };
+  return undefined;
+}
+
+function nextTitleLine(
+  lines: SourceLine[],
+  lineIndex: number,
+): { lineIndex: number; pos: number } | undefined {
+  const next = lines[lineIndex + 1];
+  if (next === undefined || isBlankRest(next.text)) return undefined;
+  const start = QUOTE_MARKERS.exec(next.text)?.[0].length ?? 0;
+  return { lineIndex: lineIndex + 1, pos: skipHorizSpace(next.text, start) };
+}
+
+function scanTitleLine(
+  line: string,
+  closer: string,
+  start: number,
+  text: string,
+): { pos: number; text: string; closed: boolean } {
+  let pos = start;
+  let out = text;
+  while (pos < line.length) {
+    const ch = line[pos] as string;
+    if (ch === "\\") {
+      out += line.slice(pos, pos + 2);
+      pos += 2;
+      continue;
+    }
+    out += ch;
+    pos += 1;
+    if (ch === closer) return { pos, text: out, closed: true };
+  }
+  return { pos, text: out, closed: false };
+}
+
+function lineTextAt(lines: SourceLine[], index: number): string {
+  return lines[index]?.text ?? "";
+}
+
+function parseTitle(
+  lines: SourceLine[],
+  startLine: number,
+  fromInLine: number,
+): { endLine: number; text: string } | undefined {
+  const opening = titleOpening(lineTextAt(lines, startLine)[fromInLine]);
+  if (opening === undefined) return undefined;
+  let text = opening.opener;
+  let lineIdx = startLine;
+  let pos = fromInLine + 1;
+  for (;;) {
+    const line = lineTextAt(lines, lineIdx);
+    const scan = scanTitleLine(line, opening.closer, pos, text);
+    if (scan.closed)
+      return line.slice(scan.pos).trim() === ""
+        ? { endLine: lineIdx, text: scan.text }
+        : undefined;
+    const next = nextTitleLine(lines, lineIdx);
+    if (next === undefined) return undefined;
+    lineIdx = next.lineIndex;
+    pos = next.pos;
+    text = `${scan.text}\n`;
+  }
+}
+
+function linkDefBrackets(
+  content: string,
+  lines: SourceLine[],
+  line: SourceLine,
+): LinkDefBrackets | undefined {
+  const prefix = DEF_PREFIX.exec(line.text);
+  if (prefix?.[1] === undefined) return undefined;
+  const openBracket = line.start + prefix[1].length;
+  const closeBracket = scanLinkLabel(content, lines, openBracket);
+  if (closeBracket === undefined || content[closeBracket + 1] !== ":")
+    return undefined;
+  return { labelStart: openBracket + 1, labelEnd: closeBracket, closeBracket };
+}
+
+function lineContentStart(text: string): number {
+  return skipHorizSpace(
+    text,
+    STRIP_LINE_CONTAINERS.exec(text)?.[0].length ?? 0,
+  );
+}
+
+function destinationStart(
+  lines: SourceLine[],
+  closeBracket: number,
+): DestinationStart | undefined {
+  let curLine = findLineIndex(lines, closeBracket + 1);
+  let curText = lines[curLine]?.text ?? "";
+  let pos = skipHorizSpace(
+    curText,
+    closeBracket + 2 - (lines[curLine]?.start ?? 0),
+  );
+  if (pos < curText.length) return { curLine, curText, pos };
+  curLine += 1;
+  const next = lines[curLine];
+  if (next === undefined || isBlankRest(next.text)) return undefined;
+  curText = next.text;
+  pos = lineContentStart(curText);
+  return { curLine, curText, pos };
+}
+
+function linkDefTail(
+  lines: SourceLine[],
+  curLine: number,
+  curText: string,
+  dest: string,
+  destEnd: number,
+  afterDest: number,
+): LinkDefTail | undefined {
+  const sameLineTail = curText.slice(afterDest);
+  if (sameLineTail !== "") {
+    if (afterDest === destEnd) return undefined;
+    const title = parseTitle(lines, curLine, afterDest);
+    if (title === undefined) return undefined;
+    return { rawTail: `${dest} ${title.text}`, endLine: title.endLine };
+  }
+  if (curLine + 1 >= lines.length) return { rawTail: dest, endLine: curLine };
+  const next = lines[curLine + 1] as SourceLine;
+  if (isBlankRest(next.text)) return { rawTail: dest, endLine: curLine };
+  const title = parseTitle(lines, curLine + 1, lineContentStart(next.text));
+  if (title === undefined) return { rawTail: dest, endLine: curLine };
+  return { rawTail: `${dest} ${title.text}`, endLine: title.endLine };
+}
+
+function parseLinkDefAt(
+  content: string,
+  lines: SourceLine[],
+  startLine: number,
+): ParsedLinkDef | undefined {
+  const line = lines[startLine] as SourceLine;
+  const brackets = linkDefBrackets(content, lines, line);
+  if (brackets === undefined) return undefined;
+  const start = destinationStart(lines, brackets.closeBracket);
+  if (start === undefined) return undefined;
+  const destEnd = parseDestination(start.curText, start.pos);
+  if (destEnd === undefined) return undefined;
+  const dest = start.curText.slice(start.pos, destEnd);
+  const afterDest = skipHorizSpace(start.curText, destEnd);
+  const tail = linkDefTail(
+    lines,
+    start.curLine,
+    start.curText,
+    dest,
+    destEnd,
+    afterDest,
+  );
+  if (tail === undefined) return undefined;
+  const key = normalizeLabel(
+    content.slice(brackets.labelStart, brackets.labelEnd),
+  );
+  return {
+    def: {
+      rawTail: tail.rawTail,
+      labelStart: brackets.labelStart,
+      labelEnd: brackets.labelEnd,
+    },
+    endLine: tail.endLine,
+    key,
+  };
+}
+
+function fenceOpener(line: SourceLine): FenceOpen | undefined {
+  const fence = FENCE_LINE.exec(line.text);
+  if (fence?.[1] === undefined) return undefined;
+  const info = fence[2] ?? "";
+  if (fence[1][0] === "`" && info.includes("`")) return undefined;
+  return { mark: fence[1], start: line.start };
+}
+
+function isDefBoundary(text: string): boolean {
+  return (
+    isBlankRest(text) ||
+    ATX_OR_RULE.test(text.replace(STRIP_LINE_CONTAINERS, ""))
+  );
+}
+
+function registerDef(
+  content: string,
+  parsed: ParsedLinkDef,
+  scan: DefScan,
+  lines: SourceLine[],
+): void {
+  const label = content.slice(parsed.def.labelStart, parsed.def.labelEnd);
+  scan.defRanges.push([
+    parsed.def.labelStart,
+    (lines[parsed.endLine] as SourceLine).end,
+  ]);
+  if (!label.includes("`")) return;
+  if (!scan.defs.has(parsed.key)) scan.defs.set(parsed.key, parsed.def);
+  scan.defLabels.push([parsed.def.labelStart, parsed.def.labelEnd]);
+}
+
+function stepDefLine(
+  content: string,
+  lines: SourceLine[],
+  i: number,
+  state: DefScanState,
+  scan: DefScan,
+): number {
+  const line = lines[i] as SourceLine;
+  const opener = fenceOpener(line);
+  if (opener !== undefined) {
+    state.openFence = opener;
+    return i;
+  }
+  if (isDefBoundary(line.text)) {
+    state.canStartDef = true;
+    return i;
+  }
+  if (!state.canStartDef) return i;
+  const parsed = parseLinkDefAt(content, lines, i);
+  if (parsed === undefined) {
+    state.canStartDef = false;
+    return i;
+  }
+  registerDef(content, parsed, scan, lines);
+  state.canStartDef = true;
+  return parsed.endLine;
+}
+
+function scanDefBlocks(content: string, lines: SourceLine[]): DefScan {
+  const scan: DefScan = {
+    defs: new Map(),
+    defLabels: [],
+    fencedRanges: [],
+    defRanges: [],
+  };
+  const state: DefScanState = { openFence: undefined, canStartDef: true };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as SourceLine;
+    const fence = state.openFence;
+    if (fence === undefined) {
+      i = stepDefLine(content, lines, i, state, scan);
+      continue;
+    }
+    if (isClosingFenceLine(line.text, fence.mark)) {
+      scan.fencedRanges.push([fence.start, line.end]);
+      state.openFence = undefined;
+      state.canStartDef = true;
+    }
+  }
+  if (state.openFence !== undefined)
+    scan.fencedRanges.push([state.openFence.start, content.length]);
+  return scan;
+}
+
+function skipRangeEnd(
+  skip: [number, number][],
+  cursor: { index: number },
+  i: number,
+): number | undefined {
+  while (
+    cursor.index < skip.length &&
+    (skip[cursor.index] as [number, number])[1] <= i
+  )
+    cursor.index += 1;
+  const range = skip[cursor.index];
+  if (range === undefined || i < range[0] || i >= range[1]) return undefined;
+  return range[1];
+}
+
+function refLabelAt(
+  content: string,
+  lines: SourceLine[],
+  defs: Map<string, LinkDef>,
+  i: number,
+): RefHit | undefined {
+  if (content[i] !== "[" || isEscaped(content, i)) return undefined;
+  const close = scanLinkLabel(content, lines, i);
+  if (close === undefined) return undefined;
+  const labelStart = i + 1;
+  const key = normalizeLabel(content.slice(labelStart, close));
+  if (!defs.has(key)) return undefined;
+  const after = content[close + 1];
+  if (after === "(") return undefined;
+  if (after === "[" && content[close + 2] !== "]") return { next: close + 1 };
+  return { label: { labelStart, labelEnd: close, key }, next: close + 1 };
+}
+
+function scanRefLabels(
+  content: string,
+  lines: SourceLine[],
+  defs: Map<string, LinkDef>,
+  skip: [number, number][],
+): RefLabel[] {
+  const labels: RefLabel[] = [];
+  const cursor = { index: 0 };
+  let i = 0;
+  while (i < content.length) {
+    const rangeEnd = skipRangeEnd(skip, cursor, i);
+    if (rangeEnd !== undefined) {
+      i = rangeEnd;
+      continue;
+    }
+    const hit = refLabelAt(content, lines, defs, i);
+    if (hit === undefined) {
+      i += 1;
+      continue;
+    }
+    if (hit.label !== undefined) labels.push(hit.label);
+    i = hit.next;
+  }
+  return labels;
+}
+
+export function collectLinkRefs(
+  content: string,
+  lines: SourceLine[],
+): LinkRefs {
+  const scan = scanDefBlocks(content, lines);
+  if (scan.defs.size === 0)
+    return { defs: scan.defs, defLabels: scan.defLabels, labels: [] };
+  const skip = mergeRanges([...scan.fencedRanges, ...scan.defRanges]);
+  const labels = scanRefLabels(content, lines, scan.defs, skip);
+  return { defs: scan.defs, defLabels: scan.defLabels, labels };
+}
