@@ -1304,10 +1304,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "136917510c6d89742160ebe31a0789360f4b647390c69f2a753245d82f8e6081",
+      "specSha256": "dbe143770a99a6252c017fe694fa5dc8db559a84c16738df431f0963e9c274fa",
       "disposition": "modeled",
       "rules": ["access", "publication", "recovery", "review-pages"],
-      "unchangedReason": "The route fields carry optional measurements. The model binds the abstract effect to the same attempt, lease and target and uses the same admission and recovery transitions."
+      "unchangedReason": "The route fields, including the configured account alias, carry optional measurements. The model binds the abstract effect to the same attempt, lease and target and uses the same admission and recovery transitions."
     },
     {
       "id": "OP-EFF-02",
@@ -1655,10 +1655,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "4c1f8ddbc8a9721f1de530e2fbfec841626b75418cfd40c6bf5383d476e9a750",
+      "specSha256": "296b2a5a3fa0c62436a1ea449c8e781662e9b8c1f29168789126fcf0b524d2d9",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "Stage room is optional capacity telemetry; the dependency recovery model checks who may record a status through the active enrollment and incarnation, while the Hub still records, replaces and replies to samples the same way."
+      "unchangedReason": "The dependency recovery model checks enrollment and incarnation for status reports. Stage capacity guides offer selection, and account details are display metadata. The hub uses the same rules to authorize, replace and acknowledge status samples."
     },
     {
       "id": "OP-HOST-04",
@@ -2089,10 +2089,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "910607f0ddfcf6b6a15761ad80cae121cb74f63e9a14af691c850a43bbdfcd8e",
+      "specSha256": "e7360e800e6e18ba8b48b898fa013a6abfed0a0df866d29ddc4585ba5a25ccf6",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Viewer row timing, model, repair rounds, review rounds, newest attempt and named holds are optional and their HTTP opt-ins leave source-binding models unchanged. The Inbox opt-in for agent questions is viewer presentation and leaves source intake unchanged."
+      "unchangedReason": "Viewer row timing, model, account, last contact, repair rounds, review rounds, newest attempt and named holds are optional and their HTTP opt-ins leave source-binding models unchanged. The Inbox opt-in for agent questions is viewer presentation and leaves source intake unchanged."
     },
     {
       "id": "OP-VIEW-01",
@@ -2111,10 +2111,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "847548b88845649ac364996684e9c14cd96d5db36d825cdd073bff9c6b136a1a",
+      "specSha256": "7350fdc868a819ea56d6b36667f433aeded7c6c35a7ad7c0ed8f15568b7cb8fa",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "Troubled sources, also those the Hub cannot read, and held-back calls are named only for the repositories of the viewer's grant, the intersection already represented in the viewer model. They add no transition."
+      "unchangedReason": "The capacity wait details summarize only the repositories and accounts already within the viewer grant and add no transition."
     },
     {
       "id": "OP-VIEW-03",

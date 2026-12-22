@@ -346,6 +346,20 @@ export const sleepingProcess = (sleep: unknown): string | undefined =>
 export const isSleeping = (sleep: unknown): boolean =>
   sleepingProcess(sleep) !== undefined;
 
+/** Give both marked and detached processes time to exit after the harness dies. */
+export async function waitForAttemptExit(
+  suite: Suite,
+  ms: number,
+): Promise<void> {
+  const slept = agentLog(suite).flatMap(({ sleep }) => sleep ?? []);
+  const until = performance.now() + ms;
+  while (
+    performance.now() < until &&
+    (isolatedProcesses(suite).length > 0 || slept.some(isSleeping))
+  )
+    await Bun.sleep(10);
+}
+
 /** What the suite's agent wrote down since it was last planned. */
 export const agentLog = (suite: Suite): Fields[] => [
   ...suite.model.log,

@@ -18,7 +18,7 @@
  */
 import type { Outcome } from "../../../../../plugin/shared/outcome.ts";
 import {
-  hasCommand,
+  carriedLabel,
   type LabelConfig,
   labelChange,
   labelName,
@@ -141,10 +141,10 @@ function standsDown(
   config: LabelConfig,
   labels: readonly string[],
 ): string | null {
-  if (hasCommand(config, labels, "hold"))
-    return `it carries ${labelName(config, "hold")}`;
-  const held = labelName(config, "held");
-  return labels.includes(held) ? `it carries ${held}` : null;
+  const carried =
+    carriedLabel(labels, labelName(config, "hold")) ??
+    carriedLabel(labels, labelName(config, "held"));
+  return carried === undefined ? null : `it carries ${carried}`;
 }
 
 /** The line a writer prints for one write; `null` when there is nothing to say (the labels off, or already agreeing). */

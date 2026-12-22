@@ -315,9 +315,9 @@ test("a host that is killed after a claim's first write puts the claim back befo
   await world.offerPickup(ID);
   await world.host.takeNewest();
   expect(world.host.agentRan()).toBe(true);
-  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
-  expect(world.linear.mutations.stateUpdates).toBe(3);
-  expect(world.linear.mutations.assignUpdates).toBe(2);
+  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+  expect(world.linear.mutations.stateUpdates).toBe(4);
+  expect(world.linear.mutations.assignUpdates).toBe(3);
 }, 40_000);
 
 /** Claim in a slot as a host that is killed after the state write, then start

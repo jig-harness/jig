@@ -3,12 +3,14 @@
 import { strict as assert } from "node:assert";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import type {
-  ViewerBatchReply,
-  ViewerRowUpdate,
-  ViewerSnapshotReply,
-  WorkListReply,
-  WorkShowReply,
+import {
+  isLeaseRenewReply,
+  type LeaseRenewRequest,
+  type ViewerBatchReply,
+  type ViewerRowUpdate,
+  type ViewerSnapshotReply,
+  type WorkListReply,
+  type WorkShowReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import {
@@ -369,6 +371,83 @@ async function readRows(
     (await follow(hub, headers)).row(workId),
   ];
 }
+
+test("attempt contact and account are visible only to opted-in viewers who can see its host", async () => {
+  using scratch = enrollmentScratch();
+  const { hub, client, signer, report } = await running(scratch);
+  await using _ = hub;
+  using ledger = hostLedger(scratch);
+  const headers = { ...withRunFacts, "x-jig-work-attempt-contact": "1" };
+  const alice = await follow(hub, headers);
+  const bob = await follow(hub, { ...headers, ...asBob });
+  const earlier = await follow(hub, withRunFacts);
+  const absent = (row: ViewerRowUpdate | undefined) => {
+    expect(row).toMatchObject({ workId: WORK });
+    expect(row).not.toHaveProperty("agentAccount");
+    expect(row).not.toHaveProperty("lastContactAtMs");
+  };
+  absent(alice.row());
+
+  const started = scratch.clock.now();
+  await ledger.perform(
+    lease,
+    {
+      ...launch,
+      target: {
+        ...launch.target,
+        route: { runner: "sample", account: "Cedar" },
+      },
+    },
+    async () => ({
+      applied: {
+        kind: "launch-started",
+        workerRunId: RUN,
+        startedAtMs: started,
+      },
+    }),
+  );
+  expect(await alice.changed()).toMatchObject({
+    agentModel: launch.target.model,
+    agentAccount: "Cedar",
+    lastContactAtMs: started,
+  });
+  const oldRow = await earlier.changed();
+  expect(oldRow).toMatchObject({ agentModel: launch.target.model });
+  absent(oldRow);
+  await bob.changed();
+  absent(bob.row());
+
+  scratch.advance(60_000);
+  const renewed = scratch.clock.now();
+  const request: LeaseRenewRequest = {
+    kind: "lease.renew",
+    v: 1,
+    id: "8".repeat(32),
+    payload: { leases: [{ leaseId: LEASE, workId: WORK, attempt: 1 }] },
+  };
+  const renewal = await client.signed(
+    "/v1/lease/renew",
+    request,
+    signer(),
+    isLeaseRenewReply,
+  );
+  expect(renewal.payload.results).toMatchObject([{ status: "renewed" }]);
+  expect(await alice.changed()).toMatchObject({ lastContactAtMs: renewed });
+  for (const row of await readRows(hub, headers))
+    expect(row).toMatchObject({
+      agentAccount: "Cedar",
+      lastContactAtMs: renewed,
+    });
+  for (const row of await readRows(hub, { ...headers, ...asBob })) absent(row);
+  for (const row of await readRows(hub, withRunFacts)) absent(row);
+
+  scratch.advance(60_000);
+  await report();
+  expect(await alice.changed()).toMatchObject({
+    agentAccount: "Cedar",
+    lastContactAtMs: scratch.clock.now(),
+  });
+});
 
 async function readTimes(
   hub: TestHub,

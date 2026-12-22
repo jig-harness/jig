@@ -111,12 +111,7 @@ function pickupIssueSentence(issueLink?: string): string {
 }
 
 /** What has to be true of the work, for the orders that change code. */
-function workSteps(
-  order: Order,
-  isReadOnly: boolean,
-  issueLink?: string,
-): readonly string[] {
-  if (isReadOnly) return [];
+function workSteps(order: Order, issueLink?: string): readonly string[] {
   switch (order.kind) {
     case "pickup.execute":
       return [
@@ -178,11 +173,11 @@ function pickupIssueKey(order: Order, explicit?: string): string | undefined {
 
 export function workingRules(
   order: Order,
-  { pluginRoot, readOnly = false, prGuidance, issueKey }: PromptPlaces,
+  { pluginRoot, prGuidance, issueKey }: PromptPlaces,
 ): string {
-  const steps = workSteps(order, readOnly, prGuidance?.policy?.issueLink);
+  const steps = workSteps(order, prGuidance?.policy?.issueLink);
   const guidance =
-    !readOnly && order.kind === "pickup.execute"
+    order.kind === "pickup.execute"
       ? formatPrGuidance(prGuidance, pickupIssueKey(order, issueKey))
       : undefined;
   return `${instructionsRule(order)}

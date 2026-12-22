@@ -9,7 +9,13 @@ import type {
 import { readPrivate, writePrivate } from "../private-file.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import { holdAlone } from "./process.ts";
-import { accountDigest, activeWindows, type Look } from "./quotas.ts";
+import {
+  accountDigest,
+  activeWindows,
+  quotaGroup,
+  type Look,
+  type Window,
+} from "./quotas.ts";
 
 const SCHEMA = "jig-account-budgets/v1";
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -22,19 +28,19 @@ const providers: Record<Runner["kind"], AccountBudgetProvider> = {
   opencode: "opencode",
 };
 /** Those whose limits can be read before a launch. */
-const publishers = new Set<AccountBudgetProvider>(["anthropic", "openai"]);
+const publishers = new Set<AccountBudgetProvider>([
+  "anthropic",
+  "openai",
+  "google",
+]);
 const windowNames = ["short", "weekly"] as const;
-type WindowName = (typeof windowNames)[number];
-
-interface StoredWindow {
-  readonly name: WindowName;
-  readonly usedPercent: number;
-  readonly resetsAtMs: number;
-}
+const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+const KEEP_READING_MS = 31 * 86_400_000;
+const windowKey = ({ name, group }: Window) => `${group ?? ""}:${name}`;
 
 interface StoredRead {
   readonly atMs: number | null;
-  readonly windows: readonly StoredWindow[];
+  readonly windows: readonly Window[];
   readonly attemptedAtMs?: number;
 }
 
@@ -52,6 +58,7 @@ export type NoReading =
   | "no-limit-published"
   | "not-permitted"
   | "sign-in-ended"
+  | "access-expired"
   | "read-failed"
   | "not-read-yet";
 
@@ -93,48 +100,27 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function isPercent(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isFinite(value) &&
-    value >= 0 &&
-    value <= 100
-  );
-}
-
 function isFutureTimestamp(value: unknown, afterMs: number): value is number {
   return (
     typeof value === "number" && Number.isSafeInteger(value) && value > afterMs
   );
 }
 
-function parseStoredWindow(
-  value: unknown,
-  atMs: number,
-): StoredWindow | undefined {
-  if (!isObjectRecord(value)) return undefined;
-  const { name, usedPercent, resetsAtMs } = value;
-  if (name !== "short" && name !== "weekly") return undefined;
-  if (!isPercent(usedPercent) || !isFutureTimestamp(resetsAtMs, atMs))
-    return undefined;
-  return { name, usedPercent, resetsAtMs };
-}
-
 function parseWindowsList(
   windows: unknown,
   atMs: number,
-): StoredWindow[] | undefined {
-  if (!Array.isArray(windows) || windows.length === 0 || windows.length > 2)
+): Window[] | undefined {
+  if (!Array.isArray(windows) || windows.length === 0 || windows.length > 4)
     return undefined;
-  const parsed: StoredWindow[] = [];
-  const seen = new Set<WindowName>();
-  for (const entry of windows) {
-    const window = parseStoredWindow(entry, atMs);
-    if (!window || seen.has(window.name)) return undefined;
-    seen.add(window.name);
-    parsed.push(window);
-  }
-  return parsed;
+  const parsed = activeWindows(windows, atMs);
+  if (
+    parsed.length !== windows.length ||
+    parsed.some((entry) => entry.usedPercent > 100)
+  )
+    return undefined;
+  return new Set(parsed.map(windowKey)).size === parsed.length
+    ? parsed
+    : undefined;
 }
 
 function parseStoredRead(value: unknown): StoredRead | undefined {
@@ -204,16 +190,18 @@ function mergeEntry(
 }
 
 function pruneEntry(read: StoredRead, nowMs: number): StoredRead | undefined {
-  const active = read.windows.filter((window) => window.resetsAtMs > nowMs);
+  const keepReading =
+    read.atMs !== null && nowMs - read.atMs <= KEEP_READING_MS;
   const keepAttempt =
     read.attemptedAtMs !== undefined &&
     read.attemptedAtMs <= nowMs &&
     nowMs - read.attemptedAtMs < ATTEMPT_KEEP_MS;
-  if (active.length === 0 && !keepAttempt) return undefined;
-  const atMs = active.length > 0 ? read.atMs : null;
+  if (!keepReading && !keepAttempt) return undefined;
+  const atMs = keepReading ? read.atMs : null;
+  const windows = keepReading ? read.windows : [];
   return keepAttempt
-    ? { atMs, windows: active, attemptedAtMs: read.attemptedAtMs }
-    : { atMs, windows: active };
+    ? { atMs, windows, attemptedAtMs: read.attemptedAtMs }
+    : { atMs, windows };
 }
 
 function saveStored(
@@ -244,50 +232,91 @@ function saveStored(
 }
 
 function formatWindows(
-  active: readonly StoredWindow[],
-  reserve: Runner["reserve"],
+  active: readonly Window[],
+  runners: readonly Runner[],
 ): AccountBudget["windows"] {
-  return windowNames.flatMap((name) => {
-    const window = active.find((entry) => entry.name === name);
-    const reservePercent = reserve?.[name] ?? null;
-    if (!window && reservePercent === null) return [];
-    return [
-      {
-        name,
-        reservePercent,
-        usedPercent: window ? window.usedPercent : null,
-        resetsAtMs: window?.resetsAtMs ?? null,
-      },
-    ];
+  const groups =
+    runners[0]?.kind === "antigravity"
+      ? (["gemini", "claude-gpt"] as const)
+      : [undefined];
+  return groups.flatMap((group) => {
+    const members = runners.filter((runner) => quotaGroup(runner) === group);
+    return windowNames.flatMap((name) => {
+      const window = active.find(
+        (entry) => entry.name === name && entry.group === group,
+      );
+      const reserves = members.flatMap(
+        (runner) => runner.reserve?.[name] ?? [],
+      );
+      if (!window && reserves.length === 0) return [];
+      return [
+        {
+          name,
+          ...(group === undefined
+            ? {}
+            : { group, applies: members.length > 0 }),
+          reservePercent: reserves.length ? Math.max(...reserves) : null,
+          usedPercent: window?.usedPercent ?? null,
+          resetsAtMs: window?.resetsAtMs ?? null,
+        },
+      ];
+    });
   });
 }
 
+function accountLimit(
+  runners: readonly Runner[],
+  whenLimited: (runner: Runner) => number | null,
+): number | null {
+  const firstFree = Math.min(
+    ...runners.map((runner) => whenLimited(runner) ?? 0),
+  );
+  return firstFree > 0 && Number.isFinite(firstFree) ? firstFree : null;
+}
+
 function budgetFor(
-  runner: Runner,
+  runners: readonly [Runner, ...Runner[]],
   index: number,
   read: StoredRead | undefined,
   limitUntilMs: number | null,
-  noReading: NoReading,
+  reason: NoReading,
   nowMs: number,
 ): AccountBudget {
-  const { account, kind, baseUrl, reserve } = runner;
+  const runner = runners.find(({ account }) => account) ?? runners[0];
+  const { account, kind, baseUrl } = runner;
   const active =
     read && read.atMs !== null && read.atMs <= nowMs
-      ? read.windows.filter((window) => window.resetsAtMs > nowMs)
+      ? read.windows.filter(
+          (window) => reason === "access-expired" || window.resetsAtMs > nowMs,
+        )
       : [];
   const safeRunnerName = SAFE_RUNNER_NAME.test(runner.name)
     ? runner.name
     : `Account ${index + 1}`;
+  const models = [
+    ...new Set(
+      runners
+        .map(({ model }) => model)
+        .filter((model) => MODEL_NAME.test(model)),
+    ),
+  ]
+    .sort((a, b) => a.localeCompare(b))
+    .slice(0, 24);
   return {
     name: account?.name ?? safeRunnerName,
     provider:
       account?.provider ??
       (baseUrl ? gatewayProvider(baseUrl) : providers[kind]),
-    shared: account?.shared ?? false,
+    shared: runners.some((member) => member.account?.shared),
     readAtMs: active.length > 0 && read ? read.atMs : null,
-    windows: formatWindows(active, reserve),
+    windows: formatWindows(active, runners),
+    models,
     limitUntilMs,
-    ...(active.length === 0 ? { noReading } : {}),
+    ...(active.length === 0 ||
+    reason === "access-expired" ||
+    reason === "sign-in-ended"
+      ? { noReading: reason }
+      : {}),
   };
 }
 
@@ -321,19 +350,14 @@ export function accountBudgets(
       const observed = activeWindows(look.windows, nowMs);
       // A failed or empty read never replaces a known reading with zero or blank.
       if (observed.length === 0) return false;
-      const windows: StoredWindow[] = windowNames.flatMap((name) => {
-        const found = observed.find((entry) => entry.name === name);
-        return found
-          ? [
-              {
-                name,
-                usedPercent: Math.min(100, found.usedPercent),
-                resetsAtMs: found.resetsAtMs,
-              },
-            ]
-          : [];
-      });
-      if (windows.length === 0) return false;
+      const windows = [
+        ...new Map(
+          observed.map((window) => [
+            windowKey(window),
+            { ...window, usedPercent: Math.min(100, window.usedPercent) },
+          ]),
+        ).values(),
+      ].slice(0, 4);
       const key = keyOf(runner);
       const attemptedAtMs = Math.max(reads.get(key)?.attemptedAtMs ?? 0, nowMs);
       reads.set(key, { atMs: nowMs, windows, attemptedAtMs });
@@ -363,15 +387,28 @@ export function accountBudgets(
       whyUnread: (runner: Runner) => NoReading,
       nowMs: number,
     ): AccountBudget[] {
-      return runners.map((runner, index) =>
-        budgetFor(
-          runner,
-          index,
-          canTrackBudget(runner) ? reads.get(keyOf(runner)) : undefined,
-          whenLimited(runner),
-          reasonFor(runner, whyUnread(runner)),
-          nowMs,
-        ),
+      return [...Map.groupBy(runners, keyOf)].flatMap(
+        ([key, [first, ...others]], index) => {
+          if (!first) return [];
+          const members = [first, ...others] as const;
+          const reasons = members.map(whyUnread);
+          const reason = reasons.includes("access-expired")
+            ? "access-expired"
+            : reasons.every((entry) => entry === "sign-in-ended")
+              ? "sign-in-ended"
+              : (reasons.find((entry) => entry !== "sign-in-ended") ??
+                "not-read-yet");
+          return [
+            budgetFor(
+              members,
+              index,
+              canTrackBudget(first) ? reads.get(key) : undefined,
+              accountLimit(members, whenLimited),
+              reasonFor(first, reason),
+              nowMs,
+            ),
+          ];
+        },
       );
     },
   };

@@ -3,6 +3,7 @@
 // deleted item leaves nothing behind here and each reader's scope applies when
 // the feed is read. Replaying a decision writes the same entry again.
 import { sql } from "drizzle-orm/sql";
+import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
 import type { Queries } from "./connection.ts";
 import { kindOf } from "./measurement/model.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
@@ -150,9 +151,15 @@ export function feedChangeOf(
     unlinked.set(workId, [...(unlinked.get(workId) ?? []), peer]);
   }
 
+  function attempt(workId: string) {
+    // The row of an issue tells of work on the pull request it led to.
+    (workId.startsWith("pull:") ? items : work).add(workId);
+  }
+
   /** A pull request that was handed over links two items as well. A read
    * that failed or came back decides whether the present round is known. */
   function event(row: StoredCells) {
+    if (row.family === ATTEMPT_CONTACT) attempt(String(row.entity));
     if (row.family === "pull-takeover") touch(row.p, row.entity);
     const isPull = String(row.entity).startsWith('["pull",');
     if (row.family === "coverage-gap" && isPull) add(rounds, row.p, row.entity);
@@ -226,12 +233,9 @@ export function feedChangeOf(
         if (moved(write, ORDER_COLUMNS)) work.add(String(row.work_id));
         break;
       case "offer":
-      case "attempt": {
-        // The row of an issue tells of work on the pull request it led to.
-        const workId = String(row.work_id);
-        (workId.startsWith("pull:") ? items : work).add(workId);
+      case "attempt":
+        attempt(String(row.work_id));
         break;
-      }
       case "effect":
         effect(write, row);
         break;

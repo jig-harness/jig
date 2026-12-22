@@ -12,6 +12,8 @@ import {
 import {
   closingKeys,
   mergeItemKeys,
+  partOfKeys,
+  referencingKeys,
   type LinkRules,
   type PrLinkText,
   workLinks,
@@ -507,5 +509,57 @@ describe("delegated merge tracker evidence", () => {
         },
       ),
     ).toEqual(["#42"]);
+  });
+});
+
+describe("part-of declarations", () => {
+  it("ignores a mid-sentence part-of mention and reads a line-start declaration", () => {
+    expect(
+      partOfKeys("Supersedes the forecast part of #1715.", ISSUES.keys),
+    ).toEqual([]);
+    expect(
+      partOfKeys("**Supersedes the forecast part of #1715.**", ISSUES.keys),
+    ).toEqual([]);
+    expect(partOfKeys("Part of #1615", ISSUES.keys)).toEqual(["#1615"]);
+    expect(
+      partOfKeys(
+        [
+          "**Supersedes the forecast part of #1715.**",
+          "",
+          "Closes #1720",
+          "Part of #1615",
+          "part of: #1616, #1617",
+        ].join("\n"),
+        ISSUES.keys,
+      ),
+    ).toEqual(["#1615", "#1616", "#1617"]);
+  });
+
+  it("ignores quoted, code and commented part-of lines", () => {
+    expect(
+      partOfKeys(
+        [
+          "> Part of #1615",
+          "```",
+          "Part of #1616",
+          "```",
+          "`Part of #1617`",
+          "<!-- Part of #1618 -->",
+          "    Part of #1619",
+          "Part of #1620",
+        ].join("\n"),
+        ISSUES.keys,
+      ),
+    ).toEqual(["#1620"]);
+  });
+
+  it("does not treat a mid-sentence part-of mention as a referencing link", () => {
+    expect(
+      referencingKeys(
+        "**Supersedes the forecast part of #1715.**",
+        ISSUES.keys,
+      ),
+    ).toEqual([]);
+    expect(referencingKeys("Part of #1615", ISSUES.keys)).toEqual(["#1615"]);
   });
 });

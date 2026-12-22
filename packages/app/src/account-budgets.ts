@@ -24,42 +24,56 @@ const providers: Record<AccountBudget["provider"], string> = {
   other: "Other provider",
 };
 
-/** Why there is no figure: a few words for the row, a sentence for the detail. */
 const unread = new Map<string, readonly [short: string, long: string]>([
   [
     "no-limit-published",
-    ["No limit to show", "The provider does not say how much is used."],
+    ["No limit to show", "The provider does not publish usage figures."],
   ],
   [
     "not-permitted",
     [
-      "Can’t be read",
-      "This sign-in may start work but not read its usage. An administrator has to give the host a full sign-in to this account.",
+      "Usage unavailable",
+      "Work can go on. Ask the machine administrator to configure a full sign-in for usage readings.",
     ],
   ],
+  ["read-failed", ["Usage unavailable", "Jig will try to read usage again."]],
   [
-    "sign-in-ended",
-    ["Sign in again", "The sign-in has ended. Sign in again on the host."],
+    "not-read-yet",
+    ["Not read yet", "Jig has yet to read usage for this account."],
   ],
   [
-    "read-failed",
+    "access-expired",
     [
-      "No answer",
-      "The provider gave no figure the last time. The host asks again by itself.",
+      "Usage out of date",
+      "Work can go on. Start Claude Code using the full sign-in configured for usage on this machine. Jig reads usage again after Claude Code renews that session.",
     ],
   ],
-  ["not-read-yet", ["Not read yet", "The host has not read this account yet."]],
 ]);
 
+const signInInstructions: Partial<Record<AccountBudget["provider"], string>> = {
+  anthropic:
+    "On the machine, open Claude Code with the profile configured for this account and run /login. If Jig uses a setup token to start work, run claude setup-token and replace that token in the configured sign-in.",
+  openai:
+    "On the machine, run codex login with CODEX_HOME set to the directory configured for this account.",
+  google:
+    "On the machine, run agy login with HOME set to the Antigravity profile configured for this account.",
+};
+
 function whyUnread({ provider, noReading = "" }: AccountBudget) {
+  if (noReading === "sign-in-ended")
+    return [
+      "Sign in again",
+      signInInstructions[provider] ??
+        "On the machine, renew the sign-in configured for this account.",
+    ] as const;
   if (provider === "openscale" && noReading === "no-limit-published")
     return [
       "No limit to show",
-      "A flat plan: it has no usage limit. It only limits how many agents run at once.",
+      "This flat plan limits how many agents can run at once.",
     ] as const;
   return (
     unread.get(noReading) ??
-    (["Not reported", "The host did not say why there is no figure."] as const)
+    (["Not reported", "Usage figures are unavailable."] as const)
   );
 }
 
@@ -72,15 +86,29 @@ function timeUntil(atMs: number, now: number): string {
     : relative.format(Math.ceil(hours / 24), "day");
 }
 
-function resetTime(atMs: number | null, now: number) {
+const localDate = new Intl.DateTimeFormat(undefined, { dateStyle: "short" });
+const dayWord = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+const clockTime = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function resetTime(atMs: number | null, now: number, compact = false) {
   if (atMs === null || atMs > MAX_DATE_MS)
     return h("span", "muted", "Reset unknown");
-  const due = atMs <= now;
-  const label = due ? "Reset due" : timeUntil(atMs, now);
-  const time = h("time", "budget-reset", label);
+  const sameDay = localDate.format(atMs) === localDate.format(now);
+  const day = sameDay ? "Today" : dayWord.format(atMs);
+  const label =
+    atMs <= now ? "Reset passed" : `Resets ${day} ${clockTime.format(atMs)}`;
+  const full =
+    atMs <= now
+      ? `Reset was due ${dateTime.format(atMs)}`
+      : `Resets ${dateTime.format(atMs)}`;
+  const time = h("time", "budget-reset", compact ? label : full);
   time.dateTime = utcText(atMs);
-  time.title = dateTime.format(atMs);
-  time.setAttribute("aria-label", due ? label : `Resets ${label}`);
+  time.title = full;
+  if (compact) time.setAttribute("aria-label", full);
   return time;
 }
 
@@ -89,52 +117,127 @@ function used(window: AccountBudgetWindow | undefined): number {
 }
 
 function fullest({ windows }: AccountBudget) {
-  return windows.toSorted((a, b) => used(b) - used(a))[0];
+  return windows
+    .filter(({ applies }) => applies !== false)
+    .toSorted((a, b) => used(b) - used(a))[0];
 }
 
 const isLimited = ({ limitUntilMs }: AccountBudget, now: number) =>
   limitUntilMs !== null && limitUntilMs > now;
 
-/** What the account has left. At its limit, only a share within the reserve
- * explains it, and an old figure is told as past. */
 function remaining(account: AccountBudget, now: number, stale: boolean) {
-  const window = fullest(account);
-  const free = window?.usedPercent == null ? null : 100 - window.usedPercent;
-  if (
-    isLimited(account, now) &&
-    (free === null || stale || free > (window?.reservePercent ?? 0))
-  )
-    return h("span", "budget-usage budget-limit", "Limit reached");
-  if (free === null || window?.usedPercent == null)
+  if (account.noReading === "sign-in-ended")
     return h("span", "muted budget-usage", whyUnread(account)[0]);
-  const left = `${Math.round(free)}% left`;
+  if (isLimited(account, now))
+    return h("span", "budget-usage budget-limit", "Limit reached");
+  const window = fullest(account);
+  if (window?.usedPercent == null)
+    return h("span", "muted budget-usage", whyUnread(account)[0]);
+  const left = `${Math.round(100 - window.usedPercent)}% left`;
   if (stale) return h("span", "muted budget-usage", `Was ${left}`);
   const gauge = h("meter");
   gauge.min = 0;
   gauge.max = 100;
   gauge.value = window.usedPercent;
-  gauge.setAttribute("aria-label", "Share used");
-  return h("span", "budget-usage", gauge, h("span", "", left));
+  gauge.setAttribute(
+    "aria-label",
+    window.name === "weekly"
+      ? "Share used of the weekly limit"
+      : "Share used of the short limit",
+  );
+  return h(
+    "span",
+    "budget-usage",
+    gauge,
+    h(
+      "span",
+      "",
+      window.name === "weekly" ? `${left} this week` : `${left} · short`,
+    ),
+  );
 }
 
-function windowDetail(window: AccountBudgetWindow, now: number) {
-  const percent = window.usedPercent;
+function windowDetail(
+  window: AccountBudgetWindow,
+  now: number,
+  stale: boolean,
+) {
+  const { usedPercent, reservePercent, resetsAtMs } = window;
   return h(
     "li",
     "budget-window",
     h(
       "strong",
       "",
-      window.name === "weekly" ? "Weekly window" : "Short window",
+      window.name === "weekly"
+        ? "Weekly limit"
+        : window.group
+          ? "Five-hour limit"
+          : "Short limit",
     ),
     h(
       "span",
       "",
-      percent === null ? "Not reported" : `${Math.round(percent)}% used`,
+      usedPercent === null
+        ? "Not reported"
+        : `${stale ? "Was " : ""}${Math.round(100 - usedPercent)}% left`,
     ),
-    window.reservePercent !== null &&
-      h("span", "", `${window.reservePercent}% reserved`),
-    resetTime(window.resetsAtMs, now),
+    resetTime(resetsAtMs, now),
+    reservePercent !== null &&
+      h(
+        "div",
+        "muted",
+        `Jig keeps ${reservePercent}% in reserve for other work.`,
+      ),
+  );
+}
+
+function windowDetails(account: AccountBudget, now: number, stale: boolean) {
+  const labels = {
+    gemini: "Gemini models",
+    "claude-gpt": "Claude and GPT models",
+  };
+  return [...Map.groupBy(account.windows, (window) => window.group)].flatMap(
+    ([group, windows]) => [
+      ...(group ? [h("h3", "", labels[group])] : []),
+      h(
+        "ul",
+        "budget-windows",
+        ...windows.map((entry) => windowDetail(entry, now, stale)),
+      ),
+    ],
+  );
+}
+
+function readingAge(account: AccountBudget, now: number, stale: boolean) {
+  if (account.readAtMs === null) return undefined;
+  const elapsed = age(account.readAtMs, now);
+  return h(
+    "p",
+    "",
+    stale ? `Usage was last read ${elapsed} ago.` : `Read ${elapsed} ago.`,
+  );
+}
+
+function budgetTiming(account: AccountBudget, now: number, stale: boolean) {
+  const limited = isLimited(account, now);
+  if (stale && account.readAtMs !== null && !limited)
+    return h("small", "", `${age(account.readAtMs, now)} old`);
+  if (limited) return resetTime(account.limitUntilMs, now, true);
+  const window = fullest(account);
+  if (window?.usedPercent != null)
+    return resetTime(window.resetsAtMs, now, true);
+  return undefined;
+}
+
+function budgetHold(account: AccountBudget, now: number) {
+  const until = account.limitUntilMs;
+  if (until === null || until <= now || until > MAX_DATE_MS) return undefined;
+  return h(
+    "p",
+    "",
+    "Limit reached until ",
+    h("time", "", dateTime.format(until)),
   );
 }
 
@@ -145,9 +248,13 @@ function budgetRow(
   open: boolean,
 ) {
   const window = fullest(account);
-  const reset = account.limitUntilMs ?? window?.resetsAtMs ?? null;
   const hasFigure = window?.usedPercent != null;
-  const stale = account.readAtMs !== null && now - account.readAtMs >= STALE_MS;
+  const interrupted =
+    account.noReading === "access-expired" ||
+    account.noReading === "sign-in-ended";
+  const stale =
+    interrupted ||
+    (account.readAtMs !== null && now - account.readAtMs >= STALE_MS);
   const detail = h("details", "account-budget");
   detail.dataset.account = key;
   detail.open = open;
@@ -156,46 +263,61 @@ function budgetRow(
     "",
     h("span", "budget-name", account.name),
     remaining(account, now, stale),
-    h(
-      "span",
-      "budget-timing",
-      (hasFigure || reset !== null) && resetTime(reset, now),
-      hasFigure &&
-        account.readAtMs !== null &&
-        h("small", "", `${age(account.readAtMs, now)} old`),
-    ),
+    h("span", "budget-timing", budgetTiming(account, now, stale)),
   );
   summary.dataset.focus = key;
   detail.append(
     summary,
     h(
-      "p",
-      "muted",
-      providers[account.provider],
-      account.shared ? " · Shared account" : "",
-    ),
-    h(
-      "p",
+      "div",
       "",
-      hasFigure
-        ? account.readAtMs !== null && `Read ${age(account.readAtMs, now)} ago.`
-        : whyUnread(account)[1],
-    ),
-    account.limitUntilMs === null || account.limitUntilMs > MAX_DATE_MS
-      ? h("span")
-      : h(
-          "p",
-          "",
-          "Limit reached until ",
-          h("time", "", dateTime.format(account.limitUntilMs)),
-        ),
-    h(
-      "ul",
-      "budget-windows",
-      ...account.windows.map((entry) => windowDetail(entry, now)),
+      h(
+        "p",
+        "muted",
+        providers[account.provider],
+        account.shared ? " · Shared account" : "",
+      ),
+      account.models?.length &&
+        h("p", "", `Models: ${account.models.join(", ")}`),
+      readingAge(account, now, stale),
+      (interrupted || !hasFigure) && h("p", "", whyUnread(account)[1]),
+      budgetHold(account, now),
+      ...windowDetails(account, now, stale),
     ),
   );
   return detail;
+}
+
+function repoPhrase(repositories: readonly string[]): string {
+  if (repositories.length === 1) return ` in ${repositories[0]}`;
+  if (repositories.length === 2)
+    return ` in ${repositories[0]} and ${repositories[1]}`;
+  return repositories.length > 2
+    ? ` in ${repositories.length} repositories`
+    : "";
+}
+
+function accountPhrase(accounts: readonly string[] | undefined): string {
+  if (!accounts?.length) return "account limits";
+  if (accounts.length === 1) return accounts[0] ?? "account limits";
+  if (accounts.length === 2) return `${accounts[0]} and ${accounts[1]}`;
+  return `${accounts[0]} and ${accounts.length - 1} other accounts`;
+}
+
+function waitBanner(
+  health: ViewerHealthSummary | undefined,
+  now: number,
+): string | undefined {
+  const until = health?.capacityWaitUntilMs ?? 0;
+  if (until <= now) return undefined;
+  const when = timeUntil(until, now);
+  const detail = health?.capacityWait;
+  if (!detail) return `Work waits for capacity. Earliest reset ${when}.`;
+  const { items, repositories, accounts } = detail;
+  const count = `${items} ${items === 1 ? "item" : "items"}`;
+  const verb = items === 1 ? "waits" : "wait";
+  const timing = accounts?.length === 1 ? when : `earliest ${when}`;
+  return `${count}${repoPhrase(repositories)} ${verb} for ${accountPhrase(accounts)} to reset (${timing}).`;
 }
 
 export function paintAccountBudgets(
@@ -204,16 +326,9 @@ export function paintAccountBudgets(
   showAccounts: boolean,
   now: number,
 ) {
-  const until = health?.capacityWaitUntilMs ?? 0;
   const accounts = showAccounts ? health?.accounts : undefined;
-  const waiting =
-    until > now
-      ? h(
-          "p",
-          "notice",
-          `Work waits for capacity. Earliest reset ${timeUntil(until, now)}.`,
-        )
-      : undefined;
+  const banner = waitBanner(health, now);
+  const waiting = banner ? h("p", "notice", banner) : undefined;
   if (!accounts?.length) {
     paint(node, waiting ? [waiting] : []);
     node.hidden = !waiting;

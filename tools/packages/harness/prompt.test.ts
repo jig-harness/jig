@@ -117,11 +117,6 @@ describe("how an agent is told to work", () => {
         ].map((part) => prompt.includes(part));
       const changes = CHANGES.includes(kind);
       expect(asks(told(kind))).toEqual([changes, changes, changes]);
-      expect(asks(told(kind, "do-item", { readOnly: true }))).toEqual([
-        false,
-        false,
-        false,
-      ]);
     },
   );
 

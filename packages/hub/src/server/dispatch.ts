@@ -34,7 +34,7 @@ import {
   type ReplyContext,
   type ReplyCorrelation,
   replyTraceId,
-  withoutAccountReasons,
+  accountFields,
   withoutHostCapacityReason,
   withoutShownOccurrence,
   withoutHubQuestions,
@@ -339,9 +339,11 @@ async function dispatchMessage(
   const withPlace = request.workRanOn
     ? withReason
     : withoutWorkRanOn(withReason);
-  const withAccounts = request.accountReasons
-    ? withPlace
-    : withoutAccountReasons(withPlace);
+  const withAccounts = accountFields(
+    withPlace,
+    request.accountReasons === true,
+    request.accountDetails === true,
+  );
   const withQuestions = request.hubQuestions
     ? withAccounts
     : withoutHubQuestions(withAccounts);
@@ -438,6 +440,7 @@ async function authenticateRequest(
       headers.get("accept") === WORK_TIMING_ACCEPT ||
       headers.get("accept") === VIEWER_ICONS_ACCEPT,
     workRunFacts: headers.get("x-jig-work-run-facts") === "1",
+    workAttemptContact: headers.get("x-jig-work-attempt-contact") === "1",
     roundReads: headers.get(ROUND_READS_HEADER) === "1",
     workRounds: headers.get("x-jig-work-rounds") === "1",
     inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
@@ -447,6 +450,7 @@ async function authenticateRequest(
     hubQuestions: headers.get("x-jig-hub-questions") === "1",
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
+    accountDetails: headers.get("x-jig-account-details") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
     ...deliveryHint(listener, headers),

@@ -21,19 +21,32 @@ const clock = {
 
 /** Executable stub harness that completes the stdio handshake, records the
  * received pickup order, snapshot, and env, and returns a clean refusal so the
- * attempt finishes deterministically without running a real model. */
+ * attempt finishes deterministically without running a real model. A `gateFile`
+ * holds the refusal until the file exists, so a test can act during the attempt. */
 export function makeStubHarness(
   dir: string,
   packageDigest: string,
   captureFile: string,
+  options: {
+    readonly code?: string;
+    readonly reason?: string;
+    readonly gateFile?: string;
+  } = {},
 ): string {
   const scriptPath = join(dir, "stub-harness-impl.ts");
   const wrapperPath = join(dir, "stub-harness");
-  const script = `import { readFileSync, writeFileSync } from "node:fs";
+  const gate = options.gateFile
+    ? `const GATE = ${JSON.stringify(options.gateFile)};`
+    : "const GATE = undefined;";
+  const script = `import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const DIGEST = ${JSON.stringify(packageDigest)};
 const CAPTURE = ${JSON.stringify(captureFile)};
+const CODE = ${JSON.stringify(options.code ?? "outside-scope")};
+const REASON = ${JSON.stringify(options.reason ?? "stub-captured")};
+${gate}
 
 const rl = createInterface({ input: process.stdin });
 for await (const line of rl) {
@@ -60,6 +73,7 @@ for await (const line of rl) {
       snapshot,
       envValues: Object.values(process.env),
     }));
+    while (GATE !== undefined && !existsSync(GATE)) await sleep(10);
     process.stdout.write(JSON.stringify({
       kind: "worker.refused",
       v: 1,
@@ -68,8 +82,8 @@ for await (const line of rl) {
       payload: {
         workId: frame.payload.workId,
         attempt: frame.payload.attempt,
-        code: "outside-scope",
-        reason: "stub-captured",
+        code: CODE,
+        reason: REASON,
       },
     }) + "\\n");
     break;
@@ -87,13 +101,17 @@ for await (const line of rl) {
 }
 
 /** A host that takes the offers of this world as in production. */
-export function openAttempts(world: Awaited<ReturnType<typeof openE2eWorld>>) {
+export function openAttempts(
+  world: Awaited<ReturnType<typeof openE2eWorld>>,
+  harness: Parameters<typeof makeStubHarness>[3] = {},
+) {
   const capture = join(world.dir, "worker-capture.json");
   const raw = JSON.parse(readFileSync(world.hostConfigFile, "utf8"));
   raw.harness.program = makeStubHarness(
     world.dir,
     raw.harness.packageDigest,
     capture,
+    harness,
   );
   writeFileSync(world.hostConfigFile, JSON.stringify(raw));
   const config = readHostConfig(world.hostConfigFile);

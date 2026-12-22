@@ -52,7 +52,9 @@ test("Accounts put a reached limit first, mark old figures and disclose reserves
     const detail = rows[1]?.closest("details");
     if (!detail) throw new Error("account has no disclosure");
     detail.open = true;
-    expect(detail.textContent).toContain("10% reserved");
+    expect(detail.textContent).toContain(
+      "Jig keeps 10% in reserve for other work.",
+    );
     expect(detail.textContent).toContain("Shared account");
     rows[1]?.focus();
     view.change(
@@ -95,7 +97,7 @@ test("Accounts put a reached limit first, mark old figures and disclose reserves
   }
 });
 
-test("an account at its limit never shows its other figures as free", async () => {
+test("accounts at their limit show the hold in the summary", async () => {
   const view = setup({
     fleetScope: "all",
     health: {
@@ -120,7 +122,7 @@ test("an account at its limit never shows its other figures as free", async () =
     const rows = [
       ...view.fleet.root.querySelectorAll(".account-budget summary"),
     ].map((row) => row.textContent);
-    expect(rows[0]).toContain("8% left");
+    expect(rows[0]).toContain("Limit reached");
     expect(rows[1]).toContain("Limit reached");
     expect(rows[1]).not.toContain("12% left");
     expect(rows[2]).toContain("Not reported");
@@ -155,11 +157,11 @@ test("an account without a figure says why, and a figure says how old it is", as
       row: row.querySelector("summary")?.textContent ?? "",
       all: row.textContent ?? "",
     }));
-    expect(rows[0]?.row).toContain("2m old");
+    expect(rows[0]?.row).toContain("12% left");
     expect(rows[0]?.all).toContain("Read 2m ago.");
     expect(rows[1]?.row).toContain("No limit to show");
-    expect(rows[1]?.all).toContain("A flat plan");
-    expect(rows[2]?.row).toContain("Can’t be read");
+    expect(rows[1]?.all).toContain("This flat plan");
+    expect(rows[2]?.row).toContain("Usage unavailable");
     expect(rows[2]?.all).toContain("full sign-in");
     expect(rows[3]?.row).toContain("Not reported");
     for (const { all } of rows.slice(1)) expect(all).not.toMatch(/unknown/i);
@@ -184,5 +186,60 @@ test("viewers without fleet scope see only when work waits for capacity", async 
     expect(view.text()).not.toContain("12% left");
   } finally {
     view.fleet.dispose();
+  }
+});
+
+test("capacity wait banner names what waits and what account or limit it waits for", async () => {
+  const view = setup({
+    fleetScope: "all",
+    health: {
+      accounts: [gateway, subscription],
+      capacityWaitUntilMs: NOW + 2 * 3_600_000,
+      capacityWait: {
+        items: 1,
+        repositories: ["sample/widgets"],
+        accounts: ["Spent"],
+      },
+    },
+  });
+  try {
+    await view.settled();
+    expect(view.text()).toContain(
+      "1 item in sample/widgets waits for Spent to reset (in 2 hours).",
+    );
+    view.change(
+      {},
+      {
+        capacityWaitUntilMs: NOW + 2 * 3_600_000,
+        capacityWait: {
+          items: 2,
+          repositories: ["sample/widgets"],
+          accounts: ["Spent", "Team Claude"],
+        },
+      },
+    );
+    expect(view.text()).toContain(
+      "2 items in sample/widgets wait for Spent and Team Claude to reset (earliest in 2 hours).",
+    );
+  } finally {
+    view.fleet.dispose();
+  }
+  const narrow = setup({
+    fleetScope: "none",
+    health: {
+      accounts: [gateway, subscription],
+      capacityWaitUntilMs: NOW + 2 * 3_600_000,
+      capacityWait: { items: 1, repositories: ["sample/widgets"] },
+    },
+  });
+  try {
+    await narrow.settled();
+    expect(narrow.text()).toContain(
+      "1 item in sample/widgets waits for account limits to reset (earliest in 2 hours).",
+    );
+    expect(narrow.text()).not.toContain("Team Claude");
+    expect(narrow.text()).not.toContain("Gateway");
+  } finally {
+    narrow.fleet.dispose();
   }
 });

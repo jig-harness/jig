@@ -181,6 +181,7 @@ export class FleetHealth {
       "section",
       "fleet-health",
       this.#alerts,
+      this.#accounts,
       this.#use.root,
       h(
         "div",
@@ -198,7 +199,6 @@ export class FleetHealth {
         ),
       ),
       this.#priorities.root,
-      this.#accounts,
       this.#rollout.root,
       this.#details,
       howToRead(),

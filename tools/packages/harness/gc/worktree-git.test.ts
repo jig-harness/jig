@@ -933,3 +933,61 @@ describe("the holder reading of one lsof run", () => {
     });
   });
 });
+
+test.skipIf(process.platform !== "linux")(
+  "a container's hidden process lsof passes over leaves the holder unknown only when it mounts the worktree",
+  () => {
+    const root = mkdtempSync(join(tmpdir(), "gc-hidden-holder-"));
+    const bin = join(root, "bin");
+    const tree = join(root, "tree");
+    mkdirSync(bin);
+    mkdirSync(tree);
+    writeFakeProgram(join(bin, "lsof"), "#!/bin/sh\nexit 1\n");
+    // The working-directory probe finds process 4242 hidden, its links not its
+    // user's, and in a nested namespace, with `source` of the host's one file system among its mounts.
+    const reading = (source: string): unknown => {
+      writeFakeProgram(
+        join(bin, "sh"),
+        `#!/bin/sh
+case "$2:$3" in
+  *"exec find"*) printf '/proc/1\\t/\\nhidden /proc/4242\\n' ;;
+  *:sh) printf '==self==\\nNStgid:\\t9\\n==rc:0==\\n==pid:4242==\\nNStgid:\\t4242\\t1\\n==rc:0==\\n' ;;
+  *:mounts) printf '==self==\\n2 1 8:1 / /\\n==rc:0==\\n==pid:4242==\\n9 8 0:50 / /\\n10 9 8:1 %s /w\\n==rc:0==\\n' '${source}' ;;
+  *) exit 9 ;;
+esac
+`,
+      );
+      const module = resolve(
+        import.meta.dir,
+        "../../../../packages/harness/src/gc/kinds/worktree-git.ts",
+      );
+      const read = Bun.spawnSync(
+        [
+          process.execPath,
+          "-e",
+          `const { holderOf } = await import(${JSON.stringify(module)});
+console.log(JSON.stringify(await holderOf(${JSON.stringify(tree)})));`,
+        ],
+        {
+          env: {
+            ...process.env,
+            PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 30_000,
+        },
+      );
+      expectSpawnExit(read, 0);
+      return JSON.parse(read.stdout.toString());
+    };
+    expect(reading(join(root, "elsewhere"))).toEqual({ held: false });
+    expect(reading(tree)).toEqual({
+      held: null,
+      unknown: expect.stringContaining(
+        "process 4242 runs in a nested PID namespace that mounts",
+      ),
+    });
+  },
+  60_000,
+);

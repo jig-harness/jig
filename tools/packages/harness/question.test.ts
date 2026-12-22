@@ -9,7 +9,6 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { ORDER_KINDS } from "../../../packages/harness/src/orders.ts";
 import { orderPrompt } from "../../../packages/harness/src/prompt.ts";
 import type { Order } from "../../../packages/harness/src/protocol.ts";
-import { readsOnly, TOOL_IDS } from "../../../packages/harness/src/tools.ts";
 import type { ParkedDecision } from "../../../packages/protocol/src/contract/entry.ts";
 import { questionOf } from "../hub-question-fixture.ts";
 import { skipsIsolation } from "./isolated-host.ts";
@@ -110,12 +109,6 @@ describe("what an agent is told of questions", () => {
       expect.any(String),
     ]);
     expect(prompt).toContain(JSON.stringify(note));
-  });
-
-  test("every tool can ask, because none only reads for a pickup", () => {
-    expect(TOOL_IDS.filter((id) => readsOnly(id, "pickup.execute"))).toEqual(
-      [],
-    );
   });
 });
 

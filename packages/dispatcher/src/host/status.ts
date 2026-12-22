@@ -57,9 +57,26 @@ export function statusReport(
   let legacyReported = false;
   let sending: Promise<void> | undefined;
 
+  function activeWaits() {
+    const nowMs = clock.now();
+    const limited = new Set(
+      skipped
+        .filter(({ why, untilMs }) => why === "limit" && untilMs > nowMs)
+        .map(({ runner }) => runner),
+    );
+    return [...waits].flatMap(([workId, untilMs]) => {
+      const accounts = unplaced.get(workId)?.accounts;
+      return untilMs > nowMs &&
+        (!accounts?.length || accounts.every((name) => limited.has(name)))
+        ? [{ workId, untilMs }]
+        : [];
+    });
+  }
+
   function facts(): Omit<Sample, "hostSampleSeq" | "sampledAtMs"> {
     const counts = seats.counts();
     const quotaBlockedUntilMs = budgets?.blockedUntil();
+    const quotaWaits = activeWaits();
     const accountWalls = skipped
       .slice(0, 32)
       .map(({ runner, why, untilMs }) => ({
@@ -82,14 +99,7 @@ export function statusReport(
       degraded: paused || skipped.length > 0,
       ...(budgets ? { accountBudgets: budgets.accounts() } : {}),
       ...(quotaBlockedUntilMs === undefined ? {} : { quotaBlockedUntilMs }),
-      ...(waits.size
-        ? {
-            quotaWaits: [...waits].map(([workId, untilMs]) => ({
-              workId,
-              untilMs,
-            })),
-          }
-        : {}),
+      ...(quotaWaits.length ? { quotaWaits } : {}),
       accountWalls,
       ...(unplaced.size
         ? {

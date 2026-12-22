@@ -1,5 +1,5 @@
 // Managed Antigravity, through the installed harness and the real isolation,
-// with a stand-in for `agy`: a review only reads, a pickup proposes a change,
+// with a stand-in for `agy`: pickups and repair rounds propose changes,
 // the native client finds its own sign-in in a home of the attempt's and
 // nothing else of the runner's directory, reaches only the hosts it is given,
 // and a sign-in or a limit that ends an order is told apart from work that
@@ -113,6 +113,16 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
       }),
       execution: { ...execution(), procedure: "do-item" },
     });
+  const repair = (attempt: ReturnType<typeof newAttempt>) =>
+    attempt.orderOf("ci.repair", {
+      prNumber: 7,
+      branch: "jig/feat-7",
+      headSha: HEAD,
+      failedChecks: ["test"],
+      execution: { ...execution(), procedure: "fix-ci" },
+    });
+  const conflict = (attempt: ReturnType<typeof newAttempt>) =>
+    attempt.order({}, execution());
   const execution = () => ({
     workspaceRef: "worktrees/w7-a3",
     outputDir: "artifacts/w7-a3",
@@ -158,9 +168,9 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
   const settingsOf = (entry: Fields | undefined): Fields =>
     JSON.parse(String(entry?.settings));
 
-  test("answers a review in the verified isolation, reading only, with the sign-in in its own home", async () => {
+  test("answers a review without a patch, with the sign-in in its own home", async () => {
     planAgent(suite, {
-      files: reviewFiles(false),
+      files: reviewFiles(),
       stdout: SUCCESS_STDOUT,
       tries: [
         { read: join(AGENT_HOME, ANTIGRAVITY_SIGN_IN) },
@@ -184,12 +194,6 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     ).toBeUndefined();
     expect(agent?.args).toContain("-p");
     expect(agent?.args).not.toContain("--sandbox");
-    const { permissions } = settingsOf(agent) as {
-      permissions: { allow: string[]; deny: string[] };
-    };
-    expect(settingsOf(agent).agentMode).toBe("accept-edits");
-    expect(permissions.deny).toContain("command(*)");
-    expect(permissions.allow).not.toContain("command(*)");
   }, 60_000);
 
   test("proposes a change from a pickup, and may run commands for it", async () => {
@@ -223,7 +227,7 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
   }, 60_000);
 
   test("starts nothing without a sign-in, and says the runner's sign-in is missing", async () => {
-    planAgent(suite, { files: reviewFiles(false), stdout: SUCCESS_STDOUT });
+    planAgent(suite, { files: reviewFiles(), stdout: SUCCESS_STDOUT });
     const { answer } = await order(
       "signed-out",
       review,
@@ -234,22 +238,65 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     expect(started()).toBeUndefined();
   }, 60_000);
 
-  test("refuses a review that changed the workspace or proposes a patch", async () => {
-    planAgent(suite, {
-      files: reviewFiles(false),
-      stdout: SUCCESS_STDOUT,
-      tries: [{ run: ["/bin/sh", "-c", "echo mutated > touched"] }],
-    });
-    const touched = await order("touched", review);
-    expect(payloadOf(touched.answer).code).toBe("effect-forbidden");
-    planAgent(suite, { files: reviewFiles(true), stdout: SUCCESS_STDOUT });
-    const patched = await order("patched", review);
-    expect(payloadOf(patched.answer).code).toBe("effect-forbidden");
-  }, 60_000);
+  test.each([
+    ["review", review, "review.proposed"],
+    ["ci", repair, "ci.proposed"],
+    ["conflict", conflict, "conflict.proposed"],
+  ] as const)(
+    "%s can edit and verify its patch under the pickup tool permissions",
+    async (name, make, reply) => {
+      planAgent(suite, {
+        files:
+          name === "review"
+            ? reviewFiles(PATCH)
+            : {
+                "a.patch": PATCH,
+                "jig-result.json": JSON.stringify({
+                  schema: "jig-worker-result/v1",
+                  summary: "Repaired the change.",
+                  artifacts: [
+                    { artifactId: "a", kind: "patch", relativePath: "a.patch" },
+                  ],
+                  checksPassed: true,
+                  ...(name === "ci" ? { unrelatedChecks: [] } : {}),
+                }),
+              },
+        stdout: SUCCESS_STDOUT,
+        tries: [{ run: ["/bin/sh", "-c", "echo x > x && test -s x"] }],
+      });
+      const { answer, root } = await order(`${name}-patch`, make);
+      const { permissions, agentMode } = settingsOf(started()) as {
+        permissions: { allow: string[]; deny: string[] };
+        agentMode: string;
+      };
+      expect(agentMode).toBe("accept-edits");
+      expect(permissions.allow).toContain("command(*)");
+      expect(permissions.allow).toContain(
+        `write_file(${join(root, "worktrees", "w7-a3")})`,
+      );
+      expect(permissions.deny).toEqual(
+        expect.arrayContaining([
+          "mcp(*)",
+          "read_url(*)",
+          "execute_url(*)",
+          "download_url(*)",
+        ]),
+      );
+      expect(tried()[0]?.found).toBe("");
+      expect(answer?.kind).toBe(reply);
+      expect(payloadOf(answer).patchDigest).toBe(digestOf(PATCH));
+      if (name === "review") {
+        expect(payloadOf(answer).threadOutcomes).toEqual([
+          { ...THREAD, disposition: "fixed" },
+        ]);
+      }
+    },
+    60_000,
+  );
 
   test("settles a review while another worktree of the repository changes", async () => {
     planAgent(suite, {
-      files: reviewFiles(false),
+      files: reviewFiles(),
       stdout: SUCCESS_STDOUT,
       stays: "until signalled",
     });
@@ -271,7 +318,7 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
 
   test("tells a refused sign-in and a reached limit after the start from failed work", async () => {
     const ended = (error: string) => ({
-      files: reviewFiles(false),
+      files: reviewFiles(),
       stdout: JSON.stringify({ status: "ERROR", error }),
       exitCode: 1,
     });
@@ -288,7 +335,7 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     planAgent(suite, ended("429 RESOURCE_EXHAUSTED: quota exceeded"));
     const limited = await order("limited", review);
     expect(payloadOf(limited.answer).code).toBe("budget-exhausted");
-    planAgent(suite, { files: reviewFiles(false), stdout: "{not json" });
+    planAgent(suite, { files: reviewFiles(), stdout: "{not json" });
     const broken = await order("broken", review);
     expect(payloadOf(broken.answer).code).toBe("internal-defect");
   }, 60_000);
@@ -296,7 +343,7 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
   test("signs in again after a network that failed, within the same attempt", async () => {
     planAgent(suite, {
       signInFails: "once",
-      files: reviewFiles(false),
+      files: reviewFiles(),
       stdout: SUCCESS_STDOUT,
     });
     const { answer, ran } = await order("sign-in-again", review);
@@ -310,7 +357,7 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
   test("asks again whether it is signed in when the client did not say in time", async () => {
     const slow = signedIn("slow");
     writeFileSync(join(slow, SLOW_ONCE), "");
-    planAgent(suite, { files: reviewFiles(false), stdout: SUCCESS_STDOUT });
+    planAgent(suite, { files: reviewFiles(), stdout: SUCCESS_STDOUT });
     const { answer } = await order("slow-status", review, runnerEnv(slow));
     expect(answer?.kind).toBe("review.proposed");
   }, 60_000);
@@ -343,7 +390,7 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
 
   test("names the address the isolation refused, when the client ends for want of it", async () => {
     planAgent(suite, {
-      files: reviewFiles(false),
+      files: reviewFiles(),
       tries: [
         { connectProxy: "new.googleapis.com:443" },
         { connectProxy: "telemetry.googleapis.com:443" },
@@ -364,7 +411,7 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     );
   }, 60_000);
 
-  test("tells the dispatcher beforehand whether the runner is signed in", async () => {
+  test("reads both usage groups inside isolation and distinguishes a missing sign-in", async () => {
     const limits = async (env: Record<string, string>) => {
       const ran = await runProgram(
         installed.record().harness.path,
@@ -376,8 +423,12 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     };
     expect(await limits(runnerEnv())).toMatchObject({
       schema: "jig-runner-limits/v1",
-      state: "unknown",
+      state: "ok",
       resetsAtMs: null,
+      windows: [
+        { group: "gemini", name: "weekly", usedPercent: 25 },
+        { group: "claude-gpt", name: "short", usedPercent: 50 },
+      ],
     });
     expect(
       await limits(runnerEnv(signedIn("asked-signed-out", false))),
@@ -388,7 +439,7 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
   test("refuses a result that holds a Google token, and blanks one on standard error", async () => {
     const access = `ya29.${"a".repeat(40)}`;
     const renewal = `1//${"r".repeat(40)}`;
-    const files = reviewFiles(false);
+    const files = reviewFiles();
     planAgent(suite, {
       files: {
         ...files,
@@ -409,7 +460,7 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     const renewal = `1//${"r".repeat(40)}`;
     planAgent(suite, {
       files: {
-        ...reviewFiles(false),
+        ...reviewFiles(),
         "replies.json": JSON.stringify({
           replies: [{ ...THREAD, body: "x" }],
         }).replace('"x"', `"${renewal.replaceAll("/", "\\/")}"`),
@@ -422,11 +473,11 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     const deep = `${"[".repeat(200_000)}${"]".repeat(200_000)}`;
     planAgent(suite, {
       files: {
-        ...reviewFiles(false),
+        ...reviewFiles(),
         "notes.json": `[${deep},"${renewal.replaceAll("/", "\\/")}"]`,
         "jig-result.json": JSON.stringify({
           schema: "jig-worker-result/v1",
-          summary: "Bounded read-only review complete.",
+          summary: "Review response complete.",
           artifacts: [
             {
               artifactId: "replies",
@@ -450,11 +501,11 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     // And after more items in one array than a call takes as arguments.
     planAgent(suite, {
       files: {
-        ...reviewFiles(false),
+        ...reviewFiles(),
         "notes.json": `[${"0,".repeat(2_000_000)}"${renewal.replaceAll("/", "\\/")}"]`,
         "jig-result.json": JSON.stringify({
           schema: "jig-worker-result/v1",
-          summary: "Bounded read-only review complete.",
+          summary: "Review response complete.",
           artifacts: [
             {
               artifactId: "replies",

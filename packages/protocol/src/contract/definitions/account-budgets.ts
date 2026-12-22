@@ -25,6 +25,10 @@ export const accountBudgetDefinitions = {
   accountBudgetWindow: Type.Object(
     {
       name: Type.Enum(["short", "weekly"], { type: "string" }),
+      group: Type.Optional(
+        Type.Enum(["gemini", "claude-gpt"], { type: "string" }),
+      ),
+      applies: Type.Optional(Type.Boolean()),
       usedPercent: OneOf([percent, Type.Null()]),
       resetsAtMs: Type.Ref("#/$defs/nullableEpochMs"),
       reservePercent: OneOf([percent, Type.Null()]),
@@ -37,8 +41,18 @@ export const accountBudgetDefinitions = {
       provider: Type.Ref("#/$defs/accountBudgetProvider"),
       shared: Type.Boolean(),
       windows: Type.Array(Type.Ref("#/$defs/accountBudgetWindow"), {
-        maxItems: 2,
+        maxItems: 4,
       }),
+      models: Type.Optional(
+        Type.Array(
+          Type.String({
+            minLength: 1,
+            maxLength: 128,
+            pattern: "^[A-Za-z0-9][A-Za-z0-9._:/-]*$",
+          }),
+          { maxItems: 24 },
+        ),
+      ),
       readAtMs: Type.Ref("#/$defs/nullableEpochMs"),
       /** Why there is no reading, when the host knows. */
       noReading: Type.Optional(BoundedCode),

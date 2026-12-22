@@ -57,35 +57,39 @@ const viewerRows = new Map([
   ["work.show", "row"],
 ]);
 
-function withoutTiming(value: unknown): unknown {
-  const row = object(value);
-  if (!row) return value;
-  const {
-    agentStartedAtMs: _start,
-    agentEndedAtMs: _end,
-    approvalAskedAtMs: _ask,
-    ...rest
-  } = row;
-  return rest;
-}
-
 /** Keep replies readable by viewers with older closed row schemas. */
 export function viewerRowFields(
   reply: HubReply,
-  { workTiming, workRunFacts }: Pick<HubRequest, "workTiming" | "workRunFacts">,
+  {
+    workTiming,
+    workRunFacts,
+    workAttemptContact,
+  }: Pick<HubRequest, "workTiming" | "workRunFacts" | "workAttemptContact">,
 ): HubReply {
-  if (workTiming && workRunFacts) return reply;
+  if (workTiming && workRunFacts && workAttemptContact) return reply;
   const message = object(reply.message);
   const field =
     typeof message?.kind === "string" && viewerRows.get(message.kind);
   const payload = field && object(message?.payload);
   if (!field || !payload || !(field in payload)) return reply;
   const forViewer = (value: unknown) => {
-    const timed = workTiming ? value : withoutTiming(value);
-    const row = object(timed);
-    if (!row || workRunFacts) return timed;
-    const { agentModel: _model, repairRounds: _rounds, ...rest } = row;
-    return rest;
+    const row = object(value);
+    if (!row) return value;
+    const fields = { ...row };
+    if (!workTiming) {
+      delete fields.agentStartedAtMs;
+      delete fields.agentEndedAtMs;
+      delete fields.approvalAskedAtMs;
+    }
+    if (!workRunFacts) {
+      delete fields.agentModel;
+      delete fields.repairRounds;
+    }
+    if (!workAttemptContact) {
+      delete fields.agentAccount;
+      delete fields.lastContactAtMs;
+    }
+    return fields;
   };
   const rows = payload[field];
   const value = Array.isArray(rows) ? rows.map(forViewer) : forViewer(rows);
@@ -129,24 +133,45 @@ export function withoutHostCapacityReason(reply: HubReply): HubReply {
 }
 
 /** Older viewers use a closed schema for the accounts in Health. */
-export function withoutAccountReasons(reply: HubReply): HubReply {
+export function accountFields(
+  reply: HubReply,
+  withReasons: boolean,
+  withDetails: boolean,
+): HubReply {
+  if (withReasons && withDetails) return reply;
   const message = object(reply.message);
   const payload = object(message?.payload);
   const section =
     typeof message?.kind === "string" && hostCapacityRows.get(message.kind);
   const health = section && object(payload?.[section]);
-  if (!section || !health || !Array.isArray(health.accounts)) return reply;
-  const accounts = health.accounts.map((value: unknown) => {
-    const account = object(value);
-    if (!account) return value;
-    const { noReading: _noReading, ...rest } = account;
-    return rest;
-  });
+  if (!section || !health) return reply;
+  const stripWait = !withDetails && "capacityWait" in health;
+  if (!Array.isArray(health.accounts) && !stripWait) return reply;
+  const { capacityWait: _capacityWait, ...healthBase } = health;
+  const nextHealth = withDetails ? { ...health } : healthBase;
+  if (Array.isArray(health.accounts)) {
+    nextHealth.accounts = health.accounts.map((value: unknown) => {
+      const account = object(value);
+      if (!account) return value;
+      const { noReading, models, windows, ...rest } = account;
+      return {
+        ...rest,
+        windows:
+          !withDetails && Array.isArray(windows)
+            ? windows
+                .filter((value: unknown) => !object(value)?.group)
+                .map(without("applies"))
+            : windows,
+        ...(withReasons && noReading ? { noReading } : {}),
+        ...(withDetails && models ? { models } : {}),
+      };
+    });
+  }
   return {
     ...reply,
     message: {
       ...message,
-      payload: { ...payload, [section]: { ...health, accounts } },
+      payload: { ...payload, [section]: nextHealth },
     },
   };
 }

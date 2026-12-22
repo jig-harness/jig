@@ -35,6 +35,14 @@ is a proposal of its own.
   in the dashboard and can add remote hosts later. Even one machine
   depends on a working hub for scheduling.
 
+These are two steps, not three levels
+([ADR-0016 § v1.17](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)).
+Where the hub runs, on a person's machine or a team's server, and how it
+hears of changes for each source, through webhooks at once or by looking on a
+schedule, are two separate settings of the second step. A private hub can take
+webhooks.
+Users read the names of [ADR-0037](../docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md).
+
 Keep the responsibilities separate inside that installation. The hub
 keeps source facts and makes workflow decisions. The dispatcher controls
 the machine and its accounts. The harness performs a bounded task.
@@ -616,8 +624,8 @@ can still run the skills with no dispatcher and no hub. Rebuild it as a
 small local loop that runs the same round tasks the hub would dispatch
 (review comments, CI repair and conflict repair), with local records
 (mailbox, ledger and lease) and no dependency on the dispatch library. One
-round implementation serves the local loop, the dispatcher with a private hub
-and the hosted hub, and only the scheduler differs.
+round implementation serves both steps, the local loop and the dispatcher with
+a hub wherever that hub runs, and only the scheduler differs.
 
 Compare against the captured release, not against old code kept in the
 tree. Install it outside the checkout as the

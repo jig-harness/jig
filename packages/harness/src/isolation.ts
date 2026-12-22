@@ -154,8 +154,6 @@ export interface Isolation {
   readonly settingsFile?: string | undefined;
   /** Secrets read outside isolation that must still be redacted from stderr and rejected in output. */
   readonly secrets?: readonly string[] | undefined;
-  /** The git directory the agent sees in place of the real one: all of the repository it can change. */
-  readonly gitView: string;
   /** Closes the way to the model. The directory it was built in is the attempt's to remove. */
   end(): void;
 }
@@ -211,8 +209,10 @@ const helpersOf = ({ id, program }: InstalledTool): string[] =>
   (isolatedTool(id)?.helpers ?? []).map((name) => join(dirname(program), name));
 
 /** Where everything of the attempt is found inside, each at the path it has outside. */
+type IsolationInputs = Pick<Prepared, "tool" | "workspace" | "outputDir">;
+
 function shownFor(
-  prepared: Prepared,
+  prepared: IsolationInputs,
   snapshotPath: string,
   binding: CheckedOut,
   harness: string,
@@ -369,7 +369,7 @@ export function isolationRefusal(
 
 /** What is started, and what the check inside is told to expect. */
 function entered(
-  prepared: Prepared,
+  prepared: IsolationInputs,
   snapshotPath: string,
   binding: CheckedOut,
   record: InstallationRecord,
@@ -421,7 +421,6 @@ function entered(
     refusedHosts: () => way.refusedHosts?.() ?? [],
     settingsFile: way.settingsFile,
     secrets: way.secrets,
-    gitView: join(scratch, "git"),
     end: way.close,
   });
 }
@@ -455,7 +454,7 @@ function unusable(look: Exclude<CodexLook, { state: "ok" }>): Refusal {
 
 /** Opens the OpenCode gateway after checking key file, base URL, extra hosts, and OpenCode Go limits. */
 async function wayForOpencode(
-  prepared: Prepared,
+  prepared: IsolationInputs,
   snapshotPath: string,
   from: Environment,
   model: string,
@@ -507,7 +506,7 @@ async function wayForOpencode(
 
 /** How the tool's agent will reach its model, with a sign-in that lasts until the deadline, or why it cannot. */
 async function wayFor(
-  prepared: Prepared,
+  prepared: IsolationInputs,
   snapshotPath: string,
   from: Environment,
   deadlineAtMs: number,
@@ -569,11 +568,10 @@ async function wayFor(
 
 /** What a tool finds of its own in the isolation: Antigravity's home/settings or OpenCode's policy dir. */
 function ownFiles(
-  { tool, workspace, outputDir }: Prepared,
+  { tool, workspace, outputDir }: IsolationInputs,
   snapshotPath: string,
   from: Environment,
   scratch: string,
-  readOnly: boolean,
   model: string,
 ): Outcome<string | undefined> {
   if (tool.id === "opencode") {
@@ -593,7 +591,7 @@ function ownFiles(
   return createAntigravitySettingsFile(
     join(scratch, "agy"),
     { workspace, outputDir, snapshotPath, pluginRoot: tool.pluginRoot },
-    readOnly,
+    false,
   );
 }
 
@@ -602,15 +600,14 @@ function ownFiles(
  * cannot. The directory must not exist yet; the attempt that named it removes
  * it, however this ends (attempts.ts).
  */
-export async function isolate(
-  prepared: Prepared,
+export async function isolate<Inputs extends IsolationInputs>(
+  prepared: Inputs,
   snapshotPath: string,
   binding: CheckedOut,
   record: InstallationRecord,
   from: Environment,
   scratch: string,
   deadlineAtMs: number,
-  readOnly = false,
   model = "",
   onAnswer?: (answer: PassedAnswer) => void,
 ): Promise<Outcome<Isolation>> {
@@ -642,7 +639,7 @@ export async function isolate(
       OBJECTS,
     );
     const own = view.ok
-      ? ownFiles(prepared, snapshotPath, from, scratch, readOnly, model)
+      ? ownFiles(prepared, snapshotPath, from, scratch, model)
       : view;
     if (!own.ok) return own;
     const way = await open.value(join(scratch, "model.sock"));

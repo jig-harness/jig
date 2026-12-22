@@ -654,6 +654,7 @@ describe("a runner that cannot work", () => {
     expect(restarted.accountBudgets()).toEqual([
       {
         name: "Team Gateway",
+        models: [gateway.model],
         provider: "openscale",
         shared: true,
         windows: [],

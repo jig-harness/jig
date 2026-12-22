@@ -285,18 +285,28 @@ schedule rather than removed immediately on report.
 
 ### The process runtime
 
-A host selects it in its machine file:
+On `main`'s retired standalone dispatcher (`v0.442.5`), a host inherits the
+platform default (`process` on Linux and macOS, `orca` elsewhere) by omitting
+`runtime` in its machine file, and sets `runtime: process` (for example on x64
+Windows) or `runtime: orca` only to override it:
 
 ```yaml
-runtime: process    # default on Linux and macOS, chosen on x64 Windows; orca keeps Orca workspaces
+# runtime: process  # omit to inherit the platform default (process on Linux and macOS; orca elsewhere); set process on x64 Windows or orca for Orca workspaces
 process:
-  path: /home/me/.local/bin:/usr/local/bin:/usr/bin:/bin   # the runs' PATH
   env_keep: []      # further variables a run keeps, by name
 ```
 
+`process.path` is optional and takes the platform's own `PATH` syntax:
+colon-separated absolute directories on Linux and macOS, and semicolon-separated
+absolute directories on Windows. Omitting it falls back to the absolute entries
+of the tick's `PATH` (or `/usr/bin:/bin` on Unix and `System32` under
+`SystemRoot` on Windows) for dispatched sessions, and keeps the caller's `PATH`
+for the kept credential-command reader on `main`.
+
 A repository cannot set either, and an environment variable cannot
 override them, as for every field of that file. The tick builds the runtime
-the file names and reaches it only through the [session runtime
+the file selects (or the platform default) and reaches it only through the
+[session runtime
 interface](dark-factory-dispatch.md#the-session-runtime-interface): nothing
 in the tick changes but the new `endRun`. The implementation is
 `plugin/dispatch/lib/runtime/process.ts`.

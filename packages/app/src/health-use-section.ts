@@ -64,7 +64,7 @@ export function emptyReasons(use: HealthUsePayload): string[] {
     const held = Math.min(room - free, host.slots - usable);
     if (held > 0)
       reasons.push(
-        `${plural(held, "slot")} on ${host.label} ${limitWords[host.limitedBy ?? ""] ?? "held back by the host"}`,
+        `${plural(held, "slot")} on ${host.label} ${limitWords[host.limitedBy ?? ""] ?? "held back by the machine"}`,
       );
     idle += free;
   }
@@ -75,7 +75,7 @@ export function emptyReasons(use: HealthUsePayload): string[] {
   if (idle > 0)
     reasons.push(
       use.waitingForHost > 0
-        ? `${plural(idle, "slot")} free while ${plural(use.waitingForHost, "item")} wait for a host`
+        ? `${plural(idle, "slot")} free while ${plural(use.waitingForHost, "item")} wait for a machine`
         : `${plural(idle, "slot")} free: no work is waiting`,
     );
   return reasons;
@@ -102,7 +102,7 @@ function tokens(model: HealthUseModel): string {
 }
 
 function modelRow(host: HealthUseHost, model: HealthUseModel, open: boolean) {
-  const key = `use-${host.hostId}-${model.model ?? "none"}`;
+  const key = `use-${host.hostId}-${model.model}`;
   const gauge = h("meter");
   gauge.min = 0;
   gauge.max = model.day.slotMs;
@@ -121,7 +121,7 @@ function modelRow(host: HealthUseHost, model: HealthUseModel, open: boolean) {
   const summary = h(
     "summary",
     "",
-    h("span", "budget-name", model.model ?? "Model not recorded"),
+    h("span", "budget-name", model.model ?? ""),
     h(
       "span",
       "budget-usage",
@@ -174,13 +174,11 @@ function hostBlock(
       "muted",
       `Busy ${share(host.day)} in 24 hours, ${share(host.week)} in 7 days · ${report}`,
     ),
-    ...host.models.map((model) =>
-      modelRow(
-        host,
-        model,
-        isOpen(`use-${host.hostId}-${model.model ?? "none"}`),
+    ...host.models
+      .filter((model) => model.model !== null)
+      .map((model) =>
+        modelRow(host, model, isOpen(`use-${host.hostId}-${model.model}`)),
       ),
-    ),
   );
 }
 
@@ -276,6 +274,12 @@ export class HealthUseSection {
     const problem =
       state.phase === "live" ? this.#problem : "Showing the last reading.";
     const reasons = problem ? [] : emptyReasons(use);
+    const olderRuns = hosts
+      .flatMap((host) => host.models)
+      .reduce(
+        (sum, model) => sum + (model.model === null ? model.week.launches : 0),
+        0,
+      );
     return [
       h(
         "h2",
@@ -291,7 +295,7 @@ export class HealthUseSection {
       h(
         "p",
         "",
-        `Busy ${share(day)} of observed slot time in the last 24 hours, ${share(week)} over 7 days. Gaps in host reports are excluded.`,
+        `Busy ${share(day)} of observed slot time in the last 24 hours, ${share(week)} over 7 days. Gaps in machine reports are excluded.`,
       ),
       ...(reasons.length > 0
         ? [
@@ -303,6 +307,7 @@ export class HealthUseSection {
             ),
           ]
         : []),
+      h("h3", "", "Models by machine"),
       ...hosts.map((host) =>
         hostBlock(host, serverTimeMs, !problem, (key) => open.has(key)),
       ),
@@ -311,15 +316,20 @@ export class HealthUseSection {
             h(
               "p",
               "muted",
-              `${plural(use.hostsLeftOut, "smaller host")} not listed.`,
+              `${plural(use.hostsLeftOut, "smaller machine")} not listed.`,
             ),
           ]
         : []),
-      h(
-        "p",
-        "muted",
-        "Busy slots include results still held for approval. Accounts that run the same model share a row.",
-      ),
+      h("p", "muted", "Busy slots include results still held for approval."),
+      ...(olderRuns
+        ? [
+            h(
+              "p",
+              "muted",
+              `Older runs without a recorded model: ${reported(olderRuns)}`,
+            ),
+          ]
+        : []),
     ];
   }
 }

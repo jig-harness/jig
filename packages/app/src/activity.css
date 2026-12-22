@@ -60,7 +60,12 @@
 }
 
 /* Account budgets in Fleet Health. */
-.budget-list { margin-block: 18px; }
+.budget-list { margin-block-end: 14px; }
+.budget-list .account-budget summary { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 9rem; }
+.budget-list .budget-timing { justify-content: flex-end; }
+.budget-list .budget-usage { min-width: max-content; }
+.budget-list .budget-name { overflow-wrap: anywhere; }
+.budget-list .account-budget p { overflow-wrap: anywhere; }
 .account-budget { border-top: 1px solid var(--line); font-size: 13px; }
 .account-budget summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content; align-items: center; gap: 8px; padding-block: 9px; cursor: pointer; }
 .budget-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
@@ -79,5 +84,7 @@
 .relay-nav .count.health { font-weight: 750; color: var(--text); border: 1px solid currentColor; }
 @media (max-width: 470px) {
   .account-budget summary { grid-template-columns: minmax(0, 1fr) minmax(70px, .7fr) max-content; gap: 5px; font-size: 12px; }
+  .budget-list .account-budget summary { grid-template-columns: minmax(0, 1fr) max-content max-content; }
   .budget-usage meter { min-width: 15px; }
+  .budget-list .budget-usage meter { width: 15px; }
 }

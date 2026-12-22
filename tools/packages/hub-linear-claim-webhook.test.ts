@@ -83,11 +83,13 @@ describe("a claim whose own writes come back while it goes on", () => {
         expect.objectContaining({ event: "started" }),
       );
       expect(world.host.agentRan()).toBe(true);
-      expect(world.issue.state.name).toBe("In Progress");
-      expect(world.issue.assignee?.id).toBe(VIEWER_A.id);
+      // The stub agent refused, so the claim went back.
+      expect(world.issue.state.name).toBe("Todo");
+      expect(world.issue.assignee).toBeNull();
       expect(world.linear.mutations).toMatchObject({
-        stateUpdates: 1,
-        assignUpdates: 1,
+        stateUpdates: 2,
+        assignUpdates: 2,
+        commentCreates: 0,
       });
     },
     60_000,
@@ -192,6 +194,37 @@ test("a claim is not taken back over a change that came with Linear's answer to 
   isHeld = true;
   expect(await undo()).toBe("undone");
   expect(issue).toMatchObject({ state: { id: "st-todo" }, assignee: null });
+});
+
+test("a claim is not taken back when the lease ends while the final issue read is answered", async () => {
+  await using linear = startStandInLinearServer();
+  const issue = makeLinearIssue(ID, {
+    state: { id: "st-progress", name: "In Progress", type: "started" },
+    assignee: { id: VIEWER_A.id, displayName: VIEWER_A.displayName },
+  });
+  linear.issues.set(ID, issue);
+  const client = linearClient(ORG_A, linear.url, () => LINEAR_WRITE_KEY_A);
+  let reads = 0;
+  let isLive = true;
+  linear.answerEarly(() => {
+    reads += 1;
+    if (reads === 3) isLive = false;
+    return undefined;
+  });
+  await expect(
+    client.undoClaim(
+      TEAM_A,
+      ID,
+      { stateId: "st-todo", assigneeId: null },
+      { stateId: "st-progress", assigneeId: VIEWER_A.id },
+      Temporal.Instant.from(issue.updatedAt).epochMilliseconds,
+      () => true,
+      () => isLive,
+    ),
+  ).rejects.toThrow("no longer holds the issue");
+  expect(reads).toBe(3);
+  expect(issue.state.id).toBe("st-progress");
+  expect(issue.assignee?.id).toBe(VIEWER_A.id);
 });
 
 test("a claim ends when the Hub cannot read the issue for two minutes", async () => {

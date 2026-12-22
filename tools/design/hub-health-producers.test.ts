@@ -698,7 +698,7 @@ test("dispatcher sends executionMeta on failed terminal results and strips place
   expect(
     await started.fail(
       { claim: request.claim, signal: request.signal, executionMeta },
-      "No patch produced",
+      { state: "failed", reason: "No patch produced" },
     ),
   ).toEqual({ state: "failed", reason: "No patch produced" });
   expect(host.reports).toEqual([

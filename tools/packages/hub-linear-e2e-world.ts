@@ -355,8 +355,13 @@ export async function openE2eWorld(approval: boolean) {
       throw new HubFixtureError(`offerFollowup refused: ${res.code}`);
   }
 
-  async function grantRetry(workId: string) {
-    const requestId = `retry-${crypto.randomUUID()}`;
+  /** Decide on the work as its owner does on the dashboard. */
+  async function decide(
+    action: "retry" | "release",
+    workId: string,
+    holdId?: string,
+  ) {
+    const requestId = `${action}-${crypto.randomUUID()}`;
     const res = await storage.decideViewerWork(requestId, (rows) => {
       const err = rows.record({
         requestId,
@@ -365,20 +370,31 @@ export async function openE2eWorld(approval: boolean) {
         principalKind: "human",
         workId,
         attempt: null,
-        action: "retry",
+        action,
         requestRevision: 1,
         repoId: REPO,
-        arguments: { attempt: rows.workState(workId)?.newestAttempt },
+        arguments: holdId
+          ? { holdId }
+          : { attempt: rows.workState(workId)?.newestAttempt },
         reason: null,
         payloadDigest: `sha256:${"0".repeat(64)}`,
         outcome: { ok: true },
       });
       if (err)
-        throw new HubFixtureError(`retry refused: ${JSON.stringify(err)}`);
+        throw new HubFixtureError(`${action} refused: ${JSON.stringify(err)}`);
       return { keep: true, value: true };
     });
     if (!res.ok)
       throw new HubFixtureError(`decideViewerWork refused: ${res.code}`);
+  }
+
+  const grantRetry = (workId: string) => decide("retry", workId);
+
+  /** Lift the hold that an agent's refusal left on the work. */
+  async function releaseRefusal(workId: string) {
+    const hold = storage.workItem(workId, [REPO_ID])?.refusalHold;
+    if (!hold) throw new HubFixtureError(`No refusal holds ${workId}`);
+    await decide("release", workId, hold.requestId);
   }
 
   return {
@@ -397,6 +413,7 @@ export async function openE2eWorld(approval: boolean) {
     offerPickup,
     offerFollowup,
     grantRetry,
+    releaseRefusal,
     /** Both reports of an attempt name what it used, whichever process sent them. */
     expectMeasured(attempt: number) {
       using db = new Database(hub.config.databasePath, { readonly: true });
