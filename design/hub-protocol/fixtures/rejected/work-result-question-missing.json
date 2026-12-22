@@ -1,0 +1,15 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "wr-question-01",
+  "payload": {
+    "idempotencyKey": "result-12-1",
+    "workId": "issue:github.com:1001:12",
+    "attempt": 1,
+    "leaseId": "0123456789abcdef0123456789abcdef",
+    "resultKind": "terminal",
+    "outcome": "asked",
+    "evidenceRevision": 5,
+    "completedAtMs": 1765900000000
+  }
+}

@@ -95,7 +95,10 @@ export async function openOffers({
   wrapLog,
   teamRepositories,
   takeOverAuthors,
+  dashboardApprovalHosts,
 }: {
+  /** The hosts whose agents are known not to reach the dashboard. */
+  dashboardApprovalHosts?: readonly string[];
   /** The authors whose pull requests the Hub takes over. */
   takeOverAuthors?: readonly string[];
   teamRepositories?: ReadonlyMap<string, string>;
@@ -118,6 +121,7 @@ export async function openOffers({
   const hub = await openHub(scratch, INSTANCE_ID, {
     ...(recovery ? { recovery } : {}),
     ...(rollout ? { rollout } : {}),
+    ...(dashboardApprovalHosts ? { dashboardApprovalHosts } : {}),
     withoutDeclines,
     pickupLabels: ["ready"],
     ...(wrapLog ? { wrapLog } : {}),

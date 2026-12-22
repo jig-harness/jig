@@ -1,3 +1,4 @@
+import { viewerAnswer } from "./viewer-answer.ts";
 import { viewerPublication } from "./viewer-publication.ts";
 // Scope: the viewer definitions of the hosted hub contract, the TypeBox
 // declaration of design/hub-protocol/schemas/viewer.schema.json, kept in parts by size.
@@ -18,5 +19,6 @@ export const viewer: ContractDocument = {
     viewerPart2,
     viewerPart3,
     viewerPublication,
+    viewerAnswer,
   ]),
 };

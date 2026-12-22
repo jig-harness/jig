@@ -93,6 +93,7 @@ import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
 import { repoHoldLabelOperations } from "./repo-hold-labels.ts";
 import { operatorOperations } from "./operator-resolution.ts";
+import { questionOperations } from "./questions.ts";
 import { publicationDecisionOperations } from "./publication-decisions.ts";
 import { resultOperations } from "./result.ts";
 import { settlementOperations } from "./settlement.ts";
@@ -627,7 +628,10 @@ export async function recoverHubStorage(
         hosts,
         repoHoldLabelOperations(writer.mutate, read),
         Object.assign(
-          publicationDecisionOperations(writer.mutate, read, now),
+          Object.assign(
+            publicationDecisionOperations(writer.mutate, read, now),
+            questionOperations(writer.mutate, read, now),
+          ),
           mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
           mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),
         ),

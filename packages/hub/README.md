@@ -1308,6 +1308,17 @@ a recorded approval if a dispatcher leaves the list.
 The viewer needs a human dashboard sign-in with `work.read` and
 `work.operate` scoped to the repository.
 
+The same list decides whether agents may ask a person. An agent that works on
+an issue can then end its attempt with a question. The Hub gives the try back,
+holds the issue and takes the answer from a person who may operate work in that
+repository; the next attempt gets the answer as data. After two questions in a
+row, or when the issue changes or closes, no answer is awaited. While any active
+dispatcher is missing from the list, no host is told that its agents may ask,
+and a question that arrives anyway counts as a failed attempt with its words
+kept. The list does not expire: remove a dispatcher whose isolation you no
+longer trust. A dispatcher and a dashboard of an earlier release neither send
+nor show questions.
+
 You can publish a result that changes protected paths from Work on a phone or
 computer. The paths appear above **Publish result that changes protected
 paths**. A result with too many files or too much title or body text still

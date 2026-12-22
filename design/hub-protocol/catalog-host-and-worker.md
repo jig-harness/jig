@@ -51,6 +51,15 @@ Hub of an older release refuses the field with `invalid-request`. The dispatcher
 then asks without it, and asks with it again after ten minutes or after any
 other failure.
 
+A dispatcher that carries its agents' questions says so with `questions: true`,
+under the same rule for an older Hub. Only then can an offer of an issue say
+`mayAsk: true`, and only while the host passes the isolation check of
+`OP-VIEW-19` and the work has not asked twice in a row. `answers` holds the
+questions a person answered since the last other result, each with the chosen
+option and the note. `decidedBy` and `withinOrder` say that a person decided and
+that the order stays as wide as it was. Work with an answer is offered to no
+host that does not say `questions: true`.
+
 ### `OP-HOST-02` — `host.ack` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -150,6 +159,16 @@ Older offers can omit either field.
 - **Transport / Route & Proof:** `POST /v1/work/result` on `host` · Dedicated urgent non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`work.result.recorded`)
 - **Limits, Timeouts & Retries:** Body max 256 KiB; 5s deadline; persisted locally and retried with same `idempotencyKey` and fresh `RFC 9421` nonce until signed ack
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `effect-forbidden`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `attempt-closed`, `not-found`, `payload-too-large`, `recovery-paused`, `hub-busy`, `internal-defect`
+
+`resultKind: "terminal"` with `outcome: "asked"` carries `question`, one
+`parked-decision/v1` record of at most 8192 bytes. The Hub applies the retained
+strict check, and refuses the report with `invalid-request` when the record
+fails it or holds control or direction characters. A question that it takes
+closes the attempt, gives back the try and holds the work until a person answers
+(`OP-VIEW-22`) or the issue changes or closes. Any other question closes the
+attempt as `failed` and keeps its words: from a host that does not pass the
+isolation check of `OP-VIEW-19`, the third in a row, for work other than an
+issue, or after a publication began.
 
 A dispatcher that has seen the Hub accept the new status fields can include
 `executionMeta.place` in a proposal. It chooses the result payload before

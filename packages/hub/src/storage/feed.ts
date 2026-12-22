@@ -599,6 +599,15 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             .map(({ work_id }) => work_id),
           true,
         );
+        const asked = inRepos(
+          db
+            .all<{ work_id: string }>(
+              sql`SELECT target AS work_id FROM control_request
+                  WHERE p='work' AND actor='hub' AND request_id LIKE 'question:%' AND disposition IS NULL`,
+            )
+            .map(({ work_id }) => work_id),
+          true,
+        );
         const takenMerged = db
           .all<{ partition: string; item: string }>(
             sql`SELECT DISTINCT e.p AS partition, e.entity AS item
@@ -638,6 +647,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             ...waiting,
             ...failedFollowups,
             ...exhausted,
+            ...asked,
             ...takenPending,
           ]),
         ];

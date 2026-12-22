@@ -156,7 +156,8 @@ export function hostFeed(options: HubIdentityOptions) {
     const { hostId, boot, grantRevision, grantExpiresAtMs } = enrollment;
     // Who asks is there, and may be chosen for the next offer.
     const takesOver = message.payload.takenOverPulls === true;
-    hub.feedAsked(hostId, takesOver);
+    const carries = message.payload.questions === true;
+    hub.feedAsked(hostId, takesOver, carries);
     const {
       after,
       publicationAfter = 0,
@@ -184,6 +185,9 @@ export function hostFeed(options: HubIdentityOptions) {
             after,
             deferred,
             takesOver,
+            ...(carries
+              ? { questions: { verifiedHosts: dashboardApprovalHosts } }
+              : {}),
             limit: remaining,
           });
     const hasEvents = page.ready.length + decisions.length > 0;

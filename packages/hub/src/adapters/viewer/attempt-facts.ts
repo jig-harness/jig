@@ -232,6 +232,12 @@ function endText(
     return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];
   if (refusal) return [refusal];
   if (hostVisible && isPublished(work)) return resultText(work);
+  if (hostVisible && terminal === "asked")
+    return [
+      work.attempt?.question
+        ? `${capital(nameOf(work))}${agentOf(work)} asked a person and waits for the answer.`
+        : `${capital(nameOf(work))}${agentOf(work)} asked a person.`,
+    ];
   return [
     hostVisible && SHORT_CODE.test(terminal)
       ? `${capital(nameOf(work))}${agentOf(work)} ended: ${terminal}.`
