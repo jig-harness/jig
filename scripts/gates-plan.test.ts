@@ -222,7 +222,7 @@ test("a dispatch launch runs the targeted form only where the setting is on", as
   expect(names(targeted)).toContain("bun run quality --changed-only");
   expect(names(targeted)).not.toContain("bun run packages");
   expect(omittedDispatchChecks(targeted.stages)).toBe(
-    "CI checks omitted: bun scripts/gates-lint.ts, bun run deadcode, bun run quality, bun run build, bun run packages",
+    "CI checks omitted: bun run deadcode, bun run quality, bun run build, bun run packages",
   );
   const expectedWorkers = process.platform === "win32" ? 1 : 4;
   expect(targeted.stages.at(-1)?.name).toBe(

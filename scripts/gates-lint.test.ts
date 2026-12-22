@@ -24,6 +24,8 @@ function repo() {
   roots.push(root);
   write(root, "unchanged.ts", broken);
   write(root, "deleted.ts", clean);
+  write(root, "folder/removed.ts", clean);
+  write(root, "tracked.ts", clean);
   write(root, "old.ts", clean);
   write(root, "biome.json", config);
   write(root, ".config/jig.yaml", "gates:\n  dispatch_fast: true\n");
@@ -46,6 +48,7 @@ function lint(
     JIG_OVERLAY: undefined,
     JIG_TARGETED_CHECKS: undefined,
     JIG_LAUNCH: dispatch ? "20260101T000000Z-abcdef12" : undefined,
+    LOCK_NAME: "heavy",
     LOCK_ROOT: join(root, "locks"),
     LOCK_RUN_COST: "999",
     LOCK_SLOTS: "1",
@@ -106,6 +109,8 @@ test("deleted and rename-source paths, Biome exclusions and unsupported paths ar
   const root = repo();
   rmSync(join(root, "deleted.ts"));
   renameSync(join(root, "old.ts"), join(root, "-new name.ts"));
+  rmSync(join(root, "folder"), { recursive: true });
+  write(root, "folder", "replacement\n");
   git(root, "add", "-A");
   git(root, "commit", "-qm", "move and delete");
   write(root, "untracked.ts", clean);
@@ -116,6 +121,7 @@ test("deleted and rename-source paths, Biome exclusions and unsupported paths ar
     "deleted.ts",
     "old.ts",
     "fixtures/excluded.ts",
+    "folder/removed.ts",
     "README.md",
   ])
     expect(report).toContain(`lint: skipped ${JSON.stringify(path)}`);
@@ -127,8 +133,15 @@ test("deleted and rename-source paths, Biome exclusions and unsupported paths ar
 
 test("lint configuration and plugin changes expand a fast run to the whole tree", async () => {
   const root = repo();
-  for (const path of ["biome.json", "rule.grit", ".gitignore", "bun.lock"]) {
-    write(root, path, path === "biome.json" ? config + "\n" : "\n");
+  for (const path of [
+    "biome.json",
+    "rule.grit",
+    ".gitignore",
+    "bun.lock",
+    "mise.toml",
+    "packages/app/package.json",
+  ]) {
+    write(root, path, path === "biome.json" ? config + "\n" : "{}\n");
     const report = await result(lint(root, { fast: true }), 1);
     expect(report).toContain("unchanged.ts");
     expect(report).toContain(path);
@@ -136,6 +149,38 @@ test("lint configuration and plugin changes expand a fast run to the whole tree"
     else rmSync(join(root, path));
   }
 }, 15000);
+
+test("changes to an inherited local config lint everything and report removed or ignored paths", async () => {
+  const root = repo();
+  write(root, "config/shared.jsonc", config);
+  write(root, "biome.json", '{"extends":["./config/shared.jsonc"]}\n');
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "share config");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  rmSync(join(root, "deleted.ts"));
+  write(root, "fixtures/excluded.ts", broken);
+  write(root, "config/shared.jsonc", config + "\n");
+  const report = await result(lint(root, { fast: true }), 1);
+  expect(report).toContain("unchanged.ts");
+  expect(report).toContain('lint: skipped "deleted.ts"');
+  expect(report).toContain('lint: skipped "fixtures/excluded.ts"');
+});
+
+test("tracked unstaged, staged and committed lint violations all fail fast lint", async () => {
+  const root = repo();
+  write(root, "tracked.ts", broken);
+  expect(await result(lint(root, { fast: true }), 1)).toContain(
+    "tracked.ts:1:",
+  );
+  git(root, "add", "tracked.ts");
+  expect(await result(lint(root, { fast: true }), 1)).toContain(
+    "tracked.ts:1:",
+  );
+  git(root, "commit", "-qm", "violation");
+  expect(await result(lint(root, { fast: true }), 1)).toContain(
+    "tracked.ts:1:",
+  );
+});
 
 test("CI lint covers the whole tree on pulls and main, even under --fast", async () => {
   const root = repo();
@@ -214,14 +259,14 @@ test("whole-tree local lint waits for the test suite's host lock, while changed-
   }
 }, 15000);
 
-test("the lint thread cap also sets the admission cost and respects a one-core host", () => {
+test("the lint thread cap preserves lock configuration and respects a one-core host", () => {
   const env = { RAYON_NUM_THREADS: "999", LOCK_RUN_COST: "999" };
   expect(lintEnv(env, 32)).toMatchObject({
     RAYON_NUM_THREADS: "2",
-    LOCK_RUN_COST: "2",
+    LOCK_RUN_COST: "999",
   });
   expect(lintEnv(env, 1)).toMatchObject({
     RAYON_NUM_THREADS: "1",
-    LOCK_RUN_COST: "1",
+    LOCK_RUN_COST: "999",
   });
 });

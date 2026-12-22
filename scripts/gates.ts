@@ -724,7 +724,15 @@ export function targetedSummary(run: Pick<GateRun, "optedIn">): string {
 }
 
 export function omittedDispatchChecks(stages: Stage[]): string {
-  const ran = new Set(stages.map((stage) => stage.name));
+  // The lint stage reports its effective scope itself because a changed
+  // setting can expand a dispatched lint to the whole tree.
+  const ran = new Set(
+    stages.map((stage) =>
+      stage.name === "bun scripts/gates-lint.ts --changed"
+        ? "bun scripts/gates-lint.ts"
+        : stage.name,
+    ),
+  );
   const omitted = plan(
     false,
     testStage([], () => []),
