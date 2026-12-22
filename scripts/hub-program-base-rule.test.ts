@@ -1,8 +1,7 @@
 /**
- * The repository's own `pull_requests.base_rules`: an item of the hosted-hub
- * program (label `program:hub-1.0`) branches from and targets `hub-1.0`, every
- * other item the integration branch. Checked with the documented matcher
- * rather than a dry run, so it holds before the branch exists on the remote.
+ * The hosted-hub program's items (label `program:hub-1.0`) land on the
+ * integration branch like every other item: its own branch is merged, and a
+ * base rule that still named it would send new work to a branch nobody reads.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -31,27 +30,14 @@ const taxonomy = load(
 const { baseRules } = parsePrPolicy(config);
 
 describe("hub program base rule", () => {
-  test("an item labelled program:hub-1.0 targets hub-1.0, by the first rule", () => {
+  test("an item labelled program:hub-1.0 targets the integration branch", () => {
     const chosen = chooseBase(
       baseRules,
       ["area:gates", "program:hub-1.0"],
       "main",
     );
-    expect(chosen.base).toBe("hub-1.0");
-    expect(chosen.rule).toEqual({ index: 0, label: "program:hub-1.0" });
-  });
-
-  test("an item without the label targets the integration branch", () => {
-    const chosen = chooseBase(baseRules, ["area:gates", "bug"], "main");
     expect(chosen.base).toBe("main");
     expect(chosen.rule).toBeNull();
-  });
-
-  test("a label that only resembles the program label does not match", () => {
-    expect(chooseBase(baseRules, ["program:hub-2.0"], "main").base).toBe(
-      "main",
-    );
-    expect(chooseBase(baseRules, ["hub-1.0"], "main").base).toBe("main");
   });
 
   test("the label taxonomy declares program:hub-1.0, at most one, neither required nor recommended", () => {
