@@ -149,11 +149,12 @@ const MISE_ASK_TIMEOUT_SEC = 10;
 async function miseTrusted(
   env: Record<string, string | undefined>,
   cwd: string,
+  timeoutSec: number,
 ): Promise<string[] | null> {
   const result = await run(["mise", "settings", "get", MISE_TRUSTED_SETTING], {
     cwd,
     env,
-    timeoutSec: MISE_ASK_TIMEOUT_SEC,
+    timeoutSec: Math.min(MISE_ASK_TIMEOUT_SEC, timeoutSec),
     maxBufferBytes: MAX_OUTPUT_BYTES,
   });
   if (result.spawnFailed)
@@ -214,7 +215,7 @@ async function commandEnv(
   const tree = real.ok ? real.value : resolve(spec.cwd);
   // Asked from beside the copy: the same parents' configuration applies,
   // and the copy's own, not yet trusted, does not.
-  const trusted = await miseTrusted(env, dirname(tree));
+  const trusted = await miseTrusted(env, dirname(tree), spec.timeoutSec);
   const value = trusted === null ? null : miseTrustedWith(trusted, tree);
   return value === null ? env : { ...env, [MISE_TRUSTED]: value };
 }
@@ -223,18 +224,27 @@ async function commandEnv(
 export async function runRepoCommand(
   spec: RepoCommand,
 ): Promise<RepoCommandResult> {
+  const started = performance.now();
+  const env = await commandEnv(spec);
+  const timeoutSec =
+    spec.policyTree === true
+      ? spec.timeoutSec - (performance.now() - started) / 1_000
+      : spec.timeoutSec;
   const argv =
     process.platform === "win32"
       ? ["cmd.exe", "/d", "/s", "/c", spec.command]
       : ["sh", "-c", spec.command];
-  const result = await run(argv, {
-    cwd: spec.cwd,
-    env: await commandEnv(spec),
-    timeoutSec: spec.timeoutSec,
-    maxBufferBytes: MAX_OUTPUT_BYTES,
-    ...(spec.stdin === undefined ? {} : { stdin: spec.stdin }),
-  });
-  if (result.timedOut)
+  const result =
+    timeoutSec <= 0
+      ? null
+      : await run(argv, {
+          cwd: spec.cwd,
+          env,
+          timeoutSec,
+          maxBufferBytes: MAX_OUTPUT_BYTES,
+          ...(spec.stdin === undefined ? {} : { stdin: spec.stdin }),
+        });
+  if (result === null || result.timedOut)
     return {
       kind: "failed",
       reason: `${spec.name} was still running after ${spec.timeoutSec}s and was stopped`,

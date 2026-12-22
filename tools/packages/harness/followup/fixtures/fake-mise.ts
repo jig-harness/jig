@@ -8,6 +8,7 @@
  */
 import { delimiter } from "node:path";
 
+if (process.env.FIXTURE_MISE_STALL === "1") await Bun.sleep(2_000);
 if (process.argv.slice(2).join(" ") !== "settings get trusted_config_paths") {
   console.error(`fake mise: unexpected ${process.argv.slice(2).join(" ")}`);
   process.exit(2);

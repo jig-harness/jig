@@ -545,12 +545,24 @@ describe("followup.ts with repository arms", () => {
         { "mise.toml": '[tools]\nbun = "latest"\n' },
       );
       expectSpawnExit(runScript(root, ["arms"]), 0, "arms");
-      const checked = runScript(root, ["check", "ledger"], {
+      const env = {
         PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
         FIXTURE_MISE_GLOBAL_TRUST: realpathSync(other),
-      });
+      };
+      const checked = runScript(root, ["check", "ledger"], env);
       expectSpawnExit(checked, 0);
       expect((JSON.parse(checked.stdout) as Row).verdict).toBe("owed");
+
+      const stalled = runScript(root, ["check", "ledger"], {
+        ...env,
+        FIXTURE_MISE_STALL: "1",
+        JIG_FOLLOWUP_CHECK_TIMEOUT_SEC: "1",
+      });
+      expectSpawnExit(stalled, 0);
+      expect(JSON.parse(stalled.stdout)).toMatchObject({
+        verdict: "unread",
+        evidence: expect.stringContaining("still running after 1s"),
+      });
     },
   );
 
