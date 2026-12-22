@@ -130,7 +130,7 @@ categories:
       - id: hub-1.0
         color: C5DEF5
         notes: >-
-          Hosted-hub program item: pull requests branch from and target hub-1.0
+          Hosted-hub program item: pull requests branch from and target main
 
   # Why a clean-up closed the issue, so that everything it closed can be found.
   - id: closed
