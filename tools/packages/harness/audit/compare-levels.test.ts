@@ -86,7 +86,7 @@ describe("level comparison with criteria added since the prior audit", () => {
       },
     ]);
     expect(levelChanges(result, [moduleWithAdded])).toEqual([]);
-    const md = renderComparison(result, prior);
+    const md = renderComparison(result, prior, current);
     expect(md).toContain(
       "| Module | Prior | Now (prior criteria) | Now (today's criteria) |",
     );
@@ -128,7 +128,7 @@ describe("level comparison with criteria added since the prior audit", () => {
         move: "down",
       },
     ]);
-    const md = renderComparison(result, prior);
+    const md = renderComparison(result, prior, current);
     expect(md).toContain("| Module | Prior | Now |");
     expect(md).toContain("| M1 gates | lite | none |");
   });
@@ -304,10 +304,26 @@ criteria:
       html.indexOf('id="recs"'),
     );
     expect(sinceHtml).toContain("Levels that changed");
-    expect(sinceHtml).toContain("Now (prior criteria)");
-    expect(sinceHtml).toContain("Now (today&#39;s criteria)");
-    expect(sinceHtml).toContain('class="mv-up"');
     expect(sinceHtml).not.toContain("mv-down");
+    // Heads and M2's cells in order: each level stands under its own head.
+    const table = /<table class="chgt lvt">.*?<\/table>/s.exec(sinceHtml)?.[0];
+    const heads = [
+      ...(table ?? "").matchAll(/<th scope="col">(.*?)<\/th>/g),
+    ].map((h) => h[1]);
+    expect(heads).toEqual([
+      "Module",
+      "Before",
+      "Now (prior criteria)",
+      "Now (today&#39;s criteria)",
+    ]);
+    const m2Row = (table ?? "")
+      .split("<tr>")
+      .find((r) => r.includes("Generated artifact freshness"));
+    expect((m2Row ?? "").match(/<td.*?<\/td>/g)).toEqual([
+      "<td>none</td>",
+      '<td class="mv-up"><span aria-hidden="true">↑ </span><span class="vh">up to </span>Lite</td>',
+      "<td>none</td>",
+    ]);
 
     const md = renderReportMarkdown(input);
     const sinceMd = md.slice(

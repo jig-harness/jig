@@ -960,7 +960,8 @@ export const changeRows = (c: Comparison, change: Change): CriterionChange[] =>
 /**
  * The criteria examined at one of the two audits only: examined since, or
  * no longer examined (`compare`). They are set apart, never counted as
- * fixed, regressed or still open; one examined at neither is not listed.
+ * fixed, regressed or still open; one examined at neither is not listed. A
+ * criterion Jig added since the prior audit is among the changes instead.
  */
 export function examinationChanges(c: Comparison): {
   examined: CriterionChange[];

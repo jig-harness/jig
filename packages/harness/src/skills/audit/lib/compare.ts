@@ -85,8 +85,10 @@ function scoredChange(
 
 /**
  * How a criterion changed since the prior audit, run by plugin `priorVersion`.
- * A criterion either audit left unexamined has no score to compare: it was
- * examined since, is no longer examined, or is unexamined both times.
+ * One newer than that plugin was not part of the prior audit, whatever score
+ * either record holds for it, `not-examined` included. Any other criterion
+ * either audit left unexamined has no score to compare: it was examined since,
+ * is no longer examined, or is unexamined both times.
  */
 function criterionChange(
   criterion: Criterion,
@@ -94,15 +96,15 @@ function criterionChange(
   after: Score,
   priorVersion: string,
 ): Change {
+  // Decided before any score is read: a later backfill can leave the prior
+  // record a score for a criterion that audit never had.
+  if (criterion.since && compareVersions(criterion.since, priorVersion) > 0)
+    return "added-by-jig";
   if (after === NOT_EXAMINED)
     return before === null || before === NOT_EXAMINED
       ? "not-examined"
       : "no-longer-examined";
   if (before === NOT_EXAMINED) return "examined-since";
-  // A criterion newer than the prior audit's plugin was not part of that
-  // audit, even when its record carries a score for it backfilled later.
-  if (criterion.since && compareVersions(criterion.since, priorVersion) > 0)
-    return "added-by-jig";
   return before === null
     ? "new"
     : scoredChange(before, after, criterion.requires);
@@ -185,9 +187,9 @@ export function heldCriteria(
  * now meets its bar and did not, `regressed` when it no longer meets it or
  * its rung dropped (below the bar too), `still-open` when it fails both times
  * on the same or a higher rung; one whose `since` is newer than the prior
- * audit's plugin version is `added-by-jig`, whether or not the prior record
- * scores it; any other the prior record lacks is `new`. A criterion either
- * record leaves `not-examined` is reported apart (`examined-since`,
+ * audit's plugin version is `added-by-jig`, whatever either record scores it;
+ * any other the prior record lacks is `new`. Any other criterion either record
+ * leaves `not-examined` is reported apart (`examined-since`,
  * `no-longer-examined`, `not-examined`), never as fixed, regressed or new.
  * Module levels compare both records over the criteria the prior plugin
  * version had (`prior` and `current`), and also carry `currentCatalog` for
@@ -296,16 +298,21 @@ function changeGroups(c: Comparison, counted: readonly Change[]): string[] {
  * criterion (one that declares no profile, or was drafted with
  * `--examine-all`), a record scoped to a profile leaves every criterion
  * beyond its target unexamined: those are counted in one line rather than
- * listed one by one (`--json` lists them).
+ * listed one by one (`--json` lists them). A current record that declares no
+ * profile has no target to explain them, so they are listed.
  */
-export function renderComparison(c: Comparison, prior: AuditRecord): string {
+export function renderComparison(
+  c: Comparison,
+  prior: AuditRecord,
+  current: AuditRecord,
+): string {
   const lines = [
     `# Changes since the audit of ${prior.date} (plugin ${prior.plugin_version})`,
     "",
   ];
-  const counted = ![...prior.criteria.values()].some(
-    (e) => e.score === NOT_EXAMINED,
-  );
+  const counted =
+    current.profile !== undefined &&
+    ![...prior.criteria.values()].some((e) => e.score === NOT_EXAMINED);
   lines.push(...changeGroups(c, counted ? ["no-longer-examined"] : []));
   const count = (change: Change) =>
     c.criteria.filter((r) => r.change === change).length;
