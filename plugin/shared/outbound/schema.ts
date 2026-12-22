@@ -106,7 +106,8 @@ export const BUDGET_MIGRATIONS: readonly Migration[] = [
     // writes that table's two columns by position still writes it.
     additive: true,
     sql: `CREATE TABLE outbound_cost_once_row (
-      key TEXT PRIMARY KEY, hour INTEGER NOT NULL, system TEXT NOT NULL,
+      key TEXT PRIMARY KEY REFERENCES outbound_cost_once(key) ON DELETE CASCADE,
+      hour INTEGER NOT NULL, system TEXT NOT NULL,
       credential TEXT NOT NULL, operation TEXT NOT NULL, caller TEXT NOT NULL,
       unit TEXT NOT NULL, repository TEXT NOT NULL
     );`,

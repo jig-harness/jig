@@ -368,11 +368,9 @@ function countedIn(
  * kept as long as the rows it was added to.
  */
 function claimOnce(db: Database, key: string, at: number): boolean {
-  const cutoff = at - LEDGER_RETENTION_MS;
-  db.query(
-    "DELETE FROM outbound_cost_once_row WHERE key IN (SELECT key FROM outbound_cost_once WHERE at < ?)",
-  ).run(cutoff);
-  db.query("DELETE FROM outbound_cost_once WHERE at < ?").run(cutoff);
+  db.query("DELETE FROM outbound_cost_once WHERE at < ?").run(
+    at - LEDGER_RETENTION_MS,
+  );
   return (
     db
       .query("INSERT OR IGNORE INTO outbound_cost_once VALUES (?,?)")
@@ -680,6 +678,13 @@ function applyReconciliation(
   if (hasOnce(db, input.reconcileOnce)) return "settled";
   const repository = input.repository?.trim().toLowerCase() ?? "";
   const initialAt = onceAt(db, input.initialOnce);
+  // Hourly rows can expire before their once keys. A later write to that
+  // hour may belong to another launch, so leave all expired totals alone.
+  const cutoff = Math.ceil((currentMs() - LEDGER_RETENTION_MS) / HOUR) * HOUR;
+  if ((initialAt ?? at) < cutoff) {
+    claimOnce(db, input.reconcileOnce, initialAt ?? at);
+    return "settled";
+  }
   const claimed = initialAt !== null;
   // Only a matching aggregate and repository proof establishes that this
   // correction belongs to the row the initial record counted in.
@@ -697,17 +702,8 @@ function applyReconciliation(
     correctRow(db, prior, keys, repository, correction);
     return "written";
   }
-  // The initial key and its row are written together, so a claimed key whose
-  // row is gone means the row was pruned or deleted. Past retention write
-  // nothing, else write the correction whole, so the cost is not lost.
-  // Retention follows the current clock, not the hour corrected: a correction
-  // can arrive long after the attempt it corrects, and an idle database keeps
-  // an old newest row.
-  const cutoff = Math.ceil((currentMs() - LEDGER_RETENTION_MS) / HOUR) * HOUR;
-  if (keys[0] < cutoff) {
-    claimOnce(db, input.reconcileOnce, at);
-    return "settled";
-  }
+  // The initial row did not land or is gone. Within retention, write the
+  // correction whole so the cost is recorded.
   if (!claimed) {
     claimOnce(db, input.initialOnce, at);
     writeOnceRow(db, input.initialOnce, keys, repository);

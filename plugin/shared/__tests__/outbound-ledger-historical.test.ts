@@ -14,7 +14,8 @@ import {
   type LedgerRow,
   withOperation,
 } from "../outbound/ledger.ts";
-import { closeDatabase } from "../records/db.ts";
+import { BUDGET_MIGRATIONS } from "../outbound/schema.ts";
+import { closeDatabase, openDatabase } from "../records/db.ts";
 import { currentMs } from "../time.ts";
 
 const HOUR = 3_600_000;
@@ -140,5 +141,41 @@ test("refuses a historical pass whose hour holds only another operation", () => 
   recordHistorical("old", "Other");
   const before = rows();
   expect(correct("old")).toBe(false);
+  expect(rows()).toEqual(before);
+});
+
+test("an earlier ledger writer's retention sweep also prunes row ownership", () => {
+  record("old", "Procedure");
+  closeDatabase(path);
+  const earlier = openDatabase({
+    path,
+    migrations: BUDGET_MIGRATIONS.slice(0, -1),
+  });
+  if (!earlier.ok) throw new Error(earlier.failure.reason);
+  const owner = earlier.value.query(
+    "SELECT key FROM outbound_cost_once_row WHERE key = ?",
+  );
+  expect(owner.get("pass:old")).toEqual({ key: "pass:old" });
+  earlier.value
+    .query("DELETE FROM outbound_cost_once WHERE at < ?")
+    .run(at + 1);
+  expect(owner.get("pass:old")).toBeNull();
+});
+
+test("an expired historical launch cannot change a later write to its old hour", () => {
+  at -= 8 * 24 * HOUR;
+  recordHistorical("old", "Other");
+  expect(
+    recordPassLedger({
+      ...entry("sweep"),
+      at: at + 7 * 24 * HOUR - 30_000,
+      cost: { costMicros: 10, source: "priced", estimated: true },
+    }),
+  ).toBe(true);
+  expect(rows()).toEqual([]);
+  record("unrelated", "Procedure");
+  const before = rows();
+  expect(before).toMatchObject([{ operation: "Procedure", unknownCost: 1 }]);
+  expect(correct("old")).toBe(true);
   expect(rows()).toEqual(before);
 });

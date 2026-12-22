@@ -30,7 +30,7 @@ import {
   nextDayStartMs,
   pricedMicros,
 } from "../../../packages/harness/src/shared/outbound/provider-money.ts";
-import { parseMs } from "../time.ts";
+import { currentMs, parseMs } from "../time.ts";
 
 const roots: string[] = [];
 const paths: string[] = [];
@@ -780,6 +780,7 @@ describe("the day's spend", () => {
     });
 
     // Ledger correction pairs with recordPassLedger idempotently.
+    const ledgerAt = currentMs();
     recordPassLedger({
       launch: "u1",
       provider: "example",
@@ -788,7 +789,7 @@ describe("the day's spend", () => {
       repository: "example-org/alpha",
       cost: { costMicros: null, source: "unknown", estimated: false },
       durationMs: 60_000,
-      at: day1 + 60_000,
+      at: ledgerAt,
       caller: "procedure",
       path,
     });
@@ -801,7 +802,7 @@ describe("the day's spend", () => {
         repository: "example-org/alpha",
         cost: { costMicros: 500_000, source: "priced", estimated: true },
         durationMs: 60_000,
-        at: day1 + 60_000,
+        at: ledgerAt,
         caller: "procedure",
         path,
       }),
@@ -815,14 +816,17 @@ describe("the day's spend", () => {
         repository: "example-org/alpha",
         cost: { costMicros: 500_000, source: "priced", estimated: true },
         durationMs: 60_000,
-        at: day1 + 60_000,
+        at: ledgerAt,
         caller: "procedure",
         path,
       }),
     ).toBe(true);
     expect(
-      ledgerReport({ path, since: day1 - 3_600_000, until: day1 + 3_600_000 })
-        .rows,
+      ledgerReport({
+        path,
+        since: ledgerAt - 3_600_000,
+        until: ledgerAt + 3_600_000,
+      }).rows,
     ).toMatchObject([
       {
         requests: 1,
