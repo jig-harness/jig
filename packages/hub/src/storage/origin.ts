@@ -232,9 +232,25 @@ export function runCommits(
 
   /** Whether no other program has changed the main file. */
   const unchanged = () => known !== undefined && stamp(databasePath) === known;
+  const isLogFull = () =>
+    (statSync(`${databasePath}-wal`, { throwIfNoEntry: false })?.size ?? 0) >
+    logLimitBytes;
 
   return {
     unchanged,
+    isLogFull,
+    /** Fold a full log between two commits. One that cannot be folded now
+     * stays for the next commit or reader. */
+    foldFullLog() {
+      if (commits < 0 || !isLogFull() || !unchanged()) return;
+      try {
+        fold({ fence, commits });
+      } catch {
+        // Every commit stands in the log.
+      } finally {
+        known = stamp(databasePath);
+      }
+    },
     /** Commit the open transaction and return its number in this run. */
     commit(): number {
       // The copy can arrive while a decision waits for the independent log.
@@ -254,8 +270,7 @@ export function runCommits(
       commits = next.commits;
       try {
         writeRun(databasePath, next);
-        const log = statSync(`${databasePath}-wal`, { throwIfNoEntry: false });
-        if (commits === 0 || (log && log.size > logLimitBytes)) fold(next);
+        if (commits === 0 || isLogFull()) fold(next);
       } catch (error) {
         // A run may not serve without its file. Later the commit stands, and
         // at worst the start after a crash asks for a restore.

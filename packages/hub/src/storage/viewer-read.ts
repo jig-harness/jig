@@ -32,23 +32,49 @@ function readTurn(nextTurn: () => Promise<void>, signal?: AbortSignal) {
 }
 export type ReadTurn = ReturnType<typeof readTurn>;
 
+/** Admit one reader at a time, in arrival order. Readers that share the thread
+ * would all finish last, and many of them together would all miss their
+ * deadline. A caller whose signal ends leaves the queue at once. */
+function readerQueue() {
+  let last = Promise.resolve();
+  return async (signal?: AbortSignal): Promise<() => void> => {
+    const previous = last;
+    const done = Promise.withResolvers<void>();
+    last = previous.then(() => done.promise);
+    const ended = Promise.withResolvers<never>();
+    const leave = () => ended.reject(signal?.reason);
+    signal?.addEventListener("abort", leave, { once: true });
+    try {
+      signal?.throwIfAborted();
+      await Promise.race([previous, ended.promise]);
+      return done.resolve;
+    } catch (error) {
+      done.resolve();
+      throw error;
+    } finally {
+      signal?.removeEventListener("abort", leave);
+    }
+  };
+}
+
 /** Keep a short-lived SQLite snapshot over yields. The ordinary reader and
- * the writer stay free to handle other requests and commit later decisions. */
+ * the writer stay free to handle other requests and commit later decisions.
+ * The log can be folded only between two readers, so that happens here. */
 export function viewerRead(
   databasePath: string,
   mutate: RecoveryMutation,
   keep: KeepDerived,
+  foldLog: () => Promise<void>,
 ) {
-  // One continuation per event-loop turn, even when several viewers wake
-  // together. Each reader rejoins the queue after its slice.
-  let scheduled = Promise.resolve();
-  const nextTurn = () => (scheduled = scheduled.then(() => setImmediate()));
+  const admitted = readerQueue();
   return async <T>(
     nowMs: number,
     run: (storage: ReadStorage, turn: ReadTurn) => Promise<T>,
     signal?: AbortSignal,
   ): Promise<T> => {
+    const leave = await admitted(signal);
     try {
+      await foldLog();
       signal?.throwIfAborted();
       using reader = new Database(databasePath, {
         readonly: true,
@@ -74,7 +100,7 @@ export function viewerRead(
         db,
         now,
       );
-      const turn = readTurn(nextTurn, signal);
+      const turn = readTurn(setImmediate, signal);
       await turn(true);
       return await run(
         { ...workItemOperations(db, now, readRows), ...feed, ...operator },
@@ -83,6 +109,8 @@ export function viewerRead(
     } catch (error) {
       signal?.throwIfAborted();
       throw storageFailure(error);
+    } finally {
+      leave();
     }
   };
 }

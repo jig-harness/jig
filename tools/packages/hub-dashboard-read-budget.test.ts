@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { drainSourceInvalidations } from "../../packages/hub/src/intake/drain.ts";
 import type { ViewerSnapshotReply } from "../../packages/protocol/src/contract/entry.ts";
@@ -217,3 +218,55 @@ for (const limit of [1, 200]) {
     expect((await snapshot(hub, query)).health.quarantineActive).toBe(true);
   });
 }
+
+test("dashboard readers take turns, and a full log is folded between two of them", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  const logBytes = () => statSync(`${hub.config.databasePath}-wal`).size;
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const order: string[] = [];
+  const first = hub.hub.readViewer(now, async () => {
+    order.push("first");
+    entered.resolve();
+    await release.promise;
+    order.push("first ends");
+  });
+  await entered.promise;
+  const abort = new AbortController();
+  const left = hub.hub.readViewer(
+    now,
+    async () => order.push("left"),
+    abort.signal,
+  );
+  const second = hub.hub.readViewer(now, async () => {
+    order.push("second");
+    return logBytes();
+  });
+  abort.abort(new Error("gone"));
+  // The caller that gave up hears of it while the first reader still reads.
+  await expect(left).rejects.toThrow("gone");
+  const kept = await hub.hub.keepSnapshot(
+    {
+      principalId: "viewer",
+      grantRevision: 1,
+      scopeDigest: "scope",
+      audience: "browser",
+      queryDigest: "query",
+    },
+    now,
+    () => ({
+      position: hub.hub.feedPosition(now, []),
+      repositoryIds: [],
+      rows: [{ sort: "1", workId: "work", body: "x".repeat(5 * 1024 * 1024) }],
+    }),
+  );
+  expect(kept.ok).toBe(true);
+  expect(logBytes()).toBeGreaterThan(4 * 1024 * 1024);
+  expect(order).toEqual(["first"]);
+  release.resolve();
+  await first;
+  expect(await second).toBeLessThan(1024 * 1024);
+  expect(order).toEqual(["first", "first ends", "second"]);
+});

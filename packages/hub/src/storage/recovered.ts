@@ -449,6 +449,14 @@ function coordinatorWriter(
     dispose();
   }
 
+  /** Fold a full log while no reader of a dashboard is open. */
+  async function foldLog(): Promise<void> {
+    if (paused || disposed || !file.isLogFull()) return;
+    await exclusively(async () => {
+      if (!paused && !disposed) file.foldFullLog();
+    });
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -462,6 +470,7 @@ function coordinatorWriter(
     addPartition,
     recordNonce,
     keepDerived,
+    foldLog,
     onDecision,
     serving: () => !paused && !disposed,
     ready,
@@ -485,6 +494,7 @@ export async function recoverHubStorage(
     config.databasePath,
     writer.mutate,
     writer.keepDerived,
+    writer.foldLog,
   );
   const held = heldSources(fence.recoveryEpoch, config.registrySources);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
