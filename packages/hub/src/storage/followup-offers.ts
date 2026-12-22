@@ -29,9 +29,28 @@ import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceId, sourceIds } from "./source-bindings.ts";
 import { sourceItemOf } from "./work-id.ts";
 
+interface FollowupTerms extends PullOfferTerms {
+  /** The configured GitHub pickup label, which the close must leave alone. */
+  readonly pickupLabel?: string | undefined;
+}
+
+function followupIssueTarget(
+  issue: string,
+  takenOver: boolean,
+  pickupLabel?: string,
+) {
+  const isGitHubIssue = issue.startsWith("issue:github.com:");
+  return {
+    ...(takenOver || !isGitHubIssue ? { issueWorkId: issue } : {}),
+    ...(isGitHubIssue ? { clearStateLabels: true as const } : {}),
+    ...(isGitHubIssue && pickupLabel ? { pickupLabel } : {}),
+    ...(takenOver ? { takenOver: true as const } : {}),
+  };
+}
+
 function decide(
   tx: Queries,
-  terms: PullOfferTerms,
+  terms: FollowupTerms,
   nowMs: number,
   held: HeldSources,
 ): Decision {
@@ -70,10 +89,7 @@ function decide(
       mergeSha,
       ...(baseBranch === undefined ? {} : { baseBranch }),
       owedArms: [...FOLLOWUP_ARMS],
-      ...(isTaken || !issue.startsWith("issue:github.com:")
-        ? { issueWorkId: issue }
-        : {}),
-      ...(isTaken ? { takenOver: true } : {}),
+      ...followupIssueTarget(issue, isTaken, terms.pickupLabel),
     },
     ...(terms.allowedProviders
       ? { allowedProviders: terms.allowedProviders }
@@ -149,7 +165,7 @@ export function followupOfferOperations(
     },
 
     /** Offer the follow-up of a merged pull request, if it is due now. */
-    offerFollowup(terms: PullOfferTerms) {
+    offerFollowup(terms: FollowupTerms) {
       return decidePullOffer(mutate, now, terms, (tx, nowMs) =>
         decide(tx, terms, nowMs, held),
       );

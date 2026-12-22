@@ -13,6 +13,8 @@ import {
 } from "./recovery-log/postgres-fixture.ts";
 import { createDispatch } from "../../packages/hub/src/program/dispatch.ts";
 import {
+  githubCloseLabelsFor,
+  githubParkingFor,
   type IssueSource,
   takeTurns,
 } from "../../packages/hub/src/program/issue-offers.ts";
@@ -101,9 +103,12 @@ export async function openOffers({
   agentQuestions,
   forgeId = FORGE,
   relay,
+  pickupLabel,
 }: {
   /** The dashboard's files, where a test opens the page. */
   relay?: NonNullable<Parameters<typeof openHub>[2]>["relay"];
+  /** Optional GitHub pickup label protected from follow-up label removals. */
+  pickupLabel?: string;
   /** The hosts whose agents are known not to reach the dashboard. */
   dashboardApprovalHosts?: readonly string[];
   agentQuestions?: (() => boolean) | undefined;
@@ -129,6 +134,7 @@ export async function openOffers({
       openPostgresRecoveryCoordinator(database.login("operator")),
     ),
   };
+  let sourceRef: IssueSource | undefined;
   const hub = await openHub(scratch, INSTANCE_ID, {
     ...(recovery ? { recovery } : {}),
     ...(rollout ? { rollout } : {}),
@@ -144,6 +150,10 @@ export async function openOffers({
         }
       : {}),
     pickupLabels: ["ready"],
+    githubParking: (repositoryId, scope) =>
+      githubParkingFor(sourceRef)(repositoryId, scope),
+    githubCloseLabels: (repositoryId, scope) =>
+      githubCloseLabelsFor(sourceRef)(repositoryId, scope),
     ...(wrapLog ? { wrapLog } : {}),
     repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
   });
@@ -174,7 +184,9 @@ export async function openOffers({
     scope: reads.scope,
     refresher: reads.refresher,
     reader: reads.github,
+    ...(pickupLabel ? { pickupLabel } : {}),
   };
+  sourceRef = source;
   const command = (
     change: Partial<IssueSource> = {},
     storage: RecoveredHubStorage = hub.hub,

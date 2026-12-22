@@ -261,12 +261,47 @@ function withinPickupClaim(workId: string, target: TrackerTarget): boolean {
     return false;
   if (target.action === "assign")
     return target.assignee !== null && target.assignee.length > 0;
-  return target.action === "state-transition" && target.targetState.length > 0;
+  return (
+    target.action === "state-transition" &&
+    target.targetState.length > 0 &&
+    !target.removeLabels?.length
+  );
 }
 
-/** A generic GitHub state transition is a close. Parking has its own effect. */
-export const mayMoveTo = (source: string, state: string): boolean =>
-  source === "github.com" ? state === "closed" : state.length > 0;
+/** Hub-read managed-branch label policies for GitHub follow-up transitions. */
+export interface GitHubFollowupPolicy {
+  readonly parking?: GitHubParking;
+  readonly closeLabels?: readonly string[];
+}
+
+function sameLabelSet(
+  requested: readonly string[],
+  authorized: readonly string[],
+): boolean {
+  return (
+    requested.length === authorized.length &&
+    new Set(requested).size === requested.length &&
+    requested.every((label) => authorized.includes(label))
+  );
+}
+
+/** A generic GitHub state transition is a close, and any removed labels must
+ * match the Hub's own managed-branch policy. Parking has its own effect. */
+export function mayMoveTo(
+  source: string,
+  state: string,
+  removeLabels: readonly string[] = [],
+  authorizedRemoveLabels?: readonly string[],
+): boolean {
+  if (source !== "github.com")
+    return state.length > 0 && removeLabels.length === 0;
+  if (state !== "closed") return false;
+  if (removeLabels.length === 0) return true;
+  return (
+    authorizedRemoveLabels !== undefined &&
+    sameLabelSet(removeLabels, authorizedRemoveLabels)
+  );
+}
 
 /** The Hub's own managed-branch read must authorize each GitHub label in the move. */
 export function mayPark(
@@ -279,9 +314,7 @@ export function mayPark(
   return (
     authorized !== undefined &&
     targetState === authorized.targetState &&
-    removeLabels.length === authorized.removeLabels.length &&
-    new Set(removeLabels).size === removeLabels.length &&
-    removeLabels.every((label) => authorized.removeLabels.includes(label))
+    sameLabelSet(removeLabels, authorized.removeLabels)
   );
 }
 
@@ -294,7 +327,7 @@ export function withinFollowup(
   workId: string,
   attempt: number,
   target: EffectTarget,
-  authorizedParking?: GitHubParking,
+  authorized?: GitHubFollowupPolicy,
 ): boolean {
   const followup = followupOfAttempt(tx, workId, attempt);
   if ("workflow" in target)
@@ -312,9 +345,14 @@ export function withinFollowup(
     case "operator-comment":
       return true;
     case "park-issue":
-      return mayPark(issue.sourceInstanceId, target, authorizedParking);
+      return mayPark(issue.sourceInstanceId, target, authorized?.parking);
     case "state-transition":
-      return mayMoveTo(issue.sourceInstanceId, target.targetState);
+      return mayMoveTo(
+        issue.sourceInstanceId,
+        target.targetState,
+        target.removeLabels,
+        authorized?.closeLabels,
+      );
     case "create-followup":
       return !target.assignee && !target.labels?.length;
     case "assign":

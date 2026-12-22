@@ -414,6 +414,16 @@
               "minLength": 1,
               "maxLength": 64
             },
+            "removeLabels": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "maxItems": 64,
+              "uniqueItems": true
+            },
             "bodyDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
             },

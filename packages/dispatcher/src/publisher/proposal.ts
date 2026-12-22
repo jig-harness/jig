@@ -65,6 +65,10 @@ export interface PublicationClaim {
     readonly prNumber: number;
     /** The issue of the merge. Absent when the branch names one of GitHub. */
     readonly issueWorkId?: string;
+    /** The Hub supports GitHub state-label cleanup. */
+    readonly clearStateLabels?: true;
+    /** The Hub's GitHub pickup label. Closing the issue never removes it. */
+    readonly pickupLabel?: string;
     /** An owner handed the pull request over. */
     readonly takenOver?: true;
   };

@@ -545,8 +545,12 @@ async function itemCommand(args: string[]): Promise<number> {
   const config = must(
     attempt("config-invalid", "the tracker configuration", () => {
       const overlay = layeredConfig().values;
+      const tracker = trackerConfigFrom(overlay);
       return {
-        manualOps: trackerConfigFrom(overlay).labels.manualOps,
+        manualOps: tracker.labels.manualOps,
+        stateLabels:
+          tracker.adapter === "github" &&
+          tracker.github.statesFrom === "labels",
         policy: parsePostMerge(overlay),
       };
     }),
@@ -561,6 +565,7 @@ async function itemCommand(args: string[]): Promise<number> {
       config.policy,
       refusals,
       parkedInReview,
+      config.stateLabels,
     ),
     2,
   );
