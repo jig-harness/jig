@@ -163,11 +163,11 @@ export interface Client {
   /**
    * The fields `issue_tracker.jira.field_labels` names, each resolved to
    * exactly one field of the site; read once, and without a request when
-   * none is configured. An aborted `signal` ends the wait, not the shared
-   * read other callers may be waiting on.
+   * none is configured. An aborted `signal` ends this wait, and cancels the
+   * shared discovery once its last waiter leaves.
    */
   fieldLabels(signal?: AbortSignal): Promise<FieldLabel[]>;
-  /** The site's fields (`GET field`), read once and shared across resolvers. */
+  /** The site's fields (`GET field`), read once and shared across resolvers; cancels when its last waiter leaves. */
   siteFields(signal?: AbortSignal): Promise<SiteField[]>;
   /**
    * The custom fields `issue_tracker.facets` keeps a facet in, each resolved
@@ -318,9 +318,6 @@ export function jiraClient(opts: ClientOptions): Client {
     );
 
   let links: Promise<Record<LinkedRelation, RelationLink[]>> | undefined;
-  let labelFields: Promise<FieldLabel[]> | undefined;
-  let allFields: Promise<SiteField[]> | undefined;
-  let storeFields: Promise<FacetField[]> | undefined;
   let stateFields: Promise<BlockedField[]> | undefined;
   const readTypes = sharedRead(async (own): Promise<IssueTypeMeta[]> => {
     const values = await offsetPages(
@@ -352,7 +349,6 @@ export function jiraClient(opts: ClientOptions): Client {
   >();
   let searchRefused = false;
   let zone: Promise<string> | undefined;
-  let me: Promise<Record<string, unknown>> | undefined;
   const assignables = new Map<string, Promise<boolean>>();
 
   /**
@@ -394,22 +390,18 @@ export function jiraClient(opts: ClientOptions): Client {
     return raw.map((p, i) => named(record(p, `priorities[${i}]`)));
   }
 
-  /** The credential's own profile, read once. */
-  function myself(): Promise<Record<string, unknown>> {
-    me ??= (async () => {
-      const raw = await get("myself");
+  /** The credential's own profile, read once; cancels when its last waiter leaves. */
+  const readMyself = sharedRead(
+    async (own): Promise<Record<string, unknown>> => {
+      const raw = await get("myself", undefined, own);
       const profile = record(raw, "myself");
       if (typeof profile.accountId !== "string" || !profile.accountId.trim())
         throw new JiraApiError(
           `Jira did not identify an authenticated account; ${JIRA_CREDENTIAL_HELP}`,
         );
       return profile;
-    })();
-    me.catch(() => {
-      me = undefined;
-    });
-    return me;
-  }
+    },
+  );
 
   /** Exactly one of `items` named `name`, or a refusal saying how many. */
   function onlyNamed<T extends { name: string }>(
@@ -435,31 +427,41 @@ export function jiraClient(opts: ClientOptions): Client {
     return [...FIELDS, ...new Set(extra)];
   }
 
-  /** The site's fields, read once for every resolver that needs them. */
-  function siteFields(): Promise<SiteField[]> {
-    allFields ??= (async () => {
-      await myself();
-      const raw = await get("field");
-      if (!Array.isArray(raw))
-        throw new JiraApiError("fields of the site: expected a list");
-      return raw.map((f, i) => {
-        const r = record(f, `fields[${i}]`);
-        const clauseNames = Array.isArray(r.clauseNames)
-          ? r.clauseNames.filter((c): c is string => typeof c === "string")
-          : [];
-        return {
-          id: str(r.id, `fields[${i}].id`),
-          name: str(r.name, `fields[${i}].name`),
-          schema: r.schema,
-          ...(clauseNames.length === 0 ? {} : { clauseNames }),
-        };
-      });
-    })();
-    allFields.catch(() => {
-      allFields = undefined;
+  /** The site's fields, read once for every resolver that needs them; cancels when its last waiter leaves. */
+  const readSiteFields = sharedRead(async (own): Promise<SiteField[]> => {
+    await readMyself(own);
+    const raw = await get("field", undefined, own);
+    if (!Array.isArray(raw))
+      throw new JiraApiError("fields of the site: expected a list");
+    return raw.map((f, i) => {
+      const r = record(f, `fields[${i}]`);
+      const clauseNames = Array.isArray(r.clauseNames)
+        ? r.clauseNames.filter((c): c is string => typeof c === "string")
+        : [];
+      return {
+        id: str(r.id, `fields[${i}].id`),
+        name: str(r.name, `fields[${i}].name`),
+        schema: r.schema,
+        ...(clauseNames.length === 0 ? {} : { clauseNames }),
+      };
     });
-    return allFields;
-  }
+  });
+
+  const readLabelFields = sharedRead(
+    async (own): Promise<FieldLabel[]> =>
+      resolveFieldLabels(
+        Object.entries(settings.fieldLabels),
+        await readSiteFields(own),
+      ),
+  );
+
+  const readFacetFields = sharedRead(
+    async (own): Promise<FacetField[]> =>
+      resolveFacetFields(
+        facetFieldStores(opts.facets ?? defaultFacets("jira")),
+        await readSiteFields(own),
+      ),
+  );
 
   /** One screen's fields from a metadata answer: a list of fields, or a map by id. */
   function metaOf(fields: unknown, where: string): FieldMeta {
@@ -488,19 +490,11 @@ export function jiraClient(opts: ClientOptions): Client {
     facets: opts.facets ?? defaultFacets("jira"),
 
     async authenticate(signal) {
-      if (signal?.aborted === true) throw abortedError(signal);
-      const authenticated = myself();
-      await (signal === undefined
-        ? authenticated
-        : until(authenticated, signal));
+      await readMyself(signal);
     },
 
     async issue(key, signal) {
-      if (signal?.aborted === true) throw abortedError(signal);
-      const authenticated = myself();
-      await (signal === undefined
-        ? authenticated
-        : until(authenticated, signal));
+      await readMyself(signal);
       // Resolved before the issue's own 404 handler: a failed field read is
       // not a missing issue.
       const read = await fieldsToRead(signal);
@@ -538,11 +532,7 @@ export function jiraClient(opts: ClientOptions): Client {
     },
 
     async search(jql, where, signal, fields) {
-      if (signal?.aborted === true) throw abortedError(signal);
-      const authenticated = myself();
-      await (signal === undefined
-        ? authenticated
-        : until(authenticated, signal));
+      await readMyself(signal);
       const extra = await client.fieldLabels(signal);
       const facet = await client.facetFields(signal);
       const read = fields ?? (await fieldsToRead(signal));
@@ -552,11 +542,7 @@ export function jiraClient(opts: ClientOptions): Client {
     },
 
     async approximateCount(jql, where, signal) {
-      if (signal?.aborted === true) throw abortedError(signal);
-      const authenticated = myself();
-      await (signal === undefined
-        ? authenticated
-        : until(authenticated, signal));
+      await readMyself(signal);
       return approximateCount(transport, jql, where, signal);
     },
 
@@ -711,33 +697,19 @@ export function jiraClient(opts: ClientOptions): Client {
     },
 
     fieldLabels(signal) {
-      const configured = Object.entries(settings.fieldLabels);
-      if (configured.length === 0) return Promise.resolve([]);
-      if (signal?.aborted === true) return Promise.reject(abortedError(signal));
-      labelFields ??= (async () =>
-        resolveFieldLabels(configured, await siteFields()))();
-      labelFields.catch(() => {
-        labelFields = undefined;
-      });
-      return signal === undefined ? labelFields : until(labelFields, signal);
+      if (Object.entries(settings.fieldLabels).length === 0)
+        return Promise.resolve([]);
+      return readLabelFields(signal);
     },
 
     siteFields(signal) {
-      if (signal?.aborted === true) return Promise.reject(abortedError(signal));
-      const read = siteFields();
-      return signal === undefined ? read : until(read, signal);
+      return readSiteFields(signal);
     },
 
     facetFields(signal) {
-      const stores = facetFieldStores(client.facets);
-      if (stores.length === 0) return Promise.resolve([]);
-      if (signal?.aborted === true) return Promise.reject(abortedError(signal));
-      storeFields ??= (async () =>
-        resolveFacetFields(stores, await siteFields()))();
-      storeFields.catch(() => {
-        storeFields = undefined;
-      });
-      return signal === undefined ? storeFields : until(storeFields, signal);
+      if (facetFieldStores(client.facets).length === 0)
+        return Promise.resolve([]);
+      return readFacetFields(signal);
     },
 
     blockedFields() {
@@ -745,7 +717,7 @@ export function jiraClient(opts: ClientOptions): Client {
       if (names.reason === null && names.since === null)
         return Promise.resolve([]);
       stateFields ??= (async () =>
-        resolveBlockedFields(names, await siteFields()))();
+        resolveBlockedFields(names, await readSiteFields()))();
       stateFields.catch(() => {
         stateFields = undefined;
       });
@@ -830,7 +802,7 @@ export function jiraClient(opts: ClientOptions): Client {
 
     timeZone() {
       zone ??= (async () => {
-        const tz = str((await myself()).timeZone, "myself.timeZone");
+        const tz = str((await readMyself()).timeZone, "myself.timeZone");
         try {
           new Intl.DateTimeFormat("en", { timeZone: tz });
         } catch {

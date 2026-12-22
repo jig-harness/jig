@@ -15,17 +15,22 @@ import {
   usable,
 } from "../../../../../../plugin/shared/tracker/facets/config.ts";
 import type { Facet } from "../../../../../../plugin/shared/tracker/port.ts";
-import { facetFieldStores, fieldsNamed, type SiteField } from "./facets.ts";
+import {
+  facetFieldStores,
+  fieldsNamed,
+  resolveFacetFields,
+  type SiteField,
+} from "./facets.ts";
 import type { FieldLabel } from "./read.ts";
 
 /** A field's JQL clause name: `cf[10050]` for `customfield_10050`, else its id. */
-export function clauseOf(id: string): string {
+function clauseOf(id: string): string {
   const custom = /^customfield_(\d+)$/.exec(id);
   return custom === null ? id : `cf[${custom[1]}]`;
 }
 
 /** Whether the schema is a multiline custom field, the description or the environment: Jira returns them as ADF documents. */
-export function holdsRichText(schema: unknown): boolean {
+function holdsRichText(schema: unknown): boolean {
   if (!isRecord(schema)) return false;
   const { custom, system } = schema;
   return (
@@ -40,7 +45,7 @@ export function holdsRichText(schema: unknown): boolean {
  * for a type whose values do not read as labels (a user, a date, rich text,
  * a cascading select).
  */
-export function fieldLabelMatch(
+function fieldLabelMatch(
   schema: unknown,
   at: string,
   name: string,
@@ -100,17 +105,18 @@ export function resolveFieldLabels(
   });
 }
 
-/** Jira field id -> the issue facet it keeps (custom field stores and native Jira fields). */
+/**
+ * Jira field id -> the issue facet it keeps (custom field stores and native Jira fields).
+ * Resolves configured facet field stores with `resolveFacetFields` so missing or
+ * ambiguous facet fields propagate their configuration error instead of looking free.
+ */
 function facetByFieldId(
   facets: Facets,
   all: ReadonlyArray<SiteField>,
 ): Map<string, Facet> {
   const map = new Map<string, Facet>();
-  for (const store of facetFieldStores(facets)) {
-    const matches = fieldsNamed(all, store.field ?? "");
-    if (matches.length === 1)
-      map.set((matches[0] as SiteField).id, store.facet);
-  }
+  for (const field of resolveFacetFields(facetFieldStores(facets), all))
+    map.set(field.id, field.facet);
   if (usable(facets.priority) && facets.priority.store === "native")
     map.set("priority", "priority");
   if (usable(facets.type) && facets.type.store === "native")

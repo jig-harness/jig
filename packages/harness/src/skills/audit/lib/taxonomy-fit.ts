@@ -24,7 +24,6 @@ import {
   type Facets,
   usable,
 } from "../../../../../../plugin/shared/tracker/facets/config.ts";
-import { fold } from "../../../../../../plugin/shared/tracker/facets/values.ts";
 import {
   FACETS,
   type Facet,
@@ -381,34 +380,43 @@ function typeCopyFindings(
   ];
 }
 
-/** Whether a configured Jira `field_labels` field name keeps an issue facet offline. */
+/** Exact field-store match for a configured Jira `field_labels` key (no case-folding). */
+function exactFieldStoreFacet(
+  fieldName: string,
+  entries: FacetEntries,
+  facets: Facets | null,
+): Facet | null {
+  for (const f of FACETS) {
+    if (facets !== null) {
+      const slot = facets[f];
+      if (usable(slot) && slot.store === "field" && slot.field === fieldName)
+        return f;
+    } else if (entries[f]?.store === "field" && entries[f]?.field === fieldName)
+      return f;
+  }
+  return null;
+}
+
+/**
+ * Whether a configured Jira `field_labels` key provably keeps an issue facet
+ * offline. Only exact key matches and exact native system field ids (`priority`,
+ * `issuetype`) are decided offline; case-only or display-name matches wait for
+ * live verification because `fieldsNamed` gives precedence only to exact ids.
+ */
 function offlineFacetOfJiraField(
   fieldName: string,
   entries: FacetEntries,
   facets: Facets | null,
 ): Facet | null {
-  const key = fold(fieldName);
-  for (const f of FACETS) {
-    const entry = entries[f];
-    if (entry?.store === "field" && fold(entry.field ?? "") === key) return f;
-    const slot = facets?.[f];
-    if (
-      slot !== undefined &&
-      usable(slot) &&
-      slot.store === "field" &&
-      fold(slot.field ?? "") === key
-    )
-      return f;
-  }
+  const stored = exactFieldStoreFacet(fieldName, entries, facets);
+  if (stored !== null) return stored;
   const prioStore =
     facets?.priority.store ?? entries.priority?.store ?? "native";
-  if (key === "priority" && prioStore === "native") return "priority";
-  const typeStore =
-    (facets !== null && usable(facets.type) ? facets.type.store : undefined) ??
-    entries.type?.store ??
-    "label";
-  if ((key === "issuetype" || key === "issue type") && typeStore === "native")
-    return "type";
+  if (fieldName === "priority" && prioStore === "native") return "priority";
+  const typeSlot =
+    facets !== null && usable(facets.type) ? facets.type : undefined;
+  const typeStore = typeSlot?.store ?? entries.type?.store ?? "label";
+  if (fieldName === "issuetype" && typeStore === "native") return "type";
   return null;
 }
 
@@ -503,16 +511,57 @@ function locateTaxonomy(
 }
 
 /**
- * Field-only taxonomy categories that passed offline checks and still need
- * live-site verification (e.g. a field name that aliases a facet field's id).
+ * The taxonomy file filing (`validate-labels` and `openTracker`) reads:
+ * `issue_tracker.taxonomy`, else `label-taxonomy.yaml` at the repository root.
+ */
+function filingTaxonomyPath(
+  config: Record<string, unknown>,
+  root: string,
+): { file: string; path: string } | null {
+  const setting = at(config, "issue_tracker.taxonomy");
+  if (
+    setting !== undefined &&
+    setting !== null &&
+    (typeof setting !== "string" || setting.trim() === "")
+  )
+    return null;
+  const file = taxonomySetting(config);
+  if (!existsSync(taxonomyAt(root, file))) return null;
+  const named =
+    process.platform === "win32" ? file.replaceAll("\\", "/") : file;
+  return { file, path: posix.normalize(named) };
+}
+
+/** Offline field-only findings against the filing taxonomy path. */
+function filingFieldOnlyFindings(
+  config: Record<string, unknown>,
+  root: string,
+): Finding[] {
+  const located = filingTaxonomyPath(config, root);
+  if (located === null) return [];
+  let taxonomy: Taxonomy;
+  try {
+    taxonomy = parseTaxonomy(root, located.file);
+  } catch (err) {
+    swallow(err, "unreadable taxonomy is reported by labelTaxonomyFindings");
+    return [];
+  }
+  return fieldOnlyFindings(config, taxonomy, root, located.file, located.path);
+}
+
+/**
+ * Field-only taxonomy categories from the filing taxonomy that were not
+ * already flagged in the report's offline findings and still need live-site
+ * verification (e.g. a field name that aliases a facet field's id, or a local
+ * configuration layer that broke a committed mapping).
  */
 export function liveFieldOnlyCategories(
   config: Record<string, unknown>,
   root: string,
-  tracked: readonly string[],
+  emittedIds: ReadonlySet<string> = new Set(),
 ): { id: string; prefix: string; path: string }[] {
-  const located = locateTaxonomy(config, root, tracked);
-  if (located === null || "multiple" in located) return [];
+  const located = filingTaxonomyPath(config, root);
+  if (located === null) return [];
   let taxonomy: Taxonomy;
   try {
     taxonomy = parseTaxonomy(root, located.file);
@@ -520,13 +569,10 @@ export function liveFieldOnlyCategories(
     swallow(err, "unreadable taxonomy is reported by taxonomyFindings");
     return [];
   }
-  const flagged = new Set(
-    fieldOnlyFindings(config, taxonomy, root, located.file, located.path).map(
-      (f) => f.id,
-    ),
-  );
   return taxonomy.categories
-    .filter((c) => c.fieldOnly && !flagged.has(`taxonomy:field_only:${c.id}`))
+    .filter(
+      (c) => c.fieldOnly && !emittedIds.has(`taxonomy:field_only:${c.id}`),
+    )
     .map((c) => ({ id: c.id, prefix: c.prefix, path: located.path }));
 }
 
@@ -538,6 +584,7 @@ export function taxonomyFindings(
 ): Finding[] {
   return [
     ...labelTaxonomyFindings(config, root, tracked),
+    ...filingFieldOnlyFindings(config, root),
     ...raiseFindings(config, root),
   ];
 }
@@ -586,6 +633,5 @@ function checkAgainst(
   return [
     ...labelFindings(config, taxonomy, path),
     ...typeCopyFindings(config, taxonomy, path),
-    ...fieldOnlyFindings(config, taxonomy, root, file, path),
   ];
 }

@@ -83,14 +83,18 @@ issue keys already created and the outstanding links.
    tracker, once and under exactly that name: compare the taxonomy with what
    the `available-labels` operation of `do-item tracker` (in the `do-item`
    skill) lists. Values of a `field_only: true` category live in a tracker
-   field rather than in tracker labels and never appear in `available-labels`;
-   `--check-tracker` verifies instead that each field-only category maps to
-   one non-facet tracker field of a supported type. For ordinary labels, the
-   `--check-tracker` mode of `validate-labels.ts` checks only the labels of
-   the set it is given, so it finds a missing label when an issue first uses
-   it, not before. A value of an open category cannot be listed in advance:
-   each is created in the tracker at its first use, by a person, when the
-   check first names it, and filing waits for that label to exist.
+   field rather than in tracker labels; `available-labels` lists the site's
+   actual tracker labels and does not project field values into the listing,
+   so an existing tracker label with the same spelling (for instance, on
+   another project on the site) is not evidence that the category has a valid
+   mapping. Once local validation passes, `--check-tracker` verifies instead
+   that each field-only category maps to one non-facet tracker field of a
+   supported type. For ordinary labels, the `--check-tracker` mode of
+   `validate-labels.ts` checks only the labels of the set it is given, so it
+   finds a missing label when an issue first uses it, not before. A value of
+   an open non-field-only category cannot be listed in advance: each ordinary
+   tracker label is created in the tracker at its first use, by a person,
+   when the check first names it, and filing waits for that label to exist.
 3. Optionally set `issue_tracker.file_command: /jig:file-issue`, so the
    other skills that file issues (`do-item`, `decide`, `reflect`, …) tell
    the agent to file through this one.
@@ -139,11 +143,13 @@ A taxonomy is a closed vocabulary in families:
   category required only once every machine that files has a version that
   reads it.
   A category marked `field_only: true` holds values the tracker keeps in a
-  field it reads as labels but never writes, such as a Jira field behind
-  `issue_tracker.jira.field_labels` that keeps no issue facet (Fix versions
-  read as `fixversion:2.4`): its values are set on that field after
-  filing, never filed as labels, so a field-only category is never
-  recommended or required and no `requires` names it or its labels.
+  field it reads as labels and does not write through labels, such as a Jira
+  field behind `issue_tracker.jira.field_labels` that keeps no issue facet
+  (Fix versions read as `fixversion:2.4`): `field_only` keeps its values out
+  of label writes and does not itself set that field, so values not written
+  through another filing field are set on that field after filing, and a
+  field-only category is never recommended or required and no `requires`
+  names it or its labels.
 
 ### The lint
 
@@ -193,7 +199,8 @@ the issue's type or size is met by that facet. It warns, without
 failing, above a category's `max` and when
 a recommended category is absent. A label of a field-only category is
 known, not rejected: it warns that the value is set on the tracker field
-after filing, and is left out of the labels to write. `--check-tracker` also rejects a label the tracker does not have, a name the
+after filing, and is left out of the labels to write. Once local validation
+passes (including any filing placement check), `--check-tracker` also rejects a label the tracker does not have, a name the
 tracker has more than one label of (matching names exactly, case included, as
 the tracker scripts do when they write), and any `field_only: true` category
 (used or not) whose prefix maps to no field, to a field keeping an issue

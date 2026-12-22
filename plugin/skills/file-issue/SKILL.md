@@ -165,25 +165,26 @@ level, which the level itself answers.
    report it, and write nothing. Exit `2`: a usage error in your command.
 
 2. **Only taxonomy labels.** A label the taxonomy lacks is a change to the
-   taxonomy, not to this issue: say so and leave it off. Never create a
-   label in the tracker from here. A value an open category defines whose
-   label the tracker does not carry yet is a person's step, not a taxonomy
-   change: the `--check-tracker` refusal names it, so name it to the user
-   and stop, and file once they have created it in the tracker.
-   A label of a category the taxonomy marks `field_only: true` is a value
-   the tracker keeps in a field it reads as labels but never writes (a Jira
-   field behind `issue_tracker.jira.field_labels`, such as Fix versions as
-   `fixversion:2.4`). Keep two drafts: the validation draft carries the
-   value among its `labels`, so `validate-labels.ts` (with `--json`) reports
-   it under `fieldOnly` with a warning in `warnings` and returns the set to
-   write in `labels`; the filing draft, the JSON file [step 10](#10-write)
-   files, carries that returned `labels` and never the value (the adapter
-   refuses it). Keep `fieldOnly` for the confirmation and report. With
-   `--check-tracker`, every field-only category (used or not) must map to one
-   non-facet tracker field of a supported type, or validation fails. No Jig
-   script writes that field, so never set the value yourself: it is a step a
-   person owes in the tracker after filing, named in the confirmation and
-   report. Under a drive, record it with the filing (drive-pr § 8).
+   taxonomy, not to this issue: say so and leave it off. Never create a label
+   in the tracker from here. A value an open non-field-only category defines
+   whose label the tracker does not carry yet is a person's step, not a
+   taxonomy change: the `--check-tracker` refusal names it, so name it to the
+   user and stop, and file once they have created it in the tracker.
+   A label of a `field_only: true` category is a value the tracker keeps in a
+   field it reads as labels and does not write through labels (such as Fix
+   versions as `fixversion:2.4` via `issue_tracker.jira.field_labels`). Keep
+   two drafts: the validation draft carries the value in `labels`, so
+   `validate-labels.ts` (with `--json`) reports it in `fieldOnly` and returns
+   the set to write in `labels`; the filing draft ([step 10](#10-write))
+   carries that returned `labels` and never the value (the adapter refuses
+   it). Keep `fieldOnly` for the confirmation and report.
+   Once local validation passes, `--check-tracker` verifies every field-only
+   category (used or not) maps to one non-facet tracker field of a supported
+   type, or fails. `field_only` keeps the value out of label writes and does
+   not itself set that field (another filing field such as `project` may still
+   write Fix versions): name any value owed on the field in the confirmation
+   and report for a person to set after filing. Under a drive, record it with
+   the filing (drive-pr § 8).
 3. **A gate's flag goes on the item that ships the change.** A flag whose
    `scope` is `shipping-item` goes on the issue (or sub-issue) whose pull
    request makes the change, never on the container above it; a
@@ -535,7 +536,7 @@ hand-off. The command preserves an existing assignment.
 ## Filed <KEY>: <title>
 
 - Labels: <labels> (warnings: <any, or none>)
-- Owed on the tracker field, by a person (Jig does not write it): <each field-only value (rule 2), or none>
+- Owed on the tracker field, by a person (not written through labels): <each field-only value (rule 2), or none>
 - Priority: <priority> · Category: <category>
 - Parent: <key, or none> · Sub-issues: <keys, or none>
 - Relations: <KEY blocks …, related …, or none>

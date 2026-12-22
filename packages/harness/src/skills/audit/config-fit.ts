@@ -79,15 +79,13 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import {
   consumerRoot,
-  layeredConfig,
   OVERLAY_RELPATH,
   overlayPath,
   reviewerSelection,
 } from "../../../../../plugin/shared/consumer.ts";
-import { parseTrackerConfig } from "../../../../../plugin/shared/tracker/config.ts";
-import { openTracker } from "../../shared/tracker/index.ts";
-import { trackerProbeable } from "./lib/tracker-probe.ts";
-import { trackerFindings, reachTracker } from "./lib/tracker-fit.ts";
+import type { TrackerConfig } from "../../../../../plugin/shared/tracker/config.ts";
+import type { Tracker } from "../../../../../plugin/shared/tracker/port.ts";
+import { trackerCheck } from "./lib/tracker-fit.ts";
 import { ghCall } from "../../../../../plugin/shared/proc.ts";
 import { type AuditRecord, parseRecord, RECORD_RELPATH } from "./lib/record.ts";
 import { fileFindings } from "./lib/automation-fit.ts";
@@ -995,44 +993,6 @@ async function forgeChecks(
     ...labels,
     ...offer(report, repoSlugSuggestion(config, repo)),
   ];
-}
-
-/**
- * Ask the tracker the configuration selects whether it answers for the
- * audited repository: its credential and its team or repository, never an
- * issue, whose contents are no part of reachability. The configuration is
- * `file` merged with this machine's user file and environment, as the skills
- * read it; one that sets no `issue_tracker` section is probed too: it runs on
- * the default adapter, which derives its repository from `root`'s `origin`.
- */
-async function trackerCheck(
-  opts: { file: string; root: string },
-  configured: boolean,
-  tracked: readonly string[],
-): Promise<Finding[]> {
-  if (!configured) return [];
-  let config: Config | undefined;
-  try {
-    const text = readFileSync(opts.file, "utf8");
-    config = layeredConfig(opts.root, process.env, text).values;
-    const trackerConfig = parseTrackerConfig(config);
-    if (!trackerProbeable(trackerConfig)) return [];
-    const tracker = openTracker(trackerConfig, opts.root);
-    await reachTracker(tracker);
-    return await trackerFindings(tracker, { config, root: opts.root, tracked });
-  } catch (e) {
-    const reason = e instanceof Error ? e.message : String(e);
-    return [
-      {
-        id: "derivation:issue_tracker",
-        severity: "error",
-        message:
-          config === undefined
-            ? `the tracker is unchecked: the configuration the skills read cannot be loaded, so every skill here refuses to run (${reason})`
-            : `the ${String(at(config, "issue_tracker.adapter") ?? "github")} tracker cannot be reached: ${reason}`,
-      },
-    ];
-  }
 }
 
 /**
@@ -2156,6 +2116,8 @@ export async function configFit(opts: {
   file: string;
   offline: boolean;
   recordPath: string;
+  openTracker?: (config: TrackerConfig, root: string) => Tracker;
+  env?: NodeJS.ProcessEnv;
 }): Promise<FitReport> {
   // Resolved against the working directory the file is read from.
   const absolute = resolve(opts.file);
@@ -2202,7 +2164,7 @@ export async function configFit(opts: {
       ...(await forgeChecks(config, opts.root, report, state)),
     );
     report.findings.push(
-      ...(await trackerCheck(opts, report.configured, files)),
+      ...(await trackerCheck(opts, report.configured, report.findings)),
     );
   } else
     report.findings.push({

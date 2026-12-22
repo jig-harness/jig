@@ -124,8 +124,9 @@ export interface LabelCategory {
   requires: string[];
   requiresOneOf: string[];
   /**
-   * Its values live in a tracker field the adapter reads as labels and
-   * never writes: set on the field after filing, never filed as labels.
+   * Its values live in a tracker field the adapter reads as labels and does
+   * not write through labels: kept out of label writes, and values not written
+   * through another filing field are set on the field after filing.
    */
   fieldOnly: boolean;
 }
