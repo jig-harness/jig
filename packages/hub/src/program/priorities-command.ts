@@ -41,7 +41,7 @@ const holdText = ({ unallocated, otherBugs }: RepositoryHold): string[] => [
   ...(typeof unallocated === "object"
     ? [`work in no objective without ${filterText(unallocated)}`]
     : []),
-  ...(otherBugs ? ["bugs in no objective"] : []),
+  ...(otherBugs ? ["assigned bugs in the Other bugs lane"] : []),
 ];
 
 const refusal = (code: string) =>

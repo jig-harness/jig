@@ -454,9 +454,14 @@ test("the owner's holds keep work outside the objectives waiting, and a dispatch
 test("an owner's hold of other bugs keeps them waiting in that repository", async () => {
   await using hub = await openPriorities(file(REPOSITORY_RECORD));
   const bug = { labels: [LABEL, "bug"], assigned: true, priority: 3 };
-  await hub.send({
+  const shown = await hub.send({
     record: INDIVIDUAL,
     weights: `repositories:\n  ${REPO}: { hold_bug_other: true }\n`,
+  });
+  expect(shown).toMatchObject({
+    holds: [
+      { repository: REPO, held: ["assigned bugs in the Other bugs lane"] },
+    ],
   });
   await hub.put(51, bug);
   expect(await hub.offered()).toEqual([]);
