@@ -200,6 +200,19 @@ export const CASES: Readonly<Record<string, Case>> = {
 };
 
 /** What a case left behind. */
+/**
+ * Keys a step's printed object gained after the capture, by case and step
+ * index: the output keeps every key the captured release printed, with the
+ * same value, and adds these.
+ */
+export const ADDED_SINCE_CAPTURE: Readonly<
+  Record<string, Readonly<Record<number, readonly string[]>>>
+> = {
+  "do-item: the item is read and its work derived": {
+    4: ["delegation_model"],
+  },
+};
+
 export interface Result {
   readonly steps: readonly { exitCode: number; stdout: unknown }[];
   /** What was written to the tracker, in order, and the issue after it. */

@@ -13,6 +13,7 @@ import {
   CLAUDE_MODEL_ID_MIN_VERSION,
   claudeCode,
   claudeModelIds,
+  claudeProviderRouted,
 } from "../agent-harness/claude-code.ts";
 import { CODEX_BYPASS, codex } from "../agent-harness/codex.ts";
 import {
@@ -336,6 +337,75 @@ describe("Claude Code's and Codex's commands", () => {
         CLAUDE_CODE_USE_BEDROCK: "1",
       }),
     ).toBe(false);
+  });
+
+  it("asks an unversioned claude on PATH for its version before trusting an inherited path", () => {
+    const bin = mkdtempSync(join(tmpdir(), "jig-claude-bin-"));
+    const account = join(bin, "account");
+    mkdirSync(account);
+    const reports = (version: string) =>
+      writeFileSync(
+        join(bin, "claude"),
+        `#!/bin/sh\n[ "$1" = --version ] && echo '${version} (Claude Code)'\n`,
+        { mode: 0o755 },
+      );
+    const ids = (env: Record<string, string> = {}) =>
+      claudeModelIds("claude", {
+        PATH: `${bin}:/usr/bin:/bin`,
+        CLAUDE_CONFIG_DIR: account,
+        ...env,
+      });
+    try {
+      reports("2.1.354");
+      expect(ids()).toBe(true);
+      reports("2.1.200");
+      expect(ids()).toBe(false);
+      expect(
+        ids({ CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354" }),
+      ).toBe(false);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the alias when the checkout's settings route the client elsewhere or a model mapping applies", () => {
+    const home = mkdtempSync(join(tmpdir(), "jig-claude-checkout-"));
+    const account = join(home, "account");
+    const checkout = join(home, "checkout");
+    mkdirSync(account);
+    mkdirSync(join(checkout, ".claude"), { recursive: true });
+    const env = {
+      CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+      CLAUDE_CONFIG_DIR: account,
+    };
+    const ids = (extra: Record<string, string> = {}) =>
+      claudeModelIds("", { ...env, ...extra }, checkout);
+    const checkoutSettings = (name: string, settings: unknown) =>
+      writeFileSync(join(checkout, ".claude", name), JSON.stringify(settings));
+    try {
+      expect(ids()).toBe(true);
+      expect(claudeProviderRouted(env, checkout)).toBe(false);
+      expect(ids({ ANTHROPIC_DEFAULT_OPUS_MODEL: "marker" })).toBe(false);
+      checkoutSettings("settings.json", {
+        env: { ANTHROPIC_BASE_URL: "https://gateway.example.test" },
+      });
+      expect(ids()).toBe(false);
+      expect(claudeProviderRouted(env, checkout)).toBe(true);
+      checkoutSettings("settings.json", {});
+      checkoutSettings("settings.local.json", {
+        env: { CLAUDE_CODE_USE_BEDROCK: "1" },
+      });
+      expect(claudeProviderRouted(env, checkout)).toBe(true);
+      checkoutSettings("settings.local.json", {});
+      writeFileSync(
+        join(account, "settings.json"),
+        JSON.stringify({ env: { ANTHROPIC_DEFAULT_OPUS_MODEL: "marker" } }),
+      );
+      expect(ids()).toBe(false);
+      expect(claudeProviderRouted(env, checkout)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("keeps the alias when the account's settings.json routes the client elsewhere or cannot be read", () => {

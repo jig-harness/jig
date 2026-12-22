@@ -613,6 +613,10 @@ function claudeStub(): { bin: string; claude: string; log: string } {
       "#!/usr/bin/env bun",
       "import { appendFileSync, copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';",
       "import { join } from 'node:path';",
+      "if (process.argv[2] === '--version') {",
+      "  if (process.env.CLAUDE_STUB_VERSION) console.log(process.env.CLAUDE_STUB_VERSION + ' (Claude Code)');",
+      "  process.exit(0);",
+      "}",
       "appendFileSync(process.env.CLAUDE_ARGV_LOG, JSON.stringify(process.argv.slice(2)) + '\\n');",
       "const model = process.argv.find((arg) => arg.startsWith('--model='))?.slice(8) ?? process.argv[process.argv.indexOf('--model') + 1];",
       "const expected = process.env.EXPECTED_CLAUDE_MODELS?.split(',');",
@@ -808,7 +812,7 @@ describe("Claude model choices at launch", () => {
     },
   );
 
-  it("gives the compatible client the catalog id rather than an alias the client settings map", async () => {
+  it("keeps the alias the account's settings map, without naming the mapped model", async () => {
     const marker = "settings-model-marker";
     const { argv, log } = await runRedCiDrive(
       ["--model", "opus"],
@@ -819,12 +823,66 @@ describe("Claude model choices at launch", () => {
       },
       { ANTHROPIC_DEFAULT_OPUS_MODEL: marker },
     );
+    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
+    expect(JSON.stringify(argv)).not.toContain(marker);
+    expect(log).toContain("pass model: opus (");
+    expect(log).not.toContain(marker);
+  });
+
+  it("keeps the alias a model override in the environment maps, without naming it", async () => {
+    const marker = "environment-model-marker";
+    const { argv, log } = await runRedCiDrive(["--model", "opus"], {
+      ...rearm,
+      JIG_PROVIDER_IDENTITY: "",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: marker,
+    });
+    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
+    expect(JSON.stringify(argv)).not.toContain(marker);
+    expect(log).not.toContain(marker);
+  });
+
+  it("asks an unversioned claude for its version and gives a supported one the catalog id", async () => {
+    const { argv, log } = await runRedCiDrive([], {
+      ...rearm,
+      JIG_PROVIDER_IDENTITY: "",
+      CLAUDE_CODE_EXECPATH: "",
+      CLAUDE_STUB_VERSION: "2.1.354",
+      EXPECTED_CLAUDE_MODELS: "claude-opus-5-5",
+      JIG__routing__subagents__ci_repair: '{"claude-code":"opus"}',
+    });
     expect(launchedModels(argv)).toEqual([
       "claude-opus-5-5",
       "claude-opus-5-5",
     ]);
     expect(log).toContain("pass model: claude-opus-5-5 (");
-    expect(log).toContain("CI repair pass model: claude-opus-5-5 (");
+  });
+
+  it("keeps the alias on an unversioned claude that reports an older release", async () => {
+    const { argv } = await runRedCiDrive([], {
+      ...rearm,
+      JIG_PROVIDER_IDENTITY: "",
+      CLAUDE_CODE_EXECPATH: "",
+      CLAUDE_STUB_VERSION: "2.1.200",
+      EXPECTED_CLAUDE_MODELS: "opus",
+      JIG__routing__subagents__ci_repair: '{"claude-code":"opus"}',
+    });
+    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
+  });
+
+  it("keeps the command's pin through CI repair when the account's settings select a gateway", async () => {
+    const { argv, log } = await runRedCiDrive(
+      ["--model", "opus"],
+      {
+        ...rearm,
+        JIG_PROVIDER_IDENTITY: "",
+        JIG__routing__subagents__ci_repair: '{"claude-code":"sonnet"}',
+      },
+      { ANTHROPIC_BASE_URL: "https://gateway.example.test" },
+    );
+    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
+    expect(log).toContain(
+      "CI repair pass model: opus (the pass command's own model",
+    );
   });
 
   it("launches a caller's dated snapshot as written", async () => {

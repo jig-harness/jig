@@ -9,9 +9,10 @@
  * sessions with `CLAUDECODE`. Its walls are read by drive-pr's Claude quota
  * adapter, keyed `claude`.
  */
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { swallow } from "../errors.ts";
 import { failed } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
@@ -78,52 +79,149 @@ function routesElsewhere(name: string, value: unknown): boolean {
 }
 
 /**
- * Whether the account's `settings.json` (in `CLAUDE_CONFIG_DIR`, else
- * `~/.claude`) leaves the subscription endpoint in place: its `env` sets no
- * custom endpoint or provider switch. A file that is missing leaves it; one
- * that cannot be read or parsed cannot establish the route, so it does not.
+ * A variable that chooses the model Claude Code resolves a family alias or
+ * its default to. A client given one keeps the alias, so the mapping the
+ * account or checkout selected still applies.
  */
-function settingsKeepSubscription(env: Env): boolean {
+function mapsModel(name: string, value: unknown): boolean {
+  if (value === undefined || value === null || value === "") return false;
+  const upper = name.toUpperCase();
+  return (
+    upper === "ANTHROPIC_MODEL" ||
+    upper === "ANTHROPIC_SMALL_FAST_MODEL" ||
+    /^ANTHROPIC_DEFAULT_[A-Z0-9_]+_MODEL$/.test(upper)
+  );
+}
+
+/**
+ * The settings files whose `env` a Claude Code pass started in `cwd` reads:
+ * the account's (`CLAUDE_CONFIG_DIR`, else `~/.claude`), then the checkout's
+ * shared and local settings.
+ */
+function settingsFiles(env: Env, cwd: string): string[] {
   const configDir = env.CLAUDE_CONFIG_DIR;
   const dir =
     configDir !== undefined && configDir !== ""
       ? configDir
       : join(env.HOME ?? homedir(), ".claude");
-  const path = join(dir, "settings.json");
-  if (!existsSync(path)) return true;
+  return [
+    join(dir, "settings.json"),
+    join(cwd, ".claude", "settings.json"),
+    join(cwd, ".claude", "settings.local.json"),
+  ];
+}
+
+/**
+ * The `env` a settings file sets: empty when the file is missing or sets
+ * none, `null` when it cannot be read or parsed, since then the route it
+ * selects is not known.
+ */
+function settingsEnv(path: string): Record<string, unknown> | null {
+  if (!existsSync(path)) return {};
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
-    swallow(error, "settings.json does not read, so the route is not known");
-    return false;
+    swallow(error, "a settings file does not read, so the route is not known");
+    return null;
   }
-  if (typeof parsed !== "object" || parsed === null) return false;
-  const settingsEnv = (parsed as Record<string, unknown>).env;
-  if (settingsEnv === undefined) return true;
-  if (typeof settingsEnv !== "object" || settingsEnv === null) return false;
-  return !Object.entries(settingsEnv).some(([name, value]) =>
-    routesElsewhere(name, value),
-  );
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const value = (parsed as Record<string, unknown>).env;
+  if (value === undefined) return {};
+  if (typeof value !== "object" || value === null) return null;
+  return value as Record<string, unknown>;
+}
+
+/**
+ * Whether a Claude Code pass started in `cwd` is sent to a custom endpoint
+ * or another provider: by a variable in the environment, or in the `env` of
+ * the account's or the checkout's settings. Only the variable names are
+ * read, never their values beyond being set.
+ */
+export function claudeProviderRouted(
+  env: Env = process.env,
+  cwd: string = process.cwd(),
+): boolean {
+  if (Object.entries(env).some(([name, value]) => routesElsewhere(name, value)))
+    return true;
+  return settingsFiles(env, cwd).some((path) => {
+    const read = settingsEnv(path);
+    return (
+      read !== null &&
+      Object.entries(read).some(([name, value]) => routesElsewhere(name, value))
+    );
+  });
+}
+
+/**
+ * Whether every settings file a pass started in `cwd` reads leaves the
+ * subscription endpoint and the client's own alias resolution in place: none
+ * sets a custom endpoint, a provider switch or a model mapping, and each
+ * present one reads.
+ */
+function settingsKeepSubscription(env: Env, cwd: string): boolean {
+  return settingsFiles(env, cwd).every((path) => {
+    const read = settingsEnv(path);
+    return (
+      read !== null &&
+      !Object.entries(read).some(
+        ([name, value]) =>
+          routesElsewhere(name, value) || mapsModel(name, value),
+      )
+    );
+  });
+}
+
+/** The longest a `--version` probe of the pass's executable may run. */
+const VERSION_PROBE_MS = 5000;
+
+/**
+ * The first line the pass's own `claude` executable prints for `--version`,
+ * or `""` when the program is not `claude`, does not start, fails, or takes
+ * longer than `VERSION_PROBE_MS`.
+ */
+function reportedVersion(program: string, env: Env, cwd: string): string {
+  if (!/^claude(\.exe)?$/i.test(basename(program))) return "";
+  const ran = spawnSync(program, ["--version"], {
+    cwd,
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: VERSION_PROBE_MS,
+  });
+  if (ran.error !== undefined || ran.status !== 0) {
+    swallow(
+      ran.error ?? new Error((ran.stderr ?? "").slice(-500)),
+      "the pass's claude reports no version, so its path or variables decide",
+    );
+    return "";
+  }
+  return (ran.stdout ?? "").split("\n")[0] ?? "";
 }
 
 /**
  * Whether a Claude Code subscription client's CLI takes catalog model ids:
- * its executable path (`CLAUDE_CODE_EXECPATH`) or the pass command's own
- * program names a supported release, and no provider account, custom
- * endpoint or provider switch takes the pass, in the environment or in the
- * account's `settings.json`. A provider account pins its own model or
- * resolves its alias itself; an alias-only launcher, or a route that cannot
- * be read, keeps the existing alias.
+ * the executable the pass starts names a supported release, in its path or
+ * in what it prints for `--version` (else, when it reports none, the
+ * client's `CLAUDE_CODE_EXECPATH` or `CLAUDE_CODE_VERSION` does), and no
+ * provider account, custom endpoint, provider switch or model mapping
+ * applies to the pass, in the
+ * environment or in the account's or the checkout's (`cwd`) settings. A
+ * provider account pins its own model or resolves its alias itself, and a
+ * model mapping is the account's own choice for the alias; an alias-only
+ * launcher, or a route that cannot be read, keeps the existing alias.
  */
 export function claudeModelIds(
   program = "",
   env: Record<string, string | undefined> = process.env,
+  cwd: string = process.cwd(),
 ): boolean {
   if (
     (env.JIG_PROVIDER_IDENTITY ?? "") !== "" ||
     (env.JIG_PROVIDER_MODEL ?? "") !== "" ||
-    Object.entries(env).some(([name, value]) => routesElsewhere(name, value))
+    Object.entries(env).some(
+      ([name, value]) => routesElsewhere(name, value) || mapsModel(name, value),
+    )
   )
     return false;
   const minimum = CLAUDE_MODEL_ID_MIN_VERSION.split(".").map(Number) as [
@@ -132,14 +230,18 @@ export function claudeModelIds(
     number,
   ];
   for (const candidate of [
+    program,
+    () => reportedVersion(program, env, cwd),
     env.CLAUDE_CODE_EXECPATH ?? "",
     env.CLAUDE_CODE_VERSION ?? "",
-    program,
   ]) {
-    if (candidate === "") continue;
-    const version = versionOf(candidate);
+    const text = typeof candidate === "function" ? candidate() : candidate;
+    if (text === "") continue;
+    const version = versionOf(text);
     if (version !== null)
-      return versionAtLeast(version, minimum) && settingsKeepSubscription(env);
+      return (
+        versionAtLeast(version, minimum) && settingsKeepSubscription(env, cwd)
+      );
   }
   return false;
 }

@@ -62,7 +62,10 @@ import {
   runtimeModel,
   sameModel,
 } from "../../../../../../plugin/shared/model-families.ts";
-import { claudeModelIds } from "../../../../../../plugin/shared/agent-harness/claude-code.ts";
+import {
+  claudeModelIds,
+  claudeProviderRouted,
+} from "../../../../../../plugin/shared/agent-harness/claude-code.ts";
 import { canonicalStage } from "../../../../../../plugin/shared/stage-aliases.ts";
 import {
   RoutingError,
@@ -377,7 +380,7 @@ function keepProviderPin(
   provider: string | undefined,
 ): boolean {
   const customClaudeRoute =
-    harness.runtime === PASS_RUNTIME && Boolean(process.env.ANTHROPIC_BASE_URL);
+    harness.runtime === PASS_RUNTIME && claudeProviderRouted();
   if (
     model === undefined ||
     !PASS_MODEL_PATTERN.test(model) ||
@@ -431,7 +434,8 @@ export function ciRepairPassModel(
     stage,
   );
   // The dispatcher pins the account's model in argv. A custom Claude
-  // endpoint can also be selected outside a profiled account.
+  // endpoint or provider can also be selected outside a profiled account, in
+  // the environment or in the account's or checkout's settings.
   if (commandNamesModel && keepProviderPin(harness, own?.value, provider))
     return argv;
   if (cell === undefined) return argv;
