@@ -1,9 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import {
+  checkEpicWithTracker,
+  trackerEpicChecker,
+} from "../../../../packages/harness/src/skills/followup/lib/epic-check.ts";
+import {
   areasFromPlan,
+  gatherFacts,
   itemOf,
   parsePrView,
+  type FactsDeps,
+  type PrView,
 } from "../../../../packages/harness/src/skills/followup/lib/facts.ts";
+import type { PoolIssue } from "../../../../plugin/shared/tracker/port.ts";
 import { settlingBranch } from "../../../../packages/harness/src/skills/followup/lib/integration.ts";
 import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
 
@@ -244,5 +252,250 @@ describe("the branch a follow-up settles into", () => {
     expect((await settlingBranch("next", "next", "main", forge())).ok).toBe(
       false,
     );
+  });
+});
+
+describe("epics in follow-up facts", () => {
+  const MERGE = "a".repeat(40);
+  const PARENT = "b".repeat(40);
+  const values = {
+    issue_tracker: {
+      adapter: "github",
+      github: { repository: "code-org/application" },
+    },
+  };
+
+  function viewOf(body: string): PrView {
+    return {
+      number: 1720,
+      url: "https://github.com/code-org/application/pull/1720",
+      title: "Fix forecast",
+      state: "MERGED",
+      mergeCommit: { oid: MERGE },
+      baseRefName: "main",
+      headRefName: "fix-forecast",
+      headRefOid: MERGE,
+      body,
+      labels: [],
+      files: [],
+      commits: [MERGE],
+      closing: [],
+    };
+  }
+
+  function depsOf(body: string, extra: Partial<FactsDeps> = {}): FactsDeps {
+    const runOk = (stdout = "") => ({
+      code: 0,
+      stdout,
+      stderr: "",
+      stderrTail: "",
+      timedOut: false,
+      bufferExceeded: false,
+      spawnFailed: false,
+    });
+    return {
+      view: async () => ok(viewOf(body)),
+      git: async (args) =>
+        args[0] === "rev-list" ? runOk(`${MERGE} ${PARENT}\n`) : runOk(),
+      fetch: async () => runOk(),
+      areas: async () => ({
+        known: true,
+        seedAreas: [],
+        areas: [],
+        postDeploy: [],
+      }),
+      values,
+      remote: "origin",
+      policyCommit: MERGE,
+      ...extra,
+    };
+  }
+
+  test("a mid-sentence part-of mention yields no epic and no link", () => {
+    const read = itemOf(
+      values,
+      "**Supersedes the forecast part of #1715.**\n\nCloses #1720\nPart of #1615",
+      "fix-forecast",
+      "code-org/application",
+    );
+    expect(read.epics).toEqual(["#1615"]);
+    expect(read.links.map((l) => [l.key, l.kind])).toEqual([
+      ["#1720", "closes"],
+    ]);
+  });
+
+  test("keeps verified epics, drops pull requests and non-epic items, and notes unchecked keys", async () => {
+    const checked: string[] = [];
+    const gathered = await gatherFacts(
+      1720,
+      "main",
+      depsOf(
+        [
+          "**Supersedes the forecast part of #1715.**",
+          "",
+          "Closes #1720",
+          "Part of #1615",
+          "Part of #1716",
+          "Part of #1717",
+          "Part of #1718",
+        ].join("\n"),
+        {
+          checkEpic: async (key: string) => {
+            checked.push(key);
+            if (key === "#1615") return { status: "epic" };
+            if (key === "#1716") return { status: "not-issue" };
+            if (key === "#1717") return { status: "not-epic" };
+            return { status: "unchecked", reason: "tracker unreachable" };
+          },
+        } as Partial<FactsDeps>,
+      ),
+    );
+    expect(gathered.ok).toBe(true);
+    if (!gathered.ok) return;
+    expect(checked).toEqual(["#1615", "#1716", "#1717", "#1718"]);
+    expect(gathered.value.epics).toEqual(["#1615", "#1718"]);
+    expect(gathered.value.links?.map((l) => [l.key, l.kind])).toEqual([
+      ["#1720", "closes"],
+      ["#1717", "contributes"],
+    ]);
+    expect(gathered.value.notes).toEqual([
+      expect.stringMatching(/#1718.*not checked.*tracker unreachable/i),
+    ]);
+  });
+
+  test("a pull request that Part of names is no link, whatever else names it", async () => {
+    const gathered = await gatherFacts(
+      1720,
+      "main",
+      depsOf("Part of #12\nCloses #12\nCloses #13", {
+        view: async () =>
+          ok({
+            ...viewOf("Part of #12\nCloses #12\nCloses #13"),
+            title: "Fix forecast, refs #12",
+            headRefName: "feature/12-forecast",
+            closing: [{ number: 12, repository: "code-org/application" }],
+          }),
+        values: {
+          ...values,
+          pull_requests: { branch_name: "feature/{key}-{slug}" },
+        },
+        checkEpic: async () => ({ status: "not-issue" }),
+      }),
+    );
+    expect(gathered.ok).toBe(true);
+    if (!gathered.ok) return;
+    expect(gathered.value.epics).toEqual([]);
+    expect(gathered.value.links?.map((l) => [l.key, l.kind])).toEqual([
+      ["#13", "closes"],
+    ]);
+    expect(gathered.value.items).toEqual([
+      { key: "#13", source: "description" },
+    ]);
+  });
+
+  test("keeps a candidate epic and notes it when the tracker check is unavailable or throws", async () => {
+    const thrown = await gatherFacts(
+      1720,
+      "main",
+      depsOf("Part of #1615", {
+        checkEpic: async () => {
+          throw new Error("rate limit exceeded");
+        },
+      } as Partial<FactsDeps>),
+    );
+    expect(thrown.ok).toBe(true);
+    if (!thrown.ok) return;
+    expect(thrown.value.epics).toEqual(["#1615"]);
+    expect(thrown.value.notes).toEqual([
+      expect.stringMatching(/#1615.*not checked.*rate limit exceeded/i),
+    ]);
+
+    const missing = await gatherFacts(1720, "main", depsOf("Part of #1615"));
+    expect(missing.ok).toBe(true);
+    if (!missing.ok) return;
+    expect(missing.value.epics).toEqual(["#1615"]);
+    expect(missing.value.notes).toEqual([
+      expect.stringMatching(/#1615.*not checked/i),
+    ]);
+  });
+
+  test("does not query the tracker when no line declares Part of", async () => {
+    const checked: string[] = [];
+    const gathered = await gatherFacts(
+      1720,
+      "main",
+      depsOf("**Supersedes the forecast part of #1715.**\n\nCloses #1720", {
+        checkEpic: async (key) => {
+          checked.push(key);
+          return { status: "epic" };
+        },
+      }),
+    );
+    expect(gathered.ok).toBe(true);
+    if (!gathered.ok) return;
+    expect(checked).toEqual([]);
+    expect(gathered.value.epics).toEqual([]);
+    expect(gathered.value.notes).toEqual([]);
+  });
+
+  test("classifies tracker poolIssue answers for candidate epics", async () => {
+    const issue = (over: Partial<PoolIssue>): PoolIssue => ({
+      identifier: "#1615",
+      title: "Epic",
+      url: null,
+      priority: 0,
+      type: null,
+      size: null,
+      createdAt: "2026-01-01T00:00:00Z",
+      state: { id: "open", name: "open", type: "unstarted" },
+      assignee: null,
+      labels: [],
+      isEpic: false,
+      hasOpenChildren: false,
+      truncated: [],
+      ...over,
+    });
+    expect(
+      await checkEpicWithTracker({ poolIssue: async () => null }, "#1715"),
+    ).toEqual({ status: "not-issue" });
+    expect(
+      await checkEpicWithTracker(
+        { poolIssue: async () => issue({ isEpic: true }) },
+        "#1615",
+      ),
+    ).toEqual({ status: "epic" });
+    expect(
+      await checkEpicWithTracker(
+        { poolIssue: async () => issue({ isEpic: false }) },
+        "#1717",
+      ),
+    ).toEqual({ status: "not-epic" });
+    expect(
+      await checkEpicWithTracker(
+        {
+          poolIssue: async () =>
+            issue({ isEpic: false, truncated: ["labels"] }),
+        },
+        "#1718",
+      ),
+    ).toMatchObject({
+      status: "unchecked",
+      reason: expect.stringContaining("truncated"),
+    });
+    expect(
+      await checkEpicWithTracker(
+        {
+          poolIssue: async () => {
+            throw new Error("forbidden");
+          },
+        },
+        "#1719",
+      ),
+    ).toEqual({ status: "unchecked", reason: "forbidden" });
+    const badConfig = trackerEpicChecker(
+      { issue_tracker: { adapter: "unknown-tracker" } },
+      process.cwd(),
+    );
+    expect(await badConfig("#1615")).toMatchObject({ status: "unchecked" });
   });
 });

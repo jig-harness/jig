@@ -42,6 +42,7 @@ async function prepare(
     text = "Closes #12.",
     managedBase = "stable",
     issueWorkId = undefined as string | undefined,
+    issueKey = undefined as string | undefined,
     labels = [] as readonly string[],
     issueBody = "",
     config = undefined as string | null | undefined,
@@ -100,7 +101,7 @@ async function prepare(
     issue: async (_issue: string, state?: string) => {
       if (state && states && !states.includes(state))
         throw person("linear-state-ambiguous");
-      return { isClosed, revision: 1, labels, body: issueBody };
+      return { isClosed, revision: 1, labels, body: issueBody, issueKey };
     },
     canPark: async (_issue: string, state: string) => {
       await shown.issue(_issue, state);
@@ -176,13 +177,19 @@ test("an issue that the merge does not finish stays open", async () => {
     "Part of #12.",
     "part of: [#12](https://example.test/12)",
     "Part of https://example.test/example-owner/sample/issues/12",
-    "Closes #123. Part of example-owner/sample#12",
+    "Closes #123.\nPart of example-owner/sample#12",
   ]) {
     const { actions, leftOut } = await prepare([CLOSE], { text });
     expect(actions).toEqual(["comment"]);
     expect(leftOut).toEqual([expect.stringContaining("only part of #12")]);
   }
-  for (const text of ["", "Part of #123.", "Part of #12. Fixes #12."])
+  for (const text of [
+    "",
+    "Part of #123.",
+    "Part of #12. Fixes #12.",
+    "Supersedes the forecast part of #12.",
+    "**Supersedes the forecast part of #12.**",
+  ])
     expect((await prepare([CLOSE], { text })).actions).toContain(
       "state-transition",
     );
@@ -191,6 +198,86 @@ test("an issue that the merge does not finish stays open", async () => {
   expect(elsewhere.leftOut).toEqual([
     "The merge went into stable and not into main, so the issue is not closed",
   ]);
+});
+
+/** Whether a merge with each description leaves its issue open as partial. */
+const partial = async (
+  texts: readonly string[],
+  tracker: { issueWorkId?: string; issueKey?: string } = {},
+) =>
+  Object.fromEntries(
+    await Promise.all(
+      texts.map(async (text) => {
+        const close = tracker.issueWorkId
+          ? { ...CLOSE, sourceInstanceId: "org" }
+          : CLOSE;
+        const { leftOut } = await prepare([close], { ...tracker, text });
+        return [text, leftOut.some((one) => one.includes("only part of"))];
+      }),
+    ),
+  );
+
+const all = (texts: readonly string[], is: boolean) =>
+  Object.fromEntries(texts.map((text) => [text, is]));
+
+test("every key of a Part of list keeps its issue open", async () => {
+  const listed = [
+    "Part of #123, #12",
+    "Part of: #123, #124, and #12.",
+    "Part of #123 & example-owner/sample#12",
+    "Part of [#123](https://example.test/123) and [#12](https://example.test/12)",
+    "Part of https://example.test/issues/123, https://example.test/issues/12",
+  ];
+  expect(await partial(listed)).toEqual(all(listed, true));
+  const unlisted = [
+    "Part of #123, #124",
+    "Part of #123, which leaves #12 done.",
+    "Part of #123 and 12 more",
+    "Part of #12\nCloses #123, #12",
+  ];
+  expect(await partial(unlisted)).toEqual(all(unlisted, false));
+
+  const linear = { issueWorkId: "issue:org:team:12", issueKey: "ENG-12" };
+  const keyed = [
+    "Part of ENG-123, ENG-12",
+    "Part of https://linear.example.test/issue/ENG-123/some-title and ENG-12",
+  ];
+  expect(await partial(keyed, linear)).toEqual(all(keyed, true));
+  const others = ["Part of ENG-123, ENG-124", "Part of ENG-123, OPS-12"];
+  expect(await partial(others, linear)).toEqual(all(others, false));
+});
+
+test("only what a description shows says how it links its issue", async () => {
+  const hidden = [
+    "```\nPart of #12\n```",
+    "~~~md\nPart of #12\n~~~",
+    "<!--\nPart of #12\n-->",
+    "`Part of #12`",
+    "    Part of #12",
+    "> Part of #12",
+  ];
+  expect(await partial(hidden)).toEqual(all(hidden, false));
+  const shown = [
+    "```\nan example\n```\nPart of #12",
+    "<!-- a note -->\r\nPart of #12",
+    "```\nCloses #12\n```\nPart of #12",
+    "<!--\nCloses #12\n-->\nPart of #12",
+  ];
+  expect(await partial(shown)).toEqual(all(shown, true));
+});
+
+test("only this repository's issue can override a Part of declaration", async () => {
+  const elsewhere = [
+    "Part of #12\nCloses #123, example-owner/other#12",
+    "Part of #12\nCloses #123, https://github.com/example-owner/other/issues/12",
+    "Part of #12\nCloses #123, https://github.com/example-owner/sample/pull/12",
+  ];
+  expect(await partial(elsewhere)).toEqual(all(elsewhere, true));
+  const here = [
+    "Part of #12\nCloses #123, example-owner/sample#12",
+    "Part of #12\nCloses #123, https://github.com/example-owner/sample/issues/12",
+  ];
+  expect(await partial(here)).toEqual(all(here, false));
 });
 
 test("whatever is not written is named", async () => {

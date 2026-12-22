@@ -6,6 +6,11 @@
 import { carryOut, type Work } from "./work.ts";
 import { remainingStateLabels } from "./tracker.ts";
 import type { AppliedProof, TrackerTarget } from "./effects.ts";
+import {
+  assertedText,
+  assertedUnquotedText,
+  KEY_LIST_SEPARATOR,
+} from "../../../../plugin/shared/description-text.ts";
 import { closingAnswer } from "../../../../plugin/shared/operator-steps.ts";
 import { inert } from "./inert.ts";
 import { parseLinearWorkId } from "./linear.ts";
@@ -183,20 +188,54 @@ async function filing(
   };
 }
 
+/** One key in a list, however it is written: `#12`, `owner/name#12`, `ENG-12`,
+ * its web address, or a Markdown link of any of them. The lookahead finds the
+ * key once, so a long run of slashes costs no backtracking. */
+const LISTED_KEY =
+  "(?=[^\\s,&]*?(?:[/#]|\\b[a-z]\\w*-)\\d+\\b)[^\\s,&]*[^\\s,&.;:]";
+
+const escapeKey = (key: string) => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether `text` names `key` right after `phrase`, alone or anywhere in the
+ * list of keys there. A bare number is a key only right after the phrase. */
+function names(text: string, phrase: string, target: string): boolean {
+  return new RegExp(
+    `${phrase}(?:(?:${LISTED_KEY}${KEY_LIST_SEPARATOR})+(?!\\d))?\\[?${target}\\b`,
+    "im",
+  ).test(text);
+}
+
 /** Why this merge does not finish its issue, whatever the agent found. */
 function unfinished(
   { issue, baseBranch, text }: Awaited<ReturnType<FollowupTracker["merge"]>>,
-  managedBase: string,
+  {
+    managedBase,
+    repo,
+    origin,
+  }: Pick<Places, "managedBase" | "origin"> & {
+    repo: string;
+  },
   issueKey?: string,
 ): string | undefined {
   if (baseBranch !== managedBase)
     return `The merge went into ${baseBranch} and not into ${managedBase}, so the issue is not closed`;
-  const key = (issueKey ?? issue).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const says = (words: string) =>
-    new RegExp(`\\b(?:${words}):?\\s+\\[?(?:\\S*[/#])?${key}\\b`, "i").test(
-      text,
-    );
-  return says("part of") && !says("close[sd]?|fix(?:e[sd])?|resolve[sd]?")
+  const key = escapeKey(issueKey ?? issue);
+  const linkedKey = `(?:\\S*[/#])?${key}`;
+  const isPartOf = names(
+    assertedUnquotedText(text),
+    "^[ \\t]*part[ \\t]+of(?::[ \\t]*|[ \\t]+)",
+    linkedKey,
+  );
+  const closingKey =
+    issueKey === undefined
+      ? `(?:#|${escapeKey(repo)}#|${escapeKey(`${origin}/${repo}/issues/`)})?${key}`
+      : linkedKey;
+  const closes = names(
+    assertedText(text),
+    "\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\\s+",
+    closingKey,
+  );
+  return isPartOf && !closes
     ? `The pull request is only part of ${issueKey ?? `#${issue}`}, so the issue is not closed`
     : undefined;
 }
@@ -450,7 +489,11 @@ export async function prepareFollowup(
   const expectedSource = linear?.organizationId ?? repo;
   const marks = marksOf(directory, repo, prNumber, mergeSha);
   const isTaken = await places.isTaken();
-  const partial = unfinished(shown, managedBase, state.issueKey);
+  const partial = unfinished(
+    shown,
+    { managedBase, repo, origin: places.origin },
+    state.issueKey,
+  );
   const { asked, refused, leftOut, settled } = await selectUpdates(
     found,
     {
