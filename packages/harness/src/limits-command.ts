@@ -22,6 +22,7 @@ export interface Limits {
   readonly resetsAtMs?: number | undefined;
   readonly reason: string;
   readonly windows?: readonly LimitsWindow[] | undefined;
+  readonly idleWindows?: readonly Pick<LimitsWindow, "name" | "usedPercent">[];
   /** When the provider read started, if the harness can reuse readings. */
   readonly readAtMs?: number;
   /** Set when the provider refuses to show this sign-in its usage. */
@@ -75,6 +76,7 @@ export async function limitsLine(
     resetsAtMs = null,
     reason,
     windows = [],
+    idleWindows,
     readAtMs,
     cause,
   } = await limitsOf(id, installed, env, fetchImpl);
@@ -84,6 +86,7 @@ export async function limitsLine(
     resetsAtMs,
     reason,
     windows,
+    ...(idleWindows === undefined ? {} : { idleWindows }),
     ...(readAtMs === undefined ? {} : { readAtMs }),
     ...(cause ? { cause } : {}),
   });

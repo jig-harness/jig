@@ -40,6 +40,7 @@ export interface Look {
   readonly resetsAtMs: number | null;
   readonly reason: string;
   readonly windows?: unknown;
+  readonly idleWindows?: unknown;
   readonly readAtMs?: number;
   readonly cause?: unknown;
 }
@@ -271,7 +272,20 @@ export interface LearnedLimit {
   readonly windows?: readonly Window["name"][];
 }
 
-/** A reset without a known window needs evidence for both windows. */
+type IdleWindow = Pick<Window, "name" | "usedPercent">;
+
+function isIdleWindow(value: unknown): value is IdleWindow {
+  if (!value || typeof value !== "object") return false;
+  const { name, usedPercent } = value as Record<string, unknown>;
+  return (
+    (name === "short" || name === "weekly") &&
+    typeof usedPercent === "number" &&
+    usedPercent >= 0 &&
+    usedPercent < 100
+  );
+}
+
+/** A reset without a known window needs evidence for every applicable window. */
 export function hasQuotaRoom(
   runner: Runner,
   seen: Look,
@@ -285,9 +299,14 @@ export function hasQuotaRoom(
     seen.readAtMs <= limit.refusedAtMs
   )
     return false;
-  const windows = activeWindows(seen.windows, nowMs).filter(
+  const active = activeWindows(seen.windows, nowMs).filter(
     ({ group }) => group === quotaGroup(runner),
   );
+  const idle =
+    runner.kind === "claude" && Array.isArray(seen.idleWindows)
+      ? seen.idleWindows.filter(isIdleWindow)
+      : [];
+  const windows = [...active, ...idle];
   const needed =
     limit.windows ??
     (runner.kind === "opencode"

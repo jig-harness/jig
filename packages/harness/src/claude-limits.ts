@@ -73,7 +73,7 @@ function freshReading(
   const { atMs: readAt, windows } = parsed.value;
   return readAt <= atMs &&
     atMs < readAt + REUSE_MS &&
-    windows.every((window) => window.resetsAtMs > atMs)
+    windows.every(({ resetsAtMs }) => resetsAtMs === 0 || resetsAtMs > atMs)
     ? { windows, atMs: readAt }
     : undefined;
 }
@@ -95,19 +95,15 @@ function parseWindow(
   if (!window.ok) return undefined;
   const used = percent(window.value.utilization, "utilization");
   const reset = window.value.resets_at;
-  if (!used.ok || typeof reset !== "string") return undefined;
+  if (!used.ok) return undefined;
+  // A present, unspent window can be idle until its next use starts a timer.
+  if (reset === null && used.value < 100)
+    return { name, usedPercent: used.value, resetsAtMs: 0 };
+  if (typeof reset !== "string") return undefined;
   const resetsAtMs = parseMs(reset);
   return resetsAtMs > atMs && resetsAtMs <= atMs + 8 * 86_400_000
     ? { name, usedPercent: used.value, resetsAtMs }
     : undefined;
-}
-
-/** A window not in use has no reset time yet: it says nothing, and must not hide the others. */
-function isIdle(value: unknown): boolean {
-  const window = fields(value, "usage window");
-  if (!window.ok || window.value.resets_at !== null) return false;
-  const used = percent(window.value.utilization, "utilization");
-  return used.ok && used.value < 100;
 }
 
 function parseWindows(body: string): HttpResult<readonly LimitsWindow[]> {
@@ -117,7 +113,7 @@ function parseWindows(body: string): HttpResult<readonly LimitsWindow[]> {
   const atMs = now();
   for (const [name, field] of Object.entries(WINDOWS)) {
     const value = usage.value[field];
-    if (value === null || value === undefined || isIdle(value)) continue;
+    if (value === null || value === undefined) continue;
     const window = parseWindow(name, value, atMs);
     if (window === undefined) return invalid();
     windows.push(window);
@@ -222,31 +218,43 @@ export async function claudeLimits(
       state: "unknown",
       reason: "no Claude subscription sign-in was supplied",
     } as const;
-  const { windows, isRefused, atMs } = await readUsage(token, fetchImpl);
+  const {
+    windows: observed,
+    isRefused,
+    atMs,
+  } = await readUsage(token, fetchImpl);
   if (isRefused)
     return {
       state: "unknown",
       reason: "this Claude sign-in may not read its usage",
       cause: "not-permitted",
     } as const;
-  if (windows.length === 0)
+  if (observed.length === 0)
     return {
       state: "unknown",
       reason: "Claude did not report readable usage windows",
     } as const;
+  const idleWindows = observed.flatMap(({ name, usedPercent, resetsAtMs }) =>
+    resetsAtMs === 0 ? [{ name, usedPercent }] : [],
+  );
+  const windows = observed.filter(({ resetsAtMs }) => resetsAtMs > 0);
+  const reading = {
+    windows,
+    readAtMs: atMs,
+    ...(idleWindows.length ? { idleWindows } : {}),
+  };
   const spent = windows.filter(({ usedPercent }) => usedPercent >= 100);
   if (spent.length === 0)
     return {
       state: "ok",
       reason: "Claude reports usage remaining",
-      readAtMs: atMs,
-      windows,
+      ...reading,
     } as const;
   const resetsAtMs = Math.max(...spent.map((window) => window.resetsAtMs));
   return {
     state: "rate-limited",
     reason: "Claude reports a spent usage window",
     resetsAtMs,
-    windows,
+    ...reading,
   } as const;
 }

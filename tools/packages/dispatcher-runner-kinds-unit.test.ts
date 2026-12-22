@@ -4,6 +4,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -20,7 +21,10 @@ import {
   type Runner,
 } from "../../packages/dispatcher/src/host/config.ts";
 import { holdAlone } from "../../packages/dispatcher/src/host/process.ts";
-import { storedLimits } from "../../packages/dispatcher/src/host/quotas.ts";
+import {
+  reportLimit,
+  storedLimits,
+} from "../../packages/dispatcher/src/host/quotas.ts";
 import {
   CLAUDE_SIGN_IN,
   openRunners,
@@ -88,11 +92,8 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     async (kind) => {
       const group = kind === "antigravity" ? "gemini" : undefined;
       const state = mkdtempSync(join(scratch, "early-reset-"));
-      const claudeSignIn = join(state, "claude.env");
-      writeFileSync(claudeSignIn, `${CLAUDE_SIGN_IN}=fixture\n`);
       const runner: Runner = {
         ...(kind === "codex" ? codex : claude),
-        ...(kind === "claude" ? { signIn: claudeSignIn } : {}),
         kind,
         model: kind === "antigravity" ? "gemini-4-neon-high" : codex.model,
       };
@@ -174,7 +175,11 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
       expect(restarted.canLaunch(runner)).toBe(false);
 
       time += 240_001;
-      readings(complete, 0);
+      if (kind === "claude")
+        readings(["weekly"], 0, {
+          idleWindows: [{ name: "short", usedPercent: 0 }],
+        });
+      else readings(complete, 0);
       await restarted.refreshBudgets(signal);
       expect(restarted.canLaunch(runner)).toBe(true);
       expect(openRunners(options).canLaunch(runner)).toBe(true);
@@ -183,8 +188,44 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
       time += 2_000;
       await restarted.refreshBudgets(signal);
       expect(restarted.canLaunch(runner)).toBe(false);
+      if (kind === "opencode") {
+        const path = storedLimits(options.config).fileOf(
+          runner,
+          options.unitSignIn.JIG_OPENCODE_KEY_FILE,
+        );
+        expect(existsSync(path)).toBe(true);
+        reportLimit(options.config, runner, time, resetsAtMs + 1);
+        expect(restarted.canLaunch(runner)).toBe(false);
+        time += 240_001;
+        await restarted.refreshBudgets(signal);
+        expect(existsSync(path)).toBe(false);
+        expect(restarted.canLaunch(runner)).toBe(false);
+      }
     },
   );
+
+  test("a recovered refusal keeps the minimum retry interval after a past provider reset", () => {
+    let time = nowMs;
+    const options = {
+      config: { harness: harness("exit 1"), runners: [codex] },
+      unitSignIn: {},
+      clock: { ...clock, now: () => time },
+      log: () => undefined,
+      changed: () => undefined,
+    };
+    const saved = openRunners(options).savedRefusal(codex)({
+      kind: "refused",
+      code: "budget-exhausted",
+      reason: "Account is spent",
+      retryAtMs: nowMs - 1,
+    });
+    const restarted = openRunners(options);
+    time += 1_000;
+    restarted.learnSaved(saved);
+    expect(restarted.canLaunch(codex)).toBe(false);
+    time = nowMs + 60_001;
+    expect(restarted.canLaunch(codex)).toBe(true);
+  });
 
   test("clear-limit clears only the named account with the dispatcher stopped", () => {
     const state = mkdtempSync(join(scratch, "clear-limit-"));

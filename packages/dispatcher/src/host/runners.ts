@@ -557,6 +557,14 @@ export function openRunners(options: RunnersOptions) {
     canLaunch(runner);
   }
 
+  function limitDeadline(nowMs: number, refusedAtMs: number, reset?: number) {
+    const untilMs = reset ?? refusedAtMs + UNKNOWN_MS;
+    return Math.min(
+      Math.max(isResetTime(untilMs) ? untilMs : 0, refusedAtMs + SHORTEST_MS),
+      nowMs + LONGEST_MS,
+    );
+  }
+
   function learnLimit(
     runner: Runner,
     reason: string,
@@ -566,12 +574,7 @@ export function openRunners(options: RunnersOptions) {
     const stamp = stampOf(runner, unitSignIn);
     const credential = signInFile(runner, unitSignIn);
     const nowMs = clock.now();
-    let untilMs = resetsAtMs ?? refusedAtMs + UNKNOWN_MS;
-    if (!isResetTime(untilMs)) untilMs = nowMs + SHORTEST_MS;
-    untilMs = Math.min(
-      Math.max(untilMs, refusedAtMs + SHORTEST_MS),
-      nowMs + LONGEST_MS,
-    );
+    const untilMs = limitDeadline(nowMs, refusedAtMs, resetsAtMs);
     const windows =
       resetsAtMs === undefined
         ? []
@@ -594,8 +597,17 @@ export function openRunners(options: RunnersOptions) {
   /** Whether to read the account when nothing starts on it. A sign-in that may
    * not read its usage is asked once, and again when its file changes. */
   function canRefreshBudget(runner: Runner): boolean {
-    if (runner.kind === "opencode")
-      return skips.get(runner)?.learned !== undefined;
+    if (runner.kind === "opencode") {
+      const stamp = stampOf(runner, unitSignIn);
+      const learned =
+        stamp === undefined
+          ? undefined
+          : limits?.learned(runner, signInFile(runner, unitSignIn), stamp);
+      return (
+        skips.get(runner)?.learned !== undefined ||
+        (learned?.untilMs ?? 0) > clock.now()
+      );
+    }
     if (!canTrackBudget(runner)) return false;
     if (
       runner.quotaSource ||
@@ -606,7 +618,8 @@ export function openRunners(options: RunnersOptions) {
     const last = unanswered.get(keyOf(runner));
     return (
       publishesLimit(runner) &&
-      runner.signIn !== undefined &&
+      (runner.signIn !== undefined ||
+        unitSignIn[CLAUDE_SIGN_IN] !== undefined) &&
       (last?.why !== "not-permitted" ||
         last.stamp !== stampOf(runner, unitSignIn))
     );
@@ -659,11 +672,19 @@ export function openRunners(options: RunnersOptions) {
   function learnSaved(saved: Refused) {
     const { runner: name, code, reason, retryAtMs, stamp, refusedAtMs } = saved;
     const runner = config.runners.find((each) => each.name === name);
-    if (!runner || retryAtMs === undefined || retryAtMs <= clock.now()) return;
+    if (!runner || retryAtMs === undefined) return;
     if (stamp === undefined || stamp !== stampOf(runner, unitSignIn)) return;
-    if (isResetTime(refusedAtMs ?? 0) && WHY[code] === "limit")
-      learnLimit(runner, reason, retryAtMs, refusedAtMs);
-    else learn(runner, { kind: "refused", code, reason, retryAtMs });
+    const nowMs = clock.now();
+    if (
+      refusedAtMs !== undefined &&
+      isResetTime(refusedAtMs) &&
+      WHY[code] === "limit"
+    ) {
+      if (limitDeadline(nowMs, refusedAtMs, retryAtMs) > nowMs)
+        learnLimit(runner, reason, retryAtMs, refusedAtMs);
+    } else if (retryAtMs > nowMs) {
+      learn(runner, { kind: "refused", code, reason, retryAtMs });
+    }
   }
 
   return {
