@@ -12,6 +12,7 @@ import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { collectionDeadlineMs } from "../../../../packages/harness/src/gc/deadline.ts";
 import { gcJobSpec } from "../../../../packages/harness/src/gc/job-spec.ts";
+import { recordFailedRun } from "../../../../packages/harness/src/gc/runner.ts";
 import { jobFiles } from "../../../../packages/harness/src/gc/scheduler/scheduler.ts";
 import { runInstall, setup } from "./integration-fixture.ts";
 
@@ -89,6 +90,42 @@ function refresh(
 }
 
 const onLinux = test.skipIf(process.platform !== "linux");
+
+onLinux(
+  "status JSON keeps the last run's public fields for a failed receipt",
+  () => {
+    const { f } = cronMachine();
+    const { receipt, path } = recordFailedRun(
+      { code: "configuration", reason: "machine file does not read" },
+      2,
+      { collect: false, receiptRoot: join(f.user, ".local/state/jig/gc") },
+    );
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        statusModule.replace("gc/status.ts", "main.ts"),
+        "status",
+        "--json",
+      ],
+      {
+        cwd: f.repo,
+        env: f.env,
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 30000,
+      },
+    );
+    expectSpawnExit(result, 0);
+    expect(JSON.parse(result.stdout.toString())[0].lastRun).toEqual({
+      runId: receipt.runId,
+      startedAt: receipt.startedAt,
+      completed: true,
+      exitStatus: 2,
+      path,
+    });
+  },
+);
 
 test("the collection deadline is the lock wait plus two hours", () => {
   const hours = (n: number) => n * 3600 * 1000;

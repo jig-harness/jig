@@ -31,16 +31,37 @@ function outcome(proof: Proof): ReceiptLine["outcome"] {
   if (proof.state === "dead") return "would-collect";
   return proof.state === "live" ? "refused" : proof.state;
 }
-/** The proof gc relies on is conservative when the kind's proof throws; `thrown` marks that the run must still end nonzero. */
+/** Keep the first cause of a nonzero collection exit alongside the resource lines. */
+function failCollection(
+  receipt: Receipt,
+  kind: CollectionKind,
+  code: string,
+  reason: string,
+): void {
+  receipt.exitStatus = 1;
+  receipt.failure ??= {
+    code,
+    kind: kind.name,
+    reason: `${kind.name}: ${reason}`,
+  };
+}
+/** The proof gc relies on is conservative when the kind's proof throws. */
 async function prove(
   kind: CollectionKind,
   resource: Resource,
-): Promise<Proof & { thrown?: true }> {
+  receipt: Receipt,
+): Promise<Proof> {
+  let proof: Proof;
   try {
-    return await kind.prove(resource);
+    proof = await kind.prove(resource);
   } catch (error) {
-    return { state: "unverified", reason: caught(error), thrown: true };
+    const reason = caught(error);
+    failCollection(receipt, kind, "thrown", reason);
+    return { state: "unverified", reason };
   }
+  if (proof.failing)
+    failCollection(receipt, kind, "proof-failed", proof.reason);
+  return proof;
 }
 /** The kind's inventory; what it throws (a platform error or a defect) fails it the same way. */
 async function inventory(kind: CollectionKind): Promise<Outcome<Resource[]>> {
@@ -72,14 +93,11 @@ async function collectResource(
   kind: CollectionKind,
   resource: Resource,
   line: ReceiptLine,
+  receipt: Receipt,
   persist: () => void,
-): Promise<{ thrown: boolean; failing: boolean }> {
-  let thrown = false;
-  let failing = false;
+): Promise<void> {
   await kind.exclusive(async () => {
-    const final = await prove(kind, resource);
-    thrown = final.thrown === true;
-    failing = final.failing === true;
+    const final = await prove(kind, resource, receipt);
     line.reason = final.reason;
     line.outcome = outcome(final);
     const details = mergedDetails(resource.details, final.details);
@@ -95,7 +113,6 @@ async function collectResource(
     const merged = mergedDetails(before, collected.details);
     if (merged !== undefined) line.details = merged;
   });
-  return { thrown, failing };
 }
 async function evaluate(
   kind: CollectionKind,
@@ -103,8 +120,7 @@ async function evaluate(
   receipt: Receipt,
   persist: () => void,
 ): Promise<void> {
-  const proof = await prove(kind, resource);
-  if (proof.thrown || proof.failing) receipt.exitStatus = 1;
+  const proof = await prove(kind, resource, receipt);
   const line: ReceiptLine = {
     kind: kind.name,
     ...scope(kind),
@@ -124,13 +140,13 @@ async function evaluate(
   )
     return;
   try {
-    const collected = await collectResource(kind, resource, line, persist);
-    if (collected.thrown || collected.failing) receipt.exitStatus = 1;
+    await collectResource(kind, resource, line, receipt, persist);
   } catch (error) {
     line.outcome = "failed";
     line.reason = caught(error);
   }
-  if (line.outcome === "failed") receipt.exitStatus = 1;
+  if (line.outcome === "failed")
+    failCollection(receipt, kind, "collection-failed", line.reason);
 }
 async function evaluateKind(
   kind: CollectionKind,
@@ -147,7 +163,7 @@ async function evaluateKind(
       outcome: "unverified",
       reason: listed.failure.reason,
     });
-    receipt.exitStatus = 1;
+    failCollection(receipt, kind, listed.failure.code, listed.failure.reason);
     return;
   }
   for (const resource of listed.value) {
