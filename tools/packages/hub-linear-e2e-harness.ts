@@ -100,6 +100,28 @@ for await (const line of rl) {
   return wrapperPath;
 }
 
+/** Runner checks for a test that does not depend on a runner's account limits. */
+export function stubRunners() {
+  return {
+    isUsable: () => true,
+    canLaunch: () => true,
+    ready: async () => ({}),
+    learn: () => undefined,
+    savedRefusal:
+      (runner: { readonly name: string }) =>
+      (said: {
+        readonly code: string;
+        readonly reason: string;
+        readonly retryAtMs?: number;
+      }) => ({
+        code: said.code,
+        reason: said.reason,
+        runner: runner.name,
+        ...(said.retryAtMs === undefined ? {} : { retryAtMs: said.retryAtMs }),
+      }),
+  };
+}
+
 /** A host that takes the offers of this world as in production. */
 export function openAttempts(
   world: Awaited<ReturnType<typeof openE2eWorld>>,
@@ -141,12 +163,7 @@ export function openAttempts(
       () => true,
       () => undefined,
     ),
-    {
-      isUsable: () => true,
-      canLaunch: () => true,
-      ready: async () => ({}),
-      learn: () => undefined,
-    } as never,
+    stubRunners() as never,
     shutdown.signal,
   );
   async function newestOffer() {
