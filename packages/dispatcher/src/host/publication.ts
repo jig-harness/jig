@@ -40,6 +40,7 @@ import {
   type ReleaseReason,
 } from "./hub.ts";
 import { pause } from "./lease.ts";
+import { askOpsCheck } from "./ops-check.ts";
 import {
   claimLinearIssue,
   observeLinearClaim,
@@ -205,18 +206,25 @@ export function hostEffects(
     effects: {
       /** While the hub takes the agent for running, it admits nothing else of
        * the attempt. It may have been away when the agent ended. */
-      async perform(lease, effect, handOver, beforeHandOver) {
+      async perform(lease, effect, handOver, beforeHandOver, beforeReserve) {
         const heard = () =>
           ledger
             .history(lease.workId, lease.attempt)
             .every(({ slot, reported }) => slot !== "launch" || reported);
         if (!heard()) await recover();
         return heard()
-          ? await ledger.perform(lease, effect, handOver, beforeHandOver)
+          ? await ledger.perform(
+              lease,
+              effect,
+              handOver,
+              beforeHandOver,
+              beforeReserve,
+            )
           : { state: "not-started", code: "hub-unreachable", reported: false };
       },
     },
     report,
+    askOpsCheck: askOpsCheck(config),
     dashboardDecision: (prepared) => decisions.get(keyOf(prepared)),
     now,
     sleep,

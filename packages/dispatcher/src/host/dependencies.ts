@@ -80,9 +80,9 @@ export function removeTree(path: string): void {
   }
 }
 
-/** The arguments that run a shell command, with no variable of this process. */
+/** The arguments that run a program, with no variable of this process. */
 const isolated = (
-  command: string,
+  command: readonly string[],
   workspace: string,
   home: string,
   way: string,
@@ -100,7 +100,7 @@ const isolated = (
   ...["--setenv", "PATH", programs.join(":")],
   // Away from the worktree, whose settings could load code into the runtime.
   ...["--chdir", "/", "--", RUNTIME, "--config=/dev/null", "--no-env-file"],
-  ...["--no-install", "-e", RELAY, WAY, workspace, "/bin/sh", "-c", command],
+  ...["--no-install", "-e", RELAY, WAY, workspace, ...command],
 ];
 
 /** The last lines of what a command printed, as a journal can hold them. */
@@ -117,8 +117,13 @@ const missingProgram = (said: string): string | undefined =>
   /^(?:.*: )?(\S+): (?:command )?not found$/m.exec(said)?.[1] ??
   /: command not found: (\S+)$/m.exec(said)?.[1];
 
-/** Run bubblewrap to its end, and return its exit code and its last lines. */
-async function runIsolated(args: readonly string[], signal: AbortSignal) {
+/** Run bubblewrap to its end, and return its exit code and its last lines.
+ * `onStdout` gets what it prints on standard output. */
+async function runIsolated(
+  args: readonly string[],
+  signal: AbortSignal,
+  onStdout?: (chunk: Buffer) => void,
+) {
   if (signal.aborted) return { code: null, said: "" };
   const child = spawn("/usr/bin/bwrap", args, {
     // What is inside can read the variables bubblewrap itself started with.
@@ -129,7 +134,7 @@ async function runIsolated(args: readonly string[], signal: AbortSignal) {
   const keep = (chunk: Buffer) => {
     printed = Buffer.concat([printed, chunk]).subarray(-SAID_BYTES);
   };
-  child.stdout.on("data", keep);
+  child.stdout.on("data", onStdout ?? keep);
   child.stderr.on("data", keep);
   const { promise, resolve } = Promise.withResolvers<number | null>();
   child.on("error", (error) => {
@@ -235,7 +240,13 @@ export async function prepareWorkspace(
     using gateway = await openWay([...registriesOf(setup.lockfiles), ...added]);
     for (const { command, name } of steps) {
       const { code, said } = await runIsolated(
-        isolated(command, workspace, home, gateway.path, programs),
+        isolated(
+          ["/bin/sh", "-c", command],
+          workspace,
+          home,
+          gateway.path,
+          programs,
+        ),
         ended,
       );
       // Only what this step asked for: an earlier one may have got past a 403.
@@ -270,4 +281,36 @@ export async function prepareWorkspace(
       // It goes with the attempt, whose end reports what it cannot remove.
     }
   }
+}
+
+/** Run one program in a prepared `workspace`, in the isolation of its setup
+ * and without a way to any registry. `said` is the end of its standard error. */
+export async function runInWorkspace(
+  root: string,
+  workspace: string,
+  command: readonly string[],
+  signal: AbortSignal,
+  maxOutputBytes: number,
+) {
+  const home = join(root, HOME);
+  mkdirSync(home, { mode: 0o700, recursive: true });
+  const ended = new AbortController();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  using gateway = await openWay([]);
+  const { code, said } = await runIsolated(
+    isolated(command, workspace, home, gateway.path, PROGRAMS),
+    AbortSignal.any([signal, ended.signal]),
+    (chunk) => {
+      size += chunk.byteLength;
+      if (size > maxOutputBytes) ended.abort();
+      else chunks.push(chunk);
+    },
+  );
+  return {
+    code,
+    said,
+    stdout: Buffer.concat(chunks).toString("utf8"),
+    isTooLong: size > maxOutputBytes,
+  };
 }

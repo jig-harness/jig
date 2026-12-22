@@ -271,9 +271,10 @@ function summaryOf(
   claim: PublicationClaim,
   end: Exclude<Ended, Asked>,
 ): string {
-  const written = (end.written ?? []).map(({ action, url }) =>
-    url ? `${WROTE[action]} ${url}` : WROTE[action],
-  );
+  const written = (end.written ?? []).map(({ action, url, parkedIn }) => {
+    const what = parkedIn ? `Left open in ${parkedIn}` : WROTE[action];
+    return url ? `${what} ${url}` : what;
+  });
   if (end.state !== "published")
     return [...written, end.reason].join("\n").slice(0, 1_024);
   const { pullRequest, undone, leftOut = [] } = end;

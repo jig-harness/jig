@@ -38,6 +38,7 @@ import { ISSUE, openWork, PULL, storeWork } from "./hub-work-fixture.ts";
 import {
   HEAD,
   BASE,
+  CLOSES_NOTHING,
   EVIDENCE,
   mergeTerms,
   keep,
@@ -672,8 +673,7 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
     isDraft: false,
     mergeable: "MERGEABLE",
     mergeStateStatus: "CLEAN",
-    labels: connection,
-    reviewThreads: { ...connection, totalCount: 0 },
+    ...CLOSES_NOTHING,
     baseRef: { target: { oid: BASE, file: { object: policy } } },
     headRef: { target: { oid: HEAD, statusCheckRollup: null } },
   };

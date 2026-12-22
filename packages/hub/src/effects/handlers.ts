@@ -19,6 +19,7 @@ import { reply } from "../identity/joins.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { StorageRefusal } from "../storage/connection.ts";
+import { pullRepositoryId } from "../storage/repo-hold-labels.ts";
 
 /** A reservation lives a minute, and its effect then has a minute to show. */
 const EVIDENCE_MS = 120_000;
@@ -194,6 +195,15 @@ export function effectHandlers(
         payload.target.bindingAuthorityGeneration !== host.authorityGeneration
       )
         throw new RequestRefusal("invalid-request");
+      const { target } = payload;
+      const repo = pullRepositoryId(payload.workId);
+      const authorizedParking =
+        "action" in target &&
+        target.action === "park-issue" &&
+        target.sourceInstanceId === "github.com" &&
+        repo
+          ? await context.githubParking?.(repo, enrollment.scope.repositories)
+          : undefined;
       const result = await hub.reserveEffect(
         {
           ...host,
@@ -203,6 +213,7 @@ export function effectHandlers(
           evidenceDeadlineAtMs: host.nowMs + EVIDENCE_MS,
         },
         dashboardApprovalHosts,
+        authorizedParking,
       );
       if (!result.ok) return refused(message, payload, result.code);
       const { workId, attempt, effectKind } = payload;

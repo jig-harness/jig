@@ -72,7 +72,6 @@ import {
 } from "../../../../../plugin/shared/drive/pr-conventions.ts";
 import {
   findCodeowners,
-  issueLinkLine,
   listNativeStacks,
   listOpenPulls,
   OPEN_PULLS_LIMIT,
@@ -99,12 +98,16 @@ import {
 } from "./lib/change-size.ts";
 import { prDiffContext, type Signal } from "./lib/pr-diff-context.ts";
 import {
-  formatPrBodyLines,
   type PlannedPrBody,
   readBasePrBodyGuidance,
 } from "./lib/pr-instructions.ts";
 import { lookup } from "../../../../../plugin/shared/rule-matcher.ts";
-import { linkKeyFor } from "./lib/link-key.ts";
+import { plannedIssueLink } from "./lib/link-key.ts";
+import {
+  formatOpenPlan,
+  PR_PLACEHOLDER,
+  shellQuote,
+} from "./lib/pr-plan-format.ts";
 import { trackerConfigFrom } from "../../../../../plugin/shared/tracker/config.ts";
 import {
   ANY_TEAM_KEY,
@@ -112,8 +115,7 @@ import {
   issueKeysOf,
 } from "../../../../../plugin/shared/tracker/keys.ts";
 
-/** Stands for the URL `gh pr create` prints for the new pull request. */
-const PR_PLACEHOLDER = "<PR URL>";
+export { shellQuote };
 
 const USAGE = [
   "usage: jig skill do-item pr-plan branch --issue <KEY> --title <issue title> [--issue-json <file>] [--json]",
@@ -146,7 +148,7 @@ class Refusal extends Error {
   }
 }
 
-interface OpenPlan {
+export interface OpenPlan {
   /** The git remote the branch is pushed to: `repository.remote`, else `origin`. */
   remote: string;
   base: string;
@@ -460,17 +462,6 @@ function planTitle(
   };
 }
 
-/** The title line of the plan. */
-function titleLine(title: OpenPlan["title"]): string {
-  const what =
-    title.format === "conventional"
-      ? "Conventional Commits, type(scope): summary"
-      : title.format === "pattern"
-        ? (title.rendered ?? title.pattern ?? "a title pattern")
-        : "free-form";
-  return `title:       ${what} (${title.source})`;
-}
-
 async function buildOpenPlan(opts: {
   root: string;
   policy: PrPolicy;
@@ -673,7 +664,7 @@ async function buildOpenPlan(opts: {
       issueLink:
         issue === null
           ? null
-          : issueLinkLine(policy.issueLink, linkKeyFor(root, issue)),
+          : plannedIssueLink(root, issue, policy.issueLink, opts.issueJson),
     },
     size: {
       changedLines,
@@ -686,52 +677,6 @@ async function buildOpenPlan(opts: {
     signals,
     warnings,
   };
-}
-
-/** One argument as POSIX shell text, so a printed command runs as planned. */
-export function shellQuote(arg: string): string {
-  if (arg === PR_PLACEHOLDER || /^[\w@%+=:,./-]+$/.test(arg)) return arg;
-  return `'${arg.replaceAll("'", `'\\''`)}'`;
-}
-
-/** Each added label and reviewer with where it came from. */
-function signalLines(signals: OpenPlan["signals"]): string[] {
-  return [
-    ...signals.labels.map((l) => `label:       ${l.value} (${l.from})`),
-    ...signals.reviewers.map((r) => `reviewer:    ${r.value} (${r.from})`),
-  ];
-}
-
-/** The plan as the lines a person or agent reads. */
-function formatOpenPlan(plan: OpenPlan): string {
-  const lines: string[] = [];
-  const stack =
-    plan.stack.on === null
-      ? `not stacked (pull_requests.stacking: ${plan.stack.mode})`
-      : `layer ${plan.stack.depth} of a ${plan.stack.mode} stack on ${plan.stack.on.branch} (#${plan.stack.on.pr})${plan.stack.maxDepth === null ? "" : `, at most ${plan.stack.maxDepth}`}`;
-  lines.push(
-    `base:        ${plan.base} (${plan.base === plan.trunk ? "" : `lands on ${plan.trunk}, `}${plan.baseSource})`,
-  );
-  lines.push(`stack:       ${stack}`);
-  lines.push(`remote:      ${plan.remote}`);
-  lines.push(`open as:     ${plan.openAs.value} (${plan.openAs.source})`);
-  lines.push(
-    `create:      gh pr create ${plan.createArgs.map(shellQuote).join(" ")} --title <title> --body-file <body>`,
-  );
-  for (const cmd of plan.afterCreate)
-    lines.push(`then:        ${cmd.map(shellQuote).join(" ")}`);
-  lines.push(titleLine(plan.title));
-  lines.push(...formatPrBodyLines(plan.body));
-  lines.push(
-    `size:        ${plan.size.changedLines} changed lines${plan.size.budget === null ? "" : ` of ${plan.size.budget}`}${plan.size.acceptedReason === null ? "" : ` (over budget, accepted: ${plan.size.acceptedReason})`}${uncountedNote(plan.size.uncounted)}`,
-  );
-  lines.push(...signalLines(plan.signals));
-  if (plan.codeowners !== null)
-    lines.push(
-      `codeowners:  ${plan.codeowners} (GitHub requests the reviewers)`,
-    );
-  for (const w of plan.warnings) lines.push(`warning:     ${w}`);
-  return lines.join("\n");
 }
 
 /** Ends the command with `code`, `message` on stderr. */
@@ -855,6 +800,9 @@ function readIssueJsonFor(
 /** What the plan reads of the issue JSON: its labels and its title. */
 interface IssueJson {
   labels: string[];
+  body: string;
+  labelsIncomplete: boolean;
+  bodyIncomplete: boolean;
   /** `null` when the JSON has no title. */
   title: string | null;
   /** The issue's key as the JSON carries it; `null` when it has none. */
@@ -880,8 +828,12 @@ function readIssueJson(
   }
   const labels = issueLabelsOf(data, file, issue, labelsRequired);
   const title = isRecord(data) ? data.title : undefined;
+  const body = isRecord(data) ? data.description : undefined;
   return {
     labels,
+    body: typeof body === "string" ? body : "",
+    bodyIncomplete: typeof body !== "string",
+    labelsIncomplete: isRecord(data) && !Array.isArray(data.labels),
     title: typeof title === "string" && title.trim() !== "" ? title : null,
     identifier:
       isRecord(data) && typeof data.identifier === "string"

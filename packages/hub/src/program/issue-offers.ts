@@ -75,6 +75,34 @@ export const OFFER_MS = 600_000;
 export const repoName = ({ owner, name }: GithubRepository) =>
   `${owner}/${name}`.toLowerCase();
 
+/** Reads the policy only for a repository within the enrolled host's scope. */
+export function githubParkingFor(issueSource: IssueSource | undefined) {
+  return async (repositoryId: string, scope: readonly string[]) => {
+    const repository = issueSource?.repositories.find(
+      (one) =>
+        one.repositoryId === repositoryId && scope.includes(repoName(one)),
+    );
+    if (!issueSource || !repository) return undefined;
+    const base = await issueSource.reader.base(
+      repository,
+      AbortSignal.timeout(10_000),
+    );
+    if (!base.ok || !base.value.githubParking) return undefined;
+    const { githubParking, holdLabels } = base.value;
+    const protectedLabels = [
+      ...(holdLabels ?? []),
+      issueSource.pickupLabel,
+    ].map((label) => label?.toLowerCase());
+    if (
+      [githubParking.targetState, ...githubParking.removeLabels].some((label) =>
+        protectedLabels.includes(label.toLowerCase()),
+      )
+    )
+      return undefined;
+    return githubParking;
+  };
+}
+
 export const repositorySubject = (
   { forgeId }: Pick<IssueSource, "forgeId">,
   { ownerId, repositoryId }: GithubRepository,

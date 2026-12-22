@@ -491,7 +491,7 @@ steps a single issue gets after its pull request merges, not only the first.
      closed (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker post-merge`).
      Move it with `--post-merge`:
      `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker transition "<KEY>" <state> --post-merge`;
-     a refusal (exit 3) leaves the issue where it is, for a person.
+     a refusal (exit 3) leaves the issue where it is, for a person; with `moveTo: "ops_pending"`, move it there and comment `refused` and `steps`.
    - **Closing comment**: the merge commit, and the pull request's
      `## Out-of-tree follow-ups` items for that issue as unchecked boxes;
      for an issue left short of `done`, the policy's `closing` sentence on

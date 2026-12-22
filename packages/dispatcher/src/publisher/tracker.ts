@@ -2,9 +2,10 @@
 // follows, what carries a mark, a new comment or issue, and closing an issue.
 import { issueOfBranch } from "@jig/protocol/attempt-branch";
 import { githubApi, object } from "./forge.ts";
-import { person, Unanswered } from "./problem.ts";
+import { person, StateStays, Unanswered } from "./problem.ts";
 
 const PAGE = 100;
+const PARK_MS = 20_000;
 
 /** A tracker record found or written at the destination. */
 export interface ObservedWrite {
@@ -28,13 +29,67 @@ const observed = (shown: Json): ObservedWrite => ({
   ...(typeof shown.html_url === "string" ? { url: shown.html_url } : {}),
 });
 
+/** What a finished issue's state is called here. */
+const CLOSED = "closed";
+
+/** GitHub compares label names in any case. */
+const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+export const labelsOf = ({ labels }: Json): string[] =>
+  Array.isArray(labels)
+    ? labels.flatMap((label) => {
+        const name = typeof label === "string" ? label : object(label).name;
+        return typeof name === "string" ? [name] : [];
+      })
+    : [];
+
+/** The old state labels that still need to be removed. */
+export function remainingStateLabels(
+  labels: readonly string[],
+  target: string,
+  replaces: readonly string[],
+): string[] {
+  return labels.filter(
+    (label) =>
+      !isSame(label, target) && replaces.some((name) => isSame(name, label)),
+  );
+}
+
 /** How many commits GitHub counts in a pull request, if it says so. */
-export const commitsOf = ({
+const commitsOf = ({
   commits,
 }: Readonly<Record<string, unknown>>): number | undefined =>
   typeof commits === "number" && Number.isSafeInteger(commits) && commits >= 0
     ? commits
     : undefined;
+
+/** Reads the merge from the forge and maps its branch back to a tracker item. */
+export function githubMergeReader(
+  { ask, readable }: ReturnType<typeof githubApi>,
+  issueFor: (branch: string | undefined) => string | undefined,
+  missing: "merge-not-found" | "linear-merge-not-found",
+) {
+  return async (prNumber: number, mergeSha: string) => {
+    const pull = object(readable(await ask(`/pulls/${prNumber}`)));
+    const branch = object(pull.head).ref;
+    const baseBranch = object(pull.base).ref;
+    const issue = issueFor(typeof branch === "string" ? branch : undefined);
+    if (
+      !issue ||
+      pull.merged !== true ||
+      pull.merge_commit_sha !== mergeSha ||
+      typeof baseBranch !== "string"
+    )
+      throw person(missing);
+    return {
+      issue,
+      baseBranch,
+      text: typeof pull.body === "string" ? pull.body : "",
+      mergedAtMs: momentOf(pull.merged_at),
+      commits: commitsOf(pull),
+    };
+  };
+}
 
 /** `takenFor` is the issue of a pull request that an owner handed over, or that
  * pull request itself when it has none. No branch of it names one. */
@@ -44,7 +99,8 @@ export function githubTracker(
   token: () => string,
   takenFor?: string,
 ) {
-  const { ask, readable } = githubApi(api, repo, token);
+  const forge = githubApi(api, repo, token);
+  const { ask, readable } = forge;
 
   /** The first entry that carries the mark, from a list that has several
    * pages. `isOver` says that no later entry can. */
@@ -82,40 +138,110 @@ export function githubTracker(
     throw new Unanswered(`GitHub answered ${status} to the issue`);
   }
 
-  async function issue(number: string) {
-    const shown = object(readable(await ask(`/issues/${number}`)));
+  async function issue(
+    number: string,
+    targetState?: string,
+    signal?: AbortSignal,
+  ) {
+    const shown = object(
+      readable(await ask(`/issues/${number}`, undefined, "GET", signal)),
+    );
     if (
       String(shown.number) !== number ||
       (shown.pull_request && number !== takenFor)
     )
       throw person("issue-missing");
-    return { ...observed(shown), isClosed: shown.state === "closed" };
+    const labels = labelsOf(shown);
+    const isClosed = shown.state === "closed";
+    return {
+      ...observed(shown),
+      isClosed,
+      labels,
+      body: typeof shown.body === "string" ? shown.body : "",
+      // GitHub shows an empty description as null.
+      ...(typeof shown.body === "string" || shown.body === null
+        ? {}
+        : { bodyIncomplete: true }),
+      ...(targetState === undefined || targetState === CLOSED
+        ? {}
+        : {
+            inTargetState:
+              !isClosed && labels.some((name) => isSame(name, targetState)),
+          }),
+    };
+  }
+
+  /** Leave an open issue in the state that the label `state` stands for, and
+   * take the labels of the states it `replaces` away. */
+  async function park(
+    number: string,
+    state: string,
+    replaces: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<Written> {
+    const deadline = AbortSignal.timeout(PARK_MS);
+    const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const before = await issue(number, state, stop);
+    if (before.isClosed)
+      throw new StateStays(
+        "The issue was closed meanwhile, so it stays closed",
+      );
+
+    // Stop before each mutation. Once sent, wait for its answer within the
+    // overall deadline, even when the lease ends.
+    const maySend = () => {
+      if (stop.aborted) throw new Unanswered("The parking move was stopped");
+    };
+    if (!before.inTargetState) {
+      maySend();
+      const added = await ask(
+        `/issues/${number}/labels`,
+        { labels: [state] },
+        "POST",
+        deadline,
+      );
+      if (added.status >= 400 && added.status < 500 && added.status !== 408)
+        return { refused: added.status };
+      if (added.status !== 200)
+        throw new Unanswered(`GitHub answered ${added.status} to the label`);
+    }
+
+    for (const name of remainingStateLabels(before.labels, state, replaces)) {
+      maySend();
+      const removed = await ask(
+        `/issues/${number}/labels/${encodeURIComponent(name)}`,
+        undefined,
+        "DELETE",
+        deadline,
+      );
+      if (
+        removed.status !== 200 &&
+        removed.status !== 204 &&
+        removed.status !== 404
+      )
+        throw new Unanswered(
+          `GitHub answered ${removed.status} to label removal`,
+        );
+    }
+    const shown = await issue(number, state, stop);
+    if (
+      !shown.inTargetState ||
+      remainingStateLabels(shown.labels, state, replaces).length
+    )
+      throw new Unanswered("GitHub has not confirmed the parking move");
+    return shown;
   }
 
   return {
-    /** The merge as GitHub shows it, and the issue it was made for. */
-    async merge(prNumber: number, mergeSha: string) {
-      const pull = object(readable(await ask(`/pulls/${prNumber}`)));
-      const branch = object(pull.head).ref;
-      const baseBranch = object(pull.base).ref;
-      const number =
-        takenFor ??
-        (typeof branch === "string" ? issueOfBranch(branch) : undefined);
-      if (
-        pull.merged !== true ||
-        pull.merge_commit_sha !== mergeSha ||
-        !number ||
-        typeof baseBranch !== "string"
-      )
-        throw person("merge-not-found");
-      return {
-        issue: number,
-        baseBranch,
-        text: typeof pull.body === "string" ? pull.body : "",
-        mergedAtMs: momentOf(pull.merged_at),
-        commits: commitsOf(pull),
-      };
-    },
+    park,
+    canPark: async (number: string, _state: string) =>
+      !(await issue(number)).isClosed,
+
+    merge: githubMergeReader(
+      forge,
+      (branch) => takenFor ?? (branch && issueOfBranch(branch)),
+      "merge-not-found",
+    ),
 
     issue,
 

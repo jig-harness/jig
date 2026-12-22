@@ -13,7 +13,7 @@ import {
   layeredConfig,
   withSource,
 } from "../../../../../plugin/shared/consumer.ts";
-import { splitCommandWords } from "../command-words.ts";
+import { splitCommandWords } from "../../../../../plugin/shared/command-words.ts";
 import { DEFAULT_REFLECTION_TIMEOUT_SEC } from "../../../../../plugin/shared/repo-commands.ts";
 import {
   isMapping,

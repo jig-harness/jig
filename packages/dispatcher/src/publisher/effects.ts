@@ -81,7 +81,16 @@ export type TrackerTarget = {
       readonly titleDigest: string;
       readonly bodyDigest: string;
     }
-  | { readonly action: "comment"; readonly bodyDigest: string }
+  | {
+      readonly action: "comment" | "operator-comment";
+      readonly bodyDigest: string;
+    }
+  | {
+      readonly action: "park-issue";
+      readonly targetState: string;
+      readonly removeLabels: string[];
+      readonly bodyDigest: string;
+    }
   | {
       readonly action: "state-transition";
       readonly targetState: string;
@@ -122,5 +131,6 @@ export interface PublisherEffects {
     effect: PublishEffect,
     handOver: () => Promise<HandedOver>,
     beforeHandOver?: () => Promise<void>,
+    beforeReserve?: () => Promise<void>,
   ): Promise<EffectOutcome>;
 }

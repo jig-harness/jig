@@ -1,29 +1,72 @@
 /**
- * The check that an operator's step after a merge is complete, for a child
- * waiting on one. Jig keeps no ledger of such steps: a repository that has
- * one declares `plan_epic.ops_check_command`, and the planner asks it.
+ * The check that an issue's operator steps after a merge are complete. Jig
+ * keeps no ledger of such steps: a repository that has one declares
+ * `plan_epic.ops_check_command`. The planner asks it about a child waiting on
+ * such a step, and everything that closes a merged issue asks it first
+ * (`operator-steps.ts`).
  *
- * The command runs without a shell, gets the child's key as its one
+ * The command runs without a shell, gets the issue's key as its one
  * argument, runs for a bounded time and prints one JSON line:
  * `{"complete": true|false, "evidence": "<text>"}`. Only `complete: true`
- * with evidence lets the planner propose the child's closure. Any other
- * answer (`false`, an empty or malformed line, a non-zero exit, a timeout, a
- * command that cannot start) keeps the child open and is reported. Without
- * the command, such a child is never closed by the planner.
+ * with evidence lets the issue close. Any other answer (`false`, an empty or
+ * malformed line, a non-zero exit, a timeout, a command that cannot start)
+ * keeps it open and is reported. Without the command, the planner never
+ * closes a waiting child.
  */
 
-import { run } from "../../../../../../plugin/shared/proc.ts";
-import type {
-  RunOptions,
-  RunResult,
-} from "../../../../../../plugin/shared/proc.ts";
+import { splitCommandWords } from "./command-words.ts";
+import { isRecord } from "./guards.ts";
+import { failed, ok, type Outcome } from "./outcome.ts";
+import type { RunOptions, RunResult } from "./proc.ts";
 import {
   OPS_CHECK_TIMEOUT_SEC,
   REPO_COMMAND_MAX_OUTPUT_BYTES,
-} from "../../../../../../plugin/shared/repo-commands.ts";
-import { isRecord, type OpsCheck } from "./model.ts";
+} from "./repo-commands.ts";
 
 export { OPS_CHECK_TIMEOUT_SEC };
+
+/** What a repository's `plan_epic.ops_check_command` answered for one issue. */
+export type OpsCheck =
+  | { status: "complete"; evidence: string }
+  | { status: "incomplete"; evidence: string | null }
+  | { status: "unchecked"; reason: string };
+
+/** The words of `plan_epic.ops_check_command`, from a command line or a list of words; `null` when it is not set. */
+export function opsCheckWords(
+  command: unknown,
+): Outcome<string[] | null, "invalid"> {
+  const field = "plan_epic.ops_check_command";
+  if (command === undefined || command === null) return ok(null);
+  let words: string[];
+  if (typeof command === "string") {
+    const split = splitCommandWords(command);
+    if (!split.ok)
+      return failed("invalid", `${field} has an ${split.failure.reason}`);
+    words = split.value;
+  } else if (
+    Array.isArray(command) &&
+    command.every((w) => typeof w === "string")
+  )
+    words = command as string[];
+  else
+    return failed(
+      "invalid",
+      `${field} must be a command line or a list of words`,
+    );
+  return words.length === 0
+    ? failed("invalid", `${field} must name a program`)
+    : ok(words);
+}
+
+/** Reads the command from the repository's plan_epic section. */
+export function opsCheckFrom(
+  section: unknown,
+): Outcome<string[] | null, "invalid"> {
+  if (section === undefined || section === null) return ok(null);
+  if (!isRecord(section))
+    return failed("invalid", "plan_epic must be a mapping");
+  return opsCheckWords(section.ops_check_command);
+}
 
 export type OpsRunner = (
   argv: string[],
@@ -133,11 +176,11 @@ function answerOf(stdout: string): OpsCheck {
   return answerFrom(answer);
 }
 
-/** The check's answer for one child; never throws. */
+/** The check's answer for one issue; never throws. */
 export async function runOpsCheck(
   command: readonly string[],
   key: string,
-  runner: OpsRunner = run,
+  runner: OpsRunner,
 ): Promise<OpsCheck> {
   if (command.length === 0) return unchecked("the ops check command is empty");
   let result: RunResult;

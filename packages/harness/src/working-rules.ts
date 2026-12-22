@@ -2,7 +2,7 @@
 // which part of the named procedure is its own, and what a proposal needs
 // before another program may publish it. It names no repository's files but
 // the instruction files agents commonly read, and no repository's commands.
-import { formatPrGuidance } from "./pr-guidance.ts";
+import { formatPrGuidance, NEVER_CLOSED_BY_MERGE } from "./pr-guidance.ts";
 import type { PromptPlaces } from "./prompt.ts";
 import type { Order, OrderName } from "./protocol.ts";
 import { durationWords } from "./shared/session-deadline.ts";
@@ -125,7 +125,7 @@ function workSteps(
         "Add a change note where the repository's instructions ask for one for this kind of change, in the form they describe.",
         CHECKS,
         REVIEW,
-        `${HONEST} This goes into the pull request's text, which follows the repository's conventions for a title and description, ${pickupIssueSentence(issueLink)} and tells a reviewer what changed and why, what was run, and what is left to do outside this change.`,
+        `${HONEST} This goes into the pull request's text, which follows the repository's conventions for a title and description, ${pickupIssueSentence(issueLink)} and tells a reviewer what changed and why, what was run, and what is left to do outside this change.${issueLink === "none" || issueLink === "refs" ? "" : ` ${NEVER_CLOSED_BY_MERGE}`}`,
       ];
     case "ci.repair":
       return [

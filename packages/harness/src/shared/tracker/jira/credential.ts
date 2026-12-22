@@ -29,7 +29,7 @@
 
 import { homedir } from "node:os";
 
-import { splitCommandWords } from "../../command-words.ts";
+import { splitCommandWords } from "../../../../../../plugin/shared/command-words.ts";
 import {
   failed,
   ok,
