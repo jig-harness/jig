@@ -67,13 +67,15 @@ export function publicationLinks(db: Queries, workIds: readonly string[]) {
         AND e.revision=(SELECT MAX(n.revision) FROM event_record AS n
           WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
     ), requested_pulls AS MATERIALIZED (
-      SELECT * FROM requested WHERE kind='pull'
+      SELECT *, 'repo:' || json_array(forge,repo) AS partition_key,
+        json_array('pull',CAST(number AS INTEGER)) AS item_key
+      FROM requested WHERE kind='pull'
     ), proven AS MATERIALIZED (
       SELECT e.rowid AS effect_row,e.work_id,e.p,e.attempt_no,${openedPullNumber} AS number
       FROM effect AS e WHERE ${openedPullEffect}
     ), matching AS (
-      SELECT r.id,r.kind,e.effect_row
-      FROM proven AS e JOIN requested AS r ON r.id=e.work_id AND r.kind<>'pull'
+      SELECT e.work_id AS id,'issue' AS kind,e.effect_row
+      FROM proven AS e WHERE e.work_id IN (SELECT id FROM requested WHERE kind='issue')
       UNION ALL
       SELECT r.id,r.kind,e.effect_row
       FROM proven AS e JOIN requested_pulls AS r ON r.number=e.number
@@ -93,10 +95,11 @@ export function publicationLinks(db: Queries, workIds: readonly string[]) {
       NULL AS taken_p,NULL AS taken_item,${agentRunFields},0 AS taken_order,opened.attempt_no AS attempt_no
     FROM opened LEFT JOIN effect ON effect.rowid=opened.launch
     UNION ALL
+    SELECT t.binding,t.issue,NULL,NULL,t.repo,NULL,NULL,t.p,t.entity,NULL,NULL,NULL,1,0
+    FROM taken AS t WHERE t.binding IN (SELECT id FROM requested WHERE kind='issue')
+    UNION ALL
     SELECT r.id,t.issue,NULL,NULL,t.repo,NULL,NULL,t.p,t.entity,NULL,NULL,NULL,1,0
-    FROM taken AS t JOIN requested AS r ON
-      (r.kind<>'pull' AND r.id=t.binding) OR (r.kind='pull' AND
-        t.p='repo:' || json_array(r.forge,r.repo) AND t.entity=json_array('pull',CAST(r.number AS INTEGER)))
+    FROM taken AS t JOIN requested_pulls AS r ON t.p=r.partition_key AND t.entity=r.item_key
     ORDER BY taken_order,taken_p,taken_item,work_id,attempt_no`);
   const byWork = new Map<string, Link[]>();
   for (const row of rows) {
