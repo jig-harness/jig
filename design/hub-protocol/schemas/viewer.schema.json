@@ -2227,6 +2227,10 @@
               },
               "maxItems": 200
             },
+            "inboxReplaced": {
+              "type": "boolean",
+              "const": true
+            },
             "healthDelta": {
               "$ref": "#/$defs/viewerHealthSummary"
             },

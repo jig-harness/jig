@@ -682,3 +682,48 @@ test("human-blocked merges appear in Inbox while automatic checks and repairs do
     }),
   ]);
 });
+
+test("after a restart a client that takes a whole Inbox goes on from its cursor", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const keepReady = (prNumber: number) =>
+    keepPull(
+      hub,
+      scratch.clock.now(),
+      { coverage: "complete", events: [] },
+      readyPull(prNumber),
+    );
+  await keepReady(8);
+  const { cursor, inbox } = await snapshot(hub);
+  expect(inbox).toHaveLength(1);
+  scratch.advance(1000);
+  await keepReady(9);
+  await hub.restart();
+
+  // A client that did not ask starts over, as before.
+  const plain = await changes(hub, cursor);
+  expect(plain).toMatchObject({
+    reset: true,
+    scopeInvalidation: { reason: "cursor-expired" },
+  });
+  expect(plain).not.toHaveProperty("inboxReplaced");
+
+  const asking = { ...asAlice, "x-jig-inbox-replaced": "1" };
+  const whole = await changes(hub, cursor, asking);
+  expect(whole.reset).toBeUndefined();
+  expect(whole.inboxReplaced).toBe(true);
+  expect(whole.inboxUpdates?.map(({ workId }) => workId).sort()).toEqual([
+    `pull:${FORGE}:${WIDGETS.repositoryId}:8`,
+    `pull:${FORGE}:${WIDGETS.repositoryId}:9`,
+  ]);
+  assert(whole.cursor);
+
+  // From here on the Hub knows the Inbox again and sends only what changed.
+  scratch.advance(1000);
+  await keepReady(10);
+  const next = await changes(hub, whole.cursor, asking);
+  expect(next).not.toHaveProperty("inboxReplaced");
+  expect(next.inboxUpdates?.map(({ workId }) => workId)).toEqual([
+    `pull:${FORGE}:${WIDGETS.repositoryId}:10`,
+  ]);
+});
