@@ -334,6 +334,7 @@ export class ViewerProtocol {
       "x-jig-inbox-replaced": "1",
       "x-jig-work-run-facts": "1",
       "x-jig-work-attempt-contact": "1",
+      "x-jig-attempt-decline": "1",
       "x-jig-merge-wait-reason": "1",
       [ROUND_READS_HEADER]: "1",
       "content-type": "application/json",

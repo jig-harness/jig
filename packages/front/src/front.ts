@@ -73,6 +73,7 @@ const PASSED = [
   "x-jig-round-reads",
   "x-jig-relay-shell",
   "x-jig-work-attempt-contact",
+  "x-jig-attempt-decline",
   "x-jig-work-ran-on",
   "x-jig-work-rounds",
   "x-jig-work-run-facts",
