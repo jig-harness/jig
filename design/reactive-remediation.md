@@ -87,7 +87,7 @@ signals enrolled hosts when watched workflow state moves.
   or `repository_dispatch`). Pull-request checks remain on `pull:<number>`
   targets.
 - **References-only world-view facts.** Store each watched workflow's run facts
-  in its repository [partition](../GLOSSARY.md#partition-hub)
+  in its repository [partition](../GLOSSARY.md#hub-partition)
   (`repo:<owner>/<name>`) under target key `workflow:<workflowId>:<branch>`,
   keeping a bounded window of recent runs aged out on the world view's 7-day
   retention rule. Stored facts carry references and metadata only: `workflowId`,
