@@ -299,11 +299,12 @@ export function hasQuotaRoom(
     seen.readAtMs <= limit.refusedAtMs
   )
     return false;
+  const group = quotaGroup(runner);
   const active = activeWindows(seen.windows, nowMs).filter(
-    ({ group }) => group === quotaGroup(runner),
+    (window) => window.group === group,
   );
   const idle =
-    runner.kind === "claude" && Array.isArray(seen.idleWindows)
+    group === undefined && Array.isArray(seen.idleWindows)
       ? seen.idleWindows.filter(isIdleWindow)
       : [];
   const windows = [...active, ...idle];
