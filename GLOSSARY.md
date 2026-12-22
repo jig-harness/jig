@@ -3812,7 +3812,9 @@ make, use the entry's term instead.
   launch or write. See [the hosted hub](design/hosted-hub.md).
 - <a id="attached-dispatcher"></a>**Attached dispatcher** — a dispatcher
   installed alongside the [hub](design/hosted-hub.md) on one machine. It runs under a separate account and follows the same
-  rules as a remote execution host.
+  rules as a remote execution host; on a single machine, running the hub
+  directly without a container requires the proven isolation boundary of
+  [ADR-0038](docs/adr/ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md).
 - <a id="integration-runtime"></a>**Integration runtime** — a separately
   installed connector for a [hub](design/hosted-hub.md#what-each-installation-includes)
   that polls an assigned source scope on a schedule; a private hub can take
