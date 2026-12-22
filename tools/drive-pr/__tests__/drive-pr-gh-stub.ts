@@ -791,12 +791,8 @@ if [ "\${1:-}" = "pr" ] && [ "\${2:-}" = "edit" ]; then
     jq '.labels = ((.labels + [{name:"ci:hold"}]) | unique_by(.name))' "$F/pr-view.json" > "$F/pr-view.json.tmp"
   else
     jq '.labels = [.labels[] | select(.name != "ci:hold")]' "$F/pr-view.json" > "$F/pr-view.json.tmp"
-    if [ -f "$F/check-runs-after-release.json" ]; then
-      mv "$F/check-runs-after-release.json" "$F/check-runs.json"
-    else
-      jq '(.check_runs[] | select(.name == "code-quality-and-build" or .name == "tests" or .name == "Schema gate")) |= (.id += 20000 | .created_at = "2026-09-10T10:02:00Z" | .started_at = "2026-09-10T10:02:00Z")' "$F/check-runs.json" > "$F/check-runs.json.tmp"
-      mv "$F/check-runs.json.tmp" "$F/check-runs.json"
-    fi
+    jq '(.check_runs[] | select(.keep_held != true and (.name == "code-quality-and-build" or .name == "tests" or .name == "Schema gate"))) |= (.id += 20000 | .created_at = "2026-09-10T10:02:00Z" | .started_at = "2026-09-10T10:02:00Z")' "$F/check-runs.json" > "$F/check-runs.json.tmp"
+    mv "$F/check-runs.json.tmp" "$F/check-runs.json"
   fi
   mv "$F/pr-view.json.tmp" "$F/pr-view.json"
   if [ "$action" = "unlabeled" ] && [ -f "$F/omit-unlabel-event" ]; then exit 0; fi

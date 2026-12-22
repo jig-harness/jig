@@ -111,22 +111,24 @@ describe("the final-CI wait after a release whose runs are all skips", () => {
 
   it("names the release event even when the held check was red", async () => {
     const r = await driveReleased("completed", (dir) => {
-      const { check_runs: runs } = JSON.parse(
-        readFileSync(join(dir, "check-runs.json"), "utf8"),
-      ) as { check_runs: Array<{ name: string; id: number }> };
+      const path = join(dir, "check-runs.json");
+      const { check_runs: runs } = JSON.parse(readFileSync(path, "utf8")) as {
+        check_runs: Array<{ name: string; id: number }>;
+      };
       writeFileSync(
-        join(dir, "check-runs-after-release.json"),
+        path,
         JSON.stringify({
           check_runs: [
             ...runs.map((run) => ({
               ...run,
-              id: run.id + 20_000,
               check_suite: { id: 77_777 },
             })),
             ...runs
               .filter((run) => run.name === "tests")
               .map((run) => ({
                 ...run,
+                id: run.id - 1_000,
+                keep_held: true,
                 conclusion: "failure",
                 started_at: "2026-09-10T09:59:30Z",
               })),
