@@ -160,7 +160,7 @@ function markUnknownSubtree(
   startPid: number,
   index: ProcessIndex,
   unknownPids: Set<number>,
-  witnessed?: ReadonlyMap<number, VerifiedProcess>,
+  verifiedPids?: ReadonlySet<number>,
 ): void {
   const queue = [startPid];
   const seen = new Set<number>();
@@ -168,7 +168,7 @@ function markUnknownSubtree(
     const pid = queue[i] as number;
     if (seen.has(pid) || pid === index.selfPid) continue;
     seen.add(pid);
-    if (!witnessed?.has(pid)) unknownPids.add(pid);
+    if (!verifiedPids?.has(pid)) unknownPids.add(pid);
     const row = index.byPid.get(pid);
     if (row) enqueueGroupAndChildren(row, index, queue);
   }
@@ -177,12 +177,12 @@ function markUnknownSubtree(
 function pruneUnknownPids(
   unknownPids: Set<number>,
   index: ProcessIndex,
-  witnessed?: ReadonlyMap<number, VerifiedProcess>,
+  verifiedPids?: ReadonlySet<number>,
 ): void {
   for (const pid of [...unknownPids]) {
     const row = index.byPid.get(pid);
     if (row && !row.stat.startsWith("Z"))
-      markUnknownSubtree(pid, index, unknownPids, witnessed);
+      markUnknownSubtree(pid, index, unknownPids, verifiedPids);
   }
   for (const pid of unknownPids) {
     const row = index.byPid.get(pid);
@@ -257,7 +257,7 @@ function seedRoot(
       return false;
     }
     if (!sufficient(leader.start)) {
-      markUnknownSubtree(leader.pid, index, state.unknownPids, state.witnessed);
+      markUnknownSubtree(leader.pid, index, state.unknownPids, seeds);
       return false;
     }
     const previous = state.rootStarts.get(root.pid);
@@ -306,6 +306,7 @@ function collectTargets(
   const directPids = new Set<number>();
   const queue = [...seeds];
   const seen = new Set<number>();
+  const verified = new Set<number>();
   let uncertain = false;
   for (let i = 0; i < queue.length; i++) {
     const pid = queue[i] as number;
@@ -314,11 +315,12 @@ function collectTargets(
     const row = index.byPid.get(pid);
     if (!row) continue;
     if (!sufficient(row.start)) {
-      markUnknownSubtree(pid, index, unknownPids, witnessed);
+      markUnknownSubtree(pid, index, unknownPids, verified);
       uncertain = true;
       continue;
     }
     unknownPids.delete(pid);
+    verified.add(pid);
     witnessed.set(pid, { pid, start: row.start, pgid: row.pgid });
     enqueueDescendants(row, index, queue, groups, directPids);
   }
@@ -436,8 +438,8 @@ function collectSnapshot(
     reachableCandidatePids(raw, rootPids, state.witnessed, selfPid),
   );
   const index = indexRows(rows, selfPid);
-  pruneUnknownPids(state.unknownPids, index, state.witnessed);
   const revalidated = revalidateWitnesses(state.witnessed, index, sufficient);
+  pruneUnknownPids(state.unknownPids, index, revalidated.seeds);
   const seeds = revalidated.seeds;
   const capturedLiveRoots: number[] = [];
   for (const root of roots) {
@@ -564,12 +566,12 @@ export function createPosixCancellationTracker(
         ),
       );
       const index = indexRows(rows, selfPid);
-      pruneUnknownPids(state.unknownPids, index, state.witnessed);
       const revalidated = revalidateWitnesses(
         state.witnessed,
         index,
         sufficient,
       );
+      pruneUnknownPids(state.unknownPids, index, revalidated.seeds);
       const collected = collectTargets(
         revalidated.seeds,
         index,

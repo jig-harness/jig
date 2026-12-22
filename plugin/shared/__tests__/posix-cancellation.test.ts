@@ -548,3 +548,47 @@ test("preserves uncertainty across an unreadable intermediate's subtree after th
   rows = [row(SELF, 1, OWN_PGID, selfStart)];
   expect(await tracker.descendantsGone(200)).toBe(true);
 });
+
+test("revalidates stale witnesses before excluding children of an unknown process", async () => {
+  const coarse = "Mon Oct 19 12:34:56 2026";
+  const selfStart = `${coarse} [linux-start:1]`;
+  const rootStart = `${coarse} [linux-start:100]`;
+  const oldWitnessStart = `${coarse} [linux-start:400]`;
+  const reusedChildStart = `${coarse} [linux-start:999]`;
+  let rows: ProcessRow[] = [
+    row(SELF, 1, OWN_PGID, selfStart),
+    row(200, SELF, 200, rootStart),
+    row(300, 200, 300, ""),
+    row(400, 200, 400, oldWitnessStart),
+  ];
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    platform: "linux",
+    table: () => rows,
+    kill: () => {
+      // Signals are not under test here.
+    },
+  });
+
+  // Snapshot 1: 400 is witnessed under 200; 300 is unreadable and added to unknownPids.
+  tracker.signal([{ pid: 200, stillOwned: () => true }], "SIGTERM");
+
+  // Snapshot 2: old 400 exited and PID 400 is reused by a detached child of unknown 300.
+  rows = [
+    row(SELF, 1, OWN_PGID, selfStart),
+    row(300, 1, 300, ""),
+    row(400, 300, 400, reusedChildStart),
+  ];
+  expect(await tracker.descendantsGone(200)).toBe(false);
+
+  // Snapshot 3: unknown parent 300 exits while its child 400 keeps running.
+  rows = [
+    row(SELF, 1, OWN_PGID, selfStart),
+    row(400, 1, 400, reusedChildStart),
+  ];
+  expect(await tracker.descendantsGone(200)).toBe(false);
+
+  // Snapshot 4: once 400 exits, descendantsGone confirms true.
+  rows = [row(SELF, 1, OWN_PGID, selfStart)];
+  expect(await tracker.descendantsGone(200)).toBe(true);
+});
