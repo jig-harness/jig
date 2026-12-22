@@ -55,9 +55,11 @@ function tokenize(command: string): {
   const tokens: Token[] = [];
   let unclosed: string | null = null;
   let word = "";
+  let started = false;
   const endWord = () => {
-    if (word !== "") tokens.push({ word });
+    if (started) tokens.push({ word });
     word = "";
+    started = false;
   };
   for (const [
     ,
@@ -71,6 +73,8 @@ function tokenize(command: string): {
   ] of command.matchAll(PIECE)) {
     if (blank !== undefined || separator !== undefined) endWord();
     if (separator !== undefined) tokens.push({ separator });
+    if (single !== undefined || double !== undefined || text !== undefined)
+      started = true;
     if (singleEnd === "") unclosed ??= "'";
     if (doubleEnd === "") unclosed ??= '"';
     word += single ?? double ?? text ?? "";
@@ -168,6 +172,20 @@ export function scan(command: string): Scan {
 /** Split a command line on `&&`, `||`, `;` and `|` outside quotes, then into words. */
 export function commandSegments(command: string): string[][] {
   return scan(command).segments;
+}
+
+/**
+ * Render a command segment's words as text, quoting a word that would read
+ * differently or vanish without its quotes, such as an empty argument.
+ */
+export function commandText(words: string[]): string {
+  return words
+    .map((word) =>
+      word === "" || /[\s'"\\;|&<>()`]/.test(word)
+        ? `'${word.replace(/'/g, "'\\''")}'`
+        : word,
+    )
+    .join(" ");
 }
 
 /** A leading `NAME=value` word: an environment assignment before the command. */

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { isMapping as isRecord } from "../../../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import { load } from "../../../../../plugin/shared/yaml.ts";
+import { beforeComment, scan, withoutAssignments } from "./command-line.ts";
 import { texts } from "./read.ts";
 
 /** GitHub Actions workflows. */
@@ -36,6 +37,19 @@ export interface CiJob {
 export interface CiLine {
   text: string;
   env: string[];
+}
+
+/** A workflow, a job or a step of one whose structure could not be read. */
+export interface CiUnread {
+  file: string;
+  /** What about the workflow could not be read, as a phrase. */
+  reason: string;
+}
+
+/** The jobs of a repository's workflows and the workflows or jobs left unread. */
+export interface CiJobs {
+  jobs: CiJob[];
+  unread: CiUnread[];
 }
 
 /** Whether a workflow's `on` names a pull-request event. */
@@ -73,14 +87,51 @@ function notAtRoot(line: string): boolean {
  * only mentions one (`echo '<<EOF'`) is not read either, and the caller says
  * so rather than reading it as running nothing.
  */
-function runLines(run: string): string[] | null {
+function runLines(run: string): { text: string; env: string[] }[] | null {
   const lines = run
     .replace(/\s*\\\r?\n\s*/g, " ")
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "" && !line.startsWith("#"));
   const unread = lines.some((line) => COMPOUND.test(line) || notAtRoot(line));
-  return unread ? null : lines;
+  if (unread) return null;
+  const block: string[] = [];
+  return lines.map((text) => {
+    const set = blockEnvNames(text);
+    const line = { text, env: [...new Set([...block, ...set])] };
+    for (const name of set) if (!block.includes(name)) block.push(name);
+    return line;
+  });
+}
+
+/**
+ * The environment variable names a `run` line sets for the lines after it:
+ * a standalone assignment or `export`, not a prefix of one command.
+ */
+function blockEnvNames(line: string): string[] {
+  const names: string[] = [];
+  for (const segment of scan(beforeComment(line)).segments) {
+    const words = withoutAssignments(segment);
+    if (words.length === 0 && segment.length > 0) {
+      names.push(...assignedNames(segment));
+      continue;
+    }
+    if (words[0] !== "export") continue;
+    for (const arg of words.slice(1)) {
+      if (arg.startsWith("-")) continue;
+      const name = arg.split("=")[0] ?? "";
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) names.push(name);
+    }
+  }
+  return names;
+}
+
+/** The variable names of `NAME=value` words. */
+function assignedNames(words: string[]): string[] {
+  return words.flatMap((word) => {
+    const name = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(word)?.[1];
+    return name === undefined ? [] : [name];
+  });
 }
 
 /** The names of the environment variables an `env` setting sets; an expression sets ones unknown. */
@@ -116,34 +167,81 @@ function shellLike(shell: unknown): boolean {
  * or shell, or a block {@link runLines} does not read.
  */
 function stepLines(step: unknown, inherited: string[]): CiLine[] | null {
-  if (!isRecord(step) || typeof step.run !== "string") return [];
+  if (!isRecord(step)) return null;
+  if (typeof step.run !== "string") return [];
   if (step["working-directory"] !== undefined || !shellLike(step.shell))
     return null;
   const env = [...new Set([...inherited, ...envNames(step.env)])];
-  return runLines(step.run)?.map((text) => ({ text, env })) ?? null;
+  return (
+    runLines(step.run)?.map((line) => ({
+      text: line.text,
+      env: [...new Set([...env, ...line.env])],
+    })) ?? null
+  );
 }
 
-/** The jobs of the repository's GitHub Actions workflows that parse. */
-export function ciJobs(root: string, files: string[]): CiJob[] {
-  return files
-    .filter((f) => GITHUB_WORKFLOW.test(f))
-    .flatMap((file) => {
-      try {
-        return workflowJobs(file, load(readFileSync(join(root, file), "utf8")));
-      } catch (error) {
-        swallow(error, `${file} does not parse: its jobs are not compared`);
-        return [];
-      }
-    });
+/** The jobs of the repository's GitHub Actions workflows, and what could not be read. */
+export function ciJobs(root: string, files: string[]): CiJobs {
+  const jobs: CiJob[] = [];
+  const unread: CiUnread[] = [];
+  for (const file of files.filter((f) => GITHUB_WORKFLOW.test(f))) {
+    let source: string;
+    try {
+      source = readFileSync(join(root, file), "utf8");
+    } catch (error) {
+      swallow(error, `${file} cannot be read: its jobs are not compared`);
+      unread.push({ file, reason: `could not be read (${reasonOf(error)})` });
+      continue;
+    }
+    let doc: unknown;
+    try {
+      doc = load(source);
+    } catch (error) {
+      swallow(error, `${file} does not parse: its jobs are not compared`);
+      unread.push({ file, reason: `could not be parsed (${reasonOf(error)})` });
+      continue;
+    }
+    const read = workflowJobs(file, doc);
+    jobs.push(...read.jobs);
+    unread.push(...read.unread);
+  }
+  return { jobs, unread };
 }
 
-/** The jobs of one parsed workflow. */
-function workflowJobs(file: string, doc: unknown): CiJob[] {
-  if (!isRecord(doc) || !isRecord(doc.jobs)) return [];
+/** The first line of an error's message. */
+function reasonOf(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.split("\n")[0] ?? message;
+}
+
+/** The jobs of one parsed workflow, and what about it could not be read. */
+function workflowJobs(file: string, doc: unknown): CiJobs {
+  if (!isRecord(doc))
+    return {
+      jobs: [],
+      unread: [{ file, reason: "could not be read as a workflow mapping" }],
+    };
+  if (!isRecord(doc.jobs))
+    return {
+      jobs: [],
+      unread: [{ file, reason: "has no readable `jobs` mapping" }],
+    };
   const pullRequest = onPullRequest(doc.on);
   const elsewhere = runsElsewhere(doc.defaults);
-  return Object.entries(doc.jobs).flatMap(([id, job]) => {
-    if (!isRecord(job)) return [];
+  const jobs: CiJob[] = [];
+  const unread: CiUnread[] = [];
+  for (const [id, job] of Object.entries(doc.jobs)) {
+    if (!isRecord(job)) {
+      unread.push({ file, reason: `has a malformed job \`${id}\`` });
+      continue;
+    }
+    if (job.steps !== undefined && !Array.isArray(job.steps)) {
+      unread.push({
+        file,
+        reason: `has a malformed job \`${id}\`: its \`steps\` are not a list`,
+      });
+      continue;
+    }
     const steps = Array.isArray(job.steps) ? job.steps : [];
     const away = elsewhere || runsElsewhere(job.defaults);
     const env = [...envNames(doc.env), ...envNames(job.env)];
@@ -152,16 +250,15 @@ function workflowJobs(file: string, doc: unknown): CiJob[] {
         ? null
         : stepLines(step, env),
     );
-    return [
-      {
-        file,
-        id,
-        name: typeof job.name === "string" ? job.name : id,
-        pullRequest,
-        needs: typeof job.needs === "string" ? [job.needs] : texts(job.needs),
-        commands: read.flatMap((lines) => lines ?? []),
-        unread: read.filter((lines) => lines === null).length,
-      },
-    ];
-  });
+    jobs.push({
+      file,
+      id,
+      name: typeof job.name === "string" ? job.name : id,
+      pullRequest,
+      needs: typeof job.needs === "string" ? [job.needs] : texts(job.needs),
+      commands: read.flatMap((lines) => lines ?? []),
+      unread: read.filter((lines) => lines === null).length,
+    });
+  }
+  return { jobs, unread };
 }

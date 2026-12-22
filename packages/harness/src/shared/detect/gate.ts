@@ -7,7 +7,12 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import { type CiLine, ciJobs } from "./ci-jobs.ts";
-import { beforeComment, commandWords, scan } from "./command-line.ts";
+import {
+  beforeComment,
+  commandText,
+  commandWords,
+  scan,
+} from "./command-line.ts";
 import type { Fact } from "./fact.ts";
 import { detectPackageManager } from "./package-manager.ts";
 import { packageScripts, runsDirectly } from "./read.ts";
@@ -100,7 +105,7 @@ function ciRuns(line: CiLine, file: string): CiRun[] {
     const env = line.env.length === 0 ? "" : ` with ${line.env.join(", ")} set`;
     return [
       {
-        written: segment.join(" "),
+        written: commandText(segment),
         env,
         command: repeatable ? [base, ...args].join(" ") : null,
       },
@@ -124,7 +129,7 @@ function scriptFileGates(
   root: string,
   files: string[],
 ): (Gate & { ci: boolean })[] {
-  const jobs = ciJobs(root, files);
+  const { jobs } = ciJobs(root, files);
   const gates = files.flatMap((file) => {
     const match = GATE_SCRIPT.exec(file);
     if (match === null) return [];

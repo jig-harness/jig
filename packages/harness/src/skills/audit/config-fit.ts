@@ -113,6 +113,7 @@ import {
   type CiJob,
   ciJobs,
   commandSegments,
+  commandText,
   commandWords,
   draftConfig,
   type ForgeRepo,
@@ -458,7 +459,7 @@ export function commandProblems(command: string, root: string): Problem[] {
       if (i < segments.length - 1)
         problems.push({
           severity: "info",
-          message: `changes directory (${segment.join(" ")}), so what runs after it is unchecked`,
+          message: `changes directory (${commandText(segment)}), so what runs after it is unchecked`,
         });
       break;
     }
@@ -2016,7 +2017,8 @@ function gateCiFindings(
   const required = Array.isArray(declared)
     ? texts(declared)
     : [...(forgeRequired ?? [])];
-  const { jobs, basis } = comparedJobs(ciJobs(root, files), required);
+  const read = ciJobs(root, files);
+  const { jobs, basis } = comparedJobs(read.jobs, required);
   const missing = notInGate(jobs, gateRun(command, scripts, root), scripts);
   // A step is unread when its block is, or when a line of it is one the
   // comparison cannot read as a shell would (a redirection, an expression).
@@ -2025,14 +2027,24 @@ function gateCiFindings(
       job.unread > 0 ||
       job.commands.some(({ text }) => lineKeys(text, scripts) === null),
   );
-  const unchecked: Finding[] =
+  const unreadSteps =
     unread.length === 0
+      ? []
+      : [
+          `${unread.map((job) => `${job.file}, job ${job.id}`).join("; ")} ${unread.length === 1 ? "has" : "have"} \`run\` steps this comparison does not read (a compound command, a here-document or a change of folder, a redirection or an expression, or another folder or shell)`,
+        ];
+  const unreadWorkflows = read.unread.map(
+    ({ file, reason }) => `${file} ${reason}`,
+  );
+  const details = [...unreadSteps, ...unreadWorkflows];
+  const unchecked: Finding[] =
+    details.length === 0
       ? []
       : [
           {
             id: "unchecked:gates.command:ci",
             severity: "info",
-            message: `${unread.map((job) => `${job.file}, job ${job.id}`).join("; ")} ${unread.length === 1 ? "has" : "have"} \`run\` steps this comparison does not read (a compound command, a here-document or a change of folder, a redirection or an expression, or another folder or shell), so whether gates.command runs what they run is unchecked`,
+            message: `${details.join("; ")}, so whether gates.command runs what they run is unchecked`,
           },
         ];
   if (missing.size === 0) return unchecked;

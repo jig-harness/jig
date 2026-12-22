@@ -40,10 +40,16 @@
 import { run } from "./detect/read.ts";
 import type { Fact } from "./detect/fact.ts";
 
-export { type CiJob, ciJobs } from "./detect/ci-jobs.ts";
+export {
+  type CiJob,
+  type CiJobs,
+  type CiUnread,
+  ciJobs,
+} from "./detect/ci-jobs.ts";
 export {
   ASSIGNMENT,
   commandSegments,
+  commandText,
   commandWords,
   scan,
   withoutAssignments,
