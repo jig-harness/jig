@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { finishExecution } from "../../packages/dispatcher/src/host/finished.ts";
+import { keepLease } from "../../packages/dispatcher/src/host/lease.ts";
 import type { ClaimRecord } from "../../packages/dispatcher/src/host/linear-claim.ts";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { UNKNOWN_PUBLICATION_REFUSAL } from "../../packages/protocol/src/publication-preview.ts";
@@ -63,6 +64,22 @@ function expectNotHeld(world: ClaimWorld) {
 
 const logged = (world: ClaimWorld, name: string) =>
   world.host.events.some(({ event }) => event === name);
+
+test("a failed launch acknowledgment leaves the claim if the worker started", async () => {
+  await using world = await openClaimWorld();
+  const { ledger } = world.host.ports;
+  if (!ledger) throw new Error("The host has no ledger");
+  const perform = ledger.perform.bind(ledger);
+  using _lost = spyOn(ledger, "perform").mockImplementation(async (...args) => {
+    const outcome = await perform(...args);
+    expect(outcome.state).toBe("running");
+    throw new Error("Launch acknowledgment lost");
+  });
+  const taken = await world.host.start();
+  await expect(taken.ended).rejects.toThrow("Launch acknowledgment lost");
+  expect(world.issue.state.name).toBe("In Progress");
+  expect(world.issue.assignee?.id).toBe(VIEWER_A.id);
+}, 40_000);
 
 test("an agent that refuses for another reason gives the state and assignee back, and the Hub holds the issue", async () => {
   await using world = await openClaimWorld({}, REFUSED);
@@ -187,7 +204,27 @@ test.each([
   async (obstacle, isHeld) => {
     await using world = await openClaimWorld();
     const { offer, grant } = await world.host.claimNewest();
-    let held: unknown;
+    const { leaseId, endsAtMs } = grant;
+    let time = endsAtMs - 60_000;
+    await using lease = keepLease(
+      {
+        renew: async () => ({
+          leaseId,
+          status: "work-stopped",
+          stopReason: "hold",
+          endsAtMs,
+        }),
+      },
+      { now: () => time, sleep },
+      grant,
+      () => undefined,
+      obstacle === "hub",
+    );
+    lease.workerEnded();
+    if (obstacle === "hold") {
+      lease.renewNow();
+      await until(() => lease.obstacle() === "hold");
+    }
     await finishExecution(
       world.host.ports,
       {
@@ -196,18 +233,13 @@ test.each([
         answer: { kind: "refused", ...REFUSED },
         signal: AbortSignal.abort("work-stopped"),
       },
-      {
-        obstacle: () => obstacle,
-        renewNow: () => undefined,
-        wakeSignal: () => new AbortController().signal,
-        workerEnded: () => undefined,
-        [Symbol.asyncDispose]: async () => undefined,
-      },
-      async (_ended, refusedHolds) => {
-        held = await refusedHolds?.();
+      lease,
+      async (_ended, holds, live) => {
+        expect(await holds?.()).toBe(isHeld);
+        time = endsAtMs;
+        expect(live?.()).toBe(false);
       },
     );
-    expect(held).toBe(isHeld);
   },
   40_000,
 );

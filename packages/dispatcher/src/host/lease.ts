@@ -192,8 +192,9 @@ export function keepLease(
   let retryMs = RETRY_MS;
   const signatures = signatureRetries();
 
+  const live = () => confirmed && clock.now() < endsAtMs;
   const obstacle = (): "hold" | "hub" | undefined =>
-    isHeld ? "hold" : !confirmed || clock.now() >= endsAtMs ? "hub" : undefined;
+    isHeld ? "hold" : !live() ? "hub" : undefined;
 
   /** End the worker in time for its cleanup, also while the hub is asked. */
   function runsUntil(atMs: number) {
@@ -280,6 +281,8 @@ export function keepLease(
     },
     /** Why the attempt may not act now, although it is not over. */
     obstacle,
+    /** Whether the lease still has time left, even while the work is held. */
+    live,
     async [Symbol.asyncDispose]() {
       over.abort();
       unblocked.abort();

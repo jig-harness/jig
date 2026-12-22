@@ -127,8 +127,7 @@ export async function finishExecution(
   const { config } = ports;
   if (offer.target.targetKind === "pickup" && answer.kind === "refused") {
     // Without a worker the lease can run out here while the signal stays open.
-    const holds = () => lease.obstacle() !== "hub";
-    await undoClaim?.(signal, holds, holds);
+    await undoClaim?.(signal, lease.live, lease.live);
     if (isBudgetRefusal(answer)) return "runner-budget-exhausted";
   }
   const root = join(config.attempts, grant.leaseId);

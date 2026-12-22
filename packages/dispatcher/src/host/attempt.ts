@@ -832,7 +832,6 @@ export function hostAttempts(
       return workspace.freeze(name, offer, grant, said, clock.now());
     };
     const prevented = new ProgramFailed("The attempt can no longer launch");
-    const leaseHolds = () => lease.obstacle() !== "hub";
     let refusal: (() => Promise<void>) | undefined;
     const beforeHandOver = async () => {
       refusal = await staleConflict(true);
@@ -843,7 +842,7 @@ export function hostAttempts(
       beforeHandOver,
     }).catch(async (error: unknown) => {
       if (error !== prevented) {
-        await assignment.undoClaim?.(signal, leaseHolds, leaseHolds);
+        await assignment.undoClaim?.(signal, undefined, lease.live);
         throw error;
       }
       if (refusal) await refusal();
@@ -851,7 +850,7 @@ export function hostAttempts(
       return undefined;
     });
     if (!started) {
-      await assignment.undoClaim?.(signal, leaseHolds, leaseHolds);
+      await assignment.undoClaim?.(signal, undefined, lease.live);
       // Only the Hub knows whether a launch was admitted, and then it counts.
       return assignment.undoClaim && signal.reason === "host-shutdown"
         ? "source-ineligible"
