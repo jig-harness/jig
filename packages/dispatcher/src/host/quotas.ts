@@ -11,6 +11,10 @@ export const DEFAULT_LIMIT_MS = 3_600_000;
 const LONGEST_MS = 31 * 86_400_000;
 const REUSE_MS = 60_000;
 
+/** A positive epoch millisecond supported by Temporal.Instant. */
+export const isResetTime = (ms: number) =>
+  Number.isSafeInteger(ms) && ms > 0 && ms <= 8.64e15;
+
 interface Window {
   readonly name: string;
   readonly usedPercent: number;
@@ -189,7 +193,7 @@ function recorded(file: string): number | undefined {
   return Number.isSafeInteger(reset) && reset > 0 ? reset : undefined;
 }
 
-export function outsideLimit(config: ReportsConfig, runner: Runner) {
+function outsideLimit(config: ReportsConfig, runner: Runner) {
   try {
     const until = reportFiles(config, runner).flatMap(
       (file) => recorded(file) ?? [],
@@ -217,4 +221,48 @@ export function reportLimit(
     until = Math.max(until, kept);
   }
   return until;
+}
+
+/** The dispatcher is the only writer of learned limits. Keep them separate
+ * from reports made by outside consumers, which have no sign-in stamp. */
+export function storedLimits(config: ReportsConfig) {
+  function fileOf(runner: Runner, credential: string | undefined) {
+    const digest = createHash("sha256")
+      .update(accountKey(runner, credential))
+      .digest("hex");
+    return join(config.state, `${config.instance}.learned-limit-${digest}`);
+  }
+
+  function read(file: string, stamp: string): number {
+    const [saved, raw] = readPrivate(file)?.split("\n") ?? [];
+    const untilMs = Number(raw);
+    return saved === stamp && isResetTime(untilMs) ? untilMs : 0;
+  }
+
+  return {
+    outside: (runner: Runner) => outsideLimit(config, runner) ?? 0,
+    learnedUntil(
+      runner: Runner,
+      credential: string | undefined,
+      stamp: string,
+    ) {
+      try {
+        return read(fileOf(runner, credential), stamp);
+      } catch (error) {
+        if (fileError(error)) return 0;
+        throw error;
+      }
+    },
+    remember(
+      runner: Runner,
+      credential: string | undefined,
+      stamp: string,
+      untilMs: number,
+    ) {
+      const file = fileOf(runner, credential);
+      const kept = Math.max(read(file, stamp), untilMs);
+      writePrivate(file, `${stamp}\n${kept}`);
+      return kept;
+    },
+  };
 }

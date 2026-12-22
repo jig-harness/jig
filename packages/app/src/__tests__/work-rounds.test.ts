@@ -186,6 +186,42 @@ test("WorkRoundsSection names withdrawn failures/conflicts and truncation", asyn
   }
 });
 
+test("WorkRoundsSection says which counts were read after their round", async () => {
+  const viewer = new LiveViewer(new ViewerProtocol(browser));
+  const state = liveState();
+  spyOn(viewer, "state", "get").mockReturnValue(state);
+  const round = {
+    round: 1,
+    headSha: SHA1,
+    startedAtMs: NOW - HOUR,
+    endedAtMs: NOW - HOUR / 2,
+    newComments: { kind: "measured", count: 3 },
+    openThreads: { kind: "absent" },
+    failures: { kind: "measured", count: 0 },
+    conflicts: { kind: "measured", count: 0 },
+  } as const;
+  const note = "Some rounds were read from GitHub after they ended.";
+  const spy = spyOn(viewer, "workRounds").mockResolvedValueOnce(
+    makePayload([{ ...round, readLater: true }]),
+  );
+  const section = new WorkRoundsSection(viewer);
+  try {
+    section.update(state, "pull:github.com:123:7");
+    await until(() => section.root.querySelector("svg.wr-svg") !== null);
+    expect(section.root.textContent).toContain(note);
+
+    spy.mockResolvedValueOnce(makePayload([round]));
+    section.update(state, "pull:github.com:123:8");
+    await until(
+      () =>
+        section.root.querySelector("svg.wr-svg") !== null &&
+        !section.root.textContent?.includes(note),
+    );
+  } finally {
+    section.dispose();
+  }
+});
+
 test("WorkRoundsSection names withheld rounds and degrades cleanly on older Hubs (404)", async () => {
   const viewer = new LiveViewer(new ViewerProtocol(browser));
   const state = liveState();

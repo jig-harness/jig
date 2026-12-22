@@ -208,11 +208,11 @@ function launch(
   return agent;
 }
 
-/** The longest wait a reply can name; the reason names the time itself. */
+/** The retry hint is bounded independently of the provider's reset time. */
 const LONGEST_RETRY_MS = 24 * 3_600_000;
 
 /** A reached limit, as a reply carries it: how long until it starts again, from when it was written. */
-function limitMeta({ resetsAtMs }: NonNullable<Refusal["limit"]>) {
+function limitMeta(resetsAtMs: number | undefined) {
   const serverTimeMs = now();
   return {
     serverTimeMs,
@@ -231,12 +231,19 @@ async function sendRefusal(
 ): Promise<number> {
   session.say(`${refusal.code}: ${refusal.reason}`);
   const { workId, attempt } = order.payload;
+  const resetsAtMs = refusal.limit?.resetsAtMs;
   const body = replyBody(
     order.kind,
     "worker.refused",
     order.id,
-    { workId, attempt, code: refusal.code, reason: refusal.reason },
-    refusal.limit === undefined ? undefined : limitMeta(refusal.limit),
+    {
+      workId,
+      attempt,
+      code: refusal.code,
+      reason: refusal.reason,
+      ...(resetsAtMs === undefined ? {} : { resetsAtMs }),
+    },
+    refusal.limit === undefined ? undefined : limitMeta(resetsAtMs),
   );
   const sent = body.ok
     ? await session.write("worker.refused", body.value)

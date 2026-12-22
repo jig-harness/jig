@@ -46,14 +46,17 @@ import {
 import {
   createInboxItems,
   INBOX_TRUNCATED,
-  inboxItemHash,
   type InboxSnapshot,
   inboxStampOf,
   type InboxStorage,
 } from "./inbox-items.ts";
+import { createSeenInbox, type InboxDiff } from "./seen-inbox.ts";
 import { type BoundRepository, storedRow, workRows } from "./work-rows.ts";
 
-type FeedAccess = ViewerAccess & { readonly workRounds?: boolean | undefined };
+type FeedAccess = ViewerAccess & {
+  readonly workRounds?: boolean | undefined;
+  readonly inboxReplaced?: boolean | undefined;
+};
 type View = ViewerSnapshotRequest["payload"]["views"][number];
 type Unstamped<T> = Omit<
   T,
@@ -112,8 +115,6 @@ const healthStampOf = (health: ViewerHealthSummary) =>
 const watchesHealth = (views: readonly View[]) =>
   views.includes("health") || views.includes("work") || views.includes("inbox");
 const watchesInbox = (views: readonly View[]) => views.includes("inbox");
-/** Maximum distinct inbox states remembered for incremental change diffing. */
-const MAX_SEEN_INBOX = 256;
 
 const PAGE = 50;
 /** Rows one snapshot may have. The Hub refuses more, and never cuts a list. */
@@ -189,13 +190,7 @@ export function createRecoveredFeed({
   const inboxSource = createInboxItems({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
   const held = new Map<string, HeldBatch>();
-  const seenInbox = new Map<
-    string,
-    {
-      readonly items: readonly ViewerInboxItem[];
-      readonly hashes: ReadonlyMap<string, string>;
-    }
-  >();
+  const seenInbox = createSeenInbox();
   const fleet = createHostCapacity({
     storage,
     repositories,
@@ -203,18 +198,6 @@ export function createRecoveredFeed({
     recoveryEpoch,
     now,
   });
-
-  function rememberInbox(stamp: string, items: readonly ViewerInboxItem[]) {
-    if (seenInbox.has(stamp)) return;
-    if (seenInbox.size >= MAX_SEEN_INBOX) {
-      const oldest = seenInbox.keys().next().value;
-      if (oldest !== undefined) seenInbox.delete(oldest);
-    }
-    seenInbox.set(stamp, {
-      items,
-      hashes: new Map(items.map((item) => [item.inboxId, inboxItemHash(item)])),
-    });
-  }
 
   function inboxFor(
     access: ViewerAccess,
@@ -357,7 +340,7 @@ export function createRecoveredFeed({
     const inboxStamp = watchesInbox(query.views)
       ? inboxStampOf(inbox.items)
       : undefined;
-    if (inboxStamp !== undefined) rememberInbox(inboxStamp, inbox.items);
+    if (inboxStamp !== undefined) seenInbox.remember(inboxStamp, inbox.items);
     const inboxMeta =
       inboxStamp !== undefined
         ? {
@@ -400,17 +383,17 @@ export function createRecoveredFeed({
       return { inboxStamp: found.inboxStamp, inbox: [] };
     if (found.inbox !== undefined) {
       const stamp = found.inboxStamp ?? inboxStampOf(found.inbox);
-      rememberInbox(stamp, found.inbox);
+      seenInbox.remember(stamp, found.inbox);
       return { inboxStamp: stamp, inbox: includeIcons ? found.inbox : [] };
     }
     const remembered =
       found.inboxStamp === undefined
         ? undefined
-        : seenInbox.get(found.inboxStamp);
+        : seenInbox.items(found.inboxStamp);
     return remembered
       ? {
           inboxStamp: found.inboxStamp,
-          inbox: includeIcons ? remembered.items : [],
+          inbox: includeIcons ? remembered : [],
         }
       : undefined;
   }
@@ -639,6 +622,7 @@ export function createRecoveredFeed({
     inboxFields: {
       readonly inboxUpdates?: ViewerInboxItem[];
       readonly inboxRemovals?: string[];
+      readonly inboxReplaced?: true;
     },
     hasInbox: boolean,
   ) {
@@ -672,13 +656,16 @@ export function createRecoveredFeed({
     repoIconsDelta: Readonly<Record<string, string>> | undefined,
     inboxUpdates: readonly ViewerInboxItem[],
     inboxRemovals: readonly string[],
+    inboxReplaced: boolean,
   ): readonly Batch[] {
     const rowParts = Math.max(1, Math.ceil(deltas.length / MAX_DELTAS));
     const slices = Array.from({ length: rowParts }, (_, index) =>
       deltas.slice(index * MAX_DELTAS, (index + 1) * MAX_DELTAS),
     );
-    const hasInbox = inboxUpdates.length > 0 || inboxRemovals.length > 0;
+    const hasInbox =
+      inboxReplaced || inboxUpdates.length > 0 || inboxRemovals.length > 0;
     const inboxFields = {
+      ...(inboxReplaced ? { inboxReplaced } : {}),
       ...(inboxUpdates.length ? { inboxUpdates: [...inboxUpdates] } : {}),
       ...(inboxRemovals.length ? { inboxRemovals: [...inboxRemovals] } : {}),
     };
@@ -767,47 +754,28 @@ export function createRecoveredFeed({
     const deltas = [...changes.work]
       .map((entry) => deltaOf(access, query, repositoryIds, entry, nowMs))
       .filter((delta) => delta !== undefined);
-    const { position, roundsOnly } = changes;
+    const { position, canWait } = changes;
     return deltas.length > MAX_CHANGES
       ? undefined
-      : { nowMs, position, deltas, roundsOnly };
+      : { nowMs, position, deltas, canWait };
   }
 
+  /** What changed in the Inbox since the cursor, or undefined when only a new
+   * snapshot can tell. */
   function inboxDiff(
     cursor: FeedCursor,
-    access: ViewerAccess,
+    access: FeedAccess,
     nowMs: number,
-  ):
-    | {
-        readonly inboxStamp: string | undefined;
-        readonly truncated: boolean;
-        readonly updates: readonly ViewerInboxItem[];
-        readonly removals: readonly string[];
-      }
-    | undefined {
+  ): (InboxDiff & { readonly truncated: boolean }) | undefined {
     if (!watchesInbox(cursor.query.views))
-      return {
-        inboxStamp: undefined,
-        truncated: false,
-        updates: [],
-        removals: [],
-      };
-    const { items: current, truncated } = inboxFor(access, cursor.query, nowMs);
-    const nextStamp = inboxStampOf(current);
-    if (nextStamp === cursor.inboxStamp)
-      return { inboxStamp: nextStamp, truncated, updates: [], removals: [] };
-    const prior =
-      cursor.inboxStamp === undefined
-        ? undefined
-        : seenInbox.get(cursor.inboxStamp)?.hashes;
-    if (!prior) return undefined;
-    const currentIds = new Set(current.map(({ inboxId }) => inboxId));
-    const updates = current.filter(
-      (item) => prior.get(item.inboxId) !== inboxItemHash(item),
+      return { stamp: undefined, truncated: false, updates: [], removals: [] };
+    const { items, truncated } = inboxFor(access, cursor.query, nowMs);
+    const found = seenInbox.diff(
+      cursor.inboxStamp,
+      items,
+      access.inboxReplaced === true,
     );
-    const removals = [...prior.keys()].filter((id) => !currentIds.has(id));
-    rememberInbox(nextStamp, current);
-    return { inboxStamp: nextStamp, truncated, updates, removals };
+    return found && { ...found, truncated };
   }
 
   function changesFrom(
@@ -840,16 +808,15 @@ export function createRecoveredFeed({
         streamSeq: seq,
         healthStamp,
         iconDigest: nextIconDigest,
-        ...(inbox.inboxStamp !== undefined
-          ? { inboxStamp: inbox.inboxStamp }
-          : {}),
+        ...(inbox.stamp !== undefined ? { inboxStamp: inbox.stamp } : {}),
       });
     if (
       !deltas.length &&
       !healthDelta &&
       repoIconsDelta === undefined &&
       !inbox.updates.length &&
-      !inbox.removals.length
+      !inbox.removals.length &&
+      !inbox.replaced
     )
       return {
         cursor: cursorAt(streamSeq),
@@ -865,6 +832,7 @@ export function createRecoveredFeed({
       repoIconsDelta,
       inbox.updates,
       inbox.removals,
+      inbox.replaced === true,
     );
     if (parts.length > 1)
       hold(
@@ -959,7 +927,7 @@ export function createRecoveredFeed({
       access: FeedAccess,
       since?: FeedPosition,
       allowIcons = true,
-    ): FeedPosition | "review-rounds" | undefined {
+    ): FeedPosition | "can-wait" | undefined {
       const cursor = opened<FeedCursor>("viewer.changes", sent);
       if (!cursor || batchId !== undefined || !follows(cursor.owner, access))
         return undefined;
@@ -968,7 +936,7 @@ export function createRecoveredFeed({
       if (metaChanged(cursor, access, allowIcons)) return undefined;
       const found = read(cursor.query, since ?? cursor.position, access);
       if (found?.deltas.length === 0) return found.position;
-      return found?.roundsOnly ? "review-rounds" : undefined;
+      return found?.canWait ? "can-wait" : undefined;
     },
 
     /** What changed since the cursor, read without waiting. With nothing new

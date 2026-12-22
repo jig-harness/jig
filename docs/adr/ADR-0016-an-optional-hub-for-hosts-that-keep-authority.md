@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.15"
-last_updated: 2026-12-21
+version: "1.16"
+last_updated: 2026-12-22
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -455,6 +455,16 @@ host's session is review's to hold.
 
 ## Amendments
 
+### 2026-12-22 · The hub takes the answer to a hosted agent's question (v1.16)
+
+Touches the rules of v1.10 and v1.11 that keep people's decisions, and answering
+parked decisions, on the person's own path. One answer goes to the hub instead:
+the answer to a question that a hosted agent returned as the result of its
+attempt ([ADR-0036](ADR-0036-an-agent-asks-through-a-question-result-and-the-hub-takes-the-answer.md)).
+An answer to a decision that a drive parked, merging and `jig send` stay where
+they were. The hub still writes nothing to the forge or the tracker as the
+person.
+
 ### 2026-12-21 · The dashboard keeps its last list on the device (v1.15)
 
 Touches the [one feed for the whole dashboard](../../design/hub-application.md#one-feed-for-the-whole-dashboard)
@@ -500,6 +510,16 @@ shows it at once and asks the Hub only for what changed since.
   belongs to the browser profile: two people sharing one profile behind the
   same gateway would see each other's last list until hello, so they use
   _Forget this device_.
+
+**After the hub restarts** its change log is still there, but not its memory
+of which Inbox a cursor stands for. A page that asks for it
+(`X-Jig-Inbox-Replaced: 1`) then gets the changed rows and the whole Inbox,
+at most 200 items, marked `inboxReplaced: true`, and drops the Inbox it had.
+So an update of the hub alone costs no new snapshot, as long as the change
+log still covers the cursor (see below), and a question that was settled or
+withdrawn meanwhile does not stay on the device. An older page
+does not ask and reads a new snapshot, as before; an older hub or front
+ignores the header, and the page does the same.
 
 The Hub keeps changes for a cursor as long as its last 20,000 decisions and
 2,000 changed items reach. On a day of reading in repositories, 2,000 items

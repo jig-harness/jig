@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm/sql";
 import type { Queries } from "../connection.ts";
 import { managedPullsOf } from "../publication.ts";
 import type { SourceItemRef } from "../source-model.ts";
+import { openGap } from "../source-reads.ts";
 import { sourceItemOf } from "../work-id.ts";
 import {
   itemKey,
@@ -26,9 +27,11 @@ import {
 import { horizons } from "./periods.ts";
 import {
   closedTimeOf,
+  commentsByRound,
   findingTimesOf,
   type ForgeStep,
   inSpan,
+  pagesUntil,
   pullEndOf,
   pullNumberOf,
   reviewMeasures,
@@ -192,6 +195,17 @@ const firstReads = (tx: Queries, pulls: readonly SourceItemRef[]) =>
       .map((row) => [itemKey(row.p, row.binding), Number(row.first_ms)]),
   );
 
+/** When the newest read of each pull failed, for those where it did. */
+const failedReads = (tx: Queries, pulls: readonly SourceItemRef[]) =>
+  new Map(
+    tx
+      .all<{ p: string; entity: string; occurred_ms: bigint }>(
+        sql`SELECT e.p,e.entity,e.occurred_ms FROM event_record AS e
+          WHERE (e.p,e.entity) IN ${pairsOf(pulls)} AND ${openGap("e")}`,
+      )
+      .map((row) => [itemKey(row.p, row.entity), Number(row.occurred_ms)]),
+  );
+
 /** The work that rests partly on hidden repositories, and when runs did. */
 function hiddenWork(tx: Queries, sight: Sight, workIds: readonly string[]) {
   const inputs = workBoundaries(tx, workIds);
@@ -235,6 +249,7 @@ interface PullReads {
   readonly steps: readonly ForgeStep[];
   readonly reviews: readonly Evidence[];
   readonly firstReadMs: number | undefined;
+  readonly failedReadMs: number | undefined;
   /** Why a round says nothing, if it does not. */
   readonly hiddenAs: (span: RoundSpan) => "withdrawn" | "withheld" | undefined;
 }
@@ -242,18 +257,29 @@ interface PullReads {
 /** What the reviews left of each round. */
 function countsOf(
   spans: readonly RoundSpan[],
-  { reviews, hiddenAs }: PullReads,
+  { reviews, failedReadMs, hiddenAs }: PullReads,
 ): readonly { readonly comments: RowCount; readonly threads: RowCount }[] {
   const of = (source: string) => reviews.filter((row) => row.source === source);
-  const pages = reviewPagesOf(of("forge-review-page"));
+  const pages = pagesUntil(
+    reviewPagesOf(of("forge-review-page")),
+    failedReadMs,
+    spans,
+  );
   const threads = threadsOf(of("forge-thread"));
+  const commentsOf = commentsByRound(threads, spans);
   const findings = findingTimesOf(of("forge-finding"));
   const said = (measure: ReturnType<typeof reviewMeasures>["newComments"]) =>
     measure.kind === "measured" ? measure.count : "absent";
   return spans.map((span) => {
     const state = hiddenAs(span);
     if (state) return { comments: state, threads: state };
-    const read = reviewMeasures(span, pages, threads, findings);
+    const read = reviewMeasures(
+      span,
+      pages,
+      threads,
+      commentsOf(span),
+      findings,
+    );
     return {
       comments: said(read.newComments),
       threads: said(read.openThreads),
@@ -310,6 +336,7 @@ export function readRowRounds(
   const steps = stepsOf(tx, pulls);
   const reviews = readReviews(tx, pulls);
   const read = firstReads(tx, pulls);
+  const failed = failedReads(tx, pulls);
   const purgedAt = purgeReader(tx);
   const hiddenIn = hiddenWork(tx, sight, [
     ...new Set([...targets.values()].flatMap((target) => target.workIds)),
@@ -328,6 +355,7 @@ export function readRowRounds(
         steps: (steps.get(key) ?? []).map(({ step }) => step),
         reviews: reviews.get(key) ?? [],
         firstReadMs: read.get(key),
+        failedReadMs: failed.get(key),
         hiddenAs(span) {
           if (purgedAt(boundary, span.startedAtMs) !== undefined)
             return "withdrawn";

@@ -16,6 +16,7 @@ import {
 } from "../intake/index.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
+import { createGiveBack, takeBackHint } from "./give-back.ts";
 import { createRegistryMoves, type RegistryOf } from "./registry-moves.ts";
 import {
   configuredSubjects,
@@ -24,7 +25,7 @@ import {
   targetRepositoryOf,
 } from "./sources-config.ts";
 
-interface NamedSource {
+export interface NamedSource {
   readonly subject: SourceSubject;
   /** `owner/name` in lower case, or the ID of a team. */
   readonly source: string;
@@ -44,7 +45,13 @@ export interface SourceBindingOptions {
     | "storedHistories"
     | "moveToRegistry"
     | "moveFromRegistry"
+    | "markGiveBack"
+    | "openSourceWork"
+    | "leftOpen"
+    | "releaseGiveBackStops"
+    | "recordWorkControl"
   >;
+  readonly nowMs: () => number;
   readonly instanceId: string;
   readonly scope: SourceScope;
   /** Whether GitHub shows a registry of the owner by the naming convention. */
@@ -221,10 +228,11 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
   }
 
   const now = (named: NamedSource) => {
-    const record = stored(named)?.record;
+    const { record, giveBack } = stored(named) ?? {};
+    const bound = record?.mode === "managed" ? "served" : "not-bound";
     return {
       source: named.source,
-      state: record?.mode === "managed" ? "served" : "not-bound",
+      state: giveBack ?? bound,
       authorityGeneration: record?.authorityGeneration,
     };
   };
@@ -236,9 +244,12 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     return answer.kind === "unavailable" && !stored(named) ? "registry" : "hub";
   }
 
-  const stateOf = (answer: ScopeAnswer) => {
-    if (answer.kind === "outside") return "not-bound";
-    return answer.kind === "served" ? answer.kind : answer.cause;
+  const stateOf = (named: NamedSource, answer: ScopeAnswer) => {
+    if (answer.kind === "unavailable") return answer.cause;
+    // A registry decides alone, whatever the store still knows.
+    const giveBack =
+      placeOf(named, answer) === "hub" ? stored(named)?.giveBack : undefined;
+    return giveBack ?? (answer.kind === "served" ? "served" : "not-bound");
   };
 
   /** One line of `list`. */
@@ -247,13 +258,37 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       answer.kind === "unavailable" && answer.cause === ANOTHER_HUB;
     return {
       source: named.source,
-      state: stateOf(answer),
+      state: stateOf(named, answer),
       bindings: placeOf(named, answer),
       ...(isStopped ? { otherHub: stored(named)?.otherHub } : {}),
     };
   }
 
+  /** Bind the source, whoever had it before. */
+  async function bindSource(named: NamedSource, actor: string) {
+    const { subject } = named;
+    const targetRepository = targetRepositoryOf(config, subject);
+    // This Hub does not look the team up, so its ID stands for its name.
+    const trackerBinding = targetRepository && {
+      targetRepository,
+      namespaceKey: named.source,
+      namespaceName: named.source,
+    };
+    await decided(
+      named,
+      storage.bindSource({ subject, instanceId, actor, trackerBinding }),
+    );
+  }
+
   return {
+    ...createGiveBack({
+      ...options,
+      sourceOf,
+      stored,
+      now,
+      decided,
+      bind: bindSource,
+    }),
     ...createRegistryMoves({
       ...options,
       sources,
@@ -263,19 +298,14 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       const named = sourceOf(name);
       const isFirst = !stored(named);
       if (isFirst) await requireNoRegistry(named);
-      const { subject } = named;
-      const targetRepository = targetRepositoryOf(config, subject);
-      // This Hub does not look the team up, so its ID stands for its name.
-      const trackerBinding = targetRepository && {
-        targetRepository,
-        namespaceKey: named.source,
-        namespaceName: named.source,
-      };
-      await decided(
-        named,
-        storage.bindSource({ subject, instanceId, actor, trackerBinding }),
-      );
-      return isFirst && subject.kind === "repository"
+      const giveBack = stored(named)?.giveBack;
+      if (giveBack)
+        throw new RefusedCommand(
+          giveBack,
+          takeBackHint(named.source, giveBack),
+        );
+      await bindSource(named, actor);
+      return isFirst && named.subject.kind === "repository"
         ? { ...now(named), note: unseenRegistry(named) }
         : now(named);
     },
