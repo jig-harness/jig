@@ -614,10 +614,10 @@ test.skipIf(skipBrowser)(
       });
       await expect
         .poll(() => page1.evaluate(() => document.title), { timeout: 10_000 })
-        .toBe("(1) Relay · Jig");
+        .toBe("(1) Jig");
       await expect
         .poll(() => page2.evaluate(() => document.title), { timeout: 10_000 })
-        .toBe("(1) Relay · Jig");
+        .toBe("(1) Jig");
       expect(page2ChangesAfterLive).toBe(0);
 
       // A UI repaint on the slower peer (navigating tabs while its own feed is
@@ -626,12 +626,8 @@ test.skipIf(skipBrowser)(
       await page2
         .getByRole("heading", { name: "Queue", exact: true })
         .waitFor({ timeout: 5_000 });
-      expect(await page1.evaluate(() => document.title)).toBe(
-        "(1) Relay · Jig",
-      );
-      expect(await page2.evaluate(() => document.title)).toBe(
-        "(1) Relay · Jig",
-      );
+      expect(await page1.evaluate(() => document.title)).toBe("(1) Jig");
+      expect(await page2.evaluate(() => document.title)).toBe("(1) Jig");
 
       const badgeAfterReady1 = await page1.evaluate(
         () => window.__badgeCalls ?? [],
@@ -658,10 +654,10 @@ test.skipIf(skipBrowser)(
       );
       await expect
         .poll(() => page1.evaluate(() => document.title), { timeout: 10_000 })
-        .toBe("Relay · Jig");
+        .toBe("Jig");
       await expect
         .poll(() => page2.evaluate(() => document.title), { timeout: 10_000 })
-        .toBe("Relay · Jig");
+        .toBe("Jig");
       expect(page2ChangesAfterLive).toBe(0);
       const badgeAfterClear1 = await page1.evaluate(
         () => window.__badgeCalls ?? [],

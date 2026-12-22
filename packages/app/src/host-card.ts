@@ -171,8 +171,8 @@ function hostHolds(host: HostCapacityEntry, now: number): HTMLElement {
     "p",
     "muted",
     host.circuitBreakerStates.length
-      ? "No host holds reported"
-      : "Host hold state not reported",
+      ? "No machine holds reported"
+      : "Machine hold state not reported",
   );
 }
 
@@ -217,7 +217,7 @@ function silence(
         "li",
         "",
         link(row.title ?? row.workId, relayHref("work", row.workId)),
-        " can't be published until the host is back",
+        " can't be published until the machine is back",
       ),
     );
   return h(
@@ -289,7 +289,7 @@ export function hostCard(
     h(
       "section",
       "host-section",
-      h("h4", "", "Host holds"),
+      h("h4", "", "Machine holds"),
       hostHolds(host, now),
     ),
     h(

@@ -59,8 +59,8 @@ function skippedText(
     ...(unplaced ? [unplaced] : []),
     ...skipped.map(({ name, untilMs }) =>
       untilMs === null
-        ? `Its host skips ${name}: the sign-in failed.`
-        : `Its host skips ${name} until ${time(untilMs)}: the limit is reached.`,
+        ? `Its machine skips ${name}: the sign-in failed.`
+        : `Its machine skips ${name} until ${time(untilMs)}: the limit is reached.`,
     ),
   ];
 }
@@ -90,7 +90,7 @@ function offerText(
     offeredTo !== undefined && visibleHostIds.includes(offeredTo.hostId);
   return [
     hostVisible
-      ? `Offered to a host until ${time(offeredUntilMs)}.`
+      ? `Offered to a machine until ${time(offeredUntilMs)}.`
       : `Offered until ${time(offeredUntilMs)}.`,
   ];
 }
@@ -117,7 +117,7 @@ function idleText(
     ...(baseRefusal ? [baseRefusal] : []),
     ...(exhausted ? ["No attempts remain."] : []),
     ...(unoffered
-      ? [hasFleet ? "No offer to a host is open." : "No offer is open."]
+      ? [hasFleet ? "No offer to a machine is open." : "No offer is open."]
       : []),
   ];
 }

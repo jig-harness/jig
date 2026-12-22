@@ -201,14 +201,14 @@ describe("hosts-4 view visibility for users and administrators", () => {
         list.root.querySelector(".record-report")?.textContent ?? "";
       const hostLabel = [
         ...list.root.querySelectorAll("label.facet-field"),
-      ].find((node) => node.textContent?.includes("Hosts")) as
+      ].find((node) => node.textContent?.includes("Machines")) as
         | HTMLElement
         | undefined;
       if (role === "admin") {
-        expect(reportText).toContain("Host Cedar");
+        expect(reportText).toContain("Machine Cedar");
         expect(hostLabel?.hidden).toBe(false);
       } else {
-        expect(reportText).not.toContain("Host");
+        expect(reportText).not.toContain("Machine");
         expect(reportText).not.toContain("Cedar");
         expect(hostLabel?.hidden).toBe(true);
       }
@@ -237,7 +237,7 @@ describe("hosts-4 view visibility for users and administrators", () => {
           name: null,
           place: "process",
         } as WorkShowReply["payload"]["ranOn"],
-        expectText: "Ran on a personal host",
+        expectText: "Ran on a personal machine",
         expectLink: false,
       },
       {
@@ -440,7 +440,7 @@ describe("hosts-4 view visibility for users and administrators", () => {
       const details = fleet.root.querySelector<HTMLElement>(".host-results");
       expect(details?.hidden).toBe(true);
       expect(fleet.root.innerHTML).not.toContain(SHARED_ID);
-      expect(fleet.root.textContent).not.toContain("Selected host");
+      expect(fleet.root.textContent).not.toContain("Selected machine");
     } finally {
       fleet.dispose();
     }

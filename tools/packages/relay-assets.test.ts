@@ -192,7 +192,7 @@ test("turning the service worker off on the Hub serves a self-unregistering work
       },
     });
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain("<title>Relay");
+    expect(await page.text()).toContain("<title>Jig</title>");
   } finally {
     front.closeAllConnections();
     front.close();

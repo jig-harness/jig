@@ -89,11 +89,11 @@ function hostsOnline({ view, authority }: LiveState): string {
   const of =
     online < all && all < HOSTS_LISTED ? `${online} of ${all}` : online;
   const one = Math.max(online, all) === 1;
-  return ` · ${of} ${one ? "host" : "hosts"} online`;
+  return ` · ${of} ${one ? "machine" : "machines"} online`;
 }
 
 const KEPT_TEXT =
-  "Can’t reach the Hub yet. Showing the list this device kept. Retrying automatically.";
+  "Can’t reach Jig yet. Showing the list this device kept. Retrying automatically.";
 
 /** How much of a first list has come, while it comes. Beside rows from before,
  * the bar's word is enough. */
@@ -115,7 +115,7 @@ function listText({ view }: LiveState): string {
     rows && rows.size < listed
       ? `Showing the newest ${rows.size} of ${listed} items.`
       : "Showing all open work.";
-  return `${part} Updated every few seconds. Search, Merge, Inbox, Queue and Health appear once this Hub serves its live feeds.`;
+  return `${part} Updated every few seconds. Search, Merge, Inbox, Queue and Health appear once Jig serves its live feeds.`;
 }
 
 export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {

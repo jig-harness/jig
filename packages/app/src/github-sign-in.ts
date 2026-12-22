@@ -73,13 +73,15 @@ async function ask(
     });
   } catch (cause) {
     if (signal?.aborted) throw cause;
-    throw new SignInProblem("The front could not reach GitHub.", { cause });
+    throw new SignInProblem("Could not reach GitHub. Try again in a moment.", {
+      cause,
+    });
   }
   if (!response.ok)
     throw new SignInProblem(
       response.status === 404
-        ? "This Hub has no GitHub App for signing in."
-        : "The front could not reach GitHub.",
+        ? "GitHub App sign-in is not set up here."
+        : "Could not reach GitHub. Try again in a moment.",
     );
   const body: unknown = await response.json().catch(() => undefined);
   if (typeof body !== "object" || body === null)
@@ -108,7 +110,7 @@ function tokensOf(body: Record<string, unknown>, nowMs: number): AppTokens {
     refreshLife === undefined
   )
     throw new SignInProblem(
-      "GitHub gave no token that ends. Ask the Hub's owner to turn on expiring user tokens for the App.",
+      "GitHub gave no expiring token. Ask whoever runs the hub to turn on expiring user tokens for the GitHub App.",
     );
   return {
     token,

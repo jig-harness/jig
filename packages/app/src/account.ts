@@ -63,7 +63,7 @@ function person(who: Identity | undefined): HTMLElement {
     "div",
     "",
     h("h2", "", who?.name ?? "Identity unknown"),
-    h("small", "", who ? who.handle : "The Hub has not said who you are."),
+    h("small", "", who ? who.handle : "Jig has not said who you are."),
   );
 }
 
@@ -158,8 +158,8 @@ const abilities: Record<Authority["capabilities"][number], string> = {
   "work.operate": "answer and steer it",
   "work.merge": "merge",
   "health.read": "see health",
-  "fleet.read": "see hosts",
-  "fleet.admin": "manage hosts",
+  "fleet.read": "see machines",
+  "fleet.admin": "manage machines",
 };
 
 const hosts: Record<Authority["fleetScope"], string> = {
@@ -248,7 +248,7 @@ export class AccountCard {
         h("h3", "", "Access"),
         facts(
           ["checked", "Permissions", permissions(authority)],
-          ["work", "Hosts", hosts[authority.fleetScope]],
+          ["work", "Machines", hosts[authority.fleetScope]],
           ["clock", "Access ends", until],
         ),
         h("p", "", "You can’t change permissions here."),

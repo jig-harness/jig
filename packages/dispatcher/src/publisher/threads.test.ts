@@ -126,5 +126,7 @@ test("a refusal is told apart from an answer that says nothing", async () => {
 test("only a branch that a host of Jig named is moved", () => {
   expect(() => requireOwnBranch("jig/issue-12-1")).not.toThrow();
   for (const branch of ["main", "jig/issue-", "jig/issue-1/../main"])
-    expect(() => requireOwnBranch(branch)).toThrow("not one that a host");
+    expect(() => requireOwnBranch(branch)).toThrow(
+      "not one that a Jig machine",
+    );
 });

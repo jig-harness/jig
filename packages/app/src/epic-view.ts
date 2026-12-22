@@ -474,7 +474,7 @@ export class EpicView {
       h(
         "p",
         "notice",
-        `Recently completed work is included for the Hub retention window (default ${recentDays} days).`,
+        `Recently completed work is included for Jig’s retention window (default ${recentDays} days).`,
       ),
       progress(rows, id),
       h("h2", "", "Work in this epic"),

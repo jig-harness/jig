@@ -133,7 +133,7 @@ test("a result waits for its owner, is published, and links the pull request to 
   expect(waiting).toMatchObject({
     state: "waiting",
     blockerKinds: ["human-decision"],
-    reason: `Attempt 1 waits for approval. In its dispatcher folder, see \`proposals\`, then run \`bun --no-env-file --no-install main.js approve ${APPROVAL} --state <dir>\`. <dir>: its \`state\`, or ~/.jig/dispatcher.`,
+    reason: `Attempt 1 waits for approval. On its machine, see \`proposals\`, then run \`bun --no-env-file --no-install main.js approve ${APPROVAL} --state <dir>\`. <dir>: its \`state\`, or ~/.jig/dispatcher.`,
   });
 
   const applied = await ledger.perform(lease, push, branch);
@@ -141,7 +141,7 @@ test("a result waits for its owner, is published, and links the pull request to 
   const publishing = await alice.changed();
   expect(publishing).toMatchObject({
     state: "running",
-    reason: "The host is publishing the result of attempt 1.",
+    reason: "The machine is publishing the result of attempt 1.",
   });
   expect(publishing).not.toHaveProperty("blockerKinds");
 
@@ -236,7 +236,7 @@ test("a pull request whose answer was lost is linked once the owner has found it
   assert(reservationId && invocationId);
   await alice.changed();
   expect(alice.row()).toMatchObject({
-    reason: "The host is publishing the result of attempt 1.",
+    reason: "The machine is publishing the result of attempt 1.",
   });
   const found = await hub.hub.resolveEffect({
     reservationId,
@@ -669,7 +669,7 @@ test("a host that asks nobody is publishing at once", async () => {
   await propose();
   expect(await alice.changed()).toMatchObject({
     state: "running",
-    reason: "The host is publishing the result of attempt 1.",
+    reason: "The machine is publishing the result of attempt 1.",
   });
   await expect(propose({ approvalId: "0; rm -rf ~" })).rejects.toMatchObject({
     code: "invalid-request",
@@ -705,7 +705,7 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
     state: "running",
     blockerKinds: ["hold"],
     reason: expect.stringContaining(
-      "Asked to hold. The host has not confirmed it yet.",
+      "Asked to hold. The machine has not confirmed it yet.",
     ),
   });
   const stopped = await requestOf(
@@ -715,7 +715,7 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
     state: "running",
     blockerKinds: ["stopped", "hold"],
     reason: expect.stringContaining(
-      "Asked to stop. The host has not confirmed it yet.",
+      "Asked to stop. The machine has not confirmed it yet.",
     ),
   };
   expect(await alice.changed()).toMatchObject(asked);

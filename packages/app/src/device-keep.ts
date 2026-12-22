@@ -94,8 +94,8 @@ export class DeviceKeep {
   update(): void {
     const keeps = keepsView(this.#storage);
     const text = keeps
-      ? "This device keeps the last list it was shown, so Relay opens at once. It holds the titles of your work, private repositories too, and no token. Nothing in it can be acted on until the Hub answers."
-      : "This device keeps nothing. Relay reads the whole list each time it opens.";
+      ? "This device keeps the last list it was shown, so Jig opens at once. It holds the titles of your work, private repositories too, and no token. Nothing in it can be acted on until Jig answers."
+      : "This device keeps nothing. Jig reads the whole list each time it opens.";
     const action = keeps
       ? button("Forget this device")
       : button("Keep the list on this device");

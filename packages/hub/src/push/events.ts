@@ -183,11 +183,11 @@ const SINGLE_COPY: Record<
 > = {
   "need-parked": {
     title: "Decision waits for you",
-    body: "A work item needs your decision in Relay.",
+    body: "A work item needs your decision in Jig.",
   },
   "pr-ready": {
     title: "Ready to merge",
-    body: "A pull request is ready to merge in Relay.",
+    body: "A pull request is ready to merge in Jig.",
   },
   "followup-failed": {
     title: "Follow-up failed",
@@ -199,7 +199,7 @@ const SINGLE_COPY: Record<
   },
   "token-renewal": {
     title: "GitHub token renewal alarm",
-    body: "Open Relay Health to check token renewal.",
+    body: "Open Jig Health to check token renewal.",
   },
 };
 
@@ -284,7 +284,7 @@ function burstPushPayload(
     title,
     body: allClear
       ? "GitHub token renewal is working again."
-      : "Open Relay to review them.",
+      : "Open Jig to review them.",
     tag: opaqueTag(instanceId, summaryKey),
     path: sameKind ? BURST_PATH[kind] : "/#work",
     ...(isToken ? { alert: allClear ? "clear" : "alarm" } : {}),

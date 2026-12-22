@@ -193,7 +193,7 @@ function fallbackCard(): HTMLElement[] {
     h(
       "p",
       "muted",
-      "The Hub does not report when a pull request merged yet, so there is no chart to draw.",
+      "Jig does not report when a pull request merged yet, so there is no chart to draw.",
     ),
     unknownFigures(),
   ];

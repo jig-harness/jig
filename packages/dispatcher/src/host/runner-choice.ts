@@ -28,7 +28,7 @@ export function choiceReason(
   const work = route.tier ? `${route.tier} pickup` : route.stage;
   if (!runner)
     return clip(
-      `No runner is available for ${work}${passed.length ? ` because ${passed.join(", ")}` : ""}.`,
+      `No agent is available for ${work}${passed.length ? ` because ${passed.join(", ")}` : ""}.`,
       REASON_LIMIT,
       "….",
     );

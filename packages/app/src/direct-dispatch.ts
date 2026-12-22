@@ -185,9 +185,9 @@ function hostedDispatchFault(
 ): string | undefined {
   const { authority } = state;
   if (!authority?.capabilities.includes("work.operate"))
-    return "Your Hub grant does not allow dispatch.";
+    return "Your Jig access does not allow dispatch.";
   if (state.view?.health.quarantineActive)
-    return "The Hub is in recovery quarantine.";
+    return "Jig is recovering and not starting new work yet. Try again in a few minutes.";
   if (!row.issueLabels) return "Issue labels are unknown.";
   if (row.issueLabels.includes("jig:hold"))
     return "A stop or hold is active on this issue.";
@@ -224,15 +224,16 @@ export function dispatchFault(
 const HUB_DISPATCH_REASONS: Readonly<Record<string, string>> = {
   "work-stopped": "A stop or hold is active on this issue.",
   "effect-forbidden": "An open dependency blocks this issue.",
-  "outside-scope": "Your Hub grant does not allow dispatch.",
-  "quarantine-active": "The Hub is in recovery quarantine.",
+  "outside-scope": "Your Jig access does not allow dispatch.",
+  "quarantine-active":
+    "Jig is recovering and not starting new work yet. Try again in a few minutes.",
   "exclusivity-held": "Work on this issue is already offered or started.",
   "attempt-closed": "This issue is closed or already completed.",
   "budget-exhausted": "This issue has no attempts remaining.",
   "stale-revision": "The issue changed before dispatch. Review it again.",
   "dependency-unavailable":
-    "The Hub cannot dispatch this issue right now: every host is paused, busy or offline, or the source could not be read.",
-  "not-found": "The Hub could not find this issue.",
+    "Jig cannot dispatch this issue right now: every machine is paused, busy or offline, or the source could not be read.",
+  "not-found": "Jig could not find this issue.",
   "csrf-failed": "The browser session check failed. Reload and try again.",
 };
 
@@ -240,7 +241,7 @@ const LINEAR_DISPATCH_REASONS: Readonly<Record<string, string>> = {
   "effect-forbidden":
     "This issue is still in Linear’s Triage, or an open dependency blocks it. Accept it in Linear first.",
   "exclusivity-held":
-    "Someone has started this issue or is assigned to it in Linear, or the Hub has already offered it.",
+    "Someone has started this issue or is assigned to it in Linear, or Jig has already offered it.",
 };
 
 const linearWork = ({ workId }: Pick<ViewerRowUpdate, "workId">) =>
@@ -253,7 +254,7 @@ function hubDispatchReason(error: unknown, linear: boolean): string {
       HUB_DISPATCH_REASONS[error.code];
     if (known) return known;
   }
-  return diagnostic(error, "The Hub refused dispatch.");
+  return diagnostic(error, "Jig refused dispatch.");
 }
 
 /** Confirmation text describing what direct dispatch will send. */
@@ -262,10 +263,10 @@ function hostedDispatchSummary(
   login: string | undefined,
 ): string {
   if (label && login)
-    return `Dispatch through the Hub, then add label ${label} as ${login}`;
+    return `Dispatch through Jig, then add label ${label} as ${login}`;
   if (label)
-    return `Dispatch through the Hub (label ${label} will not be added without an unlocked token)`;
-  return "Dispatch through the Hub";
+    return `Dispatch through Jig (label ${label} will not be added without an unlocked token)`;
+  return "Dispatch through Jig";
 }
 
 /** Refusal codes produced only after the Hub checked replay lookup and
@@ -330,7 +331,7 @@ export async function runHubDispatch(
       : {
           ok: false,
           refused: false,
-          reason: diagnostic(error, "The Hub did not confirm dispatch."),
+          reason: diagnostic(error, "Jig did not confirm dispatch."),
         };
   }
 }
@@ -474,7 +475,7 @@ export function writeReason(
       : `${reason} ${meaning}`;
   }
   if (error instanceof ViewerError)
-    return diagnostic(error, `The Hub could not confirm this. ${meaning}`);
+    return diagnostic(error, `Jig could not confirm this. ${meaning}`);
   if (error instanceof DOMException && error.name === "AbortError")
     return `Cancelled. ${meaning}`;
   reportError(error);
@@ -686,7 +687,7 @@ export function restoredDispatchFields(recovery: HostedDispatchRecovery) {
 }
 
 export const LINEAR_LABEL_UNCONFIRMED =
-  "The Hub could not confirm the Linear pickup label. Check the configured label and the Hub’s Linear key permissions.";
+  "Jig could not confirm the Linear pickup label. Check the configured label and the Linear key permissions on the hub.";
 
 export function restoredHostedFields(hosted: HostedRecovery, linear?: true) {
   if (hosted.phase === "pending")
@@ -695,7 +696,7 @@ export function restoredHostedFields(hosted: HostedRecovery, linear?: true) {
       idempotencyKey: hosted.idempotencyKey,
       reason:
         hosted.reason ??
-        "The Hub did not confirm dispatch before this page closed.",
+        "Jig did not confirm dispatch before this page closed.",
     };
   if (hosted.phase === "labelling")
     return {
@@ -742,11 +743,11 @@ export function buildHostedPrepared(
       ? `${row.issueKey} · ${place.repo}`
       : `${place.repo} #${place.number}`,
     write: place.linear
-      ? "Dispatch through the Hub and add the configured Linear pickup label if permitted"
+      ? "Dispatch through Jig and add the configured Linear pickup label if permitted"
       : hostedDispatchSummary(label, account?.login),
     warning:
       label && !account
-        ? `No unlocked token answers for ${place.repo.split("/")[0]}. The Hub will dispatch without adding ${label} on GitHub.`
+        ? `No unlocked token answers for ${place.repo.split("/")[0]}. Jig will dispatch without adding ${label} on GitHub.`
         : undefined,
     requests: 0,
   };

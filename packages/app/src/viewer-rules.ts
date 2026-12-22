@@ -91,9 +91,9 @@ export function endsCursor(error: unknown, fromDevice: boolean): boolean {
 }
 /** The Hub answered, and asked to be left alone for a while. */
 export const busyText: ReadonlyMap<string, string> = new Map([
-  ["hub-busy", "The Hub is busy. Relay tries again by itself."],
-  ["rate-limited", "The Hub asked Relay to wait. It tries again by itself."],
-  ["recovery-paused", "The Hub is recovering. Relay tries again by itself."],
+  ["hub-busy", "Jig is busy. Trying again automatically."],
+  ["rate-limited", "Jig asked this page to wait. Trying again automatically."],
+  ["recovery-paused", "Jig is recovering. Trying again automatically."],
 ]);
 
 export interface SnapshotLoad {
