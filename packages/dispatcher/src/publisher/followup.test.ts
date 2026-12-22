@@ -176,13 +176,19 @@ test("an issue that the merge does not finish stays open", async () => {
     "Part of #12.",
     "part of: [#12](https://example.test/12)",
     "Part of https://example.test/example-owner/sample/issues/12",
-    "Closes #123. Part of example-owner/sample#12",
+    "Closes #123.\nPart of example-owner/sample#12",
   ]) {
     const { actions, leftOut } = await prepare([CLOSE], { text });
     expect(actions).toEqual(["comment"]);
     expect(leftOut).toEqual([expect.stringContaining("only part of #12")]);
   }
-  for (const text of ["", "Part of #123.", "Part of #12. Fixes #12."])
+  for (const text of [
+    "",
+    "Part of #123.",
+    "Part of #12. Fixes #12.",
+    "Supersedes the forecast part of #12.",
+    "**Supersedes the forecast part of #12.**",
+  ])
     expect((await prepare([CLOSE], { text })).actions).toContain(
       "state-transition",
     );

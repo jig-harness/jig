@@ -372,7 +372,7 @@ function keysOf(values: Record<string, unknown>): IssueKeys | null {
 }
 
 /** The GitHub repository a pull-request URL names, when it is a standard GitHub URL. */
-function repositoryFromPullRequestUrl(url: string): string | undefined {
+export function repositoryFromPullRequestUrl(url: string): string | undefined {
   const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+\/?$/i.exec(
     url,
   );
@@ -466,6 +466,10 @@ export interface LinkInputs {
   title?: string;
   /** The forge's closing references; `null` when they could not be read; absent when not asked. */
   forgeClosing?: readonly ForgeClosing[] | null;
+  /** Verified epics from the tracker; when given, replaces raw `partOfKeys`. */
+  epics?: readonly string[];
+  /** Candidate `Part of` keys the tracker confirmed are not issues (e.g. pull requests). */
+  nonIssues?: ReadonlySet<string>;
 }
 
 /** The items the merge names, how it links each, the ones it closes and the epics it is part of. */
@@ -526,17 +530,33 @@ export function itemOf(
     ]),
   ];
   const title = inputs.title ?? "";
-  const epics = partOfKeys(body, keys);
+  const parsedEpics = [
+    ...new Set([
+      ...(readBareLinks ? partOfKeys(body, keys) : []),
+      ...(qualifiedRepository === undefined
+        ? []
+        : partOfKeys(body, keys, qualifiedRepository, false)),
+    ]),
+  ];
+  const epics = inputs.epics === undefined ? parsedEpics : [...inputs.epics];
+  const dropNonIssues = (list: string[]) =>
+    inputs.nonIssues === undefined
+      ? list
+      : list.filter((k) => !inputs.nonIssues?.has(k));
   const links = classifyLinks({
     descriptionCloses: closing,
-    descriptionNames: namedKeys(body, keys, qualifiedRepository, readBareLinks),
+    descriptionNames: dropNonIssues(
+      namedKeys(body, keys, qualifiedRepository, readBareLinks),
+    ),
     // Of the trackers, only Linear's integration reads a closing keyword in
     // a pull request's title; GitHub and Jira read none there.
     titleCloses:
       tracker.adapter === "linear"
         ? closingKeys(titleSummary(title), keys)
         : [],
-    titleNames: namedKeys(title, keys, qualifiedRepository, readBareLinks),
+    titleNames: dropNonIssues(
+      namedKeys(title, keys, qualifiedRepository, readBareLinks),
+    ),
     branch: keyFromBranch(branch, keys, branchPattern(values)),
     forgeCloses: github
       ? forgeClosingKeys(
@@ -563,6 +583,16 @@ export function itemOf(
   };
 }
 
+/** What the tracker answered about a candidate epic from `Part of <key>`. */
+export type EpicStatus =
+  | { status: "epic" }
+  | { status: "not-epic" }
+  | { status: "not-issue" }
+  | { status: "unchecked"; reason: string };
+
+/** Checks with the tracker whether a candidate key from `Part of <key>` is an epic. */
+export type EpicChecker = (key: string) => Promise<EpicStatus>;
+
 /** What `gatherFacts` needs from outside. */
 export interface FactsDeps {
   view: (pr: number) => Promise<Outcome<PrView, "unreadable" | "rate-limited">>;
@@ -570,6 +600,8 @@ export interface FactsDeps {
   /** A remote-facing git call (a fetch): bounded by its own deadline. */
   fetch: (args: string[]) => Promise<RunResult>;
   areas: (files: string[]) => Promise<ChangeAreas>;
+  /** Checks whether each `Part of <key>` candidate is an epic in the tracker. */
+  checkEpic?: EpicChecker;
   values: Record<string, unknown>;
   remote: string;
   policyCommit: string;
@@ -782,29 +814,91 @@ function baseCheck(
   );
 }
 
-/** The facts a pull request's description and branch give. */
-function describedFacts(
-  view: PrView,
-  values: Record<string, unknown>,
+/** Check candidate `Part of` keys against the tracker, keeping unchecked ones with a note. */
+async function verifyEpics(
+  candidates: readonly string[],
+  checkEpic: EpicChecker | undefined,
   notes: string[],
-): Pick<
-  Facts,
-  "item" | "items" | "links" | "itemRead" | "epics" | "outOfTree" | "labels"
+): Promise<{ epics: string[]; nonIssues: Set<string> }> {
+  const epics: string[] = [];
+  const nonIssues = new Set<string>();
+  for (const key of candidates) {
+    let answer: EpicStatus;
+    if (checkEpic === undefined) {
+      answer = {
+        status: "unchecked",
+        reason: "no tracker check was available",
+      };
+    } else {
+      try {
+        answer = await checkEpic(key);
+      } catch (error) {
+        const message =
+          error instanceof Error && error.message.trim() !== ""
+            ? error.message
+            : String(error);
+        swallow(error, `epic check for ${key} failed`);
+        answer = { status: "unchecked", reason: message };
+      }
+    }
+    if (answer.status === "epic") {
+      epics.push(key);
+    } else if (answer.status === "not-issue") {
+      nonIssues.add(key);
+    } else if (answer.status === "unchecked") {
+      epics.push(key);
+      notes.push(
+        `${key} from Part of was not checked against the tracker (${answer.reason}), so it is kept in epics`,
+      );
+    }
+  }
+  return { epics, nonIssues };
+}
+
+/** The facts a pull request's description and branch give. */
+async function describedFacts(
+  view: PrView,
+  deps: FactsDeps,
+  notes: string[],
+): Promise<
+  Pick<
+    Facts,
+    "item" | "items" | "links" | "itemRead" | "epics" | "outOfTree" | "labels"
+  >
 > {
-  const { item, items, links, itemRead, epics, note } = itemOf(
-    values,
+  const pullRequestRepository = repositoryFromPullRequestUrl(view.url);
+  const inputs: LinkInputs = {
+    title: view.title,
+    forgeClosing: view.closing,
+  };
+  let resolved = itemOf(
+    deps.values,
     view.body,
     view.headRefName,
-    repositoryFromPullRequestUrl(view.url),
-    { title: view.title, forgeClosing: view.closing },
+    pullRequestRepository,
+    inputs,
   );
-  if (note !== null) notes.push(note);
+  if (resolved.itemRead && resolved.epics.length > 0) {
+    const verified = await verifyEpics(resolved.epics, deps.checkEpic, notes);
+    if (
+      verified.epics.length !== resolved.epics.length ||
+      verified.nonIssues.size > 0
+    )
+      resolved = itemOf(
+        deps.values,
+        view.body,
+        view.headRefName,
+        pullRequestRepository,
+        { ...inputs, epics: verified.epics, nonIssues: verified.nonIssues },
+      );
+  }
+  if (resolved.note !== null) notes.push(resolved.note);
   return {
-    item,
-    items,
-    links,
-    itemRead,
-    epics,
+    item: resolved.item,
+    items: resolved.items,
+    links: resolved.links,
+    itemRead: resolved.itemRead,
+    epics: resolved.epics,
     outOfTree: outOfTreeSteps(view.body),
     labels: view.labels,
   };
@@ -848,6 +942,7 @@ export async function gatherFacts(
   if (!base.ok) return base;
   const notes: string[] = [];
   const changes = await changeFacts(view, mode.value, deps, notes);
+  const described = await describedFacts(view, deps, notes);
   return ok({
     schema: 1,
     pr: view.number,
@@ -861,7 +956,7 @@ export async function gatherFacts(
     headRefOid: view.headRefOid,
     mergeSha: view.mergeCommit?.oid ?? null,
     ...changes,
-    ...describedFacts(view, deps.values, notes),
+    ...described,
     policyCommit: deps.policyCommit,
     notes,
   });

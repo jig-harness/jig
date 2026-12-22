@@ -360,22 +360,16 @@ function referenceKeyPattern(
   return includeBare ? `(?:${keys.source}|${qualified})` : qualified;
 }
 
-/**
- * The keys a description explicitly references as the pull request's work
- * items.  Unlike an incidental reference in prose, an issue-link line starts
- * a line (or a table cell), as the PR-opening and linked-PR readers require.
- * A GitHub tracker in another repository writes qualified references, so
- * accept that form as well as the tracker's ordinary key shape.
- */
-export function referencedKeys(
+function lineKeys(
   body: string,
   keys: IssueKeys,
-  qualifiedRepository?: string,
-  includeBare = false,
+  prefix: string,
+  qualifiedRepository: string | undefined,
+  includeBare: boolean,
 ): string[] {
   const key = referenceKeyPattern(keys, qualifiedRepository, includeBare);
   const line = new RegExp(
-    `(?:^|\\|)[ \\t]*refs?(?::[ \\t]*|[ \\t]+)(${key}(?:${SEP}${key})*)`,
+    `${prefix}(?::[ \\t]*|[ \\t]+)(${key}(?:${SEP}${key})*)`,
     "gim",
   );
   const found: string[] = [];
@@ -391,29 +385,77 @@ export function referencedKeys(
   return found;
 }
 
-/** The keys a description says it is part of (`Part of <key>`): the epic a step belongs to, not an item it closes. */
-export function partOfKeys(body: string, keys: IssueKeys): string[] {
-  return descriptionKeys(body, keys, "part[ \\t]+of");
+/**
+ * The keys a description explicitly references as the pull request's work
+ * items.  Unlike an incidental reference in prose, an issue-link line starts
+ * a line (or a table cell), as the PR-opening and linked-PR readers require.
+ * A GitHub tracker in another repository writes qualified references, so
+ * accept that form as well as the tracker's ordinary key shape.
+ */
+export function referencedKeys(
+  body: string,
+  keys: IssueKeys,
+  qualifiedRepository?: string,
+  includeBare = false,
+): string[] {
+  return lineKeys(
+    body,
+    keys,
+    "(?:^|\\|)[ \\t]*refs?",
+    qualifiedRepository,
+    includeBare,
+  );
+}
+
+/**
+ * The keys a description declares it is part of (`Part of <key>` at the start
+ * of a line, outside quotes, code and comments): the epic a step belongs to,
+ * not an item it closes.
+ */
+export function partOfKeys(
+  body: string,
+  keys: IssueKeys,
+  qualifiedRepository?: string,
+  includeBare = true,
+): string[] {
+  return lineKeys(
+    body,
+    keys,
+    "^[ \\t]*part[ \\t]+of",
+    qualifiedRepository,
+    includeBare,
+  );
 }
 
 /** A phrase that names an item a pull request contributes to without closing it. */
 const REFERENCING =
-  "(?:refs?|references?|referencing|related[ \\t]+to|relates[ \\t]+to|contributes[ \\t]+to|part[ \\t]+of)";
+  "(?:refs?|references?|referencing|related[ \\t]+to|relates[ \\t]+to|contributes[ \\t]+to)";
 
 /**
  * The keys a text names after a referencing phrase (`Refs`, `References`,
- * `Related to`, `Part of`, …), anywhere on a line, in canonical form, each
- * once. For a tracker whose keys share the forge's pull-request numbers a
- * bare `#123` may name a pull request, so this is how such a text names an
- * item it does not close; `qualifiedRepository` reads `owner/name#123`
- * references to that issue repository instead.
+ * `Related to`, …), anywhere on a line, or a line-start `Part of`
+ * declaration, in canonical form, each once. For a tracker whose keys share
+ * the forge's pull-request numbers a bare `#123` may name a pull request, so
+ * this is how such a text names an item it does not close;
+ * `qualifiedRepository` reads `owner/name#123` references to that issue
+ * repository instead.
  */
 export function referencingKeys(
   body: string,
   keys: IssueKeys,
   qualifiedRepository?: string,
 ): string[] {
-  return descriptionKeys(body, keys, REFERENCING, qualifiedRepository);
+  return [
+    ...new Set([
+      ...descriptionKeys(body, keys, REFERENCING, qualifiedRepository),
+      ...partOfKeys(
+        body,
+        keys,
+        qualifiedRepository,
+        qualifiedRepository === undefined,
+      ),
+    ]),
+  ];
 }
 
 /** Keys mentioned as evidence, with no implication that the description closes them. */

@@ -192,11 +192,15 @@ function unfinished(
   if (baseBranch !== managedBase)
     return `The merge went into ${baseBranch} and not into ${managedBase}, so the issue is not closed`;
   const key = (issueKey ?? issue).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const says = (words: string) =>
-    new RegExp(`\\b(?:${words}):?\\s+\\[?(?:\\S*[/#])?${key}\\b`, "i").test(
-      text,
-    );
-  return says("part of") && !says("close[sd]?|fix(?:e[sd])?|resolve[sd]?")
+  const isPartOf = new RegExp(
+    `^[ \\t]*part[ \\t]+of(?::[ \\t]*|[ \\t]+)\\[?(?:\\S*[/#])?${key}\\b`,
+    "im",
+  ).test(text);
+  const closes = new RegExp(
+    `\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\\s+\\[?(?:\\S*[/#])?${key}\\b`,
+    "i",
+  ).test(text);
+  return isPartOf && !closes
     ? `The pull request is only part of ${issueKey ?? `#${issue}`}, so the issue is not closed`
     : undefined;
 }
