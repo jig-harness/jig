@@ -375,11 +375,14 @@ test
   },
 );
 
-test
-  .skipIf(process.platform !== "linux")
-  .each(["before the mount read", "during the exit check"] as const)(
+test.skipIf(process.platform !== "linux").each([
+  ["before the mount read", 0],
+  ["during the first PID check", 1],
+  ["during the second PID check", 2],
+] as const)(
   "the mount probe passes over a process that exits %s and has not been reaped",
-  async (when) => {
+  async (_when, exitAt) => {
+    const dir = mkdtempSync(join(tmpdir(), "mount-probe-checks-"));
     const parent = Bun.spawn(
       [
         "sh",
@@ -409,7 +412,7 @@ wait "$child" || :
       expect(pid).toBeGreaterThan(0);
       await waitForState(parent.pid, "T");
       const argv = mountsArgv([String(pid)]);
-      if (when === "before the mount read") {
+      if (exitAt === 0) {
         process.kill(pid, "SIGKILL");
         await waitForState(pid, "Z");
       } else {
@@ -420,8 +423,16 @@ wait "$child" || :
           'read_mounts "/proc/$p/missing-mountinfo"',
         );
         argv[2] = `kill() {
+  checks=0
+  if [ -f "$PID_CHECKS" ]; then read -r checks < "$PID_CHECKS"; fi
+  checks=$((checks + 1))
+  printf '%s\\n' "$checks" > "$PID_CHECKS"
+  if [ "$checks" -ne "$EXIT_AT" ]; then
+    command kill "$@"
+    return "$?"
+  fi
   command kill -KILL "$2" || return 1
-  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
     while read -r field value rest; do
       if [ "$field" = State: ] && [ "$value" = Z ]; then
         command kill "$@"
@@ -434,7 +445,14 @@ wait "$child" || :
 }
 ${probe}`;
       }
-      const read = Bun.spawnSync(argv, { cwd: "/" });
+      const read = Bun.spawnSync(argv, {
+        cwd: "/",
+        env: {
+          ...process.env,
+          PID_CHECKS: join(dir, "checks"),
+          EXIT_AT: String(exitAt),
+        },
+      });
       expect(state(pid)).toBe("Z");
       const nested = readNestedMounts(
         [String(pid)],
@@ -449,6 +467,7 @@ ${probe}`;
       if (pid > 0) process.kill(pid, "SIGKILL");
       parent.kill("SIGCONT");
       await expectSpawnExited(parent, 0, "the parent reaps its child");
+      rmSync(dir, { recursive: true, force: true });
     }
   },
   15_000,
