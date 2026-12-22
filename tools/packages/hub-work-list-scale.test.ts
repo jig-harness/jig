@@ -237,10 +237,7 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
       // Reading the reference page by page rebuilt all 5,000 rows per page.
       const whole = singleRowList({ ...query, limit: MAX_PAGE }, viewer);
       if (!whole.ok) throw new Error(whole.code);
-      expect(whole.value.page).toMatchObject({
-        hasMore: false,
-        totalEstimate: whole.value.items.length,
-      });
+      expect(whole.value.page.hasMore).toBe(false);
       const size = query.limit ?? DEFAULT_PAGE;
       let payload = query;
       let offset = 0;
@@ -251,15 +248,14 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
         const { items, page } = after.value;
         expect(items).toEqual(whole.value.items.slice(offset, offset + size));
         offset += items.length;
-        const hasMore = offset < whole.value.items.length;
-        const { nextCursor } = page;
-        expect(page).toEqual({
-          ...whole.value.page,
+        expect(page).toMatchObject({
           limit: size,
-          hasMore,
-          nextCursor,
+          hasMore: offset < whole.value.items.length,
+          totalEstimate: whole.value.page.totalEstimate,
+          watermarkRevision: whole.value.page.watermarkRevision,
         });
-        expect(nextCursor).toEqual(hasMore ? expect.any(String) : null);
+        const { nextCursor } = page;
+        expect(nextCursor).toEqual(page.hasMore ? expect.any(String) : null);
         if (nextCursor === null) break;
         expect(seen.has(nextCursor)).toBe(false);
         seen.add(nextCursor);

@@ -10,6 +10,7 @@ import { failed, ok, type Outcome } from "../outcome.ts";
 import { parseLabelConfig } from "../../../packages/harness/src/shared/pr-labels/config.ts";
 import {
   DEFAULT_LABELS,
+  labelChange,
   type LabelConfig,
   ledgerState,
   type Projected,
@@ -141,6 +142,16 @@ describe("a writer's own state label", () => {
     expect(edits).toEqual([
       { add: ["jig:followed-up"], remove: ["jig:converged"] },
     ]);
+  });
+
+  it("keeps a differently cased readiness label and withdraws it by its carried name", () => {
+    const labels = ["Jig:Ready", "JIG:Stale", "Jig:Hold"];
+    expect(
+      labelChange(ON, 7, labels, "unknown", true, { ready: "ready" }),
+    ).toEqual({ pr: 7, add: [], remove: ["JIG:Stale"] });
+    expect(
+      labelChange(ON, 7, labels, "unknown", true, { ready: "not-ready" }),
+    ).toEqual({ pr: 7, add: [], remove: ["Jig:Ready"] });
   });
 
   it("returns a refused read and a refused edit as values, and lets a throw through as a defect", async () => {
