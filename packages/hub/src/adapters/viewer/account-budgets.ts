@@ -21,6 +21,7 @@ type Storage = Pick<
 type Reports = ReturnType<Storage["accountReports"]>;
 
 function activeAccount(account: AccountBudget, nowMs: number): AccountBudget {
+  if (account.noReading === "access-expired") return account;
   let hasActive = false;
   const windows = account.windows.flatMap((window) => {
     if (window.resetsAtMs !== null && window.resetsAtMs <= nowMs)
@@ -35,7 +36,7 @@ function activeAccount(account: AccountBudget, nowMs: number): AccountBudget {
     readAtMs: hasActive ? account.readAtMs : null,
     windows,
     // The windows it read have reset since, so there is nothing new to show yet.
-    ...(account.readAtMs !== null && !hasActive
+    ...(account.readAtMs !== null && !hasActive && !account.noReading
       ? { noReading: "not-read-yet" }
       : {}),
   };
@@ -55,6 +56,15 @@ function mergeAccount(
   );
   return {
     ...newest,
+    ...(fresh.models || prior?.models
+      ? {
+          models: [
+            ...new Set([...(prior?.models ?? []), ...(fresh.models ?? [])]),
+          ]
+            .sort()
+            .slice(0, 24),
+        }
+      : {}),
     limitUntilMs: limitUntilMs > nowMs ? limitUntilMs : null,
   };
 }

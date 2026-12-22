@@ -22,7 +22,7 @@ import {
   isResetTime,
   type Look,
   quotaSignIn,
-  reserveReached,
+  windowLimit,
   sharedQuota,
   storedLimits,
 } from "./quotas.ts";
@@ -201,8 +201,8 @@ export interface RunnersOptions {
 export function openRunners(options: RunnersOptions) {
   const { config, unitSignIn, forEvery = {}, clock, log, changed } = options;
   for (const runner of config.runners) reportModelPolicy(runner, log);
-  const shared = sharedQuota(clock);
   const keyOf = (runner: Runner) => accountDigest(runner, unitSignIn);
+  const shared = sharedQuota(clock, keyOf);
   const { state, instance } = config;
   const storage = state && instance ? { state, instance } : undefined;
   const limits = storage && storedLimits(storage);
@@ -407,7 +407,7 @@ export function openRunners(options: RunnersOptions) {
   function isUnread(runner: Runner): boolean {
     const { name, quotaSource, reserve } = runner;
     if (!reserve || !quotaSource) return false;
-    if (quotaSignIn(quotaSource, clock.now())) {
+    if (quotaSignIn(quotaSource, clock.now()).state === "ready") {
       unread.delete(runner);
       return false;
     }
@@ -415,7 +415,7 @@ export function openRunners(options: RunnersOptions) {
       unread.add(runner);
       log("quota-unread", {
         runner: name,
-        reason: "The quota sign-in has ended or cannot be read",
+        reason: "Usage is unavailable from the configured quota sign-in",
       });
     }
     return true;
@@ -423,13 +423,13 @@ export function openRunners(options: RunnersOptions) {
 
   async function seeLimits(runner: Runner, env: Env, signal: AbortSignal) {
     if (runner.quotaSource) {
+      const signIn = quotaSignIn(runner.quotaSource, clock.now());
+      if (signIn.state !== "ready") return undefined;
       return shared(runner, () => {
-        const token = quotaSignIn(runner.quotaSource ?? "", clock.now());
-        if (!token) return Promise.resolve(undefined);
         return look(
           runner,
           {
-            [CLAUDE_SIGN_IN]: token,
+            [CLAUDE_SIGN_IN]: signIn.token,
             ANTHROPIC_API_KEY: "",
             ANTHROPIC_AUTH_TOKEN: "",
             ANTHROPIC_BASE_URL: "",
@@ -438,7 +438,7 @@ export function openRunners(options: RunnersOptions) {
         );
       });
     }
-    return runner.reserve || runner.account
+    return publishesLimit(runner) || runner.reserve || runner.account
       ? shared(runner, () => look(runner, env, signal))
       : look(runner, env, signal);
   }
@@ -451,7 +451,14 @@ export function openRunners(options: RunnersOptions) {
   >();
   function whyUnread(runner: Runner): NoReading {
     if (skips.get(runner)?.why === "sign-in") return "sign-in-ended";
-    return unanswered.get(keyOf(runner))?.why ?? "not-read-yet";
+    if (runner.quotaSource) {
+      const current = quotaSignIn(runner.quotaSource, clock.now()).state;
+      if (current !== "ready") return current;
+    }
+    const last = unanswered.get(keyOf(runner))?.why;
+    return last === "access-expired"
+      ? "not-read-yet"
+      : (last ?? "not-read-yet");
   }
 
   /** Why a read brought nothing, or undefined when it brought windows. */
@@ -459,8 +466,10 @@ export function openRunners(options: RunnersOptions) {
     { quotaSource }: Runner,
     seen: Look | undefined,
   ): NoReading | undefined {
-    if (quotaSource && !quotaSignIn(quotaSource, clock.now()))
-      return "sign-in-ended";
+    if (quotaSource) {
+      const state = quotaSignIn(quotaSource, clock.now()).state;
+      if (state !== "ready") return state;
+    }
     if (seen?.cause === "not-permitted") return "not-permitted";
     if (seen?.state === "credential-revoked") return "sign-in-ended";
     return activeWindows(seen?.windows, clock.now()).length > 0
@@ -507,7 +516,12 @@ export function openRunners(options: RunnersOptions) {
    * not read its usage is asked once, and again when its file changes. */
   function canRefreshBudget(runner: Runner): boolean {
     if (!canTrackBudget(runner)) return false;
-    if (runner.quotaSource || isCodexRunner(runner.kind)) return true;
+    if (
+      runner.quotaSource ||
+      isCodexRunner(runner.kind) ||
+      runner.kind === "antigravity"
+    )
+      return true;
     const last = unanswered.get(keyOf(runner));
     return (
       publishesLimit(runner) &&
@@ -554,7 +568,8 @@ export function openRunners(options: RunnersOptions) {
         seenAccounts.add(key);
         if (!isIdleReadDue(runner, key, clock.now())) continue;
         const env = envOf(runner);
-        if (env && (await measure(runner, env, signal))) read = true;
+        if (env && (await measure(runner, { ...env, ...forEvery }, signal)))
+          read = true;
       }
       return read;
     },
@@ -578,7 +593,7 @@ export function openRunners(options: RunnersOptions) {
       if (!env) return undefined;
       const seen = await measure(runner, env, signal);
       if (!canLaunch(runner)) return undefined;
-      const reserve = seen && reserveReached(seen, runner.reserve, clock.now());
+      const reserve = seen && windowLimit(seen, runner, clock.now());
       if (reserve) {
         skip(runner, "limit", reserve.reason, reserve.resetsAtMs, 0);
         return undefined;

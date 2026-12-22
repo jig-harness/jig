@@ -34,7 +34,7 @@ import {
   type ReplyContext,
   type ReplyCorrelation,
   replyTraceId,
-  withoutAccountReasons,
+  legacyAccounts,
   withoutHostCapacityReason,
   withoutShownOccurrence,
   withoutHubQuestions,
@@ -339,9 +339,9 @@ async function dispatchMessage(
   const withPlace = request.workRanOn
     ? withReason
     : withoutWorkRanOn(withReason);
-  const withAccounts = request.accountReasons
+  const withAccounts = request.accountDetails
     ? withPlace
-    : withoutAccountReasons(withPlace);
+    : legacyAccounts(withPlace, request.accountReasons === true);
   const withQuestions = request.hubQuestions
     ? withAccounts
     : withoutHubQuestions(withAccounts);
@@ -447,6 +447,7 @@ async function authenticateRequest(
     hubQuestions: headers.get("x-jig-hub-questions") === "1",
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
+    accountDetails: headers.get("x-jig-account-details") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
     ...deliveryHint(listener, headers),

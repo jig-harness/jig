@@ -326,6 +326,7 @@ fi`,
   expect(second.statuses[0]?.accountBudgets).toEqual([
     {
       name: "Codex Main",
+      models: ["gpt-6.2-sol"],
       provider: "openai",
       shared: false,
       readAtMs: originalReadAtMs,
@@ -347,6 +348,7 @@ fi`,
     },
     {
       name: "Team Claude",
+      models: ["claude-sonnet-4-5"],
       provider: "anthropic",
       shared: true,
       readAtMs: originalReadAtMs,
@@ -455,13 +457,14 @@ printf '%s\\n' "$content"`,
     readFileSync(callsFile, "utf8").trim().split("\n").filter(Boolean).length;
   // Shared account read only once; gateway not read.
   expect(count()).toBe(1);
-  expect(loop.statuses.at(-1)?.accountBudgets?.[1]?.windows[0]).toEqual({
+  expect(loop.statuses.at(-1)?.accountBudgets).toHaveLength(2);
+  expect(loop.statuses.at(-1)?.accountBudgets?.[0]?.windows[0]).toEqual({
     name: "short",
     usedPercent: 22,
     resetsAtMs: reset,
     reservePercent: 25,
   });
-  expect(loop.statuses.at(-1)?.accountBudgets?.[2]).toMatchObject({
+  expect(loop.statuses.at(-1)?.accountBudgets?.[1]).toMatchObject({
     name: "Gateway",
     readAtMs: null,
     windows: [],
@@ -770,4 +773,120 @@ test("a budget file that cannot be saved never stops a launch", async () => {
   ).toBeDefined();
   expect(logs).toContain("account-budgets-not-saved");
   expect(runners.accountBudgets()[0]?.windows[0]?.usedPercent).toBe(12);
+});
+
+test("Claude models sharing a full sign-in keep one last reading when usage access expires", async () => {
+  const profile = join(scratch, "full-sign-in");
+  mkdirSync(profile);
+  const credentials = join(profile, ".credentials.json");
+  const start = 1_766_340_000_000;
+  let nowMs = start;
+  const reset = start + 3_600_000;
+  const writeSignIn = (expiresAt: number, refreshToken?: string) =>
+    writeFileSync(
+      credentials,
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: "fixture-access",
+          expiresAt,
+          refreshToken,
+        },
+      }),
+      { mode: 0o600 },
+    );
+  writeSignIn(start + 60_000, "fixture-renewal");
+  const first = baseRunner({
+    name: "Claude A",
+    kind: "claude",
+    model: "claude-sonnet-4-5",
+    quotaSource: profile,
+  });
+  const second = {
+    ...first,
+    name: "Claude B",
+    model: "claude-opus-4-6",
+    account: {
+      name: "Team Claude",
+      provider: "anthropic" as const,
+      shared: false,
+    },
+  };
+  const harness = writeHarness(
+    "full-sign-in",
+    `printf '%s\\n' '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"short","usedPercent":73,"resetsAtMs":${reset}}]}'`,
+  );
+  const config = makeConfig(profile, "usage", harness, [first, second]);
+  const open = () =>
+    openRunners({
+      config,
+      unitSignIn: {},
+      clock: {
+        now: () => nowMs,
+        sleep: () => Promise.resolve(),
+      },
+      log: () => undefined,
+      changed: () => undefined,
+    });
+  const signal = new AbortController().signal;
+  expect(await open().refreshBudgets(signal)).toBe(true);
+  nowMs = reset + 60_000;
+  const expired = open();
+  expect(await expired.ready(second, signal)).toEqual({});
+  expect(expired.accountBudgets()).toMatchObject([
+    {
+      name: "Team Claude",
+      readAtMs: start,
+      noReading: "access-expired",
+      models: ["claude-opus-4-6", "claude-sonnet-4-5"],
+      windows: [{ name: "short", usedPercent: 73, resetsAtMs: reset }],
+    },
+  ]);
+  writeSignIn(start + 60_000);
+  expect(expired.accountBudgets()[0]?.noReading).toBe("sign-in-ended");
+});
+
+test("Antigravity models sharing a sign-in use their own quota groups", async () => {
+  const profile = join(scratch, "agy-profile");
+  mkdirSync(profile);
+  const nowMs = 1_766_340_000_000;
+  const reset = nowMs + 3_600_000;
+  const gemini = baseRunner({
+    name: "Gemini",
+    kind: "antigravity",
+    signIn: profile,
+    model: "gemini-flash",
+  });
+  const claude = {
+    ...gemini,
+    name: "Third party",
+    model: "claude-opus-5-5-high",
+  };
+  const harness = writeHarness(
+    "agy-groups",
+    `printf '%s\\n' '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"weekly","group":"gemini","usedPercent":100,"resetsAtMs":${reset}},{"name":"weekly","group":"claude-gpt","usedPercent":20,"resetsAtMs":${reset}}]}'`,
+  );
+  const config = makeConfig(profile, "usage", harness, [gemini, claude]);
+  const runners = openRunners({
+    config,
+    unitSignIn: {},
+    clock: {
+      now: () => nowMs,
+      sleep: () => Promise.resolve(),
+    },
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  const signal = new AbortController().signal;
+  expect(await runners.ready(gemini, signal)).toBeUndefined();
+  expect(await runners.ready(claude, signal)).toEqual({
+    JIG_ANTIGRAVITY_HOME: profile,
+  });
+  expect(runners.accountBudgets()).toMatchObject([
+    {
+      windows: [
+        { group: "gemini", applies: true, usedPercent: 100 },
+        { group: "claude-gpt", applies: true, usedPercent: 20 },
+      ],
+    },
+  ]);
 });

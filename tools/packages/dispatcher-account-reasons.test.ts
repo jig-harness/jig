@@ -85,7 +85,6 @@ test("each account says why it has no reading, and a refused sign-in is asked on
       .accountBudgets()
       .map(({ name, provider, noReading }) => [name, provider, noReading]);
   const rest = [
-    ["agy", "google", "no-limit-published"],
     ["flat", "openscale", "no-limit-published"],
     ["melious", "melious", "no-limit-published"],
     ["strange", "other", "no-limit-published"],
@@ -93,6 +92,7 @@ test("each account says why it has no reading, and a refused sign-in is asked on
   expect(why()).toEqual([
     ["claude", "anthropic", "not-read-yet"],
     ["codex", "openai", "not-read-yet"],
+    ["agy", "google", "not-read-yet"],
     ...rest,
   ]);
   const asked = () =>
@@ -100,15 +100,22 @@ test("each account says why it has no reading, and a refused sign-in is asked on
   const started = nowMs;
   try {
     await seen.refreshBudgets(signal);
-    expect(asked()).toEqual(["claude", "codex"]);
+    expect(asked()).toEqual(["antigravity", "claude", "codex"]);
     expect(why()).toEqual([
       ["claude", "anthropic", "not-permitted"],
       ["codex", "openai", "read-failed"],
+      ["agy", "google", "read-failed"],
       ...rest,
     ]);
     nowMs = started + 300_000;
     await seen.refreshBudgets(signal);
-    expect(asked()).toEqual(["claude", "codex", "codex"]);
+    expect(asked()).toEqual([
+      "antigravity",
+      "antigravity",
+      "claude",
+      "codex",
+      "codex",
+    ]);
     // Another sign-in in the file may be allowed to.
     writeFileSync(`${file}.new`, `${CLAUDE_SIGN_IN}=fixture-other\n`, {
       mode: 0o600,
@@ -116,7 +123,16 @@ test("each account says why it has no reading, and a refused sign-in is asked on
     renameSync(`${file}.new`, file);
     nowMs = started + 600_000;
     await seen.refreshBudgets(signal);
-    expect(asked()).toEqual(["claude", "claude", "codex", "codex", "codex"]);
+    expect(asked()).toEqual([
+      "antigravity",
+      "antigravity",
+      "antigravity",
+      "claude",
+      "claude",
+      "codex",
+      "codex",
+      "codex",
+    ]);
   } finally {
     nowMs = started;
   }

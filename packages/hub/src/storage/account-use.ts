@@ -63,6 +63,7 @@ interface LaunchRow {
   readonly evidence: string;
   readonly line_model: string | null;
   readonly stage: string | null;
+  readonly launch_model: string | null;
   readonly run_model: string | null;
   readonly tokens: bigint | number | null;
 }
@@ -100,7 +101,7 @@ function launchOf(row: LaunchRow, nowMs: number): Launch {
   return {
     hostId: row.host_id,
     boot: row.boot,
-    model: row.line_model ?? row.run_model,
+    model: row.line_model ?? row.launch_model ?? row.run_model,
     kind: keyOf(row.stage, "unknown"),
     result: open
       ? proposed
@@ -223,9 +224,12 @@ export function modelsOf(
     }))
     .sort((a, b) => b.use.week.busyMs - a.use.week.busyMs);
   if (groups.length <= MAX_MODELS) return groups.map(({ use }) => use);
-  const rest = groups.slice(MAX_MODELS - 1);
+  const known = groups.filter(({ use }) => use.model !== null);
+  const unknown = groups.find(({ use }) => use.model === null);
+  const keep = MAX_MODELS - (unknown ? 2 : 1);
+  const rest = known.slice(keep);
   return [
-    ...groups.slice(0, MAX_MODELS - 1).map(({ use }) => use),
+    ...known.slice(0, keep).map(({ use }) => use),
     modelUse(
       `${rest.length} other models`,
       rest.flatMap(({ own }) => own),
@@ -233,6 +237,7 @@ export function modelsOf(
       since,
       nowMs,
     ),
+    ...(unknown ? [unknown.use] : []),
   ];
 }
 
@@ -241,6 +246,7 @@ function launches(read: Queries, sinceMs: number, nowMs: number): Launch[] {
     .all<LaunchRow>(sql`
     SELECT a.host_id, a.boot, a.terminal, a.proposal IS NOT NULL AS proposed,
       e.status, e.consumed_ms, e.evidence,
+      json_extract(e.target_body,'$.model') AS launch_model,
       (SELECT t.model FROM observation o JOIN token_line t USING(p,source,event_id,revision)
         WHERE o.p=e.p AND o.work_id=e.work_id AND o.attempt_no=e.attempt_no
         ORDER BY o.observed_ms DESC, t.ordinal LIMIT 1) AS line_model,

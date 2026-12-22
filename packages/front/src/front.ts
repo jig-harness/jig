@@ -61,6 +61,7 @@ const PASSED = [
   "origin",
   "traceparent",
   "x-jig-account-reasons",
+  "x-jig-account-details",
   "x-jig-csrf",
   "x-jig-host-capacity-reason",
   "x-jig-hub-questions",

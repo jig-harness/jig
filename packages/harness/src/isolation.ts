@@ -211,8 +211,10 @@ const helpersOf = ({ id, program }: InstalledTool): string[] =>
   (isolatedTool(id)?.helpers ?? []).map((name) => join(dirname(program), name));
 
 /** Where everything of the attempt is found inside, each at the path it has outside. */
+type IsolationInputs = Pick<Prepared, "tool" | "workspace" | "outputDir">;
+
 function shownFor(
-  prepared: Prepared,
+  prepared: IsolationInputs,
   snapshotPath: string,
   binding: CheckedOut,
   harness: string,
@@ -369,7 +371,7 @@ export function isolationRefusal(
 
 /** What is started, and what the check inside is told to expect. */
 function entered(
-  prepared: Prepared,
+  prepared: IsolationInputs,
   snapshotPath: string,
   binding: CheckedOut,
   record: InstallationRecord,
@@ -455,7 +457,7 @@ function unusable(look: Exclude<CodexLook, { state: "ok" }>): Refusal {
 
 /** Opens the OpenCode gateway after checking key file, base URL, extra hosts, and OpenCode Go limits. */
 async function wayForOpencode(
-  prepared: Prepared,
+  prepared: IsolationInputs,
   snapshotPath: string,
   from: Environment,
   model: string,
@@ -507,7 +509,7 @@ async function wayForOpencode(
 
 /** How the tool's agent will reach its model, with a sign-in that lasts until the deadline, or why it cannot. */
 async function wayFor(
-  prepared: Prepared,
+  prepared: IsolationInputs,
   snapshotPath: string,
   from: Environment,
   deadlineAtMs: number,
@@ -569,7 +571,7 @@ async function wayFor(
 
 /** What a tool finds of its own in the isolation: Antigravity's home/settings or OpenCode's policy dir. */
 function ownFiles(
-  { tool, workspace, outputDir }: Prepared,
+  { tool, workspace, outputDir }: IsolationInputs,
   snapshotPath: string,
   from: Environment,
   scratch: string,
@@ -602,8 +604,8 @@ function ownFiles(
  * cannot. The directory must not exist yet; the attempt that named it removes
  * it, however this ends (attempts.ts).
  */
-export async function isolate(
-  prepared: Prepared,
+export async function isolate<Inputs extends IsolationInputs>(
+  prepared: Inputs,
   snapshotPath: string,
   binding: CheckedOut,
   record: InstallationRecord,

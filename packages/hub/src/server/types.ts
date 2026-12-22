@@ -203,6 +203,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly repoIcons?: boolean;
   readonly hostCapacityReason?: boolean;
   readonly accountReasons?: boolean;
+  readonly accountDetails?: boolean;
   readonly workRanOn?: boolean;
   readonly hubQuestions?: boolean;
   readonly tokenRenewals?: boolean;
