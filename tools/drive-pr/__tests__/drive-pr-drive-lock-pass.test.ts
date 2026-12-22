@@ -38,7 +38,7 @@ import {
   plantClaim,
   pollUntil,
   awaitFixtureMarker,
-  awaitFixturePidMarker,
+  awaitFixturePid,
   simulateTakeover,
 } from "./drive-loop-harness.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -103,10 +103,9 @@ describe("drive.ts loop control", () => {
     }
 
     async function capturePassTree(dir: string) {
-      expect(await awaitFixturePidMarker(join(dir, "pass-started"))).toBe(true);
-      const captured = await captureProcessTree(
-        Number(readFileSync(join(dir, "pass-started"), "utf8")),
-      );
+      const pid = await awaitFixturePid(join(dir, "pass-started"));
+      expect(pid).not.toBeNull();
+      const captured = await captureProcessTree(pid ?? 0);
       // A leader alone cannot witness whether takeover stops its whole tree.
       expect(captured?.length ?? 0).toBeGreaterThan(1);
       return captured ?? [];
@@ -458,10 +457,7 @@ describe("drive.ts loop control", () => {
       }
     }
 
-    /**
-     * Recover the lock as the driver enters its delayed quota-park write.
-     * This exercises the check before it starts waiting between passes.
-     */
+    /** Hold the quota-park write until a takeover is published and observed, then release it. */
     async function attemptQuotaWallTakeoverDuringRecordQuotaPark(): Promise<{
       passRan: boolean;
       takeoverFired: boolean;
@@ -473,34 +469,36 @@ describe("drive.ts loop control", () => {
       const { dir, stateDir, worktree } = tree.fixture({
         threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
       });
+      const holdSignal = join(dir, "quota-park-held");
+      const holdRelease = join(dir, "quota-park-release");
+      const takeoverObserved = join(dir, "takeover-observed");
       const { proc, passDonePath } = spawnQuotaPass(dir, stateDir, 2, {
         DRIVE_PR_LOCK_HEARTBEAT_REFRESH_MS: "100",
-        DRIVE_PR_QUOTA_PARK_TEST_DELAY: "3",
+        DRIVE_PR_QUOTA_PARK_TEST_SIGNAL: holdSignal,
+        DRIVE_PR_QUOTA_PARK_TEST_RELEASE: holdRelease,
+        DRIVE_PR_TAKEOVER_TEST_SIGNAL: takeoverObserved,
       });
 
       let takeoverAt = 0;
       const deadline = setTimeout(() => proc.kill(), 50_000);
       try {
-        const reader = proc.stderr.getReader();
-        const decoder = new TextDecoder();
-        let allStderr = "";
-        let takeoverFired = false;
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (value) allStderr += decoder.decode(value, { stream: true });
-          if (!takeoverFired && allStderr.includes("SLEEPING")) {
-            takeoverAt = Date.now();
-            takeoverFired = true;
-            simulateTakeover(worktree, "successor03");
-          }
-          if (done) break;
-        }
+        const stderrPromise = new Response(proc.stderr).text();
+        expect(await pollUntil(() => existsSync(holdSignal), 1600)).toBe(true);
+        takeoverAt = Date.now();
+        simulateTakeover(worktree, "successor03");
+        expect(await pollUntil(() => existsSync(takeoverObserved), 1600)).toBe(
+          true,
+        );
+        writeFileSync(holdRelease, "");
 
-        const exitCode = await proc.exited;
+        const [allStderr, exitCode] = await Promise.all([
+          stderrPromise,
+          proc.exited,
+        ]);
         const elapsedMs = Date.now() - takeoverAt;
         return {
           passRan: existsSync(passDonePath),
-          takeoverFired,
+          takeoverFired: true,
           exitCode,
           elapsedMs,
           allStderr,
@@ -746,7 +744,9 @@ describe("drive.ts loop control", () => {
       expect(attempt.passRan).toBe(true);
       expect(attempt.takeoverFired).toBe(true);
       expect(attempt.allStderr).toContain("recovered by another driver");
-      // The bound covers the injected write delay. A full quota wait would
+      // The post-write check continues to the next round boundary, not the sleep's mailbox checkpoint.
+      expect(attempt.allStderr).toContain("mid-drive");
+      // The bound covers the handshake and the write. A full quota wait would
       // exceed it even after the notice's minute precision rounds it down.
       expect(attempt.elapsedMs).toBeLessThan(10_000);
     }, 120000);
@@ -811,7 +811,7 @@ describe("drive.ts loop control", () => {
       // must not inherit the driver's pipes: a surviving child would otherwise
       // keep stderr open and hide the failed process-identity assertion.
       const childCode = `setTimeout(() => {}, 30_000);`;
-      const code = `import {writeFileSync} from 'node:fs'; const child = Bun.spawn([process.execPath, '-e', ${JSON.stringify(childCode)}], {stdout:'ignore',stderr:'ignore'}); writeFileSync(${JSON.stringify(join(dir, "pass-started"))}, String(process.pid)); await child.exited;`;
+      const code = `import {renameSync, writeFileSync} from 'node:fs'; const child = Bun.spawn([process.execPath, '-e', ${JSON.stringify(childCode)}], {stdout:'ignore',stderr:'ignore'}); const marker = ${JSON.stringify(join(dir, "pass-started"))}; const tmp = marker + '.tmp.' + process.pid; writeFileSync(tmp, String(process.pid)); renameSync(tmp, marker); await child.exited;`;
       return [process.execPath, "-e", code, "999"];
     }
 
@@ -855,10 +855,9 @@ describe("drive.ts loop control", () => {
             DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox"),
           },
         );
-        await awaitPassStart(dir);
-        const captured = await captureProcessTree(
-          Number(readFileSync(join(dir, "pass-started"), "utf8")),
-        );
+        const pid = await awaitFixturePid(join(dir, "pass-started"));
+        expect(pid).not.toBeNull();
+        const captured = await captureProcessTree(pid ?? 0);
         expect(captured).not.toBeNull();
         const mode = byPlatform(
           "Windows uses the cooperative channel because native signals terminate the driver immediately",
@@ -912,7 +911,7 @@ describe("drive.ts loop control", () => {
           : [
               "sh",
               "-c",
-              `: pass for 999; sh -c 'trap "" TERM; printf "%s" "$1" > "$2"; n=0; while [ "$n" -lt 30 ]; do sleep 1; n=$((n+1)); done' child "$$" ${JSON.stringify(join(dir, "pass-started"))} >/dev/null 2>&1 & wait`,
+              `: pass for 999; sh -c 'trap "" TERM; tmp="$2.tmp.$$"; printf "%s" "$1" > "$tmp" && mv "$tmp" "$2"; n=0; while [ "$n" -lt 30 ]; do sleep 1; n=$((n+1)); done' child "$$" ${JSON.stringify(join(dir, "pass-started"))} >/dev/null 2>&1 & wait`,
             ];
       const proc = tree.spawn(
         dir,
