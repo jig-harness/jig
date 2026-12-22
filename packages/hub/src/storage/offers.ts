@@ -675,6 +675,9 @@ function offerForHost(
   };
 }
 
+const answerSize = ({ answers }: OfferedWork) =>
+  answers ? Buffer.byteLength(JSON.stringify(answers)) : 0;
+
 function openPage(
   read: Queries,
   position: OfferPosition,
@@ -701,7 +704,7 @@ function openPage(
       continue;
     }
     ready.push(event);
-    if (event.answers) answerBytes += JSON.stringify(event.answers).length;
+    answerBytes += answerSize(event);
     if (ready.length === limit || answerBytes > MAX_ANSWER_BYTES) {
       waiting.push(...deferred.filter((pending) => pending > seq));
       break;
