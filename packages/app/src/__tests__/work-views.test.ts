@@ -441,7 +441,7 @@ test("Work applies 100 feed updates without rereading or reordering the open pag
 });
 
 test("Work drops a changed row from its filter before the list read answers", async () => {
-  const visible = { ...first, workflowState: "started" as const };
+  const visible = first;
   let results = [visible];
   const fixture = setup(() => ({ items: results }));
   const work = new WorkList(fixture.viewer, "work", () => undefined);
@@ -513,6 +513,38 @@ test("Work adds new results after rows already being read when a change needs a 
     expect(work.root.querySelector("[aria-current=true]")?.textContent).toBe(
       second.title,
     );
+  } finally {
+    work.dispose();
+  }
+});
+
+test("Work drops a pull request that becomes a draft when drafts are excluded", async () => {
+  let results = [first];
+  const fixture = setup(() => ({ items: results }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  try {
+    await until(() => workTitles(work).length === 1);
+    const draft = [...work.root.querySelectorAll("select")].find((menu) =>
+      [...menu.options].some(
+        (option) => option.textContent === "Exclude drafts",
+      ),
+    );
+    if (!draft) throw new Error("Missing draft filter");
+    draft.value = "false";
+    work.root.querySelector("form")?.requestSubmit();
+    await until(
+      () =>
+        work.root.querySelector(".results-panel")?.getAttribute("aria-busy") ===
+        "false",
+    );
+    expect(fixture.starts).toHaveLength(2);
+    results = [];
+    work.update(
+      fixture.feed([{ ...first, isDraft: true, evidenceRevision: 20 }]),
+      first.workId,
+    );
+    expect(workTitles(work)).toEqual([]);
+    expect(fixture.starts).toHaveLength(3);
   } finally {
     work.dispose();
   }

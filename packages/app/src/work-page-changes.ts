@@ -40,12 +40,12 @@ const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
 
 function sameFilter(filter: WorkListFilter, before: Row, after: Row): boolean {
   return (Object.keys(filter) as (keyof WorkListFilter)[]).every((key) => {
-    if (filter[key] === undefined || filter[key] === false) return true;
-    return (
-      inputs[key]?.every(
-        (field) =>
-          JSON.stringify(before[field]) === JSON.stringify(after[field]),
-      ) === true
+    const value = filter[key];
+    const fields = inputs[key];
+    if (value === undefined) return true;
+    if (fields === null) return value === false;
+    return fields.every(
+      (field) => JSON.stringify(before[field]) === JSON.stringify(after[field]),
     );
   });
 }
