@@ -3400,19 +3400,24 @@ make, use the entry's term instead.
   that it spends the account's *usage windows* without holding a *slot*: a
   service such as an automated pull-request reviewer, a manual session, a host
   without enrollment or an old client. A host names the services among them
-  in `accounts[].outside_consumers`. This release validates the names only; on
-  `main`'s release, the dispatcher keeps a
-  [shared-account reserve](#shared-account-reserve) free for them and accepts
-  a named service's report of a reached quota limit. Not a *consumer
-  repository*, which is a repository that uses Jig.
+  in `accounts[].outside_consumers`. On `main`, the machine-file reader
+  validates those names only; in `v0.442.5`, the standalone dispatcher treated
+  an account declaring them as shared, held it closed when a readable usage
+  source could not be read, kept any configured
+  [shared-account reserve](#shared-account-reserve), and accepted
+  quota-failure reports for it. Not a *consumer repository*, which is a
+  repository that uses Jig.
 - <a id="shared-account-reserve"></a>**Shared-account reserve** — the share
   of each *usage window* a subscription account keeps free for work outside
   the dispatcher, such as an *outside consumer*, declared per window as
-  `accounts[].reserve`. This release validates the value only. On `main`'s
-  release, admission admits no new launch on the account once a reserved
-  window reaches `100% - reserve`, leaves passes already running to finish,
-  and resumes once the window resets; crossing the reserve raises an urgent
-  `shared-account-quota` need per account and window
+  `accounts[].reserve`. On `main`, the machine-file reader validates that
+  mapping only; the hosted-Hub dispatcher enforces its separate per-runner
+  `reserve` (`short` and `weekly` windows in `host.json`) without raising a
+  `shared-account-quota` need. In `v0.442.5`, the standalone dispatcher
+  admitted no new launch on an account once a reserved window reached
+  `100% - reserve`, left passes already running to finish, resumed once the
+  window reset, and raised an urgent `shared-account-quota` need per account
+  and window
   ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file),
   [design/hub-slot-pools.md](design/hub-slot-pools.md)).
 - **Harness profile** — the configuration a stage's *agent harness* runs
