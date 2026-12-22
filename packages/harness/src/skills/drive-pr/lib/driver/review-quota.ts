@@ -4,6 +4,7 @@ import type { QuotaPlan, QuotaBlock } from "../quota/index.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 
 import { driverRuntime } from "./runtime.ts";
+import { rearmPass } from "./rearm.ts";
 
 import { sleep } from "../../../../../../../plugin/shared/drive/cli.ts";
 
@@ -243,13 +244,11 @@ export async function handleQuotaBlock(
   );
   console.error(`  ${describeQuota(block)}`);
   console.error(`  evidence read from ${block.source}`);
-  const rearm = context.rearmAgent ?? context.agent;
   if (plan.action === "sleep") {
     if (sleepUnusableReason !== undefined)
       return await parkOnWall(block, sleepUnusableReason, {
         pr: context.pr,
-        agent: rearm,
-        passModel: context.passModel,
+        ...rearmPass(context),
         identity: wallIdentity(context),
         mailboxCheckpoint: context.mailboxCheckpoint,
       });
@@ -257,8 +256,7 @@ export async function handleQuotaBlock(
   }
   return await parkOnWall(block, plan.why, {
     pr: context.pr,
-    agent: rearm,
-    passModel: context.passModel,
+    ...rearmPass(context),
     identity: wallIdentity(context),
     mailboxCheckpoint: context.mailboxCheckpoint,
   });

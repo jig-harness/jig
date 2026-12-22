@@ -7,6 +7,7 @@ import {
 } from "./settings.ts";
 
 import { driverRuntime } from "./runtime.ts";
+import { rearmPass } from "./rearm.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
 
 import type { DriveRoundContext } from "./round-context.ts";
@@ -155,10 +156,7 @@ async function attemptConflictRepair(
     undefined,
     undefined,
     undefined,
-    {
-      agent: context.rearmAgent ?? context.agent,
-      passModel: context.passModel,
-    },
+    rearmPass(context),
   );
   // Same mailbox handling as the CI-repair call site above — see its
   // own comments for why.

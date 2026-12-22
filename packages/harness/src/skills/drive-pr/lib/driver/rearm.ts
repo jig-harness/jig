@@ -75,7 +75,10 @@ import { applyCircuitAnswers } from "./circuit-breaker.ts";
 import { laggingAnswerPublication } from "./answer-publication.ts";
 
 import { pinsEmptyPassArgs } from "../pass-args.ts";
+import { ROUTING_STAGE_ENV } from "../pass-model.ts";
 import { passPrompt } from "../pass-command.ts";
+import type { DriveRoundContext } from "./round-context.ts";
+import type { Stage } from "../../../../../../../plugin/shared/pickup/routing.ts";
 import { defaultHarness } from "../../../../../../../plugin/shared/agent-harness/index.ts";
 
 import { driveTs } from "./paths.ts";
@@ -89,12 +92,43 @@ import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 export { humanVerdictNotice, NOTICE_MAX } from "./human-answer-notice.ts";
 
 /**
+ * The choices that decide a pass's model beside its command, printed with it:
+ * without them a re-arm resolves another model than the drive it continues.
+ */
+export interface RearmRouting {
+  /** Explicit `--pass-model` value, as given: a tier keeps its name. */
+  passModel?: string | undefined;
+  /** The launch stage whose routing row the drive's models resolve through. */
+  stage?: Stage | undefined;
+}
+
+/** The pass a printed re-arm runs: its command, and what decides its model. */
+export interface RearmPass extends RearmRouting {
+  agent: string[];
+}
+
+/** The pass a re-arm of `context`'s drive runs. */
+export function rearmPass(
+  context: Pick<
+    DriveRoundContext,
+    "agent" | "rearmAgent" | "passModel" | "routingStage"
+  >,
+): RearmPass {
+  return {
+    agent: context.rearmAgent ?? context.agent,
+    passModel: context.passModel,
+    stage: context.routingStage,
+  };
+}
+
+/**
  * The arm command, in the drive's own mode, for a person to copy: with the
  * drive's own pass command when `agent` holds it (the driver passes the
  * command with decided pass arguments and only a model the caller named,
- * never a synthesized default, plus `passModel` as `--pass-model` when set),
- * else the documented Claude Code one with its pass role, to which `drive.ts`
- * adds the configured model.
+ * never a synthesized default, plus `routing`: its model as `--pass-model`
+ * and its stage as the variable `drive.ts` reads it from), else the documented
+ * Claude Code one with its pass role, to which `drive.ts` adds the configured
+ * model.
  */
 export function armCommand(
   driveTs: string,
@@ -102,19 +136,23 @@ export function armCommand(
   botsOnly: boolean,
   extra = "",
   agent: readonly string[] = [],
-  passModel?: string,
+  { passModel, stage }: RearmRouting = {},
 ): string {
   const mode = botsOnly ? " --bots-only" : "";
   const modelFlag =
     agent.length > 0 && passModel !== undefined
       ? ` --pass-model ${shellQuote(passModel)}`
       : "";
+  const stageVariable =
+    agent.length > 0 && stage !== undefined
+      ? `${ROUTING_STAGE_ENV}=${stage} `
+      : "";
   const pinned = pinsEmptyPassArgs(agent) ? " --pass-args ''" : "";
   const pass =
     agent.length > 0
       ? agent.map(shellQuote).join(" ")
       : defaultPass(pr, botsOnly);
-  return `${scriptCommand(driveTs)} ${pr}${extra}${modelFlag}${pinned}${mode} -- ${pass}`;
+  return `${stageVariable}${scriptCommand(driveTs)} ${pr}${extra}${modelFlag}${pinned}${mode} -- ${pass}`;
 }
 
 /** The default harness's documented pass command, as a printed command line (`claude -p "<prompt>"`). */
@@ -135,7 +173,7 @@ export function quotaRefusal(
   state: DriveState | null,
   agent: string[],
   windowReopened: boolean,
-  passModel?: string,
+  routing?: RearmRouting,
 ): number | undefined {
   if (state === null) return undefined;
   return (
@@ -144,7 +182,7 @@ export function quotaRefusal(
       agent,
       windowReopened,
       Temporal.Now.instant(),
-      passModel,
+      routing,
     ) ?? undefined
   );
 }
@@ -194,7 +232,7 @@ function admitQuotaRearm(
   agent: string[],
   windowReopened: boolean,
   now: Temporal.Instant,
-  passModel?: string,
+  routing?: RearmRouting,
 ): number | null {
   const park = state.quotaPark;
   if (park === null) return null;
@@ -217,7 +255,7 @@ function admitQuotaRearm(
     );
     return null;
   }
-  return rearmByAccount(state, park, agent, passModel);
+  return rearmByAccount(state, park, agent, routing);
 }
 
 /**
@@ -229,7 +267,7 @@ function rearmByAccount(
   state: DriveState,
   park: NonNullable<DriveState["quotaPark"]>,
   agent: string[],
-  passModel?: string,
+  routing?: RearmRouting,
 ): number | null {
   const pr = String(state.pr);
   const identity = resolveAccountIdentity(agent);
@@ -253,7 +291,7 @@ function rearmByAccount(
     "whose pass bills another account, or after the reset. --window-reopened only if a person",
     "knows the window has reopened: an agent never passes it.",
     `The wall belongs to account ${wall ?? "unrecorded"}. From a session whose pass bills another account:`,
-    `  ${armCommand(driveTs, pr, passBotsOnly(agent), "", agent, passModel)}`,
+    `  ${armCommand(driveTs, pr, passBotsOnly(agent), "", agent, routing)}`,
   ])
     console.error(line);
   return QUOTA_PARKED_EXIT;

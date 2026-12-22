@@ -374,9 +374,21 @@ export function passCommandNamesModel(argv: readonly string[]): boolean {
 }
 
 /**
- * Enforce a declared context window (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`) on a
- * harness whose model names carry no provider. When a provider account or
- * `JIG_PROVIDER_MODEL` is active, the pass model must match
+ * Whether the environment declares a context window for `harness`'s model.
+ * `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is Claude Code's own setting: a pass of
+ * another harness can inherit it from the session that started the drive, and
+ * it says nothing of that pass's model.
+ */
+function declaresContextWindow(harness: AgentHarness | null): boolean {
+  return (
+    harness?.runtime === PASS_RUNTIME &&
+    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined
+  );
+}
+
+/**
+ * Enforce a declared context window on a Claude Code pass. When a provider
+ * account or `JIG_PROVIDER_MODEL` is active, the pass model must match
  * `JIG_PROVIDER_MODEL` as written (provider aliases have the provider's
  * meaning). Otherwise, `--pass-model` cannot replace the pass command's own
  * model with a different one while a context window is declared.
@@ -387,8 +399,7 @@ function assertContextWindow(
   provider: string | undefined,
   override?: { flag: string | undefined; own: string | undefined },
 ): void {
-  if (harness === null || harness.parseProviderModel !== undefined) return;
-  if (process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS === undefined) return;
+  if (!declaresContextWindow(harness)) return;
   const declared = process.env[PROVIDER_MODEL_VARIABLE];
   if (provider !== undefined || declared !== undefined) {
     if (declared !== model)
@@ -397,16 +408,22 @@ function assertContextWindow(
       );
     return;
   }
-  if (override?.flag === undefined) return;
-  if (
-    override.own === undefined ||
-    model === null ||
-    model === undefined ||
-    !sameModel(harness.runtime, override.own, model)
-  )
+  if (override?.flag !== undefined && !sameNamedModel(override.own, model))
     throw new RoutingError(
       "--pass-model cannot replace the model of a pass with a declared context window",
     );
+}
+
+/** Whether both name a Claude Code model, and the same one. */
+function sameNamedModel(
+  own: string | undefined,
+  model: string | null | undefined,
+): boolean {
+  return (
+    own !== undefined &&
+    typeof model === "string" &&
+    sameModel(PASS_RUNTIME, own, model)
+  );
 }
 
 /** Keep a command model pinned when a provider route is possible. */
@@ -483,7 +500,7 @@ export function ciRepairPassModel(
       );
   }
   const pinned = own?.value;
-  if (process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined) {
+  if (declaresContextWindow(harness)) {
     if (pinned === undefined || !sameModel(harness.runtime, pinned, model))
       throw new RoutingError(
         `${cell.field} cannot replace the model of a pass with a declared context window`,

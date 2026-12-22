@@ -25,6 +25,7 @@ import {
   snapshotQuotaSessions,
 } from "../quota/index.ts";
 import { resolveAccountIdentity, type AccountIdentity } from "../identity.ts";
+import type { RearmPass } from "./rearm.ts";
 import { parkOnWall, refusedSignIn, wallHeadline } from "./wall-park.ts";
 
 import { DRIVER_REPORT_VARIABLE } from "../../../../shared/driver-report.ts";
@@ -228,7 +229,7 @@ export async function runRepairPass(
   ci: RepairCi = {},
   deadlineSec: number | (() => number) = passTimeoutSeconds(),
   stopBeforeSpawn?: () => Promise<number> | null,
-  rearm?: { agent: string[]; passModel?: string | undefined },
+  rearm: RearmPass = { agent },
 ): Promise<RepairDispatch> {
   // One more refresh, immediately before THIS spawn — not only at the PRIOR
   // pass's exit, below: the only other call in this function ran AFTER
@@ -365,8 +366,7 @@ export async function runRepairPass(
     { since: passStartedAt, snapshot: preexisting, prepared },
     {
       pr,
-      agent: rearm?.agent ?? agent,
-      passModel: rearm?.passModel,
+      ...rearm,
       identity,
       mailboxCheckpoint,
     },

@@ -31,6 +31,10 @@ const CI_REPAIR_PASS = join(
   import.meta.dir,
   "../../../packages/harness/src/skills/drive-pr/lib/driver/ci-repair-pass.ts",
 );
+const PASS_MODEL = join(
+  import.meta.dir,
+  "../../../packages/harness/src/skills/drive-pr/lib/pass-model.ts",
+);
 const ROUND_READY = {
   threads: [
     {
@@ -66,12 +70,26 @@ function words(command: string): string[] {
   );
 }
 
-/** Parse a printed `bun <drive.ts> <pr> <flags...> -- <agent...>` line. */
-function parsePrintedArm(stderr: string): { flags: string[]; agent: string[] } {
-  const printed = words(/^\s+(bun \S+ 999 .*-- .*)$/m.exec(stderr)?.[1] ?? "");
+interface PrintedArm {
+  /** The variables set before `bun`. */
+  env: Record<string, string>;
+  flags: string[];
+  agent: string[];
+}
+
+/** Parse a printed `[NAME=value] bun <drive.ts> <pr> <flags...> -- <agent...>` line. */
+function parsePrintedArm(stderr: string): PrintedArm {
+  const line = /^\s+((?:[A-Z_]+=\S+ )*)(bun \S+ 999 .*-- .*)$/m.exec(stderr);
+  const printed = words(line?.[2] ?? "");
   const dashes = printed.indexOf("--");
   expect(dashes).toBeGreaterThan(2);
   return {
+    env: Object.fromEntries(
+      [...(line?.[1] ?? "").matchAll(/([A-Z_]+)=(\S+)/g)].map((m) => [
+        m[1] as string,
+        m[2] as string,
+      ]),
+    ),
     flags: printed.slice(3, dashes),
     agent: printed.slice(dashes + 1),
   };
@@ -82,7 +100,7 @@ async function parkedRearm(
   pass: string[],
   flags: string[] = [],
   env: Record<string, string> = {},
-): Promise<{ flags: string[]; agent: string[] }> {
+): Promise<PrintedArm> {
   const { dir, stateDir } = rawFixture(
     { threads: [{ id: "PRRT_parked", path: "a.ts", bot: true }] },
     scratchClean.dir,
@@ -248,7 +266,45 @@ describe("model provenance across printed re-arm commands", () => {
       "opus",
     );
     expect(printed.agent).toEqual(["claude", "-p", PROMPT]);
+    expect(printed.env).toEqual({});
   });
+
+  it.each([
+    ["an unpinned pass", [], "standard"],
+    ["a tier in --pass-model", ["--pass-model", "complex"], "complex"],
+  ])(
+    "resolves %s through the original stage's row when the printed command runs",
+    async (_name, flags, tier) => {
+      const config = {
+        JIG__routing__stages__rearm__models: JSON.stringify({
+          "claude-code": { standard: "opus", complex: "opus" },
+        }),
+      };
+      const printed = await parkedRearm(
+        ["claude", "-p", PROMPT],
+        ["--bots-only", ...flags],
+        { ...config, DRIVE_PR_ROUTING_STAGE: "rearm" },
+      );
+      expect(printed.env).toEqual({ DRIVE_PR_ROUTING_STAGE: "rearm" });
+
+      const rearmed = await runDrive(
+        ROUND_READY,
+        [
+          "--dry-run",
+          "--no-head-sync",
+          ...printed.flags,
+          "--",
+          ...printed.agent,
+        ],
+        undefined,
+        { env: { ...QUIET, ...config, ...printed.env } },
+      );
+      expectSpawnExit({ ...rearmed, stdout: null }, 0);
+      const line = /pass model: .*/.exec(rearmed.stderr)?.[0] ?? "";
+      expect(line).toContain("opus");
+      expect(line).toContain(`routing.stages.rearm.models.claude-code.${tier}`);
+    },
+  );
 });
 
 describe("declared context-window enforcement at startup and on CI repair", () => {
@@ -423,6 +479,31 @@ describe("declared context-window enforcement at startup and on CI repair", () =
     } finally {
       rmSync(stub.bin, { recursive: true, force: true });
     }
+  });
+
+  it("ignores Claude Code's context window for a Codex pass that inherits it", () => {
+    const argv = ["codex", "exec", PROMPT];
+    const role = {
+      routing: { subagents: { ci_repair: { codex: "gpt-6.1-sol" } } },
+    };
+    const script = `
+      import { ciRepairPassModel, effectivePassAt } from ${JSON.stringify(PASS_MODEL)};
+      const overlay = () => (${JSON.stringify(role)});
+      const argv = ${JSON.stringify(argv)};
+      const started = effectivePassAt(argv, "gpt-6.1-terra", "rearm", undefined, overlay);
+      const repair = ciRepairPassModel(started.argv, overlay, "rearm");
+      process.stdout.write(JSON.stringify({ started: started.argv, repair }));
+    `;
+    const result = Bun.spawnSync([process.execPath, "-e", script], {
+      env: { ...subscriptionEnv(), CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(result, 0);
+    expect(JSON.parse(String(result.stdout))).toEqual({
+      started: ["codex", "exec", "-m", "gpt-6.1-terra", PROMPT],
+      repair: ["codex", "exec", "-m", "gpt-6.1-sol", PROMPT],
+    });
   });
 
   it("does not bypass the declared context-window check in repairCommand when passModelOverride is set", () => {

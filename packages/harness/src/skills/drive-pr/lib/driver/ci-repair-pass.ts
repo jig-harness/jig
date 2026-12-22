@@ -26,6 +26,7 @@ import type { ProviderTransportReset } from "../../../../shared/outbound/provide
 import { restartAfterTransportReset } from "./transport-restart.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
+import { rearmPass } from "./rearm.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 import { namedThreads, readStandDown } from "./stand-down-read.ts";
@@ -241,10 +242,7 @@ export async function runChargedRepair(
     told,
     undefined,
     undefined,
-    {
-      agent: context.rearmAgent ?? context.agent,
-      passModel: context.passModel,
-    },
+    rearmPass(context),
   );
   // The pass's own pre-spawn checkpoint resumed a pause (re-gate from the
   // top) or ended the drive (stop, pause timeout, unreadable, a takeover):

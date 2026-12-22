@@ -78,8 +78,11 @@ A model ID pinned in the command passes as written, and a provider
 account's pin or custom endpoint keeps its spelling. The driver log's `pass model:` line names the
 argument and its source. If the command spells the model the same way as
 the configuration, the log credits that setting. The `drives.ts` row names
-the argument, and every re-arm or takeover command the driver prints
-carries it. A Codex pass (`codex …`) runs on its own `-m`, else the
+the argument. A re-arm or takeover command the driver prints for its own
+pass carries the model the drive was given (the pass command's own,
+`--pass-model`, or both) and none the driver added, and sets
+`DRIVE_PR_ROUTING_STAGE` where the drive ran as a stage, so the new drive
+resolves its model the same way. A Codex pass (`codex …`) runs on its own `-m`, else the
 standard tier of `routing.models.codex` (by default `terra`), added after
 `exec` as the model the family names (`gpt-6.1-terra`); `drive.pass_model`
 is Claude Code's and is not read for it. An OpenCode pass uses its own

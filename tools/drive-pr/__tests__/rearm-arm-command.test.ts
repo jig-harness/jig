@@ -48,15 +48,27 @@ describe("armCommand", () => {
         true,
         " --take-over",
         ["claude", "-p", "/jig:drive-pr --bots-only 7"],
-        "opus",
+        { passModel: "opus" },
       ),
     ).toBe(
       "bun /s/drive.ts 7 --take-over --pass-model opus --pass-args '' --bots-only -- claude -p '/jig:drive-pr --bots-only 7'",
     );
     expect(
-      armCommand("/s/drive.ts", "7", true, " --take-over", [], "opus"),
+      armCommand("/s/drive.ts", "7", true, " --take-over", [], {
+        passModel: "opus",
+        stage: "rearm",
+      }),
     ).toBe(
       `bun /s/drive.ts 7 --take-over --bots-only -- claude -p "${passPrompt("claude", 7)}"`,
+    );
+  });
+  it("sets the routing stage before the command", () => {
+    expect(
+      armCommand("/s/drive.ts", "7", false, "", ["codex", "exec", "7"], {
+        stage: "rearm",
+      }),
+    ).toBe(
+      "DRIVE_PR_ROUTING_STAGE=rearm bun /s/drive.ts 7 --pass-args '' -- codex exec 7",
     );
   });
 });
