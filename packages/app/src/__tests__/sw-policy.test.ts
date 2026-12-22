@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import {
   CLEAR_CACHE_MESSAGE,
   HUB_UNREACHABLE_HTML,
@@ -12,6 +13,7 @@ import {
 } from "../sw-policy.ts";
 import { attachServiceWorker, type WorkerGlobalLike } from "../sw.ts";
 import {
+  busyHere,
   clearDashboardServiceWorkerCache,
   syncServiceWorker,
 } from "../sw-register.ts";
@@ -434,7 +436,7 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
         {
           ...harness.worker,
           registration: {
-            showNotification: async () => {},
+            showNotification: () => Promise.resolve(),
             async unregister() {
               unregistered = true;
               return true;
@@ -444,7 +446,7 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
             ...harness.worker.clients,
             get: async () => ({
               url: `${ORIGIN}/`,
-              focus: async () => {},
+              focus: () => Promise.resolve(),
               navigate: async (url) => void reopened.push(url),
             }),
           },
@@ -666,6 +668,24 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
     }
     expect(await (await responded)?.text()).toBe("live-icon");
   });
+});
+
+test("a release waits while something is written or decided on the page", () => {
+  const { document } = new Window();
+  const page = document as unknown as Document;
+  page.body.innerHTML =
+    '<input value="kept"><input type="checkbox"><textarea></textarea><dialog></dialog>';
+  const [input, , area] =
+    page.querySelectorAll<HTMLInputElement>("input, textarea");
+  expect(busyHere(page)).toBe(false);
+  if (input) input.value = "an answer";
+  expect(busyHere(page)).toBe(true);
+  if (input) input.value = "kept";
+  if (area) area.value = "a reason";
+  expect(busyHere(page)).toBe(true);
+  if (area) area.value = "";
+  page.querySelector("dialog")?.setAttribute("open", "");
+  expect(busyHere(page)).toBe(true);
 });
 
 describe("syncServiceWorker server kill switch and compatibility", () => {

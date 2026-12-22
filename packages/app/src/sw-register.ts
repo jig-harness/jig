@@ -114,12 +114,16 @@ export async function syncServiceWorker(
 const LONG_ABSENCE_MS = 60 * 60_000;
 const ADOPT_MS = 10_000;
 
+const WRITTEN_IN = "textarea, input:not([type=checkbox], [type=radio])";
+
 /** Whether a reload would lose what a person is writing or deciding. */
-function busyHere(): boolean {
-  return (
-    document.querySelector("dialog[open]") !== null ||
-    [...document.querySelectorAll("textarea")].some(({ value }) => value !== "")
-  );
+export function busyHere(page: Pick<Document, "querySelectorAll">): boolean {
+  if (page.querySelectorAll("dialog[open]").length > 0) return true;
+  return [
+    ...page.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      WRITTEN_IN,
+    ),
+  ].some(({ value, defaultValue }) => value !== defaultValue);
 }
 
 /** Reloads a page whose worker was replaced by a newer release, for a short
@@ -134,7 +138,7 @@ function adoptReleases(fromDevice: boolean): void {
     // A first worker came with the page it takes over.
     own ??= container.controller;
     if (container.controller === own || deviceNow() > adoptUntilMs) return;
-    if (!busyHere()) location.reload();
+    if (!busyHere(document)) location.reload();
   };
   container.addEventListener("controllerchange", adopt);
   document.addEventListener("visibilitychange", () => {
