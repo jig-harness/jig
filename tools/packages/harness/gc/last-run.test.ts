@@ -173,6 +173,22 @@ test("a receipt that does not read is no evidence of a run, and the newest that 
   expect(lastRunCheck("gc", last).status).toBe("pass");
 });
 
+test("the last run is unknown when newer unreadable receipts spend the read limit", () => {
+  const at = root();
+  writeReceipt(run(day(0)), at);
+  for (let index = 1; index < 100; index++) unreadable(at, day(index));
+  expect(lastRunCheck("gc", lastRunOf(receiptPaths(at))).status).toBe("pass");
+
+  unreadable(at, day(100));
+  const paths = receiptPaths(at);
+  const last = lastRunOf(paths);
+  expect(last).toMatchObject({ unread: 100, path: paths.at(-1) });
+  expect(lastRunCheck("gc", last)).toMatchObject({
+    status: "fail",
+    detail: expect.stringContaining("the last run is unknown"),
+  });
+});
+
 test("a completed run with exit 0 passes without a run of failures", () => {
   const at = root();
   const last = lastOf([run(day(0))], at);

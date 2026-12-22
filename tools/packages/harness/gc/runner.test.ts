@@ -3,6 +3,10 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ok } from "../../../../plugin/shared/outcome.ts";
+import {
+  lastRunCheck,
+  lastRunOf,
+} from "../../../../packages/harness/src/gc/last-run.ts";
 import { runCollection } from "../../../../packages/harness/src/gc/runner.ts";
 import type {
   CollectionKind,
@@ -86,7 +90,7 @@ test("inventory and partial collection failures exit 1 and keep a receipt", asyn
   second.inventory = async () => {
     throw new Error("cannot enumerate");
   };
-  const { receipt } = await runCollection([first, second], {
+  const { receipt, path } = await runCollection([first, second], {
     collect: true,
     receiptRoot: mkdtempSync(join(tmpdir(), "gc-receipt-")),
   });
@@ -95,6 +99,16 @@ test("inventory and partial collection failures exit 1 and keep a receipt", asyn
     "failed",
     "unverified",
   ]);
+  expect(lastRunCheck("gc", lastRunOf([path])).detail).toContain(
+    "permission denied",
+  );
+  const inventory = await runCollection([second], {
+    collect: true,
+    receiptRoot: mkdtempSync(join(tmpdir(), "gc-receipt-")),
+  });
+  expect(lastRunCheck("gc", lastRunOf([inventory.path])).detail).toContain(
+    "cannot enumerate",
+  );
 });
 
 test("unreadable proof preserves the resource, finishes the kind and ends the run nonzero", async () => {
@@ -108,6 +122,7 @@ test("unreadable proof preserves the resource, finishes the kind and ends the ru
   });
   expect(receipt.exitStatus).toBe(1);
   expect(receipt.resources[0]?.outcome).toBe("unverified");
+  expect(receipt.failure?.reason).toContain("unreadable identity");
 });
 
 test("a final proof that throws after a dead first proof ends the run nonzero", async () => {
@@ -123,6 +138,7 @@ test("a final proof that throws after a dead first proof ends the run nonzero", 
   });
   expect(receipt.exitStatus).toBe(1);
   expect(receipt.resources[0]?.outcome).toBe("unverified");
+  expect(receipt.failure?.reason).toContain("unreadable on the locked proof");
 });
 
 test("a final proof that reports a failing run ends the run nonzero", async () => {
@@ -137,6 +153,7 @@ test("a final proof that reports a failing run ends the run nonzero", async () =
     receiptRoot: mkdtempSync(join(tmpdir(), "gc-receipt-")),
   });
   expect(receipt.exitStatus).toBe(1);
+  expect(receipt.failure?.reason).toContain("late");
 });
 
 test("collection intent and proof exist on disk before removal", async () => {

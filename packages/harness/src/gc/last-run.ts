@@ -2,7 +2,6 @@
  * The verdict on the last run, from its receipts: the check
  * `jig doctor` reports as `gc:last-run`.
  */
-import type { Outcome } from "../../../../plugin/shared/outcome.ts";
 import { readReceipt } from "./receipts.ts";
 import type { LastRun } from "./scheduler/job-status.ts";
 import type { Receipt } from "./types.ts";
@@ -33,25 +32,29 @@ function passed(receipt: Receipt): boolean {
  * file read, an unreadable one included, spends one of `FAILED_RUN_READ`; a
  * run still going when they are spent is `capped`, and so is one whose
  * earlier receipt does not read, so the count is at least as long as
- * recorded.
+ * recorded. If no receipt reads within the limit, the last run is unknown.
  */
 export function lastRunOf(paths: readonly string[]): LastRun | null {
-  // The newest first, as every read asks for the run that came before it.
-  const newestFirst = [...paths].reverse();
-  let reads = 0;
-  const read = (at: number): Outcome<Receipt> => {
-    reads++;
-    return readReceipt(newestFirst[at] as string);
-  };
+  const newestFirst = paths.slice(-FAILED_RUN_READ).reverse();
   let newest: { at: number; receipt: Receipt } | null = null;
   for (let at = 0; at < newestFirst.length; at++) {
-    const receipt = read(at);
+    const receipt = readReceipt(newestFirst[at] as string);
     // A receipt that does not read is no evidence of a run; the one before it may be.
     if (!receipt.ok) continue;
     newest = { at, receipt: receipt.value };
     break;
   }
-  if (newest === null) return null;
+  if (newest === null)
+    return newestFirst.length < FAILED_RUN_READ
+      ? null
+      : {
+          runId: "",
+          startedAt: "",
+          completed: false,
+          exitStatus: 0,
+          path: newestFirst[0] as string,
+          unread: newestFirst.length,
+        };
   const last: LastRun = {
     runId: newest.receipt.runId,
     startedAt: newest.receipt.startedAt,
@@ -67,13 +70,12 @@ export function lastRunOf(paths: readonly string[]): LastRun | null {
   let since = newest.receipt.startedAt;
   let capped = false;
   for (let at = newest.at + 1; ; at++) {
-    if (reads >= FAILED_RUN_READ) {
+    if (at >= newestFirst.length) {
       // Files left unread: the run may be longer than counted.
-      capped = at < newestFirst.length;
+      capped = at < paths.length;
       break;
     }
-    if (at >= newestFirst.length) break;
-    const earlier = read(at);
+    const earlier = readReceipt(newestFirst[at] as string);
     if (!earlier.ok) {
       // It may be a failed run continuing the streak: at least as long as counted.
       capped = true;
@@ -100,7 +102,7 @@ export function lastRunCheck(name: string, last: LastRun | null): DoctorCheck {
     return {
       id,
       status: "fail",
-      detail: `the newest ${last.unread} receipts hold no run that completed, so the last run is unknown`,
+      detail: `could not read any of the newest ${last.unread} receipts, so the last run is unknown`,
       fix: `jig gc receipts`,
     };
   if (last.completed && last.exitStatus === 0)
