@@ -202,13 +202,6 @@ export class LiveViewer {
     return cleared;
   }
 
-  /** The person signed out in another tab: nothing of them stays here, and
-   * what comes next is for whoever the Hub names. */
-  signedOutElsewhere(): void {
-    void this.#start.forgetDevice(true).catch(() => undefined);
-    this.reauthenticate();
-  }
-
   async list(payload: WorkListRequest["payload"], signal: AbortSignal) {
     const page = await this.#query("work.list", payload, signal);
     checkPage(page.page, payload.pageCursor);

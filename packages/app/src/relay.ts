@@ -567,7 +567,10 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     (event) => {
       if (event.storageArea !== storage) return;
       vault.storageChanged(event.key);
-      if (endedBy(event.key)) viewer.signedOutElsewhere();
+      if (!endedBy(event.key)) return;
+      // Nothing of the person stays here, and the Hub names who comes next.
+      viewer.reauthenticate();
+      void viewer.forgetDevice(true).catch(() => undefined);
     },
     { signal },
   );
