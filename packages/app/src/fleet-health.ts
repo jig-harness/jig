@@ -17,6 +17,7 @@ import {
 } from "./health-page.ts";
 import { DeliveredUsageSection } from "./delivered-usage-section.ts";
 import { HealthTotalsSection } from "./health-totals-section.ts";
+import { HealthUseSection } from "./health-use-section.ts";
 import { hostCard } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
@@ -67,6 +68,7 @@ export class FleetHealth {
   readonly #alerts = h("div", "health-alerts");
   readonly #totals: HealthTotalsSection;
   readonly #deliveries: DeliveredUsageSection;
+  readonly #use: HealthUseSection;
   readonly #facts = h("div", "health-facts-row");
   readonly #capacity = h("div", "");
   readonly #reports = h("div", "");
@@ -112,6 +114,7 @@ export class FleetHealth {
     this.#deliveries = new DeliveredUsageSection(viewer);
     this.action = this.#totals.action;
     this.#rollout = new RolloutSection(viewer);
+    this.#use = new HealthUseSection(viewer);
     this.#state = viewer.state;
     this.#hostId = hostId;
     // An earlier view's refused read still holds this one back.
@@ -162,6 +165,7 @@ export class FleetHealth {
       "section",
       "fleet-health",
       this.#alerts,
+      this.#use.root,
       h(
         "div",
         "health-layout",
@@ -248,6 +252,7 @@ export class FleetHealth {
     this.#healthSignal = undefined;
     this.#totals.dispose();
     this.#deliveries.dispose();
+    this.#use.dispose();
     this.#rollout.dispose();
     clearTimeout(this.#timer);
   }
@@ -352,6 +357,7 @@ export class FleetHealth {
     const allowed = readsHealth(this.#state);
     this.#totals.update(this.#state, allowed);
     this.#deliveries.update(this.#state, allowed);
+    this.#use.update(this.#state, allowed);
     this.#rollout.update(this.#state, allowed);
     this.#render();
   }

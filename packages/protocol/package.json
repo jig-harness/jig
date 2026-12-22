@@ -28,6 +28,7 @@
     "./rolling-upgrade-viewer": "./src/rolling-upgrade/viewer-messages.ts",
     "./delivered-usage": "./src/delivered-usage.ts",
     "./health-totals": "./src/health-totals.ts",
+    "./health-use": "./src/health-use.ts",
     "./work-rounds": "./src/work-rounds.ts",
     "./web-push": "./src/web-push.ts",
     "./bindings/browser": "./src/bindings/browser.ts",
