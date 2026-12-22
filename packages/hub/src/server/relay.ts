@@ -43,6 +43,9 @@ const workerSpec: AssetSpec = {
 const KILL_SWITCH_WORKER = Buffer.from(
   [
     'self.addEventListener("install", () => { self.skipWaiting(); });',
+    'self.addEventListener("message", (event) => {',
+    '  if (event.data && event.data.type === "JIG_SW_SKIP_WAITING") event.waitUntil(self.skipWaiting());',
+    "});",
     'self.addEventListener("activate", (event) => {',
     "  event.waitUntil(",
     "    self.caches.keys()",

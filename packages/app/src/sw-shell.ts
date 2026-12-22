@@ -115,7 +115,7 @@ export async function installShell(
 ) {
   const page = await publicFile(worker, PAGE, files[PAGE] ?? "");
   const html = (await page.text())
-    .replace("<html ", "<html data-device-build ")
+    .replace("<html ", `<html data-device-build="${build}" `)
     .replace(
       /\b(href|src)="\.\/([\w.-]+)"/g,
       (match, attr: string, file: string) =>
