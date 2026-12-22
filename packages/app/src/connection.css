@@ -1,0 +1,33 @@
+/* What the page says of its connection: the word in the bar, and the text
+   that floats over rows so that none of them moves. */
+.connection { display: flex; align-items: center; gap: 7px; margin-inline-end: 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.connection::before {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+.connection[data-phase="live"] { color: var(--accent); }
+.connection[data-phase="busy"], .connection[data-phase="offline"], .connection[data-phase="unavailable"] { color: var(--warning); }
+.connection-detail {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 9px 13px;
+  margin-block-end: 18px;
+}
+.connection-detail[data-over] {
+  position: fixed;
+  inset: auto 16px 24px;
+  z-index: 9;
+  width: fit-content;
+  max-width: 640px;
+  margin: 0 auto;
+  background: var(--raised);
+}
+@media (max-width: 920px) {
+  .connection { gap: 5px; margin-inline-end: 4px; }
+  .connection-detail[data-over] { inset-block-end: calc(80px + env(safe-area-inset-bottom, 0px)); }
+}

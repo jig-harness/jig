@@ -48,6 +48,9 @@ import {
   scopeMatches,
   checkPage,
   pause,
+  retryPause,
+  madeJustNow,
+  ifServed,
   replyServerTime,
   readable,
   type ScopeStamp,
@@ -114,6 +117,8 @@ export class LiveViewer {
   #healthSeq = 0;
   #loop: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  /** Ends the wait before the next try of a feed that failed. */
+  #nudge = new AbortController();
   readonly #start: KeptStart;
   #restoring: Promise<void> | undefined;
   #staged: Staged | undefined;
@@ -156,9 +161,14 @@ export class LiveViewer {
     return () => this.#listeners.delete(listener);
   }
 
+  /** Follows the feed, or stops. Said again of a page that already follows it,
+   * it tries at once instead of after the wait that follows a failure. */
   setActive(active: boolean): void {
     if (active) {
-      if (this.#loop && !this.#loop.signal.aborted) return;
+      if (this.#loop && !this.#loop.signal.aborted) {
+        this.#nudge.abort();
+        return;
+      }
       this.#begin();
       return;
     }
@@ -581,14 +591,8 @@ export class LiveViewer {
       return reply.payload as Answer<N>;
     } catch (error) {
       this.#recordRefusal(error);
-      if (
-        !active.aborted &&
-        scopeEpoch === this.#scopeEpoch &&
-        error instanceof ViewerError &&
-        lostAuthority.has(error.code)
-      ) {
+      if (this.#authorityLost(error, active, scopeEpoch))
         this.reauthenticate(diagnostic(error, "Hub authorization changed."));
-      }
       throw error;
     }
   }
@@ -652,13 +656,12 @@ export class LiveViewer {
         }
         failures += 1;
         this.#disconnected(error);
-        const delay = Math.min(20_000, 500 * 2 ** Math.min(failures - 1, 6));
-        await pause(
-          Math.max(
-            delay * (0.5 + Math.random() / 2),
-            error instanceof ViewerError ? (error.retryMs ?? 0) : 0,
-          ),
+        this.#nudge = new AbortController();
+        await retryPause(
+          failures,
+          error instanceof ViewerError ? (error.retryMs ?? 0) : 0,
           signal,
+          this.#nudge.signal,
         );
       }
     }
@@ -695,28 +698,10 @@ export class LiveViewer {
   async #consume(signal: AbortSignal, onCommit: () => void): Promise<void> {
     const authority = await this.#hello(signal);
     const capabilities = authority.capabilities;
-    if (!this.#view || this.#superseded || this.#view.listed !== undefined) {
-      const snapshot = await this.#snapshot(authority, signal).catch(
-        (error: unknown) => {
-          // Without a route for it, the Hub answers as for any unknown path.
-          if (error instanceof ViewerError && error.code === "not-found")
-            return undefined;
-          throw error;
-        },
-      );
-      signal.throwIfAborted();
-      if (!snapshot)
-        return await this.#followList(capabilities, signal, onCommit);
-      this.#healthSeq = snapshot.streamSeq;
-      this.#superseded = false;
-      this.#partial = false;
-      this.#progress = undefined;
-      this.#start.replaced();
-      // What changed since is still to come, so these rows are only as of now.
-      this.#confirmedAtMs = deviceNow();
-      this.#commit(snapshot, "catching-up");
-    }
+    if (!this.#resumes && !(await this.#replace(authority, signal)))
+      return await this.#followList(capabilities, signal, onCommit);
     let caughtUp = false;
+    const opened = this.#clock.mark();
     while (!signal.aborted) {
       const previous = this.#view;
       if (!previous) throw new ViewerError("cursor-expired");
@@ -725,13 +710,37 @@ export class LiveViewer {
       signal.throwIfAborted();
       const merged = this.#mergeHealth(next, previous);
       const dataChanged = this.#changed(merged);
-      caughtUp ||= !dataChanged;
+      const settled = !dataChanged;
+      caughtUp ||= settled || madeJustNow(merged, this.#clock.now());
       this.#commit(merged, caughtUp ? "live" : "catching-up", caughtUp);
-      if (caughtUp) onCommit();
-      if (caughtUp && !dataChanged && this.#clock.mark() - started < 250) {
+      // One answer alone does not yet show a Hub that stopped starting over.
+      if (settled || this.#clock.mark() - opened >= SESSION_MS) onCommit();
+      if (settled && this.#clock.mark() - started < 250) {
         await pause(250, signal);
       }
     }
+  }
+
+  /** Whether the Hub can say what changed since the rows here. */
+  get #resumes(): boolean {
+    return !!this.#view && !this.#superseded && this.#view.listed === undefined;
+  }
+
+  /** Reads a new snapshot in place of the rows here. False where the Hub
+   * serves no feed. */
+  async #replace(authority: Authority, signal: AbortSignal): Promise<boolean> {
+    const snapshot = await ifServed(this.#snapshot(authority, signal));
+    signal.throwIfAborted();
+    if (!snapshot) return false;
+    this.#healthSeq = snapshot.streamSeq;
+    this.#superseded = false;
+    this.#partial = false;
+    this.#progress = undefined;
+    this.#start.replaced();
+    // What changed since is still to come, so these rows are only as of now.
+    this.#confirmedAtMs = deviceNow();
+    this.#commit(snapshot, "catching-up");
+    return true;
   }
 
   /** A Hub that serves no feed yet still lists its newest work. */

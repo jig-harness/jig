@@ -162,3 +162,87 @@ test("a session that the Hub refuses again and again is not opened without a pau
   expect(hellos).toBe(2);
   viewer.dispose();
 });
+
+test("a Hub that always has something new is live with its first whole answer", async () => {
+  let seq = snapshot.streamSeq;
+  let slowMs = 0;
+  const viewer = new LiveViewer(
+    fixture(async (message) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      seq += 1;
+      await Bun.sleep(5);
+      return respond(message, "viewer.batch", {
+        ...heartbeat,
+        streamSeq: seq,
+        cursor: `feed-${seq}`,
+        // What the Hub had this long ago says little of what it has now.
+        serverTimeMs: hello.serverTimeMs - slowMs,
+        updates: [{ ...ready, evidenceRevision: seq }],
+      });
+    }),
+  );
+  viewer.setActive(true);
+  const state = await until(viewer, ({ phase }) => phase === "live", 1_000);
+  expect(state.current).toBe(true);
+  expect(state.view?.streamSeq).toBeGreaterThan(snapshot.streamSeq);
+  viewer.setActive(false);
+  slowMs = 60_000;
+  viewer.setActive(true);
+  const from = seq;
+  await until(viewer, ({ view }) => (view?.streamSeq ?? 0) > from + 3, 1_000);
+  expect(viewer.state.phase).toBe("catching-up");
+  viewer.dispose();
+});
+
+test("a page the person comes back to does not sit out the wait after a failure", async () => {
+  let down = true;
+  let hellos = 0;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello") {
+        hellos += 1;
+        return down
+          ? Promise.reject(new TypeError("Hub away"))
+          : respond(message, "viewer.hello", hello);
+      }
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind === "viewer.changes" && message.payload.waitMs)
+        return pending(signal);
+      return respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  viewer.setActive(true);
+  // The third failure is followed by one to two seconds of waiting.
+  await until(viewer, () => hellos === 3 && viewer.state.phase === "offline");
+  down = false;
+  const at = performance.now();
+  viewer.setActive(true);
+  await until(viewer, (state) => state.phase === "live");
+  expect(performance.now() - at).toBeLessThan(800);
+  viewer.dispose();
+});
+
+test("a wait the Hub asked for is kept, whatever the person does", async () => {
+  let hellos = 0;
+  const viewer = new LiveViewer(
+    fixture((message) => {
+      hellos += 1;
+      return respond(
+        message,
+        "error",
+        { code: "rate-limited", reason: "Wait.", retryMs: 60_000 },
+        429,
+      );
+    }),
+  );
+  viewer.setActive(true);
+  await until(viewer, (state) => state.phase === "busy");
+  viewer.setActive(true);
+  await Bun.sleep(700);
+  expect(hellos).toBe(1);
+  viewer.dispose();
+});

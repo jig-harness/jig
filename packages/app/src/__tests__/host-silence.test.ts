@@ -99,7 +99,7 @@ test("Health carries one sign while a host is silent, and none when it is back",
   const at = {
     section: "work",
     workId: undefined,
-    phase: "live",
+    connection: { text: "Live", mark: "live" },
     listed: false,
     ready: 0,
     decisions: 0,

@@ -1,8 +1,8 @@
 // Scope: the bar at the top of every page: the tabs with what waits behind
 // them, the connection, and the controls that are not a page of work.
+import type { Said } from "./connection-word.ts";
 import { choice, h, link, nameMenu } from "./dom.ts";
 import { icon, type IconName, logo } from "./icons.ts";
-import type { LiveState } from "./live-viewer.ts";
 import { relayHref, type Section } from "./routes.ts";
 
 const tabs = [
@@ -14,20 +14,11 @@ const tabs = [
 ] as const satisfies readonly (readonly [Section & IconName, string])[];
 type Tab = (typeof tabs)[number][0];
 
-const phaseText: Record<LiveState["phase"], string> = {
-  connecting: "Connecting",
-  "catching-up": "Syncing",
-  live: "Live",
-  busy: "Hub busy",
-  offline: "Offline",
-  unavailable: "Access unavailable",
-};
-
 export interface FrameState {
   readonly section: Section;
   /** The record that Work and Merge both open. */
   readonly workId: string | undefined;
-  readonly phase: LiveState["phase"];
+  readonly connection: Said;
   /** A Hub without feeds serves Work alone. */
   readonly listed: boolean;
   readonly ready: number;
@@ -124,7 +115,7 @@ export class Frame {
   }
 
   update(state: FrameState): void {
-    const { section, workId, phase, listed } = state;
+    const { section, workId, connection, listed } = state;
     const shown = section === "epic" ? "work" : section;
     const waiting: Partial<Record<Tab, readonly [number, string]>> = {
       merge: [state.ready, " ready to merge"],
@@ -150,9 +141,9 @@ export class Frame {
     }
     this.#linkLists(shown, workId);
     this.find.hidden = listed;
-    const text = phaseText[phase];
+    const { text, mark } = connection;
     if (this.#phase.textContent !== text) this.#phase.textContent = text;
-    this.#phase.dataset.phase = phase;
+    this.#phase.dataset.phase = mark;
   }
 
   /** Each list opens the item that stands open in the other one. The tab of the

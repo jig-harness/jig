@@ -3,6 +3,7 @@
 @import "./account.css";
 @import "./picker.css";
 @import "./prose.css";
+@import "./connection.css";
 @import "./rollout.css";
 @import "./health-totals.css";
 @import "./delivered-usage.css";
@@ -204,17 +205,6 @@ small { font-size: 11.5px; font-weight: 500; }
 .app-tool:focus-within:has(:focus-visible) { outline: 2px solid var(--accent); }
 .search-button { padding-inline: 12px; }
 .search-button kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; color: inherit; }
-.connection { display: flex; align-items: center; gap: 7px; margin-inline-end: 8px; color: var(--muted); font-size: 12px; }
-.connection::before {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: currentColor;
-  content: "";
-}
-.connection[data-phase="live"] { color: var(--accent); }
-.connection[data-phase="busy"], .connection[data-phase="offline"], .connection[data-phase="unavailable"] { color: var(--warning); }
 
 .app-main { padding-block: 28px calc(60px + env(safe-area-inset-bottom, 0px)); }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 26px; }
@@ -233,13 +223,6 @@ small { font-size: 11.5px; font-weight: 500; }
 .quick-link.decide { background: color-mix(in srgb, var(--warning) 7%, var(--panel)); color: var(--warning); }
 .quick-link b { font-size: 21px; line-height: 1.5; }
 .epic-entry { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; }
-.connection-detail {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
-  padding: 9px 13px;
-  margin-block-end: 18px;
-}
 .view-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 18px; }
 .view-grid:has(> .work-detail:not([hidden])) { grid-template-columns: minmax(0, 1.65fr) minmax(312px, 0.9fr); }
 [data-section="work"] > .view-grid { gap: 26px; }
@@ -946,7 +929,6 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   .app-controls { gap: 0; }
   .search-button { padding: 0; }
   .search-button kbd { display: none; }
-  .connection { gap: 5px; margin-inline-end: 4px; }
   .relay-nav {
     position: fixed;
     inset: auto 0 0;

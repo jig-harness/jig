@@ -39,6 +39,22 @@ export interface LiveState {
   readonly dataVersion: number;
 }
 
+/** An answer the Hub made this short a while ago brings the rows up to date. */
+export const LAG_MS = 10_000;
+
+/** Whether an answer that changed something still leaves the rows up to date.
+ * A Hub with much to tell has something new in every answer. */
+export function madeJustNow(
+  { serverTimeMs }: CommittedView,
+  hubNow: number,
+): boolean {
+  return serverTimeMs !== undefined && hubNow - serverTimeMs <= LAG_MS;
+}
+
+/** The longest wait between two tries of a feed that failed. A page has one
+ * feed, so this is little to ask of a Hub that comes back. */
+const RETRY_MAX_MS = 4_000;
+
 /** The scope fields a reply carries, checked against the session's. */
 export type ScopeStamp = Partial<
   Pick<
@@ -161,6 +177,32 @@ export function checkPage(
   ) {
     throw new ViewerError("cursor-invalid");
   }
+}
+
+/** An answer, or undefined from a Hub that has no route for the question and
+ * answers as for any unknown path. */
+export async function ifServed<T>(answer: Promise<T>): Promise<T | undefined> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (error instanceof ViewerError && error.code === "not-found")
+      return undefined;
+    throw error;
+  }
+}
+
+/** The wait after a failure: what the Hub asked for in full, and more of its
+ * own that a person who comes back (`nudged`) cuts short. */
+export async function retryPause(
+  failures: number,
+  askedMs: number,
+  signal: AbortSignal,
+  nudged: AbortSignal,
+): Promise<void> {
+  const backoff = Math.min(RETRY_MAX_MS, 500 * 2 ** Math.min(failures - 1, 6));
+  const own = backoff * (0.5 + Math.random() / 2) - askedMs;
+  await pause(askedMs, signal);
+  if (own > 0) await pause(own, AbortSignal.any([signal, nudged]));
 }
 
 export function pause(ms: number, signal: AbortSignal): Promise<void> {
