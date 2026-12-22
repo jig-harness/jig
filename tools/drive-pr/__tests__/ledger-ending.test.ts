@@ -158,7 +158,7 @@ describe("a drive that keeps its locks while it holds CI", () => {
         `\`jig skill drive-pr ci-hold release 999 --expect-head ${HELD_CI.head} --expect-transition LE_1\``,
       );
       expect(comment).toContain(
-        '(or replace `jig` with `bun --no-env-file --config="PLUGIN_DIR/runtime/bunfig.toml" "PLUGIN_DIR/runtime/standalone-harness.ts" --`)',
+        '(or replace `jig` with `bun --no-env-file --config="PLUGIN_DIR/runtime/bunfig.toml" "PLUGIN_DIR/runtime/standalone-harness.ts" --` and replace `PLUGIN_DIR` with the plugin directory)',
       );
       expect(comment).not.toContain("&lt;");
       expect(comment).not.toContain(SCRIPTS);

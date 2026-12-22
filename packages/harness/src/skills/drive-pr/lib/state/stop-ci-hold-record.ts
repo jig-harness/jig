@@ -133,5 +133,5 @@ export function publicReleaseHoldInstruction(
   kept: Pick<StopCiHold, "head" | "transition">,
 ): string {
   const command = publicReleaseHoldCommand(pr, kept);
-  return `\`${command}\` (or replace \`jig\` with \`${PUBLIC_STANDALONE_LAUNCHER}\`)`;
+  return `\`${command}\` (or replace \`jig\` with \`${PUBLIC_STANDALONE_LAUNCHER}\` and replace \`PLUGIN_DIR\` with the plugin directory)`;
 }

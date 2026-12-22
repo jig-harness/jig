@@ -452,12 +452,12 @@ describe("hold command and metadata helpers", () => {
     expect(
       publicReleaseHoldInstruction("42", { head: SHA, transition: "LE_1" }),
     ).toBe(
-      `\`jig skill drive-pr ci-hold release 42 --expect-head ${SHA} --expect-transition LE_1\` (or replace \`jig\` with \`${PUBLIC_STANDALONE_LAUNCHER}\`)`,
+      `\`jig skill drive-pr ci-hold release 42 --expect-head ${SHA} --expect-transition LE_1\` (or replace \`jig\` with \`${PUBLIC_STANDALONE_LAUNCHER}\` and replace \`PLUGIN_DIR\` with the plugin directory)`,
     );
     expect(
       publicReleaseHoldInstruction("42", { head: SHA, transition: null }),
     ).toBe(
-      `\`jig skill drive-pr ci-hold release 42 --expect-head ${SHA}\` (or replace \`jig\` with \`${PUBLIC_STANDALONE_LAUNCHER}\`)`,
+      `\`jig skill drive-pr ci-hold release 42 --expect-head ${SHA}\` (or replace \`jig\` with \`${PUBLIC_STANDALONE_LAUNCHER}\` and replace \`PLUGIN_DIR\` with the plugin directory)`,
     );
   });
 });
@@ -532,7 +532,7 @@ describe("stop event ciHold records", () => {
       `\`jig skill drive-pr ci-hold release 42 --expect-head ${SHA} --expect-transition LE_1\``,
     );
     expect(lines[0]).toContain(
-      '(or replace `jig` with `bun --no-env-file --config="PLUGIN_DIR/runtime/bunfig.toml" "PLUGIN_DIR/runtime/standalone-harness.ts" --`)',
+      '(or replace `jig` with `bun --no-env-file --config="PLUGIN_DIR/runtime/bunfig.toml" "PLUGIN_DIR/runtime/standalone-harness.ts" --` and replace `PLUGIN_DIR` with the plugin directory)',
     );
     expect(lines[0]).not.toContain("packages/harness");
 

@@ -568,7 +568,8 @@ async function settleDiagnosis(
   const undiagnosed = await settleUndiagnosed(pr, head, result.code, receipt);
   if (undiagnosed !== null) return undiagnosed;
   if (!("text" in receipt))
-    return stopFinalCi("read CI diagnosis", INCOMPLETE, "tool");
+    // The receipt is a local file read.
+    return stopFinalCi("read CI diagnosis", INCOMPLETE, "tool", true);
   const replaced =
     receipt.pushedHead !== undefined && receipt.pushedHead !== head;
   if (result.code !== 0 && !replaced) {

@@ -93,6 +93,7 @@ for (const [mode, step, detail, failure] of [
 for (const mode of [
   "ready",
   "ready-adopted",
+  "ready-adopted-long-transition",
   "ready-release-refused",
 ] as const) {
   test(`a converged drive settles its CI hold on a Ready-mark error (${mode})`, async () => {
@@ -106,12 +107,16 @@ for (const mode of [
       },
       scratchClean.dir,
     );
-    const adopted = mode === "ready-adopted";
+    const adopted = mode.startsWith("ready-adopted");
+    const transition =
+      mode === "ready-adopted-long-transition"
+        ? `LE_${"x".repeat(253)}`
+        : "LE_1";
     writeFileSync(
       join(dir, "timeline.json"),
       JSON.stringify([
         {
-          node_id: "LE_1",
+          node_id: transition,
           event: "labeled",
           label: { name: "ci:hold" },
           actor: { login: adopted ? "other-user" : "drive-user" },
@@ -125,7 +130,7 @@ for (const mode of [
         ciHold: {
           phase: "held",
           adopted: true,
-          eventId: "LE_1",
+          eventId: transition,
           addedAtHead: scratchClean.head,
           actor: "other-user",
           createdAt: "2026-09-10T09:59:00Z",
@@ -182,19 +187,30 @@ for (const mode of [
         head: scratchClean.head,
       });
     } else {
-      expect(saved.ciHold).toMatchObject({ phase: "held", eventId: "LE_1" });
+      expect(saved.ciHold).toMatchObject({
+        phase: "held",
+        eventId: transition,
+      });
       const probe = probeStopOf(lastStopEvent(saved.events ?? [])?.probe);
-      if (mode === "ready-adopted") {
+      if (adopted) {
         expect(probe?.reason).toContain("The drive kept an adopted CI hold.");
       } else {
         expect(probe?.reason).toContain("fixture hold transition changed");
       }
-      expect(probe?.reason).toContain(
-        `\`jig skill drive-pr ci-hold release 999 --expect-head ${scratchClean.head} --expect-transition LE_1\``,
+      const command = `jig skill drive-pr ci-hold release 999 --expect-head ${scratchClean.head} --expect-transition ${transition}`;
+      const fallback =
+        'bun --no-env-file --config="PLUGIN_DIR/runtime/bunfig.toml" "PLUGIN_DIR/runtime/standalone-harness.ts" --';
+      const instruction =
+        mode === "ready-adopted-long-transition" ? stderr : probe?.reason;
+      expect(instruction).toContain(`\`${command}\``);
+      expect(instruction).toContain(`\`${fallback}\``);
+      expect(instruction).toContain(
+        "replace `PLUGIN_DIR` with the plugin directory",
       );
-      expect(probe?.reason).toContain(
-        '(or replace `jig` with `bun --no-env-file --config="PLUGIN_DIR/runtime/bunfig.toml" "PLUGIN_DIR/runtime/standalone-harness.ts" --`)',
-      );
+      if (mode === "ready-adopted-long-transition")
+        expect(probe?.reason).toContain(
+          "See the drive output for the full guarded release command.",
+        );
       expect(probe?.reason).not.toContain("ci-hold.ts");
       expect(probe?.reason).not.toContain("packages/harness");
       expect(probe?.reason).not.toContain(scratchClean.dir);

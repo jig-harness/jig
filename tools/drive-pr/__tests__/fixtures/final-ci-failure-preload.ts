@@ -25,7 +25,7 @@ mock.module(
     run(argv: string[], opts?: Parameters<typeof realRun>[1]) {
       if (
         (mode === "ready" ||
-          mode === "ready-adopted" ||
+          mode?.startsWith("ready-adopted") ||
           mode === "ready-release-refused") &&
         argv[1]?.endsWith("mark-ready.ts") &&
         argv.includes("converged with no round to run")
