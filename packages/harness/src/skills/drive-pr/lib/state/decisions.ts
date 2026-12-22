@@ -293,9 +293,14 @@ async function recoveredReplyAt(
       3,
       "record-decision: could not establish this repository for recovery evidence.",
     );
-  const thread = await threadComments(input.key);
+  const read = await threadComments(input.key);
+  if (!read.ok)
+    fail(
+      3,
+      `record-decision: could not read the recovery record's thread: ${read.failure.reason}.`,
+    );
+  const thread = read.value;
   if (
-    thread === null ||
     thread.pullRequest === undefined ||
     thread.pullRequest.number !== Number(pr) ||
     thread.pullRequest.repository !== repo.stdout.trim()
@@ -304,7 +309,7 @@ async function recoveredReplyAt(
       3,
       "record-decision: recovery record is not on this pull request in this repository.",
     );
-  const reply = thread?.comments.find(
+  const reply = thread.comments.find(
     (comment) =>
       comment.url === input.record &&
       comment.authorRepositoryWriter === true &&

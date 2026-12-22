@@ -14,6 +14,8 @@ import {
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { ghRunFailure } from "../../../../../../../plugin/shared/outbound/github.ts";
+import type { OutboundFailure } from "../../../../../../../plugin/shared/outbound/failure.ts";
+import { ok } from "../../../../../../../plugin/shared/outcome.ts";
 import type { ParkedItem } from "../state/schema.ts";
 import type { PendingAnswer, PendingVerdict } from "../state/pass-handoff.ts";
 import {
@@ -32,7 +34,7 @@ export {
 } from "../thread-comments.ts";
 import {
   threadComments,
-  type ThreadComments,
+  type ThreadRead,
   verifyParkComments,
 } from "../thread-comments.ts";
 
@@ -182,6 +184,8 @@ export type ParkAnswersResult =
       partial: PendingVerdict[];
       waiting: ParkedItem[];
       unread: ParkedItem[];
+      /** Why each item's thread did not read, by the item's key. */
+      threadFailures: Map<string, OutboundFailure>;
       disputed: ParkDispute[];
       stale: ParkDispute[];
       responded: ParkedItem[];
@@ -189,9 +193,9 @@ export type ParkAnswersResult =
       responses: ParkDispute[];
       notes: ParkNote[];
     }
-  | { unreadable: string };
+  | { unreadable: string; failure: OutboundFailure };
 
-type ReadParkAnswers = Exclude<ParkAnswersResult, { unreadable: string }>;
+type ReadParkAnswers = Extract<ParkAnswersResult, { answered: unknown }>;
 
 /** The same parser serves each source, without dropping a person's whole comment. */
 function sourceAnswers(
@@ -303,18 +307,16 @@ function classifyPark(
   else result.waiting.push(item);
 }
 
-type ThreadLoader = (
-  key: string,
-) => Promise<ThreadComments | CommentLike[] | null>;
+type ThreadLoader = (key: string) => Promise<ThreadRead | CommentLike[]>;
 
 async function loadParkThread(
   item: ParkedItem,
   loader: ThreadLoader,
-): Promise<ThreadComments | null> {
-  if (item.kind !== "thread") return { comments: [], isResolved: false };
+): Promise<ThreadRead> {
+  if (item.kind !== "thread") return ok({ comments: [], isResolved: false });
   const loaded = await loader(item.key);
   return Array.isArray(loaded)
-    ? { comments: loaded, isResolved: false }
+    ? ok({ comments: loaded, isResolved: false })
     : loaded;
 }
 
@@ -366,6 +368,7 @@ export async function parkAnswers(
     partial: [],
     waiting: [],
     unread: [],
+    threadFailures: new Map(),
     disputed: [],
     stale: [],
     responded: [],
@@ -378,16 +381,21 @@ export async function parkAnswers(
       threadComments(
         key,
         undefined,
-        undefined,
         repo,
         repo === undefined ? undefined : trust,
       ));
   const pullComments = conversation ?? [];
   for (const item of parked) {
     const thread = await loadParkThread(item, loadThread);
-    if (thread === null && conversation === null)
-      return { unreadable: `${item.kind} ${item.key}` };
-    const threadHistory = thread?.comments ?? [];
+    if (!thread.ok) {
+      if (conversation === null)
+        return {
+          unreadable: `${item.kind} ${item.key}`,
+          failure: thread.failure,
+        };
+      result.threadFailures.set(item.key, thread.failure);
+    }
+    const threadHistory = thread.ok ? thread.value.comments : [];
     const answers = latestAnswers([
       ...sourceAnswers(item, threadHistory, "thread"),
       ...sourceAnswers(item, pullComments, "conversation"),
@@ -402,7 +410,7 @@ export async function parkAnswers(
       item,
       answers,
       item.at === undefined ||
-        thread === null ||
+        !thread.ok ||
         conversation === null ||
         unverifiedFor(item, threadHistory, pullComments),
       notes.length > 0,

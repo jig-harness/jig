@@ -1,18 +1,25 @@
 /** Read a complete review thread without coupling callers to drive state. */
 import { ghRepoEnvFor } from "../../../../../../plugin/shared/gh-repo-env.ts";
-import { isRecord, valueAt } from "../../../../../../plugin/shared/guards.ts";
+import {
+  isRecord,
+  isString,
+  valueAt,
+} from "../../../../../../plugin/shared/guards.ts";
 import {
   type RepositoryAuthorTrust,
   readGitHubRepositoryLogin,
   repositoryAuthorTrust,
 } from "../../../shared/trusted-authors.ts";
-import { swallow } from "../../../../../../plugin/shared/errors.ts";
+import { attempt, ok } from "../../../../../../plugin/shared/outcome.ts";
 import { currentMs, parseMs } from "../../../../../../plugin/shared/time.ts";
 import {
   type OutboundFailure,
   outboundFailure,
 } from "../../../../../../plugin/shared/outbound/failure.ts";
-import { ghRunFailure } from "../../../../../../plugin/shared/outbound/github.ts";
+import {
+  ghRunFailure,
+  graphQLErrorsClass,
+} from "../../../../../../plugin/shared/outbound/github.ts";
 import { cachedRepoView } from "./gh-conditional.ts";
 import {
   ghCall,
@@ -24,13 +31,18 @@ const THREAD_FIELDS =
   "isResolved repository{nameWithOwner} pullRequest{number repository{nameWithOwner}} comments(first:100){pageInfo{hasNextPage} nodes{url author{login __typename} authorAssociation viewerDidAuthor createdAt lastEditedAt body}}";
 const THREAD_QUERY = `query($id:ID!){node(id:$id){... on PullRequestReviewThread{${THREAD_FIELDS}}}}`;
 
-/** A complete review-thread read, including its current resolution state. */
+/** A complete review thread, including its current resolution state. */
 export interface ThreadComments {
   comments: CommentLike[];
   isResolved: boolean | null;
   /** The pull request that owns this globally-addressed thread. */
   pullRequest?: { number: number; repository: string };
 }
+
+/** A review thread, or the failed read's class with its reason for a person. */
+export type ThreadRead =
+  | { ok: true; value: ThreadComments }
+  | { ok: false; failure: OutboundFailure };
 
 function parseComment(comment: unknown): CommentLike | null {
   if (
@@ -85,42 +97,91 @@ function parsePullRequest(
   };
 }
 
-/** Decode a complete thread response without silently losing evidence. */
-export function parseThreadComments(value: unknown): ThreadComments | null {
-  let node = value;
-  for (const key of ["data", "node"])
-    node = isRecord(node) ? node[key] : undefined;
-  if (!isRecord(node)) return null;
-  const comments = isRecord(node) ? node.comments : undefined;
-  const pullRequest = parsePullRequest(node);
-  if (
-    !isRecord(comments) ||
-    !isRecord(comments.pageInfo) ||
-    comments.pageInfo.hasNextPage !== false ||
-    !Array.isArray(comments.nodes) ||
-    pullRequest === null
-  )
-    return null;
-  const parsed: CommentLike[] = [];
-  for (const raw of comments.nodes) {
-    const comment = parseComment(raw);
-    if (comment === null) return null;
-    parsed.push(comment);
-  }
-  return {
-    isResolved: typeof node.isResolved === "boolean" ? node.isResolved : null,
-    comments: parsed,
-    ...(pullRequest === undefined ? {} : { pullRequest }),
-  };
+/** The longest GraphQL error text a reason carries. */
+const ERROR_TEXT_MAX = 500;
+
+/** The failure a GraphQL answer's `errors` name, with their text; `null` for none. */
+function graphQLFailure(answer: unknown): OutboundFailure | null {
+  const errors = valueAt(answer, "errors");
+  if (errors === undefined || errors === null) return null;
+  const listed = Array.isArray(errors) ? errors : [errors];
+  if (listed.length === 0) return null;
+  const types = listed.map((e) => valueAt(e, "type"));
+  const said = listed
+    .map((e) => valueAt(e, "message"))
+    .filter(isString)
+    .join("; ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, ERROR_TEXT_MAX);
+  return outboundFailure(
+    graphQLErrorsClass(types.map((t) => (isString(t) ? t : ""))),
+    `GitHub GraphQL: ${said === "" ? "the answer carries errors" : said}`,
+  );
 }
 
-function json(value: string): unknown {
-  try {
-    return JSON.parse(value);
-  } catch (error) {
-    swallow(error, "the thread comment query returned no JSON");
-    return null;
+function invalid(reason: string): ThreadRead {
+  return { ok: false, failure: outboundFailure("invalid", reason) };
+}
+
+/** Why a thread is not known to belong to `target`; `null` when it does. */
+function misaddressed(node: unknown, target: string): string | null {
+  const actual =
+    valueAt(node, "repository", "nameWithOwner") ??
+    valueAt(node, "pullRequest", "repository", "nameWithOwner");
+  if (typeof actual !== "string")
+    return "the thread did not say which repository it belongs to";
+  return actual.toLowerCase() === target.toLowerCase()
+    ? null
+    : `the thread belongs to ${actual}, not ${target}`;
+}
+
+/**
+ * Decode a complete thread response without silently losing evidence: a
+ * partial answer, a thread outside `target` when one is given, a history of
+ * more than one page and a malformed comment each fail with their own reason.
+ */
+export function parseThreadComments(
+  answer: unknown,
+  target?: string,
+): ThreadRead {
+  const refused = graphQLFailure(answer);
+  if (refused !== null) return { ok: false, failure: refused };
+  const node = valueAt(answer, "data", "node");
+  if (!isRecord(node)) return invalid("the answer holds no review thread");
+  const elsewhere = target === undefined ? null : misaddressed(node, target);
+  if (elsewhere !== null) return invalid(elsewhere);
+  const pullRequest = parsePullRequest(node);
+  if (pullRequest === null)
+    return invalid("the thread's pull request is malformed");
+  const more = valueAt(node, "comments", "pageInfo", "hasNextPage");
+  const nodes = valueAt(node, "comments", "nodes");
+  if (typeof more !== "boolean" || !Array.isArray(nodes))
+    return invalid("the thread's comment list is malformed");
+  if (more)
+    return invalid(
+      "the thread has more comments than one page holds, so its history is incomplete",
+    );
+  const comments: CommentLike[] = [];
+  for (const [index, raw] of nodes.entries()) {
+    const comment = parseComment(raw);
+    if (comment === null)
+      return invalid(`comment ${index + 1} of the thread is malformed`);
+    comments.push(comment);
   }
+  return ok({
+    isResolved: typeof node.isResolved === "boolean" ? node.isResolved : null,
+    comments,
+    ...(pullRequest === undefined ? {} : { pullRequest }),
+  });
+}
+
+/** Read the forge client's output as the thread of `target`. */
+function threadFrom(stdout: string, target: string): ThreadRead {
+  const answer = attempt("invalid", "the thread answer is not JSON", () =>
+    JSON.parse(stdout),
+  );
+  return answer.ok ? parseThreadComments(answer.value, target) : answer;
 }
 
 /** Fill in each author's repository permission, keeping what the forge already vouched. */
@@ -147,9 +208,8 @@ export async function verifyParkComments(
 }
 
 /**
- * A review thread's comments; `null` when they did not read, the failed
- * call's class told to `failed`. An incomplete thread can hide a dispute,
- * so never certify its answers.
+ * A review thread's comments, or why they did not read. An incomplete thread
+ * can hide a dispute, so never certify its answers.
  *
  * A node-id query names no repository, so a caller that runs outside the
  * pull request's checkout passes `repo` (`owner/name`): it goes to the forge
@@ -160,18 +220,27 @@ export async function verifyParkComments(
 export async function threadComments(
   key: string,
   timeoutSec?: number,
-  failed?: (failure: OutboundFailure) => void,
   repo?: string,
   trust?: RepositoryAuthorTrust,
-): Promise<ThreadComments | null> {
+): Promise<ThreadRead> {
   const began = currentMs();
   const remaining = () =>
     timeoutSec === undefined
       ? undefined
       : Math.max(0, timeoutSec - (currentMs() - began) / 1000);
-  const target = repo ?? (await checkoutRepository(timeoutSec));
+  const checkout =
+    repo === undefined ? await checkoutRepository(timeoutSec) : ok(repo);
+  if (!checkout.ok) return checkout;
+  const target = checkout.value;
   const graphTime = remaining();
-  if (target === null || graphTime === 0) return null;
+  if (graphTime === 0)
+    return {
+      ok: false,
+      failure: outboundFailure(
+        "unreachable",
+        "the deadline passed before the thread was asked for",
+      ),
+    };
   const res = await ghCall(
     ["api", "graphql", "-f", `query=${THREAD_QUERY}`, "-f", `id=${key}`],
     {
@@ -180,14 +249,11 @@ export async function threadComments(
       ...(graphTime === undefined ? {} : { timeoutSec: graphTime }),
     },
   );
-  if (res.code !== 0) {
-    const failure = ghRunFailure(res, currentMs() - began);
-    if (failure !== null) failed?.(failure);
-    return null;
-  }
-  const thread = threadInRepository(json(res.stdout), target, failed);
+  const failure = ghRunFailure(res, currentMs() - began);
+  if (failure !== null) return { ok: false, failure };
+  const thread = threadFrom(res.stdout, target);
   const verifyTime = remaining();
-  if (thread === null || verifyTime === 0) return thread;
+  if (!thread.ok || verifyTime === 0) return thread;
   const verify =
     verifyTime === undefined && trust !== undefined
       ? trust
@@ -199,54 +265,38 @@ export async function threadComments(
     env: ghRepoEnvFor(target),
     ...(verifyTime === undefined ? {} : { timeoutSec: verifyTime }),
   });
-  return {
-    ...thread,
-    comments: await verifyParkComments(thread.comments, verify, self),
-  };
+  return ok({
+    ...thread.value,
+    comments: await verifyParkComments(thread.value.comments, verify, self),
+  });
 }
 
-function threadInRepository(
-  result: unknown,
-  target: string,
-  failed: ((failure: OutboundFailure) => void) | undefined,
-): ThreadComments | null {
-  const actual =
-    valueAt(result, "data", "node", "repository", "nameWithOwner") ??
-    valueAt(
-      result,
-      "data",
-      "node",
-      "pullRequest",
-      "repository",
-      "nameWithOwner",
-    );
-  if (
-    typeof actual === "string" &&
-    actual.toLowerCase() === target.toLowerCase()
-  )
-    return parseThreadComments(result);
-  const failure = outboundFailure(
-    "invalid",
-    "the parked thread did not identify itself as part of the target repository",
-  );
-  if (failed === undefined)
-    swallow(failure, "park answers discarded the thread");
-  else failed(failure);
-  return null;
-}
-
-async function checkoutRepository(timeoutSec?: number): Promise<string | null> {
+async function checkoutRepository(
+  timeoutSec?: number,
+): Promise<
+  { ok: true; value: string } | { ok: false; failure: OutboundFailure }
+> {
   const view = await cachedRepoView(
     ["--json", "owner,name", "--jq", '.owner.login + "/" + .name'],
     { env: ghRepoEnv(), ...(timeoutSec === undefined ? {} : { timeoutSec }) },
   );
-  if (view.code !== 0) {
-    swallow(
-      ghRunFailure(view),
-      "park answers could not resolve the checkout repository",
-    );
-    return null;
-  }
+  const failure = ghRunFailure(view);
+  if (failure !== null)
+    return {
+      ok: false,
+      failure: {
+        ...failure,
+        reason: `could not resolve the checkout's repository: ${failure.reason}`,
+      },
+    };
   const repo = view.stdout.trim();
-  return /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? repo : null;
+  return /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repo)
+    ? ok(repo)
+    : {
+        ok: false,
+        failure: outboundFailure(
+          "invalid",
+          "the checkout's repository did not read as owner/name",
+        ),
+      };
 }

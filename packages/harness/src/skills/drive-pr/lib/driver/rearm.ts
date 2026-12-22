@@ -265,7 +265,7 @@ async function answeredParks(
   const found = await parkAnswers(state.pr, state.parked);
   if ("unreadable" in found) {
     console.error(
-      `re-arm: could not read the comments that would answer parked ${found.unreadable}; leaving every item parked.`,
+      `re-arm: could not read the comments that would answer parked ${found.unreadable} (${found.failure.reason}); leaving every item parked.`,
     );
     return null;
   }
@@ -295,8 +295,12 @@ async function answeredParks(
   // only once every place a person's answer could be was read, since an
   // answer in an unread one must never be decided over.
   if (unread.length > 0) {
+    const named = unread.map((p) => {
+      const why = found.threadFailures.get(p.key)?.reason;
+      return `${p.kind} ${p.key}${why === undefined ? "" : ` (${why})`}`;
+    });
     console.error(
-      `re-arm: could not read every place an answer to ${unread.map((p) => `${p.kind} ${p.key}`).join(", ")} could be; nothing is unparked, and nothing is decided provisionally.`,
+      `re-arm: could not read every place an answer to ${named.join(", ")} could be; nothing is unparked, and nothing is decided provisionally.`,
     );
     return null;
   }

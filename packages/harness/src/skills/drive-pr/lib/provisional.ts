@@ -29,6 +29,12 @@ import {
 import { readParkedSetsSnapshot, runDriveState } from "./state/client.ts";
 import type { UnattendedDecision } from "./state/decisions.ts";
 import { CHURN_CLASS } from "./state/churn.ts";
+import { failedBy } from "../../../../../../plugin/shared/outbound/failure.ts";
+import {
+  failed,
+  ok,
+  type Outcome,
+} from "../../../../../../plugin/shared/outcome.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";
 
 /** A comment as `list-unresolved-threads.ts` emits it, as far as this reads it. */
@@ -313,8 +319,14 @@ export function certainReversal(
   return read(possible) === null ? null : undefined;
 }
 
-/** A provisional decision's reversal on the forge; `null` for none, `undefined` when unreadable. */
-export type ReversalRead = CommentLike | null | undefined;
+/** A provisional decision's reversal on the forge, `null` for none; or why that is unknown. */
+export type ReversalRead = Outcome<CommentLike | null, "unreadable">;
+
+function reversalRead(found: CommentLike | null | undefined): ReversalRead {
+  return found === undefined
+    ? failed("unreadable", "a comment's author could not be verified")
+    : ok(found);
+}
 
 /**
  * Read each standing provisional decision's reversal, if any. The pull
@@ -336,17 +348,21 @@ export async function readReversals(
       const thread = await threadComments(key);
       out.set(
         d,
-        thread === null
-          ? undefined
-          : certainReversal(thread.comments, reversalInThread),
+        thread.ok
+          ? reversalRead(
+              certainReversal(thread.value.comments, reversalInThread),
+            )
+          : failedBy("unreadable", thread.failure),
       );
     } else
       out.set(
         d,
         conversation === null
-          ? undefined
-          : certainReversal(conversation, (listed) =>
-              reversalInConversation(listed, key, d.at),
+          ? failed("unreadable", "the pull request's conversation did not read")
+          : reversalRead(
+              certainReversal(conversation, (listed) =>
+                reversalInConversation(listed, key, d.at),
+              ),
             ),
       );
   }

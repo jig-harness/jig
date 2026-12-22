@@ -74,6 +74,7 @@ if (permissionPath !== undefined) {
 }
 if (joined.includes("pullRequest{number repository")) {
   const id = value("id=") || value("threadId=");
+  if (has("answer-" + id + ".json")) out(read("answer-" + id + ".json"));
   const target = has("thread-" + id + "-pr.json")
     ? JSON.parse(read("thread-" + id + "-pr.json"))
     : { number: 12, repository: { nameWithOwner: "example-org/example-repo" } };

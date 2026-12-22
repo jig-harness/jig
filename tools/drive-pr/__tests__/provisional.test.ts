@@ -46,6 +46,13 @@ const FINDING: Comment = {
   association: "NONE",
   body: "The retry budget should be raised.",
 };
+const INCOMPLETE =
+  "the thread has more comments than one page holds, so its history is incomplete";
+/** A partial answer the forge client passes on with exit 0. */
+const GRAPHQL_ERROR = JSON.stringify({
+  data: { node: null },
+  errors: [{ message: "Something went wrong" }],
+});
 const REPLY = "**wont-fix** — the retry budget is the configured one.";
 const PROVISIONAL: Comment = {
   author: "operator",
@@ -262,6 +269,29 @@ describe("provisional-reply.ts", () => {
     expectSpawnExit(r, 3);
     expect(r.stderr).toContain("not on this pull request");
     expect((await decisions(forge)).decisions).toEqual([]);
+  });
+
+  it("says why recovery evidence did not read instead of placing it elsewhere", async () => {
+    const forge = fakeForge(UNATTENDED);
+    forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
+    forge.write("more-PRRT_p", "");
+    const r = await recordRecoveredReply(forge);
+    expectSpawnExit(r, 3);
+    expect(r.stderr).toContain(INCOMPLETE);
+    expect(r.stderr).not.toContain("not on this pull request");
+    expect((await decisions(forge)).decisions).toEqual([]);
+  });
+
+  it("posts nothing and says why when the thread did not read", async () => {
+    const forge = fakeForge(WIDE);
+    forge.thread("PRRT_p", [FINDING]);
+    forge.write("answer-PRRT_p.json", GRAPHQL_ERROR);
+    const r = await provisionalReply(forge);
+    expectSpawnExit(r, 1);
+    expect(r.stderr).toContain(
+      "could not read thread PRRT_p: GitHub GraphQL: Something went wrong",
+    );
+    expect(forge.replies()).toEqual([]);
   });
 
   it("a retry records but never resolves a reply a person commented after, and the sweep parks its reversal", async () => {
@@ -563,6 +593,17 @@ describe("a person reverses a provisional decision by commenting, never by an un
     const r = await sweep(forge);
     expectSpawnExit(r, 0);
     expect(r.stdout.trim()).toBe("1");
+    expect(r.stderr).toContain(INCOMPLETE);
+  });
+
+  it("a thread answer that carries GraphQL errors names them", async () => {
+    const forge = fakeForge(WIDE);
+    await recordProvisional(forge);
+    forge.write("answer-PRRT_p.json", GRAPHQL_ERROR);
+    const r = await sweep(forge);
+    expectSpawnExit(r, 0);
+    expect(r.stdout.trim()).toBe("1");
+    expect(r.stderr).toContain("GitHub GraphQL: Something went wrong");
   });
 });
 
@@ -673,6 +714,23 @@ describe("re-arming a HITL-parked drive with items unanswered", () => {
     expect(JSON.parse(r.stdout.trim())).toBe("");
     expect(r.stderr).toContain("nothing is decided provisionally");
     expect((await decisions(forge)).parked).toHaveLength(1);
+  });
+
+  it("names each thread's own reason when answers could not be read", async () => {
+    const forge = fakeForge(WIDE);
+    forge.write("comments-12.json", []);
+    await park(forge, "PRRT_e1", "escalated");
+    await park(forge, "PRRT_e2", "escalated");
+    forge.write("more-PRRT_e1", "");
+    forge.write("answer-PRRT_e2.json", GRAPHQL_ERROR);
+    const r = await rearm(forge);
+    expectSpawnExit(r, 0);
+    expect(JSON.parse(r.stdout.trim())).toBe("");
+    expect(r.stderr).toContain(`thread PRRT_e1 (${INCOMPLETE})`);
+    expect(r.stderr).toContain(
+      "thread PRRT_e2 (GitHub GraphQL: Something went wrong)",
+    );
+    expect((await decisions(forge)).parked).toHaveLength(2);
   });
 
   it("below wide, unparks nothing while an item is unanswered", async () => {
