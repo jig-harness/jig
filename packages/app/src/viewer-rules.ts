@@ -39,16 +39,6 @@ export interface LiveState {
   readonly dataVersion: number;
 }
 
-/** An answer the Hub made this short a while ago brings the rows up to date. */
-export const LAG_MS = 10_000;
-
-/** How long ago the Hub made these rows, by its own clock. */
-export function ageOf({ serverTimeMs }: CommittedView, hubNow: number): number {
-  return serverTimeMs === undefined
-    ? Number.POSITIVE_INFINITY
-    : Math.max(0, hubNow - serverTimeMs);
-}
-
 /** The longest wait between two tries of a feed that failed. A page has one
  * feed, so this is little to ask of a Hub that comes back. */
 const RETRY_MAX_MS = 4_000;
@@ -206,17 +196,4 @@ export function pause(ms: number, signal: AbortSignal): Promise<void> {
     }
     signal.addEventListener("abort", finish, { once: true });
   });
-}
-
-/** The wait before the feed is asked again: none after news, a moment after a
- * `quick` answer without any, and more each time after `old` answers in a row,
- * so that a Hub that is behind is not asked without end. */
-export async function gapAfter(
-  old: number,
-  quick: boolean,
-  signal: AbortSignal,
-): Promise<void> {
-  if (old === 0 && !quick) return;
-  const grown = 250 * 2 ** Math.max(0, Math.min(old - 1, 6));
-  await pause(Math.min(RETRY_MAX_MS, grown), signal);
 }

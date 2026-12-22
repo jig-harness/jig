@@ -1,7 +1,8 @@
 // Scope: how Relay follows a Hub that is busy, starts its feed over or refuses
 // its session, and which rows it calls current meanwhile.
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
+import { until as settled } from "./dom.ts";
 import { heartbeat, hello, ready, snapshot } from "./fixtures.ts";
 import { fixture, pending, respond, until } from "./live-viewer-fixture.ts";
 
@@ -192,7 +193,7 @@ test("a Hub that always has something new is live with its first whole answer", 
   slowMs = 60_000;
   viewer.setActive(true);
   const from = seq;
-  await until(viewer, ({ view }) => (view?.streamSeq ?? 0) > from + 3);
+  await until(viewer, ({ view }) => (view?.streamSeq ?? 0) > from + 2);
   expect(viewer.state.phase).toBe("catching-up");
   viewer.dispose();
 });
@@ -393,4 +394,150 @@ test("a person who comes back cuts short the wait in the middle of a snapshot", 
   await until(viewer, (state) => state.phase === "live");
   expect(performance.now() - at).toBeLessThan(800);
   viewer.dispose();
+});
+
+/** A Hub whose clock goes on with the device's, sleep and all. `answer` plays
+ * the feed; what it does not answer hangs. */
+function followed(
+  answer: (asked: {
+    readonly nth: number;
+    readonly waitMs: number;
+    readonly reply: (more?: object) => Response;
+  }) => Promise<Response> | Response | undefined,
+) {
+  let from = Date.now();
+  const hubNow = () => hello.serverTimeMs + (Date.now() - from);
+  let nth = 0;
+  let hellos = 0;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello") {
+        hellos += 1;
+        return respond(message, "viewer.hello", {
+          ...hello,
+          serverTimeMs: hubNow(),
+        });
+      }
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", {
+          ...snapshot,
+          serverTimeMs: hubNow(),
+        });
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      nth += 1;
+      const reply = (more: object = {}) =>
+        respond(message, "viewer.batch", {
+          ...heartbeat,
+          serverTimeMs: hubNow(),
+          ...more,
+        });
+      const waitMs = message.payload.waitMs ?? 0;
+      return answer({ nth, waitMs, reply }) ?? pending(signal);
+    }),
+  );
+  /** Puts the device's clock forward, and not the Hub's. */
+  const putForward = (ms: number) => {
+    setSystemTime(Date.now() + ms);
+    from += ms;
+  };
+  return { viewer, hubNow, putForward, hellos: () => hellos };
+}
+
+for (const made of ["before", "after"])
+  test(`an answer to a question from before a sleep, made ${made} it, confirms nothing`, async () => {
+    const answer = Promise.withResolvers<void>();
+    const asleepMs = 180_000;
+    let asked = false;
+    const { viewer, hubNow } = followed(({ nth, waitMs, reply }) => {
+      if (!waitMs) return reply();
+      if (asked) return undefined;
+      asked = true;
+      const serverTimeMs = hubNow();
+      return answer.promise.then(() =>
+        reply({
+          cursor: "slept",
+          streamSeq: heartbeat.streamSeq + nth,
+          updates: [{ ...ready, title: "Slept" }],
+          ...(made === "before" ? { serverTimeMs } : {}),
+        }),
+      );
+    });
+    try {
+      viewer.setActive(true);
+      const live = await until(viewer, ({ phase }) => phase === "live");
+      await settled(() => asked);
+      // The device's clock counts the sleep, and the page's own does not. No
+      // timer has noticed yet: the answer is there first.
+      setSystemTime(Date.now() + asleepMs);
+      answer.resolve();
+      const slept = await until(viewer, ({ view }) => view?.cursor === "slept");
+      expect([slept.phase, slept.current]).toEqual(["catching-up", false]);
+      expect(slept.confirmedAtMs).toBe(live.confirmedAtMs);
+      // The next question is from after the sleep, so its answer counts.
+      const again = await until(viewer, ({ phase }) => phase === "live");
+      expect(again.confirmedAtMs).toBeGreaterThan(
+        (live.confirmedAtMs ?? 0) + asleepMs - 1_000,
+      );
+    } finally {
+      setSystemTime();
+      viewer.dispose();
+    }
+  });
+
+test("a slow answer is old by itself, and the quick one after it is live", async () => {
+  const phases: string[] = [];
+  const tick = performance.now.bind(performance);
+  let slowMs = 0;
+  const { viewer, hellos } = followed(({ nth, waitMs, reply }) => {
+    if (waitMs) return undefined;
+    if (nth === 1) {
+      // Twelve seconds pass on both clocks, and the Hub stamps at their end.
+      slowMs = 12_000;
+      setSystemTime(Date.now() + slowMs);
+    }
+    return reply({
+      cursor: `answer-${nth}`,
+      streamSeq: heartbeat.streamSeq + nth,
+      updates: [{ ...ready, evidenceRevision: 9 + nth }],
+    });
+  });
+  performance.now = () => tick() + slowMs;
+  viewer.subscribe(({ view, phase }) => {
+    if (view?.cursor.startsWith("answer-"))
+      phases.push(`${view.cursor} ${phase}`);
+  });
+  try {
+    viewer.setActive(true);
+    await until(viewer, ({ phase }) => phase === "live");
+    expect(phases[0]).toBe("answer-1 catching-up");
+    expect(viewer.state.view?.cursor).toBe("answer-2");
+    expect(hellos()).toBe(2);
+  } finally {
+    performance.now = tick;
+    setSystemTime();
+    viewer.dispose();
+  }
+});
+
+test("a device clock put forward does not leave the page behind for the session", async () => {
+  let asked = false;
+  const jump = Promise.withResolvers<void>();
+  const { viewer, putForward } = followed(({ waitMs, reply }) => {
+    if (!waitMs) return reply();
+    if (asked) return undefined;
+    asked = true;
+    return jump.promise.then(() => reply());
+  });
+  try {
+    viewer.setActive(true);
+    await until(viewer, ({ phase }) => phase === "live");
+    await settled(() => asked);
+    putForward(3_600_000);
+    jump.resolve();
+    await until(viewer, ({ phase }) => phase !== "live");
+    await until(viewer, ({ phase }) => phase === "live");
+  } finally {
+    setSystemTime();
+    viewer.dispose();
+  }
 });

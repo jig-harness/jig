@@ -49,15 +49,13 @@ import {
   checkPage,
   pause,
   retryPause,
-  ageOf,
-  gapAfter,
-  LAG_MS,
   ifServed,
   readable,
   type ScopeStamp,
   INBOX_PAGES_MAX,
   healthPages,
 } from "./viewer-rules.ts";
+import { AnswerAge, isFresh } from "./answer-age.ts";
 import { deviceNow } from "./wall-time.ts";
 
 export type { LiveState };
@@ -99,6 +97,7 @@ const SESSION_MS = 5_000;
 export class LiveViewer {
   readonly #protocol: ViewerProtocol;
   readonly #clock: ServerClock;
+  readonly #age = new AnswerAge();
   readonly #listeners = new Set<(state: LiveState) => void>();
   #authority: Authority | undefined;
   #grantUntil = 0;
@@ -306,11 +305,12 @@ export class LiveViewer {
     };
     let cursor = resumed?.cursor;
     for (let page = 0; page < pageLimit; page += 1) {
-      const { reply, sent } = await this.#snapshotPage(load, cursor);
+      const { reply, asked } = await this.#snapshotPage(load, cursor);
       signal.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
-      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
-      const result = pages.add(reply.payload, reply.payload.serverTimeMs);
+      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, asked.mark);
+      const made = this.#age.date(reply.payload, asked);
+      const result = pages.add(reply.payload, made);
       if (typeof result !== "string") {
         if (resumable) this.#staged = undefined;
         return result;
@@ -359,7 +359,7 @@ export class LiveViewer {
     while (true) {
       try {
         this.#assertRetryReady();
-        const sent = this.#clock.mark();
+        const asked = this.#age.ask();
         const reply = await this.#protocol.read(
           "viewer.snapshot",
           {
@@ -371,7 +371,7 @@ export class LiveViewer {
           signal,
         );
         load.waits = 0;
-        return { reply, sent };
+        return { reply, asked };
       } catch (error) {
         const failure = pageFailure(error, load, cursor);
         if (!failure) throw error;
@@ -647,6 +647,8 @@ export class LiveViewer {
           failures = 0;
           restarted = false;
         });
+        // Its last answer was old: the Hub is behind, or a clock moved.
+        await this.#pauseAfter(++failures, 0, signal);
       } catch (error) {
         if (signal.aborted) return;
         this.#recordRefusal(error);
@@ -697,9 +699,9 @@ export class LiveViewer {
     const capabilities = authority.capabilities;
     if (!this.#resumes && !(await this.#replace(authority, signal)))
       return await this.#followList(capabilities, signal, onCommit);
-    // Asked of every answer: one made long ago ends "live" again.
+    // Asked of every answer: one made long ago confirms nothing, and Relay says
+    // hello again before the next.
     let fresh = false;
-    let old = 0;
     const opened = this.#clock.mark();
     while (!signal.aborted) {
       const previous = this.#view;
@@ -709,17 +711,21 @@ export class LiveViewer {
       signal.throwIfAborted();
       const merged = this.#mergeHealth(next, previous);
       const dataChanged = this.#changed(merged);
-      const settled = !dataChanged;
-      fresh = ageOf(merged, this.#clock.now()) <= LAG_MS;
-      old = fresh ? 0 : old + 1;
-      this.#current = fresh;
-      this.#commit(merged, fresh ? "live" : "catching-up", fresh);
+      fresh = this.#show(merged);
+      if (!fresh) return;
       // One answer alone does not yet show a Hub that stopped starting over.
-      if (fresh && (settled || this.#clock.mark() - opened >= SESSION_MS))
-        onCommit();
-      const quick = settled && this.#clock.mark() - started < 250;
-      await gapAfter(old, quick, signal);
+      if (!dataChanged || this.#clock.mark() - opened >= SESSION_MS) onCommit();
+      if (!dataChanged && this.#clock.mark() - started < 250)
+        await pause(250, signal);
     }
+  }
+
+  /** Shows an answer: live when it is fresh, else as rows nobody confirms. */
+  #show(view: CommittedView): boolean {
+    const fresh = isFresh(view.madeAtMs ?? 0);
+    this.#current = fresh;
+    this.#commit(view, fresh ? "live" : "catching-up", fresh);
+    return fresh;
   }
 
   /** Whether the Hub can say what changed since the rows here. */
@@ -739,7 +745,7 @@ export class LiveViewer {
     this.#progress = undefined;
     this.#start.replaced();
     // What changed since is still to come: they are as of when they were made.
-    this.#confirmedAtMs = deviceNow() - ageOf(snapshot, this.#clock.now());
+    this.#confirmedAtMs = snapshot.madeAtMs;
     this.#commit(snapshot, "catching-up");
     return true;
   }
@@ -753,7 +759,7 @@ export class LiveViewer {
     let seen = "";
     while (!signal.aborted) {
       this.#assertRetryReady();
-      const sent = this.#clock.mark();
+      const asked = this.#age.ask();
       const reply = await this.#protocol.read(
         "work.list",
         { limit: 50 },
@@ -761,7 +767,7 @@ export class LiveViewer {
         signal,
       );
       signal.throwIfAborted();
-      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
+      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, asked.mark);
       const { items, page } = reply.payload;
       const next = JSON.stringify(items);
       const rows =
@@ -769,18 +775,16 @@ export class LiveViewer {
           ? this.#view.rows
           : new Map(items.map((row) => [row.workId, row]));
       seen = next;
-      this.#commit(
-        {
-          cursor: "",
-          streamSeq: page.watermarkRevision,
-          rows,
-          inbox: noInbox,
-          health: noHealth,
-          listed: page.totalEstimate ?? items.length,
-        },
-        "live",
-        true,
-      );
+      const fresh = this.#show({
+        cursor: "",
+        madeAtMs: this.#age.date(reply.payload, asked).madeAtMs,
+        streamSeq: page.watermarkRevision,
+        rows,
+        inbox: noInbox,
+        health: noHealth,
+        listed: page.totalEstimate ?? items.length,
+      });
+      if (!fresh) return;
       onCommit();
       await pause(LIST_MS, signal);
     }
@@ -788,7 +792,7 @@ export class LiveViewer {
 
   async #hello(signal: AbortSignal): Promise<Authority> {
     this.#assertRetryReady();
-    const sent = this.#clock.mark();
+    const asked = this.#age.ask();
     const reply = await this.#protocol.read(
       "viewer.hello",
       {
@@ -806,7 +810,8 @@ export class LiveViewer {
     if (this.#authority && !scopeMatches(this.#authority, next)) this.#forget();
     this.#authority = next;
     this.#grantUntil = next.grantExpiresAtMs;
-    this.#checkStamp(next, reply.meta?.serverTimeMs, sent);
+    this.#checkStamp(next, reply.meta?.serverTimeMs, asked.mark);
+    this.#age.restart(next, asked);
     if (!next.capabilities.includes("work.read"))
       throw new ViewerError("outside-scope");
     this.#phase = "catching-up";
@@ -844,7 +849,8 @@ export class LiveViewer {
     };
     while (true) {
       this.#assertRetryReady();
-      const sent = this.#clock.mark();
+      const held = payload.waitMs !== 0;
+      const asked = this.#age.ask();
       const reply = await this.#protocol.read(
         "viewer.changes",
         payload,
@@ -852,11 +858,8 @@ export class LiveViewer {
         signal,
       );
       signal.throwIfAborted();
-      this.#checkStamp(
-        reply.payload,
-        reply.meta?.serverTimeMs,
-        payload.waitMs === 0 ? sent : undefined,
-      );
+      const sent = held ? undefined : asked.mark;
+      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
       const part = reply.payload;
       if (
         part.scopeInvalidation &&
@@ -866,7 +869,7 @@ export class LiveViewer {
       }
       if (part.reset || part.scopeInvalidation)
         throw new ViewerError("cursor-expired");
-      const next = parts.add(part, part.serverTimeMs);
+      const next = parts.add(part, this.#age.date(part, asked, held));
       if ("rows" in next) return next;
       this.#phase = "catching-up";
       this.#emit();
@@ -929,16 +932,14 @@ export class LiveViewer {
     if (this.#changed(view)) this.#dataVersion += 1;
     this.#view = view;
     if (confirmed) {
-      const now = this.#clock.now();
-      const age = view.listed === undefined ? ageOf(view, now) : 0;
-      this.#current = true;
-      this.#confirmedAtMs = deviceNow() - age;
+      const at = deviceNow();
+      this.#confirmedAtMs = Math.min(at, view.madeAtMs ?? at);
       this.#start.keep(
         view,
         this.#authority,
         this.#grantUntil,
         this.#confirmedAtMs,
-        now - age,
+        this.#clock.now() - at + this.#confirmedAtMs,
       );
     }
     this.#phase = phase;
