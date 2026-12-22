@@ -2,22 +2,18 @@ import { expect, test } from "bun:test";
 import {
   ConnectionWord,
   type Connection,
-  OLD_MS,
   QUIET_MS,
 } from "../connection-word.ts";
-import { LAG_MS } from "../viewer-rules.ts";
 
 const AT = Date.UTC(2026, 0, 5, 3, 2);
 const live: Connection = {
   phase: "live",
   hasRows: true,
-  current: true,
   confirmedAtMs: AT,
 };
 const returning: Connection = {
   ...live,
   phase: "catching-up",
-  current: false,
 };
 
 function clocked() {
@@ -39,10 +35,15 @@ function clocked() {
   };
 }
 
-test("a return that takes a moment says nothing and does not dim the rows", () => {
+test("a return that takes a moment says only when the rows were confirmed", () => {
   const { word, pass } = clocked();
   word.update(live);
-  expect(word.update(returning)).toEqual({ text: "", mark: "quiet" });
+  const said = {
+    text: expect.stringMatching(/^as of \d\d:\d\d$/),
+    mark: "quiet",
+  } as const;
+  expect(word.update(returning)).toEqual(said);
+  expect(word.update({ ...returning, phase: "offline" })).toEqual(said);
   pass(QUIET_MS - 1);
   expect(word.update(returning).mark).toBe("quiet");
   expect(word.update({ ...returning, phase: "connecting" }).mark).toBe("quiet");
@@ -64,7 +65,7 @@ test("a wait begins when it does, however long the page was live before", () => 
   const { word, pass } = clocked();
   word.update(live);
   pass(30_000);
-  expect(word.update({ ...live, phase: "catching-up" }).text).toBe("Live");
+  expect(word.update({ ...live, phase: "catching-up" }).mark).toBe("quiet");
   word.update(live);
   pass(30_000);
   expect(word.update({ ...returning, phase: "offline" }).mark).toBe("quiet");
@@ -87,28 +88,23 @@ test("a wait that lasts says so, with the age of what is shown", () => {
   word.dispose();
 });
 
-test("a long update on a working connection stays live for a while", () => {
+test("an update in parts does not say Live before its rows are confirmed", () => {
   const { word, pass } = clocked();
   word.update(live);
   const updating = { ...live, phase: "catching-up" } as const;
-  expect(word.update(updating)).toEqual({ text: "Live", mark: "live" });
-  pass(LAG_MS - 1);
-  expect(word.update(updating).text).toBe("Live");
-  pass(1);
+  expect(word.update(updating).text).toMatch(/^as of /);
+  pass(QUIET_MS);
   expect(word.update(updating).text).toMatch(/^Syncing · as of /);
   word.dispose();
 });
 
-test("old rows say their age at once, before any word about the connection", () => {
+test("rows of another day say their date, and no rows say no time", () => {
   const { word } = clocked();
-  const old = { ...returning, confirmedAtMs: AT - OLD_MS };
-  expect(word.update(old)).toEqual({
-    text: expect.stringMatching(/^As of \d\d:\d\d$/),
-    mark: "quiet",
-  });
-  const night = word.update({ ...old, confirmedAtMs: AT - 86_400_000 }).text;
   // Another day needs its date, or 03:02 would read as today's.
-  expect(night).toMatch(/^As of .*\d.*, \d\d:\d\d$/);
+  const night = { ...returning, confirmedAtMs: AT - 86_400_000 };
+  expect(word.update(night).text).toMatch(/^as of .*\d.*, \d\d:\d\d$/);
+  const none = { ...returning, hasRows: false };
+  expect(word.update(none)).toEqual({ text: "", mark: "quiet" });
   word.dispose();
 });
 

@@ -431,11 +431,10 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   }
 
   function paint() {
-    const { view, phase, current, confirmedAtMs } = state;
+    const { view, phase, confirmedAtMs } = state;
     const connection = word.update({
       phase,
       hasRows: view !== undefined,
-      current,
       confirmedAtMs,
     });
     paintTop(connection);

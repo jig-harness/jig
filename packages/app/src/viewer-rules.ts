@@ -42,13 +42,11 @@ export interface LiveState {
 /** An answer the Hub made this short a while ago brings the rows up to date. */
 export const LAG_MS = 10_000;
 
-/** Whether a whole answer brings the rows up to date. That it changed something
- * does not count: a Hub with much to tell always has something new. */
-export function madeJustNow(
-  { serverTimeMs }: CommittedView,
-  hubNow: number,
-): boolean {
-  return serverTimeMs !== undefined && hubNow - serverTimeMs <= LAG_MS;
+/** How long ago the Hub made these rows, by its own clock. */
+export function ageOf({ serverTimeMs }: CommittedView, hubNow: number): number {
+  return serverTimeMs === undefined
+    ? Number.POSITIVE_INFINITY
+    : Math.max(0, hubNow - serverTimeMs);
 }
 
 /** The longest wait between two tries of a feed that failed. A page has one
@@ -72,15 +70,6 @@ export function readable(kind: string, phase: string): boolean {
   return (
     phase === "live" || (kind === "host.capacity" && phase === "catching-up")
   );
-}
-
-/** The Hub's time a reply was made, from its stamp or its envelope. */
-export function replyServerTime(
-  stamp: Partial<Pick<Authority, "serverTimeMs">>,
-  metaTime: number | undefined,
-): number | undefined {
-  const serverTime = Math.max(metaTime ?? 0, stamp.serverTimeMs ?? 0);
-  return serverTime > 0 ? serverTime : undefined;
 }
 
 export const lostAuthority = new Set([
@@ -217,4 +206,17 @@ export function pause(ms: number, signal: AbortSignal): Promise<void> {
     }
     signal.addEventListener("abort", finish, { once: true });
   });
+}
+
+/** The wait before the feed is asked again: none after news, a moment after a
+ * `quick` answer without any, and more each time after `old` answers in a row,
+ * so that a Hub that is behind is not asked without end. */
+export async function gapAfter(
+  old: number,
+  quick: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  if (old === 0 && !quick) return;
+  const grown = 250 * 2 ** Math.max(0, Math.min(old - 1, 6));
+  await pause(Math.min(RETRY_MAX_MS, grown), signal);
 }

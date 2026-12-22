@@ -514,19 +514,6 @@ The Hub keeps changes for a cursor as long as its last 20,000 decisions and
 changed within about 8,000 decisions, about 4 hours, so a night away needs a
 new snapshot; a longer window helps only where most rows did not change.
 
-**When rows count as live.** The first whole answer to a change request
-brings the rows to the moment the Hub made it, so the page is live with it,
-whether or not it changed something, as long as the Hub made it at most
-10 seconds ago. Waiting for an answer without a change would never end
-before a Hub that always has something to tell. What an act needs stays the
-same: a live feed and the owning service's checks.
-
-**When the page says that it waits.** For the first 2 seconds of a reconnect
-the bar shows a mark without a word, because most returns are over by then.
-Acts are off all that time. Rows confirmed more than 5 minutes ago say their
-time at once. After the 2 seconds the bar names the state with the time of
-the rows, and the rows are dimmed.
-
 ### 2026-12-21 · One person's several GitHub owners are one hub's scope (v1.14)
 
 Touches _Costs_ above and the scope that

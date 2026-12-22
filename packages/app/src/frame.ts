@@ -78,6 +78,8 @@ export class Frame {
     { node: HTMLAnchorElement; count: HTMLElement }
   >();
   readonly #phase = h("span", "connection");
+  /** A wait was read out, so its end is too. */
+  #waited = false;
 
   constructor(profile: HTMLElement, shortcut: string) {
     const brand = h("a", "brand", logo());
@@ -141,9 +143,18 @@ export class Frame {
     }
     this.#linkLists(shown, workId);
     this.find.hidden = listed;
-    const { text, mark } = connection;
-    if (this.#phase.textContent !== text) this.#phase.textContent = text;
+    this.#say(connection);
+  }
+
+  #say({ text, mark }: Said): void {
     this.#phase.dataset.phase = mark;
+    if (this.#phase.textContent === text) return;
+    // A short wait and its end can be read, and are not read out each time.
+    const waits = mark !== "live" && mark !== "quiet";
+    const loud = waits || (mark === "live" && this.#waited);
+    this.#phase.setAttribute("aria-live", loud ? "polite" : "off");
+    if (loud) this.#waited = waits;
+    this.#phase.textContent = text;
   }
 
   /** Each list opens the item that stands open in the other one. The tab of the

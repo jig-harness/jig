@@ -192,7 +192,7 @@ test("a Hub that always has something new is live with its first whole answer", 
   slowMs = 60_000;
   viewer.setActive(true);
   const from = seq;
-  await until(viewer, ({ view }) => (view?.streamSeq ?? 0) > from + 3, 1_000);
+  await until(viewer, ({ view }) => (view?.streamSeq ?? 0) > from + 3);
   expect(viewer.state.phase).toBe("catching-up");
   viewer.dispose();
 });
@@ -219,6 +219,98 @@ test("an old answer without a change does not make the page live", async () => {
   await until(viewer, (state) => state.phase === "live");
   viewer.dispose();
   expect(asked).toBe(3);
+});
+
+test("an old answer ends Live in an open session, and confirms nothing", async () => {
+  let seq = snapshot.streamSeq;
+  let lateMs = 0;
+  let writes = 0;
+  const from = Date.now();
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", {
+          ...hello,
+          csrfToken: "c".repeat(43),
+        });
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind !== "viewer.changes") {
+        writes += 1;
+        throw new Error("Unexpected call");
+      }
+      if (seq > snapshot.streamSeq + 3 && message.payload.waitMs)
+        return pending(signal);
+      // The first answer is fresh; two old ones follow it, then a fresh one.
+      seq += 1;
+      lateMs =
+        seq === snapshot.streamSeq + 2 || seq === snapshot.streamSeq + 3
+          ? 60_000
+          : 0;
+      return respond(message, "viewer.batch", {
+        ...heartbeat,
+        streamSeq: seq,
+        cursor: `feed-${seq}`,
+        serverTimeMs: hello.serverTimeMs + (Date.now() - from) - lateMs,
+        updates: [{ ...ready, evidenceRevision: seq }],
+      });
+    }),
+  );
+  const at = (after: number) =>
+    until(viewer, ({ view }) => view?.streamSeq === snapshot.streamSeq + after);
+  try {
+    viewer.setActive(true);
+    const live = await at(1);
+    expect([live.phase, live.current]).toEqual(["live", true]);
+    for (const step of [2, 3]) {
+      const old = await at(step);
+      expect([old.phase, old.current]).toEqual(["catching-up", false]);
+      expect(old.confirmedAtMs).toBe(live.confirmedAtMs);
+      // No button writes on rows like these.
+      const { signal } = new AbortController();
+      await expect(
+        viewer.change("work.retry", { workId: ready.workId } as never, signal),
+      ).rejects.toThrow("offline");
+    }
+    expect(writes).toBe(0);
+    const again = await at(4);
+    expect([again.phase, again.current]).toEqual(["live", true]);
+    expect(again.confirmedAtMs).toBeGreaterThan(live.confirmedAtMs ?? 0);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("rows are confirmed as of when the Hub made them, not when they came", async () => {
+  const lateMs = 6_000;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", {
+          ...snapshot,
+          serverTimeMs: hello.serverTimeMs - 60_000,
+        });
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (message.payload.waitMs) return pending(signal);
+      return respond(message, "viewer.batch", {
+        ...heartbeat,
+        serverTimeMs: hello.serverTimeMs - lateMs,
+      });
+    }),
+  );
+  const seen: LiveState[] = [];
+  viewer.subscribe((state) => seen.push(state));
+  const from = Date.now();
+  viewer.setActive(true);
+  const live = await until(viewer, ({ phase }) => phase === "live");
+  viewer.dispose();
+  const first = seen.find(({ view }) => view)?.confirmedAtMs ?? from;
+  expect(from - first).toBeGreaterThan(50_000);
+  const age = Date.now() - (live.confirmedAtMs ?? 0);
+  expect(age).toBeGreaterThanOrEqual(lateMs - 5);
+  expect(age).toBeLessThan(10_000);
 });
 
 test("a page the person comes back to does not sit out the wait after a failure", async () => {

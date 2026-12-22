@@ -1,7 +1,7 @@
 // Scope: what the bar at the top says of the connection. Only `phase` decides
-// what a person may do; this decides when a wait is worth a word. A reconnect
-// that takes a moment is not, and old rows say their age before anything else.
-import { LAG_MS, type Phase } from "./viewer-rules.ts";
+// what a person may do; this decides when a wait is worth a word. Rows that the
+// Hub does not confirm always say when it last did.
+import type { Phase } from "./viewer-rules.ts";
 import { deviceNow } from "./wall-time.ts";
 
 const words: Record<Phase, string> = {
@@ -13,18 +13,13 @@ const words: Record<Phase, string> = {
   unavailable: "Access unavailable",
 };
 
-/** A reconnect stays unsaid this long. On a phone's connection a return takes
+/** A wait has only that time, and no word, this long. On a phone's connection a return takes
  * 0.5 to 1.3 seconds, so a word before two seconds would only blink. */
 export const QUIET_MS = 2_000;
-/** Rows this old say so from the first moment. */
-export const OLD_MS = 5 * 60_000;
 
 export interface Connection {
   readonly phase: Phase;
   readonly hasRows: boolean;
-  /** The rows were the Hub's newest until this moment: the connection holds,
-   * and an update is on its way. */
-  readonly current: boolean;
   readonly confirmedAtMs: number | undefined;
 }
 
@@ -77,7 +72,7 @@ export class ConnectionWord {
     this.#since = this.#mark();
   }
 
-  update({ phase, hasRows, current, confirmedAtMs }: Connection): Said {
+  update({ phase, hasRows, confirmedAtMs }: Connection): Said {
     clearTimeout(this.#timer);
     if (phase === "live" || phase === "unavailable") {
       this.#live = true;
@@ -85,18 +80,17 @@ export class ConnectionWord {
     }
     if (this.#live) this.looked();
     this.#live = false;
-    const updating = current && phase === "catching-up";
-    const left = (updating ? LAG_MS : QUIET_MS) - (this.#mark() - this.#since);
+    const left = QUIET_MS - (this.#mark() - this.#since);
     const at = hasRows ? confirmedAtMs : undefined;
-    const now = this.#now();
+    const age = at === undefined ? "" : `as of ${moment(at, this.#now())}`;
     if (left > 0) {
       this.#timer = setTimeout(this.#due, left);
-      if (updating) return { text: words.live, mark: "live" };
-      const old = at !== undefined && now - at >= OLD_MS;
-      return { text: old ? `As of ${moment(at, now)}` : "", mark: "quiet" };
+      return { text: age, mark: "quiet" };
     }
-    const age = at === undefined ? "" : ` · as of ${moment(at, now)}`;
-    return { text: words[phase] + age, mark: phase };
+    return {
+      text: [words[phase], age].filter(Boolean).join(" · "),
+      mark: phase,
+    };
   }
 
   dispose(): void {
