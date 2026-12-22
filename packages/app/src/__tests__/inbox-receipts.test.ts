@@ -432,3 +432,55 @@ test("late approval receipt belongs to the old card", async () => {
     view.dispose();
   }
 });
+
+test("switching Retry cards at the same revision rewires the confirmation", async () => {
+  const first: ViewerInboxItem = {
+    ...publication,
+    category: "budget-exhausted",
+    inboxId: "exhausted:first",
+  };
+  const second = { ...first, inboxId: "exhausted:second" };
+  const { view, set, press, asked } = await inbox(
+    ["work.read", "work.operate"],
+    first,
+  );
+  try {
+    set([first, second], row, {}, second.inboxId);
+    await press("Retry");
+    expect(
+      view.detail.querySelector(".quick-actions .primary")?.textContent,
+    ).toBe("Retry it");
+    await press("Retry it");
+    expect(asked).toEqual(["work.retry"]);
+  } finally {
+    view.dispose();
+  }
+});
+
+test("another occurrence cannot repeat an unanswered Retry", async () => {
+  const first: ViewerInboxItem = {
+    ...publication,
+    category: "budget-exhausted",
+    inboxId: "exhausted:first",
+  };
+  const second = { ...first, inboxId: "exhausted:second" };
+  const { view, set, press, holdReply } = await inbox(
+    ["work.read", "work.operate"],
+    first,
+  );
+  try {
+    const reply = holdReply();
+    await press("Retry");
+    await press("Retry it");
+    reply(new Error("reply lost"));
+    await until(() =>
+      Boolean(view.detail.textContent?.includes("Repeat the same request")),
+    );
+    set([first, second], row, {}, second.inboxId);
+    expect(view.detail.textContent).not.toContain("Repeat the same request");
+    set([first, second], row, {}, first.inboxId);
+    expect(view.detail.textContent).toContain("Repeat the same request");
+  } finally {
+    view.dispose();
+  }
+});

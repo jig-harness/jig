@@ -22,6 +22,7 @@ interface Settles {
   readonly inboxId: string;
 }
 interface Intent {
+  readonly key: string;
   readonly workId: string;
   readonly verb: Verb;
   readonly send: (signal: AbortSignal) => Promise<{
@@ -222,11 +223,11 @@ export class HubActions {
       this.#asking = undefined;
     }
     this.#refreshConfirmation(row, settles);
-    const asked = row && this.#intents.get(row.workId);
-    if (asked && asked.state !== "sending" && isShown(asked, row))
-      this.#intents.delete(row.workId);
     this.#row = row;
     this.#settles = settles;
+    const asked = row && this.#intent;
+    if (asked && asked.state !== "sending" && isShown(asked, row))
+      this.#intents.delete(asked.key);
     this.#more.hidden = settles !== undefined;
     this.root.hidden =
       !row || !state.authority?.capabilities.includes("work.operate");
@@ -261,7 +262,9 @@ export class HubActions {
   }
 
   get #intent(): Intent | undefined {
-    return this.#row && this.#intents.get(this.#row.workId);
+    return (
+      this.#row && this.#intents.get(this.#settles?.inboxId ?? this.#row.workId)
+    );
   }
 
   /** A Hub without feeds cannot be asked for a request's outcome either. The
@@ -325,8 +328,9 @@ export class HubActions {
           signal,
         ),
     }[verb];
-    const intent: Intent = { workId, verb, send, state: "sending" };
-    this.#intents.set(workId, intent);
+    const key = expectedInboxId ?? workId;
+    const intent: Intent = { key, workId, verb, send, state: "sending" };
+    this.#intents.set(key, intent);
     this.#submitIntent(intent);
   }
 
@@ -336,14 +340,14 @@ export class HubActions {
     this.#task.run(async (signal) => {
       try {
         const reply = await intent.send(signal);
-        if (signal.aborted) return;
         intent.requestId = reply.requestId;
         intent.state = reply.state;
+        if (signal.aborted) return;
         this.#recorded?.(intent.workId, intent.verb);
         this.#reason.value = "";
         this.#quickReason.value = "";
         if (this.#row && isShown(intent, this.#row))
-          this.#intents.delete(intent.workId);
+          this.#intents.delete(intent.key);
       } catch (error) {
         // A refused first request recorded nothing. The Hub looks a repeat's
         // key up before the revision, so a stale one was never recorded either;
@@ -352,7 +356,7 @@ export class HubActions {
           error instanceof ViewerRefusal &&
           (first || error.code === "stale-revision")
         )
-          this.#intents.delete(intent.workId);
+          this.#intents.delete(intent.key);
         else {
           intent.state = "unknown";
           intent.paused =
@@ -406,7 +410,14 @@ export class HubActions {
     if (this.#asking && !verbs.includes(this.#asking)) this.#asking = undefined;
     const asking = this.#asking;
     const revision = settles && this.#row?.evidenceRevision;
-    const key = JSON.stringify([verbs, asking, ready, issueRetry, revision]);
+    const key = JSON.stringify([
+      verbs,
+      asking,
+      ready,
+      issueRetry,
+      revision,
+      settles?.inboxId,
+    ]);
     const moved = () =>
       settles?.inboxId !== this.#settles?.inboxId ||
       (settles && revision !== this.#row?.evidenceRevision);
