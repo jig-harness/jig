@@ -62,16 +62,40 @@ async function readInput(a: RecordPathsArgs): Promise<{
   return read;
 }
 
-function foldRoundEvidence(
+/** Append `round`'s first observation, preserving any existing entry at or beyond `round` and stamping `round` last. */
+export function foldRoundEvidence(
   existing: readonly LedgerRoundObservation[] | undefined,
   evidence: RecordedRoundEvidence,
   round: number,
 ): LedgerRoundObservation[] {
-  const next = [
-    ...(existing ?? []).filter((entry) => entry.round !== round),
-    { round, ...evidence },
-  ].sort((a, b) => a.round - b.round);
+  const current = existing ?? [];
+  if (round < 1 || current.some((entry) => entry.round >= round))
+    return current.slice(-ROUND_EVIDENCE_WINDOW);
+  const entry: LedgerRoundObservation = {
+    head: evidence.head,
+    newComments: evidence.newComments,
+    unresolvedThreads: evidence.unresolvedThreads,
+    observedAt: evidence.observedAt,
+    buildFailed: evidence.buildFailed,
+    hasConflict: evidence.hasConflict,
+    round,
+  };
+  const next = [...current, entry].sort((a, b) => a.round - b.round);
   return next.slice(-ROUND_EVIDENCE_WINDOW);
+}
+
+function nextRoundEvidenceField(
+  existing: readonly LedgerRoundObservation[] | undefined,
+  roundEvidence: RecordedRoundEvidence | undefined,
+  recordedNewComments: number | null | undefined,
+  round: number,
+): { roundEvidence?: LedgerRoundObservation[] } {
+  if (roundEvidence === undefined) return {};
+  const aligned =
+    recordedNewComments === undefined
+      ? roundEvidence
+      : { ...roundEvidence, newComments: recordedNewComments };
+  return { roundEvidence: foldRoundEvidence(existing, aligned, round) };
 }
 
 export async function recordPathsCommand(
@@ -195,6 +219,10 @@ export async function recordPathsCommand(
           return rest;
         }),
       };
+    const observedRounds = withObservedRound(s, evidence, currentIso());
+    const recordedRound = observedRounds.roundRecords?.find(
+      (entry) => entry.round === s.rounds,
+    );
     return {
       ...s,
       roundPaths: foldRoundPaths(
@@ -204,16 +232,13 @@ export async function recordPathsCommand(
         s.lastEscalatedRound,
         facts,
       ),
-      ...withObservedRound(s, evidence, currentIso()),
-      ...(roundEvidence === undefined
-        ? {}
-        : {
-            roundEvidence: foldRoundEvidence(
-              s.roundEvidence,
-              roundEvidence,
-              s.rounds,
-            ),
-          }),
+      ...observedRounds,
+      ...nextRoundEvidenceField(
+        s.roundEvidence,
+        roundEvidence,
+        recordedRound?.newComments,
+        s.rounds,
+      ),
     };
   });
   if (stale) {
