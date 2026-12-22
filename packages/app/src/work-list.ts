@@ -404,7 +404,7 @@ export class WorkList {
             : query;
         this.#boundary = page.page.hasMore ? page.items.at(-1) : undefined;
         this.#page =
-          this.#section === "work"
+          this.#section === "work" && query.filter.group !== "queue"
             ? keepWorkOrder(page, this.#workOrder)
             : page;
         this.#workOrder =

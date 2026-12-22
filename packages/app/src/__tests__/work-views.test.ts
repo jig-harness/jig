@@ -851,3 +851,29 @@ test("Work keeps an existing direct item link intact", () => {
     list.dispose();
   }
 });
+
+test("Queue takes the Hub's new pickup order when the feed refreshes it", async () => {
+  window.history.replaceState(null, "", "/#work?work=queue");
+  const fixture = setup();
+  const updated = { ...second, title: "Now first in the queue" };
+  let items = [first, second];
+  spyOn(fixture.viewer, "list").mockImplementation(async () => ({
+    ...scope,
+    items,
+    page: { ...snapshot.page, totalEstimate: 2 },
+    groupCounts: { active: 0, pulls: 0, queue: 2 },
+  }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  try {
+    await until(() => workTitles(work).length === 2);
+    expect(workTitles(work)).toEqual([first.title, second.title]);
+    items = [updated, first];
+    work.update(fixture.feed([{ ...second, evidenceRevision: 10 }]), undefined);
+    await until(() => workTitles(work).includes(updated.title));
+    expect(workTitles(work)).toEqual([updated.title, first.title]);
+  } finally {
+    work.dispose();
+    window.history.replaceState(null, "", "/");
+    window.localStorage.removeItem("jig-work-group");
+  }
+});
