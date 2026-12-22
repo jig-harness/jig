@@ -154,6 +154,12 @@ export function hostHub(
     await greeting;
   }
 
+  /** When a lease ends here that had `leftMs` when the hub answered. The clock
+   * may be set back between two signatures of one request, so the earlier of
+   * both readings counts. */
+  const endOf = (askedAtMs: number, leftMs: number) =>
+    Math.min(askedAtMs, clock.now()) + leftMs;
+
   const client: HubClient = {
     ...raw,
     async signed(path, message, signerValue, isReply, limits) {
@@ -346,7 +352,7 @@ export function hostHub(
         isWorkGrantedReply,
       );
       const leftMs = payload.leaseExpiresAtMs - payload.serverTimeMs;
-      return { ...payload, endsAtMs: askedAtMs + leftMs };
+      return { ...payload, endsAtMs: endOf(askedAtMs, leftMs) };
     },
 
     /** The snapshot of a repair round, or review evidence for a follow-up. */
@@ -386,7 +392,7 @@ export function hostHub(
       const { leaseExpiresAtMs = payload.serverTimeMs } = result;
       return {
         ...result,
-        endsAtMs: askedAtMs + leaseExpiresAtMs - payload.serverTimeMs,
+        endsAtMs: endOf(askedAtMs, leaseExpiresAtMs - payload.serverTimeMs),
       };
     },
 
