@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import {
   type LadderInput,
@@ -381,5 +382,237 @@ process.exit(1);
         rmSync(f.dir, { recursive: true, force: true });
       }
     });
+  });
+});
+
+interface PrViewStub {
+  code: number;
+  stdout?: string;
+  stderr?: string;
+}
+
+function runWithPrViewStub(
+  stub: PrViewStub,
+  options: {
+    workingTreeConfig?: string;
+    extraArgs?: string[];
+    extraEnv?: Record<string, string | undefined>;
+    apiBase?: string;
+  } = {},
+): {
+  stance: string;
+  armed: boolean;
+  band: string | null;
+  anomalies: string[];
+} {
+  const dir = mkdtempSync(join(tmpdir(), "ladder-pr-lookup-"));
+  const repo = join(dir, "repo");
+  mkdirSync(join(repo, ".config"), { recursive: true });
+  writeFileSync(
+    join(repo, ".config", "review-triage.yaml"),
+    options.workingTreeConfig ?? FIXTURE,
+  );
+  const apiBase = options.apiBase ?? PERMISSIVE;
+  const gh = `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+const say = (v) => { process.stdout.write(JSON.stringify(v)); process.exit(0); };
+if (args[0] === "pr" && args[1] === "view" && args.includes("number")) {
+  process.stdout.write(${JSON.stringify(stub.stdout ?? "")});
+  process.stderr.write(${JSON.stringify(stub.stderr ?? "")});
+  process.exit(${stub.code});
+}
+if (args[0] === "repo" && args[1] === "view") {
+  say({ nameWithOwner: "acme/app", defaultBranchRef: { name: "main" } });
+}
+if (args[0] === "api") {
+  const path = args[1] ?? "";
+  if (path === "repos/acme/app/pulls/999")
+    say({ number: 999, base: { ref: "main" }, head: { ref: "topic" } });
+  if (path === "repos/acme/app/git/ref/heads/main")
+    say({ object: { sha: ${JSON.stringify("b".repeat(40))} } });
+  if (path.startsWith("repos/acme/app/contents/.config/review-triage.yaml?ref="))
+    say({ encoding: "base64", content: Buffer.from(${JSON.stringify(apiBase)}).toString("base64") });
+}
+process.stderr.write("gh: unexpected " + args.join(" ") + "\\n");
+process.exit(1);
+`;
+  writeFakeProgram(join(dir, "gh"), gh);
+  try {
+    const r = spawnSync(
+      process.execPath,
+      [
+        SCRIPT,
+        ...(options.extraArgs ?? ["--round", "5"]),
+        "--severity",
+        "low",
+        "--tier",
+        "3",
+        "--category",
+        "style",
+        "--self-inflicted",
+        "false",
+      ],
+      {
+        cwd: repo,
+        encoding: "utf8",
+        env: cleanEnv({
+          PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
+          JIG_CONSUMER_ROOT: repo,
+          JIG_OVERLAY: "",
+          JIG_USER_LAYER: "off",
+          JIG_GH_CACHE: "off",
+          JIG_FORGE_BUDGET: "off",
+          ...options.extraEnv,
+        }),
+      },
+    );
+    expectSpawnExit(
+      { exitCode: r.status, stdout: r.stdout, stderr: r.stderr },
+      0,
+    );
+    return JSON.parse(String(r.stdout)) as {
+      stance: string;
+      armed: boolean;
+      band: string | null;
+      anomalies: string[];
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("implicit PR lookup boundaries", () => {
+  const unreadableCases: Array<[string, PrViewStub]> = [
+    ["a transient HTTP 500", { code: 1, stderr: "gh: HTTP 500\n" }],
+    [
+      "a 404 repository error",
+      { code: 1, stderr: "gh: Not Found (HTTP 404)\n" },
+    ],
+    [
+      "a near-miss without 'for branch'",
+      { code: 1, stderr: "gh: no pull requests found\n" },
+    ],
+    [
+      "an HTTP error embedding the no-PR phrase",
+      {
+        code: 1,
+        stderr: 'gh: HTTP 500: no pull requests found for branch "topic"\n',
+      },
+    ],
+    [
+      "the no-PR phrase with exit code 2",
+      { code: 2, stderr: 'no pull requests found for branch "topic"\n' },
+    ],
+    [
+      "a detached HEAD with no drive record",
+      { code: 1, stderr: "could not determine current branch\n" },
+    ],
+    ["exit 0 with non-numeric output", { code: 0, stdout: "not-a-pr\n" }],
+  ];
+
+  for (const [label, stub] of unreadableCases) {
+    it(`leaves the ladder inert on ${label}`, () => {
+      const v = runWithPrViewStub(stub);
+      expect(v.stance).toBe("accepted");
+      expect(v.armed).toBe(false);
+      expect(v.anomalies.join(" ")).toContain("pull request");
+    });
+  }
+
+  it("reads the working tree on an authoritative no-PR answer", () => {
+    const v = runWithPrViewStub({
+      code: 1,
+      stderr: 'no pull requests found for branch "topic"\n',
+    });
+    expect(v.stance).toBe("declined");
+    expect(v.band).toBe("strict");
+    expect(v.anomalies).toEqual([]);
+  });
+
+  it("leaves the ladder inert when --round is omitted and gh pr view fails", () => {
+    const v = runWithPrViewStub(
+      { code: 1, stderr: "gh: HTTP 500\n" },
+      { extraArgs: [] },
+    );
+    expect(v.stance).toBe("accepted");
+    expect(v.armed).toBe(false);
+    expect(v.anomalies.join(" ")).toContain("pull request");
+  });
+
+  it("uses DRIVE_PR_TARGET when set even if gh pr view would fail", () => {
+    const v = runWithPrViewStub(
+      { code: 1, stderr: "gh: HTTP 500\n" },
+      { extraEnv: { DRIVE_PR_TARGET: "999" }, apiBase: PERMISSIVE },
+    );
+    expect(v.stance).toBe("accepted");
+    expect(v.armed).toBe(false);
+    expect(v.anomalies.join(" ")).toContain("DRIVE_PR_POLICY_BASE");
+  });
+
+  it("uses DRIVE_PR_TARGET and DRIVE_PR_POLICY_BASE when set even if gh pr view would fail", () => {
+    const { dir, commit } = reviewRepo(PERMISSIVE);
+    try {
+      const r = spawnSync(
+        process.execPath,
+        [
+          SCRIPT,
+          "--round",
+          "5",
+          "--severity",
+          "low",
+          "--tier",
+          "3",
+          "--category",
+          "style",
+          "--self-inflicted",
+          "false",
+        ],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: cleanEnv({
+            JIG_CONSUMER_ROOT: dir,
+            JIG_OVERLAY: "",
+            JIG_USER_LAYER: "off",
+            JIG_GH_CACHE: "off",
+            JIG_FORGE_BUDGET: "off",
+            DRIVE_PR_TARGET: "999",
+            DRIVE_PR_POLICY_BASE: commit,
+          }),
+        },
+      );
+      expectSpawnExit(
+        { exitCode: r.status, stdout: r.stdout, stderr: r.stderr },
+        0,
+      );
+      const v = JSON.parse(String(r.stdout)) as {
+        stance: string;
+        anomalies: string[];
+      };
+      expect(v.stance).toBe("accepted");
+      expect(v.anomalies).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("honours JIG_REVIEW_TRIAGE_CONFIG without querying gh pr view", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ladder-override-"));
+    const override = join(dir, "custom.yaml");
+    writeFileSync(override, FIXTURE);
+    try {
+      const v = runWithPrViewStub(
+        { code: 1, stderr: "gh: HTTP 500\n" },
+        {
+          workingTreeConfig: PERMISSIVE,
+          extraEnv: { JIG_REVIEW_TRIAGE_CONFIG: override },
+        },
+      );
+      expect(v.stance).toBe("declined");
+      expect(v.band).toBe("strict");
+      expect(v.anomalies).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -260,14 +260,18 @@ another full round. This is the
 [decline ladder](skills/resolve-review-comments/references/triage-rubric.md#the-decline-ladder).
 Which rounds decline what is the repository's choice, in its own file:
 `.config/review-triage.yaml` (`JIG_REVIEW_TRIAGE_CONFIG` names another
-file). During a pull request review the ladder reads the file from the pull
-request's base branch, never from the review checkout, so a pull request
-cannot loosen the ladder that decides its own findings; the driver's
-base-branch snapshot is used when present, else the forge's branch tip is
-read and a retarget refused. Without the file the ladder is off and every
-finding the rubric accepts is fixed. A file that cannot be read, or that
-fails the checks below, also leaves the ladder off, and each verdict reports
-why. An unknown key is an error.
+file). During a pull request review the ladder reads the file from a trusted
+policy branch, never from the review checkout, so a pull request cannot loosen
+the ladder that decides its own findings. In a driver pass it reads the commit
+in `$DRIVE_PR_POLICY_BOUND` (the integration branch) for a stacked pull
+request, else `$DRIVE_PR_POLICY_BASE` (the pull request's base branch). Outside
+a driver snapshot it reads the forge's tip: the pull request's base branch when
+that branch is the default branch or requires a pull request for changes,
+otherwise the default branch, and refuses a retarget. Only a branch confirmed
+to have no pull request reads the working tree. Without the file, or when the
+pull request lookup, policy branch, commit, or file cannot be read or fails the
+checks below, the ladder is off (every finding the rubric accepts is fixed) and
+each verdict reports why. An unknown key is an error.
 
 | Field | Type | Required | What it does |
 |-------|------|----------|--------------|

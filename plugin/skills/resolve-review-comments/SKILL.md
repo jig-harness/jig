@@ -293,7 +293,7 @@ kind: a docs PR can draw a finding on a gate script, which is tier 1, and
 the ladder declines the higher-numbered, lower-priority tiers (docs, tests)
 first.
 It prints the stance, the ready-to-post reply, and whether the band arms the
-late-round minimal-diff rule. It reads `.config/review-triage.yaml` from the pull request's base branch, never from the checkout under review, so a pull request cannot loosen the ladder that decides its own findings; an unreadable base leaves it off and returns `accepted` with the reason in `anomalies`.
+late-round minimal-diff rule. It reads `.config/review-triage.yaml` from a trusted policy branch (`$DRIVE_PR_POLICY_BOUND` when stacked, else `$DRIVE_PR_POLICY_BASE`, or from the forge: the base when default or PR-protected, else the default branch), never from the review checkout; only a confirmed no-PR branch reads the working tree, and an unreadable lookup or source returns `accepted` with the reason in `anomalies`.
 `--category` is step 2's `category` label for this thread — pass it through
 on every call rather than omitting it: `triage-ladder.ts` refuses outright
 (`fail(2, …)`) on an omitted flag rather than silently defaulting it to

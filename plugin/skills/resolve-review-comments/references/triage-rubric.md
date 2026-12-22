@@ -118,11 +118,16 @@ and that file is deliberately the only place any of them appear: retuning the
 ladder is one config edit with no prose to chase. A threshold
 restated here is a second copy that drifts.
 
-When reviewing a pull request, the ladder reads that file from the pull
-request's base branch, never from the checkout under review, so a pull request
-cannot loosen the bar that decides its own findings. A base branch that cannot
-be read, or that has no file, leaves the ladder off and reports why rather
-than falling back to the checkout.
+When reviewing a pull request, the ladder reads that file from a trusted policy
+branch, never from the checkout under review, so a pull request cannot loosen
+the bar that decides its own findings: in a driver pass it uses
+`$DRIVE_PR_POLICY_BOUND` (the integration branch) for a stacked pull request or
+`$DRIVE_PR_POLICY_BASE` otherwise; outside a driver snapshot it reads the
+forge's tip (the pull request's base branch when it is the default branch or
+requires a pull request for changes, otherwise the default branch). Only a
+branch confirmed to have no pull request reads the working tree. An unreadable
+pull request lookup, branch, commit, or missing file leaves the ladder off and
+reports why rather than falling back to the checkout.
 
 The ladder is a **filter over findings this rubric has already accepted**. It
 can only turn `accepted` into a decline — never the reverse, never a

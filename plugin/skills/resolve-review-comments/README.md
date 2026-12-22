@@ -215,10 +215,14 @@ Consumers retain policy stances, change-proportional validation commands,
 optional sibling-claim sweep commands, and any review-agent definition of their
 own (the plugin ships the `review-arbiter` agent) in their own instructions. Late-round triage bands remain consumer-owned in
 `.config/review-triage.yaml` (`JIG_REVIEW_TRIAGE_CONFIG` points at
-another file), read from the pull request's base branch so a pull request
-cannot loosen its own ladder; absent or unreadable state restores the ordinary
-acceptance rubric and reports the anomaly rather than declining uncertain
-work.
+another file), read from a trusted policy branch so a pull request cannot
+loosen its own ladder: `$DRIVE_PR_POLICY_BOUND` (the integration branch) for a
+stacked drive, else `$DRIVE_PR_POLICY_BASE`, or outside a driver snapshot the
+forge's tip (the pull request's base when it is the default branch or requires
+a pull request for changes, otherwise the default branch). Only a confirmed
+no-PR branch reads the working tree; absent or unreadable state restores the
+ordinary acceptance rubric and reports the anomaly rather than declining
+uncertain work.
 The bands decline by priority tier, and a finding's tier comes from the kind of
 file it sits on, not the pull request's kind: a finding on a gate script in a
 docs pull request is tier 1 (CI pipelines and quality gates), and a test that
