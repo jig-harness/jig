@@ -46,6 +46,10 @@ inputs:
     description: "check: the branch the change comes from; by default the head of the pull request that started the job."
     required: false
     default: ""
+  pr-author:
+    description: "check: the login that opened the pull request, whom a squash merge makes the author of its notes; by default the author of the pull request that started the job."
+    required: false
+    default: ""
   rerun:
     description: "tag: re-run eligible failed or cancelled required checks within their retry budget (true or false); needs a token with Actions write."
     required: false
@@ -140,12 +144,14 @@ runs:
       env:
         BASE: ${{ inputs.base }}
         HEAD_REF: ${{ inputs.head-ref }}
+        PR_AUTHOR: ${{ inputs.pr-author }}
         GH_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
         args=(--root "$PWD")
         if [ -n "$BASE" ]; then args+=(--base "$BASE"); fi
         if [ -n "$HEAD_REF" ]; then args+=(--head-ref "$HEAD_REF"); fi
+        if [ -n "$PR_AUTHOR" ]; then args+=(--pr-author "$PR_AUTHOR"); fi
         cd "$RUNNER_TEMP/jig-changelog-bun" || exit 2
         bun --no-env-file --config=./bunfig.toml \
           "$GITHUB_ACTION_PATH/../../../packages/harness/src/skills/changelog/check.ts" "${args[@]}"

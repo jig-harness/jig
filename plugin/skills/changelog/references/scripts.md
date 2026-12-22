@@ -229,7 +229,7 @@ or a workflow.
 ## The branch check
 
 ```sh
-bun check.ts [--root <dir>] [--base origin/main] [--head-ref <branch>]
+bun check.ts [--root <dir>] [--base origin/main] [--head-ref <branch>] [--pr-author <login>]
 ```
 
 Every note must read the way the release step will read it. Against the merge
@@ -273,6 +273,19 @@ the branch rules never pass by not running; only a clone with no remote at all,
 whose own tree has no section, is taken for one that never adopted the skill. On the base itself only the notes are
 checked, and the output says so. Exit 0 clean (or `not configured`), 1 findings,
 2 a usage error.
+
+**A bot's pull request.** A squash merge makes one commit by the pull
+request's author, whoever wrote the branch's commits. So in Common Changelog a
+note on a pull request opened by a bot (a login ending in `[bot]`) needs
+`authors:` even when a person committed it, as the release would refuse it
+after the merge. A note that a person already wrote on the base passes, since
+the release still credits them. The author is `--pr-author` (the action's
+`pr-author` input), else `pull_request.user.login` of the event that started
+the CI job; with neither, as in a local run, only the branch's commits are
+read. Where the event says that the repository does not allow squash merging
+(`pull_request.base.repo.allow_squash_merge` is `false`), the branch's commits
+alone decide. A repository that allows squash merging beside other methods is
+held to the squash, since the check cannot know which one the merge will use.
 
 **A release pull request.** Where the base's section sets `release.push:
 pull-request` and the branch is the base's `release.branch`, the branch is the
