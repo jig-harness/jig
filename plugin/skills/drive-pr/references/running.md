@@ -464,9 +464,9 @@ outlives the session that spawned it, so its console is not where you look:
   (`lib/status/exit-classes.ts`, which the dispatcher's classifier reads
   too): `converged` on `CONVERGED` only while the head is the verified
   head, `parked` for a park, a person's stop, a stop only a person settles
-  and a stop the dispatcher re-drives (where it would read `stale`),
-  `driving` for one it re-arms or a second driver refused, nothing for
-  `PR_NOT_OPEN` or `TAKEN_OVER` (the full list:
+  and a stop the dispatcher re-drives or re-arms (where it would read
+  `stale`), `driving` only for a running drive or a second driver refused,
+  nothing for `PR_NOT_OPEN` or `TAKEN_OVER` (the full list:
   [terminal states](terminal-states.md#exit-codes)). A
   `converged` write can start CI on the verified head where workflows run
   on label events, so the drive, still holding the pull request, then

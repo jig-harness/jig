@@ -6,7 +6,7 @@
  * (`../status/exit-classes.ts`): `converged` for
  * `CONVERGED` while the pull request's head is still the head the drive
  * verified, `parked` for a park, a stop only a person settles, a person's
- * stop and a stop that could be re-driven. A stop on a pull request no longer open, and a drive
+ * stop and a stop that could be re-driven or re-armed. A stop on a pull request no longer open, and a drive
  * with no ledger (a dry run, `$DRIVE_PR_LEDGER=off`), leave the labels. A
  * ledger write the guards refused (a lost acquisition, a newer takeover
  * claim) is not this drive's, so no label follows it.
