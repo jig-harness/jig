@@ -14,10 +14,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { PublicationPreview } from "@jig/protocol/contract";
+import type {
+  PublicationPreview,
+  WorkResultRequest,
+} from "@jig/protocol/contract";
 import type { ChangedFile } from "./git.ts";
 import { PublicationProblem } from "./problem.ts";
-import { digestOf, type PublicationClaim } from "./proposal.ts";
+import { digestOf, type Proposal, type PublicationClaim } from "./proposal.ts";
 import type { PublisherSettings } from "./settings.ts";
 
 /** One answer to a review thread, as it will be posted. */
@@ -79,6 +82,17 @@ export interface PreparedFollowup {
   /** What was asked for and this host does not do, and what the agent could
    * not settle. */
   readonly leftOut: readonly string[];
+}
+
+/** What the agent of a repair round or a follow-up left, so that a later
+ * process of this host can publish it. */
+export interface KeptResult {
+  readonly proposal: Proposal;
+  /** Where the harness left the files the proposal names. */
+  readonly files: string;
+  readonly executionMeta?: NonNullable<
+    WorkResultRequest["payload"]["executionMeta"]
+  >;
 }
 
 export interface Prepared {
@@ -207,6 +221,28 @@ const isApproval = (
   typeof value.id === "string" &&
   (!has(value, "decision") || typeof value.decision === "string");
 
+const isArtifact = (value: unknown) =>
+  has(value, "artifactId", "kind", "relativePath", "digest", "sizeBytes") &&
+  typeof value.artifactId === "string" &&
+  typeof value.kind === "string" &&
+  typeof value.relativePath === "string" &&
+  typeof value.digest === "string" &&
+  typeof value.sizeBytes === "number";
+
+/** What the publisher reads of a kept proposal, so that a damaged one ends its
+ * attempt and not every process that finds it. */
+const isKept = (value: unknown): value is KeptResult =>
+  has(value, "proposal", "files") &&
+  typeof value.files === "string" &&
+  has(value.proposal, "workId", "attempt", "summary", "artifacts") &&
+  typeof value.proposal.workId === "string" &&
+  typeof value.proposal.attempt === "number" &&
+  typeof value.proposal.summary === "string" &&
+  Array.isArray(value.proposal.artifacts) &&
+  value.proposal.artifacts.every(isArtifact) &&
+  (!has(value.proposal, "threadOutcomes") ||
+    Array.isArray(value.proposal.threadOutcomes));
+
 const isWaiting = (value: unknown): value is Waiting =>
   has(value, "for", "reason", "sinceMs");
 
@@ -287,6 +323,9 @@ export function openPublications(root: string) {
   function open(folder: string) {
     return {
       folder: join(directory, folder),
+      kept: () => read(folder, "kept", isKept),
+      keep: ({ proposal, files, executionMeta }: KeptResult) =>
+        write(folder, "kept", { proposal, files, executionMeta }),
       prepared: () => read(folder, "prepared", isPrepared),
       prepare(content: Omit<Prepared, "id" | "version">): Prepared {
         const prepared = { version: 1, id: contentId(content), ...content };

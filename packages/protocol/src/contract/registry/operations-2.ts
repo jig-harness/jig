@@ -685,7 +685,7 @@ export const operationsPart2: readonly OperationEntry[] = [
     audience: "outbound",
     direction: "hub-to-source",
     version: 1,
-    scope: "cutover",
+    scope: "later",
     idempotencyClass: "keyed-replay",
   },
   {
@@ -695,7 +695,7 @@ export const operationsPart2: readonly OperationEntry[] = [
     audience: "outbound",
     direction: "source-to-hub",
     version: 1,
-    scope: "cutover",
+    scope: "later",
     idempotencyClass: "keyed-replay",
   },
   {

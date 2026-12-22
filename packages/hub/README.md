@@ -836,12 +836,15 @@ upgrade from a version that ran one attempt at a time.
 Each step is on disk before it is taken, so a new dispatcher knows what the
 last one may have done. It never continues an agent: it ends what is left of
 each attempt and gives the leases back. Those attempts are spent, except one
-whose draft was [already on its way](#publish-what-an-attempt-made) and one of
-an issue whose result waits for approval. That result keeps waiting, and you can
-approve it before, during or after the restart. The new dispatcher has to run
-within five minutes, because the lease ends then. A repair round or a follow-up
-that waits for approval still ends with a restart, so restart the dispatcher
-when `proposals` prints none of them. What an agent proposed is never deleted before it is published: the
+whose draft was [already on its way](#publish-what-an-attempt-made), and one
+whose result the dispatcher had already saved: of an issue, a repair round or a
+follow-up. A result is saved as soon as the agent has ended, so one whose agent
+ended in the last moment before the restart may be lost with it. Such a result keeps waiting for its approval, which you can give
+before, during or after the restart, and the new dispatcher makes each write
+that is not made yet, once. A round whose pull request's branch moved meanwhile
+pushes nothing, and Work says why. The new dispatcher has to run within five
+minutes, because the lease ends then. An agent that was still working ends
+with the restart, and its attempt is spent. What an agent proposed is never deleted before it is published: the
 patch and the text stay in `unpublished/<lease>` in the dispatcher's directory,
 however the attempt ended. Delete them yourself. A dispatcher that the Hub fenced, because `restart` was run or another machine took its identity,
 ends with exit code 3 and is not started again by itself.

@@ -7,8 +7,7 @@ and the state committed together in the named partition. Arrows between
 stores mean successive durable steps with resumable progress. “Event”
 uses `event_record` with the named family, stable entity, revision,
 binding and closed body of its [registered family](README.md#event-record-families).
-The registry controls scope. Only Slack among the extensions ships at
-cutover.
+The registry controls scope. Every extension is deferred past cutover.
 
 The primary row names the registry kind. Additional rows use the same
 ID and the suboperation’s exact request kind and route, or just its

@@ -30,11 +30,13 @@ const splitFiles: Readonly<
       "a token that is lost during admission ends its own attempt and not the host",
       "a round waits when the live policy newly protects its file during the agent run",
       "a round waits when the live policy newly protects its file after push admission",
-      "a repair against an advancing base pushes at most once when killed before reservation",
-      "a repair against an advancing base pushes at most once when killed after consume",
-      "a repair against an advancing base pushes at most once when killed before reconciliation",
+      "a repair against an advancing base pushes once when killed before reservation",
+      "a repair against an advancing base pushes once when killed after consume",
+      "a repair against an advancing base pushes once when killed before reconciliation",
+      "a round killed at every step after its agent pushes, replies and resolves once (reserve)",
+      "a round whose branch moved during a restart pushes nothing and says why: before the Hub had the result",
     ],
-    seconds: [185, 158],
+    seconds: [240, 213],
   },
   "tools/packages/first-run.test.ts": {
     names: [

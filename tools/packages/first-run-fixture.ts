@@ -43,6 +43,14 @@ const FORGE_TOKEN = "example-publisher-token";
 const OWNER = "front:owner@example.com";
 const RENEW_MS = 60_000;
 
+/** A request of the dispatcher to the Hub whose body holds `has`. The
+ * dispatcher dies before it is sent, or once its answer is there. */
+export interface Cut {
+  readonly path: string;
+  readonly has?: string;
+  readonly after?: true;
+}
+
 interface Proposal {
   readonly id: string;
   readonly workId: string;
@@ -52,6 +60,31 @@ interface Proposal {
 }
 
 type Event = Record<string, unknown> & { event: string };
+
+const RESULT = "/v1/work/result";
+const RECONCILE = "/v1/effect/reconcile";
+
+/** Every request between the end of an agent and the end of its attempt that
+ * publishes `effects`, by a word of each and the proof of its end. The journal
+ * gives an effect three tries, so one run cuts either how each is reserved or
+ * how it is consumed. */
+export const cutsOf = (
+  effects: readonly (readonly [effect: string, proof: string])[],
+  admission: "reserve" | "consume",
+): readonly Cut[] =>
+  [
+    { path: RESULT, has: '"resultKind":"proposal"' },
+    ...effects.flatMap(([effect, proof]) => [
+      {
+        path: `/v1/effect/${admission}`,
+        // Only the reservation names its effect.
+        ...(admission === "reserve" ? { has: effect } : {}),
+      },
+      { path: RECONCILE, has: proof },
+    ]),
+    { path: RESULT, has: '"resultKind":"terminal"' },
+    { path: "/v1/lease/release" },
+  ].flatMap((cut) => [cut, { ...cut, after: true as const }]);
 
 const has =
   <Key extends string>(key: Key) =>
@@ -185,12 +218,13 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
   const clock = at("renews-sooner.js");
   const killBeforeReport = at("kill-before-pull-report");
   const killPushAt = at("kill-push-at");
+  const cutsFile = at("cuts.json");
   const restartGate = at("restart-gate");
   writeFileSync(
     clock,
     `delete process.env.BUN_OPTIONS;
 require(${JSON.stringify(at("clock.js"))});
-const { existsSync, readFileSync, unlinkSync } = require("node:fs");
+const { existsSync, readFileSync, unlinkSync, writeFileSync } = require("node:fs");
 const restartGate = ${JSON.stringify(restartGate)};
 const restartBy = performance.now() + 20_000;
 while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
@@ -214,6 +248,16 @@ globalThis.fetch = Object.assign((url, options) => {
       existsSync(${JSON.stringify(killBeforeReport)})) {
     unlinkSync(${JSON.stringify(killBeforeReport)});
     process.kill(process.pid, "SIGKILL");
+  }
+  const cuts = ${JSON.stringify(cutsFile)};
+  const [cut, ...later] = existsSync(cuts) ? JSON.parse(readFileSync(cuts, "utf8")) : [];
+  if (cut && String(url).endsWith(cut.path) && String(options?.body).includes(cut.has ?? "")) {
+    writeFileSync(cuts, JSON.stringify(later));
+    if (!cut.after) process.kill(process.pid, "SIGKILL");
+    return fetch(url, options).then(async (answer) => {
+      await answer.arrayBuffer();
+      process.kill(process.pid, "SIGKILL");
+    });
   }
   return fetch(url, options);
 }, fetch);
@@ -246,6 +290,9 @@ globalThis.setTimeout = Object.assign(
     writeFileSync(
       join(units, `${unit}.d`, "test.conf"),
       [
+        // A test may kill the dispatcher many times in a row.
+        "[Unit]",
+        "StartLimitIntervalSec=0",
         "[Service]",
         ...variables,
         // Model the user manager's default cwd using the disposable home.
@@ -524,9 +571,30 @@ globalThis.setTimeout = Object.assign(
         rmSync(restartGate, { force: true });
       }
     },
+    /** Kill it at one request once `begin` is done, and start the next one after
+     * `action`. */
+    async duringCut(cut: Cut, begin: () => void, action: () => void) {
+      writeFileSync(restartGate, "");
+      try {
+        writeFileSync(cutsFile, JSON.stringify([cut]));
+        begin();
+        await eventually(
+          "the dispatcher is killed",
+          () => readFileSync(cutsFile, "utf8") === "[]",
+        );
+        action();
+      } finally {
+        rmSync(restartGate, { force: true });
+      }
+    },
     killBeforePullReport: () => writeFileSync(killBeforeReport, ""),
     killRoundPushBefore: (step: "consume" | "reconcile" | "work/result") =>
       writeFileSync(killPushAt, step),
+    /** Kill the dispatcher at each of these, one after the other. */
+    killAt: (cuts: readonly Cut[]) =>
+      writeFileSync(cutsFile, JSON.stringify(cuts)),
+    /** The cuts that the dispatcher has not come to. */
+    cutsLeft: (): readonly Cut[] => JSON.parse(readFileSync(cutsFile, "utf8")),
     expireLease: () => program.clock.set(310_000),
     locks: (issue: Item) =>
       readHub(config.databasePath, (db) =>

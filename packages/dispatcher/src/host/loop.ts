@@ -129,8 +129,8 @@ export async function runHost(
     await linear.undoClaim(grant, claim, ending);
   }
 
-  /** End the attempts an earlier process held, except an approved
-   * publication that was saved: that one goes on. */
+  /** End the attempts an earlier process held, except those whose saved result
+   * can still be published: they go on. */
   async function recover() {
     const left = slots.held();
     // Only the process that claimed can learn what a lost answer said, so ask
@@ -180,24 +180,32 @@ export async function runHost(
       stoppedAttempt.abort(why);
     };
     const lease = keepLease(hub, clock, grant, stop, true);
+    let isProposed = false;
+    const renewNow = () => {
+      if (isProposed) lease.renewNow();
+    };
     const ended = (async () => {
       try {
         {
           await using kept = lease;
-          kept.renewNow();
-          await resume({
+          const over = await resume({
+            proposed() {
+              isProposed = true;
+              renewNow();
+            },
             signal,
             obstacle: kept.obstacle,
             recheck: kept.renewNow,
             leaseWake: kept.wakeSignal,
           });
+          if (!signal.aborted) reason = over ?? reason;
         }
         if (!ending.aborted) await attempts.release(slot, offer, grant, reason);
       } finally {
         leave();
       }
     })();
-    void keepTrack({ renewNow: lease.renewNow, ended });
+    void keepTrack({ renewNow, ended });
   }
 
   const open = new Set<Taken>();
