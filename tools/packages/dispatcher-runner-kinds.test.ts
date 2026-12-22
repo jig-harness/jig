@@ -9,6 +9,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -57,6 +58,31 @@ describe("dispatcher runner kinds", () => {
     suite = await startSuite({ managed: false });
   }, SLOW);
   afterAll(() => suite?.stop());
+
+  test(
+    "restart gives back a launched pickup without a saved refusal as host-shutdown",
+    async () => {
+      await using world = await openExecutionHost(suite, "no-refusal");
+      world.configure({ program: installStandIn(world, {}) });
+      const loop = world.start();
+      await loop.event("following");
+      const busy = world.path("exit-busy");
+      writeFileSync(busy, "");
+      await world.offer();
+      await eventually("the worker's exit waits to be recorded", () =>
+        world.calls().find(({ call }) => call === "exit-waiting"),
+      );
+      loop.child.kill("SIGKILL");
+      await loop.child.exited;
+      expect(world.slots()).toMatchObject([{ phase: "launched" }]);
+      rmSync(busy);
+      const next = world.start();
+      expect(await next.event("released")).toMatchObject({
+        reason: "host-shutdown",
+      });
+    },
+    SLOW,
+  );
 
   test(
     "antigravity runs one attempt end to end with isolated sign-in and skips when revoked",
@@ -326,16 +352,27 @@ describe("dispatcher runner kinds", () => {
           },
         }),
       );
+      const busy = world.path("exit-busy");
+      writeFileSync(busy, "");
       await world.offer({ item: 52, offerId: hex("6"), remaining: 1 });
       expect(await loop.event("runner-skipped")).toMatchObject({
         runner: "provider",
         why: "limit",
         until,
       });
-      await eventually(
-        "the refused pickup is released",
-        () => world.slots().length === 0,
+      await eventually("the refused worker's exit waits to be recorded", () =>
+        world.calls().find(({ call }) => call === "exit-waiting"),
       );
+      loop.child.kill("SIGKILL");
+      await loop.child.exited;
+      expect(world.slots()).toMatchObject([{ phase: "launched" }]);
+      rmSync(busy);
+      const next = world.start();
+      expect(await next.event("released")).toMatchObject({
+        workId: workIdOf(52),
+        reason: "runner-budget-exhausted",
+      });
+      await next.event("following");
       using db = new Database(world.hub.config.databasePath, {
         readonly: true,
       });
@@ -346,10 +383,6 @@ describe("dispatcher runner kinds", () => {
         .get(workIdOf(52));
       assert(pickup);
       expect(pickup.remaining).toBe(1);
-      loop.child.kill("SIGKILL");
-      await loop.child.exited;
-      const next = world.start();
-      await next.event("following");
       expect(await next.event("runner-skipped")).toMatchObject({
         runner: "provider",
         why: "limit",
