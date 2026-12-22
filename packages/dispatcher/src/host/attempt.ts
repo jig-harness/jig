@@ -1,7 +1,7 @@
 // Scope: one offer, from asking whether this host may run it to giving its
 // lease back. Every step is on disk before it is taken (slot.ts). The launch
 // itself goes through the effect ledger, which never hands it over twice.
-import { mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -11,7 +11,11 @@ import type {
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { HostConfig, Runner } from "./config.ts";
-import { executionDetails, type Finished } from "./finished.ts";
+import {
+  executionDetails,
+  type Finished,
+  finishExecution,
+} from "./finished.ts";
 import {
   type Answer,
   type CancelReason,
@@ -63,7 +67,7 @@ import type { Runners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import { launchedHeld, type Offer, type Slot, type Slots } from "./slot.ts";
 import type { Measured } from "./usage.ts";
-import { measuredIn, unreported, usageRequest } from "./usage.ts";
+import { unreported, usageRequest } from "./usage.ts";
 import {
   attemptWorkspace,
   type Evidence,
@@ -882,30 +886,18 @@ export function hostAttempts(
       exitedAtMs: clock.now(),
     });
     if (mismatch) throw new ProgramFailed(mismatch);
-    const { obstacle, renewNow: recheck } = lease;
-    const measured = measuredIn(rootOf(grant), grant);
-    const files = join(config.unpublished, grant.leaseId);
-    // The attempt's directory goes with the attempt, whatever ends it.
-    if (answer.kind === "proposed") {
-      mkdirSync(config.unpublished, { recursive: true, mode: 0o700 });
-      renameSync(join(rootOf(grant), OUTPUT), files);
-    }
-    if (!signal.aborted)
-      await ports.finish({
+    return finishExecution(
+      ports,
+      {
         offer,
         grant,
         answer,
-        ...executionDetails(hub, order.payload.execution, exitCode, elapsedMs),
-        measured,
-        files,
         signal,
-        obstacle,
-        recheck,
-        leaseWake: lease.wakeSignal,
-      });
-    if (!signal.aborted) return "completed";
-    if (signal.reason !== "host-shutdown") return "stopped";
-    return ports.outlives?.({ offer, grant }) ? undefined : "host-shutdown";
+        ...executionDetails(hub, order.payload.execution, exitCode, elapsedMs),
+      },
+      lease,
+      assignment.undoClaim,
+    );
   }
 
   /** Carry out a claimed attempt and give its lease back. */

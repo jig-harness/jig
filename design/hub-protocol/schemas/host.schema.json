@@ -2448,7 +2448,8 @@
                     "host-shutdown",
                     "refused-before-launch",
                     "tracker-rate-limited",
-                    "source-ineligible"
+                    "source-ineligible",
+                    "runner-budget-exhausted"
                   ]
                 }
               }

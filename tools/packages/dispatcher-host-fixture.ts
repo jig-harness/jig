@@ -483,6 +483,7 @@ export async function openExecutionHost(
         item?: number;
         offerId?: string;
         evaluation?: number;
+        remaining?: number;
         labels?: readonly string[];
         evidence?: number;
       } = {},
