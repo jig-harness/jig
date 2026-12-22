@@ -180,6 +180,34 @@ export function isOptionalCiActions(v: unknown): boolean {
   );
 }
 
+/** Detail recorded for a landed unheld CI repair push. */
+export function unheldCiRepairDetail(head: string): string {
+  return `required-check-failed: pushed ${head} without the CI hold`;
+}
+
+/**
+ * Append the landed unheld CI repair entry for `head` unless an identical
+ * repair entry is already present, so an atomic retry inside `stamp-held`
+ * after a timed-out `record-event` never duplicates it.
+ */
+export function withUnheldCiRepair(
+  actions: readonly CiAction[] | undefined,
+  round: number,
+  head: string,
+): CiAction[] {
+  const detail = boundedCiDetail(unheldCiRepairDetail(head));
+  const existing = actions ?? [];
+  if (existing.some((a) => a.action === "repair" && a.detail === detail))
+    return boundedCiActions(existing);
+  const entry: CiAction = {
+    at: currentIso(),
+    round,
+    action: "repair",
+    detail,
+  };
+  return boundedCiActions([...existing, entry]);
+}
+
 /** The CLI keeps its record-event form while writing additive telemetry. */
 export async function recordCiAction(
   store: StateStore,

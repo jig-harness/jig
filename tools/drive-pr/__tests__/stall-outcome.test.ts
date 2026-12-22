@@ -14,6 +14,12 @@ import { join } from "node:path";
 
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
+  completedCheckRunNamesFrom,
+  completedStatusNames,
+  pendingCheckRunNamesFrom,
+  pendingStatusNames,
+} from "../../../packages/harness/src/skills/drive-pr/lib/status/check-completion.ts";
+import {
   gitCleanEnv,
   makeScratchRepo,
   SCRIPTS,
@@ -92,15 +98,125 @@ async function stallOutcome(
 }
 
 describe("what a stall's stop records", () => {
-  it("names the CI hold deadlock for unpushed commits over a failed required check", async () => {
+  const ALL_REQUIRED = ["code-quality-and-build", "tests", "Schema gate"];
+
+  it("names the CI hold deadlock when a required check failed and every required check completed", async () => {
     const repo = repoAheadOfUpstream("stall-outcome-deadlock");
     const out = await stallOutcome(repo.dir, {
       head: { api: repo.prHead },
       failingCheckNames: ["tests"],
+      failingCheckRunNames: ["tests"],
+      failingStatusNames: [],
+      pendingCheckRunNames: [],
+      pendingStatusNames: [],
+      completedCheckRunNames: ALL_REQUIRED,
+      completedStatusNames: [],
     });
     expect(out.stallFinish).toMatchObject({ state: "CI_HOLD_DEADLOCK" });
     expect(out.stopLeftWork?.leftWork).toBe(true);
     expect(out.stderr).toContain("CI hold deadlock");
+  });
+
+  it("names the CI hold deadlock when a required commit status failed (case-insensitive) and every required check completed", async () => {
+    const repo = repoAheadOfUpstream("stall-outcome-deadlock-status");
+    const out = await stallOutcome(repo.dir, {
+      head: { api: repo.prHead },
+      failingCheckNames: ["Tests"],
+      failingCheckRunNames: [],
+      failingStatusNames: ["Tests"],
+      pendingCheckRunNames: [],
+      pendingStatusNames: [],
+      completedCheckRunNames: ["code-quality-and-build", "Schema gate"],
+      completedStatusNames: ["Tests"],
+    });
+    expect(out.stallFinish).toMatchObject({ state: "CI_HOLD_DEADLOCK" });
+    expect(out.stderr).toContain("CI hold deadlock");
+  });
+
+  it("keeps the wait ordinary when only an optional check failed while a required check is still queued or running", async () => {
+    const repo = repoAheadOfUpstream("stall-outcome-optional-failure");
+    const out = await stallOutcome(repo.dir, {
+      head: { api: repo.prHead },
+      failingCheckNames: ["optional-lint"],
+      failingCheckRunNames: ["optional-lint"],
+      failingStatusNames: [],
+      pendingCheckRunNames: ["Schema gate"],
+      pendingStatusNames: [],
+      completedCheckRunNames: [
+        "optional-lint",
+        "code-quality-and-build",
+        "tests",
+      ],
+      completedStatusNames: [],
+    });
+    expect(out.stallFinish).toEqual(HELD);
+    expect(out.stopLeftWork?.leftWork).toBe(true);
+    expect(out.stderr).not.toContain("CI hold deadlock");
+  });
+
+  it("keeps the wait ordinary when only an optional check failed even if all required checks completed", async () => {
+    const repo = repoAheadOfUpstream("stall-outcome-optional-only");
+    const out = await stallOutcome(repo.dir, {
+      head: { api: repo.prHead },
+      failingCheckNames: ["optional-lint"],
+      failingCheckRunNames: ["optional-lint"],
+      failingStatusNames: [],
+      pendingCheckRunNames: [],
+      pendingStatusNames: [],
+      completedCheckRunNames: ["optional-lint", ...ALL_REQUIRED],
+      completedStatusNames: [],
+    });
+    expect(out.stallFinish).toEqual(HELD);
+    expect(out.stderr).not.toContain("CI hold deadlock");
+  });
+
+  it("keeps the wait ordinary when a required check failed but another required check is still queued or running", async () => {
+    const repo = repoAheadOfUpstream("stall-outcome-required-pending");
+    const out = await stallOutcome(repo.dir, {
+      head: { api: repo.prHead },
+      failingCheckNames: ["tests"],
+      failingCheckRunNames: ["tests"],
+      failingStatusNames: [],
+      pendingCheckRunNames: ["Schema gate"],
+      pendingStatusNames: [],
+      completedCheckRunNames: ["code-quality-and-build", "tests"],
+      completedStatusNames: [],
+    });
+    expect(out.stallFinish).toEqual(HELD);
+    expect(out.stopLeftWork?.leftWork).toBe(true);
+    expect(out.stderr).not.toContain("CI hold deadlock");
+  });
+
+  it("keeps the wait ordinary when a required check failed but another required check has not completed yet", async () => {
+    const repo = repoAheadOfUpstream("stall-outcome-required-missing");
+    const out = await stallOutcome(repo.dir, {
+      head: { api: repo.prHead },
+      failingCheckNames: ["tests"],
+      failingCheckRunNames: ["tests"],
+      failingStatusNames: [],
+      pendingCheckRunNames: [],
+      pendingStatusNames: [],
+      completedCheckRunNames: ["code-quality-and-build", "tests"],
+      completedStatusNames: [],
+    });
+    expect(out.stallFinish).toEqual(HELD);
+    expect(out.stderr).not.toContain("CI hold deadlock");
+  });
+
+  it("keeps the wait ordinary when a required commit status failed but a check run of the same check is pending", async () => {
+    const repo = repoAheadOfUpstream("stall-outcome-status-superseded-pending");
+    const out = await stallOutcome(repo.dir, {
+      head: { api: repo.prHead },
+      failingCheckNames: ["tests"],
+      failingCheckRunNames: [],
+      failingStatusNames: ["tests"],
+      pendingCheckRunNames: ["tests"],
+      pendingStatusNames: [],
+      completedCheckRunNames: ["code-quality-and-build", "Schema gate"],
+      completedStatusNames: ["tests"],
+    });
+    expect(out.stallFinish).toEqual(HELD);
+    expect(out.stderr).not.toContain("CI hold deadlock");
   });
 
   it("keeps the wait ordinary while no check has failed on the head", async () => {
@@ -108,6 +224,12 @@ describe("what a stall's stop records", () => {
     const out = await stallOutcome(repo.dir, {
       head: { api: repo.prHead },
       failingCheckNames: [],
+      failingCheckRunNames: [],
+      failingStatusNames: [],
+      pendingCheckRunNames: [],
+      pendingStatusNames: [],
+      completedCheckRunNames: ALL_REQUIRED,
+      completedStatusNames: [],
     });
     expect(out.stallFinish).toEqual(HELD);
     expect(out.stopLeftWork?.leftWork).toBe(true);
@@ -119,6 +241,12 @@ describe("what a stall's stop records", () => {
     const out = await stallOutcome(repo.dir, {
       head: { api: repo.prHead },
       failingCheckNames: null,
+      failingCheckRunNames: null,
+      failingStatusNames: null,
+      pendingCheckRunNames: null,
+      pendingStatusNames: null,
+      completedCheckRunNames: null,
+      completedStatusNames: null,
     });
     expect(out.stallFinish).toEqual(HELD);
   });
@@ -131,11 +259,75 @@ describe("what a stall's stop records", () => {
       // reading falls back to the upstream, which sees the stranded commit.
       head: { api: "e".repeat(40) },
       failingCheckNames: ["tests"],
+      failingCheckRunNames: ["tests"],
+      failingStatusNames: [],
+      pendingCheckRunNames: [],
+      pendingStatusNames: [],
+      completedCheckRunNames: ALL_REQUIRED,
+      completedStatusNames: [],
     });
     expect(out.stallFinish).toEqual(HELD);
     expect(out.stopLeftWork?.leftWork).toBe(true);
     expect(out.stderr).toContain(
       "could not read local commits against the pull request head",
     );
+  });
+});
+
+describe("pending and completed check-name extraction", () => {
+  const run = (
+    id: number,
+    name: string,
+    status: string,
+    conclusion: string | null,
+    app = "github-actions",
+  ) => ({
+    id,
+    name,
+    app,
+    status,
+    conclusion,
+    title: "",
+    started: "",
+    suiteId: null,
+  });
+
+  it("treats trailing skips behind a completed run as completed, but skip-only or multi-app pending as unsettled", () => {
+    const testsPass = run(1, "tests", "completed", "success");
+    const testsSkip = run(2, "tests", "completed", "skipped");
+    const skipOnly = run(3, "skip-only", "completed", "skipped");
+    const dualA = run(4, "dual-app", "completed", "success", "app-a");
+    const dualB = run(5, "dual-app", "in_progress", null, "app-b");
+    const cancelled = run(6, "cancelled-check", "completed", "cancelled");
+    const own = [testsPass, testsSkip, skipOnly, dualA, dualB, cancelled];
+    const latest = [testsSkip, skipOnly, dualA, dualB, cancelled];
+    const pending = [dualB];
+    expect(pendingCheckRunNamesFrom(pending, false)).toEqual(["dual-app"]);
+    expect(pendingCheckRunNamesFrom(pending, true)).toBeNull();
+    expect(
+      completedCheckRunNamesFrom(
+        own,
+        false,
+        null,
+        new Set(["dual-app", "cancelled-check"]),
+        latest,
+      ),
+    ).toEqual(["tests"]);
+    expect(
+      completedCheckRunNamesFrom(own, true, null, new Set(), latest),
+    ).toBeNull();
+  });
+
+  it("separates pending, completed, and aborted legacy commit statuses", () => {
+    const statuses = [
+      { context: "tests", state: "failure", description: "failed" },
+      { context: "build", state: "success", description: "ok" },
+      { context: "lint", state: "pending", description: "running" },
+      { context: "aborted", state: "error", description: "build was aborted" },
+    ];
+    expect(pendingStatusNames(statuses)).toEqual(["lint"]);
+    expect(completedStatusNames(statuses)).toEqual(["tests", "build"]);
+    expect(pendingStatusNames(null)).toBeNull();
+    expect(completedStatusNames(null)).toBeNull();
   });
 });

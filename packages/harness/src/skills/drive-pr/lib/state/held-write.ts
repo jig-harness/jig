@@ -11,6 +11,7 @@ import {
 import { summaryAnswerProblem } from "../summary-answer.ts";
 import { isActorId, resolveActor } from "./actor.ts";
 import type { Args } from "./args.ts";
+import { withUnheldCiRepair } from "./ci-actions.ts";
 import {
   breakStaleClaimLocked,
   claimExists,
@@ -41,6 +42,9 @@ export async function stampHeldCommand(
   const me = await resolveActor();
   await store.update((s) => ({
     ...withProgress(s, "push-landed", Temporal.Now.instant()),
+    ...(a.unheldCiRepair
+      ? { ciActions: withUnheldCiRepair(s.ciActions, s.rounds, a.sha) }
+      : {}),
     held: s.held.map((h) => {
       if (h.actor !== me) return h;
       if (

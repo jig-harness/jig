@@ -16,7 +16,8 @@ export function usage(): void {
   attempts     [PR]                 passes made on the current head
   bump-attempt [PR] --head SHA      count a pass on this head
   verified     [PR]                 last green-verified SHA ('' if none)
-  stamp-held  [PR] --sha SHA        stamp this pushed SHA onto this working
+  stamp-held  [PR] --sha SHA [--unheld-ci-repair]
+                                    stamp this pushed SHA onto this working
                                     tree's own held items (no global verify)
   set-verified [PR] --sha SHA       record a globally green-verified SHA;
                                     refuses held, stale, non-open, or pre-unlabel CI
@@ -117,6 +118,7 @@ export interface Args {
   phaseName: string;
   outcome: string;
   unconfirmed: boolean;
+  unheldCiRepair: boolean;
   resetAttempts: boolean;
   commentUrl: string;
   all: boolean;
@@ -185,6 +187,7 @@ const ARG_DEFAULTS: Omit<Args, "cmd" | "paths" | "keys" | "parkedAts"> = {
   phaseName: "",
   outcome: "",
   unconfirmed: false,
+  unheldCiRepair: false,
   resetAttempts: false,
   commentUrl: "",
   all: false,
@@ -214,6 +217,7 @@ const BOOL_FLAGS: Readonly<
   Record<
     string,
     | "unconfirmed"
+    | "unheldCiRepair"
     | "resetAttempts"
     | "ifPresent"
     | "every"
@@ -223,6 +227,7 @@ const BOOL_FLAGS: Readonly<
   >
 > = {
   "--unconfirmed": "unconfirmed",
+  "--unheld-ci-repair": "unheldCiRepair",
   "--reset-attempts": "resetAttempts",
   "--if-present": "ifPresent",
   "--every": "every",

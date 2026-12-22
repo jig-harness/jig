@@ -59,6 +59,7 @@ import {
 import { resolveStateDir } from "../state/store.ts";
 
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
+import { ciPolicy } from "../../../../../../../plugin/shared/drive/ci-policy.ts";
 
 import { measureStop } from "./stop-measure.ts";
 
@@ -156,7 +157,7 @@ export async function checkRoundStall(
     const economyReport = await loopEconomy(context.pr);
     process.stderr.write(await leftoverReport());
     process.stderr.write(economyReport);
-    await recordStallOutcome(status, held);
+    await recordStallOutcome(status, held, context.pr);
     driverRuntime.stallReasons = reasons;
     return STALLED_EXIT;
   }
@@ -167,9 +168,11 @@ export async function checkRoundStall(
 /**
  * Capture the stall's remaining work against the head the gate observed.
  * The deadlock name needs positive evidence on both sides: local commits the
- * pull request head lacks, and a failing check the gate's fresh CI read
- * names on that head. `CI_HOLD_WAIT` also covers ordinary queued or running
- * checks and transient reads, whose wait clears on its own — naming those a
+ * pull request head lacks, a required check the gate's fresh CI read names as
+ * failing on that head, and every required check settled (completed — none
+ * still queued, running, cancelled, or not yet observed). Optional failures
+ * and waits while another required check is still queued or running stay an
+ * ordinary `CI_HOLD_WAIT`, whose wait clears on its own — naming those a
  * deadlock parks for a person what a re-drive finishes once the checks
  * complete. A pull request head the clone cannot read measures the stop's
  * left work the normal way, against the driven branch's remote ref, so an
@@ -178,6 +181,7 @@ export async function checkRoundStall(
 export async function recordStallOutcome(
   status: Record<string, unknown>,
   held: { state: string; reason: string } | null,
+  pr?: string,
 ): Promise<void> {
   const apiHead = (status.head as Record<string, unknown> | undefined)?.api;
   const holdWaitHead =
@@ -202,7 +206,7 @@ export async function recordStallOutcome(
     probed &&
     leftovers.onRemote === true &&
     (leftovers.unpushed ?? 0) > 0 &&
-    namedFailingChecks(status);
+    (await requiredCheckDeadlock(status, pr));
   driverRuntime.stopLeftWork = await measureStop(
     probed ? leftovers : undefined,
   );
@@ -213,15 +217,66 @@ export async function recordStallOutcome(
     console.error(`  ${CI_HOLD_DEADLOCK_REASON}. ${CI_HOLD_DEADLOCK_NEXT}`);
 }
 
+function stringListOrNull(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.every((entry) => typeof entry === "string")
+    ? (value as string[])
+    : null;
+}
+
 /**
- * Whether the gate's fresh CI read names a failing check on the head — the
- * evidence that separates a hold waiting on a check that already failed from
- * one waiting for queued or running checks to finish. `null`, an unreadable
- * listing, names nothing and never witnesses a deadlock.
+ * Whether the gate's fresh CI read proves a required check failed on the head
+ * and every required check has completed (none is pending, cancelled, or
+ * unobserved). Fails closed to `false` when required checks or any CI listing
+ * is unreadable or incomplete.
  */
-function namedFailingChecks(status: Record<string, unknown>): boolean {
-  const failing = status.failingCheckNames;
-  return Array.isArray(failing) && failing.length > 0;
+async function requiredCheckDeadlock(
+  status: Record<string, unknown>,
+  pr?: string,
+): Promise<boolean> {
+  let requiredChecks: readonly string[];
+  try {
+    requiredChecks = (await ciPolicy(pr)).requiredChecks;
+  } catch (error) {
+    swallow(
+      error,
+      "the required checks for the CI hold deadlock are unreadable",
+    );
+    return false;
+  }
+  if (requiredChecks.length === 0) return false;
+  const failingRuns = stringListOrNull(status.failingCheckRunNames);
+  const failingStatuses = stringListOrNull(status.failingStatusNames);
+  const pendingRuns = stringListOrNull(status.pendingCheckRunNames);
+  const pendingStatuses = stringListOrNull(status.pendingStatusNames);
+  const completedRuns = stringListOrNull(status.completedCheckRunNames);
+  const completedStatuses = stringListOrNull(status.completedStatusNames);
+  if (
+    failingRuns === null ||
+    failingStatuses === null ||
+    pendingRuns === null ||
+    pendingStatuses === null ||
+    completedRuns === null ||
+    completedStatuses === null
+  )
+    return false;
+  const failingRunSet = new Set(failingRuns);
+  const failingStatusSet = new Set(failingStatuses.map((s) => s.toLowerCase()));
+  const pendingRunSet = new Set(pendingRuns);
+  const pendingStatusSet = new Set(pendingStatuses.map((s) => s.toLowerCase()));
+  const completedRunSet = new Set(completedRuns);
+  const completedStatusSet = new Set(
+    completedStatuses.map((s) => s.toLowerCase()),
+  );
+  const isPending = (name: string): boolean =>
+    pendingRunSet.has(name) || pendingStatusSet.has(name.toLowerCase());
+  const isFailing = (name: string): boolean =>
+    !isPending(name) &&
+    (failingRunSet.has(name) || failingStatusSet.has(name.toLowerCase()));
+  const isCompleted = (name: string): boolean =>
+    !isPending(name) &&
+    (completedRunSet.has(name) || completedStatusSet.has(name.toLowerCase()));
+  return requiredChecks.some(isFailing) && requiredChecks.every(isCompleted);
 }
 
 /** What the stalled passes recorded as they finished, as the stop prints it: the state they all ended on, and how each finished. */

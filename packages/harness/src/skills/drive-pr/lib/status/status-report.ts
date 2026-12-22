@@ -140,6 +140,22 @@ export function optionalListingFields(report: StatusReport) {
     : { listingPagesRead: report.listingPagesRead };
 }
 
+/** The CI fields `drive-status.ts --json` prints for `report`. */
+export function ciPayload(report: StatusReport) {
+  return {
+    ci: report.ci,
+    failingCheckNames: report.failingCheckNames,
+    failingCheckRunNames: report.failingCheckRunNames,
+    failingStatusNames: report.failingStatusNames,
+    pendingCheckRunNames: report.pendingCheckRunNames,
+    pendingStatusNames: report.pendingStatusNames,
+    completedCheckRunNames: report.completedCheckRunNames,
+    completedStatusNames: report.completedStatusNames,
+    failingRuns: report.failingRuns,
+    failingStatuses: report.failingStatuses ?? null,
+  };
+}
+
 /** The reviewer fields `drive-status.ts --json` prints for the report. */
 export function reviewerPayload(report: StatusReport, app: string | null) {
   return {
@@ -228,6 +244,10 @@ export function emptyReport(): StatusReport {
     failingCheckNames: null,
     failingCheckRunNames: null,
     failingStatusNames: null,
+    pendingCheckRunNames: null,
+    pendingStatusNames: null,
+    completedCheckRunNames: null,
+    completedStatusNames: null,
     failingRuns: null,
   };
 }
