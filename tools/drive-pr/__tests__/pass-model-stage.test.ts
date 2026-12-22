@@ -229,6 +229,7 @@ describe("an OpenCode pass at the rearm stage", () => {
   });
 
   it("keeps canonical error field paths while reporting written source labels for opencode", () => {
+    const provider = "example-provider";
     const driveBad = () => ({
       routing: {
         stages: {
@@ -239,7 +240,7 @@ describe("an OpenCode pass at the rearm stage", () => {
       },
     });
     expect(() =>
-      effectivePassAt(argv, undefined, "rearm", "melious", driveBad),
+      effectivePassAt(argv, undefined, "rearm", provider, driveBad),
     ).toThrow(
       "routing.stages.rearm.models.opencode.standard must name a provider-qualified model",
     );
@@ -248,13 +249,15 @@ describe("an OpenCode pass at the rearm stage", () => {
       routing: {
         stages: {
           drive: {
-            models: { opencode: { standard: "melious/kimi-k3#high" } },
+            models: {
+              opencode: { standard: `${provider}/example-model#high` },
+            },
           },
         },
       },
     });
     expect(
-      effectivePassAt(argv, undefined, "rearm", "melious", driveGood).source,
+      effectivePassAt(argv, undefined, "rearm", provider, driveGood).source,
     ).toBe("routing.stages.drive.models.opencode.standard");
   });
 
