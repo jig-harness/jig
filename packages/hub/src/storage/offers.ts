@@ -602,10 +602,12 @@ export function offerOperations(
       readQuery(() => obstacle(read, work, now())),
 
     /** Record one offer and its place in the host's feed in one decision. */
-    offerWork(terms: OfferTerms) {
+    offerWork(terms: OfferTerms, signal?: AbortSignal) {
       const sources = offerSources(terms);
       return mutate("work", ["directory", ...sources], (tx) =>
-        decide(tx, terms, safeInteger(now(), "Hub clock"), held),
+        signal?.aborted
+          ? refuse("deadline-passed")
+          : decide(tx, terms, safeInteger(now(), "Hub clock"), held),
       );
     },
 

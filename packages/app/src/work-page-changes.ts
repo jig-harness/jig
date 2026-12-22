@@ -5,6 +5,7 @@ import type {
   WorkListSortSpec,
 } from "@jig/protocol/contract";
 import type { ListQuery } from "./facets.ts";
+import { driveStates } from "./query.ts";
 import { type CommittedView, rowChangesSince } from "./viewer-state.ts";
 
 type Page = WorkListReply["payload"];
@@ -142,4 +143,53 @@ export function keepWorkOrder(page: Page, order: readonly string[]): Page {
     return row ? [row] : [];
   });
   return { ...page, items: [...known, ...items.values()] };
+}
+
+function sortValue(
+  row: Row,
+  field: WorkListSortSpec["field"],
+): string | number | null {
+  if (field === "driveState") {
+    return row.driveState === undefined
+      ? null
+      : driveStates.indexOf(row.driveState);
+  }
+  return row[field] ?? null;
+}
+
+/** Work uses the Hub's ordering of visible fields, including nulls last. */
+function compareWorkRows(
+  a: Row,
+  b: Row,
+  sort: readonly WorkListSortSpec[],
+): number {
+  for (const { field, direction } of sort) {
+    const left = sortValue(a, field);
+    const right = sortValue(b, field);
+    if (left === right) continue;
+    if (left === null) return 1;
+    if (right === null) return -1;
+    return left < right === (direction === "asc") ? -1 : 1;
+  }
+  return 0;
+}
+
+export function workOrderDiffers(
+  items: readonly Row[],
+  sort: readonly WorkListSortSpec[],
+): boolean {
+  return items.some((row, i) => {
+    const prior = items[i - 1];
+    return prior !== undefined && compareWorkRows(prior, row, sort) > 0;
+  });
+}
+
+export function sortWorkPage(
+  page: Page,
+  sort: readonly WorkListSortSpec[],
+): Page {
+  return {
+    ...page,
+    items: page.items.toSorted((a, b) => compareWorkRows(a, b, sort)),
+  };
 }

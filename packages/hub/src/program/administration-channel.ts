@@ -110,7 +110,15 @@ const commands: Readonly<
   },
   dispatch: (operations, input) => {
     if (!operations.dispatch) throw noSource();
-    return operations.dispatch(nameIn(input, "issue", "issue"));
+    const named = text(input, "issue");
+    if (KEY.test(named))
+      return operations.dispatch({ key: named.toUpperCase() });
+    const issue = numbered(named);
+    if (!issue)
+      throw new InvalidCommand(
+        "name the issue as <owner>/<repository>#<number>, or by its Linear key",
+      );
+    return operations.dispatch(issue);
   },
   "take-over": (operations, input) => {
     if (!operations.takeOver) throw noSource();

@@ -25,7 +25,12 @@ import { icon } from "./icons.ts";
 import { age } from "./health-model.ts";
 import { priorityName } from "./record-presentation.ts";
 import { hasRoundFacts } from "./round-spark.ts";
-import { applyWorkPageChanges, keepWorkOrder } from "./work-page-changes.ts";
+import {
+  applyWorkPageChanges,
+  keepWorkOrder,
+  sortWorkPage,
+  workOrderDiffers,
+} from "./work-page-changes.ts";
 import { paintWorkTable, tableHead, tableRow } from "./work-table.ts";
 import { tick } from "./work-time.ts";
 
@@ -35,6 +40,10 @@ type Roster = ReadonlyMap<string, ViewerRowUpdate>;
 type ListedRow = { row: ViewerRowUpdate; status: MergeStatus };
 /** The item that opens on its own, and what Merge calls the one that is open. */
 type OnPick = (first: string | undefined, label: string | undefined) => void;
+
+/** Something open over or beside the list that a re-sort would move under. */
+const OPEN_LAYER =
+  'dialog[open], .filter-toggle[aria-expanded="true"], [role="combobox"][aria-expanded="true"]';
 
 export class WorkList {
   readonly root: HTMLElement;
@@ -55,6 +64,7 @@ export class WorkList {
   #pageQuery: ListQuery | undefined;
   #boundary: ViewerRowUpdate | undefined;
   #workOrder: string[] = [];
+  #restoreWhenSettled = false;
   #state: LiveState;
   #signal: AbortController | undefined;
   #message: string | undefined;
@@ -76,6 +86,7 @@ export class WorkList {
     this.#state = viewer.state;
     this.#onPick = onPick;
     this.#facets = makeFacets((query) => {
+      this.keepCurrentOrder();
       this.#query = query;
       this.#outdated = true;
       this.#needsRefresh = true;
@@ -102,10 +113,12 @@ export class WorkList {
       this.#navigation,
     );
     this.#back.addEventListener("click", () => {
+      this.keepCurrentOrder();
       this.#pages.back();
       this.#request();
     });
     this.#next.addEventListener("click", () => {
+      this.keepCurrentOrder();
       const cursor = this.#page?.page.nextCursor;
       if (!cursor) return;
       if (!this.#pages.next(cursor)) this.#pages.reset();
@@ -128,6 +141,7 @@ export class WorkList {
       this.#message = undefined;
       this.#needsRefresh = true;
       this.#workOrder = [];
+      this.keepCurrentOrder();
     }
     if (rowsChanged) this.#rowsChanged(state);
     this.#state = state;
@@ -140,6 +154,56 @@ export class WorkList {
     }
     this.#render();
   };
+
+  /** A return gives the page one chance to take the chosen order. */
+  restoreOnReturn(): void {
+    this.#restoreWhenSettled = true;
+    this.#render();
+  }
+
+  keepCurrentOrder(): void {
+    this.#restoreWhenSettled = false;
+  }
+
+  #orderDiffers(): boolean {
+    return (
+      this.#section === "work" &&
+      !this.#outdated &&
+      !!this.#page &&
+      !!this.#pageQuery &&
+      workOrderDiffers(this.#page.items, this.#pageQuery.sort)
+    );
+  }
+
+  #canSort(): boolean {
+    return (
+      this.#state.phase === "live" &&
+      this.#state.current &&
+      !this.#signal &&
+      !this.#needsRefresh &&
+      !this.#message
+    );
+  }
+
+  #sortPage(): void {
+    if (!this.#page || !this.#pageQuery) return;
+    this.#page = sortWorkPage(this.#page, this.#pageQuery.sort);
+    this.#workOrder = this.#page.items.map(({ workId }) => workId);
+  }
+
+  #restoreOnReturn(): void {
+    if (!this.#restoreWhenSettled || !this.#canSort()) return;
+    this.keepCurrentOrder();
+    if (
+      this.#orderDiffers() &&
+      this.#selection === undefined &&
+      !document.querySelector(OPEN_LAYER) &&
+      document.visibilityState === "visible" &&
+      this.#list.getBoundingClientRect().top >= 0 &&
+      !this.#list.contains(document.activeElement)
+    )
+      this.#sortPage();
+  }
 
   #rowsChanged(state: LiveState): void {
     if (this.#section !== "work" || !this.#page || !this.#pageQuery) {
@@ -370,10 +434,24 @@ export class WorkList {
     };
   }
 
+  #orderNotice(): HTMLElement {
+    const sort = button("Sort rows");
+    sort.dataset.focus = "restore-work-order";
+    sort.disabled = !this.#canSort();
+    sort.addEventListener("click", () => {
+      if (!this.#canSort()) return;
+      this.keepCurrentOrder();
+      this.#sortPage();
+      this.#render();
+    });
+    return h("p", "work-order-note", "Rows are out of the chosen order.", sort);
+  }
+
   #renderRows(
     rows: ListedRow[],
     hosts: ReadonlyMap<string, string>,
     merging: MergeListState | undefined,
+    orderDiffers: boolean,
   ): void {
     this.#list.setAttribute("aria-busy", String(!!this.#signal));
     if (rows.length === 0) {
@@ -408,10 +486,19 @@ export class WorkList {
       table.setAttribute("aria-label", "Work");
       // A column that no line has something for is left out.
       const ranked = rows.some(({ row }) => priorityName(row.priority));
+      if (orderDiffers) groups.push(this.#orderNotice());
       this.#list.classList.toggle("unranked", !ranked);
       this.#facets.nameOrder(ranked);
       const hasRounds = rows.some(({ row }) => hasRoundFacts(row.reviewRounds));
-      paintWorkTable(this.#list, table, [...groups, tableHead(hasRounds)]);
+      // The line arriving must not push the rows under a finger.
+      const arriving =
+        orderDiffers && !this.#list.querySelector(".work-order-note");
+      paintWorkTable(
+        this.#list,
+        table,
+        [...groups, tableHead(hasRounds)],
+        arriving,
+      );
       return;
     }
     if (merging) groups.push(...mergeList(merging, this.#state.now));
@@ -419,6 +506,7 @@ export class WorkList {
   }
 
   #render(): void {
+    this.#restoreOnReturn();
     const state = this.#state;
     const live = state.phase === "live";
     const availableHosts = visibleHosts(state);
@@ -430,6 +518,7 @@ export class WorkList {
     const merging = this.#section === "merge" ? this.#merging(rows) : undefined;
     this.#onPick(this.#default, merging && pickLabel(merging));
     this.#renderPager(live, rows.length);
+    const orderDiffers = this.#orderDiffers();
     const key = JSON.stringify([
       state.phase,
       state.dataVersion,
@@ -437,6 +526,8 @@ export class WorkList {
       this.#pages.index,
       this.#page?.page,
       this.#message,
+      orderDiffers,
+      this.#canSort(),
       !!this.#signal,
       rows.map(({ row, status }) => [
         row.workId,
@@ -455,6 +546,6 @@ export class WorkList {
     const hosts = new Map(
       availableHosts.map((host) => [host.hostId, host.displayName]),
     );
-    this.#renderRows(rows, hosts, merging);
+    this.#renderRows(rows, hosts, merging, orderDiffers);
   }
 }
