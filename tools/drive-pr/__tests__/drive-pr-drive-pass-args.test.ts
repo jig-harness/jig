@@ -232,7 +232,12 @@ describe("the pass arguments", () => {
       "--pass-args",
       "",
     ]);
-    expect(printed.flags).toEqual(["--pass-args", ""]);
+    expect(printed.flags).toEqual([
+      "--routing-stage",
+      "all",
+      "--pass-args",
+      "",
+    ]);
     const again = await dryRun(printed.agent, printed.flags, SETTING);
     expect(wouldRun(again.stderr)).toBe(`claude --model sonnet -p ${PROMPT}`);
     expect(again.stderr).toContain("pass args: none (--pass-args)");
@@ -244,11 +249,11 @@ describe("the pass arguments", () => {
   it("prints a re-arm command for a Codex pass that pins its empty list, and one that carries drive.codex_pass_args's words", async () => {
     const codex = ["codex", "exec", "/jig:drive-pr 999"];
     const empty = await parkedRearm(codex, {});
-    expect(empty.flags).toEqual(["--pass-args", ""]);
+    expect(empty.flags).toEqual(["--routing-stage", "all", "--pass-args", ""]);
     const words = await parkedRearm(codex, {
       JIG__DRIVE__CODEX_PASS_ARGS: "[--dangerously-bypass-hook-trust]",
     });
-    expect(words.flags).toEqual([]);
+    expect(words.flags).toEqual(["--routing-stage", "all"]);
     expect(words.agent.slice(-2)).toEqual([
       "--dangerously-bypass-hook-trust",
       "/jig:drive-pr 999",

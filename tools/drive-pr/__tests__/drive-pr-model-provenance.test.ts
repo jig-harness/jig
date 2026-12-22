@@ -270,11 +270,12 @@ describe("model provenance across printed re-arm commands", () => {
   });
 
   it.each([
-    ["an unpinned pass", [], "standard"],
-    ["a tier in --pass-model", ["--pass-model", "complex"], "complex"],
+    ["an unpinned pass", [], "standard", "rearm"],
+    ["a tier in --pass-model", ["--pass-model", "complex"], "complex", "rearm"],
+    ["an unstaged pass", [], "standard", ""],
   ])(
     "resolves %s through the original stage's row when the printed command runs",
-    async (_name, flags, tier) => {
+    async (_name, flags, tier, stage) => {
       const config = {
         JIG__routing__stages__rearm__models: JSON.stringify({
           "claude-code": { standard: "opus", complex: "opus" },
@@ -283,9 +284,8 @@ describe("model provenance across printed re-arm commands", () => {
       const printed = await parkedRearm(
         ["claude", "-p", PROMPT],
         ["--bots-only", ...flags],
-        { ...config, DRIVE_PR_ROUTING_STAGE: "rearm" },
+        { ...config, DRIVE_PR_ROUTING_STAGE: stage },
       );
-      expect(printed.env).toEqual({ DRIVE_PR_ROUTING_STAGE: "rearm" });
 
       const rearmed = await runDrive(
         ROUND_READY,
@@ -297,12 +297,22 @@ describe("model provenance across printed re-arm commands", () => {
           ...printed.agent,
         ],
         undefined,
-        { env: { ...QUIET, ...config, ...printed.env } },
+        {
+          env: {
+            ...QUIET,
+            ...config,
+            DRIVE_PR_ROUTING_STAGE: stage ? "" : "rearm",
+            ...printed.env,
+          },
+        },
       );
       expectSpawnExit({ ...rearmed, stdout: null }, 0);
       const line = /pass model: .*/.exec(rearmed.stderr)?.[0] ?? "";
-      expect(line).toContain("opus");
-      expect(line).toContain(`routing.stages.rearm.models.claude-code.${tier}`);
+      expect(line).toContain(stage ? "opus" : "sonnet");
+      if (stage)
+        expect(line).toContain(
+          `routing.stages.rearm.models.claude-code.${tier}`,
+        );
     },
   );
 });
@@ -546,7 +556,7 @@ describe("declared context-window enforcement at startup and on CI repair", () =
         agent: ${JSON.stringify(agent)},
         routingStage: "rearm",
         passModelOverride: true,
-        passCommandNamesModel: true,
+        passCommandNamesModel: false,
       };
       const out = repairCommand(ctx);
       process.stdout.write(JSON.stringify({ out }));

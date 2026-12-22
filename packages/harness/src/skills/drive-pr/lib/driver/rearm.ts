@@ -75,7 +75,6 @@ import { applyCircuitAnswers } from "./circuit-breaker.ts";
 import { laggingAnswerPublication } from "./answer-publication.ts";
 
 import { pinsEmptyPassArgs } from "../pass-args.ts";
-import { ROUTING_STAGE_ENV } from "../pass-model.ts";
 import { passPrompt } from "../pass-command.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import type { Stage } from "../../../../../../../plugin/shared/pickup/routing.ts";
@@ -126,7 +125,7 @@ export function rearmPass(
  * drive's own pass command when `agent` holds it (the driver passes the
  * command with decided pass arguments and only a model the caller named,
  * never a synthesized default, plus `routing`: its model as `--pass-model`
- * and its stage as the variable `drive.ts` reads it from), else the documented
+ * and its stage as `--routing-stage`), else the documented
  * Claude Code one with its pass role, to which `drive.ts` adds the configured
  * model.
  */
@@ -136,23 +135,24 @@ export function armCommand(
   botsOnly: boolean,
   extra = "",
   agent: readonly string[] = [],
-  { passModel, stage }: RearmRouting = {},
+  routing?: RearmRouting,
 ): string {
+  const passModel = routing?.passModel;
   const mode = botsOnly ? " --bots-only" : "";
   const modelFlag =
     agent.length > 0 && passModel !== undefined
       ? ` --pass-model ${shellQuote(passModel)}`
       : "";
-  const stageVariable =
-    agent.length > 0 && stage !== undefined
-      ? `${ROUTING_STAGE_ENV}=${stage} `
+  const stageFlag =
+    agent.length > 0 && routing !== undefined
+      ? ` --routing-stage ${routing.stage ?? "all"}`
       : "";
   const pinned = pinsEmptyPassArgs(agent) ? " --pass-args ''" : "";
   const pass =
     agent.length > 0
       ? agent.map(shellQuote).join(" ")
       : defaultPass(pr, botsOnly);
-  return `${stageVariable}${scriptCommand(driveTs)} ${pr}${extra}${modelFlag}${pinned}${mode} -- ${pass}`;
+  return `${scriptCommand(driveTs)} ${pr}${extra}${modelFlag}${stageFlag}${pinned}${mode} -- ${pass}`;
 }
 
 /** The default harness's documented pass command, as a printed command line (`claude -p "<prompt>"`). */

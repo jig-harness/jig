@@ -305,7 +305,7 @@ describe("drive.ts re-arms a quota-parked drive only from another account", () =
       `The wall belongs to account ${loginAccount("wall@example.invalid")}`,
     );
     expect(r.stderr).toContain(
-      "drive.ts 999 --pass-args '' -- claude -p '/jig:drive-pr 999'",
+      "drive.ts 999 --routing-stage all --pass-args '' -- claude -p '/jig:drive-pr 999'",
     );
   });
 

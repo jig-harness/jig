@@ -253,7 +253,12 @@ async function drive(ctx: DriveContext): Promise<number> {
   // model, `--pass-model` when set, and the routing stage, so re-arming
   // preserves whether the original pass command pinned a model and resolves
   // an unpinned one through the same row.
-  const pass = decidePass(options.agent, options.passModel, options.passArgs);
+  const pass = decidePass(
+    options.agent,
+    options.passModel,
+    options.passArgs,
+    options.routingStage,
+  );
   const agent = pass.argv;
   const rearm: RearmPass = {
     agent: pass.args.argv,
@@ -710,13 +715,22 @@ function decidePass(
   agent: string[],
   model: string | undefined,
   args: string | undefined,
+  stageFlag: string | undefined,
 ): EffectivePass & {
   args: EffectivePassArgs;
   stage: ReturnType<typeof passStage>;
 } {
   try {
     // Keep the stage in the driver: its child passes do not inherit the variable.
-    const stage = passStage(process.env);
+    const stage =
+      stageFlag === undefined
+        ? passStage()
+        : passStage({ [ROUTING_STAGE_ENV]: stageFlag });
+    if (stageFlag !== undefined && stageFlag !== "all" && stage === undefined)
+      return fail(
+        UNSUPPORTED_CLI_EXIT,
+        "--routing-stage needs a named stage or all",
+      );
     delete process.env[ROUTING_STAGE_ENV];
     const extra = effectivePassArgs(agent, args);
     const pass = effectivePassAt(extra.argv, model, stage);
