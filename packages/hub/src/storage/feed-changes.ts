@@ -4,6 +4,7 @@
 // the feed is read. Replaying a decision writes the same entry again.
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "./connection.ts";
+import { kindOf } from "./measurement/model.ts";
 import { canonicalJson } from "./records.ts";
 import type { RowWrite, StoredCells } from "./row-changes.ts";
 import { workIdOf } from "./work-id.ts";
@@ -11,6 +12,8 @@ import { workIdOf } from "./work-id.ts";
 export interface FeedChange {
   /** Work whose source facts or links changed. */
   readonly items: readonly string[];
+  /** Work whose review measurements alone changed. */
+  readonly rounds?: readonly string[];
   /** Work whose order, offer or attempt changed. */
   readonly work: readonly string[];
   /** What a hold or a stop names: work, or the target of some. */
@@ -26,6 +29,14 @@ export const FEED_DECISIONS = 20_000;
 
 /** The columns a work row shows. A new evaluation of the same facts is none. */
 const ORDER_COLUMNS = ["target", "evidence_rev", "remaining"];
+
+/** What a review read leaves, apart from the read of the pull itself. */
+const REVIEW_SOURCES: ReadonlySet<string> = new Set([
+  "forge-review-page",
+  "forge-thread",
+  "forge-finding",
+  "forge-landed",
+]);
 
 const moved = ({ before, after }: RowWrite, columns: readonly string[]) =>
   !before ||
@@ -47,6 +58,7 @@ export function feedChangeOf(
   writes: readonly RowWrite[],
 ): FeedChange | undefined {
   const items = new Set<string>();
+  const rounds = new Set<string>();
   const work = new Set<string>();
   const targets = new Set<string>();
   const left = new Map<string, string>();
@@ -76,6 +88,23 @@ export function feedChangeOf(
   /** A pull request that was handed over links two items as well. */
   function event(row: StoredCells) {
     if (row.family === "pull-takeover") touch(row.p, row.entity);
+  }
+
+  /** A row shows the review rounds of its pull request. A read of the pull
+   * changes its item as well, so of those only one that is trimmed counts. What
+   * a run rested on decides who may see the rounds it fell in. */
+  function observation({ after }: RowWrite, row: StoredCells) {
+    const source = String(row.source);
+    if (REVIEW_SOURCES.has(source) || (source === "forge" && !after)) {
+      const workId = idOf(row.p, row.binding);
+      if (workId !== undefined) rounds.add(workId);
+    }
+    if (
+      row.p === "work" &&
+      row.work_id !== null &&
+      kindOf(source, String(row.event_id))
+    )
+      rounds.add(String(row.work_id));
   }
 
   /** An admitted launch says which model runs, and its later steps when the
@@ -109,6 +138,9 @@ export function feedChangeOf(
       case "source_item":
         source(write, row);
         break;
+      case "observation":
+        observation(write, row);
+        break;
       case "merge_wish":
         items.add(String(row.pull_id));
         break;
@@ -138,9 +170,11 @@ export function feedChangeOf(
         targets.add(String(row.target));
     }
   }
-  if (!items.size && !work.size && !targets.size) return undefined;
+  if (![items, rounds, work, targets].some(({ size }) => size > 0))
+    return undefined;
   return {
     items: [...items],
+    ...(rounds.size ? { rounds: [...rounds] } : {}),
     work: [...work],
     targets: [...targets],
     left: Object.fromEntries(left),

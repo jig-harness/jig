@@ -324,6 +324,7 @@ export class ViewerProtocol {
       "x-jig-host-capacity-reason": "1",
       "x-jig-token-renewals": "1",
       "x-jig-work-ran-on": "1",
+      "x-jig-work-rounds": "1",
       "x-jig-work-run-facts": "1",
       "x-jig-merge-wait-reason": "1",
       "content-type": "application/json",

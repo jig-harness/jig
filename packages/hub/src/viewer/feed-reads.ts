@@ -5,9 +5,11 @@
 import type {
   HostCapacityRequest,
   ViewerChangesRequest,
+  ViewerRowUpdate,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
 import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
+import { createSystemClock } from "../adapters/system-clock.ts";
 import { readsFleet } from "../adapters/viewer/host-capacity.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
@@ -16,10 +18,11 @@ import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import { RequestRefusal } from "../server/refusal.ts";
-import type { HubHandler, HubReply } from "../server/types.ts";
+import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { viewerLimiter } from "./limit.ts";
 import { checkAuthority } from "./recovery-authority.ts";
+import { withReviewRounds } from "./work-rounds.ts";
 
 export interface FeedReadOptions {
   readonly hub: RecoveredHubStorage;
@@ -37,6 +40,10 @@ export interface FeedReadOptions {
     | undefined;
   readonly repoIcons?: Pick<RepoIconStore, "iconsFor" | "onChange"> | undefined;
 }
+
+/** Collect a burst of review pages into one change batch per open poll. */
+const ROUND_BATCH_MS = 500;
+const clock = createSystemClock();
 
 type Route = "viewer.changes" | "viewer.snapshot" | "host.capacity";
 
@@ -97,6 +104,13 @@ export function feedReads({
     },
   });
 
+  const rounds = (
+    { workRounds }: HubRequest,
+    reader: ViewerAccess,
+    rows: readonly ViewerRowUpdate[],
+  ) =>
+    workRounds ? withReviewRounds(hub, repositories, reader, rows) : [...rows];
+
   /** The viewer as the grant is now, once the Hub has proven that it still
    * decides. The caller reads and answers without waiting again, so nothing
    * comes between this and the reply. A changed grant or other visible hosts
@@ -127,7 +141,7 @@ export function feedReads({
     payload: ViewerChangesRequest["payload"],
     access: ViewerAccess,
     allowIcons: boolean,
-    signal: AbortSignal,
+    { signal, workRounds }: HubRequest,
   ): Promise<void> {
     const { waitMs = 0 } = payload;
     if (waitMs === 0) return;
@@ -143,11 +157,21 @@ export function feedReads({
     const unsubscribeIcons = allowIcons ? repoIcons?.onChange(wake) : undefined;
     over.addEventListener("abort", wake, { once: true });
     try {
-      let since: ReturnType<typeof feed.quietSince>;
+      let since: Exclude<ReturnType<typeof feed.quietSince>, "review-rounds">;
       while (!over.aborted && viewers.verifyAccess(access).ok) {
         woken = Promise.withResolvers<void>();
-        since = feed.quietSince(payload, access, since, allowIcons);
-        if (!since) return;
+        const next = feed.quietSince(
+          payload,
+          { ...access, workRounds },
+          since,
+          allowIcons,
+        );
+        if (next === "review-rounds") {
+          await clock.sleep(ROUND_BATCH_MS, over);
+          return;
+        }
+        if (!next) return;
+        since = next;
         await woken.promise;
       }
     } finally {
@@ -186,13 +210,12 @@ export function feedReads({
           for (;;) {
             const reader = await current(access, request.signal);
             const found = feed.snapshot(payload, reader, watermark, allowIcons);
-            if (found)
-              return answer(
-                "viewer.snapshot",
-                message,
-                viewerValue(found),
-                reader,
-              );
+            if (found) {
+              const page = viewerValue(found);
+              const rows = rounds(request, reader, page.rows);
+              const shown = { ...page, rows };
+              return answer("viewer.snapshot", message, shown, reader);
+            }
             watermark = viewerValue(await feed.keep(payload, reader));
           }
         } finally {
@@ -207,10 +230,17 @@ export function feedReads({
         try {
           const message = request.message as ViewerChangesRequest;
           const { payload } = message;
-          await settled(payload, access, allowIcons, request.signal);
+          await settled(payload, access, allowIcons, request);
           const reader = await current(access, request.signal);
-          const batch = viewerValue(feed.changes(payload, reader, allowIcons));
-          return answer("viewer.batch", message, batch, reader);
+          const batch = viewerValue(
+            feed.changes(
+              payload,
+              { ...reader, workRounds: request.workRounds },
+              allowIcons,
+            ),
+          );
+          const updates = rounds(request, reader, batch.updates);
+          return answer("viewer.batch", message, { ...batch, updates }, reader);
         } finally {
           leave();
         }

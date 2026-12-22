@@ -212,6 +212,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "X-Jig-Account-Reasons": "1",
     "X-Jig-Host-Capacity-Reason": "1",
     "X-Jig-Token-Renewals": "1",
+    "X-Jig-Work-Rounds": "1",
     "X-Jig-Work-Run-Facts": "1",
     "X-Jig-Merge-Wait-Reason": "1",
   });
@@ -231,6 +232,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "x-jig-front-secret": FRONT_SECRET,
     "x-jig-host-capacity-reason": "1",
     "x-jig-token-renewals": "1",
+    "x-jig-work-rounds": "1",
     "x-jig-work-run-facts": "1",
     "x-jig-merge-wait-reason": "1",
     "x-jig-viewer": "alice@example.com",
