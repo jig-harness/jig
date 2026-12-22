@@ -688,8 +688,12 @@ describe("what an open page is told of a read", () => {
   test("the new deadline of a pull request that the Hub judges, with each read", async () => {
     await using on = await openReviews("opened by the Hub");
     await on.at(A, []);
+    const { serial } = on.hub.hub.feedPosition(on.now());
     const opened = await on.follow();
     await on.at(A, []);
+    // What notifies a device keeps that deadline too.
+    const work = on.hub.hub.changedWorkSince(serial, 10)?.work;
+    expect([...(work?.keys() ?? [])]).toEqual([WORK]);
     expect(await opened.told()).toEqual({ withRounds: true, without: true });
     expect(opened.isBatched()).toBe(true);
   });

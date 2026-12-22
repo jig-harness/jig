@@ -2,6 +2,8 @@
 // and `claude` with a custom `baseUrl`) using a stand-in harness: proves one
 // attempt end to end, strict per-runner sign-in isolation, and skipping limited
 // or revoked runners.
+import { Database } from "bun:sqlite";
+import { strict as assert } from "node:assert";
 import {
   chmodSync,
   existsSync,
@@ -245,7 +247,7 @@ describe("dispatcher runner kinds", () => {
   );
 
   test(
-    "claude with baseUrl runs one attempt end to end with only its key and skips when refused",
+    "a refused pickup keeps its try and the provider stays skipped across a restart",
     async () => {
       await using world = await openExecutionHost(suite, "claude-baseurl-loop");
       const providerKey = world.path("provider.key");
@@ -305,8 +307,9 @@ describe("dispatcher runner kinds", () => {
         ANTHROPIC_API_KEY: "",
       });
 
-      // Provider returns budget-exhausted: spends attempt, skips provider runner,
-      // and the next offer runs on standard Claude with ONLY its sign-in.
+      const resetsAtMs = world.clock.now() + 13 * 86_400_000;
+      const until =
+        Temporal.Instant.fromEpochMilliseconds(resetsAtMs).toString();
       writeFileSync(
         world.path("runner-kind-plan.json"),
         JSON.stringify({
@@ -316,19 +319,47 @@ describe("dispatcher runner kinds", () => {
           refusals: {
             "vendor/model-v1": {
               code: "budget-exhausted",
-              retryMs: 600_000,
+              retryMs: 86_400_000,
+              resetsAtMs,
               reason: "provider rate limit",
             },
           },
         }),
       );
-      await world.offer({ item: 52, offerId: hex("6") });
+      await world.offer({ item: 52, offerId: hex("6"), remaining: 1 });
       expect(await loop.event("runner-skipped")).toMatchObject({
         runner: "provider",
         why: "limit",
+        until,
       });
-      await loop.event("released");
-      await world.offer({ item: 53, offerId: hex("7") });
+      await eventually(
+        "the refused pickup is released",
+        () => world.slots().length === 0,
+      );
+      using db = new Database(world.hub.config.databasePath, {
+        readonly: true,
+      });
+      const pickup = db
+        .query<{ remaining: number; evaluation: number }, [string]>(
+          "SELECT remaining,evaluation FROM work_order WHERE p='work' AND work_id=?",
+        )
+        .get(workIdOf(52));
+      assert(pickup);
+      expect(pickup.remaining).toBe(1);
+      loop.child.kill("SIGKILL");
+      await loop.child.exited;
+      const next = world.start();
+      await next.event("following");
+      expect(await next.event("runner-skipped")).toMatchObject({
+        runner: "provider",
+        why: "limit",
+        until,
+      });
+      await world.offer({
+        item: 52,
+        offerId: hex("7"),
+        evaluation: pickup.evaluation + 1,
+      });
       await eventually(
         "third order finished on standard claude",
         () =>
@@ -338,7 +369,11 @@ describe("dispatcher runner kinds", () => {
       const allOrders = readHarnessCalls(world).filter(
         (c) => c.call === "order",
       );
-      expect(allOrders[2]?.model).toBe("claude-sonnet-5-5");
+      expect(allOrders[2]).toMatchObject({
+        workId: workIdOf(52),
+        attempt: 2,
+        model: "claude-sonnet-5-5",
+      });
       expect(allOrders[2]?.env).toEqual({
         CLAUDE_CODE_OAUTH_TOKEN: "claude-only-secret",
       });

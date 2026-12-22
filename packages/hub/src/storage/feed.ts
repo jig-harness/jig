@@ -691,7 +691,11 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           const seq = storedInteger(row.stream_seq, "stream_delta.stream_seq");
           lastSerial = Math.max(lastSerial, seq);
           const change = parseStoredJson(row.delta) as unknown as FeedChange;
-          for (const workId of [...change.items, ...change.work])
+          for (const workId of [
+            ...change.items,
+            ...(change.waiting ?? []),
+            ...change.work,
+          ])
             work.set(workId, seq);
           for (const target of change.targets) {
             work.set(target, seq);
