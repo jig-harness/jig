@@ -158,21 +158,22 @@ describe("tracker read retries", () => {
     let calls = 0;
     const fetcher = (async () => {
       calls++;
-      setTimeout(() => controller.abort(new Error("cancelled test")));
       return new Response("{}", {
         status: 503,
         headers: { "Retry-After": "20" },
       });
     }) as unknown as typeof fetch;
     await expect(
-      linearHttp("lin_test", fetcher)(
-        "query Q { viewer { id } }",
-        {},
-        controller.signal,
-      ),
+      linearHttp("lin_test", fetcher, undefined, {
+        record() {
+          // The response is classified. Let the retry loop install its wait
+          // before cancelling on the next event-loop turn.
+          setImmediate(() => controller.abort(new Error("cancelled test")));
+        },
+      })("query Q { viewer { id } }", {}, controller.signal),
     ).rejects.toThrow("cancelled");
     expect(calls).toBe(1);
-  });
+  }, 5_000); // A cancelled call must settle before the 20-second backoff ends.
 
   it("aborts a retry wait before another request leaves", async () => {
     const controller = new AbortController();
