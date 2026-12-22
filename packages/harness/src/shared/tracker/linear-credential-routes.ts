@@ -52,6 +52,7 @@ export const LINEAR_CREDENTIAL_ROUTES: Readonly<
   TrackerQueueByKey: "application",
   TrackerNativeQueue: "application",
   TrackerPoolIssues: "application",
+  TrackerEpicOutlines: "application",
   TrackerChanges: "application",
   TrackerChangeProbe: "application",
   TrackerDependencyState: "application",

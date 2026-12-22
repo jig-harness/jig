@@ -158,23 +158,35 @@ describe("the lock's occupancy", () => {
         stdout: "pipe",
         stderr: "pipe",
       });
-      const deadline = Date.now() + 20_000;
-      while (lockOccupancy(dir, "heavy").waiters === 0 && Date.now() < deadline)
-        await Bun.sleep(25);
-      expect(lockOccupancy(dir, "heavy")).toEqual({ holders: 1, waiters: 1 });
-      expect(resourceLockRuns(dir, "heavy")).toEqual({
-        holders: 1,
-        waiters: 1,
-        settled: 0,
-        runs: [{ workspace: dir }, { workspace: null }],
-      });
-      rmSync(held);
-      const [stdout, stderr, exitCode] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-        child.exited,
-      ]);
-      expectSpawnExit({ stdout, stderr, exitCode }, 0);
+      try {
+        const deadline = performance.now() + 20_000;
+        // The live PID counts as a waiter before its workspace is readable.
+        let runs = resourceLockRuns(dir, "heavy");
+        while (
+          runs.runs[0]?.workspace !== dir &&
+          performance.now() < deadline
+        ) {
+          await Bun.sleep(25);
+          runs = resourceLockRuns(dir, "heavy");
+        }
+        expect(runs).toEqual({
+          holders: 1,
+          waiters: 1,
+          settled: 0,
+          runs: [{ workspace: dir }, { workspace: null }],
+        });
+        expect(lockOccupancy(dir, "heavy")).toEqual({ holders: 1, waiters: 1 });
+        rmSync(held);
+        const [stdout, stderr, exitCode] = await Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ]);
+        expectSpawnExit({ stdout, stderr, exitCode }, 0);
+      } finally {
+        if (child.exitCode === null) child.kill();
+        await child.exited;
+      }
       expect(readdirSync(dir).filter((f) => f.includes(".waiting."))).toEqual(
         [],
       );

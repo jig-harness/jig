@@ -819,9 +819,16 @@ finds a worktree made again there, born later, and deletes it. Until then the ho
 into that worktree.
 
 Reports and collections use the same receipt schema and human formatter.
-`would-collect`, `collected`, `refused`, `finding`, `unverified` and `failed`
-are distinct outcomes. Exit status is 0 for a completed run, including no
-eligible resources, 1 for an inventory or collection failure, and 2 for bad
+`would-collect`, `collected`, `refused`, `finding`, `unverified`, `gone` and
+`failed` are distinct outcomes. `gone` is a scratch root or worktree deleted
+after the inventory listed it: nothing is left to collect, and the exit status
+does not change. An entry deleted while its root is walked is skipped and
+counts as activity now, so the idle guard keeps the root; any other read error
+still leaves the resource `unverified`. A worktree's proof that throws is
+`gone` only for a missing-path error once the worktree is deleted; any other
+error it throws still fails the run.
+
+Exit status is 0 for a completed run, including no eligible resources, 1 for an inventory or collection failure, and 2 for bad
 arguments or configuration. Receipts live under
 `~/.local/state/jig/gc/<date>/<run-id>.json`; the run id includes start time,
 process id and a random identifier so concurrent runs cannot overwrite one

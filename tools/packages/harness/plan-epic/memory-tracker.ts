@@ -102,6 +102,9 @@ export class MemoryTracker implements PlanTracker {
   rewriteMarkdown: (text: string) => string = (text) => text;
   /** Absent `poolIssues` makes the planner read one key at a time. */
   poolIssues?: NonNullable<PlanTracker["poolIssues"]>;
+  /** Absent, as `relatedIssues` is, a sweep reads one key at a time. */
+  epicOutlines?: NonNullable<PlanTracker["epicOutlines"]>;
+  relatedIssues?: NonNullable<PlanTracker["relatedIssues"]>;
 
   constructor(issues: MemIssue[] = []) {
     for (const issue of issues) this.issues.set(issue.identifier, issue);

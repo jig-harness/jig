@@ -374,8 +374,9 @@ bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CL
 
 `sweep` ranks every open epic of the repository's tracker scope by plan health,
 worst first: no plan, a stale or old plan, then lint findings by severity. It
-reads the open issues carrying the epic label through the tracker, then one
-snapshot per epic, and writes nothing. It fails closed: a tracker that does not
+reads the open issues carrying the epic label through the tracker, then a
+snapshot of each epic, with many epics, children and relations per request, and
+writes nothing. It fails closed: a tracker that does not
 answer, a listing it could not read to the end, a duplicate epic, or an epic
 label that does not exist refuses rather than ranking a partial population.
 

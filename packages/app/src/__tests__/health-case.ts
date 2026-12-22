@@ -186,6 +186,7 @@ export function setup(
       (card) => card.querySelector(".tag")?.textContent,
     );
   return {
+    [Symbol.dispose]: () => fleet.dispose(),
     fleet,
     viewer,
     asked,

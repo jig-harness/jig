@@ -44,6 +44,8 @@ export type PlanTracker = Pick<
   | "listChildren"
   | "poolIssue"
   | "poolIssues"
+  | "epicOutlines"
+  | "relatedIssues"
   | "listRelations"
   | "listComments"
   | "listLabels"
@@ -116,7 +118,7 @@ function deadline(): () => void {
   };
 }
 
-function refOf(issue: PoolIssue): IssueRef {
+export function refOf(issue: PoolIssue): IssueRef {
   return {
     identifier: issue.identifier,
     title: issue.title,
@@ -149,7 +151,7 @@ async function poolRead(
   return out;
 }
 
-function complete(issue: PoolIssue): PoolIssue {
+export function complete(issue: PoolIssue): PoolIssue {
   if (issue.truncated.length > 0)
     throw new ShapeError(
       `${issue.identifier}: the read could not take ${issue.truncated.join(", ")} in full; refusing to plan over a truncated read`,
@@ -198,6 +200,17 @@ async function readChildren(
   return childIssues;
 }
 
+/** An issue outside the epic that the tracker does not return. */
+export function unreadable(key: string): IssueRef {
+  return {
+    identifier: key,
+    title: "(not readable)",
+    priority: 0,
+    state: { name: "unknown", type: "unknown" },
+    labels: [],
+  };
+}
+
 /** The refs of the issues the children's relations name outside the epic; one that cannot be read is an `unknown` open placeholder. */
 async function readOutsideRefs(
   tracker: PlanTracker,
@@ -217,15 +230,7 @@ async function readOutsideRefs(
   for (const [key, issue] of await poolRead(tracker, outside, tick))
     outsideRefs.set(
       key,
-      issue === null
-        ? {
-            identifier: key,
-            title: "(not readable)",
-            priority: 0,
-            state: { name: "unknown", type: "unknown" },
-            labels: [],
-          }
-        : refOf(complete(issue)),
+      issue === null ? unreadable(key) : refOf(complete(issue)),
     );
   return outsideRefs;
 }
@@ -251,7 +256,7 @@ function childOf(
 }
 
 /** The ops check's answer for each child waiting on an operator step. */
-async function readOpsChecks(
+export async function readOpsChecks(
   snap: Snapshot,
   ctx: ReadContext,
   tick: () => void,
@@ -293,25 +298,48 @@ export async function fetchSnapshot(
     (k) => childIssues.has(k) || k === epic.identifier,
     tick,
   );
+  const snap = snapshotOf(
+    tracker,
+    { ...epic, description: epic.description ?? "" },
+    { childIssues, relationsOf, outsideRefs },
+    ctx,
+  );
+  await readOpsChecks(snap, ctx, tick);
+  return snap;
+}
+
+/** The snapshot of one epic from what was read of it; its ops checks are still to read. */
+export function snapshotOf(
+  tracker: Pick<PlanTracker, "adapter" | "team">,
+  epic: Snapshot["epic"] & { type: string | null },
+  read: {
+    childIssues: ReadonlyMap<string, PoolIssue>;
+    relationsOf: ReadonlyMap<string, IssueRelation[]>;
+    /** Every issue the relations name that is neither the epic nor its child. */
+    outsideRefs: ReadonlyMap<string, IssueRef>;
+  },
+  ctx: ReadContext,
+): Snapshot {
+  const { childIssues, relationsOf, outsideRefs } = read;
   const other = (key: string): IssueRef => {
     const child = childIssues.get(key);
     if (child !== undefined) return refOf(child);
-    return (
-      outsideRefs.get(key) ?? {
-        identifier: key,
-        title: "(the epic)",
-        priority: epic.priority,
-        state: { name: epic.state.name, type: epic.state.type },
-        labels: epic.labels,
-      }
-    );
+    const outside = outsideRefs.get(key);
+    if (outside !== undefined && key !== epic.identifier) return outside;
+    return {
+      identifier: key,
+      title: "(the epic)",
+      priority: epic.priority,
+      state: { name: epic.state.name, type: epic.state.type },
+      labels: epic.labels,
+    };
   };
   const children = [...childIssues.values()]
     .map((issue) =>
       childOf(issue, relationsOf.get(issue.identifier) ?? [], other),
     )
     .sort((a, b) => a.identifier.localeCompare(b.identifier));
-  const snap: Snapshot = {
+  return {
     version: 1,
     fetchedAt: isoFromMs(ctx.nowMs ?? currentMs()),
     tracker: { adapter: tracker.adapter, team: tracker.team },
@@ -321,7 +349,7 @@ export async function fetchSnapshot(
       title: epic.title,
       url: epic.url,
       priority: epic.priority,
-      description: epic.description ?? "",
+      description: epic.description,
       state: { name: epic.state.name, type: epic.state.type },
       labels: epic.labels,
       type: epic.type,
@@ -329,12 +357,10 @@ export async function fetchSnapshot(
     children,
     opsChecks: {},
   };
-  await readOpsChecks(snap, ctx, tick);
-  return snap;
 }
 
 /**
- * The keys of every open epic of the tracker's scope, from the port's read
+ * Every open epic of the tracker's scope by key, from the port's read
  * of open issues by the epic label. Fails closed the way `fetchSnapshot`
  * does: a tracker that does not answer for its scope, a listing with a
  * truncated issue or a repeated one, and an empty answer for an epic label
@@ -345,12 +371,12 @@ export async function listOpenEpics(
   tracker: PlanTracker,
   settings: SnapshotSettings,
   epicTypes: readonly string[] = [],
-): Promise<string[]> {
+): Promise<PoolIssue[]> {
   await tracker.reach();
   const open = await tracker.openIssues({
     withSomeOf: [[settings.epicLabel]],
   });
-  const keys: string[] = [];
+  const epics: PoolIssue[] = [];
   const seen = new Set<string>();
   for (const issue of open) {
     if (issue.truncated.length > 0)
@@ -360,14 +386,14 @@ export async function listOpenEpics(
     if (seen.has(issue.identifier))
       throw new ShapeError(`epic ${issue.identifier} is listed twice`);
     seen.add(issue.identifier);
-    if (issue.isEpic && !isTerminal(issue.state)) keys.push(issue.identifier);
+    if (issue.isEpic && !isTerminal(issue.state)) epics.push(issue);
   }
-  if (keys.length === 0 && epicTypes.length === 0) {
+  if (epics.length === 0 && epicTypes.length === 0) {
     const labels = await tracker.listLabels();
     if (!labels.some((l) => l.name === settings.epicLabel))
       throw new ShapeError(
         `the label '${settings.epicLabel}' does not exist in ${tracker.team}; refusing to report no open epics for a label nothing carries`,
       );
   }
-  return keys.sort((a, b) => a.localeCompare(b));
+  return epics.sort((a, b) => a.identifier.localeCompare(b.identifier));
 }
