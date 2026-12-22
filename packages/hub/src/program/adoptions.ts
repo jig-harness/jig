@@ -1,4 +1,4 @@
-// Scope: taking over listed authors’ pull requests when they need repair or
+// Scope: taking over listed authors' pull requests when they need repair or
 // when a merge needs follow-up. Storage decides from the governed source read.
 import type { HubClock } from "../core/clock.ts";
 import type {
@@ -191,10 +191,9 @@ export function createAdoptions({
     const partition = repoPartition(forgeId, repositoryId);
     const now = clock.wallMs();
     const enabled = storage.mergeAuthors(partition);
-    const since = Math.max(
-      now - MERGE_LOOKBACK_MS,
-      Math.min(...Object.values(enabled)),
-    );
+    const enabledSince = Object.values(enabled);
+    if (!enabledSince.length) return;
+    const since = Math.max(now - MERGE_LOOKBACK_MS, Math.min(...enabledSince));
     const scan = scans.get(partition);
     if ((scan && scan.dueAtMs > now) || !reader.mergedPulls) return;
     const cursor = scan?.cursor ?? null;
@@ -330,8 +329,9 @@ export function createAdoptions({
   }
 
   return async (stopping: AbortSignal): Promise<void> => {
+    if (storage.quarantine().active) return;
     await configure();
-    if (!source || storage.quarantine().active) return;
+    if (!source) return;
     await adoptRepairs(source, stopping);
     for (const repository of source.repositories)
       if (!stopping.aborted && repository.takeOverAuthors?.length)

@@ -9,7 +9,12 @@ import {
   verifiedFollowupThreads,
 } from "../../packages/hub/src/program/adoptions.ts";
 import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
-import { FORGE, OWNER_ID, REPO_ID } from "./hub-intake-fixture.ts";
+import {
+  FORGE,
+  OWNER_ID,
+  REPO_ID,
+  REPO_PARTITION,
+} from "./hub-intake-fixture.ts";
 import {
   issueAnswer,
   list,
@@ -164,6 +169,139 @@ test("the merged listing recovers a delivery that was missed while the Hub was d
   on.scratch.advance(300_000);
   await on.look();
   expect(on.followups()).toEqual([]);
+});
+
+/** The merged listing answers with this one merge from now on. */
+function listsMerge(
+  on: Awaited<ReturnType<typeof openAdoption>>,
+  more: Record<string, unknown>,
+) {
+  on.reads.answer("JigMergedPulls", () =>
+    success({
+      repository: {
+        databaseId: REPO_ID,
+        owner: { databaseId: OWNER_ID },
+        pullRequests: list([{ number: 7, ...more }]),
+      },
+    }),
+  );
+  on.reads.answer("JigPull", () => pullAnswer(more));
+  show(on.reads, { more });
+}
+
+test("a listed merge that is not adopted is read again only once it changes", async () => {
+  await using on = await openAdoption();
+  await on.look();
+  const closes = (number: number) => ({
+    number,
+    repository: { databaseId: REPO_ID },
+  });
+  const more = {
+    ...botMerge(on.at(60)),
+    updatedAt: on.at(60),
+    closingIssuesReferences: list([closes(12), closes(13)]),
+  };
+  listsMerge(on, more);
+  const pullReads = () =>
+    on.reads.requests.filter(({ operation }) => operation === "JigPull").length;
+  on.scratch.advance(300_000);
+  await on.look();
+  const once = pullReads();
+  expect(once).toBeGreaterThan(0);
+  expect(on.isTaken()).toBe(false);
+  on.scratch.advance(300_000);
+  await on.look();
+  expect(pullReads()).toBe(once);
+});
+
+test("the merged listing stops at the first pull updated before the window", async () => {
+  await using on = await openAdoption();
+  const since = on.scratch.clock.now();
+  const listed = (number: number, seconds: number) => ({
+    number,
+    mergedAt: on.at(seconds),
+    updatedAt: on.at(seconds),
+    author: { __typename: "Bot", login: "dependency-bot" },
+  });
+  on.reads.answer("JigMergedPulls", () =>
+    success({
+      repository: {
+        databaseId: REPO_ID,
+        owner: { databaseId: OWNER_ID },
+        pullRequests: list(
+          [listed(9, 2), listed(8, -1), listed(7, 1)],
+          "page-2",
+        ),
+      },
+    }),
+  );
+  const page = await on.reads.github.mergedPulls?.(
+    String(REPO_ID),
+    null,
+    since,
+    { "dependency-bot[bot]": since - 1 },
+    never,
+  );
+  expect(page).toMatchObject({
+    ok: true,
+    value: { pulls: [{ number: 9 }], next: null },
+  });
+});
+
+test("the follow-up of an adopted merge leaves room for repairs", async () => {
+  await using on = await openAdoption();
+  await on.look();
+  await on.sees({ more: botMerge(on.at(1)) });
+  expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  expect(on.store().pullsInRepair(FORGE, String(REPO_ID))).toBe(0);
+});
+
+test("a quarantined Hub records no eligibility for its authors", async () => {
+  await using on = await openAdoption();
+  const storage = on.store();
+  const quarantined = Object.assign(Object.create(storage), {
+    quarantine: () => ({ ...storage.quarantine(), active: true }),
+  }) as typeof storage;
+  const clock = {
+    wallMs: on.scratch.clock.now,
+    sleep: () => Promise.resolve("elapsed" as const),
+  };
+  const { source } = on;
+  const look = createAdoptions({
+    storage: quarantined,
+    clock,
+    source,
+    takeOver: createTakeOver({ storage, clock, source }),
+    onAnswer: () => undefined,
+  });
+  await look(never);
+  expect(storage.mergeAuthors(REPO_PARTITION)).toEqual({});
+  await on.look();
+  expect(Object.keys(storage.mergeAuthors(REPO_PARTITION))).toEqual([
+    "dependency-bot[bot]",
+    "person-501",
+  ]);
+});
+
+test("removing an author ends its eligibility and adding it again starts anew", async () => {
+  await using on = await openAdoption();
+  const partition = REPO_PARTITION;
+  const configure = (authors: readonly string[]) =>
+    on.store().configureMergeAuthors(new Map([[partition, authors]]));
+  expect(await configure(["Bot"])).toMatchObject({ ok: true });
+  const first = on.scratch.clock.now();
+  on.scratch.advance(60_000);
+  expect(await configure(["bot"])).toMatchObject({ ok: true });
+  expect(on.store().mergeAuthors(partition)).toEqual({ bot: first });
+  expect(await configure([])).toMatchObject({ ok: true });
+  expect(on.store().mergeAuthors(partition)).toEqual({});
+  on.scratch.advance(60_000);
+  expect(await configure(["bot"])).toMatchObject({ ok: true });
+  expect(on.store().mergeAuthors(partition)).toEqual({
+    bot: on.scratch.clock.now(),
+  });
 });
 
 test.each([

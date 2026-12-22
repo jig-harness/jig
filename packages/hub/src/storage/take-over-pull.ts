@@ -438,14 +438,14 @@ export function takeOverOperations(
         const partition = repoPartition(forgeId, repositoryId);
         const target = pullItem(number);
         const taken = takeoverOf(read, { partition, item: target });
-        if (!taken) {
-          const workId = `pull:${forgeId}:${repositoryId}:${number}`;
-          return !first(
-            read,
-            sql`SELECT 1 FROM effect AS e WHERE ${opensPull(workId)}`,
-          );
-        }
-        if (taken.actor !== CONFIGURED_MERGE_ACTOR) return false;
+        const workId = `pull:${forgeId}:${repositoryId}:${number}`;
+        if (taken) {
+          if (taken.actor !== CONFIGURED_MERGE_ACTOR) return false;
+        } else if (
+          first(read, sql`SELECT 1 FROM effect AS e WHERE ${opensPull(workId)}`)
+        )
+          return false;
+        // A merge left unadopted is read again only once GitHub changes it.
         const ref = { partition, target };
         const last = newestConfirmation(read, ref)?.body.sourceUpdatedAtMs;
         return (
@@ -553,6 +553,13 @@ export function takeOverOperations(
           .all<{ number: string }>(takenNumbers(partition))
           .filter(({ number }) => {
             const workId = `pull:${forgeId}:${repositoryId}:${number}`;
+            const item = pullItem(Number(number));
+            // The follow-up of an adopted merge is not a repair.
+            if (
+              takeoverOf(read, { partition, item })?.actor ===
+              CONFIGURED_MERGE_ACTOR
+            )
+              return false;
             // An attempt also counts while nothing can be said of rounds.
             return (
               !!first(
