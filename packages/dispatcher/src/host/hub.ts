@@ -307,6 +307,15 @@ export function hostHub(
       sample: HostStatusRequest["payload"],
       onLegacy?: () => void,
     ): Promise<void> {
+      if (sample.runnerProviderRoutes) {
+        const { repositories } = state.current().scope;
+        sample = {
+          ...sample,
+          runnerProviderRoutes: sample.runnerProviderRoutes.filter(({ repo }) =>
+            repositories.includes(repo),
+          ),
+        };
+      }
       if (
         !isHostStatusRequest({
           kind: "host.status",
@@ -319,7 +328,8 @@ export function hostHub(
           "invalid-arguments",
           "The host status report is invalid",
         );
-      const plain = withoutReasons(sample);
+      const { runnerProviderRoutes, ...known } = sample;
+      const plain = withoutReasons(runnerProviderRoutes ? known : sample);
       const { usableSlots, limitedBy, stageSlots, ...prior } = plain;
       const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...legacy } =
         prior;
@@ -350,7 +360,14 @@ export function hostHub(
         }
       }
 
-      for (const form of statusForms(sample, plain))
+      if (runnerProviderRoutes && (await send(sample, true))) {
+        capacityReports = hadCapacity;
+        return;
+      }
+      for (const form of statusForms(
+        runnerProviderRoutes ? known : sample,
+        plain,
+      ))
         if (await send(form.payload, hadCapacity || hadBudgets)) {
           capacityReports = form.capacity;
           return;

@@ -12,44 +12,20 @@ import {
   storedInteger,
 } from "./connection.ts";
 import { FOLLOWUP_ARMS, followupOfAttempt, followupState } from "./followup.ts";
-import {
-  announce,
-  claimable,
-  nextEvaluation,
-  type PendingOffer,
-} from "./offers.ts";
+import { announce, nextEvaluation } from "./offers.ts";
 import { managedNumbers, managedPulls, openingBase } from "./publication.ts";
 import { takeoverOf } from "./pull-takeover.ts";
-import {
-  canonicalJson,
-  type CheckedHost,
-  hostGrantMatches,
-  quarantined,
-} from "./records.ts";
+import { canonicalJson, hostGrantMatches, quarantined } from "./records.ts";
+import { type PullOfferTerms, isPullOffered } from "./pull-offer.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceId, sourceIds } from "./source-bindings.ts";
 import { latestWatermark } from "./source-reads.ts";
 import { insertOffer, offerBody, targetKey } from "./work.ts";
 import { sourceItemOf } from "./work-id.ts";
 
-export interface FollowupTerms extends Omit<CheckedHost, "nowMs"> {
-  readonly workId: string;
-  readonly offerId: string;
-  readonly lifetimeMs: number;
-}
-
-/** A host can still claim an earlier offer of the same follow-up. */
-const isOffered = (tx: Queries, workId: string, nowMs: number) =>
-  tx
-    .all<PendingOffer>(
-      sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
-        WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
-    )
-    .some((offer) => claimable(tx, offer, nowMs));
-
 function decide(
   tx: Queries,
-  terms: FollowupTerms,
+  terms: PullOfferTerms,
   nowMs: number,
   held: HeldSources,
 ): Decision {
@@ -60,7 +36,7 @@ function decide(
   const state = followupState(tx, workId, nowMs);
   const ref = sourceItemOf(workId);
   if (state?.kind !== "due" || !ref) return refuse("stale-evidence");
-  if (isOffered(tx, workId, nowMs)) return refuse("already-offered");
+  if (isPullOffered(tx, workId, nowMs)) return refuse("already-offered");
   const { followup, repo } = state;
   const { prNumber, mergeSha, issue } = followup;
   const [, sourceInstanceId = "", workspaceId = "", itemId = ""] =
@@ -111,7 +87,7 @@ function decide(
   const isTaken = takeoverOf(tx, ref) !== undefined;
   // An earlier follow-up spent the slot. How many there are is decided above.
   tx.run(
-    sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,
+    sql`UPDATE work_order SET remaining=1, eligibility='' || json_remove(eligibility,'$.dispatchBaseRefusal') WHERE p='work' AND work_id=${workId}`,
   );
   announce(tx, terms, {
     offerId,
@@ -129,6 +105,9 @@ function decide(
         : {}),
       ...(isTaken ? { takenOver: true } : {}),
     },
+    ...(terms.allowedProviders
+      ? { allowedProviders: terms.allowedProviders }
+      : {}),
     evidenceRevision,
     evaluationGeneration: evaluation,
     grantRevision,
@@ -189,13 +168,13 @@ export function followupOfferOperations(
           .filter(
             (workId) =>
               followupState(read, workId, nowMs)?.kind === "due" &&
-              !isOffered(read, workId, nowMs),
+              !isPullOffered(read, workId, nowMs),
           );
       });
     },
 
     /** Offer the follow-up of a merged pull request, if it is due now. */
-    offerFollowup(terms: FollowupTerms) {
+    offerFollowup(terms: PullOfferTerms) {
       const { workId, offerId, hostId, boot } = terms;
       [workId, offerId, hostId, boot].forEach(identifier);
       const partition = sourceItemOf(workId)?.partition;

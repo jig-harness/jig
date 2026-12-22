@@ -481,6 +481,7 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `recovery-paused` | The repository is [being given back](#give-a-repository-back), or its binding ended meanwhile. |
 | `no-host`, `outside-scope` | No host is enrolled, or no host's grant names the repository. |
 | `grant-unavailable` | No host whose grant names the repository has connected with its current grant, or, with several hosts, asked for its feed in the last two minutes. |
+| `provider-not-allowed` | No host that can serve the work reports a runner on a provider permitted by the repository. |
 | `hosts-busy` | With several hosts, each host that may serve the repository has no free room for the work's stage; or each one reported that none of its runners can start an agent. |
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
@@ -929,6 +930,25 @@ runner. The host looks again at the offers beyond the slots as soon as a slot is
 free. An offer ends after ten minutes. The Hub then replaces the offer of an
 issue with the [pickup label](#offers-without-the-command), so that issue keeps
 waiting. An issue that you offered with `dispatch` needs the command again.
+
+To restrict which model providers receive a repository's code and issue text,
+set `dispatch.allowed_providers` in `.config/jig.yaml` on its managed base
+branch. The Hub reads that branch when it offers work, when a host claims
+it and before it admits the agent launch. It stops new pickups, rounds and
+follow-ups if the policy is unreadable or invalid. An omitted or null list
+leaves routing unrestricted. An empty list permits no runners.
+
+The list takes the names `anthropic`, `openai`, `google`, `gemini`,
+`openscale`, `melious`, `openrouter`, `opencode-go`, `opencode` and `other`.
+The Hub stops the work when the list has any other name. The dispatcher
+matches the list against each runner's `account.provider`. When a runner has
+no explicit account, it uses the runner's `baseUrl`, or its `kind` without one.
+An `account.provider` of `opencode` or `other` covers several providers, so a
+known `baseUrl` decides there too: `https://opencode.ai/zen/go` is
+`opencode-go`, any other address of OpenCode is `opencode`, and neither name
+permits the other. Account budget reports keep the name `opencode` for both.
+Only hosts that report a compatible runner can receive restricted work. Work
+explains when no runner is permitted.
 
 For a Claude subscription, sign into Claude Code with `CLAUDE_CONFIG_DIR`
 pointing to the private quota directory on this host. The dispatcher reads the

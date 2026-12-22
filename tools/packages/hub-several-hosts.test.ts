@@ -11,7 +11,10 @@ import { issueNames } from "../../packages/hub/src/program/pickup-input.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { startRounds } from "../../packages/hub/src/program/rounds.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
-import type { HostScope } from "../../packages/protocol/src/contract/entry.ts";
+import type {
+  AccountBudgetProvider,
+  HostScope,
+} from "../../packages/protocol/src/contract/entry.ts";
 import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
 import {
   claim,
@@ -800,5 +803,122 @@ test.each([true, false])(
     );
     expect((await first.feed.poll(null)).events).toEqual([]);
     expect((await second.feed.poll(null)).events).toEqual([]);
+  },
+);
+
+function providersFor(
+  stages: Partial<
+    Record<"pickup" | "repair" | "review" | "followup", AccountBudgetProvider[]>
+  >,
+) {
+  return [
+    { repo: REPO, pickup: [], repair: [], review: [], followup: [], ...stages },
+  ];
+}
+
+test("an explicit pickup goes only to a host with a provider the base branch allows", async () => {
+  const { offers, hosts, idOf } = await twoHosts(SCOPE, 3);
+  await using _offers = offers;
+  const [first, second] = hosts;
+  if (!first || !second) throw new Error("two hosts");
+  for (const { feed } of hosts) await feed.poll(null);
+  const { reads } = offers;
+  reads.answer("JigBase", ({ variables }) => {
+    const restricted = variables.policy === "refs/heads/main:.config/jig.yaml";
+    return baseAnswer(
+      undefined,
+      {
+        isTruncated: false,
+        text: restricted
+          ? "dispatch: {allowed_providers: [openai]}"
+          : "dispatch: {}",
+      },
+      { target: { oid: "a".repeat(40) } },
+    );
+  });
+  const [repository] = offers.source.repositories;
+  if (!repository) throw new Error("a configured repository");
+  for (const [side, provider, slots] of [
+    [first, "anthropic", 3],
+    [second, "openai", 1],
+  ] as const)
+    await reportCapacity({ ...offers, host: side.host }, slots, [], 1, {
+      runnerProviderRoutes: providersFor({ pickup: [provider] }),
+    });
+  await expect(
+    offers.dispatch(ISSUE, {
+      repositories: [{ ...repository, baseBranch: "main" }],
+    }),
+  ).resolves.toMatchObject({ hostId: idOf(second) });
+  expect((await first.feed.poll(null)).events).toEqual([]);
+  expect((await second.feed.poll(null)).events).toMatchObject([
+    { kind: "work.offered", payload: { allowedProviders: ["openai"] } },
+  ]);
+});
+
+test.each([
+  ["review", startRounds, "roundsToOffer", "offerRound"],
+  ["followup", startFollowups, "followupsToOffer", "offerFollowup"],
+] as const)(
+  "a %s is offered only to a host with an allowed runner for that stage",
+  async (stage, start, due, offer) => {
+    const { offers, hosts, idOf } = await twoHosts(SCOPE, 3);
+    await using _offers = offers;
+    const [first, second] = hosts;
+    if (!first || !second) throw new Error("two hosts");
+    const { hub, scratch, reads, source, inTurn } = offers;
+    reads.answer("JigBase", () =>
+      baseAnswer(undefined, {
+        isTruncated: false,
+        text: "dispatch: {allowed_providers: [openai]}",
+      }),
+    );
+    for (const { feed } of hosts) await feed.poll(null);
+    await reportCapacity({ ...offers, host: first.host }, 3, [], 1, {
+      runnerProviderRoutes: providersFor({
+        [stage]: ["anthropic"],
+        pickup: ["openai"],
+      }),
+    });
+    await reportCapacity({ ...offers, host: second.host }, 1, [], 1, {
+      runnerProviderRoutes: providersFor({ [stage]: ["openai"] }),
+    });
+
+    const workId = "pull:github.com:1001:41";
+    const asked: { workId: string; hostId: string }[] = [];
+    const storage = {
+      ...hub.hub,
+      [due]: () => (asked.length ? [] : [workId]),
+      [offer]: async (terms: (typeof asked)[number]) => {
+        asked.push(terms);
+        return { ok: true, changed: true } as const;
+      },
+      roundStage: () => "review",
+      lastHostOf: () => idOf(first),
+    } as typeof hub.hub;
+    await using _loop = start({
+      storage,
+      clock: {
+        wallMs: scratch.clock.now,
+        sleep: async (_ms, signal) => {
+          if (!signal?.aborted) await Bun.sleep(1);
+          return "elapsed" as const;
+        },
+      },
+      random: randomBytes,
+      source,
+      inTurn,
+      onDefect: () => {
+        throw new Error("a defect");
+      },
+    });
+    await eventually(`the ${offer}`, () => asked[0]);
+    expect(asked).toEqual([
+      expect.objectContaining({
+        workId,
+        hostId: idOf(second),
+        allowedProviders: ["openai"],
+      }),
+    ]);
   },
 );

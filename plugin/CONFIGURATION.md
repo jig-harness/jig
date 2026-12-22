@@ -2141,7 +2141,7 @@ says only what the key is.
 | `dispatch.drive_rounds_flat` | positive integer | How many rounds without fewer unresolved threads make a drive drift (default `3`) |
 | `dispatch.pickup_within` | duration | How long a pickup may take to open a pull request (default `2h`) |
 | `dispatch.pickup_deadline` | duration | The deadline of a pickup's headless `do-item` pass (default `3h`) |
-| `dispatch.allowed_providers` | list of provider names | The model providers the repository's code and tracker text may go to; default Claude and OpenAI subscription accounts only. The audit reads it |
+| `dispatch.allowed_providers` | list of provider names | The model providers the repository's code and tracker text may go to; without a list, the local dispatcher uses Claude and OpenAI subscription accounts only, and a hosted Hub [restricts no provider](https://github.com/jig-harness/jig/blob/main/packages/hub/README.md#several-agents-at-once). The audit reads it |
 | `dispatch.epic_width` | retired | Accepted and ignored |
 | `dispatch.overlap.max_per_file` | integer, `0` or more | The most work in flight that may change one file before a pickup waits (default `4`) |
 | `dispatch.overlap.patience` | priority to duration | How long overlapping pickups of each priority wait |

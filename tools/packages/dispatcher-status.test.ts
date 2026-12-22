@@ -267,38 +267,60 @@ test("freeing a review seat reports newly available repair room", async () => {
   }
 });
 
-test("a Hub before the room by stage still gets the total room", async () => {
-  using scratch = enrollmentScratch();
-  const tried: object[] = [];
-  await using hub = await openHub(scratch, "old-stage-room", {
-    status: (handle) => (input) => {
-      if (!isHostStatusRequest(input.message))
-        throw new Error("invalid sample");
-      const { payload } = input.message;
-      tried.push(payload);
-      if ("stageSlots" in payload) throw new RequestRefusal("invalid-request");
-      return handle(input);
-    },
-  });
-  const host = openHost(scratch, hub);
-  await host.join();
-  const client = hostHub(host.state, scratch.clock);
-  await client.status({
-    hostSampleSeq: 1,
-    sampledAtMs: scratch.clock.now(),
-    availableSlots: 1,
-    activeAttempts: 0,
-    degraded: false,
-    usableSlots: 1,
-    limitedBy: "accounts",
-    stageSlots: { pickup: 1, repair: 1, followup: 0, review: 0 },
-    accountBudgets: [],
-  });
-  expect(tried).toHaveLength(2);
-  expect(tried.at(-1)).not.toHaveProperty("stageSlots");
-  expect(tried.at(-1)).toMatchObject({ usableSlots: 1, limitedBy: "accounts" });
-  expect(client.acceptsExecutionPlace()).toBe(true);
-});
+test.each([false, true])(
+  "a Hub before the room by stage still gets the total room (with provider routes: %s)",
+  async (withProviders) => {
+    using scratch = enrollmentScratch();
+    const tried: object[] = [];
+    await using hub = await openHub(scratch, "old-stage-room", {
+      status: (handle) => (input) => {
+        if (!isHostStatusRequest(input.message))
+          throw new Error("invalid sample");
+        const { payload } = input.message;
+        tried.push(payload);
+        if ("stageSlots" in payload || "runnerProviderRoutes" in payload)
+          throw new RequestRefusal("invalid-request");
+        return handle(input);
+      },
+    });
+    const host = openHost(scratch, hub);
+    await host.join();
+    const client = hostHub(host.state, scratch.clock);
+    await client.status({
+      hostSampleSeq: 1,
+      sampledAtMs: scratch.clock.now(),
+      availableSlots: 1,
+      activeAttempts: 0,
+      degraded: false,
+      usableSlots: 1,
+      limitedBy: "accounts",
+      stageSlots: { pickup: 1, repair: 1, followup: 0, review: 0 },
+      accountBudgets: [],
+      ...(withProviders
+        ? {
+            runnerProviderRoutes: [
+              {
+                repo: "sample/widgets",
+                pickup: ["openai"],
+                repair: ["openai"],
+                review: [],
+                followup: [],
+              },
+            ],
+          }
+        : {}),
+    });
+    expect(tried).toHaveLength(withProviders ? 3 : 2);
+    if (withProviders) expect(tried[0]).toHaveProperty("runnerProviderRoutes");
+    expect(tried.at(-1)).not.toHaveProperty("runnerProviderRoutes");
+    expect(tried.at(-1)).not.toHaveProperty("stageSlots");
+    expect(tried.at(-1)).toMatchObject({
+      usableSlots: 1,
+      limitedBy: "accounts",
+    });
+    expect(client.acceptsExecutionPlace()).toBe(true);
+  },
+);
 
 test.each(["refused", "held already"])(
   "an older Hub gets the proposal without the run's details (%s)",

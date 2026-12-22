@@ -1,4 +1,6 @@
 // The runner's kind of work, pickup tier and share are independent of its sign-in.
+import type { AllowedProviders } from "@jig/protocol/contract";
+import { dispatchProvider } from "./dispatch-provider.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
 import type { Runner, RunnerStage, RunnerTier } from "./config.ts";
 import { clip } from "./issue.ts";
@@ -12,6 +14,7 @@ export interface Route {
   readonly tier?: RunnerTier;
   /** The repository of the work, as `owner/name`. */
   readonly repo?: string;
+  readonly allowedProviders?: AllowedProviders;
 }
 
 export function stageOf(targetKind: string, actionKind: string): RunnerStage {
@@ -52,7 +55,20 @@ export function routingEnabled(runner: Runner): boolean {
   );
 }
 
-export function outsideRoute(runner: Runner, { stage, tier, repo }: Route) {
+function providerDenial(runner: Runner, allowedProviders?: AllowedProviders) {
+  if (!allowedProviders) return undefined;
+  const provider = dispatchProvider(runner);
+  return allowedProviders.includes(provider)
+    ? undefined
+    : `dispatch.allowed_providers excludes ${provider} for ${runner.name}`;
+}
+
+export function outsideRoute(
+  runner: Runner,
+  { stage, tier, repo, allowedProviders }: Route,
+) {
+  const denial = providerDenial(runner, allowedProviders);
+  if (denial) return denial;
   if (repo !== undefined && runner.repositories?.includes(repo) === false)
     return `${runner.name} does not serve ${repo}`;
   const inRepo =

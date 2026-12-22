@@ -6,6 +6,7 @@ import {
   parseHostConfig,
   type Runner,
 } from "../../packages/dispatcher/src/host/config.ts";
+import { providerRoutes } from "../../packages/dispatcher/src/host/provider-routes.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
 
@@ -402,5 +403,110 @@ test.each(["{", "null", '{"a":"5","b":null}'])(
     } finally {
       rmSync(state, { recursive: true, force: true });
     }
+  },
+);
+
+test.each(["pickup", "repair", "review", "followup"] as const)(
+  "a %s uses an allowed provider even when the first runner has room",
+  (stage) => {
+    let secondUsable = true;
+    const runners = [
+      runner("wrong"),
+      runner("allowed", {
+        slots: 1,
+        account: { provider: "openai", name: "Allowed", shared: false },
+      }),
+      runner("replacement", {
+        account: { provider: "openai", name: "Replacement", shared: false },
+      }),
+    ];
+    const seats = openSeats(
+      { runners, limit: 3 },
+      ({ name }) => name !== "allowed" || secondUsable,
+      () => undefined,
+    );
+    const route = { stage, allowedProviders: ["openai" as const] };
+    expect(seats.take("wrong", route)).toBeUndefined();
+    const seat = seats.take(undefined, route);
+    expect(seat?.runner().name).toBe("allowed");
+    secondUsable = false;
+    expect(seat?.move()).toBe(true);
+    expect(seat?.runner().name).toBe("replacement");
+    seat?.leave();
+    expect(seats.take(undefined, { stage })?.runner().name).toBe("wrong");
+
+    const onlyDenied = openSeats(
+      { runners: runners.slice(0, 1), limit: 1 },
+      () => true,
+      () => undefined,
+    );
+    expect(onlyDenied.take(undefined, route)).toBeUndefined();
+    expect(onlyDenied.explain(undefined, route)).toContain(
+      "dispatch.allowed_providers",
+    );
+  },
+);
+
+const opencode = (name: string, baseUrl: string, fields?: Partial<Runner>) =>
+  runner(name, {
+    kind: "opencode",
+    model: "sample/model",
+    baseUrl,
+    ...fields,
+  });
+const account = {
+  provider: "opencode",
+  name: "Shared",
+  shared: false,
+} as const;
+const other = { provider: "other", name: "Router", shared: false } as const;
+const GO = "https://opencode.ai/zen/go/v1";
+const ZEN = "https://opencode.ai/zen/v1";
+
+test.each([
+  ["opencode-go", opencode("go", GO)],
+  ["opencode-go", opencode("go-account", GO, { account })],
+  [
+    "opencode-go",
+    runner("go-claude", { baseUrl: "https://opencode.ai/zen/go" }),
+  ],
+  ["opencode", opencode("zen", ZEN)],
+  ["opencode", opencode("zen-account", ZEN, { account })],
+  ["opencode", opencode("zen-go-model", ZEN, { model: "opencode-go/model" })],
+  ["opencode", opencode("near", "https://opencode.ai/zen/gold/v1")],
+  ["openrouter", opencode("router", "https://openrouter.ai/api/v1")],
+  [
+    "openrouter",
+    opencode("router-account", "https://openrouter.ai/api/v1", {
+      account: other,
+    }),
+  ],
+  ["openscale", opencode("scale", "https://api.openscale.so/v1")],
+  ["melious", opencode("melious", "https://api.melious.ai/v1")],
+  ["other", opencode("unknown", "https://provider.example/zen/go/v1")],
+] as const)(
+  "a policy for %s permits its runner only under that name",
+  (provider, only) => {
+    expect(
+      providerRoutes({
+        repositories: { "sample/widgets": "/checkout" },
+        runners: [only],
+      }),
+    ).toMatchObject([{ repo: "sample/widgets", pickup: [provider] }]);
+    const seats = openSeats(
+      { runners: [only], limit: 1 },
+      () => true,
+      () => undefined,
+    );
+    const apart = provider === "opencode-go" ? "opencode" : "opencode-go";
+    const route = { stage: "pickup" } as const;
+    expect(
+      seats.take(undefined, { ...route, allowedProviders: [apart] }),
+    ).toBeUndefined();
+    expect(
+      seats
+        .take(undefined, { ...route, allowedProviders: [provider] })
+        ?.runner().name,
+    ).toBe(only.name);
   },
 );

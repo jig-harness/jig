@@ -1,3 +1,4 @@
+import { providerRefusalFor } from "../../packages/hub/src/program/provider-policy.ts";
 // Scope: a whole in-process Hub with one host that can join it, the governed
 // reads of one issue behind it, and what a host does with an offer.
 import { expect } from "bun:test";
@@ -91,6 +92,7 @@ export function feedOf(
 export async function openOffers({
   partition = true,
   withoutDeclines = false,
+  checkProviderPolicy = false,
   rollout,
   wrapLog,
   teamRepositories,
@@ -112,6 +114,7 @@ export async function openOffers({
   teamRepositories?: ReadonlyMap<string, string>;
   partition?: boolean;
   withoutDeclines?: boolean;
+  checkProviderPolicy?: boolean;
   /** The local recovery log as a test bends it. */
   wrapLog?: NonNullable<Parameters<typeof openHub>[2]>["wrapLog"];
   rollout?: NonNullable<Parameters<typeof openHub>[2]>["rollout"];
@@ -133,6 +136,13 @@ export async function openOffers({
     ...(dashboardApprovalHosts ? { dashboardApprovalHosts } : {}),
     ...(agentQuestions ? { agentQuestions } : {}),
     withoutDeclines,
+    ...(checkProviderPolicy
+      ? {
+          providerRefusal: (
+            ...args: Parameters<ReturnType<typeof providerRefusalFor>>
+          ) => providerRefusalFor(source)(...args),
+        }
+      : {}),
     pickupLabels: ["ready"],
     ...(wrapLog ? { wrapLog } : {}),
     repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],

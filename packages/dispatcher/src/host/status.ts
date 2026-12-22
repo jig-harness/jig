@@ -9,6 +9,7 @@ import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostPorts } from "./attempt.ts";
 import { mayAnswerLater } from "./hub.ts";
 import { pause } from "./lease.ts";
+import { providerRoutes } from "./provider-routes.ts";
 import type { Runners, Skip } from "./runners.ts";
 import { noStageSlots, type Seats } from "./seats.ts";
 
@@ -41,6 +42,9 @@ export function statusReport(
     blockedUntil: () => number | undefined;
   },
 ) {
+  const routing = budgets
+    ? { runnerProviderRoutes: providerRoutes(config) }
+    : {};
   let paused = config.isPaused();
   let skipped: readonly Skip[] = [];
   /** Why no runner takes an offer, by its work, the newest last. */
@@ -98,6 +102,7 @@ export function statusReport(
         : seats.capacity()),
       degraded: paused || skipped.length > 0,
       ...(budgets ? { accountBudgets: budgets.accounts() } : {}),
+      ...routing,
       ...(quotaBlockedUntilMs === undefined ? {} : { quotaBlockedUntilMs }),
       ...(quotaWaits.length ? { quotaWaits } : {}),
       accountWalls,

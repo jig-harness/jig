@@ -39,69 +39,26 @@ import {
   openDirectDispatch,
 } from "./hub-dispatch-fixture.ts";
 
-test("direct dispatch is claimed immediately even with the GitHub read budget exhausted", async () => {
-  // Capacity of 2: 1 read for JigBase (or JigOpenIssues) + 1 read for JigIssue #12.
-  // After seeding, 0 GitHub read budget remains.
+test("direct dispatch waits when the base provider policy cannot be refreshed", async () => {
+  // Capacity of 2: one read for JigBase and one for JigIssue.
   await using env = await openDirectDispatch({ capacity: 2 });
-  const baseRead = await env.reads.github.base(REPOSITORY);
-  expect(baseRead.ok).toBe(true);
+  expect((await env.reads.github.base(REPOSITORY)).ok).toBe(true);
   const rev = await env.seedIssue(12);
-
-  // Confirm the Hub's GitHub read budget is now completely exhausted.
-  const spentBase = await env.reads.github.base(REPOSITORY);
-  expect(spentBase).toMatchObject({
+  expect(await env.reads.github.base(REPOSITORY)).toMatchObject({
     ok: false,
     failure: { code: "budget-exhausted" },
   });
   const readsBefore = env.reads.requests.length;
-
-  // Host holds a long poll on its feed.
-  const held = env.feed.poll(null, { waitMs: 10_000 });
   const response = await env.dispatchRequest({
     expectedEvidenceRevision: rev,
     idempotencyKey: "dispatch-budget-exhausted",
   });
-  expect(response.status).toBe(200);
-  const body = (await response.json()) as {
-    kind: string;
-    payload: { requestId: string; state: string };
-  };
-  expect(body).toMatchObject({
-    kind: "request.recorded",
-    payload: {
-      requestId: expect.stringMatching(/^[a-f0-9]{32}$/),
-      state: "applied",
-    },
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({
+    payload: { code: "dependency-unavailable" },
   });
-
-  // Zero GitHub reads were spent on dispatch or waiting.
+  expect((await env.feed.poll(null)).events).toEqual([]);
   expect(env.reads.requests.length).toBe(readsBefore);
-
-  // The host receives the offer immediately and claims it.
-  const served = await held;
-  expect(served.events).toMatchObject([
-    {
-      kind: "work.offered",
-      payload: {
-        offerId: body.payload.requestId,
-        workId: WORK_ID,
-        repo: REPO,
-        actionKind: "pickup",
-        target: {
-          targetKind: "pickup",
-          itemId: "12",
-          baseSha: BASE,
-          baseBranch: "main",
-        },
-      },
-    },
-  ]);
-  expect(
-    await claim(
-      { hub: env.hub, host: env.host, scratch: env.scratch } as never,
-      served,
-    ),
-  ).toMatchObject({ ok: true });
 });
 
 test("direct dispatch of a changed issue waits for no background read", async () => {
