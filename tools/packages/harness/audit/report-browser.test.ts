@@ -24,6 +24,11 @@ import { feedbackText } from "../../../../packages/harness/src/skills/audit/repo
 import { renderReportHtml } from "../../../../packages/harness/src/skills/audit/report/html.ts";
 import { reportFingerprint } from "../../../../packages/harness/src/skills/audit/report/source.ts";
 import {
+  SCROLL_WAIT_HELPERS,
+  duringSmoothScroll,
+  scrollSettled,
+} from "./report-browser-scroll.ts";
+import {
   COMMIT,
   addedAfter,
   historyRecord,
@@ -41,7 +46,6 @@ declare const window: BrowserWindow & { copied?: string };
 declare const getComputedStyle: BrowserWindow["getComputedStyle"];
 declare const Event: BrowserWindow["Event"];
 declare const KeyboardEvent: BrowserWindow["KeyboardEvent"];
-declare const requestAnimationFrame: BrowserWindow["requestAnimationFrame"];
 
 // Solo/Lite suggested, heading to Team/Standard: R1, R2 and R4 are for now,
 // R3 and R5 (each with a lighter option) wait in the "as you grow" group.
@@ -650,53 +654,6 @@ const guideOn = (page: Page, on: boolean) =>
     on,
   );
 
-/** Wait until the page's own smooth scrolling has ended: the position holds for ten frames in a row, within five seconds. */
-const scrollSettled = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<void>((done, fail) => {
-        const until = performance.now() + 5000;
-        let last = -1;
-        let held = 0;
-        let frames = 0;
-        const frame = () => {
-          frames++;
-          held = window.scrollY === last ? held + 1 : 0;
-          last = window.scrollY;
-          if (held >= 10) done();
-          else if (performance.now() > until)
-            fail(
-              new Error(
-                `scroll did not hold for ten frames within 5s: last at ${last}, held ${held} of ${frames} frames`,
-              ),
-            );
-          else requestAnimationFrame(frame);
-        };
-        requestAnimationFrame(frame);
-      }),
-  );
-
-/**
- * Run `start`, which begins one of the page's smooth scrolls, then `then` in the
- * frame where that scroll is seen still moving (the position changed over each
- * of the last two frames), all inside the page so no test-driver round trip can
- * let the scroll end first. Fails when no scroll is seen moving within five seconds.
- */
-const duringSmoothScroll = (page: Page, start: string, then: string) =>
-  page.evaluate(`new Promise((done, fail) => {
-    const until = performance.now() + 5000;
-    let before = window.scrollY, last = before;
-    ${start};
-    const frame = () => {
-      const y = window.scrollY;
-      if (last !== before && y !== last) { ${then}; done(); return; }
-      before = last; last = y;
-      if (performance.now() > until) fail(new Error("no smooth scroll seen moving within 5s, at " + y));
-      else requestAnimationFrame(frame);
-    };
-    requestAnimationFrame(frame);
-  })`);
-
 describe("the guide", () => {
   run("is hidden from the report and opens as its own view", async () => {
     const { page, requests } = await open(true);
@@ -1037,12 +994,13 @@ describe("the guide", () => {
         if (links.length < 2) throw new Error('two distinct links needed');
         const count = 25;
         const stale = [];
+        ${SCROLL_WAIT_HELPERS}
         for (let i = 0; i < count; i++) {
           stale[i] = 100 + i;
           const moved = new Promise((r) => addEventListener('hashchange', r, { once: true }));
           links[i % links.length].click();
           await moved;
-          window.scrollTo({ top: stale[i], left: 0, behavior: 'instant' });
+          await settleAt(stale[i]);
         }
         // Wait for the last entry's initial offset to commit to history.state.
         const deadline = Date.now() + 2000;
@@ -1063,6 +1021,7 @@ describe("the guide", () => {
           window.scrollTo({ top: y, left: 0, behavior: 'instant' });
           history.back();
           await moved;
+          await waitJumpSettled();
         }
         const forwardStateY = [];
         const restored = [];
@@ -1071,7 +1030,7 @@ describe("the guide", () => {
           history.forward();
           await moved;
           forwardStateY.push(history.state && history.state.y);
-          await new Promise((r) => requestAnimationFrame(r));
+          await waitJumpSettled();
           restored.push(window.scrollY);
         }
         window.__holdSaveTimer = false;
@@ -1089,6 +1048,7 @@ describe("the guide", () => {
       expect(out.restored).toEqual(out.expected);
       await ctx.close();
     },
+    30_000,
   );
 
   run(
