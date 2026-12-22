@@ -1,17 +1,22 @@
-import { Database } from "bun:sqlite";
+import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { setImmediate } from "node:timers/promises";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import type { SQL } from "drizzle-orm/sql";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { storageFailure } from "./connection.ts";
 import { feedOperations } from "./feed.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { keepStatements } from "./statements.ts";
-import { workItemOperations } from "./work-items.ts";
+import { workItemOperations, type WorkItems } from "./work-items.ts";
+import { sliceWorkRead, type WorkReadRows } from "./work-read-rows.ts";
 
 type KeepDerived = Parameters<typeof feedOperations>[1];
 type ReadStorage = ReturnType<typeof workItemOperations> &
   Omit<ReturnType<typeof feedOperations>, "keepSnapshot"> &
   Omit<ReturnType<typeof operatorOperations>, "resolveEffect">;
+
+const dialect = new SQLiteSyncDialect();
 
 /** Leave time for listeners between groups of synchronous SQLite operations. */
 function readTurn(nextTurn: () => Promise<void>, signal?: AbortSignal) {
@@ -56,6 +61,12 @@ export function viewerRead(
         .query("SELECT generation FROM instance_root WHERE singleton=1")
         .get();
       const db = drizzle(reader);
+      const readRows: WorkReadRows = <Row>(query: SQL) => {
+        const { sql, params } = dialect.sqlToQuery(query);
+        return reader
+          .query<Row, SQLQueryBindings[]>(sql)
+          .iterate(...(params as SQLQueryBindings[]));
+      };
       const now = () => nowMs;
       const { keepSnapshot: _keep, ...feed } = feedOperations(db, keep);
       const { resolveEffect: _resolve, ...operator } = operatorOperations(
@@ -66,7 +77,7 @@ export function viewerRead(
       const turn = readTurn(nextTurn, signal);
       await turn(true);
       return await run(
-        { ...workItemOperations(db, now), ...feed, ...operator },
+        { ...workItemOperations(db, now, readRows), ...feed, ...operator },
         turn,
       );
     } catch (error) {
@@ -80,19 +91,18 @@ export async function scanWork(
   storage: Pick<ReadStorage, "prepareWorkItems">,
   turn: ReadTurn,
   args: Parameters<ReadStorage["prepareWorkItems"]>,
-  visit: (
-    items: ReturnType<ReturnType<ReadStorage["prepareWorkItems"]>["items"]>,
-    links: ReturnType<ReturnType<ReadStorage["prepareWorkItems"]>["links"]>,
-  ) => void,
+  visit: (items: WorkItems["items"], links: WorkItems["links"]) => void,
 ) {
   const found = storage.prepareWorkItems(...args);
   if (!found.count) return found.fields;
   await turn(true);
   const records = found.records();
   await turn(true);
-  const managed = found.publications();
+  const publications = found.publications();
+  const managed = publications && (await sliceWorkRead(publications, turn));
   await turn(true);
-  const links = found.links(managed);
+  const linked = found.links(managed);
+  const links = linked && (await sliceWorkRead(linked, turn));
   for (let start = 0; start < found.count; start += 4) {
     await turn();
     visit(found.items(start, start + 4, managed, records), links);

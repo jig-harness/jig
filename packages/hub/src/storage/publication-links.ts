@@ -1,5 +1,4 @@
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "./connection.ts";
 import {
   type AgentRun,
   agentRunFields,
@@ -12,6 +11,7 @@ import {
 import { parseStoredJson } from "./records.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
+import type { WorkReadRows } from "./work-read-rows.ts";
 
 type Link = {
   readonly peer: SourceItemRef;
@@ -53,9 +53,14 @@ function pullIdOf(row: LinkRow): string | undefined {
 /** Managed edges in the same order as the single-item read. Match incoming
  * publication against the requested pull's forge and repository as well as
  * its number. The same number may exist in several repositories. */
-export function publicationLinks(db: Queries, workIds: readonly string[]) {
+export type PublicationLinks = ReadonlyMap<string, readonly Link[]>;
+
+export function* publicationLinks(
+  readRows: WorkReadRows,
+  workIds: readonly string[],
+): Generator<void, PublicationLinks> {
   const requested = workIds.map((id) => [id, ...id.split(":")]);
-  const rows = db.all<LinkRow>(sql`WITH requested AS MATERIALIZED (
+  const rows = readRows<LinkRow>(sql`WITH requested AS MATERIALIZED (
       SELECT json_extract(value,'$[0]') AS id,json_extract(value,'$[1]') AS kind,
         json_extract(value,'$[2]') AS forge,json_extract(value,'$[3]') AS repo,
         json_extract(value,'$[4]') AS number FROM json_each(${JSON.stringify(requested)})
@@ -103,6 +108,7 @@ export function publicationLinks(db: Queries, workIds: readonly string[]) {
     ORDER BY taken_order,taken_p,taken_item,work_id,attempt_no`);
   const byWork = new Map<string, Link[]>();
   for (const row of rows) {
+    yield;
     const pullId = pullIdOf(row);
     if (!pullId || !row.repo || !sourceItemOf(pullId)) continue;
     const peer = sourceItemOf(

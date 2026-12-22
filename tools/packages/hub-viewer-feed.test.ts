@@ -788,10 +788,15 @@ test("a large change comes in parts of one moment and survives a restart between
   expect(await secondOf(oldest)).toEqual(gone);
   const [kept = first] = newer;
   expect((await secondOf(kept)).status).toBe(200);
-  // Nor is a part sent once the feed cannot tell what moved since.
-  storeWork(hub, (db) =>
-    db.run("UPDATE recovery_position SET serial=serial+20001"),
-  );
+  // Expire the feed inside the read so the artificial serial does not race
+  // the coordinator's independent proof or a background decision.
+  const workLeftSince = hub.hub.workLeftSince;
+  hub.hub.workLeftSince = (...args) => {
+    storeWork(hub, (db) =>
+      db.run("UPDATE recovery_position SET serial=serial+20001"),
+    );
+    return workLeftSince(...args);
+  };
   expect(await secondOf(kept)).toEqual(gone);
 });
 
