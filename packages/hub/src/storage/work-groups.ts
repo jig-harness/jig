@@ -271,7 +271,6 @@ function* putPulls(
   mine: boolean,
   ownership: ReturnType<typeof workOwnership>,
   pulls: Map<string, Ref>,
-  hasOpenPull: Set<string>,
   representedByPull: Set<string>,
 ) {
   for (const pull of pullRefs) {
@@ -287,15 +286,14 @@ function* putPulls(
       ownership,
     );
     const selected =
-      !mine ||
-      raisedForMe ||
-      ownership.isMine(repo, source, author, true) ||
-      assignees.some((login) => ownership.isMine(repo, source, login, true));
-    if (selected && repositories.includes(repo)) pulls.set(workId, pull);
-    for (const id of issues.keys()) {
-      hasOpenPull.add(id);
-      if (selected) representedByPull.add(id);
-    }
+      repositories.includes(repo) &&
+      (!mine ||
+        raisedForMe ||
+        ownership.isMine(repo, source, author, true) ||
+        assignees.some((login) => ownership.isMine(repo, source, login, true)));
+    if (!selected) continue;
+    pulls.set(workId, pull);
+    for (const id of issues) representedByPull.add(id);
   }
 }
 
@@ -304,12 +302,12 @@ function putIssue(
   mine: boolean,
   ownership: ReturnType<typeof workOwnership>,
   byId: ReadonlyMap<string, Recorded>,
-  hasOpenPull: ReadonlySet<string>,
+  representedByPull: ReadonlySet<string>,
   active: Map<string, Ref>,
   queue: Map<string, Ref>,
 ): void {
   const { workId, workflow, assignee, assignee_id } = ref;
-  if (hasOpenPull.has(workId)) return;
+  if (representedByPull.has(workId)) return;
   const source = ref.partition.slice("tracker:".length);
   const people = readPeople(ref.people);
   const ownAssignee = mine
@@ -408,7 +406,6 @@ export function* readWorkGroups(
   const pulls = new Map<string, Ref>();
   const queue = new Map<string, Ref>();
   const representedByPull = new Set<string>();
-  const hasOpenPull = new Set<string>();
   const groupOf = (workId: string): WorkGroup =>
     pulls.has(workId)
       ? "pulls"
@@ -480,7 +477,6 @@ export function* readWorkGroups(
     mine,
     ownership,
     pulls,
-    hasOpenPull,
     representedByPull,
   );
 
@@ -507,7 +503,7 @@ export function* readWorkGroups(
     ...legacy.filter(({ repo }) => repositories.includes(repo)),
   ]) {
     yield;
-    putIssue(ref, mine, ownership, byId, hasOpenPull, active, queue);
+    putIssue(ref, mine, ownership, byId, representedByPull, active, queue);
   }
   return result();
 }

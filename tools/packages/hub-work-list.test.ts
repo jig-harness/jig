@@ -26,6 +26,7 @@ import {
   keepPull,
   openWork,
   PULL,
+  SECRETS,
   storeWork,
 } from "./hub-work-fixture.ts";
 
@@ -533,4 +534,42 @@ test("Mine groups assigned work, dispatch and its pull requests within the grant
   expect((await listed(hub, { filter: { group: "queue" } })).ids).toEqual([
     at(41),
   ]);
+});
+
+test("an issue stays in Work when its linked pull request is outside the chosen view", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  await hub.admin.allowViewer({
+    ...terms,
+    repositories: ["sample/widgets", "sample/secrets"],
+    workIdentities: [{ source: FORGE, id: "alice" }],
+  });
+  const teammateIssue = at(55);
+  const crossRepositoryIssue = at(56);
+  for (const id of [teammateIssue, crossRepositoryIssue]) {
+    await keepIssue(hub, id, now, {
+      assignee: "alice",
+      workflowState: "in-progress",
+    });
+  }
+  await keepPull(hub, now, undefined, {
+    facts: { author: "teammate", prNumber: 8 },
+    closes: [teammateIssue],
+  });
+  await keepPull(hub, now, undefined, {
+    facts: { author: "alice", prNumber: 9 },
+    repository: SECRETS,
+    closes: [crossRepositoryIssue],
+  });
+  expect((await listed(hub, { filter: { group: "active" } })).ids).toEqual([
+    teammateIssue,
+  ]);
+  expect(
+    (
+      await listed(hub, {
+        filter: { group: "active", repoIds: ["sample/widgets"] },
+      })
+    ).ids,
+  ).toEqual([teammateIssue, crossRepositoryIssue]);
 });
