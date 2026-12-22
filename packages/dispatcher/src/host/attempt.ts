@@ -822,8 +822,7 @@ export function hostAttempts(
       return "refused-before-launch";
     }
     const workspace: Workspace = workspaceOf(offer, grant);
-    const { commit, base, undoClaim } = assignment;
-    const hostStopped = () => undoClaim && signal.reason === "host-shutdown";
+    const { commit, base } = assignment;
     await workspace.create({ sha: commit, base }, signal);
     let reads = 0;
     const read = async (timeoutMs: number, isRunning = false) => {
@@ -843,9 +842,7 @@ export function hostAttempts(
       beforeHandOver,
     }).catch(async (error: unknown) => {
       if (error !== prevented) {
-        await undoClaim?.(signal, undefined, lease.live);
-        if (hostStopped() && error instanceof ProgramFailed && !freeEnd(error))
-          throw new IssueIneligible(error.message);
+        await assignment.undoClaim?.(signal, undefined, lease.live);
         throw error;
       }
       if (refusal) await refusal();
@@ -853,9 +850,11 @@ export function hostAttempts(
       return undefined;
     });
     if (!started) {
-      await undoClaim?.(signal, undefined, lease.live);
+      await assignment.undoClaim?.(signal, undefined, lease.live);
       // Only the Hub knows whether a launch was admitted, and then it counts.
-      return hostStopped() ? "source-ineligible" : "refused-before-launch";
+      return assignment.undoClaim && signal.reason === "host-shutdown"
+        ? "source-ineligible"
+        : "refused-before-launch";
     }
     const { session, order, runId, mismatch } = started;
     const runner = seat.runner();
@@ -898,7 +897,7 @@ export function hostAttempts(
         ...executionDetails(hub, order.payload.execution, exitCode, elapsedMs),
       },
       lease,
-      undoClaim,
+      assignment.undoClaim,
     );
   }
 

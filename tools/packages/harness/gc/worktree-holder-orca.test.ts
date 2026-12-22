@@ -141,7 +141,7 @@ describe.skipIf(
     keptReason(f, SHELL_PID + 1);
   }, 60_000);
 
-  test("every shell is named when several hold the worktree", () => {
+  test("both shells are named when two hold the worktree", () => {
     const f = setup();
     const other = SHELL_PID + 1;
     processes(f, [HOST, SHELL, { ...SHELL, pid: other, args: "-bash" }]);
