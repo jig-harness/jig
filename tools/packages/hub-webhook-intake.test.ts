@@ -798,3 +798,23 @@ test("a storage that breaks is reported without its message", async () => {
     },
   ]);
 });
+
+test("a signed branch push is recorded once and does not enqueue a pull read by itself", async () => {
+  await using hub = await openIntake();
+  const push = githubDelivery({
+    repository: repository(),
+    ref: "refs/heads/main",
+    before: BASE,
+    after: HEAD,
+    deleted: false,
+  });
+  expect(replied(await hub.send("github", push))).toMatchObject({
+    status: 202,
+  });
+  expect(replied(await hub.send("github", push))).toMatchObject({
+    status: 200,
+  });
+  const { deliveries, fences } = written(hub.db);
+  expect(deliveries).toHaveLength(1);
+  expect(fences).toEqual([]);
+});

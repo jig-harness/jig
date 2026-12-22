@@ -186,7 +186,13 @@ function recordedVerdict(
     !verdict ||
     typeof verdict !== "object"
   )
-    return { reasons: ["evidence"], checks: null };
+    return {
+      reasons:
+        item.mergeableState === "dirty"
+          ? ["conflict", "evidence"]
+          : ["evidence"],
+      checks: null,
+    };
   const { reasons, checks } = verdict as PullJudgment;
   return {
     checkedAtMs: event.occurredAtMs,

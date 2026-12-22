@@ -5,6 +5,10 @@
 // itself, and a stop ends them all between two steps.
 import type { HubClock } from "../core/clock.ts";
 import { inventoryTarget, trackerPartition } from "../storage/index.ts";
+import {
+  type MergeabilityOptions,
+  watchBaseMergeability,
+} from "./base-mergeability.ts";
 import type { ConfiguredSource, ScanTarget } from "./bound-scope.ts";
 import { faultKind, type OnDefect } from "./defect.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
@@ -32,6 +36,7 @@ export interface ScheduleOptions extends WorkNotice {
   /** Lists the open issues of a Linear team, when a source is one. */
   readonly linearLister?: IssueLister;
   readonly pulls?: IssueLister;
+  readonly mergeability?: MergeabilityOptions;
   /** Refreshes each GitHub repository's visual icon when unseen or moved. */
   readonly icons?: IssueLister | undefined;
   /** Let each held dependency try its recovery check, if that is due. */
@@ -280,6 +285,13 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
         ? [
             listLoop(source, options.lister, LIST_MS),
             listLoop(source, options.pulls, PULL_MS),
+            options.mergeability &&
+              watchBaseMergeability(options.mergeability, {
+                partition: subjectPartition(subject),
+                repositoryId: subject.repoId,
+                bound: () => !unbound.has(source),
+                signal,
+              }),
             listLoop(source, options.icons, LIST_MS),
           ]
         : [listLoop(source, options.linearLister, LIST_MS)]),

@@ -1,3 +1,4 @@
+import { watchBaseMergeability } from "../base-mergeability.ts";
 import { expect, test } from "bun:test";
 import {
   createScriptedClock,
@@ -259,5 +260,77 @@ test("a listing that stopped waits for the hold its source named, for an hour at
     await clock.advance(next * MINUTE_MS);
     expect(times("list busy")).toEqual([0, next * MINUTE_MS]);
     await schedule[Symbol.asyncDispose]();
+  }
+});
+
+test("nearby branch changes share one read of 20 pulls and unknown has two retries", async () => {
+  const clock = createScriptedClock();
+  const controller = new AbortController();
+  const partition = "repo";
+  let revision = 0;
+  let unknown = false;
+  const calls: number[][] = [];
+  const pulls = Array.from({ length: 20 }, (_, index) => ({
+    partition,
+    target: String(index + 1),
+    number: index + 1,
+    watermark: 1,
+  }));
+  const watching = watchBaseMergeability(
+    {
+      clock,
+      storage: {
+        baseMoveRevision: () => revision,
+        captureMergeability: () => pulls,
+        recordMergeability: () => ({ ok: true, changed: false }),
+      },
+      reader: {
+        async readMergeability(_repository, numbers) {
+          calls.push([...numbers]);
+          return {
+            ok: true,
+            value: numbers.map((number) => ({
+              number,
+              base: "a".repeat(40),
+              head: "b".repeat(40),
+              ref: "main",
+              state: unknown ? "unknown" : "clean",
+            })),
+          };
+        },
+      },
+      onDefect: (defect) => {
+        throw new Error(JSON.stringify(defect));
+      },
+    },
+    {
+      partition,
+      repositoryId: "1001",
+      bound: () => true,
+      signal: controller.signal,
+    },
+  );
+  try {
+    await clock.advance(0);
+    expect(calls).toHaveLength(1);
+    unknown = true;
+    revision += 1;
+    await clock.advance(5_000);
+    revision += 1;
+    await clock.advance(5_000);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual(pulls.map(({ number }) => number));
+    await clock.advance(5_000);
+    expect(calls).toHaveLength(3);
+    await clock.advance(15_000);
+    expect(calls).toHaveLength(4);
+    await clock.advance(89_999);
+    expect(calls).toHaveLength(4);
+    unknown = false;
+    await clock.advance(1);
+    expect(calls).toHaveLength(5);
+  } finally {
+    controller.abort();
+    await watching;
   }
 });

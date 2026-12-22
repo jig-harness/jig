@@ -1,3 +1,5 @@
+import { latestWatermark } from "./source-fence.ts";
+import { invalidateBase, oldBaseAfterMove } from "./base-mergeability.ts";
 // Scope: governed reads and their gaps. A read names the fence it started
 // from, so a delivery that landed meanwhile refuses it instead of being
 // certified by an older answer.
@@ -62,6 +64,8 @@ import {
   type SourcePosition,
 } from "./source.ts";
 
+export { latestWatermark } from "./source-fence.ts";
+
 const MAX_READS = 100;
 
 function invalid(reason: string): never {
@@ -73,18 +77,6 @@ function checkedTarget(input: SourceTarget): SourceTarget {
     partition: checkSourcePartition(input.partition),
     target: identifier(input.target),
   };
-}
-
-/** The target's newest watermark, or 0 when nothing was ever recorded. */
-export function latestWatermark(
-  db: Queries,
-  { partition, target }: SourceTarget,
-): number {
-  const fence = first<{ latest: bigint }>(
-    db,
-    sql`SELECT latest FROM source_fence WHERE p=${partition} AND target=${target}`,
-  );
-  return fence ? storedInteger(fence.latest, "source_fence.latest", 1) : 0;
 }
 
 /** Check a capture a caller hands back with its write. */
@@ -318,6 +310,10 @@ function commitRead(
 ) {
   const { captured, coverage, reads, links = [], sourceUpdatedAtMs } = input;
   const { partition, target, watermark } = captured;
+  const previous =
+    reads[0]?.kind === "forge" && reads[0].observation.state === "merged"
+      ? readRow(tx, partition, target)
+      : undefined;
   const sourceRevision = allocateRevision(tx, input, entities);
   const answers = keepAnswers(tx, input, sourceRevision);
   const { kind, observedAtMs, factFamilies, delta } = confirmationOf(
@@ -357,6 +353,16 @@ function commitRead(
     },
     links,
   );
+  const forge = reads[0]?.kind === "forge" ? reads[0].observation : undefined;
+  const landed = forge?.landed;
+  const ref = forge?.approvalEvidence?.baseRef;
+  if (
+    forge?.state === "merged" &&
+    landed &&
+    ref &&
+    previous?.columns.source_state === "open"
+  )
+    invalidateBase(tx, partition, { ref, sha: landed.afterSha }, observedAtMs);
   recordPullReadiness(tx, input, now);
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
@@ -577,6 +583,21 @@ export function sourceReadOperations<Result>(
         (tx) => {
           if (latestWatermark(tx, read.captured) !== read.captured.watermark)
             return refuse("stale-evidence");
+          const answer = read.reads[0];
+          if (answer?.kind === "forge" && answer.observation.state === "open") {
+            const { baseSha, approvalEvidence } = answer.observation;
+            if (
+              baseSha &&
+              approvalEvidence &&
+              oldBaseAfterMove(
+                tx,
+                read.captured,
+                approvalEvidence.baseRef,
+                baseSha,
+              )
+            )
+              return refuse("stale-evidence");
+          }
           if (answeredBefore(tx, read) || overtakenReadiness(tx, read))
             return refuse("stale-evidence");
           commitRead(tx, read, entities, now);
@@ -635,7 +656,10 @@ export function sourceReadOperations<Result>(
                 SELECT s.target,s.latest,e.body AS gap,e.occurred_ms AS attempted_ms,
                   MAX(s.confirmed,COALESCE(json_extract(e.body,'$.watermark'),0)) AS seen
                 FROM stale AS s LEFT JOIN event_record AS e
-                  ON e.p=${p} AND e.entity=s.target AND ${openGap("e")}),
+                  ON e.p=${p} AND e.entity=s.target AND ${openGap("e")}
+                WHERE EXISTS (SELECT 1 FROM invalidation AS k
+                  WHERE k.p=${p} AND k.target=s.target AND k.watermark>s.confirmed
+                    AND json_extract(k.delta,'$.kind') IS NOT 'mergeability')),
               due AS (
                 SELECT target,seen,CASE WHEN seen<latest THEN NULL ELSE gap END AS gap,
                   CASE WHEN seen<latest THEN NULL ELSE attempted_ms END AS attempted_ms

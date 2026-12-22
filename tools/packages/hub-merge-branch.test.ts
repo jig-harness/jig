@@ -1,8 +1,10 @@
+import { ask, frame } from "./hub-viewer-requests.ts";
 // Scope: one merge at a time per base branch, and what frees a branch.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { openWork } from "./hub-work-fixture.ts";
+import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import {
   BASE,
   EVIDENCE,
@@ -178,4 +180,112 @@ test("an uncertain merge blocks only its base and the next press needs the new c
     waitsFor: ["evidence"],
   });
   expect((await buttonAt("e".repeat(40)))?.button).toBe("merge");
+});
+
+test("a base push withdraws old merge evidence before the next read", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers } = await configuredPublisher(scratch, hub);
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), { paths: ["widget.ts"] });
+  await keep(hub, scratch.clock.now(), {
+    prNumber: 8,
+    ref: "release",
+    paths: ["widget.ts"],
+  });
+  const control = await firstControl(hub, headers);
+  expect(control.button).toBe("merge");
+  const partition = repoPartition("github.com", "1001");
+  const row = async () => {
+    const snapshot = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      headers,
+      frame("viewer.snapshot", { views: ["work"] }),
+    );
+    expect(snapshot.status).toBe(200);
+    const { rows } = snapshot.payload as unknown as {
+      rows: { workId: string }[];
+    };
+    return rows.find(({ workId }) => workId === "pull:github.com:1001:7");
+  };
+  expect(await row()).toMatchObject({
+    mergeableState: "clean",
+    mergeReadiness: "ready",
+  });
+  const [before] = hub.hub.captureMergeability(partition, 0);
+  assert(before);
+  const delivery = {
+    partition,
+    target: '["base","main"]',
+    authenticatedIdentity: "base-push",
+    bodyDigest: `sha256:${"f".repeat(64)}`,
+    receivedAtMs: scratch.clock.now(),
+    baseMove: { ref: "main", sha: "c".repeat(40) },
+    baseOnly: true,
+  };
+  expect(await hub.hub.recordWebhookDelivery(delivery)).toMatchObject({
+    ok: true,
+  });
+  expect(await row()).toMatchObject({
+    mergeableState: "unknown",
+    mergeReadiness: "checking",
+  });
+  const answer = {
+    number: 7,
+    base: BASE,
+    head: "a".repeat(40),
+    ref: "main",
+    state: "clean",
+  };
+  expect(
+    await hub.hub.recordMergeability(partition, [{ ...before, answer }]),
+  ).toMatchObject({ ok: true, changed: false });
+  expect(await row()).toMatchObject({
+    mergeableState: "unknown",
+    mergeReadiness: "checking",
+  });
+  const after = await firstControl(hub, headers);
+  expect(after.button).toBe("none");
+  const press = await browserPost(
+    hub,
+    headers,
+    "wish",
+    wish(control.evidenceRevision),
+  );
+  expect(press).toMatchObject({
+    status: 409,
+    payload: { code: "stale-revision" },
+  });
+  expect(
+    (await show(hub, headers, ["pull:github.com:1001:8"])).items[0]?.button,
+  ).toBe("merge");
+
+  const [fresh] = hub.hub.captureMergeability(partition, 0);
+  assert(fresh);
+  expect(
+    await hub.hub.recordMergeability(partition, [
+      {
+        ...fresh,
+        answer: { ...answer, base: delivery.baseMove.sha, state: "dirty" },
+      },
+    ]),
+  ).toMatchObject({ ok: true, changed: true });
+  expect(await row()).toMatchObject({
+    mergeableState: "dirty",
+    mergeReadiness: "blocked",
+  });
+
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), {
+    base: delivery.baseMove.sha,
+    paths: ["widget.ts"],
+  });
+  expect((await firstControl(hub, headers)).button).toBe("merge");
+  expect(await hub.hub.recordWebhookDelivery(delivery)).toMatchObject({
+    ok: true,
+    changed: false,
+  });
+  expect((await firstControl(hub, headers)).button).toBe("merge");
 });

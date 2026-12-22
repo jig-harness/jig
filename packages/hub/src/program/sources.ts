@@ -899,6 +899,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ...(lister ? { lister } : {}),
         ...(linearLister ? { linearLister } : {}),
         ...(pulls ? { pulls } : {}),
+        ...(githubReader
+          ? { mergeability: { storage, reader: githubReader, clock, onDefect } }
+          : {}),
         icons: repoIcons?.lister,
         recover,
       });

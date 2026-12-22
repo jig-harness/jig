@@ -1,3 +1,5 @@
+import { invalidateBase } from "./base-mergeability.ts";
+import { sourceItemOf } from "./work-id.ts";
 import type {
   PublisherMergeReply,
   PublisherMergeRequest,
@@ -633,8 +635,11 @@ export function mergePublisherOperations(
         return changed;
       });
     },
-    publisherMerge(request: Request, context: Omit<Context, "epoch">) {
-      return mutate("work", ["directory"], (db): Result => {
+    async publisherMerge(request: Request, context: Omit<Context, "epoch">) {
+      let movement:
+        | { partition: string; ref: string; sha: string; at: number }
+        | undefined;
+      const decision = await mutate("work", ["directory"], (db): Result => {
         const caller = decidedNow(context.caller, now);
         if (!checkedGenerationAndGrant(db, caller))
           return refuse("grant-stale");
@@ -643,8 +648,25 @@ export function mergePublisherOperations(
         const stored = wishByRequest(db, request.requestId);
         if (!stored || !caller.repositories.includes(stored.repoId))
           return refuse("not-found");
-        if (request.step === "settle")
-          return settle(db, stored, request, caller, epoch);
+        if (request.step === "settle") {
+          const result = settle(db, stored, request, caller, epoch);
+          const source = sourceItemOf(stored.pullId);
+          if (
+            result.ok &&
+            source &&
+            request.outcome.kind === "merged" &&
+            (result.changed ||
+              (stored.wish.stage === "merged" &&
+                stored.wish.mergeCommitSha === request.outcome.mergeCommitSha))
+          )
+            movement = {
+              partition: source.partition,
+              ref: stored.baseRef,
+              sha: request.outcome.mergeCommitSha,
+              at: caller.nowMs,
+            };
+          return result;
+        }
         if (request.step === "waiting")
           return noteWait(db, stored, request.reason, caller, epoch);
         if (quarantined(db, caller.nowMs)) return refuse("quarantine-active");
@@ -664,6 +686,16 @@ export function mergePublisherOperations(
         }
         return decideSend(db, request, stored, { ...context, caller, epoch });
       });
+      // Work and source decisions have separate recovery partitions. The
+      // settled wish already fences another merge if this second write stalls.
+      if (movement) {
+        const { partition, at, ...move } = movement;
+        const invalidated = await mutate(partition, [], (db) =>
+          invalidateBase(db, partition, move, at) ? changed : unchanged,
+        );
+        if (!invalidated.ok) return invalidated;
+      }
+      return decision;
     },
   };
 }

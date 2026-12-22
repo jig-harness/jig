@@ -1,3 +1,4 @@
+import type { MergeabilityAnswer } from "../storage/base-mergeability.ts";
 import type { AllowedProviders } from "@jig/protocol/contract";
 import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 import type { ListedIssue } from "../storage/source-listing.ts";
@@ -77,6 +78,11 @@ export interface GithubReader extends SourceReader {
     targets: readonly SourceTarget[],
     signal?: AbortSignal,
   ): Promise<readonly ReadOutcome<TargetAnswer>[]>;
+  readMergeability(
+    repositoryId: string,
+    numbers: readonly number[],
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<readonly (MergeabilityAnswer | "closed" | null)[]>>;
   openIssues(
     repositoryId: string,
     cursor: string | null,

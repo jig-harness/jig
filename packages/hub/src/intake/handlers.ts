@@ -112,7 +112,7 @@ async function keep(
 /** Keep one obligation, then tell the work partition. */
 async function record(
   options: WebhookHandlerOptions,
-  { target, identity }: DeliveredItem,
+  { target, identity, baseMove, baseOnly }: DeliveredItem,
   bodyDigest: string,
   { deliveryHint, signal }: HubRequest,
   label: string | undefined,
@@ -123,6 +123,8 @@ async function record(
     bodyDigest,
     ...(deliveryHint === undefined ? {} : { providerDeliveryId: deliveryHint }),
     receivedAtMs: options.nowMs(),
+    ...(baseMove ? { baseMove } : {}),
+    ...(baseOnly ? { baseOnly } : {}),
   });
   if (kept === "recorded" && label !== undefined)
     options.onLabel?.(target, label);

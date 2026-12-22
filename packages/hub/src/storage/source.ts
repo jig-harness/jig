@@ -1,3 +1,4 @@
+import { addInvalidation } from "./source-fence.ts";
 import {
   type CiObservation,
   type ForgeObservation,
@@ -33,6 +34,7 @@ import { checkReported } from "./measurement/checks.ts";
 import { recordProvenance } from "./source-events.ts";
 import { readsClosed, reportedFamilies } from "./source-facts.ts";
 import type { SourceCoverage, SourceTrust } from "./source-model.ts";
+import { type BaseMove, invalidateBase } from "./base-mergeability.ts";
 import { projectObservation, retireJudgments } from "./source-projection.ts";
 
 interface SourceObservationFields {
@@ -79,6 +81,8 @@ function sourceCoverage(coverage: unknown): SourceCoverage {
 }
 
 /** One observation accepted at a new source revision. */
+export { addInvalidation } from "./source-fence.ts";
+
 export interface RecordedObservation {
   readonly partition: string;
   readonly target: string;
@@ -98,6 +102,8 @@ export interface WebhookDelivery {
   readonly bodyDigest: string;
   readonly providerDeliveryId?: string;
   readonly receivedAtMs: number;
+  readonly baseMove?: BaseMove;
+  readonly baseOnly?: boolean;
 }
 
 function ciEntities(observation: CiObservation) {
@@ -149,27 +155,6 @@ export function sourceKeys(input: SourceObservation): {
       };
     }
   }
-}
-
-export function addInvalidation(
-  tx: Queries,
-  partition: string,
-  target: string,
-  delta: string,
-) {
-  const prior = first<{ latest: bigint }>(
-    tx,
-    sql`SELECT latest FROM source_fence WHERE p=${partition} AND target=${target}`,
-  );
-  const previous = prior
-    ? storedInteger(prior.latest, "source_fence.latest", 1)
-    : 0;
-  const watermark = storedInteger(previous + 1, "next source watermark", 1);
-  tx.run(sql`INSERT INTO source_fence (p,target,latest) VALUES (${partition},${target},${watermark})
-    ON CONFLICT(p,target) DO UPDATE SET latest=excluded.latest`);
-  tx.run(
-    sql`INSERT INTO invalidation (p,target,watermark,delta) VALUES (${partition},${target},${watermark},${delta})`,
-  );
 }
 
 export function checkSourcePartition(partition: string): string {
@@ -919,8 +904,11 @@ export function sourceOperations<Result>(
           kind: "delivery",
           entity: identity,
         });
-        for (const due of [target, ...retireJudgments(tx, partition, target)])
-          addInvalidation(tx, partition, due, delta);
+        if (input.baseMove)
+          invalidateBase(tx, partition, input.baseMove, input.receivedAtMs);
+        if (!input.baseOnly)
+          for (const due of [target, ...retireJudgments(tx, partition, target)])
+            addInvalidation(tx, partition, due, delta);
         return changed;
       });
     },

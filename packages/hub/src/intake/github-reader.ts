@@ -11,6 +11,7 @@ import {
   rememberComparison,
   TREE_OPERATION,
 } from "./github-changed-files.ts";
+import { readBaseMergeability } from "./github-base-mergeability.ts";
 import { ok } from "../core/outcome.ts";
 import {
   BATCH_RETRY,
@@ -37,6 +38,7 @@ import {
   issuePolicyRef,
   locateHoldLabels,
   readBase,
+  visibleRepository,
 } from "./github-base.ts";
 import {
   createPrioritiesCache,
@@ -101,7 +103,6 @@ import {
   type PageReader,
   type PageRequest,
   type ReadOutcome,
-  type SourceAnswer,
   type SourcePage,
   startRead,
   type TargetAnswer,
@@ -113,7 +114,7 @@ import {
   scopeNamespace,
   targetNamespace,
 } from "./targets.ts";
-import { commitSha, itemNumber, type Json, stableId } from "./values.ts";
+import { commitSha, itemNumber, type Json } from "./values.ts";
 
 export type {
   GithubReader,
@@ -137,21 +138,6 @@ type Found = {
 };
 type Located = Found | Extract<TargetAnswer, { readonly kind: "absent" }>;
 
-/** The expected repository in an answer. A missing one, another repository
- * under the same name, or the same repository under another owner (it was
- * transferred) means the expected one is not visible. */
-function visible(
-  answer: SourceAnswer,
-  repository: GithubRepository,
-): Json | undefined {
-  const found = object(object(answer.data)?.repository);
-  return found &&
-    stableId(found.databaseId) === repository.repositoryId &&
-    stableId(object(found.owner)?.databaseId) === repository.ownerId
-    ? found
-    : undefined;
-}
-
 /** Where an answer holds one item, and the ID it must carry there. */
 interface Sought {
   readonly field: "pullRequest" | "issue" | "object";
@@ -172,7 +158,7 @@ function locate(
   repository: GithubRepository,
   { field, id, value }: Sought,
 ): ReadOutcome<Located> {
-  const enclosing = visible(answer, repository);
+  const enclosing = visibleRepository(answer, repository);
   if (!enclosing) return unread("not-visible");
   // GitHub reports a file that the commit does not hold as an error. That is a
   // whole answer: the base has no policy of its own.
@@ -720,7 +706,7 @@ async function listItems(
   const variables = { ...address(repository), cursor };
   const answer = await pages.page({ operation, query, variables });
   if (!answer.ok) return answer;
-  const enclosing = visible(answer.value, repository);
+  const enclosing = visibleRepository(answer.value, repository);
   if (!enclosing) return unread("not-visible");
   const list = enclosing[field];
   const next = nextCursor(list);
@@ -753,7 +739,7 @@ async function listOpenIssues(
     },
   });
   if (!answer.ok) return answer;
-  const enclosing = visible(answer.value, repository);
+  const enclosing = visibleRepository(answer.value, repository);
   if (!enclosing) return unread("not-visible");
   const errors = keepPriorities(enclosing, answerErrors(answer.value), pages);
   const holdLabels = locateHoldLabels(enclosing, errors);
@@ -955,6 +941,17 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         open(repository, signal, origin),
       );
     },
+    async readMergeability(repositoryId, numbers, signal) {
+      const repository = byId.get(repositoryId);
+      return repository
+        ? readBaseMergeability(
+            open(repository, signal).pages,
+            address(repository),
+            numbers,
+            (page) => visibleRepository(page, repository),
+          )
+        : unread("outside-scope");
+    },
     async openIssues(repositoryId, cursor, signal) {
       const repository = byId.get(repositoryId);
       return repository
@@ -966,7 +963,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     async base(repository, signal) {
       const answer = await readBase(
         open(repository, signal, undefined, true),
-        visible,
+        visibleRepository,
       );
       if (answer.ok) rememberBase(repository, answer.value);
       return answer;

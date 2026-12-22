@@ -77,6 +77,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-01", "OP-SRC-02"],
     readers: ["OP-SRC-01", "OP-SRC-02", "OP-SRC-03"],
   },
+  "base-move": {
+    name: "base-move",
+    entity: "Repository",
+    binding: "Repository",
+    body: "The branch and commit that retired stored mergeability",
+    bodyFields: ["ref", "sha"],
+    writers: ["OP-SRC-01", "OP-SRC-03"],
+    readers: ["OP-SRC-03"],
+  },
   "pull-readiness": {
     name: "pull-readiness",
     entity: "Pull, in its repository partition",

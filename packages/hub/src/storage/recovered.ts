@@ -1,3 +1,4 @@
+import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
 import { mergeWishOperations } from "./merge-wishes.ts";
 import { randomUUID } from "node:crypto";
@@ -506,6 +507,7 @@ export async function recoverHubStorage(
     directory,
     Object.assign(
       sourceOperations(read, mutate),
+      baseMergeabilityOperations(read, mutate),
       deliveryRepairOperations(read, mutate, now),
       Object.assign(
         sourceBindingReads(read),

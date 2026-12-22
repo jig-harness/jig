@@ -112,6 +112,12 @@ export function byOwner(
       ),
     readPulls: (repositoryId, targets, signal) =>
       ofRepository(repositoryId).readPulls(repositoryId, targets, signal),
+    readMergeability: (repositoryId, numbers, signal) =>
+      ofRepository(repositoryId).readMergeability(
+        repositoryId,
+        numbers,
+        signal,
+      ),
     openIssues: (repositoryId, cursor, signal) =>
       ofRepository(repositoryId).openIssues(repositoryId, cursor, signal),
     // Only a configured repository, under its own owner, is read, and with
