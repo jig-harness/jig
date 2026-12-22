@@ -385,3 +385,297 @@ describe("the snapshot's identity", () => {
     expect(r.stderr).toContain("src/config.ts");
   });
 });
+
+/**
+ * A merge where `main` deletes a block inside the conflict hunk's region
+ * and one outside any conflict hunk, while `feature` added an option next
+ * to the first block and edited a comment between them. Both deleted
+ * blocks are left unchanged by `feature`.
+ */
+const RESTORED_BASE = `export const config = {
+  retries: 3,
+  legacyFallback: true,
+  legacyRetry: true,
+  timeout: 1000,
+  name: "service",
+};
+
+export function describe() {
+  return "plain";
+}
+
+export const legacy = {
+  enabled: true,
+  keep: true,
+};
+`;
+
+const RESTORED_OURS = RESTORED_BASE.replace(
+  "  retries: 3,\n",
+  "  retries: 3,\n  timeoutOverride: true,\n",
+).replace('return "plain"', 'return "detailed"');
+
+const RESTORED_MAIN = RESTORED_BASE.replace(
+  "  legacyFallback: true,\n  legacyRetry: true,\n",
+  "",
+).replace(
+  "\nexport const legacy = {\n  enabled: true,\n  keep: true,\n};\n",
+  "",
+);
+
+const RESTORED_COMBINED = `export const config = {
+  retries: 3,
+  timeoutOverride: true,
+  timeout: 1000,
+  name: "service",
+};
+
+export function describe() {
+  return "detailed";
+}
+`;
+
+const RESTORED_INSIDE = RESTORED_COMBINED.replace(
+  "  timeoutOverride: true,\n",
+  "  timeoutOverride: true,\n  legacyFallback: true,\n  legacyRetry: true,\n",
+);
+
+const RESTORED_OUTSIDE = `${RESTORED_COMBINED}
+export const legacy = {
+  enabled: true,
+  keep: true,
+};
+`;
+
+function mergeRestoredDeletions(
+  base = RESTORED_BASE,
+  ours = RESTORED_OURS,
+  main = RESTORED_MAIN,
+): void {
+  s.cleanup();
+  s = new Scratch();
+  s.commit("Add the service configuration", { "src/config.ts": base });
+  s.git("checkout", "-q", "-b", "feature");
+  s.commit("Add a timeout override option", { "src/config.ts": ours });
+  s.git("checkout", "-q", "main");
+  s.commit("Retire the legacy options", { "src/config.ts": main });
+  s.git("checkout", "-q", "feature");
+  const merge = s.gitTry("-c", "merge.conflictStyle=diff3", "merge", "main");
+  if (merge.code === 0) throw new Error("the fixture merge did not conflict");
+  ok(s.script("conflict-map.ts"), 0);
+}
+
+describe("restoring a line the base branch deleted", () => {
+  it("names a block restored inside a conflict hunk", () => {
+    mergeRestoredDeletions();
+    s.write("src/config.ts", RESTORED_INSIDE);
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    const r = check();
+    ok(r, 1);
+    expect(r.stdout).toContain(
+      'PROBLEM src/config.ts: theirs deleted, ours line 4 restored: "legacyFallback: true,"',
+    );
+    expect(r.stdout).toContain(
+      'theirs deleted, ours line 5 restored: "legacyRetry: true,"',
+    );
+  });
+
+  it("names a block restored outside any conflict hunk", () => {
+    mergeRestoredDeletions();
+    s.write("src/config.ts", RESTORED_OUTSIDE);
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    const r = check();
+    ok(r, 1);
+    expect(r.stdout).toContain(
+      'PROBLEM src/config.ts: theirs deleted, ours line 15 restored: "enabled: true,"',
+    );
+    expect(r.stdout).toContain(
+      'theirs deleted, ours line 16 restored: "keep: true,"',
+    );
+  });
+
+  it("passes when the resolution keeps the deletion", () => {
+    mergeRestoredDeletions();
+    s.write("src/config.ts", RESTORED_COMBINED);
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    ok(check(), 0);
+  });
+
+  it("reports a restored line under a decision that keeps it", () => {
+    mergeRestoredDeletions();
+    s.write("src/config.ts", RESTORED_INSIDE);
+    s.git("add", "src/config.ts");
+    expect(
+      record(
+        "src/config.ts",
+        "ours",
+        "--reason",
+        "this branch keeps the legacy options",
+      ).code,
+    ).toBe(0);
+    const r = check();
+    ok(r, 0);
+    expect(r.stdout).toContain(
+      'theirs deleted, ours line 4 restored: "legacyFallback: true," (decision: ours)',
+    );
+  });
+
+  it("fails a restored line under the decision of the side that deleted it", () => {
+    mergeRestoredDeletions();
+    s.write("src/config.ts", RESTORED_INSIDE);
+    s.git("add", "src/config.ts");
+    expect(
+      record(
+        "src/config.ts",
+        "theirs",
+        "--reason",
+        "main retires the legacy options",
+      ).code,
+    ).toBe(0);
+    const r = check();
+    ok(r, 1);
+    expect(r.stdout).toContain(
+      'theirs deleted, ours line 4 restored: "legacyFallback: true,", although the decision keeps theirs',
+    );
+  });
+
+  it("counts a repeated line: the occurrence the deleting side kept stays", () => {
+    const base = RESTORED_BASE.replace(
+      "  retries: 3,\n",
+      "  retries: 3,\n  enabled: true,\n",
+    );
+    mergeRestoredDeletions(
+      base,
+      base.replace("retries: 3", "retries: 5"),
+      base.replace("  retries: 3,\n  enabled: true,\n", "  retries: 3,\n"),
+    );
+    const resolved = base
+      .replace("retries: 3", "retries: 5")
+      .replace("  retries: 5,\n  enabled: true,\n", "  retries: 5,\n");
+    s.write("src/config.ts", resolved);
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    ok(check(), 0);
+
+    s.write("src/config.ts", base.replace("retries: 3", "retries: 5"));
+    s.git("add", "src/config.ts");
+    const r = check();
+    ok(r, 1);
+    expect(r.stdout).toContain(
+      'PROBLEM src/config.ts: theirs deleted, ours line 3 restored: "enabled: true,"',
+    );
+    expect(r.stdout).not.toContain("ours line 16 restored");
+  });
+
+  it("finds a deletion that diff settings would fuse with a nearby edit", () => {
+    const main = RESTORED_MAIN.replace('name: "service"', 'name: "gateway"');
+    mergeRestoredDeletions(RESTORED_BASE, RESTORED_OURS, main);
+    s.git("config", "diff.interHunkContext", "10");
+    s.git("config", "color.diff", "always");
+    s.write(
+      "src/config.ts",
+      RESTORED_INSIDE.replace('name: "service"', 'name: "gateway"'),
+    );
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    const r = check();
+    ok(r, 1);
+    expect(r.stdout).toContain(
+      'PROBLEM src/config.ts: theirs deleted, ours line 4 restored: "legacyFallback: true,"',
+    );
+  });
+
+  it("counts an identical insertion on both sides only once", () => {
+    const tail = "\nexport const limits = {\n";
+    const shared = `${tail}  legacyFallback: true,\n};\n`;
+    mergeRestoredDeletions(
+      `${RESTORED_BASE}${tail}};\n`,
+      RESTORED_OURS + shared,
+      RESTORED_MAIN + shared,
+    );
+    s.write("src/config.ts", RESTORED_COMBINED + shared);
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    ok(check(), 0);
+
+    s.write(
+      "src/config.ts",
+      RESTORED_INSIDE.replace("  legacyRetry: true,\n", "") + shared,
+    );
+    s.git("add", "src/config.ts");
+    const r = check();
+    ok(r, 1);
+    expect(r.stdout).toContain(
+      'PROBLEM src/config.ts: theirs deleted, ours line 4 restored: "legacyFallback: true,"',
+    );
+  });
+
+  it("counts the shared part of a partly shared insertion only once", () => {
+    const tail = "\nexport const limits = {\n";
+    const shared = `${tail}  legacyFallback: true,\n};\n`;
+    const longer = `${tail}  legacyFallback: true,\n  strict: true,\n};\n`;
+    mergeRestoredDeletions(
+      `${RESTORED_BASE}${tail}};\n`,
+      RESTORED_OURS + shared,
+      RESTORED_MAIN + longer,
+    );
+    s.write("src/config.ts", RESTORED_COMBINED + longer);
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    ok(check(), 0);
+
+    s.write(
+      "src/config.ts",
+      RESTORED_INSIDE.replace("  legacyRetry: true,\n", "") + longer,
+    );
+    s.git("add", "src/config.ts");
+    const r = check();
+    ok(r, 1);
+    expect(r.stdout).toContain(
+      'PROBLEM src/config.ts: theirs deleted, ours line 4 restored: "legacyFallback: true,"',
+    );
+  });
+
+  it("counts the same line inserted at different positions on each side", () => {
+    const tail = "\nexport const limits = {\n";
+    const first = `${tail}  legacyFallback: true,\n};\n`;
+    const elsewhere = RESTORED_MAIN.replace(
+      '  name: "service",\n',
+      '  name: "service",\n  legacyFallback: true,\n',
+    );
+    mergeRestoredDeletions(
+      `${RESTORED_BASE}${tail}};\n`,
+      RESTORED_OURS + first,
+      `${elsewhere}${tail}};\n`,
+    );
+    const combined = RESTORED_COMBINED.replace(
+      '  name: "service",\n',
+      '  name: "service",\n  legacyFallback: true,\n',
+    );
+    s.write("src/config.ts", combined + first);
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    ok(check(), 0);
+  });
+
+  it("counts an insertion before a replacement as a separate edit", () => {
+    const tail = "\nexport const limits = {\n  current: true,\n};\n";
+    const current = "  current: true,\n";
+    const fallback = "  legacyFallback: true,\n";
+    mergeRestoredDeletions(
+      RESTORED_BASE + tail,
+      RESTORED_OURS + tail.replace(current, fallback + current),
+      RESTORED_MAIN + tail.replace(current, fallback),
+    );
+    s.write(
+      "src/config.ts",
+      RESTORED_COMBINED + tail.replace(current, fallback.repeat(2)),
+    );
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    ok(check(), 0);
+  });
+});
