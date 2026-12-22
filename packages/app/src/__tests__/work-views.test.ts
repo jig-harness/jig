@@ -646,3 +646,77 @@ test("Work keeps the display order after a return when the reader is in the list
     }
   }
 });
+
+test("Work keeps the display order after a return while a row or dialog is open", async () => {
+  for (const open of ["row", "dialog", "filters"]) {
+    const { fixture, work } = await changedOrder();
+    const layer =
+      open === "dialog"
+        ? document.createElement("dialog")
+        : document.createElement("button");
+    if (open === "dialog") layer.setAttribute("open", "");
+    else {
+      layer.className = "filter-toggle";
+      layer.setAttribute("aria-expanded", "true");
+    }
+    if (open !== "row") document.body.append(layer);
+    try {
+      work.update(
+        { ...fixture.state, phase: "offline", current: false },
+        undefined,
+      );
+      work.restoreOnReturn();
+      work.update(fixture.state, open === "row" ? first.workId : undefined);
+      expect(workTitles(work)).toEqual([first.title, second.title]);
+    } finally {
+      layer.remove();
+      work.dispose();
+    }
+  }
+});
+
+test("Work keeps rows in place when the order line appears at the top", async () => {
+  const fixture = setup(() => ({ items: [first, second] }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  document.body.append(work.root);
+  const scroller = document.scrollingElement as HTMLElement;
+  let scrollTop = 0;
+  const scroll = spyOn(scroller, "scrollTop", "get").mockImplementation(
+    () => scrollTop,
+  );
+  const setScroll = spyOn(scroller, "scrollTop", "set").mockImplementation(
+    (value: number) => {
+      scrollTop = value;
+    },
+  );
+  const rect = spyOn(
+    HTMLElement.prototype,
+    "getBoundingClientRect",
+  ).mockImplementation(function (this: HTMLElement) {
+    const pushed =
+      !!this.closest(".results-panel")?.querySelector(".work-order-note");
+    const top = (pushed ? 128 : 100) - scrollTop;
+    return { top, bottom: top + 40, left: 0, right: 300 } as DOMRect;
+  });
+  try {
+    await until(() => workTitles(work).length === 2);
+    work.update(
+      fixture.feed([
+        {
+          ...second,
+          updatedAtMs: second.updatedAtMs + 1,
+          evidenceRevision: second.evidenceRevision + 1,
+        },
+      ]),
+      undefined,
+    );
+    expect(work.root.querySelector(".work-order-note")).not.toBeNull();
+    expect(scrollTop).toBe(28);
+  } finally {
+    rect.mockRestore();
+    scroll.mockRestore();
+    setScroll.mockRestore();
+    work.root.remove();
+    work.dispose();
+  }
+});

@@ -41,6 +41,10 @@ type ListedRow = { row: ViewerRowUpdate; status: MergeStatus };
 /** The item that opens on its own, and what Merge calls the one that is open. */
 type OnPick = (first: string | undefined, label: string | undefined) => void;
 
+/** Something open over or beside the list that a re-sort would move under. */
+const OPEN_LAYER =
+  'dialog[open], .filter-toggle[aria-expanded="true"], [role="combobox"][aria-expanded="true"]';
+
 export class WorkList {
   readonly root: HTMLElement;
   readonly #list: HTMLElement;
@@ -192,6 +196,8 @@ export class WorkList {
     this.keepCurrentOrder();
     if (
       this.#orderDiffers() &&
+      this.#selection === undefined &&
+      !document.querySelector(OPEN_LAYER) &&
       document.visibilityState === "visible" &&
       this.#list.getBoundingClientRect().top >= 0 &&
       !this.#list.contains(document.activeElement)
@@ -484,7 +490,15 @@ export class WorkList {
       this.#list.classList.toggle("unranked", !ranked);
       this.#facets.nameOrder(ranked);
       const hasRounds = rows.some(({ row }) => hasRoundFacts(row.reviewRounds));
-      paintWorkTable(this.#list, table, [...groups, tableHead(hasRounds)]);
+      // The line arriving must not push the rows under a finger.
+      const arriving =
+        orderDiffers && !this.#list.querySelector(".work-order-note");
+      paintWorkTable(
+        this.#list,
+        table,
+        [...groups, tableHead(hasRounds)],
+        arriving,
+      );
       return;
     }
     if (merging) groups.push(...mergeList(merging, this.#state.now));
