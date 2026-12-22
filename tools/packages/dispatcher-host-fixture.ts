@@ -453,9 +453,21 @@ export async function openExecutionHost(
     /** The attempts on disk. */
     slots: (): Held[] =>
       existsSync(join(state, "hub.attempts"))
-        ? readdirSync(join(state, "hub.attempts")).map((name) =>
-            JSON.parse(readFileSync(join(state, "hub.attempts", name), "utf8")),
-          )
+        ? readdirSync(join(state, "hub.attempts"))
+            .filter((name) => name.endsWith(".json"))
+            .flatMap((name) => {
+              try {
+                return [
+                  JSON.parse(
+                    readFileSync(join(state, "hub.attempts", name), "utf8"),
+                  ),
+                ];
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code === "ENOENT")
+                  return [];
+                throw error;
+              }
+            })
         : [],
     pauseFile: join(state, "hub.paused"),
     /** An event that asks nothing of the host but to look again. */

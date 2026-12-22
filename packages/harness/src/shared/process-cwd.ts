@@ -338,7 +338,7 @@ function judgeStatusBatch(
   return null;
 }
 
-function statusChunks(unreadable: Set<string>): string[][] {
+function statusChunks(unreadable: ReadonlySet<string>): string[][] {
   const pids = [...unreadable];
   const chunks: string[][] = [];
   for (let i = 0; i < pids.length; i += STATUS_CHUNK)
@@ -408,6 +408,47 @@ function mountAnswer(
     : { unknown: `lsof could not stat the file system at ${mount}` };
 }
 
+/**
+ * Why `top` has no answer because `lsof` could not stat one of `mounts` that
+ * holds it or lies inside it, or `null` when every such warning was
+ * unrelated. `top` is resolved on the probed host before comparing.
+ */
+function hiddenByMount(
+  run: ProbeRun,
+  top: string,
+  mounts: readonly string[],
+): { unknown: string } | null {
+  if (mounts.length === 0) return null;
+  const names = treeNames(run, top);
+  if ("unknown" in names) return names;
+  return mountAnswer(mounts, names.names);
+}
+
+/**
+ * Why the pids in `unreadable` leave `top` without an answer: one that is not
+ * a pid, or one whose status says it may still be in the tree. `null` when
+ * every one vanished or holds capabilities outside it.
+ */
+function unreadableAnswer(
+  run: ProbeRun,
+  unreadable: ReadonlySet<string>,
+): { unknown: string } | null {
+  for (const pid of unreadable) {
+    if (!/^\d+$/.test(pid))
+      return {
+        unknown: `process ${pid}'s working directory and status cannot be read`,
+      };
+  }
+  for (const chunk of statusChunks(unreadable)) {
+    const why = judgeStatusBatch(
+      chunk,
+      run(["sh", "-c", STATUS_PROBE, "sh", ...chunk], "/"),
+    );
+    if (why !== null) return { unknown: why };
+  }
+  return null;
+}
+
 /** The scan a Windows listing makes: its entries compared as Windows compares paths. */
 function windowsScan(listing: WindowsCwdListing): CwdScan {
   if ("unknown" in listing) return listing;
@@ -439,30 +480,12 @@ export function cwdHolders(
     );
   const probed = readProbe(run(["sh", "-c", CWD_PROBE], "/"));
   if ("unknown" in probed) return probed;
-  if (probed.mounts.length > 0) {
-    const names = treeNames(run, top);
-    if ("unknown" in names) return names;
-    const hidden = mountAnswer(probed.mounts, names.names);
-    if (hidden !== null) return hidden;
-  }
+  const hidden = hiddenByMount(run, top, probed.mounts);
+  if (hidden !== null) return hidden;
   const { pids, unread, partial } = parseCwdListing(probed.listing, top);
   if (partial.length > 0) return partialAnswer(partial[0] as string);
-  const unreadable = new Set([...probed.denied, ...unread]);
-  if (unreadable.size > 0) {
-    for (const pid of unreadable) {
-      if (!/^\d+$/.test(pid))
-        return {
-          unknown: `process ${pid}'s working directory and status cannot be read`,
-        };
-    }
-    for (const chunk of statusChunks(unreadable)) {
-      const why = judgeStatusBatch(
-        chunk,
-        run(["sh", "-c", STATUS_PROBE, "sh", ...chunk], "/"),
-      );
-      if (why !== null) return { unknown: why };
-    }
-  }
+  const blocked = unreadableAnswer(run, new Set([...probed.denied, ...unread]));
+  if (blocked !== null) return blocked;
   return { pids };
 }
 
