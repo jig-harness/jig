@@ -25,13 +25,17 @@ import {
   githubCredential,
   setForgeGovernor,
 } from "../../../../plugin/shared/outbound/github-budget.ts";
+import { installationOwner } from "../../../../plugin/shared/outbound/github-credential.ts";
 import { claimForgeSlot } from "../../../../plugin/shared/outbound/forge-pacing.ts";
 import {
   heldSystems,
   holdUnanswered,
   stopHolding,
 } from "../../../../plugin/shared/outbound/hold.ts";
-import { setDefaultLedgerPath } from "../../../../plugin/shared/outbound/ledger.ts";
+import {
+  ledgerReport,
+  setDefaultLedgerPath,
+} from "../../../../plugin/shared/outbound/ledger.ts";
 import { closeDatabase } from "../../../../plugin/shared/records/db.ts";
 import { currentMs } from "../../../../plugin/shared/time.ts";
 import {
@@ -321,6 +325,16 @@ describe("a GitHub request over HTTPS in the shared budget record", () => {
     expect(held.sent).toBe(false);
     expect(server.hits()).toBe(0);
     expect(machine.calls()).toEqual([]);
+    expect(
+      ledgerReport({ path: budgetPath(machine.home) }).rows,
+    ).toContainEqual(
+      expect.objectContaining({
+        credential: credentialKey("github", token),
+        owner: installationOwner("github.com", 77),
+        window: "complexity",
+        requests: 0,
+      }),
+    );
   });
 
   it("records the GraphQL balance an answer's headers report, reserving a point before it is sent", async () => {

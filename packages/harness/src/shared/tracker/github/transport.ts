@@ -746,9 +746,15 @@ export function httpTransport(
           deadlineAt,
           signal: bound,
         });
+        const credential = credentialKey(GITHUB, token);
         const observation: Attempt = {
           system: GITHUB,
-          credential: credentialKey(GITHUB, token),
+          credential,
+          owner:
+            governance?.owner === credential
+              ? null
+              : (governance?.owner ?? null),
+          window: "complexity",
           operation: operationName(query),
           requests: 0,
           cost: null,
