@@ -25,11 +25,23 @@ request. The review rounds then run with nobody watching, and a bounded
 repair round settles a red build or a conflict with the base. A person
 merges. A follow-up then settles what the merge leaves open.
 
-With nobody at the keyboard, the [dispatcher](GLOSSARY.md) of `main`'s
-release keeps the line moving. It restarts a review that stopped on
-something a machine can settle, and tells a person about each stop only a
-person can settle. This development line ships neither the dispatcher nor a
-hosted hub, so the stations start by hand or from a scheduler of your own.
+Jig comes in two steps:
+
+1. **Jig in your session.** You start the skills yourself, and no server
+   runs.
+2. **Jig with a hub.** A server your team runs, the [hub](GLOSSARY.md#hub),
+   starts the work by itself, on one [machine](GLOSSARY.md#machine) or many.
+   It restarts a review that stopped on something a machine can settle. It
+   tells a person about each stop only a person can settle.
+
+Two settings shape the second step, and neither is a level above the other.
+One is where the hub runs: on your machine or on your server. The other is
+how it hears of a change: at once through [webhooks](GLOSSARY.md), or by
+looking on a schedule. A private hub can take webhooks too.
+
+The release a team installs is v0.442.6, from the version of Jig before the
+hub. Its skills run in your session, and a program of its own starts them on
+a timer, on one machine. The hub on `main` has no public release.
 
 The line stands on agent [scaffolding](GLOSSARY.md), and building it is most
 of what Jig provides:

@@ -64,8 +64,7 @@ A boundary stated as an absolute, then the consequence a team feels.
 What they share:
 
 - A sentence says what happens, who does it, and what it leaves behind.
-- The actor has a name: a person, an agent, a session, a skill, the
-  dispatcher.
+- The actor has a name: a person, an agent, a session, a skill, Jig.
 - A boundary is short and absolute: "A person merges."
 - A number that constrains stays. A number that counts the list beside it
   goes, or a check derives it.
@@ -74,6 +73,24 @@ What they share:
 - The home page and the adoption pages say "you". Every other page names a
   generic actor: a team, a maintainer, an agent.
 - No adjective sells.
+
+## Names
+
+A reader meets three names for Jig's parts
+([ADR-0037](adr/ADR-0037-users-read-jig-the-hub-and-machine.md)):
+
+- **Jig** is the product, its dashboard and its installed app.
+- **the hub**, in lower case, is the server a team runs. Only a text for
+  whoever installs or operates it uses the word.
+- **machine** is a computer where agents work.
+
+Harness, dispatcher, runner, front, station, line and Relay are the words of
+the code, the designs and the maintainers' documents.
+
+Jig comes in two steps, and a page that says how Jig runs tells both
+([ADR-0016 § v1.17](adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)):
+Jig in your session, and Jig with a hub. Where the hub runs and how it hears
+of a change are settings of the second step, never levels.
 
 ## Banned on visitor pages
 

@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.16"
+version: "1.17"
 last_updated: 2026-12-22
 owner: maintainers
 decision_date: 2026-11-17
@@ -454,6 +454,24 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-22 · Two steps: in your session, and with a hub (v1.17)
+
+States the rule of v1.11 that keeps the hub optional outside managed scope and
+requires it for automation as two steps, replacing the three ways to run work
+of [ADR-0033](ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md#amendments).
+
+- **Jig in your session.** A person starts the skills, and no server runs.
+- **Jig with a hub.** The hub runs the work by itself, on one machine or many.
+
+Where the hub runs (on a person's machine or on a team's server) and how it
+hears of changes (at once through webhooks, or by looking on a schedule) are
+two separate settings of the second step, not levels. A private hub can take
+webhooks. The integration runtime of v1.11 serves a hub that takes no
+webhooks; it is one way to look on a schedule, not the mark of a private hub.
+The dispatcher stays a separate process under its own system user, because it
+holds a machine's accounts and credentials. The names users read for these
+parts are [ADR-0037](ADR-0037-users-read-jig-the-hub-and-machine.md)'s.
 
 ### 2026-12-22 · The hub takes the answer to a hosted agent's question (v1.16)
 

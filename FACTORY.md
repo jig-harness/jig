@@ -28,21 +28,21 @@ them, and the plugin ships the skills.
 
 | # | Station | What happens | Run by |
 |---|---------|--------------|--------|
-| 1 | Pick up | A tracker item becomes a branch, a workspace and a plan, and goes to the right agent. Each session takes one sub-issue of an epic, and on main's release the [dispatcher](#with-nobody-at-the-keyboard) starts its ready sub-issues in parallel. | [`do-item`](plugin/skills/do-item/SKILL.md) |
+| 1 | Pick up | A tracker item becomes a branch, a workspace and a plan, and goes to the right agent. Each session takes one sub-issue of an epic, and in release v0.442.6 the [dispatcher](#with-nobody-at-the-keyboard) starts its ready sub-issues in parallel. | [`do-item`](plugin/skills/do-item/SKILL.md) |
 | 2 | Build | The agent makes the change and its validation plan. A review before the first push checks it in tiers. A small change skips the tiers and keeps the reviews its areas require. | `do-item`, [`review`](plugin/skills/review/SKILL.md) |
 | 3 | Open | A pull request shaped by the repository's declared policy: draft or ready, its base, its size. Several small items from one area can share one. | `do-item`; [`work-batch`](plugin/skills/work-batch/README.md) for a batch |
 | 4 | Drive | Review rounds run unattended. Each round waits for the reviewers and gives every finding one recorded outcome. Then it fixes, verifies, pushes and resolves. An arbiter rules on contested findings. | [`drive-pr`](plugin/skills/drive-pr/README.md), [`resolve-review-comments`](plugin/skills/resolve-review-comments/README.md), the [`review-arbiter`](plugin/agents/review-arbiter.md) agent |
 | 5 | Repair | Red CI or a conflict with the base gets a bounded repair round, and the drive checks again. | `drive-pr` with [`resolve-conflicts`](plugin/skills/resolve-conflicts/SKILL.md); [`fix-ci`](plugin/skills/fix-ci/SKILL.md) run on its own |
-| 6 | Merge | A person merges by default. On `main`'s release, a repository may opt in to [delegated merge](plugin/CONFIGURATION.md#delegated-merge) at the certified head. | a person |
-| 7 | Follow up | After a merge, the repository's follow-up settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own, started by a person or a scheduler of your own; on main's release, by the [dispatcher](plugin/README.md#the-dispatcher) |
+| 6 | Merge | A person merges by default. In release v0.442.6, a repository may opt in to [delegated merge](plugin/CONFIGURATION.md#delegated-merge) at the certified head. | a person |
+| 7 | Follow up | After a merge, the repository's follow-up settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own, started by a person or a scheduler of your own; with a [hub](#with-nobody-at-the-keyboard), by Jig |
 
 Follow-up items enter the line again at station 1, so the line is itself a
 loop. At station 4 the review rounds run unattended, as one
 [PR drive loop](GLOSSARY.md), a drive for short. A drive stops on one named
 end state, such as converged, waiting on a person, or in conflict. A drive
-never approves and never merges. On `main`'s release, with nobody at the keyboard,
-the [dispatcher](#with-nobody-at-the-keyboard) starts stations 1, 4 and 7;
-on this line, start them by hand or from a scheduler of your own.
+never approves and never merges. With nobody at the keyboard, a
+[hub](#with-nobody-at-the-keyboard) starts stations 1, 4 and 7. Without one,
+a person starts them, by hand or from a scheduler of their own.
 
 Every change follows the same pull-request loop, and the stations run it:
 
@@ -60,8 +60,8 @@ Every change follows the same pull-request loop, and the stations run it:
    request ready, and the reviewers that wait for that join. The loop ends
    when a later round settles with nothing left, every expected reviewer has
    reported on the current head, and the build is clean.
-4. **Merge.** A person merges by default once no conflict remains. On `main`'s
-   release, an approved opt-in policy lets the standalone dispatcher merge an
+4. **Merge.** A person merges by default once no conflict remains. In
+   release v0.442.6, an approved opt-in policy lets the dispatcher merge an
    eligible certified head. The follow-up then updates the tracker.
 
 On the roadmap:
@@ -72,14 +72,20 @@ Also on the roadmap:
 ## With nobody at the keyboard
 
 The line's skills start when someone types them. At night, in a meeting or
-away from the desk, nobody does, and the work waits at the next station. The
-[dispatcher](GLOSSARY.md) is a small program on the machine that runs the
-agent sessions. A timer runs it every few minutes, and each run, a
-[tick](GLOSSARY.md), starts the stations that should be running and are not.
-The sections below describe the standalone dispatcher in `v0.442.5`.
-For hosted work, [run the Hub's dispatcher](packages/hub/README.md#run-work-on-a-host)
-and [follow the work from the command line](packages/hub/README.md#follow-the-work).
-You can also run the skills by hand or with your own scheduler.
+away from the desk, nobody does, and the work waits at the next station.
+Jig comes in two steps. In your session, a person starts the skills, and no
+server runs. With a [hub](GLOSSARY.md#hub), a server the team runs, Jig
+starts the stations by itself, on one [machine](GLOSSARY.md#machine) or many.
+The hub runs on your machine or on your server. It hears of a change through
+[webhooks](GLOSSARY.md) or by looking on a schedule. Its guide says how to
+[run work on a machine](packages/hub/README.md#run-work-on-a-host). The hub on
+`main` has no public release.
+
+The release a team installs is v0.442.6, from the version of Jig before the
+hub. The sections below describe its [dispatcher](GLOSSARY.md), a small
+program on the machine that runs the agent sessions. A timer runs it every
+few minutes, and each run, a [tick](GLOSSARY.md), starts the stations that
+should be running and are not.
 
 ### What it starts
 
@@ -110,21 +116,21 @@ anything. Every session it starts gets a [launch record](GLOSSARY.md) first,
 so a launch whose answer is lost is never followed by a second one.
 
 The dispatcher opens workspaces and starts agents through a
-[session runtime](GLOSSARY.md). Each host picks one in the file where it
+[session runtime](GLOSSARY.md). Each machine picks one in the file where it
 says what it dispatches, its [machine dispatch file](GLOSSARY.md). Two are
 supported. Orca opens its own workspaces and shows each session in
-its app. On Linux and macOS, a host can instead run every session through
+its app. On Linux and macOS, a machine can instead run every session through
 its own service manager in a plain Git worktree, with no workspace app. That
 is the [process runtime](GLOSSARY.md), and a person follows its runs, or
 takes one over, from any shell. On either, the dispatcher starts pickups and
 follow-ups as non-interactive agent runs, or [headless passes](GLOSSARY.md),
 on the account it chose. The process runtime is the default on Linux and
-macOS, and a host on x64 Windows can choose it. A host that uses Orca sets `runtime: orca` in its machine dispatch
+macOS, and a machine on x64 Windows can choose it. A machine that uses Orca sets `runtime: orca` in its machine dispatch
 file. Another runtime, Herdr among them, joins as a further
-implementation of the same interface once it can list a host's accounts. An
+implementation of the same interface once it can list a machine's accounts. An
 interactive pickup session on Orca waits until the runtime can bind it to an
-account. On `main`'s release,
-[the `jig` command](https://github.com/jig-harness/jig/blob/main/plugin/README.md#the-jig-command) installs its timer and
+account. In release v0.442.6,
+[the `jig` command](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/README.md#the-jig-command) installs its timer and
 checks it.
 
 ### What reaches a person
@@ -211,7 +217,7 @@ never the dispatcher.
 ### What it never does
 
 - **Merge.** Never uninvited: a person merges by default, here as at station 6.
-  On `main`'s release, the standalone dispatcher merges only an eligible
+  In release v0.442.6, the dispatcher merges only an eligible
   certified head under an approved opt-in policy.
 - **Answer a parked question.** The question is a person's, and so is the
   answer.
@@ -376,7 +382,7 @@ Jig automates the stations and keeps these decisions with people:
 - The dilemmas `decide` escalates, and the review findings a drive marks for
   a person.
 - The answer to a parked question, and what to do about a stage that drifts.
-- The merge by default. On `main`'s release, a repository may opt in to
+- The merge by default. In release v0.442.6, a repository may opt in to
   [delegated merge](plugin/CONFIGURATION.md#delegated-merge) at the
   certified head;
   [hardening that opt-in](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged)
