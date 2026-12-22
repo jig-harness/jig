@@ -88,7 +88,7 @@ export interface TextRule {
 /** Before a prose word: not inside a path, dotted/hyphenated/colon identifier, or word. */
 const WORD_START = "(?<![A-Za-z0-9_./\\\\:-])";
 /** After a prose word: not inside a path, identifier, or dotted token like `a.b`, while allowing sentence punctuation and apostrophes. */
-const WORD_END = "(?![A-Za-z0-9_/\\\\:-]|\\.[A-Za-z0-9_])";
+const WORD_END = "(?![A-Za-z0-9_/\\\\-]|[.:][A-Za-z0-9_])";
 
 const word = (pattern: string, flags = "i"): RegExp =>
   new RegExp(`${WORD_START}(?:${pattern})${WORD_END}`, flags);
@@ -124,7 +124,7 @@ const AUTHORSHIP: readonly RegExp[] = [
   ),
   // Possessive references to an actor, report or arm.
   word(
-    "(?:check|checker|judge|model|llm|assistant|reviewer|report|finding|baseline|assisted)'s",
+    "(?:check|checker|judge|model|llm|assistant|reviewer|report|finding|baseline|assisted)['’]s",
   ),
   // Unprefixed arm/actor compounds that reveal origin without a determiner.
   word(`(?:baseline|assisted)\\s+(?:${ARM_NOUN})`),

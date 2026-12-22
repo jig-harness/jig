@@ -529,6 +529,20 @@ describe("a malformed check response", () => {
     ).toMatchObject({ ok: true });
   });
 
+  it.each([
+    'Follow "model’s" recommendations.',
+    "Follow `checker’s` advice.",
+    "Baseline report: missing test owner.",
+  ])("refuses the authorship clue in %s", (claim) => {
+    expect(
+      parseCheckResponse(
+        checkText({ findings: [finding({ claim })] }),
+        caseD,
+        policy,
+      ),
+    ).toMatchObject({ ok: false, failure: { code: "unblinded-output" } });
+  });
+
   it("allows ordinary repository paths, areas, settings and quoted values in claims and recommendations", () => {
     for (const over of [
       {

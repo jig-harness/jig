@@ -432,6 +432,9 @@ async function makeAttempts(
 ): Promise<Outcome<Made[], StepCode>> {
   const previous = readOwn<RunLog[]>(study.directory, RUN_FILE);
   if (!previous.ok) return previous;
+  const logs = new Map(
+    (previous.value ?? []).map((log) => [log.instance, log]),
+  );
   const made: Made[] = [];
   for (const run of runs) {
     const before = attemptMark(run, attempts);
@@ -443,9 +446,7 @@ async function makeAttempts(
     });
     const after = attemptMark(run, attempts);
     const freshLog = logOf(run, attempts, started, host.now(), report);
-    const prior = previous.value?.find(
-      (one) => one.instance === run.input.instance.id,
-    );
+    const prior = logs.get(freshLog.instance);
     const unchanged =
       prior !== undefined &&
       before === after &&
@@ -458,11 +459,9 @@ async function makeAttempts(
         }
       : freshLog;
     made.push({ log, report });
-    const written = writeOwn(
-      study.directory,
-      RUN_FILE,
-      made.map((one) => one.log),
-    );
+    // Keep the earlier logs for procedures this run has yet to reach.
+    logs.set(log.instance, log);
+    const written = writeOwn(study.directory, RUN_FILE, [...logs.values()]);
     if (!written.ok) return written;
     const copied = copyAttempts(study, attempts, true);
     if (!copied.ok) return copied;

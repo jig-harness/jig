@@ -147,7 +147,7 @@ beside them.
 | File | What it holds |
 | --- | --- |
 | `sealed.json` | The cases, the exclusions and the digest of every input. No evidence text |
-| `run.json` | When each procedure last ran, and why a case was not begun or not sent |
+| `run.json` | When each procedure last made progress or stopped, and why a case was not begun or not sent |
 | `running.json` | The process of a run that is going on |
 | `packet.json` | What the grader reads, claims and evidence included |
 | `key.json` | Which report each item is in, without its text |
@@ -155,7 +155,7 @@ beside them.
 | `grades-text.json` | The sanitized evidence and reasons of the grades; expiry removes it, and the verdicts stay |
 | `report.json`, `report.md` | What the study came to. They quote no claim |
 | the store's `state.sqlite` | The evidence and the claims of every study of the repository |
-| `procedures/attempts.sqlite` | Every attempt on this host (its row, digest, charge and tokens) and, until `erase` clears them, both reports as they were first given |
+| `procedures/attempts.sqlite` | Each attempt's row, digest, charge and tokens, plus any frozen response until `erase` clears it |
 
 The store's [`expire`](../store/README.md#expiry) clears the evidence and the
 claims in the store and removes the packet and the grader's text of every study

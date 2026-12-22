@@ -436,7 +436,7 @@ describe("a study's report", () => {
     expect(renderStudyReport(late)).toContain("after the week");
   });
 
-  test("lists a retry and lets it change no count", () => {
+  test("lists a retry without changing counts or the grading deadline", () => {
     const { store, id, report } = bed([studyCase("D")]);
     ran(store, id, "D", { chargeMicroUsd: 30_000 });
     const before = only(report());
@@ -445,14 +445,17 @@ describe("a study's report", () => {
       store,
       judgeSettlement(id, found, judgeReport("D", [disposition("A")]), {
         number: 2,
+        finishedAt: "2026-12-16T08:00:00.000Z",
       }),
     );
-    const after = only(report());
+    const made = report({ nowMs: LAST + WEEK + 1 });
+    const after = only(made);
     expect(after.retries).toMatchObject([
       { case: "D", arm: "judge", number: 2 },
     ]);
     expect(after.groups).toEqual(before.groups);
     expect(after.groups[0]?.complete).toBe(0);
+    expect(made.grading.due).toBe(isoFromMs(LAST + WEEK));
   });
 
   test("quotes no finding, in either file", () => {

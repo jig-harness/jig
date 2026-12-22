@@ -1,7 +1,6 @@
 /**
- * Erasing a study's responses from the attempts store: refused while cases
- * remain unfinished so a resumed run never loses its check report, and allowed
- * once the study has finished, been graded, or expired.
+ * Erasing a study's responses without breaking a resumed run, and keeping
+ * the stop times that set its grading deadline across interrupted reruns.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -36,10 +35,20 @@ import {
 } from "../store/test-data.ts";
 import type { Store } from "../store/store.ts";
 import { INSTANCE, REPOSITORY, type TestHost, testHost } from "../test-host.ts";
-import { attemptsPath, eraseStudy } from "./execute.ts";
-import { GRADES_FILE } from "./files.ts";
+import { attemptsPath, eraseStudy, type RunLog, runStudy } from "./execute.ts";
+import { GRADES_FILE, RUN_FILE } from "./files.ts";
 import type { StudyHost } from "./host.ts";
-import { type Sealed, type SealedStudy, writeOwn } from "./seal.ts";
+import { readyStudy, selectStudy } from "./prepare.ts";
+import {
+  openStudy,
+  readOwn,
+  sealStudy,
+  type Sealed,
+  type SealedStudy,
+  writeOwn,
+} from "./seal.ts";
+import { readStudy } from "./study-file.ts";
+import { studyBed } from "./test-study.ts";
 
 const MANIFEST = "a".repeat(64);
 const TOKEN = "s-example";
@@ -182,4 +191,64 @@ describe("eraseStudy", () => {
       value: { erased: 1, walTruncated: true },
     });
   });
+});
+
+test("keeps both stop times if a repeat run is interrupted between procedures", async () => {
+  const bed = await studyBed();
+  const env = { JIG_HOME: bed.host.dir };
+  const studyHost: StudyHost = {
+    env,
+    grants: bed.host.sources,
+    examine: async () => ({
+      probes: [],
+      runner: ok({
+        identity: MANIFEST,
+        run: async () => {
+          throw new Error("a cancelled study cannot launch a check");
+        },
+      }),
+    }),
+    now: currentMs,
+  };
+  try {
+    const study = settled(readStudy(bed.study()));
+    const chosen = settled(await selectStudy(study));
+    const readiness = settled(await readyStudy(chosen, studyHost));
+    if (readiness.ready === null)
+      throw new Error(JSON.stringify(readiness.blockers));
+    const stamp = currentMs();
+    const { study: id } = settled(
+      sealStudy(study, readiness.ready, env, stamp),
+    );
+    const opened = settled(openStudy(id, env, stamp));
+    const logs = () => settled(readOwn<RunLog[]>(opened.directory, RUN_FILE));
+    const runStopped = (laterMs: number, interrupt = false) => {
+      const controller = new AbortController();
+      let reads = 0;
+      const now = () => {
+        reads += 1;
+        // Stop as the first procedure starts. Read four starts the second.
+        if (reads === 2) controller.abort();
+        if (interrupt && reads === 4)
+          throw new Error("interrupted between procedures");
+        return laterMs + reads;
+      };
+      return runStudy(opened, { ...studyHost, now }, controller.signal);
+    };
+    try {
+      settled(await runStopped(stamp));
+      const original = logs();
+      expect(original).toHaveLength(2);
+      settled(await runStopped(stamp + 60_000));
+      expect(logs()).toEqual(original);
+      await expect(runStopped(stamp + 120_000, true)).rejects.toThrow(
+        "interrupted between procedures",
+      );
+      expect(logs()).toEqual(original);
+    } finally {
+      opened.store.close();
+    }
+  } finally {
+    bed.host.cleanup();
+  }
 });
