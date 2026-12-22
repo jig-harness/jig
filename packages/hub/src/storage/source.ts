@@ -493,6 +493,25 @@ export function startedEvidenceMatches(
   );
 }
 
+/** Whether a later read of the issue found it closed. Closing an issue ends
+ * the dispatch that was offered on it, however it looks when a person reopens
+ * it later. */
+export function closedSinceDispatch(
+  tx: Queries,
+  { partition, target, watermark }: SourcePosition,
+): boolean {
+  const admitted = trackerFacts(tx, partition, target, watermark);
+  if (!admitted) return false;
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM observation AS o
+    WHERE o.p=${partition} AND o.source='tracker' AND o.binding=${target}
+      AND o.revision>${admitted.revision} AND substr(o.event_id,1,10)<>'connector:'
+      AND (json_extract(o.details,'$.observation.closedAtMs') IS NOT NULL
+        OR json_extract(o.details,'$.observation.workflowState') IN ('done','cancelled')) LIMIT 1`,
+  );
+}
+
 /** Whether a later read showed `label`, which a dispatch from the dashboard put
  * on the issue, and the latest one no longer does: somebody took it off. The
  * facts can then be those of the admission again. */

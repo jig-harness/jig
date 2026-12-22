@@ -45,6 +45,7 @@ import {
 } from "./retry.ts";
 import { settlementOf } from "./pull-settlement.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
+import { closedSinceDispatch } from "./source.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   blockingControls,
@@ -513,13 +514,20 @@ export function offerOperations(
             stream_seq: bigint;
             status: string;
             expires_ms: bigint;
+            payload: string;
           }>(
-            sql`SELECT s.delta,s.stream_seq,o.status,o.expires_ms FROM offer o
+            sql`SELECT s.delta,s.stream_seq,o.status,o.expires_ms,o.payload FROM offer o
             JOIN work_order w USING (p,work_id)
             JOIN stream_delta s ON s.p=o.p AND s.audience='dispatcher'
               AND s.binding=o.host_id AND s.revision=o.evaluation
               AND json_extract(s.delta,'$.offerId')=o.offer_id
             WHERE o.p='work' AND ${waitingDispatch} ORDER BY s.stream_seq`,
+          )
+          .filter(
+            ({ payload }) =>
+              !decodeOffer(payload).inputs.some((position) =>
+                closedSinceDispatch(read, position),
+              ),
           )
           .map(({ delta, stream_seq, status, expires_ms }) => ({
             offer: decodeEvent(delta, stream_seq),
