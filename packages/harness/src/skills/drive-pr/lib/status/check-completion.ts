@@ -68,8 +68,9 @@ export function unsettledStatusNames(
  * non-cancelled completed result and is absent from `unsettled` (pending,
  * rerunning, or cancelled across both the main and later-attempt readings).
  * Every name in `unsettled` or with any incomplete/cancelled/skip-only group
- * is reported as unsettled. Both fields are `null` when check runs could not
- * be read.
+ * is reported as unsettled. Both fields are `null` when check runs or their
+ * workflow runs could not be read. An unread workflow may be rerunning a job
+ * whose check run still shows the previous attempt's conclusion.
  */
 export function checkRunCompletionFrom(
   ownRuns: readonly CheckRun[],
@@ -78,7 +79,8 @@ export function checkRunCompletionFrom(
   unsettled: ReadonlySet<string>,
   latestGroups: readonly CheckRun[],
 ): { completed: string[] | null; unsettled: string[] | null } {
-  if (runsUnreadable) return { completed: null, unsettled: null };
+  if (runsUnreadable || workflowRuns === null)
+    return { completed: null, unsettled: null };
   const counted = withoutSuperseded([...ownRuns], workflowRuns);
   const completedByName = new Map<string, boolean>();
   for (const newest of latestGroups) {

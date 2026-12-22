@@ -147,6 +147,8 @@ describe("what a stall's stop records", () => {
       failingStatusNames: [],
       pendingCheckRunNames: ["Schema gate"],
       pendingStatusNames: [],
+      unsettledCheckRunNames: ["Schema gate"],
+      unsettledStatusNames: [],
       completedCheckRunNames: [
         "optional-lint",
         "code-quality-and-build",
@@ -186,8 +188,10 @@ describe("what a stall's stop records", () => {
       failingStatusNames: [],
       pendingCheckRunNames: ["Schema gate"],
       pendingStatusNames: [],
+      unsettledCheckRunNames: ["Schema gate"],
+      unsettledStatusNames: [],
       completedCheckRunNames: ["code-quality-and-build", "tests"],
-      completedStatusNames: [],
+      completedStatusNames: ["Schema gate"],
     });
     expect(out.stallFinish).toEqual(HELD);
     expect(out.stopLeftWork?.leftWork).toBe(true);
@@ -221,6 +225,8 @@ describe("what a stall's stop records", () => {
       failingStatusNames: ["tests"],
       pendingCheckRunNames: ["tests"],
       pendingStatusNames: [],
+      unsettledCheckRunNames: ["tests"],
+      unsettledStatusNames: [],
       completedCheckRunNames: ["code-quality-and-build", "Schema gate"],
       completedStatusNames: ["tests"],
     });
@@ -373,7 +379,7 @@ describe("pending and completed check-name extraction", () => {
       checkRunCompletionFrom(
         own,
         false,
-        null,
+        [],
         new Set(["dual-app", "cancelled-check"]),
         latest,
       ),
@@ -381,10 +387,16 @@ describe("pending and completed check-name extraction", () => {
       completed: ["tests"],
       unsettled: ["dual-app", "cancelled-check", "skip-only"],
     });
-    expect(checkRunCompletionFrom(own, true, null, new Set(), latest)).toEqual({
+    expect(checkRunCompletionFrom(own, true, [], new Set(), latest)).toEqual({
       completed: null,
       unsettled: null,
     });
+    expect(checkRunCompletionFrom(own, false, null, new Set(), latest)).toEqual(
+      {
+        completed: null,
+        unsettled: null,
+      },
+    );
   });
 
   it("separates pending, completed, and aborted legacy commit statuses", () => {
