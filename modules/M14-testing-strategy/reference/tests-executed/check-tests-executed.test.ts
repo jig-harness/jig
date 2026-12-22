@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import {
 } from "../../../../plugin/shared/junit-report.ts";
 import {
   checkReports,
+  checkTestsExecuted,
   namedSuiteFindings,
   parseOptions,
   parseReport,
@@ -642,6 +644,31 @@ describe("checkReports", () => {
       ).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("no report input at all is could not check", () => {
+    expect(
+      checkReports(
+        [],
+        { eachSuite: false, suites: [] },
+        { GITHUB_ACTIONS: "false" },
+      ),
+    ).toBe(2);
+  });
+
+  test("the command reads no report after the first unreadable one", () => {
+    const stat = spyOn(fs, "statSync");
+    try {
+      const missing = join(fix, "does-not-exist.xml");
+      expect(
+        checkTestsExecuted([missing, join(fix, "bun-healthy.xml")], {
+          GITHUB_ACTIONS: "false",
+        }),
+      ).toBe(2);
+      expect(stat.mock.calls.map(([path]) => path)).toEqual([missing]);
+    } finally {
+      stat.mockRestore();
     }
   });
 

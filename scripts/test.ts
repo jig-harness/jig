@@ -463,19 +463,20 @@ function suiteStatus(
     return status;
   }
   const input = readReportInput(report);
-  const skipped =
-    targeted && "report" in input ? allSkipped(input.report) : null;
+  const parsed = "report" in input ? input : null;
+  const skipped = targeted && parsed ? allSkipped(parsed.report) : null;
+  const checkDurations = () =>
+    durations
+      ? checkTestDurations({ reportPath: report, report: parsed?.junit })
+      : 0;
   if (skipped) {
     const total = skipped.skipped;
     console.log(
       `tests-executed: targeted run: 0 of ${total} test case(s) executed (${total} skipped); left to CI: ${skipped.suites.join(" ")}`,
     );
-    return durations ? checkTestDurations({ reportPath: report }) : 0;
+    return checkDurations();
   }
-  return (
-    checkReports([input]) ||
-    (durations ? checkTestDurations({ reportPath: report }) : 0)
-  );
+  return checkReports([input]) || checkDurations();
 }
 
 /** The end of bun's output the capture script kept, or nothing when it never wrote it. */

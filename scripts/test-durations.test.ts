@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import {
   CAP_ACTION_FIELD,
+  checkTestDurations,
   DURATION_BASELINE_ENV,
   DURATION_CHECK_ENV,
   evaluateFileDurations,
@@ -141,6 +142,25 @@ describe("shouldCheckDurations and withoutDurationEnv", () => {
 });
 
 describe("duration check thresholds and baseline", () => {
+  test("a report already parsed is checked without reading its path", () => {
+    const dir = scratch();
+    const baseline = join(dir, "baseline.yaml");
+    writeFileSync(baseline, "version: 1\nfiles: []\n");
+    const report = parseJunitReport(
+      junitXml([{ file: "suite/too-slow-91s.test.ts", time: 91 }]),
+    );
+    expect(
+      checkTestDurations({
+        reportPath: join(dir, "never-written.xml"),
+        report,
+        baselinePath: baseline,
+        cwd: dir,
+        env: { GITHUB_ACTIONS: "false" },
+        onCap: "fail",
+      }),
+    ).toBe(1);
+  });
+
   test("warns on a seeded 46 s file, fails on a seeded 91 s file, and passes a baselined one", () => {
     const dir = scratch();
     const baseline = join(dir, "baseline.yaml");
