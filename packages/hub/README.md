@@ -3858,16 +3858,24 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   [`chat-link` record](../../GLOSSARY.md#chat-link) (stored
   in `event_record` family `chat-link`), and live rights through the
   `ChatActorDirectory` port. Admits each interaction durably before acknowledging
-  within Slack's 3-second budget, persists the validated action input needed for
-  crash recovery (`recoverPending`), and turns each verified interaction—including
-  redeliveries—into one checked Hub request receipt (`OP-VIEW-09`–`OP-VIEW-12`
-  or the named bridge decision port under ADR-0022). The recorded request names
-  the linked principal as its actor, carries durable chat attribution in the
-  request and recovery record, and keys replay on the workspace and interaction.
-  The private reply states the limits a viewer command states:
-  a stop ends running work within about a minute, and a hold lets it finish.
-  Both `chat-link` directory records and the interaction journal run through the
-  Hub's fenced coordinator and independent recovery log, with explicit retention
-  classifications and executed erasure. Live directory grants,
+  within Slack's 3-second budget, records acknowledgement state before crash
+  recovery (`recoverPending`) may execute an admission, stores personal and
+  free-text journal fields only in erasable recovery-log evidence (purging input
+  on settlement and settled evidence on retention pruning or subject erasure),
+  and turns each verified interaction—including redeliveries—into one checked
+  Hub request receipt (`OP-VIEW-09`–`OP-VIEW-12` or the named bridge decision
+  port under ADR-0022). The recorded request names the linked principal as its
+  actor, carries durable chat attribution in the request and recovery record,
+  and keys replay on the workspace and interaction. The private reply states the
+  limits a viewer command states: a stop ends running work within about a
+  minute, and a hold lets it finish. `startSlackSocketModeClient` owns the
+  startup and periodic recovery loop (with keyset pagination and retry backoff
+  over `pending_delivery.due_ms`) and the bounded settled-row retention loop
+  (`pruneExpired`, defaulting to `CHAT_INTERACTION_RETENTION.defaultSettledRetentionMs`);
+  direct bridge embedders own calling both methods. Both `chat-link` directory
+  records (erasing historical revisions separately from any reassigned active
+  binding) and the interaction journal run through the Hub's fenced coordinator
+  and independent recovery log, with explicit retention classifications and
+  executed erasure. Live directory grants,
   source-raised notices, owner-duty notice routing (`OP-HOST-10`), and program
   mounting plug into these ports as their upstream waves land.

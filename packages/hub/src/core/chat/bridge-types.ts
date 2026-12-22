@@ -21,6 +21,8 @@ export interface SlackBridgeConfig {
   readonly ackDeadlineMs?: number;
   /** End-to-end request processing deadline in milliseconds (default 5,000 ms). */
   readonly actionDeadlineMs?: number;
+  /** Settled interaction journal retention window in milliseconds (default 7 days). */
+  readonly settledRetentionMs?: number;
 }
 
 /** Verified workspace-member traits extracted from a Slack interaction payload. */
@@ -240,14 +242,45 @@ export interface SlackUserMembershipVerifier {
   >;
 }
 
-/** Retention classification for durable Slack interaction journal entries. */
+/**
+ * Retention classification for durable Slack interaction journal entries.
+ * Operational ownership: `startSlackSocketModeClient` runs startup and periodic
+ * recovery (`recoverPending`) and bounded retention pruning (`pruneExpired`)
+ * against `defaultSettledRetentionMs` (overridable via `SlackBridgeConfig.settledRetentionMs`).
+ * Hosts embedding `createSlackActionBridge` directly own calling both methods.
+ */
 export const CHAT_INTERACTION_RETENTION = {
   classification: "operational-deduplication-journal",
   containsPersonalData: true,
-  fields: ["actor", "action", "receipt.attribution"],
-  /** Pending input is cleared upon settlement; settled rows expire after 7 days or on subject erasure. */
+  fields: [
+    "actor",
+    "action",
+    "subject",
+    "receipt.attribution",
+    "refusalReason",
+  ],
+  /**
+   * Sensitive bytes are stored in erasable recovery-log evidence, never in
+   * immutable replay row images. Pending input is purged upon settlement;
+   * settled rows expire after 7 days via `pruneExpired()` or on subject erasure.
+   */
   defaultSettledRetentionMs: 7 * 24 * 60 * 60 * 1000,
 } as const;
+
+/** Minimal erasable subject association preserved across all interaction journal statuses. */
+export interface InteractionSubject {
+  readonly chatUserId?: string;
+  readonly principalId?: string;
+}
+
+/** Acknowledgement state recorded before crash recovery may execute an interaction. */
+export type InteractionAckState = "unacked" | "acked";
+
+/** Keyset cursor for scanning acknowledged pending interactions past transient failures. */
+export interface PendingInteractionCursor {
+  readonly dueMs: number;
+  readonly interactionId: string;
+}
 
 /**
  * Validated interaction input persisted before acknowledgement so crash
@@ -278,7 +311,15 @@ export interface AdmittedInteraction {
   readonly payloadDigest: string;
   readonly status: "pending" | "done" | "refused";
   readonly admittedAtMs: number;
-  /** Present while `status === "pending"` when persisted by the bridge; cleared on settlement. */
+  /** Acknowledgement state; only `"acked"` pending rows are eligible for crash recovery. */
+  readonly ackState?: InteractionAckState;
+  /** Next recovery eligibility timestamp while `status === "pending"` and `ackState === "acked"`. */
+  readonly dueMs?: number;
+  /** Number of transient recovery failures recorded for retry backoff. */
+  readonly attempts?: number;
+  /** Minimal erasable subject association retained across pending, done, and refused statuses. */
+  readonly subject?: InteractionSubject;
+  /** Present while `status === "pending"` when persisted by the bridge; purged on settlement. */
   readonly input?: PersistedInteractionInput;
   readonly receipt?: ChatActionReceipt;
   readonly refusalCode?: BridgeFailureCode;
@@ -297,16 +338,54 @@ export interface ChatInteractionJournal {
       readonly interactionId: string;
       readonly payloadDigest: string;
       readonly nowMs: number;
-      /** Validated interaction input persisted for crash recovery until settlement. */
+      /** Validated interaction input persisted in erasable recovery evidence until settlement. */
       readonly input?: PersistedInteractionInput;
+      /** Minimal erasable subject association preserved across all statuses. */
+      readonly subject?: InteractionSubject;
     },
     signal: AbortSignal,
   ): Awaitable<Outcome<AdmitInteractionResult, "store-unavailable">>;
   /**
-   * Persist the final outcome (`pending -> done | refused`) and clear persisted
-   * pending input. A `done` receipt is final. It also replaces a refusal,
-   * because the Hub recorded the request even if a concurrent redelivery was
-   * refused first.
+   * Durably record that Slack accepted the Socket Mode acknowledgement so
+   * crash recovery may execute this pending interaction.
+   */
+  acknowledge(
+    input: {
+      readonly workspaceId: string;
+      readonly interactionId: string;
+      readonly acknowledgedAtMs: number;
+    },
+    signal: AbortSignal,
+  ): Awaitable<Outcome<void, "store-unavailable">>;
+  /**
+   * Reschedule an acknowledged pending interaction after a transient failure
+   * so later due entries make progress without head-of-line blocking.
+   */
+  deferPending(
+    input: {
+      readonly workspaceId: string;
+      readonly interactionId: string;
+      readonly nextAttemptAtMs: number;
+    },
+    signal: AbortSignal,
+  ): Awaitable<Outcome<void, "store-unavailable">>;
+  /**
+   * Merge a minimal erasable subject association onto an existing journal row
+   * (for example, adding `principalId` to a pending row after link lookup).
+   */
+  recordSubject(
+    input: {
+      readonly workspaceId: string;
+      readonly interactionId: string;
+      readonly subject: InteractionSubject;
+    },
+    signal: AbortSignal,
+  ): Awaitable<Outcome<void, "store-unavailable">>;
+  /**
+   * Persist the final outcome (`pending -> done | refused`), purge persisted
+   * pending input evidence, and retain the minimal erasable subject association.
+   * A `done` receipt is final. It also replaces a refusal, because the Hub
+   * recorded the request even if a concurrent redelivery was refused first.
    */
   settle(
     input: {
@@ -316,18 +395,21 @@ export interface ChatInteractionJournal {
       readonly receipt?: ChatActionReceipt;
       readonly refusalCode?: BridgeFailureCode;
       readonly refusalReason?: string;
+      readonly subject?: InteractionSubject;
     },
     signal: AbortSignal,
   ): Awaitable<Outcome<void, "store-unavailable">>;
-  /** Scan acknowledged pending interactions for crash recovery, oldest first. */
+  /** Scan acknowledged pending interactions eligible for crash recovery, by due time then interaction ID. */
   listPending(
     input: {
       readonly workspaceId: string;
       readonly limit?: number;
+      readonly dueBeforeMs?: number;
+      readonly after?: PendingInteractionCursor;
     },
     signal: AbortSignal,
   ): Awaitable<Outcome<readonly AdmittedInteraction[], "store-unavailable">>;
-  /** Delete settled entries admitted at or before `settledBeforeMs`; pending rows stay intact. */
+  /** Delete settled entries admitted at or before `settledBeforeMs` and purge their evidence; pending rows stay intact. */
   pruneSettled(
     input: {
       readonly workspaceId: string;
@@ -336,7 +418,7 @@ export interface ChatInteractionJournal {
     },
     signal: AbortSignal,
   ): Awaitable<Outcome<number, "store-unavailable">>;
-  /** Execute subject erasure for journal rows referencing the given chat user and/or principal. */
+  /** Execute subject erasure and recovery-evidence purge for journal rows referencing the given chat user and/or principal. */
   eraseSubject(
     input: {
       readonly workspaceId?: string;

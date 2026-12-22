@@ -765,6 +765,9 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
         workRequests: hub.workRequests,
         journal: {
           admit: () => ({ ok: false, failure: { code: "store-unavailable" } }),
+          acknowledge: () => ({ ok: true, value: undefined }),
+          deferPending: () => ({ ok: true, value: undefined }),
+          recordSubject: () => ({ ok: true, value: undefined }),
           settle: () => ({ ok: true, value: undefined }),
           listPending: () => ({ ok: true, value: [] }),
           pruneSettled: () => ({ ok: true, value: 0 }),

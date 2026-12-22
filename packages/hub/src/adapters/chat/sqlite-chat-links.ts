@@ -142,6 +142,56 @@ export function createSqliteInteractionJournal(
       }
     },
 
+    async acknowledge(input) {
+      try {
+        const result = await storage.acknowledgeChatInteraction(input);
+        if (!result.ok) {
+          reportDiagnostic(options.onDiagnostic, "acknowledge", result.code);
+          return failed("store-unavailable");
+        }
+        return ok(undefined);
+      } catch (error) {
+        reportDiagnostic(options.onDiagnostic, "acknowledge", errorCode(error));
+        return failed("store-unavailable");
+      }
+    },
+
+    async deferPending(input) {
+      try {
+        const result = await storage.deferPendingChatInteraction(input);
+        if (!result.ok) {
+          reportDiagnostic(options.onDiagnostic, "deferPending", result.code);
+          return failed("store-unavailable");
+        }
+        return ok(undefined);
+      } catch (error) {
+        reportDiagnostic(
+          options.onDiagnostic,
+          "deferPending",
+          errorCode(error),
+        );
+        return failed("store-unavailable");
+      }
+    },
+
+    async recordSubject(input) {
+      try {
+        const result = await storage.recordChatInteractionSubject(input);
+        if (!result.ok) {
+          reportDiagnostic(options.onDiagnostic, "recordSubject", result.code);
+          return failed("store-unavailable");
+        }
+        return ok(undefined);
+      } catch (error) {
+        reportDiagnostic(
+          options.onDiagnostic,
+          "recordSubject",
+          errorCode(error),
+        );
+        return failed("store-unavailable");
+      }
+    },
+
     async settle(input) {
       try {
         const result = await storage.settleChatInteraction(input);
@@ -156,9 +206,9 @@ export function createSqliteInteractionJournal(
       }
     },
 
-    listPending(input) {
+    async listPending(input) {
       try {
-        const result = storage.listPendingChatInteractions(input);
+        const result = await storage.listPendingChatInteractions(input);
         if (!result.ok) {
           reportDiagnostic(options.onDiagnostic, "listPending", result.code);
           return failed("store-unavailable");

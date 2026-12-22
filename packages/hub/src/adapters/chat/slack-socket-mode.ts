@@ -37,8 +37,18 @@ export interface SlackSocketModeOptions {
   readonly maxReconnectAttempts?: number;
   /** Time allowed for the WebSocket handshake (default 10s). */
   readonly handshakeTimeoutMs?: number;
+  /** Cadence for retrying acknowledged pending interaction recovery (default 5s). */
+  readonly recoveryIntervalMs?: number;
+  /** Cadence for bounded settled-row retention pruning (default 1h). */
+  readonly retentionIntervalMs?: number;
   readonly onDiagnostic?: (event: {
-    readonly phase: "connect" | "envelope" | "reply" | "disconnect";
+    readonly phase:
+      | "connect"
+      | "envelope"
+      | "reply"
+      | "disconnect"
+      | "recovery"
+      | "retention";
     readonly code: string;
   }) => void;
 }
@@ -80,6 +90,8 @@ const DEFAULT_SLACK_API = "https://slack.com/api";
 const DEFAULT_OPEN_TIMEOUT_MS = 10_000;
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
+const DEFAULT_RECOVERY_INTERVAL_MS = 5_000;
+const DEFAULT_RETENTION_INTERVAL_MS = 60 * 60 * 1_000;
 
 function safeErrorCode(error: unknown): string {
   if (error instanceof Error) {
@@ -517,12 +529,22 @@ export async function startSlackSocketModeClient(
     1,
     options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS,
   );
+  const recoveryIntervalMs = Math.max(
+    1,
+    options.recoveryIntervalMs ?? DEFAULT_RECOVERY_INTERVAL_MS,
+  );
+  const retentionIntervalMs = Math.max(
+    1,
+    options.retentionIntervalMs ?? DEFAULT_RETENTION_INTERVAL_MS,
+  );
   let reconnecting = false;
   /** The caller holds a handle only after the first open, so only then may a loss reconnect. */
   let opened = false;
   let openedAt = 0;
   let attempts = 0;
   let socket: WebSocket | null = null;
+  let wakeMaintenance: (() => void) | undefined;
+  let recoveryRequested = false;
   const inFlight = new Set<Promise<unknown>>();
 
   function enterTerminalFailure(reason: SlackSocketModeTerminalReason): void {
@@ -530,10 +552,17 @@ export async function startSlackSocketModeClient(
     terminalFailed = true;
     lifecycleStatus = { state: "failed", reason };
     closedDeferred.resolve({ state: "failed", reason });
+    wakeMaintenance?.();
   }
 
   const report = (
-    phase: "connect" | "envelope" | "reply" | "disconnect",
+    phase:
+      | "connect"
+      | "envelope"
+      | "reply"
+      | "disconnect"
+      | "recovery"
+      | "retention",
     code: string,
   ) => {
     try {
@@ -634,6 +663,8 @@ export async function startSlackSocketModeClient(
         // A socket that closed while this loop still ran scheduled nothing.
         if (end === "open" && socket?.readyState === WebSocket.OPEN) {
           lifecycleStatus = { state: "connected" };
+          recoveryRequested = true;
+          wakeMaintenance?.();
           return;
         }
         if (end === "refused") {
@@ -768,12 +799,85 @@ export async function startSlackSocketModeClient(
     return handshake.promise;
   }
 
+  function waitMaintenance(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const end = () => {
+        clearTimeout(timer);
+        controller.signal.removeEventListener("abort", end);
+        wakeMaintenance = undefined;
+        resolve();
+      };
+      const timer = setTimeout(end, ms);
+      wakeMaintenance = end;
+      controller.signal.addEventListener("abort", end, { once: true });
+    });
+  }
+
+  async function runRecoveryPass(): Promise<void> {
+    try {
+      const recovered = await options.bridge.recoverPending({
+        signal: controller.signal,
+      });
+      if (!recovered.ok && !stopped) {
+        report("recovery", recovered.failure.code);
+      }
+    } catch (error) {
+      if (!stopped)
+        report("recovery", `recovery-error:${safeErrorCode(error)}`);
+    }
+  }
+
+  async function runRetentionPass(): Promise<void> {
+    try {
+      const pruned = await options.bridge.pruneExpired({
+        signal: controller.signal,
+      });
+      if (!pruned.ok && !stopped) {
+        report("retention", pruned.failure.code);
+      }
+    } catch (error) {
+      if (!stopped) {
+        report("retention", `retention-error:${safeErrorCode(error)}`);
+      }
+    }
+  }
+
+  /**
+   * Client-owned maintenance loop: runs startup and periodic recovery for
+   * acknowledged pending interactions and bounded retention pruning for settled
+   * rows until `stop()` aborts the client signal.
+   */
+  async function maintenanceLoop(): Promise<void> {
+    let nextRetentionAt = 0;
+    while (!stopped && !terminalFailed && !controller.signal.aborted) {
+      recoveryRequested = false;
+      await runRecoveryPass();
+      if (stopped || terminalFailed || controller.signal.aborted) return;
+      const now = performance.now();
+      if (now >= nextRetentionAt) {
+        await runRetentionPass();
+        nextRetentionAt = performance.now() + retentionIntervalMs;
+      }
+      if (
+        stopped ||
+        terminalFailed ||
+        controller.signal.aborted ||
+        recoveryRequested
+      ) {
+        continue;
+      }
+      const untilRetention = Math.max(1, nextRetentionAt - performance.now());
+      await waitMaintenance(Math.min(recoveryIntervalMs, untilRetention));
+    }
+  }
+
   const connected = await connect();
   if (!connected.ok) {
     stopped = true;
     controller.abort();
     return connected;
   }
+  trackTask(maintenanceLoop());
 
   return ok({
     status() {

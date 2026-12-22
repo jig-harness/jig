@@ -1,22 +1,10 @@
 // Scope: recovery-logged, fenced storage operations for `chat-link` directory
-// records (`event_record` in `directory`) and the Slack Socket Mode interaction
-// journal (`pending_delivery` in `work` under `slack-action:`). Every mutation
-// appends to the independent recovery log before committing locally, and link
-// erasures write durable purge markers so restoring an older backup cannot
-// revive an erased or revoked link.
+// records (`event_record` in `directory`) and composition with the Slack
+// Socket Mode interaction journal (`chat-journal.ts`). Link erasures write
+// durable purge markers so restoring an older backup cannot revive an erased or
+// revoked link, while historical revisions of a reassigned chat identity are
+// erased separately from the active binding.
 import { sql } from "drizzle-orm/sql";
-import type {
-  AdmitInteractionResult,
-  AdmittedInteraction,
-  BridgeFailureCode,
-  ChatActionReceipt,
-  PersistedInteractionInput,
-} from "../core/chat/bridge-types.ts";
-import {
-  validatePersistedInteractionInput,
-  validateSettledJournalReceipt,
-  validateSettleInput,
-} from "../core/chat/bridge-validate.ts";
 import {
   chatLinkEntity,
   type ChatIdentityLink,
@@ -28,6 +16,8 @@ import {
   validateUpsertChatLink,
 } from "../core/chat/links.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
+import type { HostedRecoveryLog, RecoveryFence } from "../recovery-log/port.ts";
+import { chatJournalOperations } from "./chat-journal.ts";
 import {
   changed,
   first,
@@ -41,10 +31,6 @@ import { canonicalJson, parseStoredJson } from "./records.ts";
 
 const DIRECTORY_PARTITION = "directory";
 const CHAT_LINK_FAMILY = "chat-link";
-const WORK_PARTITION = "work";
-const ACTION_DESTINATION_PREFIX = "slack-action:";
-const DEFAULT_SCAN_LIMIT = 100;
-const MAX_SCAN_LIMIT = 500;
 
 export type ChatStorageResult<T> =
   | { readonly ok: true; readonly value: T }
@@ -87,148 +73,13 @@ function parseStoredLink(body: string): ChatIdentityLink | undefined {
   };
 }
 
-interface StoredJournalArguments {
-  readonly payloadDigest: string;
-  readonly admittedAtMs: number;
-  readonly input?: PersistedInteractionInput;
-}
-
-function parseJournalArguments(
-  workspaceId: string,
-  interactionId: string,
-  argsRaw: string,
-): StoredJournalArguments | undefined {
-  const parsed = parseStoredJson(argsRaw);
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return undefined;
-  }
-  const args = parsed as Record<string, unknown>;
-  if (
-    typeof args.payloadDigest !== "string" ||
-    args.payloadDigest.length === 0 ||
-    !isSafeMs(args.admittedAtMs)
-  ) {
-    return undefined;
-  }
-  if (args.input === undefined) {
-    return {
-      payloadDigest: args.payloadDigest,
-      admittedAtMs: args.admittedAtMs,
-    };
-  }
-  const validated = validatePersistedInteractionInput(
-    args.input,
-    workspaceId,
-    interactionId,
-  );
-  if (validated === undefined) return undefined;
-  return {
-    payloadDigest: args.payloadDigest,
-    admittedAtMs: args.admittedAtMs,
-    input: validated,
-  };
-}
-
-function parseJournalRow(
-  workspaceId: string,
-  interactionId: string,
-  argsRaw: string,
-  receiptRaw: string | null,
-): AdmittedInteraction | undefined {
-  const args = parseJournalArguments(workspaceId, interactionId, argsRaw);
-  if (args === undefined) return undefined;
-  if (receiptRaw === null) {
-    return {
-      workspaceId,
-      interactionId,
-      payloadDigest: args.payloadDigest,
-      status: "pending",
-      admittedAtMs: args.admittedAtMs,
-      ...(args.input === undefined ? {} : { input: args.input }),
-    };
-  }
-  const settledParsed = parseStoredJson(receiptRaw);
-  const settled = validateSettledJournalReceipt(
-    settledParsed,
-    workspaceId,
-    interactionId,
-  );
-  if (settled === undefined) return undefined;
-  if (settled.status === "done") {
-    return {
-      workspaceId,
-      interactionId,
-      payloadDigest: args.payloadDigest,
-      status: "done",
-      admittedAtMs: args.admittedAtMs,
-      receipt: settled.receipt,
-    };
-  }
-  return {
-    workspaceId,
-    interactionId,
-    payloadDigest: args.payloadDigest,
-    status: "refused",
-    admittedAtMs: args.admittedAtMs,
-    refusalCode: settled.refusalCode,
-    refusalReason: settled.refusalReason,
-  };
-}
-
-function clampLimit(limit: number | undefined): number {
-  const raw = limit ?? DEFAULT_SCAN_LIMIT;
-  if (!Number.isSafeInteger(raw) || raw <= 0) return 0;
-  return Math.min(raw, MAX_SCAN_LIMIT);
-}
-
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function pendingActorMatches(
-  argsRaw: string,
-  chatUserId: string | undefined,
-): boolean {
-  if (chatUserId === undefined) return false;
-  const input = asObject(asObject(parseStoredJson(argsRaw))?.input);
-  const actor = asObject(input?.actor);
-  return actor?.chatUserId === chatUserId;
-}
-
-function settledAttributionMatches(
-  receiptRaw: string | null,
-  chatUserId: string | undefined,
-  principalId: string | undefined,
-): boolean {
-  if (receiptRaw === null) return false;
-  const outer = asObject(asObject(parseStoredJson(receiptRaw))?.receipt);
-  const attr = asObject(outer?.attribution);
-  if (attr === undefined) return false;
-  return (
-    (chatUserId !== undefined && attr.chatUserId === chatUserId) ||
-    (principalId !== undefined && attr.principalId === principalId)
-  );
-}
-
-function rowMatchesSubject(
-  argsRaw: string,
-  receiptRaw: string | null,
-  chatUserId: string | undefined,
-  principalId: string | undefined,
-): boolean {
-  return (
-    pendingActorMatches(argsRaw, chatUserId) ||
-    settledAttributionMatches(receiptRaw, chatUserId, principalId)
-  );
-}
-
 export function chatOperations(
   mutate: RecoveryMutation,
   read: Queries,
   purge: RecoveryPurge,
   serving: () => boolean,
+  log: HostedRecoveryLog,
+  fence: RecoveryFence,
 ) {
   function latestVisibleLink(
     db: Queries,
@@ -298,7 +149,103 @@ export function chatOperations(
     return { ok: true, value: removed.value };
   }
 
-  return {
+  async function eraseEntityForPrincipal(
+    entity: string,
+    principalId: string,
+  ): Promise<ChatStorageResult<boolean>> {
+    if (!serving()) return { ok: false, code: "recovery-paused" };
+    const purgeId = chatLinkPurgeObject(entity);
+    const snapshot = readQuery(() => {
+      const purged = purgedThrough(read, purgeId);
+      const rows = read.all<{ revision: bigint; binding: string }>(
+        sql`SELECT revision,binding FROM event_record
+          WHERE p=${DIRECTORY_PARTITION} AND family=${CHAT_LINK_FAMILY} AND entity=${entity}
+          ORDER BY revision DESC`,
+      );
+      return {
+        purged,
+        rows: rows.map((row) => ({
+          revision: Number(row.revision),
+          binding: row.binding,
+        })),
+      };
+    });
+    const latest = snapshot.rows[0];
+    if (latest === undefined) return { ok: true, value: false };
+    const principalRows = snapshot.rows.filter(
+      (row) => row.binding === principalId,
+    );
+    const newestPrincipalRow = principalRows[0];
+    if (newestPrincipalRow === undefined) return { ok: true, value: false };
+
+    const activeBelongsToPrincipal =
+      latest.revision > snapshot.purged && latest.binding === principalId;
+    const maxPrincipalRev = newestPrincipalRow.revision;
+
+    let purgeThrough = 0;
+    if (activeBelongsToPrincipal) {
+      // Purge through the active revision owned by this principal; any newer
+      // concurrent revision from another principal remains strictly above it.
+      purgeThrough = latest.revision;
+    } else {
+      // Historical-only erasure: purge only a contiguous prefix of this
+      // principal's revisions strictly below the oldest surviving revision of
+      // another principal, so the current binding (and any restore of it) stays intact.
+      const visibleOthers = snapshot.rows.filter(
+        (row) => row.revision > snapshot.purged && row.binding !== principalId,
+      );
+      const oldestOtherRev = visibleOthers.at(-1)?.revision ?? 0;
+      const candidateMax = principalRows
+        .filter((row) => row.revision < latest.revision)
+        .reduce((max, row) => Math.max(max, row.revision), 0);
+      if (oldestOtherRev > 1 && candidateMax > 0) {
+        purgeThrough = Math.min(candidateMax, oldestOtherRev - 1);
+      }
+    }
+
+    if (purgeThrough > snapshot.purged) {
+      const purged = await purge(
+        { objectId: purgeId, throughRevision: purgeThrough },
+        () => undefined,
+      );
+      if (!purged.ok) return { ok: false, code: purged.code };
+    }
+
+    const removed = await mutate(DIRECTORY_PARTITION, [], (tx) => {
+      const currentLatest = first<{ revision: bigint; binding: string }>(
+        tx,
+        sql`SELECT revision,binding FROM event_record
+          WHERE p=${DIRECTORY_PARTITION} AND family=${CHAT_LINK_FAMILY} AND entity=${entity}
+          ORDER BY revision DESC LIMIT 1`,
+      );
+      if (currentLatest === undefined) return { ...unchanged, value: false };
+      const ceiling =
+        currentLatest.binding === principalId &&
+        Number(currentLatest.revision) <= maxPrincipalRev
+          ? Number(currentLatest.revision)
+          : Math.min(maxPrincipalRev, Number(currentLatest.revision) - 1);
+      if (ceiling <= 0) return { ...unchanged, value: false };
+      const existing = first<{ count: bigint }>(
+        tx,
+        sql`SELECT COUNT(*) AS count FROM event_record
+          WHERE p=${DIRECTORY_PARTITION} AND family=${CHAT_LINK_FAMILY}
+            AND entity=${entity} AND binding=${principalId} AND revision<=${ceiling}`,
+      );
+      if (!existing || existing.count === 0n) {
+        return { ...unchanged, value: false };
+      }
+      tx.run(
+        sql`DELETE FROM event_record
+          WHERE p=${DIRECTORY_PARTITION} AND family=${CHAT_LINK_FAMILY}
+            AND entity=${entity} AND binding=${principalId} AND revision<=${ceiling}`,
+      );
+      return { ...changed, value: true };
+    });
+    if (!removed.ok) return { ok: false, code: removed.code };
+    return { ok: true, value: removed.value };
+  }
+
+  const linkOps = {
     findChatLink(
       key: ChatLinkKey,
     ): ChatStorageResult<ChatIdentityLink | undefined> {
@@ -402,295 +349,16 @@ export function chatOperations(
       );
       let erased = 0;
       for (const entity of entities) {
-        const result = await eraseEntity(entity);
+        const result = await eraseEntityForPrincipal(entity, checked.value);
         if (!result.ok) return result;
         if (result.value) erased += 1;
       }
       return { ok: true, value: erased };
     },
-
-    async admitChatInteraction(input: {
-      readonly workspaceId: string;
-      readonly interactionId: string;
-      readonly payloadDigest: string;
-      readonly nowMs: number;
-      readonly input?: PersistedInteractionInput;
-    }): Promise<ChatStorageResult<AdmitInteractionResult>> {
-      if (
-        !isSafeMs(input.nowMs) ||
-        input.workspaceId.length === 0 ||
-        input.interactionId.length === 0 ||
-        input.payloadDigest.length === 0
-      ) {
-        return { ok: false, code: "invalid-input" };
-      }
-      let validatedInput: PersistedInteractionInput | undefined;
-      if (input.input !== undefined) {
-        validatedInput = validatePersistedInteractionInput(
-          input.input,
-          input.workspaceId,
-          input.interactionId,
-        );
-        if (validatedInput === undefined) {
-          return { ok: false, code: "invalid-input" };
-        }
-      }
-      const destination = `${ACTION_DESTINATION_PREFIX}${input.workspaceId}`;
-      const written = await mutate(WORK_PARTITION, [], (tx) => {
-        const existing = first<{ arguments: string; receipt: string | null }>(
-          tx,
-          sql`SELECT arguments,receipt FROM pending_delivery
-            WHERE p=${WORK_PARTITION} AND destination=${destination} AND occurrence=${input.interactionId}`,
-        );
-        if (existing !== undefined) {
-          const parsed = parseJournalRow(
-            input.workspaceId,
-            input.interactionId,
-            existing.arguments,
-            existing.receipt,
-          );
-          if (parsed === undefined) {
-            return {
-              ...unchanged,
-              value: { ok: false as const, code: "corrupt-journal" },
-            };
-          }
-          if (parsed.payloadDigest !== input.payloadDigest) {
-            return {
-              ...unchanged,
-              value: {
-                ok: true as const,
-                value: { kind: "payload-mismatch" } as AdmitInteractionResult,
-              },
-            };
-          }
-          return {
-            ...unchanged,
-            value: {
-              ok: true as const,
-              value: {
-                kind: "existing",
-                record: parsed,
-              } as AdmitInteractionResult,
-            },
-          };
-        }
-        const args: StoredJournalArguments = {
-          payloadDigest: input.payloadDigest,
-          admittedAtMs: input.nowMs,
-          ...(validatedInput === undefined ? {} : { input: validatedInput }),
-        };
-        const deliveryId = `${destination}:${input.interactionId}`;
-        tx.run(
-          sql`INSERT INTO pending_delivery (p,delivery_id,occurrence,destination,first_send,due_ms,arguments,receipt)
-            VALUES (${WORK_PARTITION},${deliveryId},${input.interactionId},${destination},${input.nowMs},NULL,${canonicalJson({ ...args })},NULL)`,
-        );
-        return {
-          ...changed,
-          value: {
-            ok: true as const,
-            value: {
-              kind: "admitted",
-              record: {
-                workspaceId: input.workspaceId,
-                interactionId: input.interactionId,
-                payloadDigest: input.payloadDigest,
-                status: "pending",
-                admittedAtMs: input.nowMs,
-                ...(validatedInput === undefined
-                  ? {}
-                  : { input: validatedInput }),
-              },
-            } as AdmitInteractionResult,
-          },
-        };
-      });
-      if (!written.ok) return { ok: false, code: written.code };
-      return written.value;
-    },
-
-    async settleChatInteraction(input: {
-      readonly workspaceId: string;
-      readonly interactionId: string;
-      readonly status: "done" | "refused";
-      readonly receipt?: ChatActionReceipt;
-      readonly refusalCode?: BridgeFailureCode;
-      readonly refusalReason?: string;
-    }): Promise<ChatStorageResult<void>> {
-      const validated = validateSettleInput(input);
-      if (validated === undefined) {
-        return { ok: false, code: "invalid-receipt" };
-      }
-      const destination = `${ACTION_DESTINATION_PREFIX}${input.workspaceId}`;
-      const written = await mutate(WORK_PARTITION, [], (tx) => {
-        const existing = first<{
-          delivery_id: string;
-          arguments: string;
-          receipt: string | null;
-        }>(
-          tx,
-          sql`SELECT delivery_id,arguments,receipt FROM pending_delivery
-            WHERE p=${WORK_PARTITION} AND destination=${destination} AND occurrence=${input.interactionId}`,
-        );
-        if (existing === undefined) {
-          return {
-            ...unchanged,
-            value: { ok: true as const, value: undefined },
-          };
-        }
-        const parsed = parseJournalRow(
-          input.workspaceId,
-          input.interactionId,
-          existing.arguments,
-          existing.receipt,
-        );
-        if (parsed === undefined) {
-          return {
-            ...unchanged,
-            value: { ok: false as const, code: "corrupt-journal" },
-          };
-        }
-        if (parsed.status === "done") {
-          return {
-            ...unchanged,
-            value: { ok: true as const, value: undefined },
-          };
-        }
-        if (parsed.status === "refused" && validated.status !== "done") {
-          return {
-            ...unchanged,
-            value: { ok: true as const, value: undefined },
-          };
-        }
-        // Clear persisted pending input upon settlement to minimize retained personal/free-text data.
-        const minimalArgs = canonicalJson({
-          payloadDigest: parsed.payloadDigest,
-          admittedAtMs: parsed.admittedAtMs,
-        });
-        tx.run(
-          sql`UPDATE pending_delivery SET arguments=${minimalArgs},receipt=${canonicalJson({ ...validated })}
-            WHERE p=${WORK_PARTITION} AND delivery_id=${existing.delivery_id}`,
-        );
-        return { ...changed, value: { ok: true as const, value: undefined } };
-      });
-      if (!written.ok) return { ok: false, code: written.code };
-      return written.value;
-    },
-
-    listPendingChatInteractions(input: {
-      readonly workspaceId: string;
-      readonly limit?: number;
-    }): ChatStorageResult<readonly AdmittedInteraction[]> {
-      if (!serving()) return { ok: false, code: "recovery-paused" };
-      const bounded = clampLimit(input.limit);
-      if (bounded === 0) return { ok: true, value: [] };
-      const destination = `${ACTION_DESTINATION_PREFIX}${input.workspaceId}`;
-      const rows = readQuery(() =>
-        read.all<{
-          occurrence: string;
-          arguments: string;
-          receipt: string | null;
-        }>(
-          sql`SELECT occurrence,arguments,receipt FROM pending_delivery
-            WHERE p=${WORK_PARTITION} AND destination=${destination} AND receipt IS NULL
-            ORDER BY first_send ASC,delivery_id ASC LIMIT ${bounded}`,
-        ),
-      );
-      const pending: AdmittedInteraction[] = [];
-      for (const row of rows) {
-        const parsed = parseJournalRow(
-          input.workspaceId,
-          row.occurrence,
-          row.arguments,
-          row.receipt,
-        );
-        if (parsed === undefined) {
-          return { ok: false, code: "corrupt-journal" };
-        }
-        pending.push(parsed);
-      }
-      return { ok: true, value: pending };
-    },
-
-    async pruneSettledChatInteractions(input: {
-      readonly workspaceId: string;
-      readonly settledBeforeMs: number;
-      readonly limit?: number;
-    }): Promise<ChatStorageResult<number>> {
-      if (!isSafeMs(input.settledBeforeMs)) {
-        return { ok: false, code: "invalid-input" };
-      }
-      const bounded = clampLimit(input.limit ?? MAX_SCAN_LIMIT);
-      if (bounded === 0) return { ok: true, value: 0 };
-      const destination = `${ACTION_DESTINATION_PREFIX}${input.workspaceId}`;
-      const written = await mutate(WORK_PARTITION, [], (tx) => {
-        const rows = tx.all<{ delivery_id: string }>(
-          sql`SELECT delivery_id FROM pending_delivery
-            WHERE p=${WORK_PARTITION} AND destination=${destination}
-              AND receipt IS NOT NULL AND first_send<=${input.settledBeforeMs}
-            ORDER BY first_send ASC,delivery_id ASC LIMIT ${bounded}`,
-        );
-        if (rows.length === 0) return { ...unchanged, value: 0 };
-        for (const row of rows) {
-          tx.run(
-            sql`DELETE FROM pending_delivery
-              WHERE p=${WORK_PARTITION} AND delivery_id=${row.delivery_id}`,
-          );
-        }
-        return { ...changed, value: rows.length };
-      });
-      if (!written.ok) return { ok: false, code: written.code };
-      return { ok: true, value: written.value };
-    },
-
-    async eraseChatInteractionSubject(input: {
-      readonly workspaceId?: string;
-      readonly chatUserId?: string;
-      readonly principalId?: string;
-    }): Promise<ChatStorageResult<number>> {
-      if (input.chatUserId === undefined && input.principalId === undefined) {
-        return { ok: true, value: 0 };
-      }
-      const written = await mutate(WORK_PARTITION, [], (tx) => {
-        const rows =
-          input.workspaceId === undefined
-            ? tx.all<{
-                delivery_id: string;
-                arguments: string;
-                receipt: string | null;
-              }>(
-                sql`SELECT delivery_id,arguments,receipt FROM pending_delivery
-                  WHERE p=${WORK_PARTITION} AND destination LIKE ${`${ACTION_DESTINATION_PREFIX}%`}`,
-              )
-            : tx.all<{
-                delivery_id: string;
-                arguments: string;
-                receipt: string | null;
-              }>(
-                sql`SELECT delivery_id,arguments,receipt FROM pending_delivery
-                  WHERE p=${WORK_PARTITION} AND destination=${`${ACTION_DESTINATION_PREFIX}${input.workspaceId}`}`,
-              );
-        const toDelete = rows
-          .filter((row) =>
-            rowMatchesSubject(
-              row.arguments,
-              row.receipt,
-              input.chatUserId,
-              input.principalId,
-            ),
-          )
-          .map((row) => row.delivery_id);
-        if (toDelete.length === 0) return { ...unchanged, value: 0 };
-        for (const deliveryId of toDelete) {
-          tx.run(
-            sql`DELETE FROM pending_delivery
-              WHERE p=${WORK_PARTITION} AND delivery_id=${deliveryId}`,
-          );
-        }
-        return { ...changed, value: toDelete.length };
-      });
-      if (!written.ok) return { ok: false, code: written.code };
-      return { ok: true, value: written.value };
-    },
   };
+
+  return Object.assign(
+    linkOps,
+    chatJournalOperations(mutate, read, purge, serving, log, fence),
+  );
 }

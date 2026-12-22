@@ -9,20 +9,22 @@ import { type Outcome, failed, ok } from "../outcome.ts";
 import { sha256 } from "../viewer/authority.ts";
 import type { LiveViewerGrant } from "../viewer/ports.ts";
 import type { WorkRequests } from "../viewer/work-requests.ts";
-import type {
-  AdmittedInteraction,
-  BridgeActionOutcome,
-  BridgeDecisionPort,
-  BridgeFailureCode,
-  ChatActionReceipt,
-  ChatActorDirectory,
-  ChatInteractionJournal,
-  RecoveredInteractionResult,
-  SlackBridgeConfig,
-  SlackDecisionAction,
-  SlackInteractionEnvelope,
-  SlackInteractionResponder,
-  SlackUserMembershipVerifier,
+import {
+  CHAT_INTERACTION_RETENTION,
+  type AdmittedInteraction,
+  type BridgeActionOutcome,
+  type BridgeDecisionPort,
+  type BridgeFailureCode,
+  type ChatActionReceipt,
+  type ChatActorDirectory,
+  type ChatInteractionJournal,
+  type PendingInteractionCursor,
+  type RecoveredInteractionResult,
+  type SlackBridgeConfig,
+  type SlackDecisionAction,
+  type SlackInteractionEnvelope,
+  type SlackInteractionResponder,
+  type SlackUserMembershipVerifier,
 } from "./bridge-types.ts";
 import {
   buildAttribution,
@@ -45,6 +47,20 @@ import type { ChatIdentityLink, ChatLinkStore } from "./links.ts";
 
 const DEFAULT_ACK_DEADLINE_MS = 3_000;
 const DEFAULT_ACTION_DEADLINE_MS = 5_000;
+const DEFAULT_RECOVERY_PAGE_SIZE = 100;
+const MAX_RECOVERY_PER_PASS = 500;
+const DEFAULT_RECOVERY_RETRY_BASE_MS = 1_000;
+const DEFAULT_RECOVERY_RETRY_MAX_MS = 60_000;
+const DEFAULT_RETENTION_BATCH_LIMIT = 100;
+const MAX_RETENTION_BATCHES_PER_PASS = 5;
+
+function recoveryRetryDelayMs(attempts: number): number {
+  const exponent = Math.min(Math.max(0, attempts), 6);
+  return Math.min(
+    DEFAULT_RECOVERY_RETRY_MAX_MS,
+    DEFAULT_RECOVERY_RETRY_BASE_MS * 2 ** exponent,
+  );
+}
 
 export interface SlackActionBridgeOptions {
   readonly config: SlackBridgeConfig;
@@ -57,14 +73,14 @@ export interface SlackActionBridgeOptions {
   /** Required: guests, restricted users and bots are refused by a live check, never assumed absent. */
   readonly membershipVerifier: SlackUserMembershipVerifier;
   readonly onDiagnostic?: (event: {
-    readonly phase: "ack" | "journal" | "reply" | "membership";
+    readonly phase: "ack" | "journal" | "reply" | "membership" | "retention";
     readonly code: string;
   }) => void;
 }
 
 function reportDiagnostic(
   report: SlackActionBridgeOptions["onDiagnostic"],
-  phase: "ack" | "journal" | "reply" | "membership",
+  phase: "ack" | "journal" | "reply" | "membership" | "retention",
   code: string,
 ): void {
   try {
@@ -123,6 +139,9 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
   const ackDeadlineMs = config.ackDeadlineMs ?? DEFAULT_ACK_DEADLINE_MS;
   const actionDeadlineMs =
     config.actionDeadlineMs ?? DEFAULT_ACTION_DEADLINE_MS;
+  const settledRetentionMs =
+    config.settledRetentionMs ??
+    CHAT_INTERACTION_RETENTION.defaultSettledRetentionMs;
 
   async function settleSafely(
     input: Parameters<ChatInteractionJournal["settle"]>[0],
@@ -131,6 +150,45 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
     const settled = await journal.settle(input, signal);
     if (!settled.ok) {
       reportDiagnostic(options.onDiagnostic, "journal", settled.failure.code);
+    }
+  }
+
+  async function recordSubjectSafely(
+    interactionId: string,
+    chatUserId: string,
+    principalId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const recorded = await journal.recordSubject(
+      {
+        workspaceId: config.teamId,
+        interactionId,
+        subject: {
+          chatUserId,
+          ...(principalId === undefined ? {} : { principalId }),
+        },
+      },
+      signal,
+    );
+    if (!recorded.ok) {
+      reportDiagnostic(options.onDiagnostic, "journal", recorded.failure.code);
+    }
+  }
+
+  async function acknowledgeSafely(
+    interactionId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const marked = await journal.acknowledge(
+      {
+        workspaceId: config.teamId,
+        interactionId,
+        acknowledgedAtMs: clock.wallMs(),
+      },
+      signal,
+    );
+    if (!marked.ok) {
+      reportDiagnostic(options.onDiagnostic, "journal", "ack-persist-failed");
     }
   }
 
@@ -162,7 +220,12 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
     code: BridgeFailureCode,
     reason: string,
     signal: AbortSignal,
+    principalId?: string,
   ): Promise<BridgeActionOutcome> {
+    const subject = {
+      chatUserId: envelope.actor.chatUserId,
+      ...(principalId === undefined ? {} : { principalId }),
+    };
     if (!TRANSIENT_FAILURE_CODES.has(code)) {
       await settleSafely(
         {
@@ -171,7 +234,15 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
           status: "refused",
           refusalCode: code,
           refusalReason: reason,
+          subject,
         },
+        signal,
+      );
+    } else if (principalId !== undefined) {
+      await recordSubjectSafely(
+        envelope.interactionId,
+        envelope.actor.chatUserId,
+        principalId,
         signal,
       );
     }
@@ -226,7 +297,12 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
     signal: AbortSignal,
   ): Promise<
     | { ok: true; link: ChatIdentityLink; grant: LiveViewerGrant }
-    | { ok: false; code: BridgeFailureCode; reason: string }
+    | {
+        ok: false;
+        code: BridgeFailureCode;
+        reason: string;
+        principalId?: string;
+      }
   > {
     const membership = await verifyLiveMembership(envelope, signal);
     if (!membership.ok) return membership;
@@ -256,6 +332,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
         code: "unauthorized",
         reason:
           "Your Slack user is not linked to an active forge login in Jig.",
+        ...(link === undefined ? {} : { principalId: link.principalId }),
       };
     }
 
@@ -272,11 +349,14 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
         ok: false,
         code: mapViewerFailure(liveGrant.code),
         reason: liveGrant.reason,
+        principalId: link.principalId,
       };
     }
 
     const principalCheck = checkGrantPrincipal(liveGrant.value, clock.wallMs());
-    if (!principalCheck.ok) return principalCheck;
+    if (!principalCheck.ok) {
+      return { ...principalCheck, principalId: link.principalId };
+    }
 
     return { ok: true, link, grant: liveGrant.value };
   }
@@ -438,6 +518,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
         authorized.code,
         authorized.reason,
         signal,
+        authorized.principalId,
       );
     }
     const shapeCheck = validateActionShape(envelope.action);
@@ -448,6 +529,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
         shapeCheck.code,
         shapeCheck.reason,
         signal,
+        authorized.link.principalId,
       );
     }
     const repoCheck = checkRepoScope(authorized.grant, envelope.action.repoId);
@@ -458,6 +540,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
         repoCheck.code,
         repoCheck.reason,
         signal,
+        authorized.link.principalId,
       );
     }
     if (admitted.kind === "existing") {
@@ -471,6 +554,12 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       if (replayed !== null) return replayed;
     }
     if (actionDeadline.expired() || actionDeadline.aborted()) {
+      await recordSubjectSafely(
+        envelope.interactionId,
+        envelope.actor.chatUserId,
+        authorized.link.principalId,
+        signal,
+      );
       return failed("deadline-passed", {
         reason: "Action processing deadline expired before execution.",
         acknowledged: true,
@@ -494,6 +583,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
         executed.code,
         executed.reason,
         signal,
+        authorized.link.principalId,
       );
     }
     await settleSafely(
@@ -540,6 +630,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
         interactionId: envelope.interactionId,
         payloadDigest,
         nowMs: clock.wallMs(),
+        subject: { chatUserId: envelope.actor.chatUserId },
         ...(persistedInput === undefined ? {} : { input: persistedInput }),
       },
       ackSignal,
@@ -652,6 +743,10 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
             actionController.signal,
           );
         }
+        await acknowledgeSafely(
+          envelope.interactionId,
+          actionController.signal,
+        );
         return await runAuthorizedInteraction(
           envelope,
           responder,
@@ -670,6 +765,8 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
      * Recover acknowledged pending interactions persisted before a crash.
      * Re-verifies origin, membership, digest, live link and directory grant,
      * executes the action idempotently, and settles the journal entry.
+     * Scans by due timestamp with keyset pagination and reschedules transient
+     * failures with bounded exponential backoff so later entries make progress.
      */
     async recoverPending(callOptions?: {
       readonly limit?: number;
@@ -679,29 +776,132 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
     > {
       const parentSignal = callOptions?.signal;
       const listSignal = parentSignal ?? new AbortController().signal;
-      const listed = await journal.listPending(
-        {
-          workspaceId: config.teamId,
-          ...(callOptions?.limit === undefined
-            ? {}
-            : { limit: callOptions.limit }),
-        },
-        listSignal,
-      );
-      if (!listed.ok) return listed;
-
+      const explicitLimit = callOptions?.limit;
+      const maxItems =
+        explicitLimit === undefined
+          ? MAX_RECOVERY_PER_PASS
+          : Math.max(0, Math.min(explicitLimit, MAX_RECOVERY_PER_PASS));
+      if (maxItems === 0) return ok([]);
+      const pageSize =
+        explicitLimit === undefined
+          ? DEFAULT_RECOVERY_PAGE_SIZE
+          : Math.min(DEFAULT_RECOVERY_PAGE_SIZE, maxItems);
+      const dueBeforeMs = clock.wallMs();
       const recoveryResponder: SlackInteractionResponder = { ack: () => true };
       const results: RecoveredInteractionResult[] = [];
-      for (const record of listed.value) {
-        if (parentSignal?.aborted) break;
-        const outcome = await recoverOnePending(
-          record,
-          recoveryResponder,
-          parentSignal,
+      let after: PendingInteractionCursor | undefined;
+
+      while (results.length < maxItems && !parentSignal?.aborted) {
+        const requestLimit = Math.min(pageSize, maxItems - results.length);
+        const listed = await journal.listPending(
+          {
+            workspaceId: config.teamId,
+            limit: requestLimit,
+            dueBeforeMs,
+            ...(after === undefined ? {} : { after }),
+          },
+          listSignal,
         );
-        results.push({ interactionId: record.interactionId, outcome });
+        if (!listed.ok) {
+          if (results.length === 0) return listed;
+          reportDiagnostic(
+            options.onDiagnostic,
+            "journal",
+            listed.failure.code,
+          );
+          break;
+        }
+        if (listed.value.length === 0) break;
+
+        for (const record of listed.value) {
+          if (parentSignal?.aborted) break;
+          if (record.ackState !== "acked") continue;
+          const outcome = await recoverOnePending(
+            record,
+            recoveryResponder,
+            parentSignal,
+          );
+          if (
+            !outcome.ok &&
+            TRANSIENT_FAILURE_CODES.has(outcome.failure.code)
+          ) {
+            const nextAttemptAtMs =
+              clock.wallMs() + recoveryRetryDelayMs(record.attempts ?? 0);
+            const deferred = await journal.deferPending(
+              {
+                workspaceId: config.teamId,
+                interactionId: record.interactionId,
+                nextAttemptAtMs,
+              },
+              listSignal,
+            );
+            if (!deferred.ok) {
+              reportDiagnostic(
+                options.onDiagnostic,
+                "journal",
+                deferred.failure.code,
+              );
+            }
+          }
+          results.push({ interactionId: record.interactionId, outcome });
+        }
+
+        const last = listed.value.at(-1);
+        if (
+          listed.value.length < requestLimit ||
+          last === undefined ||
+          last.dueMs === undefined
+        ) {
+          break;
+        }
+        after = { dueMs: last.dueMs, interactionId: last.interactionId };
       }
       return ok(results);
+    },
+
+    /**
+     * Delete settled journal rows older than the configured retention window
+     * (`CHAT_INTERACTION_RETENTION.defaultSettledRetentionMs` by default) in
+     * bounded batches and purge their recovery evidence.
+     */
+    async pruneExpired(callOptions?: {
+      readonly limit?: number;
+      readonly signal?: AbortSignal;
+    }): Promise<Outcome<number, "store-unavailable">> {
+      const parentSignal = callOptions?.signal;
+      const signal = parentSignal ?? new AbortController().signal;
+      const settledBeforeMs = clock.wallMs() - settledRetentionMs;
+      if (settledBeforeMs < 0) return ok(0);
+      const batchLimit = Math.max(
+        0,
+        Math.min(
+          callOptions?.limit ?? DEFAULT_RETENTION_BATCH_LIMIT,
+          MAX_RECOVERY_PER_PASS,
+        ),
+      );
+      if (batchLimit === 0) return ok(0);
+      const maxBatches =
+        callOptions?.limit === undefined ? MAX_RETENTION_BATCHES_PER_PASS : 1;
+      let total = 0;
+      for (let batch = 0; batch < maxBatches; batch += 1) {
+        if (parentSignal?.aborted) break;
+        const pruned = await journal.pruneSettled(
+          { workspaceId: config.teamId, settledBeforeMs, limit: batchLimit },
+          signal,
+        );
+        if (!pruned.ok) {
+          reportDiagnostic(
+            options.onDiagnostic,
+            "retention",
+            pruned.failure.code,
+          );
+          if (total === 0) return pruned;
+          break;
+        }
+        total += pruned.value;
+        if (pruned.value < batchLimit) break;
+      }
+      return ok(total);
     },
   };
 

@@ -13,6 +13,7 @@ import {
   type BridgeFailureCode,
   type ChatActionAttribution,
   type ChatActionReceipt,
+  type InteractionSubject,
   type PersistedInteractionInput,
   type SlackActionPayload,
   type SlackActor,
@@ -753,6 +754,46 @@ export function validateSettledJournalReceipt(
     return validateDoneReceipt(fields, workspaceId, interactionId);
   }
   return undefined;
+}
+
+/** Validate a minimal erasable subject association (`chatUserId` and/or `principalId`). */
+export function validateInteractionSubject(
+  value: unknown,
+): InteractionSubject | undefined {
+  const fields = objectFields(value);
+  if (fields === null) return undefined;
+  const chatUserId =
+    fields.chatUserId === undefined ? undefined : fields.chatUserId;
+  const principalId =
+    fields.principalId === undefined ? undefined : fields.principalId;
+  if (chatUserId !== undefined && !nonEmptyWellFormed(chatUserId)) {
+    return undefined;
+  }
+  if (principalId !== undefined && !nonEmptyWellFormed(principalId)) {
+    return undefined;
+  }
+  return {
+    ...given("chatUserId", chatUserId as string | undefined),
+    ...given("principalId", principalId as string | undefined),
+  };
+}
+
+/** Merge two validated subject associations, preferring defined fields from `next`. */
+export function mergeInteractionSubjects(
+  ...subjects: readonly (InteractionSubject | undefined)[]
+): InteractionSubject | undefined {
+  let chatUserId: string | undefined;
+  let principalId: string | undefined;
+  for (const subject of subjects) {
+    if (subject === undefined) continue;
+    if (subject.chatUserId !== undefined) chatUserId = subject.chatUserId;
+    if (subject.principalId !== undefined) principalId = subject.principalId;
+  }
+  if (chatUserId === undefined && principalId === undefined) return undefined;
+  return {
+    ...given("chatUserId", chatUserId),
+    ...given("principalId", principalId),
+  };
 }
 
 /** Validate a `ChatInteractionJournal.settle` call's status-specific fields. */
