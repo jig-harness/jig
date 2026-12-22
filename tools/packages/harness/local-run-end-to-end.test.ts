@@ -22,6 +22,7 @@ import {
 import { git } from "../../plugin/artifact.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import { recordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { APP, Estate, PERSON, records, UNMANAGED } from "./github-estate.ts";
 import { type PublicGitHub, startPublicGitHub } from "./public-github.ts";
 import { agentEvent, agentLog, isAlive, planAgent } from "./session.ts";
@@ -669,6 +670,62 @@ describe.skipIf(
           1,
           `jig: authority-unverified: ${reason}`,
         );
+    });
+
+    test("a drive-pr pull request whose head configuration names a managed repository", async () => {
+      estate.repository("managed-issues", 1002);
+      const base = await records(UNMANAGED);
+      estate.registry([
+        ...base.slice(0, -1),
+        {
+          ...(base.at(-1) ?? {}),
+          "repos/1002.json": recordText({}),
+        },
+      ]);
+      estate.headFiles.set(7, {
+        ".config/jig.yaml":
+          "issue_tracker:\n  adapter: github\n  github:\n    repository: acme/managed-issues\n",
+      });
+      const refused =
+        "jig: authority-unverified: github.com/acme/managed-issues: it is managed by a hub";
+      expectRefused(await jig(["run", "drive-pr", "7"]), 1, refused);
+      const ran = await jig(["run", "--request"], {
+        input: `${JSON.stringify(request({ workflow: "drive-pr", args: ["7"] }))}\n`,
+      });
+      expectRefused(ran, 1, refused);
+      expect(JSON.parse(ran.stdout)).toMatchObject({
+        id: "r1",
+        ok: false,
+        code: "authority-unverified",
+      });
+    });
+
+    test("a drive-pr pull request whose head configuration names an unmanaged repository starts with both start and head targets in the launch proof", async () => {
+      estate.repository("start-issues", 1002);
+      estate.repository("head-issues", 1003);
+      estate.registry(await records(UNMANAGED));
+      const start = clone("drive-pr-start-config");
+      mkdirSync(join(start, ".config"));
+      writeFileSync(
+        join(start, ".config", "jig.yaml"),
+        "issue_tracker:\n  adapter: github\n  github:\n    repository: acme/start-issues\n",
+      );
+      estate.headFiles.set(7, {
+        ".config/jig.yaml":
+          "issue_tracker:\n  adapter: github\n  github:\n    repository: acme/head-issues\n",
+      });
+      const ran = await jig(["run", "drive-pr", "7"], { cwd: start });
+      expectSpawnExit(ran, 0, "jig run drive-pr");
+      const [started] = agentLog(suite);
+      const proof = launchProof(
+        (started?.env as Env | undefined)?.[LAUNCH_PROOF],
+      );
+      expect(proof.ok).toBe(true);
+      if (proof.ok)
+        expect(
+          proof.value.map(({ owner, name }) => `${owner}/${name}`),
+        ).toEqual(["acme/app", "acme/start-issues", "acme/head-issues"]);
+      expectOnlyReads();
     });
   });
 });

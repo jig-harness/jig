@@ -57,12 +57,21 @@ export function readConfiguration(
   root: string,
   env: Readonly<Record<string, string | undefined>>,
 ): Outcome<Fields> {
+  return readConfigurationText(root, undefined, env);
+}
+
+/** The configuration the skills read at `where`, with `text` in place of the repository layer's file (`null` when absent). */
+export function readConfigurationText(
+  where: string,
+  text: string | null | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+): Outcome<Fields> {
   try {
-    return ok(layeredConfig(root, env).values);
+    return ok(layeredConfig(where, env, text).values);
   } catch (error) {
-    // Its message may quote the file, which is the checkout's.
+    // Its message may quote the file, which is the checkout's or pull request's.
     return unverified(
-      `the Jig configuration of ${root} cannot be read (${errorName(error)}), so what the skill writes to is unknown`,
+      `the Jig configuration of ${where} cannot be read (${errorName(error)}), so what the skill writes to is unknown`,
     );
   }
 }

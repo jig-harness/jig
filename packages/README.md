@@ -824,8 +824,11 @@ refused. What is proven:
   repository), `owner/repo#N` or `https://github.com/owner/repo/pull/N`, and
   their own options (`drive-pr`: `--bots-only`, `--keep-draft`,
   `--targeted-checks`). Anything else refuses before the start and lists the
-  forms. The target is parsed once, its base and head are read and proven, and
-  the tool is given the canonical address, not the person's text. A pull
+  forms. The target is parsed once, its base and head are read and proven
+  (together with the `.config/jig.yaml` at the pull request's head commit, in
+  the person's layers and on its own, refusing a symlink, submodule, unreadable
+  configuration or relative `JIG_OVERLAY`), and the tool is given the canonical
+  address, not the person's text. A pull
   request GitHub does not show refuses, because GitHub answers 404 for what a
   token cannot read;
 - for `do-item` and the skills that start from an item or from words
@@ -964,9 +967,11 @@ Some things are **not** proven:
   (`acme/app` inside a longer sentence included), or that the agent finds by
   itself while it works. The agent has the person's own credentials and can
   reach whatever they can.
-- **What a later working tree says.** `drive-pr` can work in a tree at the pull
-  request's head, whose own configuration may name another issue repository or
-  store. Only the configuration that is there at the start is read.
+- **What a later working tree adds.** The configuration at the pull request's
+  head commit is proven before a run starts, and moved scripts check it again
+  before each publication; a commit pushed to that head afterwards can still
+  change what an unmoved script or the agent's own commands read, and a newly
+  created worktree's own tool settings file is not read beforehand.
 - **What is no repository.** A reflection store that is a database or a command
   is not proven, and neither is what a hook or a connector of the agent tool
   does, nor the settings an administrator gives the tool for the whole machine,

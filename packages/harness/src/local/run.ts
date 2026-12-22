@@ -179,6 +179,7 @@ export function admissionFor(
     ? ok({
         github: githubAs(read.token, machineTransport(), signal),
         registries: registries.value,
+        env,
       })
     : refuse(
         "authority-unverified",
