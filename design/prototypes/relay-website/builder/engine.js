@@ -71,7 +71,7 @@
       seen.add(v);
       for (const [k,item] of Object.entries(v)) {
         inspectEntry(k,item);
-        spend(k.length);
+        if (!Array.isArray(v)) spend(k.length);
         visit(item,d+1);
       }
     }

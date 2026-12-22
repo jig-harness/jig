@@ -78,6 +78,10 @@ const repeated='value: &long '+'x'.repeat(100000)+'\nlist: ['+Array(10).fill('*l
 assert.throws(()=>E.load('repo',repeated),/fewer repeated or nested values/);
 assert.equal(E.yaml('repo'),baseline);
 assert.equal(E.parse('value: &short example\nlist: [*short, *short]\n').list.length,2);
+const repeatedKeys='value: &long '+'x'.repeat(100000)+'\nlist: ['+Array(10).fill('{*long : 1}').join(', ')+']\n';
+assert.throws(()=>E.parse(repeatedKeys),/fewer repeated or nested values/);
+// List positions are not document content and do not count toward the size limit.
+assert.equal(E.parse('list: ['+Array(9000).fill('x'.repeat(54)).join(',')+']\n').list.length,9000);
 assert.throws(()=>E.load('local','ci:\n  rerun_failed_once: true'));
 E.reset();
 E.set('local','reflection.classes',[{slug:'one',shape:'personal'},{slug:'two',shape:'second'}]);
