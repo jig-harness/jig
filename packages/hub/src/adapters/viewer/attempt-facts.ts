@@ -251,7 +251,7 @@ function resultText(work: WorkItem): string[] {
     return [...approval, "Waiting for its machine to publish."];
   return [
     `${capital(name)} waits for approval.`,
-    `On its machine, see \`proposals\`, then run \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
+    `In its install folder, see \`proposals\`, then run \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
     // The Hub does not know the directory, and other viewers must not see it.
     "<dir>: its `state`, or ~/.jig/dispatcher.",
   ];

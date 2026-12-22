@@ -15,7 +15,7 @@ const NEXT: Readonly<Record<Row["state"], string>> = {
   current: "Reserve it for its next step",
   target: "Nothing",
   switching: "Wait for the machine to report its packages",
-  held: "Its permission ran out unreported. Start the machine, or release it",
+  held: "Its permission ran out unreported. Start Jig on the machine, or release it",
   unlisted: "Install the packages of a listed step. It gets no work until then",
   revoked: "Install a release that is not revoked. It gets no work until then",
   unreachable: "Start Jig on the machine, or leave it behind when you finish",

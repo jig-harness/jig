@@ -97,7 +97,7 @@ const ALLOW_LIST: readonly AllowRule[] = [
   },
   {
     pattern:
-      /^(?:This hub does not say which holds or stops are in force, so none can be released from here\. Update the hub first\.|Jig does not say which holds or stops are in force, so none can be released from here\. Ask whoever runs the hub to update it first\.|Not covered yet\. Jig has sent no agent’s question to this page\. Whoever runs the hub has to turn on agent questions first\.|Wait for its machine to reconnect and verify it, or ask whoever runs the hub to revoke the machine and resolve it with resolve-effect\.|Check the destination on GitHub or your tracker before resolving it on the hub with resolve-effect\.|GitHub gave no expiring token\. Ask whoever runs the hub to turn on expiring user tokens for the GitHub App\.|Jig could not confirm the Linear pickup label\. Check the configured label and the Linear key permissions on the hub\.|Jig takes no answers for now: one of its machines is not verified to keep agents away from this dashboard\. The question still waits\. Whoever runs the hub can add that machine to dashboardApprovalHosts\.|None since the hub started|The hub|Replace the hub with the package of |Move the next machine or the hub, up to )$/,
+      /^(?:Jig does not say which holds or stops are in force, so none can be released from here\. Ask whoever runs the hub to update it first\.|Not covered yet\. Jig has sent no agent’s question to this page\. Whoever runs the hub has to turn on agent questions first\.|Wait for its machine to reconnect and verify it, or ask whoever runs the hub to revoke the machine and resolve it with resolve-effect\.|Check the destination on GitHub or your tracker before resolving it on the hub with resolve-effect\.|GitHub gave no expiring token\. Ask whoever runs the hub to turn on expiring user tokens for the GitHub App\.|Jig could not confirm the Linear pickup label\. Check the configured label and the Linear key permissions on the hub\.|Jig takes no answers for now: one of its machines is not verified to keep agents away from this dashboard\. The question still waits\. Whoever runs the hub can add that machine to dashboardApprovalHosts\.|None since the hub started|The hub|Replace the hub with the package of |Move the next machine or the hub, up to )$/,
     reason: "Operator-facing text using lower-case 'the hub' (ADR-0037).",
   },
   {
@@ -249,5 +249,10 @@ describe("ADR-0037 user-facing names guard", () => {
       '<meta name="apple-mobile-web-app-title" content="Jig">',
     );
     expect(html).not.toMatch(/<noscript>.*\b(?:relay|hub)\b.*<\/noscript>/i);
+
+    const relaySrc = readFileSync(join(APP_SRC, "relay.ts"), "utf8");
+    expect(relaySrc).not.toContain("Factory health");
+    const hostCardSrc = readFileSync(join(APP_SRC, "host-card.ts"), "utf8");
+    expect(hostCardSrc).not.toContain('"Fleet"');
   });
 });

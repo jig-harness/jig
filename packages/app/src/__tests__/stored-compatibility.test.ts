@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { publicationRefusalCode } from "@jig/protocol/publication-preview";
+import {
+  formatPublicationRefusal,
+  publicationRefusalCode,
+  publicationRefusals,
+} from "@jig/protocol/publication-preview";
 import { CredentialVault } from "../credential-vault.ts";
 import {
   deviceUnlock,
@@ -210,41 +214,54 @@ describe("ADR-0037 stored state and contract compatibility", () => {
     expect(createdOptions?.user.displayName).toBe("Jig on this browser");
   });
 
-  test("legacy host and Hub publication refusals still map to their contract codes", () => {
+  test("renamed publication refusals stay wire-compatible in both directions with releases 24–27", () => {
     const cases = [
-      ["The Hub did not admit a publication write.", "hub-unadmitted"],
+      ["hub-unadmitted", "The Hub did not admit a publication write."],
       [
-        "This host's publisher settings do not name the repository.",
         "repo-unconfigured",
+        "This host's publisher settings do not name the repository.",
       ],
       [
+        "round-branch-foreign",
         "The round's branch is not one that a host of Jig made.",
-        "round-branch-foreign",
       ],
       [
-        "The round's branch is not one that a host of Jig made. Branch main.",
-        "round-branch-foreign",
-      ],
-      [
+        "git-command-failed",
         "This host's git command failed while preparing publication.",
-        "git-command-failed",
       ],
       [
-        "This host's git command failed while preparing publication. exit 128",
-        "git-command-failed",
+        "git-attributes-failed",
+        "This host's git could not read the attributes of the files in conflict.",
       ],
-      ["This host's local publication record is damaged.", "record-damaged"],
       [
-        "This host has no Linear token configured for the issue's organization. org-1",
+        "git-conflict-markers-failed",
+        "This host's git could not look for conflict markers.",
+      ],
+      [
+        "git-merge-failed",
+        "This host's git could not merge the base branch itself.",
+      ],
+      ["record-damaged", "This host's local publication record is damaged."],
+      ["record-missing", "This host's local publication record is missing."],
+      [
         "linear-token-missing",
+        "This host has no Linear token configured for the issue's organization.",
       ],
       [
-        "This host does not serve the issue's Linear team. team-1",
         "linear-team-unserved",
+        "This host does not serve the issue's Linear team.",
       ],
     ] as const;
-    for (const [summary, code] of cases) {
-      expect(publicationRefusalCode(summary)).toBe(code);
+    for (const [code, wire] of cases) {
+      // New dispatcher emits the release 24–27 wire prefix so an older Hub classifies it.
+      expect(formatPublicationRefusal(code)).toBe(wire);
+      expect(formatPublicationRefusal(code, "detail")).toBe(`${wire} detail`);
+      // New Hub classifies both the release 24–27 wire string (with or without detail) and the new display wording.
+      expect(publicationRefusalCode(wire)).toBe(code);
+      expect(publicationRefusalCode(`${wire} detail`)).toBe(code);
+      expect(publicationRefusalCode(publicationRefusals[code])).toBe(code);
+      // Display wording shown to dashboard users avoids "host" and "Hub".
+      expect(publicationRefusals[code]).not.toMatch(/\b(host|hub)\b/i);
     }
   });
 });

@@ -1,4 +1,5 @@
 import type { PublicationPreview } from "./contract/entry.ts";
+import { WIRE_PUBLICATION_REFUSALS } from "./publication-refusal-wire.ts";
 
 /** The bytes the publisher, Hub and browser agree the person reviewed. */
 export function publicationPreviewBytes({
@@ -127,19 +128,31 @@ export const publicationRefusals = {
 
 export type PublicationRefusalCode = keyof typeof publicationRefusals;
 
-/** Format a publisher refusal message carrying its fixed catalog sentence first. */
+/** Format a publisher refusal message carrying its wire-compatible catalog sentence first. */
 export function formatPublicationRefusal(
   code: PublicationRefusalCode,
   detail?: string,
 ): string {
-  const base = publicationRefusals[code];
+  const base =
+    (
+      WIRE_PUBLICATION_REFUSALS as Partial<
+        Record<PublicationRefusalCode, string>
+      >
+    )[code] ?? publicationRefusals[code];
   const extra = detail?.trim();
   return extra ? `${base} ${extra}` : base;
 }
 
-const REFUSAL_ENTRIES = (
-  Object.entries(publicationRefusals) as [PublicationRefusalCode, string][]
-).sort((a, b) => b[1].length - a[1].length);
+const REFUSAL_ENTRIES = [
+  ...(Object.entries(publicationRefusals) as [
+    PublicationRefusalCode,
+    string,
+  ][]),
+  ...(Object.entries(WIRE_PUBLICATION_REFUSALS) as [
+    PublicationRefusalCode,
+    string,
+  ][]),
+].sort((a, b) => b[1].length - a[1].length);
 
 /** Patterns emitted by older hosts before parameterized refusals carried their fixed catalog prefix. */
 const LEGACY_REFUSAL_PATTERNS: readonly (readonly [
@@ -148,49 +161,18 @@ const LEGACY_REFUSAL_PATTERNS: readonly (readonly [
 ])[] = [
   ["workflow-push-right", /^Cannot push workflow file\(s\) /],
   ["repo-unconfigured", /^This host's publisher settings do not name /],
-  [
-    "round-branch-foreign",
-    /^The round's branch is not one that a host of Jig made(?:\.(?: .*)?|$)/,
-  ],
-  [
-    "hub-unadmitted",
-    /^(?:The hub does not admit it:|The Hub did not admit a publication write(?:\.(?: .*)?|$))/,
-  ],
+  ["hub-unadmitted", /^The hub does not admit it:/],
   ["write-refused", / was refused:/],
   ["write-failed", / did not succeed$/],
   ["forge-repo-mismatch", /^GitHub answers for another repository than /],
-  [
-    "git-command-failed",
-    /^This host's git (?:could not \S+ \(exit code -?\d+\)|command failed while preparing publication(?:\.(?: .*)?|$))/,
-  ],
-  [
-    "git-attributes-failed",
-    /^This host's git could not read the attributes of the files in conflict(?:\.(?: .*)?|$)/,
-  ],
-  [
-    "git-conflict-markers-failed",
-    /^This host's git could not look for conflict markers(?:\.(?: .*)?|$)/,
-  ],
-  [
-    "git-merge-failed",
-    /^This host's git could not merge the base branch itself(?:\.(?: .*)?|$)/,
-  ],
-  [
-    "record-damaged",
-    /^This host's (?:local publication record is damaged(?:\.(?: .*)?|$)|record of the publication is damaged at )/,
-  ],
-  [
-    "record-missing",
-    /^This host's (?:local publication record is missing(?:\.(?: .*)?|$)|record of the publication is missing at )/,
-  ],
+  ["git-command-failed", /^This host's git could not \S+ \(exit code -?\d+\)$/],
+  ["record-damaged", /^This host's record of the publication is damaged at /],
+  ["record-missing", /^This host's record of the publication is missing at /],
   [
     "linear-token-missing",
-    /^This host has no Linear token configured for (?:organization |the issue's organization(?:\.(?: .*)?|$))/,
+    /^This host has no Linear token configured for organization /,
   ],
-  [
-    "linear-team-unserved",
-    /^This host does not serve (?:Linear team |the issue's Linear team(?:\.(?: .*)?|$))/,
-  ],
+  ["linear-team-unserved", /^This host does not serve Linear team /],
   ["linear-team-mismatch", /^Linear team \S+ maps to .+, not /],
   [
     "linear-state-ambiguous",

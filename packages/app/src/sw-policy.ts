@@ -77,7 +77,7 @@ export const OFFLINE_NAVIGATION_HTML = [
   "</head>",
   "<body><main>",
   "<h1>Can&#39;t reach Jig</h1>",
-  "<p>Can&#39;t reach Jig. This page will try again automatically.</p>",
+  "<p>No connection right now. This page will try again automatically.</p>",
   '<a href="">Reload</a>',
   "</main></body>",
   "</html>",
@@ -85,7 +85,7 @@ export const OFFLINE_NAVIGATION_HTML = [
 ].join("\n");
 
 export const HUB_UNREACHABLE_HTML = OFFLINE_NAVIGATION_HTML.replace(
-  "Can&#39;t reach Jig.",
+  "No connection right now.",
   "Jig is slow or unavailable.",
 );
 

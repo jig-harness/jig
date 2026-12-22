@@ -899,3 +899,45 @@ test("an enrolled host without a slot report shows not reported", async () => {
     view.fleet.dispose();
   }
 });
+
+test("machine cards omit the Fleet ownership badge and keep meaningful ownership badges", async () => {
+  const team = {
+    ...shared,
+    hostId: "44444444444444444444444444444444",
+    displayName: "Team machine",
+    ownership: "team" as const,
+  };
+  const view = setup({
+    fleetScope: "all",
+    health: { hosts: [shared, team, mine, peer] },
+  });
+  try {
+    await view.settled();
+    const badgesByHost = new Map(
+      [...view.fleet.root.querySelectorAll(".host-card")].map((card) => [
+        card.querySelector(".record-title")?.textContent ?? "",
+        [...card.querySelectorAll(".badges .tag")].map(
+          (tag) => tag.textContent,
+        ),
+      ]),
+    );
+    expect(badgesByHost.get(shared.displayName)).toEqual(["Online", "Shared"]);
+    expect(badgesByHost.get(team.displayName)).toEqual([
+      "Online",
+      "Shared",
+      "Team",
+    ]);
+    expect(badgesByHost.get(mine.displayName)).toEqual([
+      "Online",
+      "Personal",
+      "Yours",
+    ]);
+    expect(badgesByHost.get(peer.displayName)).toEqual([
+      "Online",
+      "Personal",
+      "Another member's",
+    ]);
+  } finally {
+    view.fleet.dispose();
+  }
+});

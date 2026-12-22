@@ -67,7 +67,7 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
     "Queue",
     "Queued in the tracker. Dispatch checks eligibility at pickup.",
   ],
-  health: ["Factory health", "Capacity and holds you can see"],
+  health: ["Health", "Capacity and holds you can see"],
   account: ["Account", ""],
 };
 

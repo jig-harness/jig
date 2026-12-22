@@ -393,7 +393,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         ["Merge", "Ready to merge"],
         ["Inbox", "Inbox"],
         ["Queue", "Queue"],
-        ["Health", "Factory health"],
+        ["Health", "Health"],
       ] as const) {
         await page
           .locator(".relay-nav")
