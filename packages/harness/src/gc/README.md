@@ -322,6 +322,15 @@ whose own proof still counts that launch. Retirement runs under the same
 exclusive scratch admission, at most 500 registrations per receipt line,
 and the line names each registration it retired.
 
+Retirement writes a `retiring` marker into the registration folder before
+it removes anything: node records go first, then other entries, then the
+scope files, and the marker is removed with the folder last. A collector
+killed mid-removal leaves that marker, possibly with the `nodes` folder
+gone or emptied and the scope file still present, and the next run retires
+the marked registration without reading its membership. A registration
+without that marker whose membership cannot be read is still kept and
+reported as unverified.
+
 A scheduled run exits nonzero when the store remains over its limit and the
 run retires no registrations, and the failure is the scratch kind's alone:
 the receipt marks `scratch` as `failed` in its kinds, with the reason, and the

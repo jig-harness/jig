@@ -24,6 +24,7 @@ import {
   nextFixtureRegistryPage,
   registerFixtureScope,
 } from "../../../../packages/harness/src/shared/test-fixture-registry.ts";
+import { RETIRING_FILE } from "../../../../packages/harness/src/shared/fixture-retirement-files.ts";
 import { fixtureRetirement } from "../../../../packages/harness/src/gc/kinds/fixture-retirement.ts";
 import { scratchKind } from "../../../../packages/harness/src/gc/kinds/scratch.ts";
 import { runCollection } from "../../../../packages/harness/src/gc/runner.ts";
@@ -221,6 +222,84 @@ test("an unacknowledged launch keeps its registration", async () => {
     },
   ]);
   expect(readdirSync(f.store)).toHaveLength(1);
+});
+
+test("a collector killed during removal leaves the registration retirable by the next run", async () => {
+  const f = fixture();
+  registerExited(f.store, [{ root: join(f.base, "gone-killed") }]);
+  const [name] = readdirSync(f.store);
+  const registry = join(f.store, name ?? "");
+  const scope = readdirSync(registry).find((entry) =>
+    entry.startsWith("scope-"),
+  );
+  if (!scope) throw new Error("expected a scope file");
+  // A large directory keeps removal running after the nodes folder is gone.
+  const startup = join(registry, "startup");
+  mkdirSync(startup);
+  for (let i = 0; i < 20_000; i++)
+    writeFileSync(join(startup, `entry-${i}`), "");
+  const scratch = import.meta.resolve(
+    "../../../../packages/harness/src/gc/kinds/scratch.ts",
+  );
+  const runner = import.meta.resolve(
+    "../../../../packages/harness/src/gc/runner.ts",
+  );
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "-e",
+      `
+      import { scratchKind } from ${JSON.stringify(scratch)};
+      import { runCollection } from ${JSON.stringify(runner)};
+      import { join } from "node:path";
+      const base = ${JSON.stringify(f.base)};
+      const store = ${JSON.stringify(f.store)};
+      const kind = scratchKind(base, [join(base, "scope-")], "fixture declaration", 0, store);
+      await runCollection([kind], {collect: true, receiptRoot: join(base, "receipts")});
+    `,
+    ],
+    { env: { ...process.env }, stdout: "ignore", stderr: "pipe" },
+  );
+  const marker = join(registry, RETIRING_FILE);
+  const nodes = join(registry, "nodes");
+  const deadline = Date.now() + 15_000;
+  while (
+    !(
+      existsSync(marker) &&
+      !existsSync(nodes) &&
+      existsSync(join(registry, scope))
+    )
+  ) {
+    if (Date.now() > deadline) {
+      child.kill("SIGKILL");
+      await child.exited;
+      throw new Error("collector did not reach removal in time");
+    }
+    await Bun.sleep(1);
+  }
+  child.kill("SIGKILL");
+  await child.exited;
+  expect(existsSync(marker)).toBe(true);
+  expect(existsSync(nodes)).toBe(false);
+  expect(existsSync(join(registry, scope))).toBe(true);
+  const { receipt } = await run(f, true);
+  expect(retiredIn(receipt.resources)).toEqual([name ?? ""]);
+  expect(readdirSync(f.store)).toEqual([]);
+}, 30000);
+
+test("a remainder without its retirement marker is kept and reported", async () => {
+  const f = fixture();
+  registerExited(f.store, [{ root: join(f.base, "gone-unmarked") }]);
+  const [name] = readdirSync(f.store);
+  const registry = join(f.store, name ?? "");
+  rmSync(join(registry, "nodes"), { recursive: true });
+  const { receipt } = await run(f, true);
+  expect(retiredIn(receipt.resources)).toEqual([]);
+  expect(batchLines(receipt.resources)).toMatchObject([
+    { outcome: "unverified", details: { kept: [{ state: "unverified" }] } },
+  ]);
+  expect(readdirSync(f.store)).toEqual([name ?? ""]);
 });
 
 test("an opaque launch keeps its registration only while a scratch scope encloses its root", async () => {

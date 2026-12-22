@@ -12,6 +12,7 @@ import {
   type FixtureRegistryPage,
   type FixtureScope,
 } from "../../shared/test-fixture-registry.ts";
+import { retirementMarker } from "../../shared/fixture-retirement-files.ts";
 import type { KindFailure, Proof, Receipt, Resource } from "../types.ts";
 import { recordFixtureFailure } from "./fixture-scratch.ts";
 
@@ -78,7 +79,10 @@ function split(page: FixtureRegistryPage): {
   const present: FixtureScope[] = [];
   const gone: string[] = [];
   for (const { registry, scopes } of page.registrations)
-    if (scopes.every((scope) => fixtureRootGone(scope.root)))
+    if (
+      retirementMarker(registry) !== "absent" ||
+      scopes.every((scope) => fixtureRootGone(scope.root))
+    )
       gone.push(registry);
     else present.push(...scopes);
   return { present, gone };

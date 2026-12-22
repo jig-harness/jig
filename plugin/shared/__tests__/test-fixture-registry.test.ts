@@ -8,9 +8,11 @@ import { encodeIdentity, ownIdentity } from "../liveness.ts";
 import {
   acknowledgeFixtureLaunch,
   beginFixtureLaunch,
+  fixtureRetirementProof,
   readClosedFixtureMembership,
   registerFixtureScope,
 } from "../../../packages/harness/src/shared/test-fixture-registry.ts";
+import { RETIRING_FILE } from "../../../packages/harness/src/shared/fixture-retirement-files.ts";
 
 const MODULE = resolve(
   import.meta.dir,
@@ -82,6 +84,25 @@ test("a registered child without its durable claim leaves membership unverified"
   ).toMatchObject({
     ok: false,
     failure: { code: "fixture-proof" },
+  });
+});
+
+test("a retirement marker finishes an interrupted removal and a missing node record alone stays unverified", () => {
+  const f = fixture();
+  const registered = registerFixtureScope(
+    join(f.base, "gone"),
+    undefined,
+    join(f.base, "store"),
+  );
+  if (!registered.ok) throw new Defect(registered.failure.reason);
+  const registry = registered.value.registry;
+  rmSync(join(registry, "nodes"), { recursive: true });
+  expect(fixtureRetirementProof(registry, [])).toMatchObject({
+    state: "unverified",
+  });
+  writeFileSync(join(registry, RETIRING_FILE), JSON.stringify({ version: 1 }));
+  expect(fixtureRetirementProof(registry, [])).toMatchObject({
+    state: "dead",
   });
 });
 test("concurrent acknowledgements cannot overwrite another process's membership", async () => {

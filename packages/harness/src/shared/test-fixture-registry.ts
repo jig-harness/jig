@@ -30,6 +30,11 @@ import {
 } from "../../../../plugin/shared/process-table.ts";
 import { SCRATCH_OWNER_FILE } from "./scratch-owner.ts";
 import {
+  deleteFixtureRegistration,
+  RETIRING_FILE,
+  retirementMarker,
+} from "./fixture-retirement-files.ts";
+import {
   attempt,
   failed,
   ok,
@@ -335,6 +340,7 @@ function scopeIndexEntry(registry: string, entry: Dirent): ScopeEntry | null {
     return entry.isDirectory() ? { kind: "skip" } : null;
   }
   if (name.endsWith(".tmp") && entry.isFile()) return { kind: "skip" };
+  if (name === RETIRING_FILE) return entry.isFile() ? { kind: "skip" } : null;
   if (!name.startsWith("scope-") || !name.endsWith(".json")) return null;
   const record = scopeRecord(join(registry, name), registry);
   if (!record || name !== scopeName(record.root)) return null;
@@ -769,6 +775,15 @@ export function fixtureRetirementProof(
 ): FixtureProof {
   const check: IdentityCheck =
     typeof rows === "function" ? rows : (identity) => judge(identity, rows);
+  const marker = retirementMarker(registry);
+  if (marker !== "absent")
+    return {
+      state: marker === "present" ? "dead" : "unverified",
+      reason:
+        marker === "present"
+          ? "fixture retirement was interrupted after it was proved retirable"
+          : "fixture retirement marker is unreadable",
+    };
   const enclosureIndex =
     enclosure ??
     ((): FixtureEnclosureIndex => fixtureEnclosureIndex(dirname(registry)));
@@ -807,22 +822,6 @@ export function fixtureRetirementProof(
       ...failureFields(read.failure.cause),
     });
   return { state: "unverified", reason: read.failure.reason };
-}
-function deleteFixtureRegistration(
-  registry: string,
-  reportFailure = false,
-): Outcome<void> {
-  const result = attempt(
-    "fixture-retirement",
-    "Cannot retire fixture registration",
-    () => rmSync(registry, { recursive: true, force: true }),
-  );
-  if (!result.ok && reportFailure)
-    log.warn(result.failure.reason, {
-      registry,
-      ...failureFields(result.failure.cause),
-    });
-  return result;
 }
 /** Caller holds scratch's exclusive lock and has just proved each registration retirable. */
 export function retireFixtureRegistrations(
