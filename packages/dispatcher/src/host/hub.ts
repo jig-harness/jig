@@ -102,11 +102,20 @@ function withoutReasons(
   sample: HostStatusRequest["payload"],
 ): HostStatusRequest["payload"] {
   const { accountBudgets } = sample;
-  if (!accountBudgets?.some(({ noReading }) => noReading)) return sample;
+  if (
+    !accountBudgets?.some(
+      ({ noReading, models, windows }) =>
+        noReading || models || windows.some(({ group }) => group),
+    )
+  )
+    return sample;
   return {
     ...sample,
     accountBudgets: accountBudgets.map(
-      ({ noReading: _noReading, ...account }) => account,
+      ({ noReading: _noReading, models: _models, windows, ...account }) => ({
+        ...account,
+        windows: windows.filter(({ group }) => group === undefined),
+      }),
     ),
   };
 }

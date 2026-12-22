@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readPrivate, writePrivate } from "../private-file.ts";
-import type { HostConfig, QuotaWindow, Runner } from "./config.ts";
+import type { HostConfig, Runner } from "./config.ts";
 import { holdAlone } from "./process.ts";
 
 export const DEFAULT_LIMIT_MS = 3_600_000;
@@ -15,8 +15,16 @@ const REUSE_MS = 60_000;
 export const isResetTime = (ms: number) =>
   Number.isSafeInteger(ms) && ms > 0 && ms <= 8.64e15;
 
-interface Window {
-  readonly name: string;
+export type QuotaGroup = "gemini" | "claude-gpt";
+
+export function quotaGroup(runner: Runner): QuotaGroup | undefined {
+  if (runner.kind !== "antigravity") return undefined;
+  return /^(claude|gpt)(-|$)/i.test(runner.model) ? "claude-gpt" : "gemini";
+}
+
+export interface Window {
+  readonly name: "short" | "weekly";
+  readonly group?: QuotaGroup;
   readonly usedPercent: number;
   readonly resetsAtMs: number;
 }
@@ -41,38 +49,40 @@ export function quotaPrivatePaths(
     : {};
 }
 
-function fileError(error: unknown): boolean {
+function fileError(error: unknown): error is Error & { code: string } {
   return (
     error instanceof Error && "code" in error && typeof error.code === "string"
   );
 }
 
-/** The access token of a full sign-in, for one read. Only Claude Code renews
- * it, when it runs in that directory: a renewal here would take the sign-in
- * away from it. So a token that has ended counts as none. */
-export function quotaSignIn(
-  profile: string,
-  nowMs: number,
-): string | undefined {
+type QuotaSignIn =
+  | { readonly state: "ready"; readonly token: string }
+  | { readonly state: "access-expired" | "sign-in-ended" | "read-failed" };
+
+/** Only Claude Code renews the profile. A read never uses its renewal token. */
+export function quotaSignIn(profile: string, nowMs: number): QuotaSignIn {
   try {
     const file = join(profile, ".credentials.json");
     const info = lstatSync(file);
     if (!info.isFile() || (info.mode & 0o077) !== 0 || info.size > 64_000)
-      return undefined;
-    const value: unknown = JSON.parse(readFileSync(file, "utf8"));
-    if (!value || typeof value !== "object" || !("claudeAiOauth" in value))
-      return undefined;
-    const oauth = value.claudeAiOauth;
-    if (!oauth || typeof oauth !== "object" || !("accessToken" in oauth))
-      return undefined;
-    if ("expiresAt" in oauth && Number(oauth.expiresAt) <= nowMs)
-      return undefined;
-    return typeof oauth.accessToken === "string"
-      ? oauth.accessToken
-      : undefined;
+      return { state: "read-failed" };
+    const oauth = JSON.parse(readFileSync(file, "utf8"))?.claudeAiOauth;
+    if (typeof oauth?.accessToken !== "string" || !oauth.accessToken)
+      return { state: "sign-in-ended" };
+    if (Number(oauth.expiresAt) <= nowMs)
+      return {
+        state:
+          typeof oauth.refreshToken === "string" && oauth.refreshToken
+            ? "access-expired"
+            : "sign-in-ended",
+      };
+    return { state: "ready", token: oauth.accessToken };
   } catch (error) {
+    if (fileError(error) && "code" in error && error.code === "ENOENT")
+      return { state: "sign-in-ended" };
     // A parse error can include the credential file's contents.
-    if (error instanceof SyntaxError || fileError(error)) return undefined;
+    if (error instanceof SyntaxError || fileError(error))
+      return { state: "read-failed" };
     throw error;
   }
 }
@@ -87,8 +97,6 @@ function accountKey({ kind }: Runner, credential: string | undefined): string {
 }
 
 /** Runners that are read through one sign-in share its reading. */
-const accountOf = (runner: Runner) =>
-  accountKey(runner, runner.quotaSource ?? runner.signIn);
 
 /** Opaque digest of the account a runner reads quotas from, safe to store on disk. */
 export function accountDigest(
@@ -98,17 +106,27 @@ export function accountDigest(
   const credential =
     runner.quotaSource ??
     runner.signIn ??
-    (runner.kind === "codex" ? unitSignIn?.CODEX_HOME : undefined);
+    {
+      codex: unitSignIn?.CODEX_HOME,
+      antigravity: unitSignIn?.JIG_ANTIGRAVITY_HOME,
+      opencode: unitSignIn?.JIG_OPENCODE_KEY_FILE,
+      claude: undefined,
+    }[runner.kind];
   return createHash("sha256")
     .update(accountKey(runner, credential))
+    .update(runner.baseUrl ?? "")
     .digest("hex");
 }
 
 function isWindow(value: unknown): value is Window {
   if (!value || typeof value !== "object") return false;
-  const { name, usedPercent, resetsAtMs } = value as Record<string, unknown>;
+  const { name, group, usedPercent, resetsAtMs } = value as Record<
+    string,
+    unknown
+  >;
   return (
     (name === "short" || name === "weekly") &&
+    (group === undefined || group === "gemini" || group === "claude-gpt") &&
     typeof usedPercent === "number" &&
     Number.isFinite(usedPercent) &&
     usedPercent >= 0 &&
@@ -118,35 +136,50 @@ function isWindow(value: unknown): value is Window {
 }
 
 export function activeWindows(value: unknown, nowMs: number): Window[] {
-  return Array.isArray(value)
-    ? value.filter(isWindow).filter((window) => window.resetsAtMs > nowMs)
-    : [];
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter(isWindow)
+    .filter((window) => window.resetsAtMs > nowMs)
+    .map(({ name, group, usedPercent, resetsAtMs }) => ({
+      name,
+      ...(group ? { group } : {}),
+      usedPercent,
+      resetsAtMs,
+    }));
 }
 
-export function reserveReached(
+/** Whether the runner's windows have reached a reserve or a model-group limit. */
+export function windowLimit(
   look: Look,
-  reserve: Runner["reserve"],
+  runner: Runner,
   nowMs: number,
 ): { reason: string; resetsAtMs: number } | undefined {
-  if (look.state !== "ok" || !reserve) return undefined;
+  if (look.state !== "ok") return undefined;
+  const group = quotaGroup(runner);
   const reached = activeWindows(look.windows, nowMs).filter((window) => {
-    const kept = reserve[window.name as QuotaWindow];
+    if (window.group !== group) return false;
+    const kept = runner.reserve?.[window.name] ?? (group ? 0 : undefined);
     return kept !== undefined && window.usedPercent >= 100 - kept;
   });
   if (reached.length === 0) return undefined;
   return {
-    reason: `The ${reached.map(({ name }) => name).join(" and ")} quota reached the configured reserve`,
+    reason: group
+      ? "The model group reached its usage limit or reserve"
+      : `The ${reached.map(({ name }) => name).join(" and ")} quota reached the configured reserve`,
     resetsAtMs: Math.max(...reached.map(({ resetsAtMs }) => resetsAtMs)),
   };
 }
 
-export function sharedQuota(clock: { now(): number }) {
+export function sharedQuota(
+  clock: { now(): number },
+  keyOf: (runner: Runner) => string,
+) {
   const cached = new Map<
     string,
     { until: number; read: Promise<Look | undefined> }
   >();
   return function read(runner: Runner, ask: () => Promise<Look | undefined>) {
-    const key = accountOf(runner);
+    const key = keyOf(runner);
     const now = clock.now();
     const previous = cached.get(key);
     if (previous && now < previous.until) return previous.read;
@@ -229,6 +262,7 @@ export function storedLimits(config: ReportsConfig) {
   function fileOf(runner: Runner, credential: string | undefined) {
     const digest = createHash("sha256")
       .update(accountKey(runner, credential))
+      .update(quotaGroup(runner) ?? "")
       .digest("hex");
     return join(config.state, `${config.instance}.learned-limit-${digest}`);
   }

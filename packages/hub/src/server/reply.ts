@@ -133,24 +133,45 @@ export function withoutHostCapacityReason(reply: HubReply): HubReply {
 }
 
 /** Older viewers use a closed schema for the accounts in Health. */
-export function withoutAccountReasons(reply: HubReply): HubReply {
+export function accountFields(
+  reply: HubReply,
+  withReasons: boolean,
+  withDetails: boolean,
+): HubReply {
+  if (withReasons && withDetails) return reply;
   const message = object(reply.message);
   const payload = object(message?.payload);
   const section =
     typeof message?.kind === "string" && hostCapacityRows.get(message.kind);
   const health = section && object(payload?.[section]);
-  if (!section || !health || !Array.isArray(health.accounts)) return reply;
-  const accounts = health.accounts.map((value: unknown) => {
-    const account = object(value);
-    if (!account) return value;
-    const { noReading: _noReading, ...rest } = account;
-    return rest;
-  });
+  if (!section || !health) return reply;
+  const stripWait = !withDetails && "capacityWait" in health;
+  if (!Array.isArray(health.accounts) && !stripWait) return reply;
+  const { capacityWait: _capacityWait, ...healthBase } = health;
+  const nextHealth = withDetails ? { ...health } : healthBase;
+  if (Array.isArray(health.accounts)) {
+    nextHealth.accounts = health.accounts.map((value: unknown) => {
+      const account = object(value);
+      if (!account) return value;
+      const { noReading, models, windows, ...rest } = account;
+      return {
+        ...rest,
+        windows:
+          !withDetails && Array.isArray(windows)
+            ? windows
+                .filter((value: unknown) => !object(value)?.group)
+                .map(without("applies"))
+            : windows,
+        ...(withReasons && noReading ? { noReading } : {}),
+        ...(withDetails && models ? { models } : {}),
+      };
+    });
+  }
   return {
     ...reply,
     message: {
       ...message,
-      payload: { ...payload, [section]: { ...health, accounts } },
+      payload: { ...payload, [section]: nextHealth },
     },
   };
 }

@@ -1655,10 +1655,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "e6090762e5a4bc746e0c08cad09159168a9498395eb9ab4973b52bde20037ef9",
+      "specSha256": "381757d8875305c383370b8aebbd1ca4646e826901d0ba2ca408abf12d4aa577",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "The dependency recovery model checks who may record a status through the active enrollment and incarnation. Why an account has no reading is display data, and an older Hub gets the same status without it."
+      "unchangedReason": "The dependency recovery model governs enrollment and incarnation checks for status reports. Account display fields are read-only metadata."
     },
     {
       "id": "OP-HOST-04",
@@ -2111,10 +2111,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "847548b88845649ac364996684e9c14cd96d5db36d825cdd073bff9c6b136a1a",
+      "specSha256": "7350fdc868a819ea56d6b36667f433aeded7c6c35a7ad7c0ed8f15568b7cb8fa",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "Troubled sources, also those the Hub cannot read, and held-back calls are named only for the repositories of the viewer's grant, the intersection already represented in the viewer model. They add no transition."
+      "unchangedReason": "The capacity wait details summarize only the repositories and accounts already within the viewer grant and add no transition."
     },
     {
       "id": "OP-VIEW-03",

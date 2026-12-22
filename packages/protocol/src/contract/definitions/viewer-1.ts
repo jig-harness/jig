@@ -571,6 +571,24 @@ export const viewerPart1 = {
       capacityWaitUntilMs: Type.Optional(
         Type.Ref("common.schema.json#/$defs/epochMs"),
       ),
+      capacityWait: Type.Optional(
+        Type.Object(
+          {
+            items: Type.Integer({ minimum: 1, maximum: 10000 }),
+            repositories: Type.Array(
+              Type.Ref("common.schema.json#/$defs/repoSlug"),
+              { maxItems: 8 },
+            ),
+            accounts: Type.Optional(
+              Type.Array(
+                Type.Ref("common.schema.json#/$defs/accountBudgetName"),
+                { maxItems: 8 },
+              ),
+            ),
+          },
+          { additionalProperties: false },
+        ),
+      ),
       hosts: Type.Optional(
         Type.Array(Type.Ref("#/$defs/hostCapacityEntry"), { maxItems: 200 }),
       ),
