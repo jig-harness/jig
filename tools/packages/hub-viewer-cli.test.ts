@@ -6,8 +6,13 @@ import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   cliRequest,
   HUB_USAGE,
+  parseHubArgs,
 } from "../../packages/harness/src/hub/arguments.ts";
-import { connectHub } from "../../packages/harness/src/hub/client.ts";
+import {
+  connectHub,
+  type HubClient,
+} from "../../packages/harness/src/hub/client.ts";
+import { refuseUnnamed } from "../../packages/harness/src/hub/shown-target.ts";
 import { reconnectDelay } from "../../packages/harness/src/hub/watch.ts";
 import type {
   ViewerBatchReply,
@@ -149,13 +154,35 @@ async function jig(url: URL, args: string[], expected: number, label: string) {
 }
 
 test("the harness sends a versioned operator request and distinguishes its receipt from completion", async () => {
+  const request = {
+    workId: "work-7",
+    expectedEvidenceRevision: 42,
+    idempotencyKey: "retry-work-7",
+  };
+  const row = {
+    workId: "work-7",
+    repoId: "sample/widgets",
+    state: "blocked",
+    evidenceRevision: 42,
+    updatedAtMs: now,
+    blockerKinds: ["hold"],
+    attempt: 3,
+    holds: [
+      { holdId: "hold:1f", kind: "hold", placedBy: "viewer", placedAtMs: now },
+    ],
+  };
+  const sent: string[] = [];
   const server = fixture((path, payload, id) => {
-    expect(path).toBe("/feed/requests/retry");
-    expect(payload).toEqual({
-      workId: "work-7",
-      expectedEvidenceRevision: 42,
-      idempotencyKey: "retry-work-7",
-    });
+    if (path.endsWith("/show"))
+      return Response.json(
+        frame("work.show", { ...scope, row, activeAttempt: null }, id),
+      );
+    sent.push(path);
+    expect([path, payload]).toEqual(
+      path.endsWith("/release")
+        ? ["/feed/requests/release", { ...request, holdId: "hold-1" }]
+        : ["/feed/requests/retry", { ...request, attempt: 3 }],
+    );
     return Response.json(
       frame(
         "request.recorded",
@@ -182,8 +209,51 @@ test("the harness sends a versioned operator request and distinguishes its recei
       "--key",
       "retry-work-7",
     ];
+    // A command that names nothing is not sent. It says what there is to name.
+    const unnamed = await jig(
+      server.url,
+      ["work", "release", ...args.slice(2)],
+      5,
+      "an unnamed release",
+    );
+    expect(unnamed.stderr).toContain("1 hold or stop is in force");
+    expect(unnamed.stderr).toContain("--hold hold:1f  a hold by a person");
+    const which = await jig(server.url, args, 2, "an unnamed retry");
+    expect(which.stderr).toContain("The newest attempt is 3");
+    // Standard output stays one JSON value for a program.
+    const machine = await jig(
+      server.url,
+      ["work", "release", ...args.slice(2), "--json"],
+      5,
+      "an unnamed release by a program",
+    );
+    expect(JSON.parse(machine.stdout).payload.code).toBe("work-stopped");
+    expect(machine.stderr).toContain("--hold hold:1f");
+    const stops = await jig(
+      server.url,
+      [
+        "work",
+        "stop",
+        "work-7",
+        "--scope",
+        "attempt",
+        "--key",
+        "k",
+        "--reason",
+        "r",
+      ],
+      2,
+      "the stop of an unnamed attempt",
+    );
+    expect(stops.stderr).toContain("--attempt");
+    expect(sent).toEqual([]);
     for (const format of ["--json", "--jsonl"]) {
-      const { stdout } = await jig(server.url, [...args, format], 0, format);
+      const { stdout } = await jig(
+        server.url,
+        [...args, "--attempt", "3", format],
+        0,
+        format,
+      );
       expect(stdout.trim().split("\n")).toHaveLength(1);
       expect(JSON.parse(stdout)).toMatchObject({
         kind: "request.recorded",
@@ -191,6 +261,9 @@ test("the harness sends a versioned operator request and distinguishes its recei
         payload: { requestId: "request-9", state: "recorded" },
       });
     }
+    const release = [...args, "--hold", "hold-1", "--json"];
+    release[1] = "release";
+    await jig(server.url, release, 0, "a named hold");
     const invalid = await jig(
       server.url,
       ["work", "retry", "work-7", "--expected-revision", "42", "--json"],
@@ -311,6 +384,13 @@ test("watch reloads an expired cursor and withholds an interrupted split batch o
     await server.stop(true);
     await rm(directory, { force: true, recursive: true });
   }
+});
+
+test("a health check has no message, and nothing to name", async () => {
+  const call = parseHubArgs(["health"]);
+  if (call.kind !== "call") throw new Error(`health is ${call.kind}`);
+  expect(call.request).toBeUndefined();
+  expect(await refuseUnnamed(call, {} as HubClient)).toBeUndefined();
 });
 
 test("the usage text says what a stop and a hold do to a running agent", () => {

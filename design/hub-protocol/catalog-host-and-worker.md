@@ -51,6 +51,15 @@ Hub of an older release refuses the field with `invalid-request`. The dispatcher
 then asks without it, and asks with it again after ten minutes or after any
 other failure.
 
+A dispatcher that carries its agents' questions says so with `questions: true`,
+under the same rule for an older Hub. Only then can an offer of an issue say
+`mayAsk: true`, and only while the host passes the isolation check of
+`OP-VIEW-19` and the work has not asked twice in a row. `answers` holds the
+questions a person answered since the last other result, each with the chosen
+option and the note. `decidedBy` and `withinOrder` say that a person decided and
+that the order stays as wide as it was. Work with an answer is offered to no
+host that does not say `questions: true`.
+
 ### `OP-HOST-02` — `host.ack` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -129,6 +138,7 @@ Older offers can omit either field.
 - **Permission:** Enrolled `dispatcher` holding the lease + Layer 1 `RFC 9421` + active `incarnation`
 - **Preconditions:** Local attempt or owner duty has finished or aborted (dispatcher reports any still-unresolved effects separately via `OP-EFF-04` / `OP-EFF-09`); sends either a work-lease payload (`idempotencyKey`, `leaseId`, `workId`, `attempt`, `reason`) or an owner-lease payload (`idempotencyKey`, `ownerLeaseId`, `repo`, `ownerGeneration`, `reason`)
 - **State transition / Durable decision point:** Under work-partition lock: marks lease released and returns `lease.released` carrying either `leaseId` (for work-lease release) or `ownerLeaseId` (for owner-lease release), `releasedAtMs`, and `exclusivityStillHeld: boolean`. If any `possibly-started`, `running`, `possibly-sent` or `escalated` effect still exists on `(workId, attempt)`, the lease closes while `exclusivityStillHeld` stays `true` until `OP-EFF-04` settles every effect (including `launch-exited` for running launches).
+- **Pickup account limit:** The dispatcher releases with `runner-budget-exhausted` after the harness refused with `budget-exhausted` and exited without a proposal. Closing that lease returns one try to the pickup when its launch was recorded and no proposal was filed.
 - **Allowed effects:** Frees host claim cleanly; triggers hub re-evaluation only when `exclusivityStillHeld === false` and work remains open
 - **Transport / Route & Proof:** `POST /v1/lease/release` on `host` · Dedicated non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`lease.released`)
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; idempotent
@@ -150,6 +160,16 @@ Older offers can omit either field.
 - **Transport / Route & Proof:** `POST /v1/work/result` on `host` · Dedicated urgent non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`work.result.recorded`)
 - **Limits, Timeouts & Retries:** Body max 256 KiB; 5s deadline; persisted locally and retried with same `idempotencyKey` and fresh `RFC 9421` nonce until signed ack
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `effect-forbidden`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `attempt-closed`, `not-found`, `payload-too-large`, `recovery-paused`, `hub-busy`, `internal-defect`
+
+`resultKind: "terminal"` with `outcome: "asked"` carries `question`, one
+`parked-decision/v1` record of at most 8192 bytes. The Hub applies the retained
+strict check, and refuses the report with `invalid-request` when the record
+fails it or holds control or direction characters. A question that it takes
+closes the attempt, gives back the try and holds the work until a person answers
+(`OP-VIEW-22`) or the issue changes or closes. Any other question closes the
+attempt as `failed` and keeps its words: from a host that does not pass the
+isolation check of `OP-VIEW-19`, the third in a row, for work other than an
+issue, or after a publication began.
 
 A dispatcher that has seen the Hub accept the new status fields can include
 `executionMeta.place` in a proposal. It chooses the result payload before
@@ -576,6 +596,12 @@ frame; diagnostics go exclusively to `stderr`).
 - **Limits, Timeouts & Retries:** Frame max 16 KiB; 2s deadline; no retry on digest mismatch
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `internal-defect`
 
+A dispatcher can add `questions: true` to its request to learn whether the
+harness lets an agent ask a person. A harness that does answers with
+`questions: true`, and only to a request that has it. A harness of an older
+release refuses the request with `invalid-request`. The dispatcher then says
+nothing of questions in `OP-HOST-01`.
+
 ### `OP-WORK-02` — `pickup.execute` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -585,10 +611,23 @@ frame; diagnostics go exclusively to `stderr`).
 - **Permission:** Dispatcher holds `work.claim` + consumed `launch` receipt + verified `OP-ID-11` mode binding + OS worker isolation; **no `leaseId` passed to worker**
 - **Preconditions:** Bounded work order carrying `workId`, `attempt`, `authorityGeneration`, `repo`, `itemId`, optional multi-item `subjects[]` (for batch pickups), `baseSha`, `snapshot`, `execution`, `publicationMode: "proposal-only"`, optional `contextBundles[]`, `requiredConnectors[]`, `contextMounts[]`, `approvedConnectors[]`
 - **State transition / Durable decision point:** Worker writes proposed patch, `pr-draft` (`prDraftArtifactContent`), `tracker-update` and evidence files under `execution.outputDir` and returns `pickup.proposed` (carrying `proposedBranch`, `patchDigest`, `artifacts[]`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
+- **Account limits:** A `worker.refused` reply can carry the provider's absolute `resetsAtMs` when known. The retry hint in the reply metadata remains bounded.
 - **Allowed effects:** Produces local proposed artifacts only; trusted host publisher separately publishes `git.push` (`expectedHeadSha: null` for a new branch), `forge.write` (`action: "pr-open"` creating draft by default), and `tracker.write` (`action: "assign"` / `"state-transition"`) via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
+
+The dispatcher copies `mayAsk` and `answers` from the offer (`OP-HOST-01`) and
+adds nothing of its own. Only an order with `mayAsk: true` can end with
+`pickup.asked`, which carries `question`, one `parked-decision/v1` record, and
+no artifact. The harness applies the Hub's strict check of that record first: an
+invalid one gets the one correction pass of any malformed result, and then
+`worker.refused` with the question's words. The dispatcher keeps the question on
+disk before it ends the session, publishes nothing of the attempt, and reports
+the question in `OP-HOST-07`. It repeats that report in the same words after a
+restart. To a Hub that refuses the question with `invalid-request` it reports a
+failed attempt with the words. `answers` changes what the agent reads and nothing
+that it may do.
 
 ### `OP-WORK-03` — `conflict.resolve` (`v: 1`)
 

@@ -64,6 +64,36 @@ test("start keeps the operator connection out of the configuration", () => {
       config.storage,
     );
 
+    // A breaker entry of no source is refused with the file, so a start with
+    // one never fences the running Hub.
+    const declare = (key: string) => () => {
+      const sources = {
+        github: {
+          callsPerHour: 100,
+          webhookSecretFiles: [join(dir, "webhook")],
+          tokenFile: join(dir, "token"),
+          repositories: [
+            {
+              owner: "example",
+              ownerId: "7",
+              name: "repo",
+              repositoryId: "11",
+            },
+          ],
+        },
+        breakers: [{ key, safeCheck: false }],
+      };
+      writeFileSync(
+        join(dir, "breakers.json"),
+        JSON.stringify({ ...JSON.parse(text), sources }),
+      );
+      return readConfig(join(dir, "breakers.json"), "provision");
+    };
+    expect(declare("github-deliveries")).not.toThrow();
+    expect(declare("no-such-key")).toThrow(
+      "sources.breakers names a key this Hub does not register",
+    );
+
     // The log is a file or in PostgreSQL, never both and never neither.
     const { recoveryUrlFile, recoveryOperatorUrlFile, ...neither } =
       JSON.parse(text);

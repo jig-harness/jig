@@ -301,7 +301,7 @@ An operator investigating a failed check could use these proposed commands.
 jig hub work list --repo sample/widgets --json
 jig hub work show w7 --json
 jig hub watch --repo sample/widgets --cursor-file ./work.cursor --jsonl
-jig hub work retry w7 --expected-revision 42 --key retry-w7-r42 --json
+jig hub work retry w7 --attempt 3 --expected-revision 42 --key retry-w7-r42 --json
 jig hub request show r9 --json
 ```
 

@@ -256,6 +256,12 @@ One session carries one order:
    pickups and reviews; a review only reads, and one that changed the
    workspace or proposes a patch is refused. An owner duty is refused too: no
    duty has a complete typed output contract yet.
+   When the Hub's offer says `mayAsk`, the instructions of a pickup also say how
+   the agent can end with one question for a person, for every one of these
+   tools. The answers of people to earlier questions come from the offer alone.
+   They are one section of the instructions, marked as data, and change neither
+   the isolation nor anything else of the order
+   ([ADR-0036](../docs/adr/ADR-0036-an-agent-asks-through-a-question-result-and-the-hub-takes-the-answer.md)).
 4. The agent lists its files in `jig-result.json`. The harness measures each
    file itself, reads the structured ones against their schemas, and takes
    every identity from the order, so an agent cannot claim a digest, a commit

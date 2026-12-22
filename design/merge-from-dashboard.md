@@ -69,15 +69,14 @@ At 390 px the right side is a page of its own, with the same controls:
   and commit are beside it, and it can be switched off until the merge is sent.
 - **After findings** the button stays away until there is a new commit. Pressing
   until an agent says yes is not a way to merge; GitHub still is.
-- **A changed pull request.** On `stale-revision` the page reads again. When
-  title, commit, base, button and the digest of the protected paths are all
-  unchanged, it sends a new request with a new key. Anything else, a different
-  set of protected paths included, needs a new confirmation. Only a request
-  that got no answer is repeated with its key.
+- **A changed pull request.** On `stale-revision` the page reads again and shows
+  what is there now. It never sends the press again by itself, also when only
+  the evidence revision moved: the new state needs a new confirmation. Only a
+  request that got no answer is repeated with its key.
 - **Lift hold** sends `work.release`
   ([`OP-VIEW-11`](hub-protocol/catalog-identity-and-sources.md)), for a hold or
-  stop the Hub recorded. Any person with `work.operate` may lift it, whoever
-  placed it. The Hub records who lifted it. A hold stays until a person
+  stop the Hub recorded. It lifts the one that the request names and leaves any
+  other in force. A request that names none lifts nothing. Any person with `work.operate` may lift it, whoever placed it. The Hub records who lifted it. A hold stays until a person
   lifts it. The merge wish stays ended. A hold label on GitHub is removed there.
 
 **On a phone** a person merges as on a computer: the press is a request, the

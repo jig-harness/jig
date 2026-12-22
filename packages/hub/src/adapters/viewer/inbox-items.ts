@@ -7,7 +7,15 @@ import { createHash } from "node:crypto";
 import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
-import { inboxSubjectId, retryInboxId } from "../../storage/work-id.ts";
+import {
+  holdIdOf,
+  inboxSubjectId,
+  mergeReadyInboxId,
+  mergeReadyOccurrence,
+  publicationInboxId,
+  publicationOccurrence,
+  retryInboxId,
+} from "../../storage/work-id.ts";
 import { awaitsApproval, isFollowup, isPublished } from "./attempt-facts.ts";
 import {
   inConflict,
@@ -15,6 +23,7 @@ import {
   isOpenPull,
   readinessOf,
 } from "./merge-facts.ts";
+import { boundedQuestions, questionItem } from "./question-card.ts";
 import type { BoundRepository } from "./work-rows.ts";
 
 /** Maximum Inbox items carried in one snapshot or batch part by the contract. */
@@ -46,10 +55,10 @@ interface RankedItem {
 }
 
 /** Clip text cleanly to the contract's 256-character summary limit. */
-function clipSummary(text: string): string {
+function clipSummary(text: string, max = MAX_SUMMARY): string {
   const clean = text.replace(/\s+/g, " ").trim();
-  if (clean.length <= MAX_SUMMARY) return clean;
-  return `${clean.slice(0, MAX_SUMMARY - 1).trimEnd()}…`;
+  if (clean.length <= max) return clean;
+  return `${clean.slice(0, max - 1).trimEnd()}…`;
 }
 
 /** Plain-language name of the work item for an Inbox summary. */
@@ -133,27 +142,47 @@ function publicationEntry(
   hostVisible: boolean,
   nowMs: number,
 ): RankedItem | undefined {
-  const publication = work.attempt?.publication;
+  const { attempt } = work;
+  const publication = attempt?.publication;
   if (
+    !attempt ||
     !work.open ||
     !hostVisible ||
     !awaitsApproval(work, nowMs) ||
     publication?.state !== "waiting"
   )
     return undefined;
-  const inboxId = inboxSubjectId("publication", publication.approvalId);
+  const { approvalId, previewDigest: digest, decisionId } = publication;
   return {
     rank: 1,
     item: {
-      inboxId,
+      inboxId: publicationInboxId(approvalId),
       workId: work.workId,
       repoId,
-      occurrenceId: inboxId,
+      occurrenceId: publicationOccurrence({
+        approvalId,
+        attempt: attempt.number,
+        digest,
+        decisionId,
+      }),
       category: "review-ready",
       summary: clipSummary(publicationSummary(work)),
       createdAtMs: Math.max(0, publication.askedAtMs ?? work.changedAtMs),
     },
   };
+}
+
+function questionEntry(work: WorkItem, repoId: string): RankedItem | undefined {
+  const item = work.open ? questionItem(work, repoId) : undefined;
+  return (
+    item && {
+      rank: 1,
+      item: {
+        ...item,
+        summary: clipSummary(`An agent asks a question: ${itemName(work)}`),
+      },
+    }
+  );
 }
 
 function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
@@ -229,15 +258,13 @@ function mergeReadyEntry(
     readinessOf(work, nowMs) !== "ready"
   )
     return undefined;
-  const ref = work.item.headSha ?? String(work.item.evidenceRevision);
-  const inboxId = inboxSubjectId("merge-ready", `${work.workId}:${ref}`);
   return {
     rank: 3,
     item: {
-      inboxId,
+      inboxId: mergeReadyInboxId(work.workId, work.item),
       workId: work.workId,
       repoId,
-      occurrenceId: inboxId,
+      occurrenceId: mergeReadyOccurrence(work.workId, work.item),
       category: "merge-ready",
       summary: clipSummary(`Ready to merge: ${itemName(work)}`),
       createdAtMs: Math.max(
@@ -325,17 +352,19 @@ function refusalHoldEntry(
   if (!hold) return undefined;
   if (!work.open && work.settled?.settlement.outcome !== "merged")
     return undefined;
+  const inboxId = holdIdOf(hold.requestId, "hub");
   return {
     rank: 2,
     item: {
-      inboxId: hold.requestId,
+      inboxId,
       workId: work.workId,
       repoId,
-      occurrenceId: hold.requestId,
+      occurrenceId: inboxId,
       category: "budget-exhausted",
-      summary: clipSummary(
-        `Publication refused — ${hold.reason} (${itemName(work)})`,
-      ),
+      summary: `${clipSummary(
+        `Publication refused — ${hold.reason} (${itemName(work)}`,
+        MAX_SUMMARY - 1,
+      )})`,
       createdAtMs: Math.max(0, work.changedAtMs),
     },
   };
@@ -478,6 +507,7 @@ export function createInboxItems({
     return [
       publicationEntry(work, repoId, hostVisible, nowMs),
       refusalHoldEntry(work, repoId),
+      questionEntry(work, repoId),
       roundEntry(work, repoId),
       followupEntry(work, repoId),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
@@ -523,7 +553,9 @@ export function createInboxItems({
           (a.item.inboxId < b.item.inboxId ? -1 : 1),
       );
       return {
-        items: entries.slice(0, MAX_INBOX).map(({ item }) => item),
+        items: boundedQuestions(
+          entries.slice(0, MAX_INBOX).map(({ item }) => item),
+        ),
         truncated: entries.length > MAX_INBOX,
       };
     },

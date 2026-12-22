@@ -10,12 +10,14 @@ import { age } from "./health-model.ts";
 import { icon } from "./icons.ts";
 import { prose, proseLine, revealProse } from "./prose.ts";
 import { recordLinks } from "./record-presentation.ts";
+import { labelOf, refOf, refusalOf, titleOf } from "./inbox-words.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 
 export type Stage =
   | "Open"
   | "Answered"
+  | "Recorded"
   | "Outcome unknown"
   | "Needs check"
   | "Waiting"
@@ -41,11 +43,7 @@ export function inboxRank({ category, inboxId }: ViewerInboxItem): number {
     case "review-ready":
       return inboxId.startsWith("pull-review:") ? 4 : 1;
     case "budget-exhausted":
-      return inboxId.startsWith("refused:") ||
-        inboxId.startsWith("round:") ||
-        inboxId.startsWith("followup")
-        ? 2
-        : 5;
+      return /^(round|refused):|^followup/.test(inboxId) ? 2 : 5;
     case "merge-ready":
       return 3;
     case "needs-decision":
@@ -68,100 +66,13 @@ export function stageOf({ category }: ViewerInboxItem): Stage {
   }
 }
 
-export function titleOf({ decision, summary }: ViewerInboxItem): string {
-  return decision?.framing.call.question ?? summary;
-}
-
-function escalatedKind(inboxId: string, summary: string): string {
-  if (inboxId.startsWith("merge-escalation:")) return "Unknown merge";
-  return summary.startsWith("Agent launch ")
-    ? "Unknown launch"
-    : "Unknown write";
-}
-
-function exhaustedKind(inboxId: string): string {
-  if (inboxId.startsWith("refused:")) return "Publication refused";
-  if (inboxId.startsWith("round:")) return "Repair handed off";
-  return inboxId.startsWith("followup")
-    ? "Follow-up handed off"
-    : "Attempts spent";
-}
-
-function reviewKind(inboxId: string, summary: string): string {
-  if (!inboxId.startsWith("pull-review:")) return "Needs approval";
-  if (summary.startsWith("Changes requested")) return "Changes requested";
-  return summary.startsWith("Approval needed")
-    ? "Approval needed"
-    : "Merge needs decision";
-}
-
-function kindOf({
-  decision,
-  category,
-  inboxId,
-  summary,
-}: ViewerInboxItem): string {
-  switch (category) {
-    case "needs-decision":
-      return words(decision?.framing.class ?? "Decision");
-    case "escalated-effect":
-      return escalatedKind(inboxId, summary);
-    case "review-ready":
-      return reviewKind(inboxId, summary);
-    case "merge-ready":
-      return "Ready to merge";
-    case "budget-exhausted":
-      return exhaustedKind(inboxId);
-  }
-}
-
-function reviewGuidance(inboxId: string, summary: string): string {
-  if (!inboxId.startsWith("pull-review:"))
-    return "Inspect the prepared changes and approve publication here, or open in Work for full details.";
-  if (summary.startsWith("Changes requested"))
-    return "A reviewer requested changes on this pull request and no automatic repair is running. Open it in Merge to review the feedback.";
-  return summary.startsWith("Approval needed")
-    ? "This pull request needs an approval on GitHub before it can merge. Open it in Merge to review and approve it."
-    : "This pull request is blocked on a person’s decision before it can merge. Open it in Merge to inspect it.";
-}
-
-/** Plain-language next step for Inbox items that are not structured questions. */
-export function guidanceOf({
-  category,
-  inboxId,
-  summary,
-}: ViewerInboxItem): string {
-  switch (category) {
-    case "escalated-effect":
-      if (inboxId.startsWith("merge-escalation:"))
-        return "Jig could not confirm whether this merge completed on GitHub. Open it in Merge to check GitHub and acknowledge the outcome.";
-      if (summary.startsWith("Agent launch "))
-        return "Jig could not confirm whether this agent stopped. Wait for its host to reconnect and verify it, or revoke the host and resolve it with the Hub’s resolve-effect command.";
-      return "Jig could not confirm whether this write succeeded. Check the destination on GitHub or your tracker before resolving it with the Hub’s resolve-effect command.";
-    case "review-ready":
-      return reviewGuidance(inboxId, summary);
-    case "merge-ready":
-      return "Checks and review requirements are met for this commit. Open it in Merge to inspect the diff and merge.";
-    case "budget-exhausted":
-      if (inboxId.startsWith("refused:"))
-        return "The Hub placed this work on hold after publication was refused. Only a person can release it. Release the hold here or open in Work.";
-      if (inboxId.startsWith("round:"))
-        return "Automatic repair rounds stopped for this pull request. Open it in Work to inspect the latest rounds and take over.";
-      if (inboxId.startsWith("followup-manual:"))
-        return "The follow-up needs a person to check what happened. Open it in Work to review the evidence.";
-      if (inboxId.startsWith("followup:"))
-        return "Automatic follow-up retries are exhausted. Grant another retry here or open in Work to inspect what failed.";
-      return "No automatic attempts remain for this item. Grant a retry here or open in Work to review what happened.";
-    case "needs-decision":
-      return "Open the source to settle this one.";
-  }
-}
-
-/** The name an answer goes to, then what is asked; one word when they agree. */
+/** The name of an item, then its label; one word when they agree. */
 function nameOf(item: ViewerInboxItem, between: string): string {
-  const { key } = item.decision ?? {};
-  const kind = kindOf(item);
-  return !key || words(key) === kind ? kind : `${key}${between}${kind}`;
+  const ref = refOf(item);
+  const label = labelOf(item);
+  return !ref || words(ref) === label
+    ? label
+    : `${revealProse(ref)}${between}${label}`;
 }
 
 export function stageText(stage: Stage): HTMLElement {
@@ -183,11 +94,15 @@ export function entryRow(
   { opened, now }: { readonly opened: boolean; readonly now: number },
 ): HTMLElement {
   const title = link("", relayHref("inbox", item.inboxId), "record-title");
-  title.append(...proseLine(titleOf(item), { links: false }));
+  title.append(revealProse(titleOf(item)));
   title.dataset.focus = item.inboxId;
   if (opened) title.setAttribute("aria-current", "true");
   const ageSuffix =
-    item.category === "needs-decision" ? " since it was asked" : " waiting";
+    item.category === "needs-decision"
+      ? " since it was asked"
+      : stage === "Recorded"
+        ? " since it began to wait"
+        : " waiting";
   return h(
     "li",
     `work-row inbox-row${opened ? " selected" : ""}`,
@@ -226,6 +141,18 @@ function actionLink(item: ViewerInboxItem): HTMLAnchorElement {
   return open;
 }
 
+/** What the Hub reports about work that Jig gave up on, which says why. */
+export function reported(
+  item: ViewerInboxItem,
+  { row }: Origin,
+): HTMLElement[] {
+  const reason =
+    item.category === "budget-exhausted"
+      ? (row?.reason ?? refusalOf(item))
+      : undefined;
+  return reason ? [h("p", "inbox-reported", revealProse(reason))] : [];
+}
+
 /** Where the item comes from, with a direct link to act on it when confirmed. */
 export function originOf(
   item: ViewerInboxItem,
@@ -242,23 +169,30 @@ export function originOf(
             "inbox-record",
             icon("from", 16),
             ...recordLinks(row).map(({ text, url }) => {
-              const page = sourceLink(text, url);
+              const page = sourceLink(revealProse(text), url);
               page.dataset.focus = `origin ${text}`;
               return page;
             }),
-            row.title && h("strong", "", row.title),
+            row.title && h("strong", "", revealProse(row.title)),
           ),
         ]
       : []),
   ];
 }
 
+/** What an agent gave as the facts behind its question. An action's evidence
+ * stands with its control, so only its age is told here. */
 export function evidence(item: ViewerInboxItem): HTMLElement {
+  if (item.category !== "needs-decision")
+    return h(
+      "p",
+      "muted inbox-since",
+      "Waiting since ",
+      timestamp(item.createdAtMs),
+    );
   const { alreadyDone, facts = [] } = item.decision?.framing ?? {};
   const summary = h("summary", "", "Evidence");
   summary.dataset.focus = "evidence";
-  const label =
-    item.category === "needs-decision" ? "Asked " : "Waiting since ";
   return h(
     "details",
     "detail-fold inbox-evidence",
@@ -278,7 +212,7 @@ export function evidence(item: ViewerInboxItem): HTMLElement {
         ),
       ),
     alreadyDone && h("div", "", "Done so far: ", prose(alreadyDone)),
-    h("p", "", label, timestamp(item.createdAtMs)),
+    h("p", "", "Asked ", timestamp(item.createdAtMs)),
   );
 }
 
@@ -318,4 +252,37 @@ export function optionField(
       option.reversible === false && h("small", "bad", "Cannot be undone"),
     ),
   );
+}
+
+/** What a person pressed here and that the Hub has recorded it, then what the
+ * Hub reports about the work now. The record alone is no proof of an effect. */
+export function receipt(
+  press: string,
+  atMs: number,
+  row: ViewerRowUpdate | undefined,
+): HTMLElement[] {
+  return [
+    h("h3", "", "Decision receipt"),
+    h("strong", "", `You · ${press}`),
+    h(
+      "p",
+      "good send-step",
+      icon("ready", 17),
+      h("span", "", "Recorded by the Hub · ", timestamp(atMs)),
+    ),
+    row?.reason
+      ? h(
+          "div",
+          "",
+          h("p", "muted", "The Hub reports now"),
+          h("p", "inbox-reported", revealProse(row.reason)),
+        )
+      : h(
+          "p",
+          "muted",
+          row
+            ? "The Hub reports nothing further yet."
+            : "The Hub no longer lists this among the open work.",
+        ),
+  ];
 }

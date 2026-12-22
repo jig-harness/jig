@@ -9,7 +9,12 @@ import {
   proposalRecord,
 } from "./publication-record.ts";
 import { parseStoredJson, repoPartition } from "./records.ts";
-import { takenFor, takenNumbers, takeoverOf } from "./pull-takeover.ts";
+import {
+  allTaken,
+  takenFor,
+  takenNumbers,
+  takeoverOf,
+} from "./pull-takeover.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -18,6 +23,10 @@ export type Publication =
   | {
       readonly state: "waiting";
       readonly approvalId: string;
+      /** Absent when the host sent no preview that the Hub could check. */
+      readonly previewDigest?: string;
+      /** The last approval or withdrawal of this preview. */
+      readonly decisionId?: string;
       readonly askedAtMs?: number;
     }
   | { readonly state: "publishing" }
@@ -211,6 +220,10 @@ export function publicationOf(
     ? {
         state: "waiting",
         approvalId,
+        ...(stored?.publicationPreview
+          ? { previewDigest: stored.publicationPreview.digest }
+          : {}),
+        ...(decision ? { decisionId: decision.id } : {}),
         ...(stored?.recordedAtMs === undefined
           ? {}
           : { askedAtMs: stored.recordedAtMs }),
@@ -246,17 +259,66 @@ export function managedPulls(
   ];
 }
 
+/** `managedPulls` of many items, in two reads however many there are. */
+export function managedPullsOf(
+  db: Queries,
+  ids: readonly string[],
+): ReadonlyMap<string, readonly ManagedPull[]> {
+  const numbers = ids.flatMap((id) =>
+    id.startsWith("pull:") ? [id.slice(id.lastIndexOf(":") + 1)] : [],
+  );
+  const opened = readOpenedPulls(
+    db,
+    undefined,
+    sql`(e.work_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+      OR ${openedPullNumber} IN (SELECT value FROM json_each(${JSON.stringify(numbers)})))`,
+  );
+  const taken = allTaken(db).map(({ pullId, issue: workId, repo: repoId }) => ({
+    workId,
+    pullId,
+    repoId,
+  }));
+  return new Map(
+    ids.map((id) => {
+      const [kind, forge, repository, number] = id.split(":");
+      // An issue's own repository counts for its pull request too, also when
+      // its offer named another one.
+      const openedBy = ({ workId, pullId }: OpenedPull) =>
+        pullId === id ||
+        (workId.startsWith(`issue:${forge}:${repository}:`) &&
+          pullId.endsWith(`:${number}`));
+      const own =
+        kind === "pull"
+          ? opened.filter(openedBy).map((pull) => ({ ...pull, pullId: id }))
+          : opened.filter(({ workId }) => workId === id);
+      return [
+        id,
+        [
+          ...own,
+          ...taken.filter(({ workId, pullId }) =>
+            kind === "pull" ? pullId === id : workId === id,
+          ),
+        ],
+      ] as const;
+    }),
+  );
+}
+
 /** Every pull request that an attempt opened, in one read. */
 export const allOpenedPulls = (db: Queries): readonly OpenedPull[] =>
   readOpenedPulls(db);
 
-function readOpenedPulls(db: Queries, id?: string): readonly OpenedPull[] {
+function readOpenedPulls(
+  db: Queries,
+  id?: string,
+  among = sql`1`,
+): readonly OpenedPull[] {
   const [kind, forge = "", repository = "", number = ""] = id?.split(":") ?? [];
   const sought =
     kind === "pull"
       ? sql`${openedPullNumber}=${number} AND ${opensPullInRepo(forge, repository)}`
       : id === undefined
-        ? sql`1`
+        ? among
         : sql`e.work_id=${id}`;
   return db
     .all<{

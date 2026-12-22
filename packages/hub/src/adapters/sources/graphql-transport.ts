@@ -91,6 +91,15 @@ function restPath({
     : `${repo}/compare/${base}...${head}?per_page=1`;
 }
 
+/** A GitHub pull can fail by itself while other queries on the same
+ * installation still work. The reader splits a failed batch into single reads,
+ * and a failed single read puts off only its own pull. Every other operation
+ * still opens the shared hold in an outage. */
+const PULL_FAULTS: ReadonlyMap<string, "split" | "isolate"> = new Map([
+  ["JigPullBatch", "split"],
+  ["JigPullReadiness", "isolate"],
+]);
+
 export function createGraphqlTransport(options: GraphqlTransportOptions): {
   readonly send: SourceTransport;
   readonly write: SourceTransport;
@@ -209,7 +218,10 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
         priority,
         destination: GRAPHQL_URL[source],
       });
-    return sendOperation(sendRead, {
+    const faults = source === "github" ? PULL_FAULTS.get(operation) : undefined;
+    const send = (options: HttpOptions, request: HttpRequest) =>
+      sendRead(options, request, faults);
+    return sendOperation(send, {
       operation,
       query,
       variables,

@@ -31,3 +31,6 @@
 @media (max-width: 820px) {
   .wr-svg { font-size: 14px; }
 }
+.round-spark { width: 72%; max-width: 95px; margin-inline-start: 5px; vertical-align: middle; }
+.round-bar { fill: var(--accent); opacity: 0.78; }
+.round-bar.zero { opacity: 0.3; }

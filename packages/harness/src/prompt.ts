@@ -9,6 +9,7 @@ import type { ArtifactRules } from "./artifacts.ts";
 import { ORDER_KINDS } from "./orders.ts";
 import type { BasePrGuidance } from "./pr-guidance.ts";
 import type { Order } from "./protocol.ts";
+import { answersSection, askingContract, mayAsk } from "./question.ts";
 import { RESULT_FILE, RESULT_SCHEMA } from "./result.ts";
 import {
   comparedCommit,
@@ -119,8 +120,19 @@ ${bullets([
   ...Object.entries(fields).map(([name, what]) => `${name}: ${what}`),
 ])}
 ${fileRules(artifacts, order)}
-${isIsolated ? `Before you finish, run \`${HARNESS} check-handin ${order.kind} '${outputDir.replaceAll("'", "'\\''")}'${checkArgs}\`. Fix any reported format problem while preserving the conclusions supported by the evidence. This command checks the files locally and publishes nothing.\n` : ""}
-If you cannot do the work, write only { "schema", "refused": { "code", "reason" } } instead, where code is stale-revision, effect-forbidden, outside-scope or dependency-unavailable.`;
+${isIsolated ? `Before you finish, run \`${HARNESS} check-handin ${order.kind} '${outputDir.replaceAll("'", "'\\''")}'${checkArgs}${mayAsk(order) ? " --may-ask" : ""}\`. Fix any reported format problem while preserving the conclusions supported by the evidence. This command checks the files locally and publishes nothing.\n` : ""}
+If you cannot do the work, write only { "schema", "refused": { "code", "reason" } } instead, where code is stale-revision, effect-forbidden, outside-scope or dependency-unavailable.${mayAsk(order) ? `\n\n${askingContract(`${outputDir}/${RESULT_FILE}`, RESULT_SCHEMA)}` : ""}`;
+}
+
+/** The order as its agent reads it. What it is told of questions stands apart,
+ * so an attempt with an answer reads the same order as one without. */
+function orderData({ kind, payload }: Order) {
+  const {
+    mayAsk: _,
+    answers: __,
+    ...rest
+  } = { ...payload } as Record<string, unknown>;
+  return { kind, ...rest };
 }
 
 export function orderPrompt(order: Order, places: PromptPlaces): string {
@@ -167,11 +179,11 @@ ${bullets([
 ])}
 
 ${workingRules(order, places)}
-
+${answersSection(order)}
 ${resultContract(order, places)}
 
 The order, as data:
-${JSON.stringify({ kind: order.kind, ...order.payload }, null, 2)}
+${JSON.stringify(orderData(order), null, 2)}
 `;
 }
 

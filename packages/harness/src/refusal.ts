@@ -68,7 +68,13 @@ export const limitReached = (
   code: "rate-limited" | "budget-exhausted",
   reason: string,
   resetsAtMs: number | undefined,
-): Refusal => ({ ...refuse(code, reason), limit: { resetsAtMs } });
+): Refusal => {
+  const named = Math.ceil(resetsAtMs ?? Number.NaN);
+  return {
+    ...refuse(code, reason),
+    limit: { resetsAtMs: named >= 0 && named <= 8.64e15 ? named : undefined },
+  };
+};
 
 /** The harness, its manifest, its record or a plugin is not the tested set. */
 export const incompatible = (reason: string): Refusal =>

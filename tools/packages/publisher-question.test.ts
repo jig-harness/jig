@@ -1,0 +1,264 @@
+// Scope: how a host tells the Hub that an attempt ended with a question
+// (docs/adr/ADR-0036): once, in the same words after a restart, publishing
+// nothing, and as a failed attempt to a Hub that does not take the question.
+import { strict as assert } from "node:assert";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "bun:test";
+import { harnessTakesQuestions } from "../../packages/dispatcher/src/host/harness.ts";
+import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
+import type { PublishRequest } from "../../packages/dispatcher/src/publisher/publish.ts";
+import { hubResults } from "../../packages/dispatcher/src/publisher/results.ts";
+import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
+import type { WorkResultRequest } from "../../packages/protocol/src/contract/entry.ts";
+import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+} from "./hub-enrollment-fixture.ts";
+import { questionOf } from "./hub-question-fixture.ts";
+import {
+  Killed,
+  type PublisherScratch,
+  publisherScratch,
+} from "./publisher-fixture.ts";
+import { followupRequest, protecting } from "./publisher-rounds-fixture.ts";
+
+type Payload = WorkResultRequest["payload"];
+
+const measured: NonNullable<PublishRequest["measured"]> = {
+  usage: {
+    inputTokens: 120,
+    outputTokens: 30,
+    tokenBreakdown: [],
+  },
+} as unknown as NonNullable<PublishRequest["measured"]>;
+const executionMeta = {
+  procedure: "do-item",
+  model: "claude-sonnet-5-5",
+  exitCode: 0,
+  durationMs: 9,
+};
+
+/** Only the claim and the lease of a request, as a question needs them. */
+function attemptOf(host: PublisherScratch) {
+  const { claim, signal, lease, obstacle, recheck } = followupRequest(host, {
+    policy: protecting(""),
+  }).request;
+  return { claim, signal, lease, obstacle, recheck };
+}
+const resume = (
+  host: PublisherScratch,
+  request: ReturnType<typeof attemptOf>,
+  more: object = {},
+) =>
+  host.start().resume(
+    { ...request, ...more },
+    () => [],
+    async () => undefined,
+  );
+
+test("a question that was kept and not yet told is told after a restart", async () => {
+  await using host = publisherScratch();
+  const request = attemptOf(host);
+  expect(host.start().canResume(request, [])).toBe(false);
+  host.start().questions.keep(request.claim, questionOf());
+
+  expect(host.start().canResume(request, [])).toBe(true);
+  expect(await resume(host, request, { measured })).toMatchObject({
+    state: "asked",
+  });
+  expect(host.reports).toEqual([
+    expect.objectContaining({
+      resultKind: "terminal",
+      outcome: "asked",
+      question: questionOf(),
+      usage: measured.usage,
+    }),
+  ]);
+  expect(host.effects.handOvers).toEqual([]);
+});
+
+test("a report that was lost is sent again in the same words", async () => {
+  await using host = publisherScratch();
+  const request = attemptOf(host);
+  const sent: Payload[] = [];
+  const dying = host.start({
+    report: async (payload) => {
+      sent.push(payload);
+      throw new Killed();
+    },
+  });
+  dying.questions.keep(request.claim, questionOf());
+  // No proposal waits, and none is missing.
+  const problems: string[] = [];
+  const kept = openPublications(join(host.state, "publisher"));
+  expect(kept.waiting((problem) => problems.push(problem))).toEqual([]);
+  expect(problems).toEqual([]);
+  await expect(
+    dying.questions.tell({ ...request, executionMeta, measured }, questionOf()),
+  ).rejects.toThrow(Killed);
+
+  // What a later process reads of the run may differ, and is not told.
+  await resume(host, request, { measured: { usage: { inputTokens: 1 } } });
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ outcome: "asked", executionMeta });
+  expect(host.reports).toEqual(sent);
+  expect(host.effects.handOvers).toEqual([]);
+});
+
+/** Send one question to a Hub that refuses as `refuses` says. */
+async function tell(refuses: (payload: Payload) => string | undefined) {
+  await using host = publisherScratch();
+  const sent: Payload[] = [];
+  const report = hubResults(
+    {
+      signed: async (_path: string, { payload }: WorkResultRequest) => {
+        sent.push(payload);
+        const code = refuses(payload);
+        if (code) throw new HubRefusal(code, "No");
+      },
+    } as unknown as Parameters<typeof hubResults>[0],
+    () => ({}) as ReturnType<Parameters<typeof hubResults>[1]>,
+  );
+  await host
+    .start({ report })
+    .questions.tell({ ...attemptOf(host), executionMeta }, questionOf());
+  return sent;
+}
+
+test("a Hub that does not know questions gets a failed attempt with the words", async () => {
+  const sent = await tell((payload) =>
+    "question" in payload ? "invalid-request" : undefined,
+  );
+  const last = sent.at(-1);
+  expect(last).toMatchObject({
+    outcome: "failed",
+    summary: expect.stringContaining(questionOf().call.question),
+  });
+  expect(last?.summary?.length).toBeLessThanOrEqual(1_024);
+  expect(last?.idempotencyKey).toBe(sent[0]?.idempotencyKey ?? "");
+});
+
+test("a question that the Hub holds already counts as told", async () => {
+  expect(await tell(() => "key-reused")).toHaveLength(1);
+});
+
+test("an older Hub refuses to hear of questions, and the host works on without", async () => {
+  using scratch = enrollmentScratch();
+  const heard: string[] = [];
+  let known = ["takenOverPulls"];
+  await using hub = await openHub(scratch, "old-questions", {
+    feed: ({ message }) => {
+      const { id, payload } = message as { id: string; payload: object };
+      const says = ["takenOverPulls", "questions"].filter((n) => n in payload);
+      heard.push(says.join());
+      if (says.some((name) => !known.includes(name)))
+        throw new RequestRefusal("invalid-request");
+      const nowMs = scratch.clock.now();
+      return {
+        status: 200,
+        message: {
+          kind: "host.batch",
+          v: 1,
+          id: crypto.randomUUID(),
+          replyTo: id,
+          payload: {
+            cursor: "0",
+            grantRevision: 1,
+            grantExpiresAtMs: nowMs + 60_000,
+            serverTimeMs: nowMs,
+            events: [],
+          },
+        },
+      };
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  const poll = async () => {
+    heard.length = 0;
+    await client.feed(null, AbortSignal.timeout(10_000));
+    return [...heard];
+  };
+  const both = "takenOverPulls,questions";
+  expect(await poll()).toEqual(["takenOverPulls"]);
+  client.enableQuestions();
+  expect(await poll()).toEqual([both, "takenOverPulls"]);
+  expect(await poll()).toEqual(["takenOverPulls"]);
+  // A Hub that is older still, and then one that knows both.
+  known = [];
+  expect(await poll()).toEqual(["takenOverPulls", ""]);
+  expect(await poll()).toEqual([""]);
+  known = ["takenOverPulls", "questions"];
+  scratch.advance(600_000);
+  expect(await poll()).toEqual([both]);
+  expect(await poll()).toEqual([both]);
+});
+
+const DIGEST = `sha256:${"b".repeat(64)}`;
+const REPLY = {
+  protocolVersion: 1,
+  harnessDigest: DIGEST,
+  supportedWorkflows: ["pickup"],
+  ready: true,
+};
+
+test.each([
+  [
+    "one that says so",
+    "harness.handshake",
+    { ...REPLY, questions: true },
+    true,
+  ],
+  ["one that is silent on them", "harness.handshake", REPLY, false],
+  [
+    "an older one, which refuses the word",
+    "error",
+    { code: "invalid-request", reason: "No", traceId: "trace-1" },
+    false,
+  ],
+  [
+    "one that cannot answer now",
+    "error",
+    { code: "dependency-unavailable", reason: "No", traceId: "trace-1" },
+    undefined,
+  ],
+] as const)(
+  "a host carries questions only for a harness that lets its agents ask: %s",
+  async (_, kind, payload, takes) => {
+    const at = mkdtempSync(join(tmpdir(), "jig-takes-"));
+    try {
+      const program = join(at, "harness");
+      const reply = JSON.stringify({
+        ...{ kind, v: 1, id: "reply", replyTo: "ID" },
+        payload,
+      });
+      writeFileSync(
+        program,
+        `#!${process.execPath}\nconst line = (await Bun.stdin.stream().getReader().read()).value;\nconst { id, payload } = JSON.parse(new TextDecoder().decode(line));\nif (payload.questions !== true) process.exit(3);\nconsole.log(${JSON.stringify(reply)}.replace('"ID"', JSON.stringify(id)));\n`,
+      );
+      chmodSync(program, 0o755);
+      expect(
+        await harnessTakesQuestions({
+          program,
+          manifestDigest: DIGEST,
+          packageDigest: DIGEST,
+        }),
+      ).toBe(takes);
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
+  },
+);
+
+test("what a Hub took of a question holds no summary of its own", async () => {
+  const [first] = await tell(() => undefined);
+  assert(first);
+  expect(first).not.toHaveProperty("summary");
+  expect(first).not.toHaveProperty("patchDigest");
+});

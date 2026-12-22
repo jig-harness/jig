@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,9 +28,12 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 type StatusPayload = Parameters<LoopPorts["hub"]["status"]>[0];
 
+/** `body` runs for a reading of the limits, and not when the host greets. */
 function writeHarness(name: string, body: string): HostConfig["harness"] {
   const program = join(scratch, `${name}.sh`);
-  writeFileSync(program, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+  writeFileSync(program, `#!/bin/sh\n[ "$1" != stdio ] || exit 1\n${body}\n`, {
+    mode: 0o700,
+  });
   return {
     program,
     manifestDigest: `sha256:${"a".repeat(64)}`,
@@ -130,6 +134,82 @@ function makeLoopHarness(
     tickFeed: () => wakeFeed?.(),
   };
 }
+
+test.each(["its reset", "a renewed sign-in"])(
+  "remembers a learned limit across restart until %s",
+  (ending) => {
+    const dir = join(scratch, ending.replaceAll(" ", "-"));
+    mkdirSync(dir);
+    const signIn = join(dir, "opencode.key");
+    writeFileSync(signIn, "first");
+    const runner = baseRunner({ kind: "opencode", signIn });
+    const harness = writeHarness("learned-limit", "exit 2");
+    const config = makeConfig(dir, "host", harness, [runner]);
+    let nowMs = 1_766_340_000_000;
+    const untilMs = nowMs + 13 * 86_400_000;
+    const start = () =>
+      openRunners({
+        config,
+        unitSignIn: {},
+        clock: { now: () => nowMs, sleep: () => Promise.resolve() },
+        log: () => undefined,
+        changed: () => undefined,
+      });
+
+    start().learn(runner, {
+      kind: "refused",
+      code: "budget-exhausted",
+      reason: "Window spent",
+      retryAtMs: untilMs,
+    });
+    nowMs = untilMs - 1;
+    const next = start();
+    next.lookAgain();
+    expect(next.skippedRunners()).toEqual([
+      { runner: runner.name, why: "limit", untilMs },
+    ]);
+
+    if (ending === "its reset") nowMs = untilMs;
+    else utimesSync(signIn, 1, 1);
+    next.lookAgain();
+    expect(next.isUsable(runner)).toBe(true);
+    expect(next.skippedRunners()).toEqual([]);
+  },
+);
+
+test("a reset time far in the future keeps a runner out for a month at most", () => {
+  const dir = join(scratch, "far-reset");
+  mkdirSync(dir);
+  const signIn = join(dir, "opencode.key");
+  writeFileSync(signIn, "first");
+  const runner = baseRunner({ kind: "opencode", signIn });
+  const nowMs = 1_766_340_000_000;
+  const start = () =>
+    openRunners({
+      config: makeConfig(dir, "host", writeHarness("far-reset", "exit 2"), [
+        runner,
+      ]),
+      unitSignIn: {},
+      clock: { now: () => nowMs, sleep: () => Promise.resolve() },
+      log: () => undefined,
+      changed: () => undefined,
+    });
+  const skipped = [
+    { runner: runner.name, why: "limit", untilMs: nowMs + 31 * 86_400_000 },
+  ];
+
+  const first = start();
+  first.learn(runner, {
+    kind: "refused",
+    code: "budget-exhausted",
+    reason: "Window spent",
+    retryAtMs: nowMs + 5 * 365 * 86_400_000,
+  });
+  expect(first.skippedRunners()).toMatchObject(skipped);
+  const next = start();
+  next.lookAgain();
+  expect(next.skippedRunners()).toMatchObject(skipped);
+});
 
 test("restarted host reports earlier account reading with its read time and keeps no secrets on disk", async () => {
   const dir = join(scratch, "restart-case");

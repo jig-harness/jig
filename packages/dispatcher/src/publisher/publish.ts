@@ -58,7 +58,8 @@ import {
 import { proposalResult, type Reported, terminalResult } from "./results.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
-import { keptResult, neverPushed, savedApproval } from "./recovery.ts";
+import { goesOn, keptResult, neverPushed, savedApproval } from "./recovery.ts";
+import { askedQuestions, type CloseRequest } from "./questions.ts";
 import {
   checkRoundBase,
   observePush,
@@ -138,9 +139,6 @@ export interface PublishRequest extends ResumeRequest {
   /** Where the harness left the files the proposal names. */
   readonly files: string;
 }
-
-type CloseRequest = Pick<ResumeRequest, "claim" | "signal" | "measured"> &
-  Pick<PublishRequest, "executionMeta">;
 
 export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;
@@ -764,12 +762,20 @@ export function createPublisher(options: PublisherOptions) {
       ),
     );
 
+  const questions = askedQuestions(
+    (claim) => publications.of(instanceId, claim),
+    now,
+    finish,
+  );
+
   async function resume(
     request: ResumeRequest,
     history: () => readonly EffectTry[],
     recover: () => Promise<void>,
   ) {
     const { claim } = request;
+    const asked = questions.of(claim);
+    if (asked) return questions.tell(request, asked.question);
     const kept = keptResult(claim, publications.of(instanceId, claim));
     if (kept) return publish({ ...request, ...kept }, true);
     request.proposed?.();
@@ -858,22 +864,10 @@ export function createPublisher(options: PublisherOptions) {
      */
     publish: (request: PublishRequest) => publish(request),
 
-    canResume(
-      request: Pick<ResumeRequest, "claim">,
+    canResume: (
+      { claim }: Pick<ResumeRequest, "claim">,
       history: readonly EffectTry[],
-    ) {
-      const publication = publications.of(instanceId, request.claim);
-      try {
-        return !!(
-          keptResult(request.claim, publication) ??
-          neverPushed(request.claim, publication, history) ??
-          savedApproval(request.claim, publication, history)
-        );
-      } catch (error) {
-        if (error instanceof PublicationProblem) return false;
-        throw error;
-      }
-    },
+    ) => goesOn(claim, publications.of(instanceId, claim), history),
     resume,
 
     /** A conflict worker may only start from the exact tip it will merge. */
@@ -909,6 +903,8 @@ export function createPublisher(options: PublisherOptions) {
     /** Close an attempt at the hub that has nothing to publish. */
     fail: (request: CloseRequest, reason: string) =>
       finish(request, () => ({ state: "failed", reason })),
+
+    questions,
 
     /** The attempt is over for this host. What it still proposed waits for
      * nobody any more, because an approval could not publish it. */

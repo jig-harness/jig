@@ -249,6 +249,7 @@ export function bodyLimit(listener: HubListener, path: string): number {
   switch (path) {
     case "/feed/merge/wish":
     case "/feed/work/publication/decide":
+    case "/feed/work/answer":
     case "/feed/push/config":
     case "/feed/push/subscribe":
     case "/feed/push/unsubscribe":

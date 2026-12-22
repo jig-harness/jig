@@ -3,11 +3,16 @@
 // lost lease, and a restart of the Hub or the host.
 import { describe, expect, spyOn, test } from "bun:test";
 import { randomBytes } from "node:crypto";
+import { renameSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
-import { pauseForSwitch } from "../../packages/dispatcher/src/host/pause.ts";
+import {
+  endPauses,
+  pauseForSwitch,
+} from "../../packages/dispatcher/src/host/pause.ts";
 import type { Grant } from "../../packages/dispatcher/src/host/hub.ts";
 import type { ClaimRecord } from "../../packages/dispatcher/src/host/linear-claim.ts";
+import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import {
@@ -18,7 +23,11 @@ import {
   released,
   WORK_ID,
 } from "./hub-linear-claim-world.ts";
-import { type StandInLinearIssue, VIEWER_A } from "./hub-linear-e2e-fixture.ts";
+import {
+  makeLinearIssue,
+  type StandInLinearIssue,
+  VIEWER_A,
+} from "./hub-linear-e2e-fixture.ts";
 import { HOST_PACKAGE, runChildHost } from "./hub-linear-e2e-world.ts";
 
 const updatedAt = "2026-12-20T11:00:00.000Z";
@@ -129,9 +138,37 @@ describe("a claim that cannot go on", () => {
       using _clock = spyOn(performance, "now").mockImplementation(
         () => real() + ahead,
       );
+      let announced = false;
+      let busyReplies = 0;
+      const realFetch = globalThis.fetch;
+      using _fetch = spyOn(globalThis, "fetch").mockImplementation((async (
+        input: Parameters<typeof fetch>[0],
+        init?: Parameters<typeof fetch>[1],
+      ) => {
+        const reply = await realFetch(input, init);
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+        if (
+          announced &&
+          ahead === 0 &&
+          url.includes("/v1/effect/reserve") &&
+          !reply.ok &&
+          (await reply.clone().text()).includes('"hub-busy"')
+        ) {
+          busyReplies += 1;
+          // Advance only after untilRead has started and retried once, so a
+          // slow write or read beforehand cannot bake `ahead` into its deadline.
+          if (busyReplies >= 2) ahead = 180_000;
+        }
+        return reply;
+      }) as typeof fetch);
       after(world, kind, async () => {
         await world.announce();
-        setTimeout(() => (ahead = 180_000), 1_000);
+        announced = true;
       });
       const taken = await world.host.start();
       await Promise.race([
@@ -144,6 +181,7 @@ describe("a claim that cannot go on", () => {
       expect(world.host.agentRan()).toBe(false);
       expect(released(world)).toMatchObject({ reason: "source-ineligible" });
       expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+      announced = false;
       ahead = 0;
       expect(world.remaining()).toBe(1);
       await world.offerPickup(ID);
@@ -509,4 +547,115 @@ test("an issue left In Progress starts by itself after a retry, and not while it
   expect(world.host.agentRan()).toBe(true);
   expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
   expect(world.linear.mutations.stateUpdates).toBe(0);
+}, 40_000);
+
+/** Pause the host as its `nth` harness check ends, which is before the claim.
+ * The first start of the harness is not one: the host asks it then whether an
+ * agent may ask a person. */
+function pauseAfterCheck(world: ClaimWorld, nth: number) {
+  const { harness, pauseFile } = world.host.config;
+  const real = `${harness.program}.real`;
+  const checks = `${harness.program}.checks`;
+  renameSync(harness.program, real);
+  writeFileSync(
+    harness.program,
+    `#!/bin/sh
+[ "$1" = stdio ] || exit 1
+'${real}' "$@"
+code=$?
+echo >> '${checks}'
+[ "$(wc -l < '${checks}')" -ne ${nth + 1} ] || : > '${pauseFile}'
+exit $code
+`,
+    { mode: 0o755 },
+  );
+}
+
+/** Run the host's loop. `resume` also ends the held poll, as any event does. */
+function follow(world: ClaimWorld) {
+  const { ports, hub } = world.host;
+  const stop = new AbortController();
+  const resumed = new AbortController();
+  let last: Awaited<ReturnType<typeof hub.feed>> | undefined;
+  const feed: typeof hub.feed = async (cursor, signal) => {
+    if (resumed.signal.aborted) return await hub.feed(cursor, signal);
+    try {
+      const either = AbortSignal.any([signal, resumed.signal]);
+      last = await hub.feed(cursor, either);
+      return last;
+    } catch (error) {
+      if (signal.aborted || !resumed.signal.aborted || !last) throw error;
+      return { ...last, events: [] };
+    }
+  };
+  const ended = runHost(
+    // This process is the host's one already, and the offers are made to it.
+    { ...ports, hub: { ...hub, feed }, takeOver: async () => undefined },
+    stop.signal,
+  );
+  return {
+    resume() {
+      endPauses(world.host.config.pauseFile);
+      resumed.abort();
+    },
+    async [Symbol.asyncDispose]() {
+      stop.abort();
+      await ended;
+    },
+  };
+}
+
+const wasInterrupted = (world: ClaimWorld) =>
+  world.host.events.some(
+    ({ event, details }) =>
+      event === "not-claimed" && JSON.stringify(details).includes("paused"),
+  );
+
+const offerIds = async (world: ClaimWorld) => {
+  const batch = await world.host.hub.feed(null, AbortSignal.timeout(5_000));
+  return batch.events.flatMap((event) =>
+    event.kind === "work.offered" ? [event.payload.offerId] : [],
+  );
+};
+
+test("an offer whose claim a pause interrupted is claimed after the resume", async () => {
+  await using world = await openClaimWorld();
+  const offered = await offerIds(world);
+  expect(offered).toHaveLength(1);
+  using claims = spyOn(world.host.hub, "claim");
+  using declines = spyOn(world.host.hub, "decline");
+  pauseAfterCheck(world, 1);
+  await using loop = follow(world);
+  await until(() => wasInterrupted(world));
+  expect(claims).not.toHaveBeenCalled();
+  loop.resume();
+  await until(() => released(world) !== undefined);
+  expect(claims.mock.calls.map(([{ offerId }]) => offerId)).toEqual(offered);
+  expect(declines).not.toHaveBeenCalled();
+  expect(world.host.agentRan()).toBe(true);
+}, 40_000);
+
+test("an offer that the Hub refused for good is not asked for again after a pause", async () => {
+  await using world = await openClaimWorld();
+  world.linear.issues.set("lin-71", makeLinearIssue("lin-71"));
+  await world.offerPickup("lin-71");
+  const [refused = "", interrupted = "", ...others] = await offerIds(world);
+  expect(others).toEqual([]);
+  const { claim } = world.host.hub;
+  using claims = spyOn(world.host.hub, "claim").mockImplementation((asked) =>
+    asked.offerId === refused
+      ? Promise.reject(new HubRefusal("work-unavailable", "It is taken"))
+      : claim(asked),
+  );
+  pauseAfterCheck(world, 2);
+  await using loop = follow(world);
+  await until(() => wasInterrupted(world));
+  // The Hub still serves both offers when the host looks again.
+  expect(await offerIds(world)).toEqual([refused, interrupted]);
+  loop.resume();
+  await until(() => released(world) !== undefined);
+  expect(claims.mock.calls.map(([{ offerId }]) => offerId)).toEqual([
+    refused,
+    interrupted,
+  ]);
 }, 40_000);

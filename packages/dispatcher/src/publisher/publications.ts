@@ -126,6 +126,17 @@ export interface Prepared {
   readonly preview?: PublicationPreview;
 }
 
+type Report = WorkResultRequest["payload"];
+
+/** An attempt that ended with a question for a person. It published nothing.
+ * What is told of the run is kept with it, so that every process of this host
+ * reports it in the same words. */
+export interface Asked
+  extends Pick<Report, "executionMeta" | "usage" | "runEvidence"> {
+  readonly state: "asked";
+  readonly question: Extract<Report, { outcome: "asked" }>["question"];
+}
+
 export type Ended = (
   | {
       readonly state: "published";
@@ -137,6 +148,7 @@ export type Ended = (
     }
   | { readonly state: "failed" | "person"; readonly reason: string }
   | { readonly state: "stopped"; readonly reason: string }
+  | Asked
 ) & { readonly written?: readonly FollowupReceipt[] };
 
 export interface EndedAt {
@@ -375,6 +387,8 @@ export function openPublications(root: string) {
       return undefined;
     const finished = publication.prepared();
     if (finished) return finished;
+    // An attempt can end with nothing to publish, as with a question.
+    if (publication.ended()) return undefined;
     throw person(
       "record-missing",
       `This host's record of the publication is missing at ${join(publication.folder, "prepared.json")}`,

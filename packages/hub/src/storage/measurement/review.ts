@@ -10,8 +10,10 @@ import { digestBytes } from "../../recovery-log/integrity.ts";
 import type { Queries } from "../connection.ts";
 import { canonicalJson, repoPartition } from "../records.ts";
 import { pullItem } from "../source-facts.ts";
-import { keepFact } from "./facts.ts";
-import type { Fields } from "./model.ts";
+import type { ReadThread, TrustedReadCommit } from "../source-model.ts";
+import { boundaryReader } from "./boundary.ts";
+import { type Fact, keepFact, newestOf } from "./facts.ts";
+import { contentDigest, type Fields, readEvidence } from "./model.ts";
 
 type PageFacts = Pick<
   WorldReadReply["payload"],
@@ -123,6 +125,94 @@ export function foldReviewPage(tx: Queries, page: ReviewPage) {
       details: { version: 1, thread: details },
     });
   }
+}
+
+/** Keep a thread when it says something new. The forge has no revision of a
+ * thread, and resolving one or deleting a comment leaves every time in it as it
+ * was, so the read that first shows a change dates it. */
+function keepReadThread(tx: Queries, fact: Omit<Fact, "revision">) {
+  const known = newestOf(tx, boundaryReader(tx), fact);
+  const digest = contentDigest({
+    ...fact,
+    externalActorId: fact.externalActorId ?? null,
+  });
+  if (known?.digest === digest) return "repeat";
+  const revision = Math.max(fact.observedAtMs, (known?.revision ?? 0) + 1);
+  return keepFact(tx, { ...fact, revision });
+}
+
+function readThreadFact(
+  { threadId, resolved, comments }: ReadThread,
+  shared: Pick<Fact, "partition" | "binding" | "observedAtMs" | "coverage">,
+): Omit<Fact, "revision"> {
+  const opener = comments[0]?.author;
+  return {
+    ...shared,
+    source: "forge-thread",
+    eventId: canonicalJson([shared.binding, threadId]),
+    occurredAtMs: comments[0]?.createdAtMs ?? null,
+    externalActorId: opener ?? null,
+    details: {
+      version: 1,
+      thread: {
+        threadId,
+        resolved,
+        // No count rests on an answer, so one adds nothing to what is known.
+        comments: comments
+          .filter(({ author }) => author === opener)
+          .map((comment) => ({ ...comment })),
+      },
+    },
+  };
+}
+
+/** Store the review that a trusted read of a pull showed, in the decision that
+ * keeps the read itself. An unchanged review adds nothing. One that was not
+ * read whole leaves a page that says so, and none of its threads. */
+export function foldReviewRead(
+  tx: Queries,
+  { captured, reads, reviewThreads }: TrustedReadCommit,
+) {
+  const read = reads[0];
+  if (reviewThreads === undefined || read?.kind !== "forge") return;
+  const { partition, target: binding } = captured;
+  const { observedAtMs, headSha } = read.observation;
+  const shared = { partition, binding, observedAtMs };
+  const kept = (reviewThreads ?? []).map((thread) =>
+    keepReadThread(
+      tx,
+      readThreadFact(thread, { ...shared, coverage: "complete" }),
+    ),
+  );
+  // A thread from before a purge stays out, and its later comments with it.
+  const isWhole = reviewThreads !== null && !kept.includes("purged");
+  const coverage = isWhole ? "complete" : "partial";
+  const details = {
+    version: 1,
+    page: {
+      headSha,
+      offset: 0,
+      total: reviewThreads?.length ?? null,
+      threadIds: (reviewThreads ?? []).map(({ threadId }) => threadId),
+    },
+  };
+  const source = "forge-review-page";
+  const [last] = readEvidence(
+    tx,
+    sql`o.p=${partition} AND +o.source=${source} AND o.binding=${binding}
+      ORDER BY o.observed_ms DESC,o.revision DESC LIMIT 1`,
+  );
+  if (
+    last?.coverage === coverage &&
+    canonicalJson(last.details) === canonicalJson(details)
+  )
+    return;
+  const eventId = canonicalJson([binding, headSha, observedAtMs]);
+  const revision = last?.eventId === eventId ? last.revision + 1 : 1;
+  tx.run(sql`INSERT INTO observation
+    (p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,details)
+    VALUES (${partition},${source},${eventId},${revision},${binding},NULL,
+      ${observedAtMs},${coverage},${canonicalJson(details)})`);
 }
 
 type Outcomes = Pick<

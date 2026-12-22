@@ -32,6 +32,7 @@ import {
 } from "@jig/protocol/priorities-status";
 import {
   WORK_ROUNDS_ROUTE,
+  ROUND_READS_HEADER,
   type WorkRoundsReply,
   type WorkRoundsRequest,
 } from "@jig/protocol/work-rounds";
@@ -324,8 +325,12 @@ export class ViewerProtocol {
       "x-jig-host-capacity-reason": "1",
       "x-jig-token-renewals": "1",
       "x-jig-work-ran-on": "1",
+      "x-jig-work-rounds": "1",
+      "x-jig-shown-occurrence": "1",
+      "x-jig-inbox-replaced": "1",
       "x-jig-work-run-facts": "1",
       "x-jig-merge-wait-reason": "1",
+      [ROUND_READS_HEADER]: "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });

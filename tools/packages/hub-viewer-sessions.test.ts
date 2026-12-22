@@ -370,6 +370,7 @@ function workRequests(hub: TestHub) {
         payload: {
           workId: "work-7",
           expectedEvidenceRevision: 1,
+          attempt: 1,
           idempotencyKey,
         },
       },

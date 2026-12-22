@@ -63,10 +63,15 @@ const PASSED = [
   "x-jig-account-reasons",
   "x-jig-csrf",
   "x-jig-host-capacity-reason",
+  "x-jig-hub-questions",
+  "x-jig-inbox-replaced",
   "x-jig-instance-id",
   "x-jig-token-renewals",
   "x-jig-merge-wait-reason",
+  "x-jig-shown-occurrence",
+  "x-jig-round-reads",
   "x-jig-work-ran-on",
+  "x-jig-work-rounds",
   "x-jig-work-run-facts",
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];

@@ -3,6 +3,9 @@
 // with its answer, and the end of everything the session started.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type CiProposedReply,
   type CiRepairOrder,
@@ -15,10 +18,12 @@ import {
   isErrorEnvelope,
   isFollowupProposedReply,
   isHarnessHandshakeReply,
+  isPickupAskedReply,
   isPickupProposedReply,
   isReviewProposedReply,
   isWorkerEvidenceRefreshRequest,
   isWorkerRefusedReply,
+  type PickupAskedReply,
   type PickupExecuteOrder,
   type PickupProposedReply,
   type ErrorEnvelope,
@@ -77,6 +82,8 @@ export type Proposal = (
   | FollowupProposedReply
 )["payload"];
 
+export type Question = PickupAskedReply["payload"]["question"];
+
 /** What came of an order. */
 export type Answer =
   | {
@@ -90,19 +97,45 @@ export type Answer =
       /** When to try again, if the harness said so. */
       readonly retryAtMs?: number;
     }
+  /** The agent ended with a question for a person. */
+  | { readonly kind: "asked"; readonly question: Question }
   /** The session ended without a word. */
   | { readonly kind: "ended" };
 
 function refusalOf({ payload, meta }: WorkerRefusedReply | ErrorEnvelope) {
   const { code, reason } = payload;
   const { serverTimeMs = 0, retryMs = null } = meta ?? {};
+  const retryAtMs =
+    ("resetsAtMs" in payload ? payload.resetsAtMs : undefined) ??
+    (retryMs === null ? undefined : serverTimeMs + retryMs);
   return {
     kind: "refused" as const,
     code,
     reason,
-    ...(retryMs === null ? {} : { retryAtMs: serverTimeMs + retryMs }),
+    ...(retryAtMs === undefined ? {} : { retryAtMs }),
   };
 }
+
+function refusesOrder(
+  frame: unknown,
+  { workId, attempt }: Attempted,
+): frame is WorkerRefusedReply {
+  return (
+    isWorkerRefusedReply(frame) &&
+    frame.payload.workId === workId &&
+    frame.payload.attempt === attempt
+  );
+}
+
+/** Only an order that lets its agent ask is answered with a question. */
+const asksOn = (frame: unknown, { payload }: Order) =>
+  "mayAsk" in payload &&
+  payload.mayAsk === true &&
+  isPickupAskedReply(frame) &&
+  frame.payload.workId === payload.workId &&
+  frame.payload.attempt === payload.attempt
+    ? frame.payload.question
+    : undefined;
 
 /** The frames of a program's output, one at a time. */
 function frameReader(output: NodeJS.ReadableStream) {
@@ -159,7 +192,7 @@ const LOST = ["dependency-unavailable", "proposal-mismatch", "internal-defect"];
 /** Name the limit that an attempt without a result met. A limit that the agent
  * got over, as when only a test run was killed, changes nothing. */
 function nameLimit(answer: Answer, group: Group | undefined): Answer {
-  if (answer.kind === "proposed") return answer;
+  if (answer.kind === "proposed" || answer.kind === "asked") return answer;
   if (answer.kind === "refused" && !LOST.includes(answer.code)) return answer;
   const met = group?.limitMet();
   if (!met) return answer;
@@ -249,25 +282,49 @@ export async function startHarness(
     }
   }
 
+  /** What a frame answers to the order, if it answers it. */
+  function answerIn(frame: unknown, order: Order): Answer | undefined {
+    const { workId, attempt } = order.payload;
+    if (isProposal(frame, order)) {
+      const { payload } = frame as { payload: Proposal };
+      return payload.workId === workId && payload.attempt === attempt
+        ? { kind: "proposed", proposal: payload }
+        : undefined;
+    }
+    const question = asksOn(frame, order);
+    if (question) return { kind: "asked", question };
+    return refusesOrder(frame, order.payload) || isErrorEnvelope(frame)
+      ? refusalOf(frame)
+      : undefined;
+  }
+
   /** Answer what the harness asks until it answers the order. */
   async function answer(
     order: Order,
     refresh: () => Promise<Delivery>,
   ): Promise<Answer> {
-    const { workId, attempt } = order.payload;
     for (;;) {
       const frame = await next();
       if (frame === undefined) return { kind: "ended" };
-      if (isWorkerEvidenceRefreshRequest(frame)) {
+      if (isWorkerEvidenceRefreshRequest(frame))
         await refreshed(order.payload, refresh, frame.id);
-      } else if (isProposal(frame, order)) {
-        const { payload } = frame as { payload: Proposal };
-        if (payload.workId === workId && payload.attempt === attempt)
-          return { kind: "proposed", proposal: payload };
-      } else if (isWorkerRefusedReply(frame) || isErrorEnvelope(frame)) {
-        return refusalOf(frame);
-      }
+      const answered = answerIn(frame, order);
+      if (answered) return answered;
     }
+  }
+
+  async function greet(
+    more: { readonly managedMode: boolean; readonly questions?: true } = {
+      managedMode: true,
+    },
+  ) {
+    send("harness.handshake", {
+      expectedManifestDigest: release.manifestDigest,
+      expectedPackageDigest: release.packageDigest,
+      protocolVersion: 1,
+      ...more,
+    });
+    return await within(next(), HANDSHAKE_MS);
   }
 
   return {
@@ -276,13 +333,7 @@ export async function startHarness(
 
     /** Why this harness may not run the host's orders, or undefined. */
     async handshake(workflow: Workflow): Promise<string | undefined> {
-      send("harness.handshake", {
-        expectedManifestDigest: release.manifestDigest,
-        expectedPackageDigest: release.packageDigest,
-        protocolVersion: 1,
-        managedMode: true,
-      });
-      const reply = await within(next(), HANDSHAKE_MS);
+      const reply = await greet();
       if (isErrorEnvelope(reply))
         return `${reply.payload.code}: ${reply.payload.reason}`;
       if (!isHarnessHandshakeReply(reply))
@@ -293,6 +344,17 @@ export async function startHarness(
       return ready && supportedWorkflows.includes(workflow)
         ? undefined
         : `The harness does not take ${workflow} orders`;
+    },
+
+    /** Whether this harness lets an agent ask a person. An older one refuses
+     * the word. Undefined when it says neither. */
+    async takesQuestions(): Promise<boolean | undefined> {
+      const reply = await greet({ managedMode: false, questions: true });
+      if (isHarnessHandshakeReply(reply))
+        return reply.payload.questions === true;
+      return isErrorEnvelope(reply) && reply.payload.code === "invalid-request"
+        ? false
+        : undefined;
     },
 
     /** Hand over the one order of the session. From here an agent may run. */
@@ -341,6 +403,26 @@ export async function startHarness(
 }
 
 export type HarnessSession = Awaited<ReturnType<typeof startHarness>>;
+
+/** Whether the installed harness lets an agent ask a person. Undefined when it
+ * could not be asked, so that it is asked again. */
+export async function harnessTakesQuestions(
+  release: HarnessRelease,
+): Promise<boolean | undefined> {
+  const scratch = mkdtempSync(join(tmpdir(), "jig-probe-"));
+  try {
+    const session = await startHarness(release, scratch);
+    const takes = await session.takesQuestions();
+    await session.end();
+    return takes;
+  } catch (error) {
+    if (error instanceof ProgramFailed || error instanceof StillRunning)
+      return undefined;
+    throw error;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
 
 /** Why the installed harness may not run this host's orders, or undefined. */
 export async function incompatibility(

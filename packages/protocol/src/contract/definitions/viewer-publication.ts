@@ -33,6 +33,7 @@ export const viewerPublication = {
             Type.Ref("common.schema.json#/$defs/publicationPreview"),
           ),
           attempt: Type.Optional(seq),
+          occurrenceId: Type.Optional(subject),
           canApprove: Type.Boolean(),
           canWithdraw: Type.Boolean(),
           roundInputs: Type.Optional(
@@ -68,6 +69,7 @@ export const viewerPublication = {
           workId: subject,
           attempt: seq,
           digest,
+          expectedOccurrenceId: Type.Optional(subject),
           idempotencyKey: subject,
           action: Type.Enum(["approve", "withdraw"], { type: "string" }),
           protectedFilesRead: Type.Optional(Type.Boolean()),

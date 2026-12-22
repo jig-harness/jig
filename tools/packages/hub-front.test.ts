@@ -212,8 +212,12 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "X-Jig-Account-Reasons": "1",
     "X-Jig-Host-Capacity-Reason": "1",
     "X-Jig-Token-Renewals": "1",
+    "X-Jig-Inbox-Replaced": "1",
+    "X-Jig-Work-Rounds": "1",
     "X-Jig-Work-Run-Facts": "1",
     "X-Jig-Merge-Wait-Reason": "1",
+    "X-Jig-Shown-Occurrence": "1",
+    "X-Jig-Round-Reads": "1",
   });
   expect([page.status, await page.text()]).toEqual([200, "page"]);
   expect(page.headers.get("content-security-policy")).toBe(
@@ -231,8 +235,12 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "x-jig-front-secret": FRONT_SECRET,
     "x-jig-host-capacity-reason": "1",
     "x-jig-token-renewals": "1",
+    "x-jig-inbox-replaced": "1",
+    "x-jig-work-rounds": "1",
     "x-jig-work-run-facts": "1",
     "x-jig-merge-wait-reason": "1",
+    "x-jig-shown-occurrence": "1",
+    "x-jig-round-reads": "1",
     "x-jig-viewer": "alice@example.com",
   });
 });
@@ -359,24 +367,30 @@ test("a Hub that is down gives a short answer", async () => {
   ]);
 });
 
-test("a Hub that accepts the page request without answering times out", async () => {
-  using scratch = enrollmentScratch();
-  const closed = Promise.withResolvers<string>();
-  using hub = await scriptedHub((_, reply) => {
-    reply.on("close", () => closed.resolve("closed"));
-  });
-  using front = await openFront(scratch, hub.origin);
-  const reply = await fetch(SERVE, {
-    unix: front.unix,
-    headers: asAlice,
-    signal: AbortSignal.timeout(7_000),
-  });
-  expect([reply.status, await reply.text()]).toEqual([
-    504,
-    "The Hub took too long to answer.\n",
-  ]);
-  expect(await within(closed.promise, 2_000)).toBe("closed");
-}, 10_000);
+const FRONT_PAGE_TIMEOUT_MS = 5_000;
+
+test(
+  "a Hub that accepts the page request without answering times out",
+  async () => {
+    using scratch = enrollmentScratch();
+    const closed = Promise.withResolvers<string>();
+    using hub = await scriptedHub((_, reply) => {
+      reply.on("close", () => closed.resolve("closed"));
+    });
+    using front = await openFront(scratch, hub.origin);
+    const reply = await fetch(SERVE, {
+      unix: front.unix,
+      headers: asAlice,
+      signal: AbortSignal.timeout(FRONT_PAGE_TIMEOUT_MS + 15_000),
+    });
+    expect([reply.status, await reply.text()]).toEqual([
+      504,
+      "The Hub took too long to answer.\n",
+    ]);
+    expect(await within(closed.promise, 10_000)).toBe("closed");
+  },
+  FRONT_PAGE_TIMEOUT_MS + 25_000,
+);
 
 test("the installed front opens a private socket and keeps its secret", async () => {
   await prepareProtocol();

@@ -267,6 +267,7 @@ test("unknown refusal text from an older host still stores attempt, shows in Wor
       workId: ISSUE,
       expectedEvidenceRevision: row?.evidenceRevision ?? 1,
       idempotencyKey: "service-release",
+      holdId: inboxItem?.inboxId,
     }),
   );
   expect(serviceRelease.status).toBe(403);
@@ -281,6 +282,7 @@ test("unknown refusal text from an older host still stores attempt, shows in Wor
       workId: ISSUE,
       expectedEvidenceRevision: row?.evidenceRevision ?? 1,
       idempotencyKey: "human-release",
+      holdId: inboxItem?.inboxId,
       reason: "Reviewed and releasing",
     }),
   );
@@ -319,7 +321,7 @@ test("legacy pre-change Hub refusal hold with empty {} arguments is visible in W
   await using hub = await openWork(scratch);
   const runner = await enrollHost(hub, scratch);
   await keepIssue(hub, ISSUE, scratch.clock.now(), {
-    title: "Pre-existing stuck refusal",
+    title: `Pre-existing: stuck refusal ${"long ".repeat(45)}`.trim(),
   });
   const { leaseId, evidenceRevision } = await claimIssue(
     hub,
@@ -364,7 +366,9 @@ test("legacy pre-change Hub refusal hold with empty {} arguments is visible in W
   );
   expect(inboxItem).toBeDefined();
   expect(inboxItem?.category).toBe("budget-exhausted");
-  expect(inboxItem?.summary).toContain("refused");
+  // A long title is cut inside its brackets, so the card can read the summary.
+  expect(inboxItem?.summary).toHaveLength(256);
+  expect(inboxItem?.summary).toEndWith("…)");
 
   // Person releases the legacy {} hold without any migration.
   const writeHeaders = await browser(hub, asAlice);
@@ -377,6 +381,7 @@ test("legacy pre-change Hub refusal hold with empty {} arguments is visible in W
       workId: ISSUE,
       expectedEvidenceRevision: row?.evidenceRevision ?? 1,
       idempotencyKey: "release-legacy",
+      holdId: inboxItem?.inboxId,
     }),
   );
   expect(released.status).toBe(200);
@@ -478,4 +483,76 @@ test("withdrawn-before-handoff unused admission leaves a re-proposed approval in
     state: "waiting",
     approvalId: newApprovalId,
   });
+});
+
+test("a release of the refused hold leaves a person's hold beside it, and the other way round", async () => {
+  for (const first of ["refused", "person"] as const) {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    const runner = await enrollHost(hub, scratch);
+    await keepIssue(hub, ISSUE, scratch.clock.now(), { title: "Held twice" });
+    const { leaseId, evidenceRevision } = await claimIssue(
+      hub,
+      scratch,
+      runner,
+    );
+    await runner.report({
+      idempotencyKey: "refused-beside-hold",
+      workId: ISSUE,
+      attempt: 1,
+      leaseId,
+      resultKind: "terminal",
+      outcome: "refused",
+      evidenceRevision,
+      summary: publicationRefusals["base-changed"],
+      completedAtMs: scratch.clock.now(),
+    });
+    const alice = {
+      ...(await browser(hub, asAlice)),
+      "x-jig-shown-occurrence": "1",
+    };
+    const post = (verb: "hold" | "release", extra: object) =>
+      ask(
+        hub,
+        "feed",
+        `/feed/requests/${verb}`,
+        alice,
+        frame(`work.${verb}`, {
+          workId: ISSUE,
+          expectedEvidenceRevision: evidenceRevision,
+          ...extra,
+        }),
+      );
+    expect(
+      (await post("hold", { idempotencyKey: "hold", reason: "Wait" })).status,
+    ).toBe(200);
+
+    const shown = await snapshot(hub, alice);
+    const holds = shown.rows.find((row) => row.workId === ISSUE)?.holds ?? [];
+    const refused = shown.inbox.find(({ inboxId }) =>
+      inboxId.startsWith("refused:"),
+    )?.inboxId;
+    const persons = holds.find(({ placedBy }) => placedBy === "viewer")?.holdId;
+    assert(refused && persons);
+    expect(holds.map(({ holdId }) => holdId).sort()).toEqual(
+      [refused, persons].sort(),
+    );
+
+    // Without a name the Hub guesses neither.
+    expect((await post("release", { idempotencyKey: "any" })).status).toBe(409);
+    const [lifted, left] =
+      first === "refused" ? [refused, persons] : [persons, refused];
+    expect(
+      (await post("release", { idempotencyKey: "named", holdId: lifted }))
+        .status,
+    ).toBe(200);
+
+    const after = await snapshot(hub, alice);
+    const row = after.rows.find(({ workId }) => workId === ISSUE);
+    expect(row?.holds?.map(({ holdId }) => holdId)).toEqual([left]);
+    expect(row?.blockerKinds).toEqual(["hold"]);
+    expect(
+      after.inbox.some(({ inboxId }) => inboxId.startsWith("refused:")),
+    ).toBe(first === "person");
+  }
 });

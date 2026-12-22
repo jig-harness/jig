@@ -95,7 +95,8 @@ type EventFamily =
   | "audit"
   | "viewer"
   | "source-binding"
-  | "source-owner";
+  | "source-owner"
+  | "source-give-back";
 
 function storedBody<T>(body: string, family: EventFamily): T {
   const value = parseStoredJson(body);

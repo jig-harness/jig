@@ -10,7 +10,7 @@ import {
   storedInteger,
 } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
-import { type Evidence, fields } from "./model.ts";
+import { type Evidence, fields, storedBoundary } from "./model.ts";
 
 /** Sorted repository names. Empty means that they are not known. */
 export type Boundary = readonly string[];
@@ -24,13 +24,17 @@ export function union(parts: readonly Boundary[]): Boundary {
   return [...new Set(parts.flat())].sort((a, b) => (a < b ? -1 : 1));
 }
 
+/** The repository that a partition is of. */
+export function ofRepository(partition: string): Boundary {
+  if (!partition.startsWith("repo:")) return UNKNOWN;
+  const key = parseStoredJson(partition.slice("repo:".length));
+  const repository = Array.isArray(key) ? key[1] : undefined;
+  return typeof repository === "string" ? [repository] : UNKNOWN;
+}
+
 /** The repository of an item, or null when the item has no row. */
 function ofItem(tx: Queries, partition: string, item: string): Boundary | null {
-  if (partition.startsWith("repo:")) {
-    const key = parseStoredJson(partition.slice("repo:".length));
-    const repository = Array.isArray(key) ? key[1] : undefined;
-    return typeof repository === "string" ? [repository] : UNKNOWN;
-  }
+  if (partition.startsWith("repo:")) return ofRepository(partition);
   const row = first<{ repo: string | null }>(
     tx,
     sql`SELECT repo FROM source_item WHERE p=${partition} AND item=${item}`,
@@ -44,6 +48,12 @@ export interface WorkInput {
   readonly target: string;
 }
 
+function checkedInputs(inputs: unknown): WorkInput[] {
+  if (!Array.isArray(inputs) || inputs.length === 0)
+    throw new HubStorageError("invalid-database", "invalid stored offer");
+  return inputs as WorkInput[];
+}
+
 /** The source items that each offer of a work order was made on, the newest
  * offer first. */
 function offeredInputs(tx: Queries, workId: string): WorkInput[][] {
@@ -52,12 +62,9 @@ function offeredInputs(tx: Queries, workId: string): WorkInput[][] {
       sql`SELECT payload FROM offer WHERE p='work' AND work_id=${workId}
         ORDER BY evaluation DESC,offer_id`,
     )
-    .map(({ payload }) => {
-      const inputs = fields(parseStoredJson(payload))?.inputs;
-      if (!Array.isArray(inputs) || inputs.length === 0)
-        throw new HubStorageError("invalid-database", "invalid stored offer");
-      return inputs as WorkInput[];
-    });
+    .map(({ payload }) =>
+      checkedInputs(fields(parseStoredJson(payload))?.inputs),
+    );
 }
 
 /** The source items that a work order acts on now. */
@@ -78,6 +85,55 @@ export function workBoundary(tx: Queries, workId: string | null): Boundary {
     ),
   );
 }
+
+/** `workBoundary` of many work orders, in two reads however many there are. */
+export function workBoundaries(
+  tx: Queries,
+  workIds: readonly string[],
+): ReadonlyMap<string, Boundary> {
+  const offered = tx
+    .all<{ work_id: string; inputs: string | null }>(
+      sql`SELECT DISTINCT work_id,json_extract(payload,'$.inputs') AS inputs FROM offer
+        WHERE p='work' AND work_id IN (SELECT value FROM json_each(${JSON.stringify(workIds)}))`,
+    )
+    .map(({ work_id: workId, inputs }) => ({
+      workId,
+      inputs: checkedInputs(inputs === null ? null : parseStoredJson(inputs)),
+    }));
+  const tracked = offered
+    .flatMap(({ inputs }) => inputs)
+    .filter(({ partition }) => !partition.startsWith("repo:"))
+    .map(({ partition, target }) => [partition, target]);
+  const repositories = new Map(
+    tx
+      .all<{ p: string; item: string; repo: string | null }>(
+        sql`SELECT p,item,repo FROM source_item WHERE (p,item) IN
+          (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
+            FROM json_each(${JSON.stringify(tracked)}))`,
+      )
+      .map(({ p, item, repo }) => [itemKey(p, item), repo]),
+  );
+  const found = new Map<string, Boundary[]>();
+  for (const { workId, inputs } of offered) {
+    const boundary = union(
+      inputs.map(({ partition, target }) => {
+        if (partition.startsWith("repo:")) return ofRepository(partition);
+        const repo = repositories.get(itemKey(partition, target));
+        return repo ? [repo] : UNKNOWN;
+      }),
+    );
+    found.set(workId, [...(found.get(workId) ?? []), boundary]);
+  }
+  return new Map(
+    [...found].map(([workId, parts]) => [workId, union(parts)] as const),
+  );
+}
+
+/** The boundary a fact was recorded with, or the one its work has now. */
+export const storedBoundaryOr = (
+  value: string | null,
+  now: Boundary = UNKNOWN,
+): Boundary => storedBoundary(value) ?? now;
 
 /** Let the history of an issue keep its repository when its row is deleted. */
 export function keepRepository(tx: Queries, partition: string, item: string) {

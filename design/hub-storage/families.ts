@@ -348,6 +348,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-ID-11"],
     readers: ["OP-ID-11"],
   },
+  "source-give-back": {
+    name: "source-give-back",
+    entity: "Repository, in the directory partition",
+    binding: "The owner's account, by its stable ID",
+    body: "That the operator gives a repository the hub binds itself back to another dispatcher: the subject, the generation of the binding it is about, whether it is in force or was called off, and the operating-system actor",
+    bodyFields: ["subject", "authorityGeneration", "inForce", "actor"],
+    writers: ["OP-ID-11"],
+    readers: ["OP-ID-11"],
+  },
   "chat-link": {
     name: "chat-link",
     entity: "Chat user in a workspace, in the directory partition",

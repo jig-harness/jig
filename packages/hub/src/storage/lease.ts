@@ -162,6 +162,8 @@ function markLeaseReleased(
   );
   if (reason === "tracker-rate-limited" || reason === "source-ineligible")
     returnPickupBudget(tx, workId, attempt, reason);
+  if (reason === "runner-budget-exhausted")
+    returnRunnerBudget(tx, workId, attempt, nowMs);
   if (reason === "source-ineligible" && !hasLaunchEffect(tx, workId, attempt))
     recordSourceIneligible(tx, workId, attempt, leaseId, nowMs);
 }
@@ -242,6 +244,24 @@ function hasLaunchEffect(
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
       AND attempt_no=${attempt} AND effect_kind='launch' AND status<>'abandoned' LIMIT 1`,
   );
+}
+
+/** A host reporting an account refusal can return the try of its own pickup
+ * once. An unsettled launch still holds its targets until it is reconciled. */
+function returnRunnerBudget(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  nowMs: number,
+) {
+  tx.run(sql`UPDATE work_order SET remaining=remaining+1,next_due=${nowMs}
+    WHERE p='work' AND work_id=${workId}
+    AND EXISTS (SELECT 1 FROM attempt
+      WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt} AND proposal IS NULL)
+    AND EXISTS (SELECT 1 FROM effect
+      WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+        AND effect_kind='launch' AND status IN ('running','settled')
+        AND json_extract(target_body,'$.workflow')='pickup')`);
 }
 
 /** How often in a row a pickup may end as `source-ineligible` without costing

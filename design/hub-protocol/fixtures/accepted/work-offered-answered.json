@@ -1,0 +1,64 @@
+{
+  "kind": "work.offered",
+  "v": 1,
+  "id": "offer-answered-01",
+  "payload": {
+    "streamSeq": 950,
+    "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+    "workId": "w7",
+    "repo": "acme/app",
+    "actionKind": "conflict.resolve",
+    "target": {
+      "targetKind": "pr-branch",
+      "prNumber": 7,
+      "branch": "jig/feat-7",
+      "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "evidenceRevision": 81,
+    "evaluationGeneration": 12,
+    "grantRevision": 5,
+    "offerExpiresAtMs": 1765900046000,
+    "mayAsk": true,
+    "answers": [
+      {
+        "question": {
+          "schema": "parked-decision/v1",
+          "class": "scope",
+          "call": {
+            "id": "Q1",
+            "question": "Which export format should the report use?",
+            "options": [
+              {
+                "id": "A",
+                "name": "CSV",
+                "summary": "Plain rows.",
+                "pay": [
+                  "No types."
+                ]
+              },
+              {
+                "id": "B",
+                "name": "JSON",
+                "summary": "Typed rows.",
+                "pay": [
+                  "Larger files."
+                ]
+              }
+            ],
+            "recommended": "A",
+            "why": "Every reader of the report opens it."
+          },
+          "steps": [],
+          "alreadyDone": "Read the exporter and its callers."
+        },
+        "questionDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+        "decidedBy": "person",
+        "withinOrder": true,
+        "option": "B",
+        "note": "Typed rows, please.",
+        "answeredAtMs": 1765900000000
+      }
+    ]
+  }
+}

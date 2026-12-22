@@ -205,7 +205,7 @@ export async function openE2eWorld(approval: boolean) {
       partition,
       repositoryIds: [TEAM_A],
       label: "ready-for-hub",
-      workIdOf: () => workId,
+      workIdOf: (item) => `issue:${ORG_A}:${TEAM_A}:${JSON.parse(item)[1]}`,
       host,
     });
     const found = watermarks.issues.find((i) => i.workId === workId);
@@ -280,7 +280,7 @@ export async function openE2eWorld(approval: boolean) {
         action: "retry",
         requestRevision: 1,
         repoId: REPO,
-        arguments: {},
+        arguments: { attempt: rows.workState(workId)?.newestAttempt },
         reason: null,
         payloadDigest: `sha256:${"0".repeat(64)}`,
         outcome: { ok: true },

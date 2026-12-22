@@ -25,7 +25,14 @@ import {
   type Scratch,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
-import { asAlice, ask, browser, frame, terms } from "./hub-viewer-requests.ts";
+import {
+  holdNamed,
+  asAlice,
+  ask,
+  browser,
+  frame,
+  terms,
+} from "./hub-viewer-requests.ts";
 import { FORGE, keepPull, storeWork } from "./hub-work-fixture.ts";
 import {
   claimedWork,
@@ -477,6 +484,54 @@ test("a run that ended at once is no unknown one, and a launch that failed never
   expect(alice.row()).toMatchObject({ agentModel: launch.target.model });
 });
 
+test("an issue shows the rounds of its pull request only to who may see that link", async () => {
+  using scratch = enrollmentScratch();
+  const { hub, propose } = await running(scratch);
+  await using _ = hub;
+  using ledger = hostLedger(scratch);
+  await propose();
+  await keepPull(hub, scratch.clock.now(), undefined, { repository: WIDGETS });
+  await ledger.perform(lease, push, branch);
+  await ledger.perform(lease, pullRequest, seven);
+  const rounds = { "x-jig-work-rounds": "1" };
+  const alice = await follow(hub, { ...asAlice, ...rounds });
+  const bob = await follow(hub, { ...asBob, ...rounds });
+  const unread = {
+    count: 1,
+    newComments: ["absent"],
+    comments: "absent",
+    openThreads: "absent",
+  };
+  expect(alice.row()?.reviewRounds).toEqual(unread as never);
+  expect(alice.row(PULL)?.reviewRounds).toEqual(unread as never);
+  // Bob may read the pull request, and not which work opened it.
+  expect(bob.row(PULL)?.reviewRounds).toEqual(unread as never);
+  expect(bob.row()).toMatchObject({ workId: WORK });
+  expect(bob.row()).not.toHaveProperty("reviewRounds");
+
+  await hub.hub.recordReviewPage({
+    sourceInstanceId: FORGE,
+    repositoryId: WIDGETS.repositoryId,
+    prNumber: 7,
+    headSha: "a".repeat(40),
+    observedAtMs: scratch.clock.now(),
+    reviewPage: {
+      inventoryDigest: `sha256:${"a".repeat(64)}`,
+      offset: 0,
+      total: 0,
+    },
+    summaryFindings: [],
+    threads: [],
+  });
+  // Both rows follow one read of the review.
+  await alice.changed();
+  for (const workId of [WORK, PULL])
+    expect(alice.row(workId)?.reviewRounds).toMatchObject({
+      newComments: [0],
+      openThreads: 0,
+    });
+});
+
 test("a pull request of another repository is not taken for one of this", async () => {
   using scratch = enrollmentScratch();
   const { hub, propose } = await running(scratch);
@@ -561,9 +616,12 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
         ...payload,
       }),
     );
-  expect((await send("hold", { expectedEvidenceRevision: 1 })).status).toBe(
-    200,
-  );
+  const requestOf = async (answer: ReturnType<typeof send>) => {
+    const { status, payload } = await answer;
+    expect(status).toBe(200);
+    return (payload as unknown as { requestId: string }).requestId;
+  };
+  const held = await requestOf(send("hold", { expectedEvidenceRevision: 1 }));
   expect(await alice.changed()).toMatchObject({
     state: "running",
     blockerKinds: ["hold"],
@@ -571,7 +629,9 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
       "Asked to hold. The host has not confirmed it yet.",
     ),
   });
-  expect((await send("stop", { scope: "attempt" })).status).toBe(200);
+  const stopped = await requestOf(
+    send("stop", { scope: "attempt", attempt: 1 }),
+  );
   const asked = {
     state: "running",
     blockerKinds: ["stopped", "hold"],
@@ -592,9 +652,14 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
     reason:
       "Stopped until a person releases it. On hold. Attempt 1 ended: aborted. No attempts remain.",
   });
-  expect((await send("release", { expectedEvidenceRevision: 1 })).status).toBe(
-    200,
-  );
+  for (const holdId of [stopped, held].map(holdNamed))
+    await requestOf(
+      send("release", {
+        expectedEvidenceRevision: 1,
+        idempotencyKey: holdId,
+        holdId,
+      }),
+    );
   expect(await alice.changed()).not.toHaveProperty("blockerKinds");
 });
 
@@ -611,6 +676,7 @@ test("a lease that ends stops the work, whether or not its host answers", async 
       workId: WORK,
       idempotencyKey: "stop",
       scope: "attempt",
+      attempt: 1,
       reason: "Checking",
     }),
   );

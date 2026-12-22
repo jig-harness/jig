@@ -27,11 +27,9 @@ import {
   type IssueSource,
   pickupTerms,
   repoName,
-  repositorySubject,
-  trackerBindingMatchesRepository,
-  trackerSubject,
 } from "./issue-offers.ts";
 import type { Priorities, PriorityOrder } from "./priorities.ts";
+import { BINDING_WAIT_MS, createPickupBindings } from "./pickup-bindings.ts";
 import {
   type Answers,
   eligibilityInput,
@@ -56,6 +54,8 @@ export interface PickupOptions {
   readonly inTurn: InTurn;
   /** The declared priorities. Without them the tracker's priority decides. */
   readonly priorities?: Priorities | undefined;
+  /** How long one evaluation waits for binding checks; the rest stay with a later one. */
+  readonly bindingWaitMs?: number | undefined;
 }
 
 /** How soon a decision is noticed. A look reads one number. */
@@ -154,6 +154,12 @@ export function decidePickups(
 
 export function createPickups(options: PickupOptions) {
   const { storage, clock, random, source, priorities } = options;
+  const bindingWaitMs = options.bindingWaitMs ?? BINDING_WAIT_MS;
+  const bindings = createPickupBindings({
+    source,
+    clock,
+    waitMs: bindingWaitMs,
+  });
   const { repositories, linear } = source;
   const githubLabel = options.label;
   let lastOfferedRepo: string | undefined;
@@ -269,63 +275,6 @@ export function createPickups(options: PickupOptions) {
         looked.linearIssues,
         signal,
       );
-  }
-
-  /** The repositories and Linear teams with a marked issue that are bound to
-   * this Hub, and whether a binding could not be verified now. */
-  async function bindings({ candidates }: Looked, signal: AbortSignal) {
-    const wantedRepos = new Set(
-      candidates.map(
-        ({ names, issue }) => names.resolve(issue.item.item).repository,
-      ),
-    );
-    const served = new Set<GithubRepository>();
-    let unsure = false;
-    // Side by side, so one slow repository holds the others no longer than its own pass.
-    await Promise.all(
-      [...wantedRepos].map(async (repository) => {
-        const answer = await source.scope.check(
-          repositorySubject(source, repository),
-          true,
-          signal,
-        );
-        if (answer.kind === "served") served.add(repository);
-        unsure ||= answer.kind === "unavailable";
-      }),
-    );
-    const servedTeams = new Set<string>();
-    if (linear) {
-      const wantedTeams = new Set(
-        candidates.flatMap(({ teamId }) =>
-          teamId === undefined ? [] : [teamId],
-        ),
-      );
-      const targetByTeam = new Map(
-        linear.teams.map((t) => [t.teamId, t.repository]),
-      );
-      await Promise.all(
-        [...wantedTeams].map(async (teamId) => {
-          const answer = await source.scope.check(
-            trackerSubject(linear.organizationId, teamId),
-            true,
-            signal,
-          );
-          const targetRepo = targetByTeam.get(teamId);
-          if (
-            answer.kind === "served" &&
-            targetRepo !== undefined &&
-            trackerBindingMatchesRepository(
-              answer.trackerBinding,
-              source.forgeId,
-              targetRepo,
-            )
-          )
-            servedTeams.add(teamId);
-          unsure ||= answer.kind === "unavailable";
-        }),
-      );
-    }
-    return { served, servedTeams, unsure };
   }
 
   async function persistBaseHolds(
@@ -476,7 +425,10 @@ export function createPickups(options: PickupOptions) {
     const choice = hostChoice(storage, clock.wallMs());
     await readBlockers(look(choice), signal);
     const looked = look(choice);
-    const { served, servedTeams, unsure } = await bindings(looked, signal);
+    const { served, servedTeams, unsure, pending } = await bindings(
+      looked.candidates,
+      signal,
+    );
     const scope = choice.servedRepositories();
     const granted = new Set(
       repositories.filter((repository) => scope.has(repoName(repository))),
@@ -517,7 +469,9 @@ export function createPickups(options: PickupOptions) {
       holdLabels: readHoldLabels(),
     });
     const again =
-      unsure || failed || choice.awaited ? clock.wallMs() + RETRY_MS : null;
+      unsure || pending || failed || choice.awaited
+        ? clock.wallMs() + (pending ? bindingWaitMs : RETRY_MS)
+        : null;
     return earlier(dueAtMs, again);
   }
 
@@ -578,6 +532,7 @@ export function startPickups(
   const { signal } = stopping;
 
   async function evaluateWaiting(from: IssueSource) {
+    await storage.endQuestions();
     const retry = await reofferDispatches(options, from, signal);
     const due =
       githubLabel === undefined && linearLabel === undefined

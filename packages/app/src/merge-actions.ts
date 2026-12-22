@@ -1,7 +1,8 @@
 // The selected Merge pane uses the Hub's controls and comparison. A browser
 // receipt only proves the wish was recorded. GitHub settlement comes from show.
 import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
-import { h, replaceWithFocus, sourceLink } from "./dom.ts";
+import { h, link, replaceWithFocus, sourceLink } from "./dom.ts";
+import { namedHolds, UNNAMED_HOLDS } from "./hold-choice.ts";
 import { icon } from "./icons.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { mergeBranchQueue } from "./merge-branch-queue.ts";
@@ -10,6 +11,7 @@ import {
   confirmation,
   confirmedWish,
   evidence,
+  occurrenceOf,
   sameConfirmation,
 } from "./merge-confirmation.ts";
 import {
@@ -42,6 +44,11 @@ interface Target {
   readonly prNumber: number;
   readonly repoId: string;
   readonly url?: string | null;
+  /** The page that stays open while this is merged, if not Merge. */
+  readonly at?: string;
+  /** The Inbox item a card shows: only its commit is merged there, on the
+   * evidence it stands for. */
+  readonly occurrenceId?: string;
 }
 
 type Send = (signal: AbortSignal) => Promise<unknown>;
@@ -49,7 +56,13 @@ type Wish = MergeWishRequest["payload"];
 
 function targetKey(target: Target | undefined) {
   return (
-    target && JSON.stringify([target.workId, target.repoId, target.prNumber])
+    target &&
+    JSON.stringify([
+      target.workId,
+      target.repoId,
+      target.prNumber,
+      target.occurrenceId,
+    ])
   );
 }
 
@@ -183,12 +196,17 @@ export class MergeActions {
   #stamp = "";
   #paintKey = "";
 
-  constructor(viewer: LiveViewer) {
+  readonly #recorded: ((workId: string) => void) | undefined;
+
+  /** `recorded` hears of each merge request the Hub has recorded. */
+  constructor(viewer: LiveViewer, recorded?: (workId: string) => void) {
+    this.#recorded = recorded;
     this.#viewer = viewer;
     this.#state = viewer.state;
     this.root.setAttribute("aria-live", "polite");
     this.dialog.setAttribute("aria-label", "Confirm merge");
     this.dialog.addEventListener("close", () => {
+      if (this.dialog.open) return;
       this.#confirmed = undefined;
       this.root.querySelector<HTMLElement>("[data-merge-status]")?.focus();
     });
@@ -208,6 +226,11 @@ export class MergeActions {
       void this.#refresh();
     }
     this.#paint();
+  }
+
+  /** A request is on its way, or the Hub's answer to it is being read. */
+  get busy(): boolean {
+    return this.#sending;
   }
 
   dispose(): void {
@@ -266,6 +289,14 @@ export class MergeActions {
       throw error;
     }
     await clearPendingMerge(key, wish);
+    // An answered request for an earlier commit is not this card's.
+    const shown = this.#target?.occurrenceId;
+    if (
+      !signal.aborted &&
+      wish.mode === "merge" &&
+      (shown === undefined || shown === wish.expectedOccurrenceId)
+    )
+      this.#recorded?.(wish.workId);
   }
 
   async #keepWish(
@@ -312,6 +343,16 @@ export class MergeActions {
     return matches[0];
   }
 
+  /** What can be confirmed of `item`, if it is still what the card shows. */
+  #comparable(item: MergeControl | undefined): Confirmation | undefined {
+    return item && this.#isShown(item) ? confirmation(item) : undefined;
+  }
+
+  #isShown({ occurrenceId }: MergeControl): boolean {
+    const shown = this.#target?.occurrenceId;
+    return shown === undefined || shown === occurrenceId;
+  }
+
   async #refresh(): Promise<void> {
     if (!this.#target || !this.#live) return;
     if (!this.#allowed && !this.#canLift) return;
@@ -353,7 +394,7 @@ export class MergeActions {
 
   #checkConfirmation(item: MergeControl | undefined): void {
     if (!this.#confirmed) return;
-    const current = item && confirmation(item);
+    const current = this.#comparable(item);
     if (!current || !sameConfirmation(this.#confirmed, current))
       this.#invalidateDialog();
   }
@@ -372,7 +413,9 @@ export class MergeActions {
     this.#confirmed = shown;
     // A first pick stands open without a choice. Asking to merge chooses it,
     // or the pane would move on when the merge takes it off the list.
-    const chosen = this.#target && relayHref("merge", this.#target.workId);
+    const chosen =
+      this.#target &&
+      (this.#target.at ?? relayHref("merge", this.#target.workId));
     if (chosen && location.hash !== chosen) location.replace(chosen);
     const yes = mergeAction(() => void this.#confirm(shown));
     yes.dataset.confirmMerge = "";
@@ -416,8 +459,7 @@ export class MergeActions {
     this.#sending = true;
     const { signal } = this.#scope;
     try {
-      const current = await this.#read(signal);
-      const comparable = current && confirmation(current);
+      const comparable = this.#comparable(await this.#read(signal));
       const request =
         comparable &&
         sameConfirmation(shown, comparable) &&
@@ -431,7 +473,7 @@ export class MergeActions {
       }
       this.dialog.close();
       await this.#submit(
-        (abort) => this.#sendWish(key, shown, request, abort),
+        (abort) => this.#sendWish(key, request, abort),
         signal,
       );
     } catch (error) {
@@ -444,27 +486,11 @@ export class MergeActions {
     }
   }
 
-  async #sendWish(
-    key: string,
-    shown: Confirmation,
-    request: Wish,
-    signal: AbortSignal,
-  ) {
-    if (!(await this.#keepWish(key, request, signal))) return;
-    try {
+  /** A refused wish is not sent again on what stands now: the person saw what
+   * stood before. */
+  async #sendWish(key: string, request: Wish, signal: AbortSignal) {
+    if (await this.#keepWish(key, request, signal))
       await this.#recordWish(key, request, signal);
-    } catch (error) {
-      if (signal.aborted || code(error) !== "stale-revision") throw error;
-      const item = await this.#read(signal);
-      const current = item && confirmation(item);
-      const retry =
-        current &&
-        sameConfirmation(shown, current) &&
-        (await confirmedWish(current));
-      if (!retry || signal.aborted) throw error;
-      if (await this.#keepWish(key, retry, signal))
-        await this.#recordWish(key, retry, signal);
-    }
   }
 
   async #submit(send: Send, signal: AbortSignal): Promise<void> {
@@ -531,6 +557,7 @@ export class MergeActions {
     const key = this.#pendingKey();
     if (!key || !item.headSha || !item.baseRef || !item.title) return;
     const request: Wish = {
+      ...occurrenceOf(item),
       workId: item.workId,
       prNumber: item.prNumber,
       mode: "when-ready",
@@ -539,10 +566,7 @@ export class MergeActions {
       expectedEvidenceRevision: item.evidenceRevision,
       idempotencyKey: randomHex(16),
     };
-    this.#run(async (signal) => {
-      if (await this.#keepWish(key, request, signal))
-        await this.#recordWish(key, request, signal);
-    });
+    this.#run((signal) => this.#sendWish(key, request, signal));
   }
 
   #cancelWish(
@@ -565,13 +589,28 @@ export class MergeActions {
       : action("Cancel merge", cancel);
   }
 
-  #release({
+  /** One button for each hold. A Hub that names none gets no button. */
+  #releases({
     workId,
     evidenceRevision,
-  }: NonNullable<MergeControl["releases"]>[number]): HTMLElement {
-    return action("Lift hold", () => {
+    holds,
+  }: NonNullable<MergeControl["releases"]>[number]): HTMLElement[] {
+    if (!holds) return [h("p", "", UNNAMED_HOLDS)];
+    return namedHolds(holds).map(({ holdId, name }) =>
+      this.#lift(`Lift ${name}`, workId, evidenceRevision, holdId),
+    );
+  }
+
+  #lift(
+    label: string,
+    workId: string,
+    evidenceRevision: number,
+    holdId: string,
+  ): HTMLElement {
+    return action(label, () => {
       const request = {
         workId,
+        holdId,
         expectedEvidenceRevision: evidenceRevision,
         idempotencyKey: randomHex(16),
       };
@@ -583,6 +622,7 @@ export class MergeActions {
 
   #actions(item: MergeControl): HTMLElement[] {
     if (this.#sending || this.#retry || !this.#live) return [];
+    if (!this.#isShown(item)) return this.#elsewhere(item);
     const { wish, workId } = item;
     if (wish && ["merged", "verifying"].includes(wish.stage)) return [];
     if (
@@ -593,9 +633,25 @@ export class MergeActions {
       return [
         this.#cancelWish(workId, wish.requestId, wish.mode === "when-ready"),
       ];
-    if (item.releases?.length && this.#canLift)
-      return item.releases.map((release) => this.#release(release));
-    return this.#offer(item);
+    const releases = this.#canLift
+      ? (item.releases ?? []).flatMap((release) => this.#releases(release))
+      : [];
+    return releases.length ? releases : this.#offer(item);
+  }
+
+  /** Merge shows what stands now, where a card's commit is not known to. */
+  #elsewhere({ workId, occurrenceId }: MergeControl): HTMLElement[] {
+    const href = relayHref("merge", workId);
+    return occurrenceId === undefined
+      ? [link("Open in Merge", href, "button subtle")]
+      : [
+          h(
+            "p",
+            "",
+            "This pull request has a newer commit or newer evidence than this card.",
+          ),
+          link("Look again in Merge", href, "button subtle"),
+        ];
   }
 
   #offer(item: MergeControl): HTMLElement[] {

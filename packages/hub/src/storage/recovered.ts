@@ -93,6 +93,7 @@ import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
 import { repoHoldLabelOperations } from "./repo-hold-labels.ts";
 import { operatorOperations } from "./operator-resolution.ts";
+import { questionOperations } from "./questions.ts";
 import { publicationDecisionOperations } from "./publication-decisions.ts";
 import { resultOperations } from "./result.ts";
 import { settlementOperations } from "./settlement.ts";
@@ -108,6 +109,7 @@ import {
   sourceBindingOperations,
   sourceBindingReads,
 } from "./source-bindings.ts";
+import { giveBackOperations, giveBackReads } from "./source-give-back.ts";
 import { sourceOperations } from "./source.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { viewerOperations } from "./viewers.ts";
@@ -367,6 +369,7 @@ function coordinatorWriter(
       if (disposed) return pause();
       applyPurgeMarkers(db, [marker]);
       file.commit();
+      for (const decided of listeners) decided();
       return changed;
     });
 
@@ -487,8 +490,12 @@ export async function recoverHubStorage(
     Object.assign(
       sourceOperations(read, mutate),
       deliveryRepairOperations(read, mutate, now),
-      sourceBindingReads(read),
-      sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
+      Object.assign(
+        sourceBindingReads(read),
+        sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
+        giveBackReads(read),
+        giveBackOperations(writer.mutate),
+      ),
     ),
     Object.assign(
       hostOperations(mutate, now),
@@ -626,7 +633,10 @@ export async function recoverHubStorage(
         hosts,
         repoHoldLabelOperations(writer.mutate, read),
         Object.assign(
-          publicationDecisionOperations(writer.mutate, read, now),
+          Object.assign(
+            publicationDecisionOperations(writer.mutate, read, now),
+            questionOperations(writer.mutate, read, now),
+          ),
           mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
           mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),
         ),

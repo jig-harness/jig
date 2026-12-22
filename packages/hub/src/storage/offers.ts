@@ -1,5 +1,6 @@
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
+import { linkedPullOpen } from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
@@ -58,6 +59,8 @@ import {
   targetKey,
   type WorkOffer,
 } from "./work.ts";
+import { isolationVerified } from "./publication-record.ts";
+import { questionsForOffer } from "./questions.ts";
 import { sourceItemOf } from "./work-id.ts";
 import {
   checkIssueReady,
@@ -117,11 +120,20 @@ export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
   readonly deferred: readonly number[];
   /** The host takes work on pull requests that were handed over. */
   readonly takesOver: boolean;
+  /** Set for a host that carries its agents' questions to the Hub. */
+  readonly questions?: {
+    /** The hosts whose agents cannot answer their own questions. */
+    readonly verifiedHosts: readonly string[];
+  };
 }
 
 const AUDIENCE = "dispatcher";
 // A cursor fits in 4096 characters even with this many full-width positions.
 const MAX_DEFERRED = 160;
+
+/** The questions that one reply of the feed may carry. The rest of its offers
+ * wait for the next one. */
+const MAX_ANSWER_BYTES = 512 * 1024;
 
 type OfferPage = {
   readonly ready: readonly OfferedWork[];
@@ -218,6 +230,7 @@ function obstacle(
     )
       return refuse("already-published");
   }
+  if (linkedPullOpen(tx, workId)) return refuse("pull-open");
   if (
     first(
       tx,
@@ -391,6 +404,19 @@ const waitingDispatch = sql`o.evaluation=w.evaluation
       SELECT max(evaluation) FROM offer c WHERE c.p=o.p AND c.work_id=o.work_id AND c.status='claimed'
     ), 0))`;
 
+// A question ended the attempt of an explicit dispatch, and nothing holds the
+// work for it any more. `reofferDispatch` finds this offer stale, so its caller
+// renews the dispatch from a fresh read of the issue.
+const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
+  AND json_type(o.payload,'$.automatic') IS NULL
+  AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
+  AND EXISTS (SELECT 1 FROM attempt AS a JOIN attempt_recovery AS r
+      ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+    WHERE a.p=o.p AND a.work_id=o.work_id AND a.terminal='asked' AND r.offer_id=o.offer_id
+      AND a.attempt_no=(SELECT max(attempt_no) FROM attempt WHERE p=o.p AND work_id=o.work_id))
+  AND NOT EXISTS (SELECT 1 FROM control_request AS c WHERE c.p=o.p AND c.target=o.work_id
+    AND c.request_id LIKE 'question:%' AND c.disposition IS NULL)`;
+
 function declinedOrder(tx: Queries, offerId: string) {
   return first<{
     payload: string;
@@ -537,7 +563,7 @@ export function offerOperations(
             JOIN stream_delta s ON s.p=o.p AND s.audience='dispatcher'
               AND s.binding=o.host_id AND s.revision=o.evaluation
               AND json_extract(s.delta,'$.offerId')=o.offer_id
-            WHERE o.p='work' AND ${waitingDispatch} ORDER BY s.stream_seq`,
+            WHERE o.p='work' AND (${waitingDispatch} OR ${askedDispatch}) ORDER BY s.stream_seq`,
           )
           .filter(
             ({ payload }) =>
@@ -633,28 +659,45 @@ function offerForHost(
   read: Queries,
   offer: FeedOffer,
   nowMs: number,
-  takesOver: boolean,
+  { takesOver, questions }: OfferPosition,
+  verified: boolean,
 ) {
   const standing = standingOf(read, offer, nowMs);
   if (standing !== "ready") return standing;
   const event = decodeEvent(offer.delta, offer.stream_seq);
   // A newer dispatcher may resume this cursor with takeover support.
-  return !takesOver && "takenOver" in event.target ? "waits" : event;
+  if (!takesOver && "takenOver" in event.target) return "waits";
+  if (event.target.targetKind !== "pickup") return event;
+  const { mayAsk, answers } = questionsForOffer(read, event.workId);
+  // An older host cannot read the answers, and must not work without them.
+  if (!questions) return answers.length ? "waits" : event;
+  return {
+    ...event,
+    ...(mayAsk && verified ? { mayAsk: true as const } : {}),
+    ...(answers.length ? { answers } : {}),
+  };
 }
+
+const answerSize = ({ answers }: OfferedWork) =>
+  answers ? Buffer.byteLength(JSON.stringify(answers)) : 0;
 
 function openPage(
   read: Queries,
   position: OfferPosition,
   nowMs: number,
 ): OfferPage {
-  const { after, limit, takesOver, deferred } = position;
+  const { after, limit, questions, deferred } = position;
+  const verified =
+    questions !== undefined &&
+    isolationVerified(read, position.hostId, questions.verifiedHosts);
+  let answerBytes = 0;
   let watermark = after;
   const ready: OfferedWork[] = [];
   const waiting: number[] = [];
   let resumeThrough: number | undefined;
   for (const { offer, seq } of pendingInFeed(read, position, nowMs)) {
     watermark = Math.max(watermark, seq);
-    const event = offerForHost(read, offer, nowMs, takesOver);
+    const event = offerForHost(read, offer, nowMs, position, verified);
     if (event === "passed") continue;
     if (event === "waits") {
       if (waiting.length < MAX_DEFERRED) waiting.push(seq);
@@ -664,7 +707,8 @@ function openPage(
       continue;
     }
     ready.push(event);
-    if (ready.length === limit) {
+    answerBytes += answerSize(event);
+    if (ready.length === limit || answerBytes > MAX_ANSWER_BYTES) {
       waiting.push(...deferred.filter((pending) => pending > seq));
       break;
     }

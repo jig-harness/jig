@@ -58,8 +58,16 @@ export type StorageRefusal =
   | "retry-slot-available"
   | "work-unavailable"
   | "work-held"
+  /** The hold or stop that a release names is not in force any more. */
+  | "hold-ended"
+  /** A release names no hold, so it lifts none. */
+  | "hold-unnamed"
+  /** A retry names no attempt, so it grants none. */
+  | "attempt-unnamed"
   | "already-offered"
   | "already-published"
+  /** A pull request that its forge says closes the issue may still land. */
+  | "pull-open"
   | "attempts-exhausted"
   | "already-claimed"
   | "lease-unavailable"

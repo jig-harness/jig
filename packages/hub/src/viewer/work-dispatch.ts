@@ -182,6 +182,7 @@ const DISPATCH_REFUSALS: Readonly<Record<string, RefusalCode>> = {
   "attempt-closed": "attempt-closed",
   "work-completed": "attempt-closed",
   "already-published": "attempt-closed",
+  "pull-open": "exclusivity-held",
   "attempts-exhausted": "budget-exhausted",
   "stale-revision": "stale-revision",
   "stale-evidence": "stale-revision",

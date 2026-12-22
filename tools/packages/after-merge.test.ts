@@ -508,18 +508,18 @@ test.skipIf(isSkipped).each(["reserve", "consume"] as const)(
           tracker.afterFiling = kill;
           tracker.afterComment = kill;
           tracker.afterClose = kill;
-          world.killAt(
-            cutsOf(
-              [
-                ["create-followup", "tracker-write-applied"],
-                ['"action":"comment"', "tracker-write-applied"],
-                ["state-transition", "tracker-write-applied"],
-              ],
-              admission,
-            ),
+          const cuts = cutsOf(
+            [
+              ["create-followup", "tracker-write-applied"],
+              ['"action":"comment"', "tracker-write-applied"],
+              ["state-transition", "tracker-write-applied"],
+            ],
+            admission,
           );
+          world.killAt(cuts);
           signalIsolatedAgent(suite);
           await world.event("recovered", pullId(41));
+          await world.throughCuts(cuts.length);
           await world.event("released", pullId(41));
           expect(world.cutsLeft()).toEqual([]);
           expect(world.attempts(pullId(41))).toEqual(["completed"]);

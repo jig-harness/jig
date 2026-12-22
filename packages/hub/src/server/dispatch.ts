@@ -4,6 +4,7 @@ import {
   VIEWER_ICONS_ACCEPT,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
+import { ROUND_READS_HEADER } from "@jig/protocol/work-rounds";
 import type { IncomingMessage } from "node:http";
 import {
   type AuthContext,
@@ -35,6 +36,8 @@ import {
   replyTraceId,
   withoutAccountReasons,
   withoutHostCapacityReason,
+  withoutShownOccurrence,
+  withoutHubQuestions,
   withoutTokenRenewals,
   viewerRowFields,
   withoutWorkRanOn,
@@ -325,7 +328,11 @@ async function dispatchMessage(
   if (!context.accepting()) throw new RequestRefusal("recovery-paused");
   const answer =
     local ?? (await replyForRoute(context, request, route.name, correlation));
-  const withFields = viewerRowFields(answer, request);
+  const withFields = viewerRowFields(
+    // A tool caller sends no headers, and reads its replies without a schema.
+    request.shownOccurrence || tool ? answer : withoutShownOccurrence(answer),
+    request,
+  );
   const withReason = request.hostCapacityReason
     ? withFields
     : withoutHostCapacityReason(withFields);
@@ -335,9 +342,12 @@ async function dispatchMessage(
   const withAccounts = request.accountReasons
     ? withPlace
     : withoutAccountReasons(withPlace);
-  const reply = request.tokenRenewals
+  const withQuestions = request.hubQuestions
     ? withAccounts
-    : withoutTokenRenewals(withAccounts);
+    : withoutHubQuestions(withAccounts);
+  const reply = request.tokenRenewals
+    ? withQuestions
+    : withoutTokenRenewals(withQuestions);
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {
@@ -428,12 +438,17 @@ async function authenticateRequest(
       headers.get("accept") === WORK_TIMING_ACCEPT ||
       headers.get("accept") === VIEWER_ICONS_ACCEPT,
     workRunFacts: headers.get("x-jig-work-run-facts") === "1",
+    roundReads: headers.get(ROUND_READS_HEADER) === "1",
+    workRounds: headers.get("x-jig-work-rounds") === "1",
+    inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
+    hubQuestions: headers.get("x-jig-hub-questions") === "1",
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
+    shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
     ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,

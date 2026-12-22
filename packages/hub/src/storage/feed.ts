@@ -12,6 +12,7 @@ import {
   storedInteger,
 } from "./connection.ts";
 import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
+import { measurementPurgeStamp } from "./measurement/erased.ts";
 import { liveMergeWish } from "./merge-pulls.ts";
 import {
   readMergeWish,
@@ -34,12 +35,14 @@ const SNAPSHOTS_PER_VIEWER = 4;
 export interface FeedPosition {
   readonly serial: number;
   readonly atMs: number;
+  readonly purgeStamp?: string;
 }
 
 export interface FeedChanges {
   readonly position: FeedPosition;
   /** Each changed work ID with the repositories it left. */
   readonly work: ReadonlyMap<string, readonly string[]>;
+  readonly canWait: boolean;
 }
 
 /** Whose snapshot it is, and of which query. */
@@ -105,7 +108,13 @@ function storedHeader(body: string): {
   if (typeof value?.serial !== "number" || typeof value.atMs !== "number")
     throw new HubStorageError("invalid-database", "invalid stored feed place");
   return {
-    position: { serial: value.serial, atMs: value.atMs },
+    position: {
+      serial: value.serial,
+      atMs: value.atMs,
+      ...(typeof value.purgeStamp === "string"
+        ? { purgeStamp: value.purgeStamp }
+        : {}),
+    },
     ...(typeof value.inboxStamp === "string"
       ? { inboxStamp: value.inboxStamp }
       : {}),
@@ -253,6 +262,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     since: FeedPosition,
     nowMs: number,
     repositoryIds: readonly string[],
+    includeRounds: boolean,
   ) {
     const entries = entriesSince(since.serial);
     const ended = lapsed(db, since.atMs, nowMs);
@@ -267,6 +277,13 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         )
       : [];
     const items = new Set(entries.flatMap((entry) => entry.items));
+    const waiting = entries.flatMap(({ waiting = [], rounds = [] }) =>
+      includeRounds ? [...waiting, ...rounds] : waiting,
+    );
+    const orders = entries.flatMap((entry) => entry.work);
+    const ordinary =
+      items.size + orders.length + targets.size + ended.work.length;
+    for (const workId of waiting) items.add(workId);
     const left = gathered(
       entries.flatMap((entry) => Object.entries(entry.left)),
     );
@@ -278,23 +295,40 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         ? [...linkedIds(db, workId), ...(unlinked.get(workId) ?? [])]
         : [],
     );
-    return new Map(
+    const work = new Map(
       [
         ...items,
         ...linked,
-        ...entries.flatMap((entry) => entry.work),
+        ...orders,
         ...targets,
         ...ended.work,
         ...held.map(({ id }) => id),
       ].map((workId) => [workId, left.get(workId) ?? []]),
     );
+    return { work, canWait: waiting.length > 0 && ordinary === 0 };
   }
 
   return {
-    feedPosition: (atMs: number): FeedPosition => ({
-      serial: readQuery(serialNow),
-      atMs,
-    }),
+    feedPurgeChanged: (
+      position: FeedPosition,
+      repositoryIds: readonly string[],
+    ) =>
+      readQuery(
+        () => position.purgeStamp !== measurementPurgeStamp(db, repositoryIds),
+      ),
+
+    feedPosition: (
+      atMs: number,
+      repositoryIds: readonly string[] = [],
+    ): FeedPosition =>
+      readQuery(() => {
+        const purgeStamp = measurementPurgeStamp(db, repositoryIds);
+        return {
+          serial: serialNow(),
+          atMs,
+          ...(purgeStamp ? { purgeStamp } : {}),
+        };
+      }),
 
     /** The work that changed since a position, for a reader of these
      * repositories. It may name work of others, which the reader must drop.
@@ -304,13 +338,14 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
       since: FeedPosition,
       nowMs: number,
       repositoryIds: readonly string[],
+      includeRounds = false,
     ): FeedChanges | undefined {
       return readQuery(() => {
         const serial = serialNow();
         if (!reaches(since.serial, serial)) return undefined;
         return {
-          position: { serial, atMs: Math.max(since.atMs, nowMs) },
-          work: collect(since, nowMs, repositoryIds),
+          position: { ...since, serial, atMs: Math.max(since.atMs, nowMs) },
+          ...collect(since, nowMs, repositoryIds, includeRounds),
         };
       });
     },
@@ -564,6 +599,15 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             .map(({ work_id }) => work_id),
           true,
         );
+        const asked = inRepos(
+          db
+            .all<{ work_id: string }>(
+              sql`SELECT target AS work_id FROM control_request
+                  WHERE p='work' AND actor='hub' AND request_id LIKE 'question:%' AND disposition IS NULL`,
+            )
+            .map(({ work_id }) => work_id),
+          true,
+        );
         const takenMerged = db
           .all<{ partition: string; item: string }>(
             sql`SELECT DISTINCT e.p AS partition, e.entity AS item
@@ -613,6 +657,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             ...failedFollowups,
             ...exhausted,
             ...refusedHolds,
+            ...asked,
             ...takenPending,
           ]),
         ];
@@ -666,7 +711,11 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           const seq = storedInteger(row.stream_seq, "stream_delta.stream_seq");
           lastSerial = Math.max(lastSerial, seq);
           const change = parseStoredJson(row.delta) as unknown as FeedChange;
-          for (const workId of [...change.items, ...change.work])
+          for (const workId of [
+            ...change.items,
+            ...(change.waiting ?? []),
+            ...change.work,
+          ])
             work.set(workId, seq);
           for (const target of change.targets) {
             work.set(target, seq);

@@ -6,7 +6,11 @@ import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { SettingsProblem } from "../publisher/settings.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
-import { type CancelReason, CLEANUP_MS } from "./harness.ts";
+import {
+  type CancelReason,
+  CLEANUP_MS,
+  harnessTakesQuestions,
+} from "./harness.ts";
 import {
   type Grant,
   isDisowned,
@@ -28,6 +32,8 @@ import { statusReport } from "./status.ts";
 
 const RETRY_MS = 5_000;
 const RECOVER_MS = 60_000;
+/** When a harness that did not say whether it takes questions is asked again. */
+const PROBE_MS = 600_000;
 /** What a renewal says once an attempt is no longer its host's. */
 const GONE = new Set<Renewal["status"]>(["lease-lost", "attempt-closed"]);
 
@@ -279,6 +285,11 @@ export async function runHost(
     const free = seats.open();
     const refusal =
       typeof answer === "object" && "reason" in answer ? answer : undefined;
+    if (refusal?.legacy === "interrupted") {
+      // Look at the open offers again after `resume`.
+      missed = {};
+      return false;
+    }
     const taken = refusal ? await decline(offer, refusal) : answer;
     if (taken === "refused-for-now") return true;
     if (taken === "no-runner") {
@@ -343,6 +354,25 @@ export async function runHost(
       });
   }
 
+  let nextProbe = 0;
+  let probing: Promise<void> | undefined;
+  /** Carry questions once the installed harness says that its agents may ask.
+   * It is the same one for as long as this process runs. */
+  function learnQuestions() {
+    if (probing || clock.now() < nextProbe) return;
+    probing = harnessTakesQuestions(config.harness)
+      .then((takes) => {
+        nextProbe =
+          takes === undefined
+            ? clock.now() + PROBE_MS
+            : Number.POSITIVE_INFINITY;
+        if (takes) hub.enableQuestions();
+      }, fail)
+      .finally(() => {
+        probing = undefined;
+      });
+  }
+
   let merging: Promise<void> | undefined;
   /** Send the dashboard's merges one step at a time beside the attempts,
    * unless the owner paused the host. They take no slot. */
@@ -396,6 +426,7 @@ export async function runHost(
       status.checkPause();
       recoverNowAndThen();
       mergeNowAndThen();
+      learnQuestions();
       runners.lookAgain();
       seats.recount();
       status.refresh();
@@ -431,6 +462,8 @@ export async function runHost(
     runners.lookAgain();
     status.checkPause();
     status.say(runners.skippedRunners());
+    learnQuestions();
+    await probing;
     log("following", { paused: config.isPaused(), limit: config.limit });
     await follow();
   } catch (error) {
@@ -444,6 +477,7 @@ export async function runHost(
     await reading;
     await status.ended();
     await merging;
+    await probing;
   }
   if (!failure) return true;
   if (isDisowned(failure.error)) {

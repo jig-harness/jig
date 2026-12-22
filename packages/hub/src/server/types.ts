@@ -196,12 +196,20 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly computerBrowser?: boolean;
   readonly workTiming?: boolean;
   readonly workRunFacts?: boolean;
+  readonly roundReads?: boolean;
+  readonly workRounds?: boolean;
+  /** The client takes a whole Inbox in place of the one it has. */
+  readonly inboxReplaced?: boolean;
   readonly repoIcons?: boolean;
   readonly hostCapacityReason?: boolean;
   readonly accountReasons?: boolean;
   readonly workRanOn?: boolean;
+  readonly hubQuestions?: boolean;
   readonly tokenRenewals?: boolean;
   readonly mergeWaitReason?: boolean;
+  /** Asks for the names that a press brings back, so that it acts on what was
+   * shown. */
+  readonly shownOccurrence?: boolean;
   readonly query: string;
   readonly recoveryEpoch: number;
   /** The delivery ID a webhook source put in a header. No signature covers it,
