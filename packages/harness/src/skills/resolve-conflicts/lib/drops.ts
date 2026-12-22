@@ -9,7 +9,9 @@
  *
  * The restored-deletion check compares the other way: lines one side
  * removed in a deletion hunk that the other side left unchanged must not
- * reappear in the resolved file.
+ * reappear in the resolved file. It matches occurrences, so a line that
+ * recurs in the file is restored only when the resolved file holds more
+ * copies of it than the merge leaves.
  *
  * Lines are compared trimmed and exactly. Blank lines and lines with no
  * letter or digit (braces, punctuation) are ignored: they recur everywhere
@@ -53,6 +55,68 @@ function lines(text: string): string[] {
   return all;
 }
 
+/** One hunk of a zero-context diff, with the lines it removes and adds. */
+interface Hunk {
+  oldStart: number;
+  oldCount: number;
+  newStart: number;
+  newCount: number;
+  /** Every removed line, numbered in the base. */
+  removed: AddedLine[];
+  /** Every added line, numbered in the side. */
+  added: AddedLine[];
+}
+
+/**
+ * The hunks of `sideBlob` relative to `baseBlob`, with no context lines.
+ * `--inter-hunk-context=0` overrides `diff.interHunkContext`, which would
+ * otherwise fuse a deletion with a nearby addition into one hunk.
+ */
+function hunks(root: string, baseBlob: string, sideBlob: string): Hunk[] {
+  const diff = git(root, [
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--text",
+    "--unified=0",
+    "--inter-hunk-context=0",
+    baseBlob,
+    sideBlob,
+  ]);
+  const all: Hunk[] = [];
+  let hunk: Hunk | undefined;
+  let oldNext = 0;
+  let newNext = 0;
+  for (const raw of diff.split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    const header = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+    if (header) {
+      hunk = {
+        oldStart: Number(header[1]),
+        oldCount: header[2] === undefined ? 1 : Number(header[2]),
+        newStart: Number(header[3]),
+        newCount: header[4] === undefined ? 1 : Number(header[4]),
+        removed: [],
+        added: [],
+      };
+      all.push(hunk);
+      oldNext = hunk.oldStart;
+      newNext = hunk.newStart;
+      continue;
+    }
+    if (hunk === undefined) continue;
+    if (line.startsWith("-"))
+      hunk.removed.push({ line: oldNext++, text: line.slice(1).trim() });
+    else if (line.startsWith("+"))
+      hunk.added.push({ line: newNext++, text: line.slice(1).trim() });
+    else if (line.startsWith(" ")) {
+      oldNext++;
+      newNext++;
+    }
+  }
+  return all;
+}
+
 /**
  * The significant lines `sideBlob` adds relative to `baseBlob`. Without a
  * base (both sides added the file) every line counts as added; without a
@@ -68,34 +132,9 @@ function addedLines(
     return lines(readBlob(root, sideBlob))
       .map((text, i) => ({ line: i + 1, text: text.trim() }))
       .filter((added) => significant(added.text));
-  const diff = git(root, [
-    "diff",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--text",
-    "--unified=0",
-    baseBlob,
-    sideBlob,
-  ]);
-  const added: AddedLine[] = [];
-  let inHunks = false;
-  let next = 0;
-  for (const raw of diff.split("\n")) {
-    const line = raw.replace(/\r$/, "");
-    const header = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-    if (header) {
-      inHunks = true;
-      next = Number(header[1]);
-      continue;
-    }
-    if (!inHunks) continue;
-    if (line.startsWith("+")) {
-      const text = line.slice(1).trim();
-      if (significant(text)) added.push({ line: next, text });
-      next++;
-    }
-  }
-  return added;
+  return hunks(root, baseBlob, sideBlob)
+    .flatMap((hunk) => hunk.added)
+    .filter((added) => significant(added.text));
 }
 
 /**
@@ -115,50 +154,42 @@ function deletedLines(
     return lines(readBlob(root, baseBlob))
       .map((text, i) => ({ line: i + 1, text: text.trim() }))
       .filter((deleted) => significant(deleted.text));
-  const diff = git(root, [
-    "diff",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--text",
-    "--unified=0",
-    baseBlob,
-    sideBlob,
-  ]);
-  const deleted: AddedLine[] = [];
-  let inHunks = false;
-  let next = 0;
-  let removed: AddedLine[] = [];
-  let added = false;
-  const flush = () => {
-    if (inHunks && !added) deleted.push(...removed);
-    removed = [];
-    added = false;
-  };
-  for (const raw of diff.split("\n")) {
-    const line = raw.replace(/\r$/, "");
-    const header = line.match(/^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@/);
-    if (header) {
-      flush();
-      inHunks = true;
-      next = Number(header[1]);
-      continue;
-    }
-    if (!inHunks) continue;
-    if (line.startsWith("-")) {
-      const text = line.slice(1).trim();
-      if (significant(text)) removed.push({ line: next, text });
-      next++;
-    } else if (line.startsWith("+")) added = true;
-    else if (line.startsWith(" ")) next++;
-  }
-  flush();
-  return deleted;
+  return hunks(root, baseBlob, sideBlob)
+    .filter((hunk) => hunk.added.length === 0)
+    .flatMap((hunk) => hunk.removed)
+    .filter((deleted) => significant(deleted.text));
+}
+
+/** How often each trimmed line occurs. */
+function counts(texts: readonly string[]): Map<string, number> {
+  const count = new Map<string, number>();
+  for (const text of texts) count.set(text, (count.get(text) ?? 0) + 1);
+  return count;
 }
 
 /**
- * The significant lines absent from `resolved` that one side deleted
- * relative to the base while the other side left them unchanged. Their line
- * numbers are in the other side's version of the file.
+ * Where base line `line`, which no hunk removes, sits in the side the
+ * hunks lead to: shifted by every hunk that ends before it.
+ */
+function shifted(line: number, sideHunks: readonly Hunk[]): number {
+  let shift = 0;
+  for (const hunk of sideHunks) {
+    const end =
+      hunk.oldCount === 0 ? hunk.oldStart : hunk.oldStart + hunk.oldCount - 1;
+    if (end < line) shift += hunk.newCount - hunk.oldCount;
+  }
+  return line + shift;
+}
+
+/**
+ * The significant lines `resolved` brings back that one side deleted
+ * relative to the base while the other side left them unchanged. Lines are
+ * matched by occurrence, not by text alone: a deleted occurrence counts
+ * only when the other side left that same base line unchanged, and a text
+ * counts as restored only as often as `resolved` holds more copies than
+ * the merge leaves (the other side's copies, less the deleted ones, plus
+ * the deleting side's own additions). Their line numbers are in the other
+ * side's version of the file.
  */
 export function restoredLines(
   root: string,
@@ -169,21 +200,38 @@ export function restoredLines(
   },
   resolved: string,
 ): Restored[] {
-  const present = new Set(lines(resolved).map((line) => line.trim()));
+  const present = counts(lines(resolved).map((line) => line.trim()));
   const restored: Restored[] = [];
   for (const side of ["ours", "theirs"] as const) {
     const other: SideName = side === "ours" ? "theirs" : "ours";
     const otherBlob = stages[other];
-    if (otherBlob === null) continue;
-    const kept = new Map<string, number>();
-    lines(readBlob(root, otherBlob)).forEach((line, i) => {
-      const text = line.trim();
-      if (significant(text) && !kept.has(text)) kept.set(text, i + 1);
-    });
-    for (const deleted of deletedLines(root, stages.base, stages[side])) {
-      const line = kept.get(deleted.text);
-      if (line === undefined || !present.has(deleted.text)) continue;
-      restored.push({ side, other, line, text: deleted.text });
+    if (otherBlob === null || stages.base === null) continue;
+    const deleted = deletedLines(root, stages.base, stages[side]);
+    if (deleted.length === 0) continue;
+    const otherHunks = hunks(root, stages.base, otherBlob);
+    const changed = new Set(
+      otherHunks.flatMap((hunk) => hunk.removed.map((r) => r.line)),
+    );
+    const unchanged = new Map<string, number[]>();
+    for (const d of deleted)
+      if (!changed.has(d.line))
+        unchanged.set(d.text, [...(unchanged.get(d.text) ?? []), d.line]);
+    if (unchanged.size === 0) continue;
+    const kept = counts(
+      lines(readBlob(root, otherBlob)).map((line) => line.trim()),
+    );
+    const added = counts(
+      addedLines(root, stages.base, stages[side]).map((a) => a.text),
+    );
+    for (const [text, baseLines] of unchanged) {
+      const merged =
+        (kept.get(text) ?? 0) - baseLines.length + (added.get(text) ?? 0);
+      const extra = Math.min(
+        baseLines.length,
+        (present.get(text) ?? 0) - merged,
+      );
+      for (const line of baseLines.slice(0, Math.max(0, extra)))
+        restored.push({ side, other, line: shifted(line, otherHunks), text });
     }
   }
   return restored;

@@ -465,7 +465,7 @@ It fails (exit 1), listing each problem with its file and line, when:
    every line either side added); and under `combined`, only lines acknowledged with `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record "<path>" combined --dropped "<why>"`, which
    records the lines missing then. An acknowledgement edited by hand counts only with a nonempty `why`; a side's own lines under its own decision fail.
    It also takes the lines one side deleted in a hunk that adds nothing while the other side left them unchanged, across the whole file,
-   and looks for each in the staged result. A restored line is allowed only when the decision says so: under `rewritten` or `deleted` (reported,
+   and counts each in the staged result: a line that recurs is restored only when the result holds more copies than the merge leaves. A restored line is allowed only when the decision says so: under `rewritten` or `deleted` (reported,
    not failed) or when the other side deleted it under `ours` or `theirs` (reported, not failed); never under `combined`, and a line deleted by
    the decision's own side fails. A replacement adds lines, so it is not a deletion.
 

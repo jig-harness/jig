@@ -447,20 +447,18 @@ export const legacy = {
 };
 `;
 
-function mergeRestoredDeletions(): void {
+function mergeRestoredDeletions(
+  base = RESTORED_BASE,
+  ours = RESTORED_OURS,
+  main = RESTORED_MAIN,
+): void {
   s.cleanup();
   s = new Scratch();
-  s.commit("Add the service configuration", {
-    "src/config.ts": RESTORED_BASE,
-  });
+  s.commit("Add the service configuration", { "src/config.ts": base });
   s.git("checkout", "-q", "-b", "feature");
-  s.commit("Add a timeout override option", {
-    "src/config.ts": RESTORED_OURS,
-  });
+  s.commit("Add a timeout override option", { "src/config.ts": ours });
   s.git("checkout", "-q", "main");
-  s.commit("Retire the legacy options", {
-    "src/config.ts": RESTORED_MAIN,
-  });
+  s.commit("Retire the legacy options", { "src/config.ts": main });
   s.git("checkout", "-q", "feature");
   const merge = s.gitTry("-c", "merge.conflictStyle=diff3", "merge", "main");
   if (merge.code === 0) throw new Error("the fixture merge did not conflict");
@@ -541,6 +539,51 @@ describe("restoring a line the base branch deleted", () => {
     ok(r, 1);
     expect(r.stdout).toContain(
       'theirs deleted, ours line 4 restored: "legacyFallback: true,", although the decision keeps theirs',
+    );
+  });
+
+  it("counts a repeated line: the occurrence the deleting side kept stays", () => {
+    const base = RESTORED_BASE.replace(
+      "  retries: 3,\n",
+      "  retries: 3,\n  enabled: true,\n",
+    );
+    mergeRestoredDeletions(
+      base,
+      base.replace("retries: 3", "retries: 5"),
+      base.replace("  retries: 3,\n  enabled: true,\n", "  retries: 3,\n"),
+    );
+    const resolved = base
+      .replace("retries: 3", "retries: 5")
+      .replace("  retries: 5,\n  enabled: true,\n", "  retries: 5,\n");
+    s.write("src/config.ts", resolved);
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    ok(check(), 0);
+
+    s.write("src/config.ts", base.replace("retries: 3", "retries: 5"));
+    s.git("add", "src/config.ts");
+    const r = check();
+    ok(r, 1);
+    expect(r.stdout).toContain(
+      'PROBLEM src/config.ts: theirs deleted, ours line 3 restored: "enabled: true,"',
+    );
+    expect(r.stdout).not.toContain("ours line 16 restored");
+  });
+
+  it("finds a deletion that diff settings would fuse with a nearby edit", () => {
+    const main = RESTORED_MAIN.replace('name: "service"', 'name: "gateway"');
+    mergeRestoredDeletions(RESTORED_BASE, RESTORED_OURS, main);
+    s.git("config", "diff.interHunkContext", "10");
+    s.write(
+      "src/config.ts",
+      RESTORED_INSIDE.replace('name: "service"', 'name: "gateway"'),
+    );
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    const r = check();
+    ok(r, 1);
+    expect(r.stdout).toContain(
+      'PROBLEM src/config.ts: theirs deleted, ours line 4 restored: "legacyFallback: true,"',
     );
   });
 });
