@@ -459,7 +459,7 @@ The contract of the command:
   home directory, never the directory the wrapper started in, which can be a
   launch's checkout, with only the absolute entries of its `PATH`, and a bare
   name is resolved to its absolute path on that `PATH` before it starts
-  (`plugin/shared/machine-file/credential-command.ts`), so no program planted in a
+  (`packages/harness/src/shared/machine-file/credential-command.ts`), so no program planted in a
   checkout runs with the vault's variables.
 - It runs with a small base of the host's environment (`PATH`, the home, the
   user, the locale and the temporary directory) and the variables
@@ -469,13 +469,19 @@ The contract of the command:
 - Its standard output is the value. One trailing newline is removed. A value
   that is empty, holds a newline or a null character inside it, is under 8 characters (UTF-16 code units, as the masking counts them) or is over 4 KiB is refused.
 - It succeeds with exit 0 within `credential_timeout` (10 seconds by
-  default). A non-zero exit or an empty value is `credential-command` for that
-  account: the credential is missing, expired or unusable, and a recognized
-  rate-limit exit is `credential-rate-limited`. The account is held
-  with the reason, the dispatcher raises one host need for the account, and an
-  account on another provider keeps launching. Only the provider's own refusal
-  of a resolved credential is the separate `unauthorized` hold. A timeout is `unreachable`: the
-  launch waits for the next tick, as for any system that did not answer.
+  default). `packages/harness/src/shared/machine-file/provider-credential.ts`
+  returns `credential-rate-limited` for an unsuccessful exit whose stderr tail
+  reports a recognized rate limit (without a negation such as "not
+  rate-limited"), `credential-command` for any other failed exit, spawn
+  failure, signal, empty value or refused output, and `unreachable` when the
+  command times out. The resolver only returns that failure code—it does not
+  hold an account, back off or raise a host need. Callers decide how to
+  respond: for example,
+  `packages/harness/src/shared/tracker/linear-routed-transport.ts` falls back
+  to the personal key and pauses retries for 5 minutes
+  (`packages/harness/src/shared/tracker/linear-app-token.ts`), and
+  `tools/procedures/judge.ts` returns `provider-failure`. Only the provider's
+  own refusal of a resolved credential is the separate `unauthorized` hold.
 - Jig resolves it **once per launch**, in the launch's wrapper, and keeps the
   value only in the wrapper's memory, its supervisor's and the pass's
   environment. The tick never runs the command: the account's identity is
