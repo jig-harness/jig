@@ -103,14 +103,23 @@ export function leaseHandlers(
       // Asked first, so that a claim nobody could answer grants nothing.
       const target = context.offeredTarget(claim.offerId);
       if (!target) throw new RequestRefusal("offer-expired");
+      const pending =
+        context.providerRefusal &&
+        hub.pendingOfferedWork({ ...host, ...claim });
+      const providerRefusal = pending
+        ? await context.providerRefusal?.(pending, request.signal)
+        : undefined;
       const { value, changed } = granted(
-        await hub.claimWork({
-          ...host,
-          ...claim,
-          id: message.id,
-          leaseId: context.random(16).toString("hex"),
-          expiresAtMs: host.nowMs + WORK_LEASE_MS,
-        }),
+        await hub.claimWork(
+          {
+            ...host,
+            ...claim,
+            id: message.id,
+            leaseId: context.random(16).toString("hex"),
+            expiresAtMs: now() + WORK_LEASE_MS,
+          },
+          providerRefusal,
+        ),
       );
       return reply(context, message, "work.granted", {
         instanceId: instance.instanceId,

@@ -404,3 +404,44 @@ test.each(["{", "null", '{"a":"5","b":null}'])(
     }
   },
 );
+
+test.each(["pickup", "repair", "review", "followup"] as const)(
+  "a %s uses an allowed provider even when the first runner has room",
+  (stage) => {
+    let secondUsable = true;
+    const runners = [
+      runner("wrong"),
+      runner("allowed", {
+        slots: 1,
+        account: { provider: "openai", name: "Allowed", shared: false },
+      }),
+      runner("replacement", {
+        account: { provider: "openai", name: "Replacement", shared: false },
+      }),
+    ];
+    const seats = openSeats(
+      { runners, limit: 3 },
+      ({ name }) => name !== "allowed" || secondUsable,
+      () => undefined,
+    );
+    const route = { stage, allowedProviders: ["openai" as const] };
+    expect(seats.take("wrong", route)).toBeUndefined();
+    const seat = seats.take(undefined, route);
+    expect(seat?.runner().name).toBe("allowed");
+    secondUsable = false;
+    expect(seat?.move()).toBe(true);
+    expect(seat?.runner().name).toBe("replacement");
+    seat?.leave();
+    expect(seats.take(undefined, { stage })?.runner().name).toBe("wrong");
+
+    const onlyDenied = openSeats(
+      { runners: runners.slice(0, 1), limit: 1 },
+      () => true,
+      () => undefined,
+    );
+    expect(onlyDenied.take(undefined, route)).toBeUndefined();
+    expect(onlyDenied.explain(undefined, route)).toContain(
+      "dispatch.allowed_providers",
+    );
+  },
+);

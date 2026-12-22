@@ -21,7 +21,12 @@ import type {
   RepoHoldLabels,
 } from "../storage/index.ts";
 import { reofferDispatches } from "./dispatch.ts";
-import { type HostChoices, hostChoice, offerToHost } from "./host-choice.ts";
+import {
+  type HostChoices,
+  hostChoice,
+  NO_ALLOWED_RUNNER,
+  offerToHost,
+} from "./host-choice.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -80,13 +85,18 @@ function keptOf(
   item: Parameters<typeof keptPickup>[1],
   wait: Parameters<typeof keptPickup>[2],
   base: ManagedBase | string | undefined,
-  waitingForHost: boolean,
+  hostRefusal: string | undefined,
 ) {
   if (!candidate) return [];
-  const refusal = typeof base === "string" ? base : undefined;
+  const refusal =
+    hostRefusal === "provider-not-allowed"
+      ? NO_ALLOWED_RUNNER
+      : typeof base === "string"
+        ? base
+        : undefined;
   const kept = keptPickup(candidate.issue, item, wait, refusal);
   return [
-    waitingForHost
+    hostRefusal && hostRefusal !== "provider-not-allowed"
       ? {
           ...kept,
           record: {
@@ -321,18 +331,17 @@ export function createPickups(options: PickupOptions) {
     return bases;
   }
 
-  /** Offer one eligible issue to a host. Answers undefined when no host may
-   * take it now, else whether the offer was recorded. */
+  /** Offer one eligible issue to a host. */
   function offerIssue(
     { issue, names }: PickupCandidate,
     base: ManagedBase,
     wait: EligibilityResult["nextWaits"][string] | undefined,
-  ): Promise<boolean | undefined> {
+  ) {
     const { repository, number, ...own } = names.resolve(issue.item.item);
     const repo = repoName(repository);
     return offerToHost(
       options,
-      { repo, workId: issue.workId, stage: "pickup" },
+      { repo, workId: issue.workId, allowedProviders: base.allowedProviders },
       (host, lifetimeMs) =>
         storage.offerWork({
           ...pickupTerms(own, host, {
@@ -368,39 +377,39 @@ export function createPickups(options: PickupOptions) {
     );
     const offered: string[] = [];
     const waiting = [...decision.waiting];
-    const withoutServingHost = new Set<string>();
-    const unusable = new Map<string, ManagedBase | string | undefined>();
+    const hostRefusals = new Map<string, string>();
+    const baseOf = ({ names, issue }: PickupCandidate) =>
+      answers.bases.get(names.resolve(issue.item.item).repository);
     let failed = false;
     for (const offer of result.offers) {
       const { workId, target } = offer;
       const candidate = byWorkId.get(workId);
       if (!candidate || target.targetKind !== "pickup") continue;
-      const { repository } = candidate.names.resolve(candidate.issue.item.item);
-      const base = answers.bases.get(repository);
+      const base = baseOf(candidate);
       if (typeof base !== "object" || target.baseSha === UNREAD_BASE) {
         waiting.push(withoutBase(offer));
-        unusable.set(workId, base);
         failed = true;
         continue;
       }
       const ok = await offerIssue(candidate, base, result.nextWaits[workId]);
       // A slot frees without a decision of the Hub, so this looks again.
-      if (ok === undefined) {
-        withoutServingHost.add(workId);
+      if (typeof ok === "string") {
+        hostRefusals.set(workId, ok);
         waiting.push(withoutHost(offer));
       } else offered.push(workId);
-      if (ok) lastOfferedRepo = offer.repo;
-      failed ||= !ok;
+      if (ok === true) lastOfferedRepo = offer.repo;
+      failed ||= ok !== true;
     }
-    const kept = waiting.flatMap((item) =>
-      keptOf(
-        byWorkId.get(item.workId),
+    const kept = waiting.flatMap((item) => {
+      const candidate = byWorkId.get(item.workId);
+      return keptOf(
+        candidate,
         item,
         result.nextWaits[item.workId],
-        unusable.get(item.workId),
-        withoutServingHost.has(item.workId),
-      ),
-    );
+        candidate && baseOf(candidate),
+        hostRefusals.get(item.workId),
+      );
+    });
     const stored = await storage.keepPickups(kept, offered);
     const { active, endsAtMs } = looked.meta.quarantine;
     return {

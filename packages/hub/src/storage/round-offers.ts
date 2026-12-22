@@ -16,44 +16,20 @@ import {
   roundState,
   type RunningRound,
 } from "./drive-rounds.ts";
-import {
-  announce,
-  claimable,
-  nextEvaluation,
-  type PendingOffer,
-} from "./offers.ts";
+import { announce, nextEvaluation } from "./offers.ts";
 import { managedNumbers } from "./publication.ts";
 import { takeoverOf } from "./pull-takeover.ts";
-import {
-  canonicalJson,
-  type CheckedHost,
-  hostGrantMatches,
-  quarantined,
-} from "./records.ts";
+import { canonicalJson, hostGrantMatches, quarantined } from "./records.ts";
+import { type PullOfferTerms, isPullOffered } from "./pull-offer.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { latestWatermark } from "./source-reads.ts";
 import { targetKey, insertOffer, offerBody } from "./work.ts";
 import { sourceItemOf } from "./work-id.ts";
 
-export interface RoundTerms extends Omit<CheckedHost, "nowMs"> {
-  readonly workId: string;
-  readonly offerId: string;
-  readonly lifetimeMs: number;
-}
-
-/** An offer that a host can still claim answers the same round already. */
-const isOffered = (tx: Queries, workId: string, nowMs: number) =>
-  tx
-    .all<PendingOffer>(
-      sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
-        WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
-    )
-    .some((offer) => claimable(tx, offer, nowMs));
-
 function decide(
   tx: Queries,
-  terms: RoundTerms,
+  terms: PullOfferTerms,
   nowMs: number,
   held: HeldSources,
 ): Decision {
@@ -63,7 +39,7 @@ function decide(
     return refuse("grant-unavailable");
   const state = roundState(tx, workId, nowMs);
   if (state?.decision.kind !== "round") return refuse("stale-evidence");
-  if (isOffered(tx, workId, nowMs)) return refuse("already-offered");
+  if (isPullOffered(tx, workId, nowMs)) return refuse("already-offered");
   const { partition, item } = state.ref;
   const { round } = state.decision;
   const { repo, prNumber, branch, headSha, baseSha, baseBranch, checks, task } =
@@ -110,7 +86,7 @@ function decide(
   if (!stored.ok) return stored;
   // Each round is one attempt, and the number of rounds is bounded above.
   tx.run(
-    sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,
+    sql`UPDATE work_order SET remaining=1, eligibility='' || json_remove(eligibility,'$.dispatchBaseRefusal') WHERE p='work' AND work_id=${workId}`,
   );
   announce(tx, terms, {
     offerId,
@@ -127,6 +103,9 @@ function decide(
       ...(task === "ci.repair" ? { failedCheckCount: checks.length } : {}),
       ...(takeoverOf(tx, state.ref) ? { takenOver: true } : {}),
     },
+    ...(terms.allowedProviders
+      ? { allowedProviders: terms.allowedProviders }
+      : {}),
     evidenceRevision,
     evaluationGeneration: evaluation,
     grantRevision,
@@ -152,7 +131,7 @@ export function roundOfferOperations(
           .filter(
             (workId) =>
               roundState(read, workId, nowMs)?.decision.kind === "round" &&
-              !isOffered(read, workId, nowMs),
+              !isPullOffered(read, workId, nowMs),
           );
       });
     },
@@ -171,7 +150,7 @@ export function roundOfferOperations(
     },
 
     /** Offer the next round of a pull request, if there is one now. */
-    offerRound(terms: RoundTerms) {
+    offerRound(terms: PullOfferTerms) {
       const { workId, offerId, hostId, boot } = terms;
       [workId, offerId, hostId, boot].forEach(identifier);
       const partition = sourceItemOf(workId)?.partition;

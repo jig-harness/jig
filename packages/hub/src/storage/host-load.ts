@@ -37,6 +37,7 @@ export interface HostLoad {
   readonly stageRunning: Readonly<Record<HostStage, number>>;
   /** The offers to it that it may still claim, by stage. */
   readonly stageWaiting: Readonly<Record<HostStage, number>>;
+  readonly runnerProviderRoutes?: StatusSample["runnerProviderRoutes"];
   /** The usable slots of a present host, or its legacy degraded sample. */
   readonly capacity:
     | Pick<
@@ -56,12 +57,7 @@ type StatusSample = HostStatusRequest["payload"];
 const PRESENT_MS = 120_000;
 
 /** The newest status of the host's present process. */
-function reportedCapacity(
-  db: Queries,
-  { hostId, boot }: Host,
-  nowMs: number,
-  askedAtMs: number,
-): HostLoad["capacity"] {
+function latestStatus(db: Queries, { hostId, boot }: Host) {
   const row = first<{ details: string; observed_ms: bigint }>(
     db,
     sql`SELECT details,observed_ms FROM observation WHERE p=${hostPartition(hostId)}
@@ -72,13 +68,23 @@ function reportedCapacity(
   const { payload } = parseStoredJson(row.details) as {
     payload?: StatusSample;
   };
-  if (!payload) return undefined;
-  const { availableSlots, activeAttempts, usableSlots, stageSlots, degraded } =
-    payload;
-  const contact = Math.max(
-    askedAtMs,
-    storedInteger(row.observed_ms, "host status time"),
+  return (
+    payload && {
+      payload,
+      receivedAtMs: storedInteger(row.observed_ms, "host status time"),
+    }
   );
+}
+
+function reportedCapacity(
+  status: ReturnType<typeof latestStatus>,
+  nowMs: number,
+  askedAtMs: number,
+): HostLoad["capacity"] {
+  if (!status) return undefined;
+  const { availableSlots, activeAttempts, usableSlots, stageSlots, degraded } =
+    status.payload;
+  const contact = Math.max(askedAtMs, status.receivedAtMs);
   if (
     (usableSlots !== undefined || stageSlots !== undefined) &&
     nowMs - contact < PRESENT_MS
@@ -100,6 +106,7 @@ function loadOf(
 ): HostLoad {
   const { hostId, boot, grantRevision } = host;
   const attempts = openAttemptStages(db, hostId);
+  const status = latestStatus(db, host);
   const pending = db.all<PendingOffer>(
     sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
       WHERE p='work' AND host_id=${hostId} AND status='pending' AND expires_ms>${nowMs}`,
@@ -121,7 +128,8 @@ function loadOf(
         ).length,
       ]),
     ) as Record<HostStage, number>,
-    capacity: reportedCapacity(db, host, nowMs, askedAtMs),
+    runnerProviderRoutes: status?.payload.runnerProviderRoutes,
+    capacity: reportedCapacity(status, nowMs, askedAtMs),
   };
 }
 

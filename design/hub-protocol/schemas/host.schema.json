@@ -3,6 +3,40 @@
   "$id": "https://jig-harness.dev/design/hub-protocol/schemas/host.schema.json",
   "title": "Hosted Hub Protocol Boundary 4: Host Feed, Resync, Claims, Leases, Results and Owner Duties",
   "$defs": {
+    "allowedProviders": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/accountBudgetProvider"
+      },
+      "maxItems": 7,
+      "uniqueItems": true
+    },
+    "runnerProviderRoutes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["repo", "pickup", "repair", "followup", "review"],
+        "properties": {
+          "repo": {
+            "$ref": "common.schema.json#/$defs/repoSlug"
+          },
+          "pickup": {
+            "$ref": "#/$defs/allowedProviders"
+          },
+          "repair": {
+            "$ref": "#/$defs/allowedProviders"
+          },
+          "followup": {
+            "$ref": "#/$defs/allowedProviders"
+          },
+          "review": {
+            "$ref": "#/$defs/allowedProviders"
+          }
+        },
+        "additionalProperties": false
+      },
+      "maxItems": 500
+    },
     "workOfferTarget": {
       "oneOf": [
         {
@@ -573,6 +607,9 @@
             },
             "target": {
               "$ref": "#/$defs/workOfferTarget"
+            },
+            "allowedProviders": {
+              "$ref": "#/$defs/allowedProviders"
             },
             "evidenceRevision": {
               "$ref": "common.schema.json#/$defs/posSeq"
@@ -2079,6 +2116,9 @@
                 "$ref": "#/$defs/accountWallSample"
               },
               "maxItems": 32
+            },
+            "runnerProviderRoutes": {
+              "$ref": "#/$defs/runnerProviderRoutes"
             },
             "accountBudgets": {
               "type": "array",

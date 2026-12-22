@@ -1,6 +1,7 @@
 // Scope: what the `dispatch` command and the evaluator share when they offer a
 // GitHub issue: its identity as work, the hosts it can go to, the terms of the
 // offer, and the one turn that keeps the two from undoing each other.
+import type { AllowedProviders } from "@jig/protocol/contract";
 import {
   sameTargetRepository,
   type TrackerBinding,
@@ -197,9 +198,18 @@ export function pickupTerms(
     readonly number: string;
     readonly baseSha: string;
     readonly baseBranch: string;
+    readonly allowedProviders?: AllowedProviders | null | undefined;
   },
 ): OfferTerms {
-  const { offerId, watermark, repo, number, baseSha, baseBranch } = offer;
+  const {
+    offerId,
+    watermark,
+    repo,
+    number,
+    baseSha,
+    baseBranch,
+    allowedProviders,
+  } = offer;
   return {
     ...work,
     offerId,
@@ -210,6 +220,7 @@ export function pickupTerms(
     grantRevision,
     repo,
     actionKind: "pickup",
+    ...(allowedProviders ? { allowedProviders } : {}),
     offered: { targetKind: "pickup", itemId: number, baseSha, baseBranch },
     lifetimeMs: OFFER_MS,
   };
