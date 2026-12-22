@@ -298,8 +298,10 @@ process:
 
 `process.path` is optional and takes the platform's own `PATH` syntax:
 colon-separated absolute directories on Linux and macOS, and semicolon-separated
-directories rooted at a drive or a network share on Windows. Omitting it
-inherits the caller's `PATH`.
+absolute directories on Windows. Omitting it falls back to the absolute entries
+of the tick's `PATH` (or `/usr/bin:/bin` on Unix and `System32` under
+`SystemRoot` on Windows) for dispatched sessions, and keeps the caller's `PATH`
+for the kept credential-command reader on `main`.
 
 A repository cannot set either, and an environment variable cannot
 override them, as for every field of that file. The tick builds the runtime

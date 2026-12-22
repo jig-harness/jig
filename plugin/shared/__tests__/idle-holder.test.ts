@@ -283,30 +283,6 @@ describe("holderVerdict", () => {
     expect(reason).toContain("a merge attribute applies outside the tree");
   });
 
-  test("the refresh of the remote's branches starts no auto maintenance in the tree", () => {
-    const { clone, holder } = heldTree();
-    git(clone, "push", "-q", "origin", "--delete", BRANCH);
-    git(clone, "fetch", "-q", "--prune", "origin");
-    const real = localContext(() => undefined);
-    const fetches: string[][] = [];
-    const ctx = {
-      ...real,
-      run: (argv: string[], options?: Parameters<typeof real.run>[1]) => {
-        if (argv.includes("fetch")) fetches.push(argv);
-        return real.run(argv, options);
-      },
-    };
-    const v = holderVerdict(ctx as typeof real, {
-      path: holder,
-      branch: BRANCH,
-      remote: "origin",
-      drivers: none,
-    });
-    expect(v.idle).toBe(false);
-    expect(fetches).toHaveLength(1);
-    expect(fetches[0]).toContain("--no-auto-maintenance");
-  });
-
   test("a stale ref outside the remote's configured refspec does not vouch either", () => {
     const { clone, holder } = heldTree();
     git(clone, "push", "-q", "origin", "--delete", BRANCH);

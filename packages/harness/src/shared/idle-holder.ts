@@ -416,11 +416,8 @@ function unpushed(
     // The other tracking branches vouch for the commits only as the remote has them now.
     // The refspec names the whole namespace the count trusts: a clone that
     // fetches only some branches would otherwise keep a deleted branch's ref.
-    // No auto maintenance runs in the worktree being judged, where its
-    // detached process would look like one working there.
     const refreshed = git([
       "fetch",
-      "--no-auto-maintenance",
       "--quiet",
       "--prune",
       remote,
