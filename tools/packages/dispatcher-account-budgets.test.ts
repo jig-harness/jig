@@ -174,6 +174,40 @@ test.each(["its reset", "a renewed sign-in"])(
   },
 );
 
+test("a reset time far in the future keeps a runner out for a month at most", () => {
+  const dir = join(scratch, "far-reset");
+  mkdirSync(dir);
+  const signIn = join(dir, "opencode.key");
+  writeFileSync(signIn, "first");
+  const runner = baseRunner({ kind: "opencode", signIn });
+  const nowMs = 1_766_340_000_000;
+  const start = () =>
+    openRunners({
+      config: makeConfig(dir, "host", writeHarness("far-reset", "exit 2"), [
+        runner,
+      ]),
+      unitSignIn: {},
+      clock: { now: () => nowMs, sleep: () => Promise.resolve() },
+      log: () => undefined,
+      changed: () => undefined,
+    });
+  const skipped = [
+    { runner: runner.name, why: "limit", untilMs: nowMs + 31 * 86_400_000 },
+  ];
+
+  const first = start();
+  first.learn(runner, {
+    kind: "refused",
+    code: "budget-exhausted",
+    reason: "Window spent",
+    retryAtMs: nowMs + 5 * 365 * 86_400_000,
+  });
+  expect(first.skippedRunners()).toMatchObject(skipped);
+  const next = start();
+  next.lookAgain();
+  expect(next.skippedRunners()).toMatchObject(skipped);
+});
+
 test("restarted host reports earlier account reading with its read time and keeps no secrets on disk", async () => {
   const dir = join(scratch, "restart-case");
   const codexHome = join(dir, "secret-codex-profile");

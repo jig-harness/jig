@@ -1688,9 +1688,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "08201e5780d9af769d385152660b60f672b5affb53ccbf4b0d8d313e63b7a09b",
+      "specSha256": "a9502a8a887fc80b40ca5097188756b235691fdcbcfff20d83d49c7e4212b03d",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication"],
+      "unchangedReason": "A new release reason only decides whether the pickup gets its try back. The publication model has no count of tries, and the release still closes the lease and frees the targets in the same way."
     },
     {
       "id": "OP-HOST-07",
@@ -2344,9 +2345,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "279fe8debdef2ae34e431d5abc4776d72e71d3433ab88bba1d72c3fbf9b04277",
+      "specSha256": "ac92b05bc888e64af58f247b0f34404a3ed8612d7eae638fcf5b4fba0b0aed1c",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication"],
+      "unchangedReason": "A refusal can now name the reset time of the account. The publication model has no account limits, and a refusal still ends the attempt without a proposal."
     },
     {
       "id": "OP-WORK-03",

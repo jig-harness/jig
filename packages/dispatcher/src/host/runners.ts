@@ -492,6 +492,7 @@ export function openRunners(options: RunnersOptions) {
     let untilMs = resetsAtMs ?? nowMs + UNKNOWN_MS;
     if (!isResetTime(untilMs) || untilMs <= nowMs)
       untilMs = nowMs + SHORTEST_MS;
+    untilMs = Math.min(untilMs, nowMs + LONGEST_MS);
     if (limits && stamp !== undefined) {
       try {
         untilMs = limits.remember(runner, credential, stamp, untilMs);
