@@ -29,6 +29,13 @@
           "enum": ["short", "weekly"],
           "type": "string"
         },
+        "group": {
+          "enum": ["gemini", "claude-gpt"],
+          "type": "string"
+        },
+        "applies": {
+          "type": "boolean"
+        },
         "usedPercent": {
           "oneOf": [
             {
@@ -84,7 +91,17 @@
           "items": {
             "$ref": "#/$defs/accountBudgetWindow"
           },
-          "maxItems": 2
+          "maxItems": 4
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+          },
+          "maxItems": 24
         },
         "readAtMs": {
           "$ref": "#/$defs/nullableEpochMs"

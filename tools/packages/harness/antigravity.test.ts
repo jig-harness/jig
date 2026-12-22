@@ -364,7 +364,7 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     );
   }, 60_000);
 
-  test("tells the dispatcher beforehand whether the runner is signed in", async () => {
+  test("reads both usage groups inside isolation and distinguishes a missing sign-in", async () => {
     const limits = async (env: Record<string, string>) => {
       const ran = await runProgram(
         installed.record().harness.path,
@@ -376,8 +376,12 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     };
     expect(await limits(runnerEnv())).toMatchObject({
       schema: "jig-runner-limits/v1",
-      state: "unknown",
+      state: "ok",
       resetsAtMs: null,
+      windows: [
+        { group: "gemini", name: "weekly", usedPercent: 25 },
+        { group: "claude-gpt", name: "short", usedPercent: 50 },
+      ],
     });
     expect(
       await limits(runnerEnv(signedIn("asked-signed-out", false))),

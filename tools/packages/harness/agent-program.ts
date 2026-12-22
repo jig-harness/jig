@@ -189,6 +189,43 @@ if (first === "login" && rest[0] === "--status") {
   }
   process.exit(existsSync(signIn) ? 0 : 1);
 }
+if (first === "usage" && rest[0] === "--json") {
+  const home = process.env.HOME ?? "";
+  if (
+    home !== "/run/jig/home" ||
+    !process.env.HTTPS_PROXY ||
+    !existsSync(join(home, ANTIGRAVITY_SIGN_IN))
+  )
+    process.exit(1);
+  const reset = Temporal.Now.instant().add({ hours: 2 }).toString();
+  console.log(
+    JSON.stringify({
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              buckets: [
+                {
+                  id: "gemini-weekly",
+                  reset_time: reset,
+                  remaining_fraction: 0.75,
+                },
+              ],
+            },
+            {
+              buckets: [
+                { id: "3p-5h", reset_time: reset, remaining_fraction: 0.5 },
+              ],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  process.exit(0);
+}
 const isIsolated = !first.startsWith("/");
 const args = isIsolated ? [first, ...rest] : rest;
 const { plan: planned, log } = isIsolated ? atModel : inFiles(first);

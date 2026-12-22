@@ -438,7 +438,7 @@ export function openRunners(options: RunnersOptions) {
         );
       });
     }
-    return publishesLimit(runner) || runner.reserve || runner.account
+    return runner.reserve || runner.account
       ? shared(runner, () => look(runner, env, signal))
       : look(runner, env, signal);
   }
