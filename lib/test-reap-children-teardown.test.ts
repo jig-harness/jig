@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +13,10 @@ import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PRELOAD = join(ROOT, "lib/test-reap-children-bun-preload.ts");
+const TARGETED_SUITES = [
+  "plugin/shared/__tests__",
+  "tools/drive-pr/__tests__",
+] as const;
 
 interface ReapStats {
   hasSpawned: boolean;
@@ -17,20 +27,28 @@ interface ReapStats {
   reapCalls: number;
 }
 
-function runProbe(name: string, body: (dir: string) => string): ReapStats {
+function runProbe(
+  name: string,
+  body: (dir: string) => string,
+  cwd = ROOT,
+): ReapStats {
   const dir = mkdtempSync(join(tmpdir(), `jig-test-reap-${name}-`));
   const statsFile = join(dir, "stats.json");
   const probe = join(dir, "probe.test.ts");
   writeFileSync(probe, body(dir));
   try {
     const run = Bun.spawnSync([process.execPath, "test", probe], {
-      cwd: ROOT,
+      cwd,
       env: { ...process.env, JIG_TEST_REAP_STATS: statsFile },
       stdout: "pipe",
       stderr: "pipe",
       timeout: 30_000,
     });
     expectSpawnExit(run, 0, name);
+    if (!existsSync(statsFile))
+      throw new Error(
+        `test-reap preload did not write telemetry for ${name} in ${cwd}`,
+      );
     return JSON.parse(readFileSync(statsFile, "utf8")) as ReapStats;
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -223,3 +241,40 @@ test("starts a web worker", async () => {
     reapCalls: 1,
   });
 });
+
+for (const suite of TARGETED_SUITES) {
+  test(`${suite} loads the reap preload first and skips idle teardown reads`, () => {
+    const stats = runProbe(
+      `idle-${suite.replaceAll("/", "-")}`,
+      () => `import { expect, test } from "bun:test";
+test("pure js", () => {
+  expect(1 + 1).toBe(2);
+});
+`,
+      join(ROOT, suite),
+    );
+    expect(stats).toMatchObject({
+      hasSpawned: false,
+      shellApplied: false,
+      workerStarted: false,
+      captureCalls: 0,
+      reapCalls: 0,
+    });
+  });
+
+  test(`${suite} runs the teardown reap read after a spawn`, () => {
+    const stats = runProbe(
+      `spawn-${suite.replaceAll("/", "-")}`,
+      () => `import { test } from "bun:test";
+test("spawns a child", () => {
+  Bun.spawnSync([process.execPath, "-e", ""]);
+});
+`,
+      join(ROOT, suite),
+    );
+    expect(stats).toMatchObject({
+      hasSpawned: true,
+      reapCalls: 1,
+    });
+  });
+}
