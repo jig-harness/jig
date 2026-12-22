@@ -177,7 +177,7 @@ if (list) {
     const created_at = new Date().toISOString();
     all.push({ id, body: input.body, user: { login: self }, author_association: "MEMBER", created_at, updated_at: stamp(pr) });
     save(pr, all);
-    process.stdout.write(JSON.stringify({ id, html_url: "https://example.invalid/c/" + id, created_at }));
+    process.stdout.write(JSON.stringify({ id, html_url: "https://example.invalid/c/" + id, ...(has("post-no-created-at") ? {} : { created_at }) }));
     process.exit(0);
   }
   let n = has("list-count") ? Number(text("list-count")) : 0;

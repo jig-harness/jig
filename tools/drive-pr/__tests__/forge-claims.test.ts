@@ -217,7 +217,7 @@ return brief(r.value.standing.value);`,
       forge,
       `const draft = takeover("clone-b", 3);
 const twin = { ...draft, payload: { ...draft.payload, clone: "clone-c" } };
-const comment = (id, body, login) => ({ id, body, user: { login }, author_association: "MEMBER", updated_at: "2026-10-01T11:00:00Z" });
+const comment = (id, body, login) => ({ id, body, user: { login }, author_association: "MEMBER", created_at: at(), updated_at: "2026-10-01T11:00:00Z" });
 const own = { ...comment(101, m.claimBody(l.TAKEOVER_CLAIM, draft), "drive-bot") };
 fs.writeFileSync(process.env.LEDGER_FAKE_DIR + "/twin.json", JSON.stringify([comment(60, m.claimBody(l.TAKEOVER_CLAIM, twin), "other-bot"), own]));
 fs.writeFileSync(process.env.LEDGER_FAKE_DIR + "/write-on-list", JSON.stringify({ n: 1, path: process.env.LEDGER_FAKE_DIR + "/comments.json", text: fs.readFileSync(process.env.LEDGER_FAKE_DIR + "/twin.json", "utf8") }));
@@ -307,7 +307,7 @@ return { other: readable(other), app: readable(app) };`,
     });
   });
 
-  it("does not weigh an authority-unverified app bot's claim against a trusted credential", async () => {
+  it("keeps an app bot's claim holding its key against a claim another credential posts", async () => {
     const forge = fakeForge(
       [forgeComment(50, claimText("clone-c", 3), "drive-app[bot]", "NONE")],
       { login: "drive-bot" },
@@ -315,14 +315,38 @@ return { other: readable(other), app: readable(app) };`,
     const out = await probe(
       forge,
       `const r = await m.post(pr, l.TAKEOVER_CLAIM, takeover("clone-b", 3), { self: "drive-bot", rule: fast });
-return { ...brief(r.value.standing.value), unverified: r.value.standing.value.listing.filter((c) => c.authorityUnverified === true).map((c) => c.id) };`,
+return brief(r.value.standing.value);`,
     );
     expect(out).toEqual({
-      verdict: "holds",
-      winner: 101,
+      verdict: "lost-to",
+      winner: 50,
       own: 101,
       reason: "",
-      unverified: [50],
+    });
+  });
+
+  it("lets a claim past the lapse window replace an app bot's claim", async () => {
+    const forge = fakeForge(
+      [
+        forgeComment(
+          50,
+          claimText("clone-c", 3, 60),
+          "drive-app[bot]",
+          "NONE",
+          isoFromMs(currentMs() - 60 * 60_000),
+        ),
+      ],
+      { login: "drive-bot" },
+    );
+    const out = await probe(
+      forge,
+      `const r = await m.post(pr, l.TAKEOVER_CLAIM, takeover("clone-b", 3), { self: "drive-bot", rule: fast });
+const lapsed = await m.check(pr, l.TAKEOVER_CLAIM, l.takeoverKey(3), r.value.id, { generation: 3, self: "drive-bot", rule: { ...fast, lapseMs: 30 * 60_000 } });
+return { posted: brief(r.value.standing.value), after: brief(lapsed.value) };`,
+    );
+    expect(out).toEqual({
+      posted: { verdict: "lost-to", winner: 50, own: 101, reason: "" },
+      after: { verdict: "holds", winner: 101, own: 101, reason: "" },
     });
   });
 
@@ -344,7 +368,7 @@ return brief(r.value);`,
     });
   });
 
-  it("does not weigh an authority-unverified app bot's one-key follow-up marker against a trusted credential", async () => {
+  it("keeps an app bot's one-key marker holding the follow-up against another credential", async () => {
     const forge = fakeForge(
       [forgeComment(50, manualMarker(false, POST), "drive-app[bot]", "NONE")],
       { login: "drive-bot" },
@@ -355,14 +379,14 @@ return brief(r.value);`,
 return brief(r.value.standing.value);`,
     );
     expect(out).toEqual({
-      verdict: "holds",
-      winner: 101,
+      verdict: "lost-to",
+      winner: 50,
       own: 101,
       reason: "",
     });
   });
 
-  it("does not weigh an authority-unverified app bot's finished one-key marker against a trusted credential", async () => {
+  it("keeps an app bot's finished one-key marker from being run again", async () => {
     const forge = fakeForge(
       [forgeComment(50, manualMarker(true, POST), "drive-app[bot]", "NONE")],
       { login: "drive-bot" },
@@ -373,8 +397,8 @@ return brief(r.value.standing.value);`,
 return brief(r.value.standing.value);`,
     );
     expect(out).toEqual({
-      verdict: "holds",
-      winner: 101,
+      verdict: "lost-to",
+      winner: 50,
       own: 101,
       reason: "",
     });
@@ -398,6 +422,37 @@ return r.ok ? { read: "ok" } : { code: r.failure.code, reason: r.failure.reason 
       code: "unreadable",
       reason:
         "a relevant claim author's repository permission could not be verified",
+    });
+  });
+
+  it("fails the read when a relevant claim's forge creation time cannot be read", async () => {
+    const forge = fakeForge(
+      [forgeComment(50, claimText("clone-c", 3), "other-bot", "MEMBER", "")],
+      { login: "drive-bot" },
+    );
+    const out = await probe(
+      forge,
+      `const r = await m.list(pr, l.TAKEOVER_CLAIM, "drive-bot");
+return r.ok ? { read: "ok" } : { code: r.failure.code, reason: r.failure.reason };`,
+    );
+    expect(out).toEqual({
+      code: "unreadable",
+      reason: "a relevant claim's forge creation time could not be read",
+    });
+  });
+
+  it("refuses to weigh a posted claim whose response names no readable creation time", async () => {
+    const forge = fakeForge([], { login: "drive-bot" });
+    writeFileSync(join(forge.dir, "post-no-created-at"), "");
+    const out = await probe(
+      forge,
+      `const r = await m.post(pr, l.TAKEOVER_CLAIM, takeover("clone-b", 3), { self: "drive-bot", rule: fast });
+return r.ok ? { read: "ok" } : { code: r.failure.code, reason: r.failure.reason };`,
+    );
+    expect(out).toEqual({
+      code: "no-comment-id",
+      reason:
+        "the forge answered the post without a usable comment creation time",
     });
   });
 
@@ -463,7 +518,7 @@ describe("re-checking a claim before an act, and withdrawing it", () => {
       `const draft = f.manualClaim(999, writer);
 const r = await m.post(pr, f.FOLLOWUP_CLAIM, draft, { self: "drive-bot", rule: fast });
 const before = await m.check(pr, f.FOLLOWUP_CLAIM, f.FOLLOWUP_KEY, r.value.id, { self: "drive-bot" });
-add({ id: 50, body: m.claimBody(f.FOLLOWUP_CLAIM, f.manualClaim(999, writer)), user: { login: "maintainer" }, author_association: "MEMBER" });
+add({ id: 50, body: m.claimBody(f.FOLLOWUP_CLAIM, f.manualClaim(999, writer)), user: { login: "maintainer" }, author_association: "MEMBER", created_at: at() });
 const after = await m.check(pr, f.FOLLOWUP_CLAIM, f.FOLLOWUP_KEY, r.value.id, { self: "drive-bot" });
 return { before: brief(before.value), after: brief(after.value) };`,
     );

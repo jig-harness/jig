@@ -21,7 +21,7 @@
  * which round of it. A claim in a form written before this one (no envelope,
  * or an older version of the kind) is read through its kind's `legacy` reader.
  *
- * One rule decides between claims: of the trusted claims on one key and
+ * One rule decides between claims: of the claims weighed on one key and
  * generation, the earliest comment (the lowest id) wins. A rule may name a
  * lapse window, past which a later claim on the same key and generation
  * replaces a winner whose owner never acted on it (the takeover's lease
@@ -31,11 +31,15 @@
  * has repository write access (`trusted-authors.ts`); any other is listed as
  * untrusted and ignored. A relevant claim whose author the read cannot settle
  * fails the read closed, since ignoring it could let a competing claim win
- * while its authority is unknown — except a GitHub App bot's, whose
- * permission no other credential can ever read: its claim stays listed with
- * its authority unverified (`trusted: false`, `authorityUnverified: true`) so
- * it never fails a later read of the pull request, and it is not weighed in
- * arbitration unless the caller's own login wrote it.
+ * while its authority is unknown — except a GitHub App bot's, whose permission
+ * no other credential can ever read: its claim is listed with its authority
+ * unverified and never fails a later read of the pull request, so the reader
+ * never acts on it as its own claim. It is weighed for every kind, a one-key
+ * kind's included (`weighedClaim`), so its record still holds the key and
+ * generation it names against a competing claim until the lapse window, a
+ * takeover past the wedged driver it replaces, or a person reconciles it. A
+ * claim whose forge creation time does not read is never weighed: the read
+ * fails closed rather than ordering it with an unusable time.
  *
  * The forge offers no conditional create for a comment, and its listing can
  * lag behind a post, so a claim is a post followed by a read-back. When the
@@ -63,7 +67,7 @@
 import { type Clock, systemClock } from "../../../../../plugin/shared/clock.ts";
 import { Defect } from "../../../../../plugin/shared/errors.ts";
 import { ghRepoEnvFor } from "../../../../../plugin/shared/gh-repo-env.ts";
-import { isRecord } from "../../../../../plugin/shared/guards.ts";
+import { isRecord, valueAt } from "../../../../../plugin/shared/guards.ts";
 import {
   failedBy,
   outboundOf,
@@ -75,6 +79,7 @@ import {
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
 import { ghCall } from "../../../../../plugin/shared/proc.ts";
+import { weighedClaim } from "./shared.ts";
 import {
   isAppBotLogin,
   isTrustedAuthor,
@@ -379,13 +384,16 @@ function lapsed(
 }
 
 /**
- * A listed comment as the rule weighs it, or `null` when it is not trusted
- * or does not claim anything it can weigh. Authority-unverified app-bot
- * comments stay listed without failing the read, and are never weighed unless
- * the caller's own login wrote them (`trusted: true`).
+ * A listed comment as the rule weighs it, or `null` when it does not claim
+ * anything it can weigh. A claim whose author's authority the read could not
+ * settle is weighed like a trusted one for every kind, a one-key kind's
+ * included: ignoring it would let a competing credential post and then act
+ * on the key and generation an app bot already holds, or run a follow-up
+ * beside the app's or again after it. A takeover past the lapse window and
+ * a person are how such a claim is reconciled.
  */
 function weighed(kind: ClaimKind, c: ListedClaim): Claim | null {
-  if (!c.trusted) return null;
+  if (!weighedClaim(c)) return null;
   const who = { id: c.id, login: c.login, createdAt: c.createdAt };
   if (c.record.ok) return { ...c.record.value, ...who };
   if (kind.onlyKey === undefined) return null;
@@ -444,6 +452,11 @@ async function gh(
 }
 
 const textOf = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** Whether `v` is a forge creation time the rule can order claims by. */
+function readableCreatedAt(v: unknown): v is string {
+  return typeof v === "string" && v !== "" && Number.isFinite(parseMs(v));
+}
 
 /** The login the forge names a comment's author by, or `""` when it names none. */
 function authorLogin(c: unknown): string {
@@ -562,19 +575,36 @@ export async function list(
   // An app bot's permission can never be read by a credential other than its
   // own, so failing on its claim would leave the pull request's claims
   // unreadable to every other credential for good. Its claim stays listed
-  // with its authority unverified, which counts for no reader.
+  // with its authority unverified, weighed for the key it names but never
+  // acted on as another reader's own.
+  const relevant = verified.filter(
+    (comment) =>
+      isRecord(comment) &&
+      readClaim(kind, textOf(comment.body), target) !== null,
+  );
   if (
-    verified.some(
+    relevant.some(
       (comment) =>
         isRecord(comment) &&
         comment.authorRepositoryWriter === null &&
-        readClaim(kind, textOf(comment.body), target) !== null &&
         !isAppBotLogin(authorLogin(comment)),
     )
   )
     return failed(
       "unreadable",
       "a relevant claim author's repository permission could not be verified",
+    );
+  // A claim with no readable creation time cannot be ordered against another:
+  // ignoring it would let a later claim win unseen, and ordering it as though
+  // its time were zero would let an abandoned winner hold the key forever.
+  if (
+    relevant.some(
+      (comment) => !readableCreatedAt(valueAt(comment, "created_at")),
+    )
+  )
+    return failed(
+      "unreadable",
+      "a relevant claim's forge creation time could not be read",
     );
   return ok(listedFrom(kind, verified, target, self));
 }
@@ -643,7 +673,8 @@ export async function readBack(
 
 /**
  * Why a post failed: `not-posted` when the forge refused it, `no-comment-id`
- * when it answered without naming the comment, which may then stand.
+ * when it answered without naming the comment or a readable creation time,
+ * so the comment may then stand but cannot be weighed.
  */
 export type PostCode = "not-posted" | "no-comment-id";
 
@@ -668,10 +699,15 @@ function postedComment(
       "no-comment-id",
       "the forge answered the post without a usable comment id",
     );
+  if (!readableCreatedAt(posted.created_at))
+    return failed(
+      "no-comment-id",
+      "the forge answered the post without a usable comment creation time",
+    );
   return ok({
     id,
     url: textOf(posted.html_url),
-    createdAt: textOf(posted.created_at),
+    createdAt: posted.created_at,
   });
 }
 

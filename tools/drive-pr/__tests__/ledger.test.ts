@@ -92,6 +92,7 @@ function comment(
     login: "maintainer",
     association: "MEMBER",
     authorRepositoryWriter: true,
+    createdAt: "2026-10-01T11:00:00Z",
     updatedAt: "2026-10-01T11:00:00Z",
     ...over,
   };
@@ -566,6 +567,30 @@ describe("takeover claims", () => {
 
   it("round-trips a claim", () => {
     expect(parseClaim(claimBody("clone-b", 4))?.clone).toBe("clone-b");
+  });
+
+  it("reads an app bot's takeover claim for another credential instead of failing the snapshot", () => {
+    const snap = snapshotFrom(
+      [
+        comment(150, claimBody("clone-b", 4), {
+          login: "drive-app[bot]",
+          association: "NONE",
+          authorRepositoryWriter: null,
+        }),
+      ],
+      "drive-bot",
+    );
+    expect(snap.unreadable).toEqual([]);
+    expect(snap.claims.map((c) => c.id)).toEqual([150]);
+  });
+
+  it("does not weigh a claim whose forge creation time cannot be read", () => {
+    const snap = snapshotFrom(
+      [comment(150, claimBody("clone-b", 4), { createdAt: "" })],
+      null,
+    );
+    expect(snap.claims).toEqual([]);
+    expect(snap.unreadableClaims.map((c) => c.id)).toEqual([150]);
   });
 
   it("counts only the earliest claim on a generation", () => {

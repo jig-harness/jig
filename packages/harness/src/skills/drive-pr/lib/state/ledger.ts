@@ -47,10 +47,12 @@ import {
   type Writer,
 } from "../../../../../../../plugin/shared/records/writer.ts";
 import {
+  isAppBotLogin,
   isTrustedAuthor,
   type VerifiedAuthor,
 } from "../../../../shared/trusted-authors.ts";
 import { matches } from "../../../../../../../plugin/shared/shapes.ts";
+import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { heldFromLedger } from "./ledger-held.ts";
 import { isOptionalTargetedChecks } from "./targeted-checks.ts";
 export { heldFromLedger } from "./ledger-held.ts";
@@ -650,6 +652,8 @@ export interface LedgerSnapshot {
   untrusted: ForgeComment[];
   /** Marker comments whose author's repository permission could not be read. */
   unreadable: ForgeComment[];
+  /** Claim comments whose forge creation time could not be read, so they cannot be ordered. */
+  unreadableClaims: ForgeComment[];
   /** Trusted, well-formed takeover claims, ascending by id. */
   claims: ClaimComment[];
   /** The highest generation among the trusted ledgers, `0` for none. */
@@ -673,8 +677,12 @@ function markerKind(
   const isLedger = opensWith(c.body, LEDGER_MARKER);
   const isClaim = opensWith(c.body, CLAIM_MARKER);
   if (!isLedger && !isClaim) return null;
-  if (c.authorRepositoryWriter === null) return "unreadable";
-  if (!isTrusted(c, selfLogin)) return "untrusted";
+  const appBot = isAppBotLogin(c.login);
+  // An app bot's permission can never be read, but its takeover claim is
+  // still weighed, so another credential reads it rather than failing the
+  // whole snapshot. Its ledger comment is not canonical: it is untrusted.
+  if (c.authorRepositoryWriter === null && !appBot) return "unreadable";
+  if (!isTrusted(c, selfLogin) && !(appBot && isClaim)) return "untrusted";
   return isClaim ? "claim" : "ledger";
 }
 
@@ -683,6 +691,7 @@ interface Sorted {
   malformed: ForgeComment[];
   untrusted: ForgeComment[];
   unreadable: ForgeComment[];
+  unreadableClaims: ForgeComment[];
   claims: ClaimComment[];
   maxGeneration: number;
 }
@@ -697,12 +706,14 @@ function sortComment(
   if (kind === "unreadable") into.unreadable.push(c);
   if (kind === "claim") {
     const claim = parseClaim(c.body);
-    if (claim !== null)
-      into.claims.push({
-        id: c.id,
-        ...(c.createdAt === undefined ? {} : { createdAt: c.createdAt }),
-        claim,
-      });
+    if (claim !== null) {
+      const createdAt = c.createdAt ?? "";
+      if (createdAt === "" || !Number.isFinite(parseMs(createdAt))) {
+        into.unreadableClaims.push(c);
+        return;
+      }
+      into.claims.push({ id: c.id, createdAt, claim });
+    }
   }
   if (kind !== "ledger") return;
   const parsed = parseLedger(c.body);
@@ -724,6 +735,7 @@ export function snapshotFrom(
     malformed: [],
     untrusted: [],
     unreadable: [],
+    unreadableClaims: [],
     claims: [],
     maxGeneration: 0,
   };
@@ -736,6 +748,7 @@ export function snapshotFrom(
     malformed: into.malformed,
     untrusted: into.untrusted,
     unreadable: into.unreadable,
+    unreadableClaims: into.unreadableClaims,
     claims: into.claims,
     maxGeneration: into.maxGeneration,
   };

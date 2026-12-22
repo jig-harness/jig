@@ -29,9 +29,10 @@ and is read by the claims' rule. A marker counts only from a trusted author:
 the reader's own forge login, or an author the forge vouches for as an
 author with verified repository write access. A GitHub App bot's marker is
 the exception: its permission cannot be read by any credential other than
-its own, so it stays listed with its authority unverified rather than failing
-the read, and is weighed only when the caller's own login wrote it. Of the
-trusted markers, the earlier comment wins, and the later run stops before it
+its own, so it never fails the read and is never the reader's own claim, but
+it is weighed for the one follow-up like a trusted marker, so no other
+credential runs a follow-up beside it or again after it. Of the markers the
+rule weighs, the earlier comment wins, and the later run stops before it
 acts (`followup marker` exits `3`). A pull request has one follow-up, so
 a marker whose record does not read still claims it, and holds
 against every later one until a person settles it, by marking it done or

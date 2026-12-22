@@ -192,7 +192,7 @@ const env = JSON.parse(process.env.DRIVE_PR_LEDGER_DRIVER);
 console.log("OWN " + env.claim?.id + " FLOOR " + env.floor);
 console.log("FIRST " + (await t.standDownOnNewerClaim("999")));
 const all = JSON.parse(fs.readFileSync(process.env.LEDGER_FAKE_DIR + "/comments.json", "utf8"));
-all.push({ id: 900, body: ${JSON.stringify(claim("clone-c", 2))}, user: { login: "other" }, author_association: "MEMBER", updated_at: "2026-10-01T12:00:00Z" });
+all.push({ id: 900, body: ${JSON.stringify(claim("clone-c", 2))}, user: { login: "other" }, author_association: "MEMBER", created_at: new Date().toISOString(), updated_at: "2026-10-01T12:00:00Z" });
 fs.writeFileSync(process.env.LEDGER_FAKE_DIR + "/comments.json", JSON.stringify(all));
 console.log("SECOND " + (await t.standDownOnNewerClaim("999")));`,
     );

@@ -47,7 +47,11 @@ describe("fetchAcceptedEpics", () => {
     issue: { identifier: epic },
     user: { id: "u1", guest: false, teams: { nodes: [{ key: "ENG" }] } },
   });
-  const run = (nodes: unknown[], fullByIssue?: Record<string, unknown[]>) =>
+  const run = (
+    nodes: unknown[],
+    fullByIssue?: Record<string, unknown[]>,
+    gaps: string[] = [],
+  ) =>
     fetchAcceptedEpics(
       port(async (query, vars) => {
         if (query.includes("TrackerComments(")) {
@@ -80,6 +84,7 @@ describe("fetchAcceptedEpics", () => {
       }),
       WIN,
       "epic",
+      gaps,
     );
 
   it("counts ACCEPT and ACCEPT-WITH-FOLLOWUPS, not REJECT", async () => {
@@ -163,7 +168,9 @@ describe("fetchAcceptedEpics", () => {
     };
     // commentsContaining("epic-acceptance-verdict") returns only `accept`,
     // while the issue's full comment history includes `removedMarker`.
-    const got = await run([accept], { "ENG-1": [accept, removedMarker] });
+    const got = await run([accept], {
+      "ENG-1": [accept, removedMarker],
+    });
     expect(got.size).toBe(0);
   });
 
@@ -177,6 +184,35 @@ describe("fetchAcceptedEpics", () => {
       "ENG-1": [editedOlderReject, accept],
     });
     expect(got.size).toBe(0);
+  });
+
+  it("reports a gap when an in-window ACCEPT was edited after the window end, instead of reading its current body as history", async () => {
+    const accept = {
+      ...comment("ENG-1", "ACCEPT", "2026-09-05T00:00:00Z"),
+      editedAt: "2026-09-20T00:00:00Z",
+    };
+    const gaps: string[] = [];
+    const got = await run([accept], { "ENG-1": [accept] }, gaps);
+    expect(got.size).toBe(0);
+    expect(gaps.join("\n")).toContain("edited at or after the window end");
+  });
+
+  it("reports a gap when a pre-window REJECT was edited after the window end, rather than letting the edit order it", async () => {
+    const accept = comment("ENG-1", "ACCEPT", "2026-09-05T00:00:00Z");
+    const editedOlderReject = {
+      ...comment("ENG-1", "REJECT", "2026-08-20T00:00:00Z"),
+      editedAt: "2026-09-20T00:00:00Z",
+    };
+    const gaps: string[] = [];
+    const got = await run(
+      [accept],
+      {
+        "ENG-1": [editedOlderReject, accept],
+      },
+      gaps,
+    );
+    expect(got.size).toBe(0);
+    expect(gaps.join("\n")).toContain("edited at or after the window end");
   });
 
   it("ignores verdict comments created after the window ends when verifying candidate epics", async () => {

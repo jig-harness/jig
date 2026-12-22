@@ -635,32 +635,43 @@ export async function fetchEpicActivity(
  * `win.untilMs` so an edited metadata-only comment (whose verdict line was
  * removed) or a pre-window verdict edited during the window still enters
  * ordering and cannot be hidden by the substring or `createdIn` filter.
+ *
+ * A comment edited at or after `win.untilMs` cannot be read back to the body
+ * it had inside the window: the tracker keeps no revision, and its current
+ * body may have been an accepting verdict then or a rejecting one now. Such
+ * an epic is recorded in `gaps` rather than guessed either way.
  */
 export async function fetchAcceptedEpics(
   tracker: Tracker,
   win: WindowSpec,
   epicLabel: string,
+  gaps: string[] = [],
 ): Promise<Set<string>> {
   const found = await tracker.commentsContaining({
     text: "epic-acceptance-verdict",
     issueLabel: epicLabel,
     createdIn: win,
   });
-  const byIssue = new Map<string, typeof found>();
-  for (const comment of found) {
-    const prior = byIssue.get(comment.issue);
-    if (prior === undefined) byIssue.set(comment.issue, [comment]);
-    else prior.push(comment);
-  }
+  const issues = new Set(found.map((comment) => comment.issue));
   const accepted = new Set<string>();
-  for (const [issue, comments] of byIssue) {
-    const initial = newestEpicVerdict(comments, issue);
-    if (initial !== "ACCEPT" && initial !== "ACCEPT-WITH-FOLLOWUPS") continue;
+  for (const issue of issues) {
     const { comments: all } = await tracker.issueComments(issue);
     const upToWindow = all.filter((comment) => {
       const createdMs = parseMs(comment.createdAt);
-      return !Number.isFinite(createdMs) || createdMs < win.untilMs;
+      return Number.isFinite(createdMs) && createdMs < win.untilMs;
     });
+    const editedAfterCutoff = upToWindow.filter((comment) => {
+      if (comment.editedAt === undefined || comment.editedAt === null)
+        return false;
+      const editedMs = parseMs(comment.editedAt);
+      return !Number.isFinite(editedMs) || editedMs >= win.untilMs;
+    });
+    if (editedAfterCutoff.length > 0) {
+      gaps.push(
+        `epic ${issue}: ${editedAfterCutoff.length} comment(s) edited at or after the window end, so its in-window acceptance cannot be reconstructed from the current bodies (comment ids ${editedAfterCutoff.map((comment) => comment.id ?? "without id").join(", ")})`,
+      );
+      continue;
+    }
     const verdict = newestEpicVerdict(upToWindow, issue);
     if (verdict === "ACCEPT" || verdict === "ACCEPT-WITH-FOLLOWUPS")
       accepted.add(issue);

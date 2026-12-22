@@ -30,6 +30,7 @@ import {
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import { localWriter } from "../../../../../../../plugin/shared/records/writer.ts";
+import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { ghObservedSlurp } from "../gh-conditional.ts";
 import {
   CLAIM_MARKER,
@@ -262,6 +263,10 @@ export async function readCompleteLedgerSnapshot(
 export const AUTHOR_PERMISSION_UNREAD =
   "a ledger author permission could not be read";
 
+/** How a snapshot read begins its reason when a claim's forge creation time could not be read. */
+export const CLAIM_TIME_UNREAD =
+  "a takeover claim's comment creation time could not be read";
+
 function snapshotFromComments(
   comments: ForgeComment[] | string,
   selfLogin: string | null,
@@ -271,6 +276,8 @@ function snapshotFromComments(
   const snapshot = snapshotFrom(comments, selfLogin);
   if (snapshot.unreadable.length > 0)
     return `${AUTHOR_PERMISSION_UNREAD} (comment ids ${snapshot.unreadable.map((comment) => comment.id).join(", ")})`;
+  if (snapshot.unreadableClaims.length > 0)
+    return `${CLAIM_TIME_UNREAD} (comment ids ${snapshot.unreadableClaims.map((comment) => comment.id).join(", ")})`;
   return snapshot;
 }
 
@@ -285,13 +292,15 @@ async function postComment(
   );
   if (!r.ok) return r.why;
   const posted = json(r.stdout, "the posted comment");
-  return isRecord(posted) && typeof posted.id === "number"
-    ? {
-        id: posted.id,
-        createdAt:
-          typeof posted.created_at === "string" ? posted.created_at : "",
-      }
-    : "the forge answered the post without a comment id";
+  if (!isRecord(posted) || typeof posted.id !== "number")
+    return "the forge answered the post without a comment id";
+  if (
+    typeof posted.created_at !== "string" ||
+    posted.created_at === "" ||
+    !Number.isFinite(parseMs(posted.created_at))
+  )
+    return "the forge answered the post without a usable comment creation time";
+  return { id: posted.id, createdAt: posted.created_at };
 }
 
 async function patchComment(id: number, body: string): Promise<string> {

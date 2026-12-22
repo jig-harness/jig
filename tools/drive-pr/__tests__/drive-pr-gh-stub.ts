@@ -640,10 +640,10 @@ if [ "$has_input" -eq 1 ]; then
     *"**Safe to merge from the driver"*|*"<!-- drive-pr-takeover-claim -->"*)
       if printf '%s' "$input" | jq -e '.body | (startswith("**Safe to merge from the driver") or startswith("<!-- drive-pr-takeover-claim -->"))' >/dev/null 2>&1; then
         printf '%s' "$input" | jq -c --argjson id "$id" \\
-          '{id: $id, body: .body, user: {login: "drive-user"}, author_association: "OWNER"}' >> "$F/accepted.jsonl"
+          '{id: $id, body: .body, user: {login: "drive-user"}, author_association: "OWNER", created_at: (now | todate)}' >> "$F/accepted.jsonl"
       fi ;;
   esac
-  out="{\\"id\\":$id,\\"html_url\\":\\"https://example.invalid/posted/$id\\"}"
+  out="{\\"id\\":$id,\\"html_url\\":\\"https://example.invalid/posted/$id\\",\\"created_at\\":\\"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\\"}"
   if [ -n "$filter" ]; then printf '%s' "$out" | jq -r "$filter"; else printf '%s' "$out"; fi
   exit 0
 fi
