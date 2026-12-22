@@ -1,8 +1,7 @@
 // Scope: cache-safe service worker for Jig Relay (`GET /sw.js`).
 //
-// Caches only explicitly allowlisted icons and immutable content-hashed static
-// assets keyed by build digest; leaves the page, unhashed bundles, manifests,
-// API calls, feeds and credentials strictly on the network; shows a plain 503
+// Installs the public dashboard build and allowlisted static assets.
+// Leaves API calls, feeds and credentials on the network; shows a plain 503
 // offline page when the Hub is unreachable; purges all caches on
 // `JIG_SW_CLEAR_CACHE`; and handles Web Push notices and read-only click
 // navigation strictly within this dashboard's origin.
@@ -14,16 +13,28 @@ import {
 import { applyAppBadge, type AppBadgeHost } from "./ready-badge.ts";
 import {
   CLEAR_CACHE_MESSAGE,
+  HUB_UNREACHABLE_HTML,
+  isRelayBuildCache,
   isRelayCacheName,
   OFFLINE_NAVIGATION_HTML,
   resolvePushClickUrl,
+  SERVICE_WORKER_OFF_HEADER,
   STATIC_ICON_PATHS,
   shouldCacheAsset,
   shouldServeOfflineNavigation,
   shouldStoreResponse,
 } from "./sw-policy.ts";
+import {
+  DeviceStorageRefused,
+  installShell,
+  savedAsset,
+  savedShell,
+  shellAsset,
+  type ShellFiles,
+} from "./sw-shell.ts";
 
 declare const __JIG_SW_CACHE_NAME__: string | undefined;
+declare const __JIG_SW_SHELL_FILES__: ShellFiles | undefined;
 
 interface CacheLike {
   put(request: Request | string, response: Response): Promise<void>;
@@ -46,6 +57,7 @@ interface ExtendableEventLike {
 
 interface FetchEventLike extends ExtendableEventLike {
   readonly request: Request;
+  readonly resultingClientId?: string;
   respondWith(response: Response | Promise<Response>): void;
 }
 
@@ -87,6 +99,7 @@ interface WindowClientLike {
 
 interface ClientsLike {
   claim(): Promise<void>;
+  get?(id: string): Promise<WindowClientLike | undefined>;
   matchAll?(options?: {
     readonly type?: string;
     readonly includeUncontrolled?: boolean;
@@ -95,6 +108,7 @@ interface ClientsLike {
 }
 
 interface RegistrationLike {
+  unregister?(): Promise<boolean>;
   showNotification(
     title: string,
     options?: NotificationOptionsLike,
@@ -131,19 +145,22 @@ export interface WorkerGlobalLike {
   ): void;
 }
 
-function offlineNavigationResponse(): Response {
-  return new Response(OFFLINE_NAVIGATION_HTML, {
-    status: 503,
-    statusText: "Service Unavailable",
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy":
-        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+function offlineNavigationResponse(frontAnswered: boolean): Response {
+  return new Response(
+    frontAnswered ? HUB_UNREACHABLE_HTML : OFFLINE_NAVIGATION_HTML,
+    {
+      status: 503,
+      statusText: "Service Unavailable",
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy":
+          "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      },
     },
-  });
+  );
 }
 
 async function precacheStaticIcons(
@@ -177,13 +194,19 @@ async function precacheStaticIcons(
 
 async function deleteCaches(
   worker: WorkerGlobalLike,
-  keep?: string,
+  keep: readonly string[] = [],
+  keepBuilds = false,
 ): Promise<void> {
   try {
     const names = await worker.caches.keys();
     await Promise.all(
       names
-        .filter((name) => isRelayCacheName(name) && name !== keep)
+        .filter(
+          (name) =>
+            isRelayCacheName(name) &&
+            !keep.includes(name) &&
+            !(keepBuilds && isRelayBuildCache(name)),
+        )
         .map((name) => worker.caches.delete(name)),
     );
   } catch {
@@ -224,10 +247,10 @@ async function navigateOnlineOrOffline(
   try {
     const response = await worker.fetch(request);
     return shouldServeOfflineNavigation(response)
-      ? offlineNavigationResponse()
+      ? offlineNavigationResponse(true)
       : response;
   } catch {
-    return offlineNavigationResponse();
+    return offlineNavigationResponse(false);
   }
 }
 
@@ -374,34 +397,44 @@ async function handleNotificationClick(
 export function attachServiceWorker(
   worker: WorkerGlobalLike,
   cacheName: string,
+  files?: ShellFiles,
 ): void {
   worker.addEventListener("install", (event) => {
     event.waitUntil(
-      precacheStaticIcons(worker, cacheName).then(() => worker.skipWaiting()),
+      (files
+        ? installBuild(worker, cacheName, files)
+        : precacheStaticIcons(worker, cacheName)
+      ).then(() => worker.skipWaiting()),
     );
   });
 
   worker.addEventListener("activate", (event) => {
-    event.waitUntil(
-      deleteCaches(worker, cacheName).then(() => worker.clients.claim()),
-    );
+    event.waitUntil(activate(worker, cacheName, files !== undefined));
   });
 
   worker.addEventListener("fetch", (event) => {
-    let url: URL;
-    try {
-      url = new URL(event.request.url);
-    } catch {
+    const url = new URL(event.request.url);
+    if (url.origin !== worker.location.origin || event.request.method !== "GET")
+      return;
+    if (event.request.mode === "navigate") {
+      navigate(worker, event, url, files ? cacheName : undefined);
       return;
     }
-    if (shouldCacheAsset(url, event.request.method, worker.location.origin)) {
+    const build = shellAsset(url);
+    if (files && build) {
+      event.respondWith(
+        savedAsset(worker, event.request, build, cacheName, files),
+      );
+      return;
+    }
+    if (
+      !files &&
+      shouldCacheAsset(url, event.request.method, worker.location.origin)
+    ) {
       event.respondWith(
         serveStaticAsset(worker, cacheName, event.request, url),
       );
       return;
-    }
-    if (event.request.mode === "navigate" && event.request.method === "GET") {
-      event.respondWith(navigateOnlineOrOffline(worker, event.request));
     }
   });
 
@@ -411,7 +444,7 @@ export function attachServiceWorker(
       event.data !== null &&
       (event.data as { type?: unknown }).type === CLEAR_CACHE_MESSAGE
     ) {
-      event.waitUntil(deleteCaches(worker));
+      event.waitUntil(deleteCaches(worker, [], true));
     }
   });
 
@@ -422,6 +455,102 @@ export function attachServiceWorker(
   worker.addEventListener("notificationclick", (event) => {
     event.waitUntil(handleNotificationClick(worker, event));
   });
+}
+
+/** A device with no room for the new build must not stay on the old one: with
+ * no build kept, the next opening takes the page from the Hub. */
+async function installBuild(
+  worker: WorkerGlobalLike,
+  build: string,
+  files: ShellFiles,
+): Promise<void> {
+  try {
+    await installShell(worker, build, files);
+  } catch (error) {
+    if (error instanceof DeviceStorageRefused) await deleteCaches(worker);
+    throw error;
+  }
+}
+
+function navigate(
+  worker: WorkerGlobalLike,
+  event: FetchEventLike,
+  url: URL,
+  build?: string,
+) {
+  if (url.searchParams.has("token")) return;
+  const cached = build && isDashboardPage(url);
+  if (cached)
+    event.waitUntil(
+      checkRecovery(worker, event.resultingClientId).catch(() => undefined),
+    );
+  event.respondWith(
+    openNavigation(worker, event.request, cached ? build : undefined),
+  );
+}
+
+function isDashboardPage(url: URL): boolean {
+  return (
+    !url.search && (url.pathname === "/" || url.pathname === "/relay.html")
+  );
+}
+
+/** Recovery needs only the server's answer, even with no working page script
+ * and no successful browser worker update. A server that has no worker (an
+ * older Hub or front) switches it off too: the browser alone would keep it.
+ * The cached navigation keeps going. */
+async function checkRecovery(
+  worker: WorkerGlobalLike,
+  id: string | undefined,
+): Promise<void> {
+  const registration = worker.registration;
+  if (!registration?.unregister) return;
+  const response = await worker.fetch(
+    new Request(new URL("/sw.js", worker.location.origin), {
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "error",
+      signal: AbortSignal.timeout(6_000),
+    }),
+  );
+  const disabled =
+    response.status === 404 ||
+    (response.ok && response.headers.get(SERVICE_WORKER_OFF_HEADER) === "off");
+  await response.body?.cancel();
+  if (!disabled) return;
+  // A browser that names no page opens the network's one the next time.
+  const page = id ? await worker.clients.get?.(id) : undefined;
+  await deleteCaches(worker);
+  await registration.unregister();
+  if (!page || !sameOriginClient(page, worker.location.origin)) return;
+  if (isDashboardPage(new URL(page.url))) await page.navigate?.(page.url);
+}
+
+async function activate(
+  worker: WorkerGlobalLike,
+  cacheName: string,
+  shell: boolean,
+) {
+  const names = shell ? await worker.caches.keys().catch(() => []) : [];
+  // A page handed out just before activation may still be loading its files.
+  const candidates = names.filter(
+    (name) => isRelayBuildCache(name) && name !== cacheName,
+  );
+  const complete = await Promise.all(
+    candidates.map((name) => savedShell(worker, name)),
+  );
+  const prior = candidates[complete.findLastIndex(Boolean)];
+  await deleteCaches(worker, prior ? [cacheName, prior] : [cacheName]);
+  await worker.clients.claim();
+}
+
+async function openNavigation(
+  worker: WorkerGlobalLike,
+  request: Request,
+  build?: string,
+) {
+  const page = build ? await savedShell(worker, build) : undefined;
+  return page ?? navigateOnlineOrOffline(worker, request);
 }
 
 // Read members of `self` by literal name so the artifact static check never
@@ -452,5 +581,8 @@ if (
         self.addEventListener(type, listener as EventListener),
     },
     cacheName,
+    typeof __JIG_SW_SHELL_FILES__ === "undefined"
+      ? undefined
+      : __JIG_SW_SHELL_FILES__,
   );
 }

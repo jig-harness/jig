@@ -38,7 +38,7 @@ required for Hub 1.0.
 | Single dashboard codebase | `packages/app` is plain TypeScript and CSS (no React, Base UI, Tailwind CSS or TanStack Router/Query/Table/Virtual), built by `tools/packages/build-package.ts` into a digested, flat artifact loaded by `packages/hub/src/program/artifacts.ts`. The same responsive views serve desktop and phone widths. (The earlier [Relay prototype](prototypes/relay-dashboard/README.md) remains design reference only.) |
 | Same-origin authentication and [CSRF](../GLOSSARY.md#csrf) | Runs on `dashboardOrigin`, preserving exact `Origin` matching and `X-Jig-Csrf` synchronizer tokens on every state-changing `POST /feed/*`. Today (`authMode: "front"`), `packages/front` verifies the caller on the private network (via Tailscale Serve's `Tailscale-User-Login` header over a private Unix socket, or Tailscale peer lookup under an owner's own HTTPS domain) and forwards `X-Jig-Front-Secret` and `X-Jig-Viewer` to the Hub's loopback `feed` listener ([packages/front/README.md](../packages/front/README.md)). Once hub-native auth lands (`authMode: "hub"` or `"both"`), the same shell runs on the `auth` listener with `__Host-jig_session` cookies, OIDC and GitHub OAuth redirects ([listener matrix](hub-protocol/README.md#four-listener-topology)). |
 | Browser-local GitHub credentials | Personal GitHub credentials live only in the browser's `CredentialVault` (`localStorage`, optionally encrypted under [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md) local unlock) and go straight to `https://api.github.com`. On desktop, `packages/front` can optionally proxy the GitHub App device flow (`/github/app`, `/github/device/code`, `/github/access-token`) while keeping no tokens; on phones, ADR-0023 keeps merge-capable credentials off the device, so phones use a pasted fine-grained token without repository contents access ([ADR-0019 v1.4](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md#2026-12-21--sign-in-through-the-hubs-github-app-v14)). Neither the Hub nor any host holds the viewer's personal GitHub token. |
-| Zero UI version skew | Every Hub release loads its digested `packages/app` artifact and serves `/relay.html`, `/relay.js` and `/styles.css` with `Cache-Control: no-store`. The next load after an upgrade uses the new release with no stuck old page. |
+| One dashboard build per page | Each release identifies the public files of its dashboard. A return from the device opens a complete installed build while the browser checks for an update. |
 | Self-hosted notifications without a central relay | Designed below: each Hub generates its own [VAPID (Voluntary Application Server Identification)](../GLOSSARY.md#vapid-voluntary-application-server-identification) key pair and delivers Web Push directly to browser push services (Apple, Google, Mozilla). |
 | Per-instance isolation | Each Hub origin installs as its own home-screen icon and browser storage scope, matching the Hub's prohibition against cross-instance session reuse ([hub-interfaces.md](hub-interfaces.md#who-can-do-what)). |
 
@@ -94,40 +94,37 @@ The worker (`packages/app/src/sw-policy.ts`, `packages/app/src/sw.ts`) obeys
 strict safety invariants so it can never make upgrades, security or live feeds
 worse:
 
-1. **Icons and immutable content-hashed static files only.** Cache Storage
-   holds only the explicit icon allowlist (`/apple-touch-icon.png`,
-   `/favicon.svg`, `/icon-192.png`, `/icon-512.png`, `/icon-maskable-512.png`,
-   served with `Cache-Control: private, max-age=3600` and
-   `X-Jig-Cacheable: static`) and any future content-hashed immutable static
-   assets under `/assets/` whose response carries both `X-Jig-Cacheable: static`
-   and `immutable`. Cache names embed a deterministic build digest under the
-   `jig-relay-` prefix; on `activate`, every older `jig-relay-` bucket is
-   deleted without touching other apps' caches on the same origin. Cache
-   Storage errors fall back to the network response cleanly.
-2. **Never cache the page, unhashed bundles, API answers, feeds or credentials.**
-   `/`, `/relay.html`, `/relay.js`, `/styles.css`, `/manrope.ttf`,
-   `/license.third-party.txt`, `/manifest.webmanifest`, `/sw.js`, `/feed/*`,
-   `/github/*`, `/auth/*`, `/v1/*`, `/webhooks/*`, `/mcp`, `/ready`, `/health`,
-   any non-`GET` request, any URL with query parameters, any cross-origin
-   request, any `Cache-Control: no-store` response, and any response lacking
-   the server-controlled `X-Jig-Cacheable: static` header are never cached.
-   Non-navigation dynamic requests are not intercepted by `fetch`, so 30-second
-   [long poll](../GLOSSARY.md#long-poll) feeds (`POST /feed/changes`) and
-   GitHub requests never contend with the worker.
-3. **Next load uses the new Hub release.** Because HTML, JavaScript and CSS are never
-   cached by the worker and are served with `Cache-Control: no-store`, the
-   very next load after a Hub release runs the new page and bundles
-   immediately. On `version-incompatible`, Relay purges its Cache Storage
-   buckets and asks the browser to check `/sw.js` for updates right away.
+1. **A complete public build.** The worker fetches an explicit list of
+   installed files without browser credentials and with integrity values
+   computed by the build. The Hub opts those files into Cache Storage and
+   the worker stores only the public response headers used to serve them.
+   It stores the page last. The saved page addresses the script, stylesheet
+   and other files by that build's cache name. If a necessary file is missing,
+   the worker falls back to the network. The network page checks the
+   integrity of its script and stylesheet as well.
+2. **Viewer data stays in the page.** The worker leaves auth routes, API
+   requests, feeds and writes on the network. A navigation with a query
+   token bypasses the fetch handler and never registers the worker.
+3. **Updates arrive on opening Relay.** A device copy opens at once. The
+   browser checks for an update and activates it after the complete new
+   build is present. A page opened during the update can switch to that
+   build. The preceding build's files cover a navigation that was still
+   loading at activation. A page that a phone kept in memory asks for an
+   update when a person comes back to it after an hour, and reloads unless
+   something is being written or decided there. When the device has no room
+   for a new build, the worker drops the old one, so that the page comes
+   from the Hub again. On `version-incompatible`, Relay purges its
+   transient cache and asks the browser to check for an update.
 4. **Server-side permanent kill switch.** Setting `"serviceWorker": false` in
    `hub.json` causes the Hub to answer `GET /sw.js` with
    `X-Jig-Service-Worker: off` and a tiny self-unregistering worker (no
    `fetch` handler) that calls `skipWaiting()`, deletes every `jig-relay-`
    Cache Storage bucket and calls `registration.unregister()`. New pages see
-   the header and skip registration; browsers with an earlier Relay worker
-   unregister `/sw.js` and clear `jig-relay-` caches on the next load without
-   affecting other workers or caches on the same origin. The page works
-   identically without a worker.
+   the header and skip registration. The active worker also checks this
+   header when it starts a page from the device, and takes a `404` for
+   `/sw.js` (an older Hub or front) as the same answer. The switch clears Relay's
+   caches, unregisters the worker and reopens the dashboard even when its
+   script cannot run.
 5. **Backward and forward compatibility.** The Hub and `packages/app` ship
    together as one digested release set (an older Hub binary verifies only the
    pre-PWA artifact layout, so upgrade Hub and app together). Across a browser
@@ -137,21 +134,20 @@ worse:
    example after a rollback) or behind an older `packages/front` receives `404`
    for `/sw.js`, skips worker registration silently, and keeps working
    identically.
-6. **Plain offline navigation page.** When a `GET` navigation request fails
-   because the network is down or the front/proxy answers `502`/`503`/`504`
-   with a non-HTML body (Hub unreachable), the worker returns a minimal static
-   `503` offline page (`Cache-Control: no-store`, strict CSP, Reload link).
-   Authenticated refusals (`401`, `403`, `421`) and auth redirects pass
-   through untouched. Never serve stale authenticated HTML or cached work rows
-   as live state.
+6. **Opening without a build on the device.** A failed connection and
+   a front response of `502`, `503` or `504` give different messages.
+   With a worker installed, the fallback tries the navigation again
+   automatically. On a first visit that reaches the front, the front
+   asks the browser to retry the page after a `502` or `504`.
+   Authentication refusals and redirects from the network pass through.
 7. **The last list is kept apart from the worker.** The page, not the worker,
    keeps its last confirmed view in IndexedDB
    ([ADR-0016 v1.15](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--the-dashboard-keeps-its-last-list-on-the-device-v115)),
    checks it against the contract it was built with before showing it, and
    shows it only as of its time. An older or newer worker never reads it.
-8. **Immediate cache purge on scope change or revocation.** `relay.ts` posts
-   `JIG_SW_CLEAR_CACHE` to the active worker and deletes `window.caches`
-   whenever `scopeEpoch` advances or viewer access becomes `unavailable`.
+8. **Immediate purge on scope change or revocation.** The page drops the
+   affected view in IndexedDB and clears transient Relay caches. The public
+   build stays available so the phone can open the dashboard again.
 
 ### Web Push notifications in Hub 1.0 (built)
 

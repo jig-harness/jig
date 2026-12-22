@@ -4,8 +4,10 @@ import {
   CLEAR_CACHE_MESSAGE,
   SERVICE_WORKER_OFF_HEADER,
   canRegisterServiceWorker,
+  isRelayBuildCache,
   isRelayCacheName,
 } from "./sw-policy.ts";
+import { deviceNow } from "./wall-time.ts";
 
 interface ServiceWorkerLike {
   readonly scriptURL?: string;
@@ -54,11 +56,17 @@ function isRelayRegistration(
 
 async function clearBuckets(
   caches: CacheStorageClearLike | undefined,
+  keepBuilds = false,
 ): Promise<void> {
   if (!caches) return;
   const names = await caches.keys();
   await Promise.all(
-    names.filter(isRelayCacheName).map((name) => caches.delete(name)),
+    names
+      .filter(
+        (name) =>
+          isRelayCacheName(name) && !(keepBuilds && isRelayBuildCache(name)),
+      )
+      .map((name) => caches.delete(name)),
   );
 }
 
@@ -102,6 +110,49 @@ export async function syncServiceWorker(
     .catch(() => undefined);
 }
 
+/** A home-screen page can stay in memory for days without a new opening. */
+const LONG_ABSENCE_MS = 60 * 60_000;
+const ADOPT_MS = 10_000;
+
+const WRITTEN_IN = "textarea, input:not([type=checkbox], [type=radio])";
+
+/** Whether a reload would lose what a person is writing or deciding. */
+export function busyHere(page: Pick<Document, "querySelectorAll">): boolean {
+  if (page.querySelectorAll("dialog[open]").length > 0) return true;
+  return [
+    ...page.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      WRITTEN_IN,
+    ),
+  ].some(({ value, defaultValue }) => value !== defaultValue);
+}
+
+/** Reloads a page whose worker was replaced by a newer release, for a short
+ * while after it opened from the device or after a person came back to it.
+ * Otherwise the release waits for the next opening. */
+function adoptReleases(fromDevice: boolean): void {
+  const container = navigator.serviceWorker;
+  let own = container.controller;
+  let adoptUntilMs = fromDevice ? deviceNow() + ADOPT_MS : 0;
+  let hiddenAtMs = deviceNow();
+  const adopt = () => {
+    // A first worker came with the page it takes over.
+    own ??= container.controller;
+    if (container.controller === own || deviceNow() > adoptUntilMs) return;
+    if (!busyHere(document)) location.reload();
+  };
+  container.addEventListener("controllerchange", adopt);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      hiddenAtMs = deviceNow();
+      return;
+    }
+    if (deviceNow() - hiddenAtMs < LONG_ABSENCE_MS) return;
+    adoptUntilMs = deviceNow() + ADOPT_MS;
+    adopt();
+    void updateDashboardServiceWorker();
+  });
+}
+
 /** Syncs `/sw.js` once when the page runs in a tokenless secure context. */
 export function registerDashboardServiceWorker(): void {
   if (typeof window === "undefined" || typeof navigator === "undefined") return;
@@ -114,6 +165,7 @@ export function registerDashboardServiceWorker(): void {
   ) {
     return;
   }
+  adoptReleases(document.documentElement.hasAttribute("data-device-build"));
   const run = () => {
     void syncServiceWorker({
       fetch: (url, init) => fetch(url, init),
@@ -139,8 +191,8 @@ export async function updateDashboardServiceWorker(): Promise<void> {
 }
 
 /**
- * Purges every Cache Storage bucket owned by this origin and notifies the
- * active service worker, for logout, scope change or revocation handling.
+ * Clears transient Relay caches on logout, scope change or revocation.
+ * The verified public build can still open on the phone.
  */
 export async function clearDashboardServiceWorkerCache(): Promise<void> {
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
@@ -149,6 +201,6 @@ export async function clearDashboardServiceWorkerCache(): Promise<void> {
     });
   }
   if (typeof caches !== "undefined") {
-    await clearBuckets(caches).catch(() => undefined);
+    await clearBuckets(caches, true).catch(() => undefined);
   }
 }

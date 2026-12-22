@@ -157,6 +157,8 @@ export class LiveViewer {
   /** Follows the feed, or stops. Said again of a page that already follows it,
    * it tries at once instead of after the wait that follows a failure. */
   setActive(active: boolean): void {
+    // The device view can start while the browser is still off the network.
+    if (!this.#view && !this.#authority) this.#restoring ??= this.#restore();
     if (active) {
       if (this.#loop && !this.#loop.signal.aborted) {
         this.#nudge.abort();
@@ -615,7 +617,6 @@ export class LiveViewer {
     this.#current = false;
     this.#problem = problem;
     this.#diagnostic = undefined;
-    if (!this.#view && !this.#authority) this.#restoring ??= this.#restore();
     this.#emit();
     void this.#follow(connection.signal, waitMs).catch((error: unknown) => {
       if (connection.signal.aborted) return;
@@ -671,6 +672,8 @@ export class LiveViewer {
       // With hello answered, the grant the Hub named decides.
       if (this.#authority) return;
       this.#forget();
+      this.#problem =
+        "The saved sign-in has ended. Sign in at your access gateway.";
       this.#emit();
     });
     this.#healthSeq = kept.view.streamSeq;
@@ -953,12 +956,14 @@ export class LiveViewer {
     const busy = busyText.get(code);
     this.#current = false;
     this.#phase = unavailable ? "unavailable" : busy ? "busy" : "offline";
+    const notice = unavailable
+      ? "Hub access unavailable."
+      : "Hub connection interrupted.";
     this.#problem = diagnostic(
       error,
-      busy ??
-        (unavailable
-          ? "Hub access unavailable."
-          : "Hub connection interrupted."),
+      code === "unauthorized"
+        ? "Sign in at your access gateway."
+        : (busy ?? notice),
     );
     this.#diagnostic = diagnosticDetail(error);
     this.#emit();

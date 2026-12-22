@@ -48,7 +48,16 @@ const KILL_SWITCH_WORKER = Buffer.from(
     "    self.caches.keys()",
     '      .then((names) => Promise.all(names.filter((name) => name.startsWith("jig-relay-")).map((name) => self.caches.delete(name))))',
     "      .catch(() => undefined)",
-    "      .then(() => self.registration.unregister())",
+    "      .then(() => self.clients.claim())",
+    "      .then(async () => {",
+    '        const pages = await self.clients.matchAll({ type: "window" });',
+    "        await self.registration.unregister();",
+    "        await Promise.allSettled(pages.map((page) => {",
+    "          const url = new URL(page.url);",
+    '          if (!url.search && (url.pathname === "/" || url.pathname === "/relay.html"))',
+    "            return page.navigate(page.url);",
+    "        }));",
+    "      })",
     "  );",
     "});",
     "",
@@ -121,6 +130,7 @@ function assetReply(
   context: DispatchContext,
   relay: NonNullable<HubOptions["relay"]>,
   asset: string,
+  shell: boolean,
 ): ReplyFrame | undefined {
   if (asset === "/sw.js" && !context.serviceWorker) {
     return frame(200, workerSpec, KILL_SWITCH_WORKER, {
@@ -132,7 +142,13 @@ function assetReply(
   return spec && data
     ? frame(
         200,
-        spec,
+        shell && asset !== "/sw.js"
+          ? {
+              ...spec,
+              cacheControl: "private, no-cache",
+              extraHeaders: { "X-Jig-Cacheable": "static" },
+            }
+          : spec,
         Buffer.from(data.buffer, data.byteOffset, data.byteLength),
       )
     : undefined;
@@ -143,6 +159,7 @@ function viewerAsset(
   listener: HubListener,
   relay: NonNullable<HubOptions["relay"]>,
   { authority, path }: ReturnType<typeof readTarget>,
+  shell: boolean,
 ) {
   const viewer = context.authMode === "front" ? "feed" : "auth";
   if (
@@ -152,7 +169,7 @@ function viewerAsset(
     authority.toLowerCase() !== new URL(context.dashboardOrigin).host
   )
     return;
-  return assetReply(context, relay, path === "/" ? "/relay.html" : path);
+  return assetReply(context, relay, path === "/" ? "/relay.html" : path, shell);
 }
 
 /** Only installed browser files and a local probe bypass protocol dispatch. */
@@ -174,7 +191,13 @@ export async function relayFrame(
       return;
     if (listener === "feed" && target.path === "/ready" && !target.query)
       return await readiness(context, request.socket.remoteAddress);
-    return viewerAsset(context, listener, relay, target);
+    return viewerAsset(
+      context,
+      listener,
+      relay,
+      target,
+      headers.get("x-jig-relay-shell") === "1",
+    );
   } catch (error) {
     // Let normal dispatch frame the protocol refusal.
     if (!(error instanceof RequestRefusal)) throw error;

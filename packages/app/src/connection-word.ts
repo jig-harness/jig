@@ -84,7 +84,7 @@ export class ConnectionWord {
     const at = hasRows ? confirmedAtMs : undefined;
     const age = at === undefined ? "" : `as of ${moment(at, this.#now())}`;
     if (left > 0) {
-      this.#timer = setTimeout(this.#due, left);
+      this.#timer = setTimeout(this.#due, Math.ceil(left));
       return { text: age, mark: "quiet" };
     }
     return {

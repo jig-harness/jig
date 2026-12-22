@@ -1,7 +1,7 @@
 // Scope: the trusted front before a whole Hub and as an installed program:
 // who it takes a person's name from, what it keeps from the Hub, and that a
 // write through it still needs the page's origin and token.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   mkdirSync,
@@ -367,6 +367,28 @@ test("a Hub that is down gives a short answer", async () => {
   ]);
 });
 
+test("the first dashboard visit retries a front failure and logs only its path", async () => {
+  using scratch = enrollmentScratch();
+  const hub = await scriptedHub(() => undefined);
+  hub[Symbol.dispose]();
+  using front = await openFront(scratch, hub.origin);
+  using log = spyOn(console, "info").mockImplementation(() => undefined);
+  const reply = await front.get("/relay.html?token=never-log-this", {
+    ...asAlice,
+    "Sec-Fetch-Mode": "navigate",
+  });
+  expect(reply.status).toBe(502);
+  expect(reply.headers.get("refresh")).toBe("3");
+  expect(await reply.text()).toContain("The Hub does not answer.");
+  expect(log.mock.calls).toEqual([
+    [
+      expect.stringMatching(
+        /^\d{4}-\d\d-\d\dT\S+Z dashboard 502 \/relay\.html \d+ms$/,
+      ),
+    ],
+  ]);
+});
+
 const FRONT_PAGE_TIMEOUT_MS = 5_000;
 
 test(
@@ -375,9 +397,14 @@ test(
     using scratch = enrollmentScratch();
     const closed = Promise.withResolvers<string>();
     using hub = await scriptedHub((_, reply) => {
-      reply.on("close", () => closed.resolve("closed"));
+      const slow = setTimeout(() => reply.end("Dashboard"), 7_000);
+      reply.on("close", () => {
+        clearTimeout(slow);
+        closed.resolve("closed");
+      });
     });
     using front = await openFront(scratch, hub.origin);
+    using log = spyOn(console, "info").mockImplementation(() => undefined);
     const reply = await fetch(SERVE, {
       unix: front.unix,
       headers: asAlice,
@@ -388,6 +415,9 @@ test(
       "The Hub took too long to answer.\n",
     ]);
     expect(await within(closed.promise, 10_000)).toBe("closed");
+    expect(log.mock.calls).toEqual([
+      [expect.stringMatching(/^\d{4}-\d\d-\d\dT\S+Z dashboard 504 \/ \d+ms$/)],
+    ]);
   },
   FRONT_PAGE_TIMEOUT_MS + 25_000,
 );

@@ -70,6 +70,7 @@ const PASSED = [
   "x-jig-merge-wait-reason",
   "x-jig-shown-occurrence",
   "x-jig-round-reads",
+  "x-jig-relay-shell",
   "x-jig-work-ran-on",
   "x-jig-work-rounds",
   "x-jig-work-run-facts",
@@ -77,6 +78,8 @@ const PASSED = [
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
 /** Read for the front's own answer and never passed on. */
 const ACCEPT_ENCODING = "accept-encoding";
+const FETCH_MODE = "sec-fetch-mode";
+const PAGE_NAVIGATION = new Set(["/", "/relay.html"]);
 const DEVICE_PATHS = ["/feed/work/publication/", "/feed/merge/"];
 const PAGE = new Set([
   "/",
@@ -140,6 +143,30 @@ function answer(reply: ServerResponse, status: number, text: string): void {
   reply.end(`${text}\n`);
 }
 
+function watchPage(
+  reply: ServerResponse,
+  path: string,
+  mode: string | undefined,
+): (status: number) => number {
+  const started = performance.now();
+  const page = PAGE_NAVIGATION.has(path);
+  const failed = (status: number) => status === 502 || status === 504;
+  if (page) {
+    reply.once("finish", () => {
+      if (!failed(reply.statusCode)) return;
+      const ms = Math.round(performance.now() - started);
+      console.info(
+        `${Temporal.Now.instant()} dashboard ${reply.statusCode} ${path} ${ms}ms`,
+      );
+    });
+  }
+  return (status) => {
+    if (page && mode === "navigate" && failed(status) && !reply.headersSent)
+      reply.setHeader("Refresh", "3");
+    return status;
+  };
+}
+
 function passOn(
   options: FrontOptions,
   incoming: IncomingMessage,
@@ -148,6 +175,7 @@ function passOn(
   headers: Headers,
   person: string,
 ): void {
+  const pageStatus = watchPage(reply, path, headers[FETCH_MODE]);
   const passed = DEVICE_PATHS.some((prefix) => path.startsWith(prefix))
     ? [...PASSED, ...DEVICE_HEADERS]
     : PASSED;
@@ -178,7 +206,7 @@ function passOn(
         ([name]) =>
           !CONNECTION.has(name) && !(encoding && name === "content-length"),
       );
-      reply.writeHead(answered.statusCode ?? 502, {
+      reply.writeHead(pageStatus(answered.statusCode ?? 502), {
         ...Object.fromEntries(kept),
         ...(encoding
           ? { "content-encoding": encoding, vary: ACCEPT_ENCODING }
@@ -195,11 +223,12 @@ function passOn(
   // even when an upstream connection accepts the request and stops responding.
   const timeoutMs = PAGE.has(path) ? 5_000 : 45_000;
   const timer = setTimeout(() => {
-    answer(reply, 504, "The Hub took too long to answer.");
+    answer(reply, pageStatus(504), "The Hub took too long to answer.");
     outgoing.destroy();
   }, timeoutMs);
   outgoing.on("error", () => {
-    if (!reply.writableEnded) answer(reply, 502, "The Hub does not answer.");
+    if (!reply.writableEnded)
+      answer(reply, pageStatus(502), "The Hub does not answer.");
   });
   // A page that went away must not leave its long poll waiting in the Hub.
   reply.on("close", () => {
@@ -220,6 +249,7 @@ export function serveThrough(
     ...DEVICE_HEADERS,
     ...way.trusted,
     ACCEPT_ENCODING,
+    FETCH_MODE,
   ]);
   return async (incoming, reply) => {
     const headers = readOnce(incoming.rawHeaders, single);

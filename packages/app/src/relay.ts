@@ -85,7 +85,7 @@ function hostsOnline({ view, authority }: LiveState): string {
 }
 
 const KEPT_TEXT =
-  "This is the last list this device kept. Nothing can be done here until the Hub answers.";
+  "Can’t reach the Hub yet. Showing the list this device kept. Retrying automatically.";
 
 /** How much of a first list has come, while it comes. Beside rows from before,
  * the bar's word is enough. */
@@ -426,8 +426,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     // Over rows that are there to read it floats, so that none of them moves.
     condition.toggleAttribute("data-over", !!view && !listed);
     const message = [
-      waits && problem,
-      waits && kept && KEPT_TEXT,
+      waits && (kept ? KEPT_TEXT : problem),
       progressText(state),
       listed && listText(state),
       !shown && "This page needs them. Open Work instead.",
@@ -677,6 +676,7 @@ function syncWorkerAfterState(
   next: LiveState,
   scopeChanged: boolean,
 ): void {
+  if (new URLSearchParams(location.search).has("token")) return;
   const dropped = next.phase === "unavailable" && prior.phase !== "unavailable";
   if (scopeChanged || dropped) void clearDashboardServiceWorkerCache();
   if (
