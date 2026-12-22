@@ -12,6 +12,7 @@ import {
   type Option,
   showsNow,
 } from "./hub-question.ts";
+import { icon } from "./icons.ts";
 import type { LiveState } from "./live-viewer.ts";
 import { revealProse } from "./prose.ts";
 import type { SentAnswer, SentAnswers } from "./sent-answers.ts";
@@ -230,14 +231,12 @@ export class QuestionPanel {
     const fault = live ? undefined : NOT_LIVE;
     if (option && leads) return this.#confirm(item, option, leads, fault);
     const why = fault ?? (option ? undefined : "Choose an option to continue.");
-    return [
-      ...refused,
-      ...(why ? [h("p", "muted", why)] : []),
-      this.#act("Preview answer", () => this.#turn(true), {
-        style: "button primary",
-        enabled: why === undefined,
-      }),
-    ];
+    const preview = this.#act("Preview answer", () => this.#turn(true), {
+      style: "button primary",
+      enabled: why === undefined,
+    });
+    preview.append(icon("arrow", 16));
+    return [...refused, ...(why ? [h("p", "muted", why)] : []), preview];
   }
 
   #confirm(

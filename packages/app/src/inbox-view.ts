@@ -628,7 +628,7 @@ export class InboxView {
             ),
           )
         : h("div", "inbox-ask", heading, h("p", "muted inbox-why", why)),
-      ...(reframed && isDecision && !kept
+      ...(reframed && isDecision && !asksHub(item) && !kept
         ? [notice("The question changed. Choose again.")]
         : []),
       this.#origin,

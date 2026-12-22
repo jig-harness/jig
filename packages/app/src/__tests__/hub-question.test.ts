@@ -169,6 +169,7 @@ test("an answer goes to the Hub with what the card shows, and leaves a receipt t
     expect(on.list()).toContain("Recent outcomes · 1");
     expect(on.root.querySelector(".inbox-stage")?.textContent).toBe("Answered");
     expect(on.text()).toContain("You · JSON");
+    expect(on.text()).not.toContain("The question changed");
     expect(on.text()).toContain("Waiting for the next attempt to start");
   }
   on.show([], { ...waiting, state: "running", attempt: 2, reason: "Runs." });
@@ -311,6 +312,7 @@ test("an open card says that its question ended, and does not give way to anothe
   on.show([later]);
   expect(on.text()).toContain("This question no longer waits for an answer.");
   expect(on.text()).toContain("its issue changed");
+  expect(on.text()).not.toContain("Choose again");
   expect(on.detail.querySelector("button")).toBeNull();
   expect(on.detail.querySelector("h2")?.textContent).toContain(
     "Which export format",
