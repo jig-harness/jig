@@ -2,10 +2,16 @@
 // before a local run starts. One governed GraphQL read verifies the repository
 // ID, the commit, the `.config` directory and `.config/jig.yaml` entry (so no
 // symlink, submodule, case-colliding path or truncated blob slips past), then
-// extracts every configured repository and tracker target both in the person's
-// layers and from the head file on its own.
+// extracts every configured repository and tracker target in the person's
+// layers, with and without the environment's overrides, and from the head file
+// on its own.
 import { isAbsolute } from "node:path";
-import { OVERLAY_RELPATH } from "../../../../plugin/shared/config-layers.ts";
+import {
+  ENV_PREFIX,
+  nonEmpty,
+  OVERLAY_RELPATH,
+  PATH_LAYER_SELECTORS,
+} from "../../../../plugin/shared/config-layers.ts";
 import type { Environment } from "../agent-env.ts";
 import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
 import { type Fields, fields } from "../shape.ts";
@@ -198,19 +204,28 @@ function targetsInLayer(
   return config.ok ? configuredTargets(config.value) : config;
 }
 
-/** Checks for a relative `JIG_OVERLAY`, which would point at an arbitrary path inside a PR worktree. */
-function overlayProblem(
+/** Refuses a relative `JIG_HOME` or `JIG_OVERLAY`: a pull request's worktree would resolve it from its own directory. */
+function selectorProblem(
   where: string,
   env: Environment | undefined,
 ): Refusal | undefined {
-  const overlay = env?.JIG_OVERLAY?.trim();
-  return overlay !== undefined && overlay !== "" && !isAbsolute(overlay)
-    ? unverified(
+  const relative = PATH_LAYER_SELECTORS.find((name) => {
+    const path = nonEmpty(env?.[name]);
+    return path !== undefined && !isAbsolute(path);
+  });
+  return relative === undefined
+    ? undefined
+    : unverified(
         where,
-        "JIG_OVERLAY is a relative path, so which configuration file the pull request's worktree reads cannot be proven; use an absolute path or unset it",
-      )
-    : undefined;
+        `${relative} is a relative path, so which configuration file the pull request's worktree reads cannot be proven; use an absolute path or unset it`,
+      );
 }
+
+/** `env` without the `JIG__` variables that override configuration fields. */
+const withoutOverrides = (env: Environment): Environment =>
+  Object.fromEntries(
+    Object.entries(env).filter(([name]) => !name.startsWith(ENV_PREFIX)),
+  );
 
 /**
  * Reads `.config/jig.yaml` at `commit` of `repository` on GitHub and returns
@@ -225,8 +240,8 @@ export async function pullHeadConfigTargets(
   deadlineAt: number,
   env?: Environment,
 ): Promise<Outcome<readonly Remote[]>> {
-  const overlay = overlayProblem(where, env);
-  if (overlay !== undefined) return overlay;
+  const selector = selectorProblem(where, env);
+  if (selector !== undefined) return selector;
   const called = await github.api.graphql({
     query: HEAD_CONFIG,
     variables: {
@@ -253,19 +268,21 @@ export async function pullHeadConfigTargets(
   const headText = extractHeadConfig(repo, repository, commit, where);
   if (!headText.ok) return headText;
   const label = `${where}@${commit}`;
-  const found: Remote[] = [];
+  const views: Environment[] = [];
   if (env !== undefined) {
     // A pull request's worktree drops JIG_CONSUMER_ROOT and JIG_OVERLAY (attach-place.ts).
     const { JIG_CONSUMER_ROOT: _, JIG_OVERLAY: __, ...elsewhere } = env;
-    const layered = targetsInLayer(label, headText.value, elsewhere);
-    if (!layered.ok) return layered;
-    found.push(...layered.value);
+    views.push(elsewhere);
+    // An environment override must not mask a managed target the head file completes from the user layer.
+    if (headText.value !== null) views.push(withoutOverrides(elsewhere));
   }
-  if (headText.value !== null) {
-    // Also read the head file alone so an environment override cannot mask a managed target it names.
-    const own = targetsInLayer(label, headText.value, ONLY_REPOSITORY_LAYER);
-    if (!own.ok) return own;
-    found.push(...own.value);
+  // Nor one the head file names on its own.
+  if (headText.value !== null) views.push(ONLY_REPOSITORY_LAYER);
+  const found: Remote[] = [];
+  for (const view of views) {
+    const targets = targetsInLayer(label, headText.value, view);
+    if (!targets.ok) return targets;
+    found.push(...targets.value);
   }
   return ok(distinct(found));
 }

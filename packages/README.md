@@ -826,8 +826,9 @@ refused. What is proven:
   `--targeted-checks`). Anything else refuses before the start and lists the
   forms. The target is parsed once, its base and head are read and proven
   (together with the `.config/jig.yaml` at the pull request's head commit, in
-  the person's layers and on its own, refusing a symlink, submodule, unreadable
-  configuration or relative `JIG_OVERLAY`), and the tool is given the canonical
+  the person's layers, with and without the `JIG__` environment overrides, and on
+  its own, refusing a symlink, submodule, unreadable configuration or relative
+  `JIG_HOME` or `JIG_OVERLAY`), and the tool is given the canonical
   address, not the person's text. A pull
   request GitHub does not show refuses, because GitHub answers 404 for what a
   token cannot read;

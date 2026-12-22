@@ -1,6 +1,7 @@
 // Proving the Jig configuration at a pull request's head commit before a local
 // run starts: every repository and tracker the head's `.config/jig.yaml` names
-// (alone and merged with the person's layers) is proven unmanaged, and any
+// (alone and merged with the person's layers, with and without the environment's
+// overrides) is proven unmanaged, and any
 // symlink, submodule, unreadable file or managed target refuses with
 // `authority-unverified`.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -291,15 +292,74 @@ describe("pull request head configuration", () => {
     });
   });
 
-  test("refuses a relative JIG_OVERLAY for a pull request target", async () => {
-    estate.registry(await records(UNMANAGED));
+  test("refuses when an environment override masks a managed repository the user layer and head configuration name together", async () => {
+    estate.repository("managed-lessons", 1002);
+    estate.registry(await registryWith(1002));
+    scratch = mkdtempSync(join(tmpdir(), "pull-config-masked-"));
+    const jigHome = join(scratch, "jig-home");
+    mkdirSync(jigHome);
+    writeFileSync(join(jigHome, "jig.yaml"), "reflection:\n  store: github\n");
+    // Neither file names the target alone, and the variable hides it from the merged layers.
+    estate.headFiles.set(3, {
+      ".config/jig.yaml":
+        "reflection:\n  github:\n    repository: acme/managed-lessons\n",
+    });
     const refused = await unmanagedProblem(
       [PULL],
-      admit({ JIG_USER_LAYER: "off", JIG_OVERLAY: "custom/jig.yaml" }),
+      admit({ JIG_HOME: jigHome, JIG__REFLECTION__STORE: "folder" }),
     );
     expect(refused).toMatchObject({
       code: "authority-unverified",
-      reason: expect.stringContaining("JIG_OVERLAY"),
+      managedTarget: true,
+      reason: expect.stringContaining("github.com/acme/managed-lessons"),
     });
+  });
+
+  test("lets an environment override replace the user layer's own store when the head has no configuration", async () => {
+    estate.registry(await records(UNMANAGED));
+    scratch = mkdtempSync(join(tmpdir(), "pull-config-override-"));
+    const jigHome = join(scratch, "jig-home");
+    mkdirSync(jigHome);
+    writeFileSync(
+      join(jigHome, "jig.yaml"),
+      "reflection:\n  store: github\n  github:\n    repository: acme/managed-lessons\n",
+    );
+    estate.headFiles.set(3, {});
+    expect(
+      await unmanagedProblem(
+        [PULL],
+        admit({ JIG_HOME: jigHome, JIG__REFLECTION__STORE: "folder" }),
+      ),
+    ).toBeUndefined();
+  });
+
+  test.each([
+    ["JIG_OVERLAY", "custom/jig.yaml"],
+    ["JIG_HOME", "custom"],
+    // The configuration reader does not trim, so a leading space makes the path relative.
+    ["JIG_HOME", " /custom"],
+  ])(
+    "refuses a relative %s (%j) for a pull request target",
+    async (name, value) => {
+      estate.registry(await records(UNMANAGED));
+      const refused = await unmanagedProblem(
+        [PULL],
+        admit({ JIG_USER_LAYER: "off", [name]: value }),
+      );
+      expect(refused).toMatchObject({
+        code: "authority-unverified",
+        reason: expect.stringContaining(`${name} is a relative path`),
+      });
+    },
+  );
+
+  test("takes a blank JIG_HOME or JIG_OVERLAY as unset for a pull request target", async () => {
+    estate.registry(await records(UNMANAGED));
+    expect(
+      await unmanagedProblem(
+        [PULL],
+        admit({ JIG_USER_LAYER: "off", JIG_HOME: " ", JIG_OVERLAY: "" }),
+      ),
+    ).toBeUndefined();
   });
 });
