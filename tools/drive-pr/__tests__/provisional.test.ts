@@ -111,22 +111,29 @@ async function decisions(forge: Forge) {
   };
 }
 
-function recordRecoveredReply(forge: Forge) {
+function recordRecoveredReply(
+  forge: Forge,
+  overrides: Record<string, unknown> = {},
+) {
+  const payload: Record<string, unknown> = {
+    class: "provisional-reply",
+    what: "kept the configured retry budget",
+    record: "https://example.invalid/PRRT_p/comment-1",
+    reverse: "comment on the thread as an owner, member or collaborator",
+    key: "PRRT_p",
+    outcome: "wont-fix",
+    recovered: true,
+    ...overrides,
+  };
+  if (overrides.outcome === undefined && "outcome" in overrides)
+    delete payload.outcome;
   return runIn(
     forge,
     join(SCRIPTS, "drive-state.ts"),
     ["record-decision", "12"],
     {
       env: { ...DRIVER, DRIVE_PR_POLICY_BASE: "" },
-      stdin: JSON.stringify({
-        class: "provisional-reply",
-        what: "kept the configured retry budget",
-        record: "https://example.invalid/PRRT_p/comment-1",
-        reverse: "comment on the thread as an owner, member or collaborator",
-        key: "PRRT_p",
-        outcome: "wont-fix",
-        recovered: true,
-      }),
+      stdin: JSON.stringify(payload),
     },
   );
 }
@@ -269,6 +276,75 @@ describe("provisional-reply.ts", () => {
     expectSpawnExit(r, 3);
     expect(r.stderr).toContain("not on this pull request");
     expect((await decisions(forge)).decisions).toEqual([]);
+  });
+
+  it("refuses recovery evidence from the same pull request number in another repository", async () => {
+    const forge = fakeForge(UNATTENDED);
+    forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
+    forge.write(
+      "thread-PRRT_p-pr.json",
+      JSON.stringify({
+        number: 12,
+        repository: { nameWithOwner: "other-org/other-repo" },
+      }),
+    );
+    const r = await recordRecoveredReply(forge);
+    expectSpawnExit(r, 3);
+    expect(r.stderr).toContain("other-org/other-repo");
+    expect((await decisions(forge)).decisions).toEqual([]);
+  });
+
+  it("refuses recovery when the supplied outcome disagrees with the posted provisional reply", async () => {
+    const forge = fakeForge(UNATTENDED);
+    forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
+    const r = await recordRecoveredReply(forge, { outcome: "rejected" });
+    expectSpawnExit(r, 3);
+    expect(r.stderr).toContain("does not match");
+    expect((await decisions(forge)).decisions).toEqual([]);
+  });
+
+  it("preserves the verified outcome from the posted reply when recovery omits outcome", async () => {
+    const forge = fakeForge(UNATTENDED);
+    forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
+    const r = await recordRecoveredReply(forge, { outcome: undefined });
+    expectSpawnExit(r, 0);
+    const { decisions: d } = await decisions(forge);
+    expect(d).toHaveLength(1);
+    expect(d[0]).toMatchObject({
+      at: "2026-10-27T00:01:00.000Z",
+      class: "provisional-reply",
+      level: "wide",
+      key: "PRRT_p",
+      outcome: "wont-fix",
+      record: "https://example.invalid/PRRT_p/comment-1",
+    });
+  });
+
+  it("records a recovered provisional reply idempotently without duplicating or losing reversal state", async () => {
+    const forge = fakeForge(UNATTENDED);
+    forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
+    expectSpawnExit(await recordRecoveredReply(forge), 0);
+    expectSpawnExit(await recordRecoveredReply(forge), 0);
+    expect((await decisions(forge)).decisions).toHaveLength(1);
+    const reversed = await runIn(
+      forge,
+      join(SCRIPTS, "drive-state.ts"),
+      ["reverse-decision", "12"],
+      {
+        env: DRIVER,
+        stdin: JSON.stringify({
+          key: "PRRT_p",
+          by: "lead",
+          url: "https://example.invalid/PRRT_p/comment-2",
+          at: "2026-10-27T00:02:00.000Z",
+        }),
+      },
+    );
+    expectSpawnExit(reversed, 0);
+    expectSpawnExit(await recordRecoveredReply(forge), 0);
+    const afterReversalReplay = (await decisions(forge)).decisions;
+    expect(afterReversalReplay).toHaveLength(1);
+    expect(afterReversalReplay[0].reversed).toMatchObject({ by: "lead" });
   });
 
   it("says why recovery evidence did not read instead of placing it elsewhere", async () => {

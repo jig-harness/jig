@@ -576,10 +576,17 @@ bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/decision
 ```
 
 If the base policy is unreadable, `record-decision` returns exit 3 with
-`POLICY_UNREADABLE`. Park a new decision under `human-decision`. Recovery of
-an already-recorded provisional decision passes `recovered: true` with its
-record URL and key; `provisional-reply.ts` supplies that only after it has
-found the standing reply.
+`POLICY_UNREADABLE`. Park a new decision under `human-decision`. Recovery
+(`recovered: true`) is supported only for `provisional-reply`, to finish
+recording an existing trusted provisional reply already posted on a thread of
+this pull request in this repository (`decide-provisional` must be recorded
+under the policy in force). Pass the thread's `key` and the reply's `record`
+URL; any `outcome` supplied must match the posted reply, whose verified
+outcome is recorded idempotently. `provisional-reply.ts` passes
+`recovered: true` whenever it finds an existing trusted provisional reply on
+the thread — whether or not that reply still stands, so the boundary sweep can
+still record a reversal while leaving a superseded or commented-on thread
+unresolved.
 
 The level is recorded with it: the level in force when the command runs, or
 the one the object's optional `level` names. Capture the effective level at
