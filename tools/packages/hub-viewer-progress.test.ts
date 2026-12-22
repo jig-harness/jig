@@ -25,7 +25,14 @@ import {
   type Scratch,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
-import { asAlice, ask, browser, frame, terms } from "./hub-viewer-requests.ts";
+import {
+  holdNamed,
+  asAlice,
+  ask,
+  browser,
+  frame,
+  terms,
+} from "./hub-viewer-requests.ts";
 import { FORGE, keepPull, storeWork } from "./hub-work-fixture.ts";
 import {
   claimedWork,
@@ -643,7 +650,7 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
     reason:
       "Stopped until a person releases it. On hold. Attempt 1 ended: aborted. No attempts remain.",
   });
-  for (const holdId of [stopped, held])
+  for (const holdId of [stopped, held].map(holdNamed))
     await requestOf(
       send("release", {
         expectedEvidenceRevision: 1,

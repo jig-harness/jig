@@ -692,10 +692,12 @@ and disables the corresponding action. Never infer permission from a field.
   `blockerKinds` has `hold` or `stopped`, and empty when only a label or a
   control of related work holds the row. Each entry has a `holdId`, its `kind`
   (`hold` or `stop`), whether the Hub, an administrator or a viewer placed it
-  (`placedBy`), and when it was placed and ends by itself, where recorded. It
-  never says which person placed it. `work.release` takes the `holdId`. Clients
-  with the updated row schema request the field with
-  `X-Jig-Shown-Occurrence: 1`, and MCP replies always carry it.
+  (`placedBy`), and when it was placed and ends by itself, where recorded. The
+  hold of a refused result has the ID of its Inbox item. Every other `holdId`
+  is a digest, so it never says which person placed the hold or what they
+  called it. `work.release` takes the `holdId`. Clients with the updated row
+  schema request the field with `X-Jig-Shown-Occurrence: 1`, and MCP replies
+  always carry it.
 - **Review rounds.** `reviewRounds` describes the review rounds of a row's
   pull request: a pull row's own, or the last one the Hub opened for an issue
   row, when the row also links it. `count` is the number of rounds.

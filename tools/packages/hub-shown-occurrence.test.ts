@@ -27,6 +27,7 @@ import {
   wish,
 } from "./hub-merge-fixture.ts";
 import {
+  holdNamed,
   asAlice,
   ask,
   bearer,
@@ -147,22 +148,36 @@ test("a release lifts the hold it names and leaves every other hold and stop", a
   const at = scratch.clock.now();
   expect(holds).toEqual(
     expect.arrayContaining([
-      { holdId: "admin-1", kind: "hold", placedBy: "administrator" },
-      { holdId: bobs, kind: "hold", placedBy: "viewer", placedAtMs: at },
-      { holdId: stopped, kind: "stop", placedBy: "viewer", placedAtMs: at },
+      { holdId: holdNamed("admin-1"), kind: "hold", placedBy: "administrator" },
+      {
+        holdId: holdNamed(bobs),
+        kind: "hold",
+        placedBy: "viewer",
+        placedAtMs: at,
+      },
+      {
+        holdId: holdNamed(stopped),
+        kind: "stop",
+        placedBy: "viewer",
+        placedAtMs: at,
+      },
     ]),
   );
   expect(holds).toHaveLength(3);
   // The names tell nobody who placed a hold.
-  expect(JSON.stringify(holds)).not.toContain("bob");
+  expect(JSON.stringify(holds)).not.toMatch(/bob|admin-1/);
 
-  const own = await control(hub, alice, "release", "one", { holdId: stopped });
+  const own = await control(hub, alice, "release", "one", {
+    holdId: holdNamed(stopped),
+  });
   expect(own.status).toBe(200);
   expect(inForce(hub)).toEqual(["admin-1", bobs].sort());
   expect(await rowOf(hub, alice)).toMatchObject({ blockerKinds: ["hold"] });
-  expect(await holdIds(hub, alice)).toEqual(["admin-1", bobs].sort());
+  expect(await holdIds(hub, alice)).toEqual(
+    ["admin-1", bobs].map(holdNamed).sort(),
+  );
 
-  for (const holdId of [bobs, "admin-1"])
+  for (const holdId of [bobs, "admin-1"].map(holdNamed))
     expect(
       (await control(hub, alice, "release", holdId, { holdId })).status,
     ).toBe(200);
@@ -195,10 +210,11 @@ test("a release refuses a hold that another one has replaced", async () => {
   await using _ = hub;
   const shown = await placed(hub, alice, "hold", "shown");
   expect(
-    (await control(hub, bob, "release", "bob", { holdId: shown })).status,
+    (await control(hub, bob, "release", "bob", { holdId: holdNamed(shown) }))
+      .status,
   ).toBe(200);
   const next = await placed(hub, bob, "hold", "next");
-  for (const holdId of [shown, "never-placed"])
+  for (const holdId of [shown, holdNamed(shown), "never-placed"])
     expect(
       await control(hub, alice, "release", `stale-${holdId}`, { holdId }),
     ).toEqual(refused(409, "stale-revision"));
@@ -209,7 +225,7 @@ test("two people, a double press and a lost answer lift one hold once", async ()
   using scratch = enrollmentScratch();
   const { hub, alice, bob } = await open(scratch);
   await using _ = hub;
-  const holdId = await placed(hub, bob, "hold", "hold");
+  const holdId = holdNamed(await placed(hub, bob, "hold", "hold"));
   const both = await Promise.all([
     control(hub, alice, "release", "alice", { holdId }),
     control(hub, bob, "release", "bob", { holdId }),
@@ -219,7 +235,7 @@ test("two people, a double press and a lost answer lift one hold once", async ()
 
   const second = await placed(hub, bob, "hold", "again");
   const press = () =>
-    control(hub, alice, "release", "press", { holdId: second });
+    control(hub, alice, "release", "press", { holdId: holdNamed(second) });
   const [one, two] = await Promise.all([press(), press()]);
   expect(one.status).toBe(200);
   expect(two.payload).toEqual(one.payload);
@@ -231,7 +247,7 @@ test("two people, a double press and a lost answer lift one hold once", async ()
   });
   expect(inForce(hub)).toEqual([third]);
   expect(
-    await control(hub, alice, "release", "press", { holdId: third }),
+    await control(hub, alice, "release", "press", { holdId: holdNamed(third) }),
   ).toEqual(refused(409, "key-reused"));
 });
 
@@ -247,26 +263,33 @@ test("an administrator's hold is releasable whatever its request is called", asy
   );
   assert(named);
   expect(named.holdId).toMatch(/^hold:[0-9a-f]{32}$/);
+  // A request that is called like the name of another is told apart from it.
+  await hub.hub.recordWorkControl({
+    ...adminHold(named.holdId),
+    target: WORK,
+  });
   expect(
     (await control(hub, alice, "release", "r", { holdId: named.holdId }))
       .status,
   ).toBe(200);
   expect(inForce(hub)).not.toContain(requestId);
-  expect(inForce(hub)).toHaveLength(1);
+  expect(inForce(hub)).toContain(named.holdId);
+  expect(inForce(hub)).toHaveLength(2);
 });
 
 test("naming a hold gives nobody a right they lack", async () => {
   using scratch = enrollmentScratch();
   const { hub, alice } = await open(scratch);
   await using _ = hub;
-  const holdId = await placed(hub, alice, "hold", "hold");
+  const placedId = await placed(hub, alice, "hold", "hold");
+  const holdId = holdNamed(placedId);
   const issued = await tokens(hub, alice, "issue", issue("read-only"));
   expect(
     await control(hub, bearer(issued.payload.token), "release", "reader", {
       holdId,
     }),
   ).toEqual(refused(403, "outside-scope"));
-  expect(inForce(hub)).toEqual([holdId]);
+  expect(inForce(hub)).toEqual([placedId]);
 });
 
 test("a row that only a label holds has nothing to release", async () => {
@@ -436,7 +459,13 @@ test("a merge names the ready head its card showed, and a held one what holds it
   expect((await read()).releases).toMatchObject([
     {
       workId: PULL,
-      holds: [{ holdId: "admin-1", kind: "hold", placedBy: "administrator" }],
+      holds: [
+        {
+          holdId: holdNamed("admin-1"),
+          kind: "hold",
+          placedBy: "administrator",
+        },
+      ],
     },
   ]);
   const { "x-jig-shown-occurrence": _asks, ...older } = alice;
