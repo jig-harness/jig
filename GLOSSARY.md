@@ -3395,21 +3395,24 @@ make, use the entry's term instead.
   account*, the *dispatcher* reads how much of each is used, and parks the
   account until the reset of any that is spent
   ([design/provider-accounts.md](design/provider-accounts.md#usage-windows)).
-- <a id="outside-consumer"></a>**Outside consumer** — a service outside the
-  *dispatcher* that runs on the same subscription login as one of its
-  accounts, such as an automated pull-request reviewer. It spends the
-  account's *usage windows* but holds none of the dispatcher's *slots*, and a
-  host names it in `accounts[].outside_consumers` so admission keeps a
-  [shared-account reserve](#shared-account-reserve) free for it and accepts
-  its report of a reached quota limit. Not a *consumer repository*, which is
-  a repository that uses Jig.
+- <a id="outside-consumer"></a>**Outside consumer** — anything outside the
+  *dispatcher* that spends a subscription login one of its accounts uses, so
+  that it spends the account's *usage windows* without holding a *slot*: a
+  service such as an automated pull-request reviewer, a manual session, a host
+  without enrollment or an old client. A host names the services among them
+  in `accounts[].outside_consumers`. This release validates the names only; on
+  `main`'s release, the dispatcher keeps a
+  [shared-account reserve](#shared-account-reserve) free for them and accepts
+  a named service's report of a reached quota limit. Not a *consumer
+  repository*, which is a repository that uses Jig.
 - <a id="shared-account-reserve"></a>**Shared-account reserve** — the share
   of each *usage window* a subscription account keeps free for work outside
   the dispatcher, such as an *outside consumer*, declared per window as
-  `accounts[].reserve`. Admission admits no new launch on the account once a
-  reserved window reaches `100% - reserve`, leaves passes already running to
-  finish, and resumes once the window resets; crossing the reserve raises an
-  urgent `shared-account-quota` need per account and window
+  `accounts[].reserve`. This release validates the value only. On `main`'s
+  release, admission admits no new launch on the account once a reserved
+  window reaches `100% - reserve`, leaves passes already running to finish,
+  and resumes once the window resets; crossing the reserve raises an urgent
+  `shared-account-quota` need per account and window
   ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file),
   [design/hub-slot-pools.md](design/hub-slot-pools.md)).
 - **Harness profile** — the configuration a stage's *agent harness* runs
