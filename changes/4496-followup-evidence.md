@@ -10,4 +10,6 @@
   comment or a label that is not a hold label of the repository, or when the
   pull request's mergeable state changes, while the agent works. A changed
   state, title, body, earlier comment or hold label of the issue still refuses
-  it, and so does a changed base, head or merge commit.
+  it, and so does a changed base, head or merge commit. If a new comment pushes
+  an earlier one out of the snapshot, the harness refuses the proposal because
+  it cannot confirm that the earlier comment is unchanged.

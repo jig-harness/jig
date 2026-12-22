@@ -302,12 +302,25 @@ describe("the facts a follow-up does not outlive", () => {
     );
   });
 
-  test("a full window of comments may lose its oldest for a new one", () => {
+  test("an edit at the start of a full comment window is stale", () => {
+    const window = Array.from({ length: FOLLOWUP_COMMENTS }, (_, at) =>
+      comment(`Word ${at}`, LATER.createdAtMs),
+    );
+    const full = { ...taken, ...commented(...window) };
+    const edited = comment("Edited", LATER.createdAtMs);
+    expect(stale(commented(edited, ...window.slice(1)), full)).toEqual([
+      "tracker.comments",
+    ]);
+  });
+
+  test("a full window of comments is stale if an original comment disappears", () => {
     const window = Array.from({ length: FOLLOWUP_COMMENTS }, (_, at) =>
       comment(`Word ${at}`, TAKEN_AT - 100_000 + at * 1_000),
     );
     const full = { ...taken, ...commented(...window) };
-    expect(stale(commented(...window.slice(1), LATER), full)).toEqual([]);
+    expect(stale(commented(...window.slice(1), LATER), full)).toEqual([
+      "tracker.comments",
+    ]);
     expect(stale(commented(...window.toSpliced(5, 1), LATER), full)).toEqual([
       "tracker.comments",
     ]);

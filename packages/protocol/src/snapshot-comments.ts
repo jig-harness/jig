@@ -1,6 +1,4 @@
-// Scope: how many comments of a tracker item a worker's snapshot holds, in one
-// place so that the host that cuts them off and the harness that compares two
-// snapshots agree on when the oldest may be missing.
+// Scope: how many comments of a tracker item the host puts in a worker snapshot.
 
 /** The most that the schema of a snapshot takes. */
 export const MAX_SNAPSHOT_COMMENTS = 50;

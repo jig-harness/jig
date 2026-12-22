@@ -6,7 +6,6 @@ import {
   DEFAULT_HOLD_LABELS,
   parseHoldLabels,
 } from "@jig/protocol/hold-labels";
-import { FOLLOWUP_COMMENTS } from "@jig/protocol/snapshot-comments";
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
 import { canonicalJson } from "./digest.ts";
@@ -64,8 +63,9 @@ function beyond(
 /**
  * Whether comments were only added since `before` was taken. Trackers list them
  * in either order. An added one that is older than the snapshot is an edited
- * comment, or the dispatcher's word that this merge has a follow-up already. A
- * snapshot that holds as many as it can drops its oldest for the new ones.
+ * comment, or the dispatcher's word that this merge has a follow-up already.
+ * Every original comment must still be visible: a truncated snapshot cannot
+ * establish that a missing comment was unchanged.
  */
 function onlyGainedComments(before: Snapshot, after: Snapshot): boolean {
   const was = before.tracker?.comments ?? [];
@@ -74,14 +74,7 @@ function onlyGainedComments(before: Snapshot, after: Snapshot): boolean {
   // Forges tell a comment's time to the second.
   const taken = Math.floor(before.observedAtMs / 1_000) * 1_000;
   if (added.some(({ createdAtMs }) => createdAtMs < taken)) return false;
-  const gone = beyond(was, is);
-  if (gone.length === 0) return true;
-  const latestGone = Math.max(...gone.map(({ createdAtMs }) => createdAtMs));
-  return (
-    was.length >= FOLLOWUP_COMMENTS &&
-    gone.length <= added.length &&
-    beyond(was, gone).every(({ createdAtMs }) => createdAtMs >= latestGone)
-  );
+  return beyond(was, is).length === 0;
 }
 
 /** The hold labels the repository configures at `commit`, or `undefined` when they cannot be read. */
