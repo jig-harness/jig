@@ -301,10 +301,11 @@ function decodeRequest(
 ): StoredViewerRequest | undefined {
   const body = parseStoredJson(row.arguments);
   if (!isJsonObject(body)) invalid("invalid stored viewer request");
-  // An administrator's hold or stop carries an empty body, not a viewer request.
+  // Hub refusal holds and administrator holds/stops are not viewer requests.
   if (
-    Object.keys(body).length === 0 &&
-    (row.action === "hold" || row.action === "stop")
+    row.request_id.startsWith("refused:") ||
+    (Object.keys(body).length === 0 &&
+      (row.action === "hold" || row.action === "stop"))
   )
     return undefined;
   const { args, reasonDigest, repoId, recordedAtMs, updatedAtMs } = body;

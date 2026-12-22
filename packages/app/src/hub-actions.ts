@@ -71,20 +71,47 @@ const quick: Record<
   },
   release: {
     open: "Release",
-    ask: "Release this work? The Hub may offer it to a host again.",
+    ask: "Release this hold? Once released, the Hub may offer a new attempt to a host.",
     send: "Release it",
   },
 };
 type Quick = keyof typeof quick;
 
+const noAttemptsLeft = (row: ViewerRowUpdate | undefined): boolean =>
+  !!row?.reason && /\bNo attempts remain\./.test(row.reason);
+
+function releaseAsk(row: ViewerRowUpdate | undefined): string {
+  return noAttemptsLeft(row)
+    ? "Release this hold? No attempts remain, so releasing does not start a new attempt; grant a retry afterwards if you want another attempt."
+    : quick.release.ask;
+}
+
 /** What one press can ask for where the work stands now. */
-function quickVerbs(row: ViewerRowUpdate): readonly Quick[] {
-  if (isRunning(row)) return ["stop", "hold"];
-  if (blocked(row)) return ["release"];
-  return row.state === "merged" &&
+function quickVerbs(row: ViewerRowUpdate, human: boolean): readonly Quick[] {
+  if (isRunning(row)) return human ? ["stop", "hold"] : ["hold"];
+  if (blocked(row)) return human ? ["release"] : [];
+  if (
+    row.state === "merged" &&
     /\bFollow-up attempt \d+ failed\./.test(row.reason ?? "")
+  )
+    return ["retry"];
+  return row.state === "blocked" &&
+    row.prNumber === undefined &&
+    noAttemptsLeft(row)
     ? ["retry"]
     : [];
+}
+
+function verbsFor(
+  row: ViewerRowUpdate | undefined,
+  inboxId: string | undefined,
+  human: boolean,
+): readonly Quick[] {
+  if (!row) return [];
+  if (inboxId?.startsWith("refused:"))
+    return blocked(row) && human ? ["release"] : [];
+  if (inboxId !== undefined) return ["retry"];
+  return quickVerbs(row, human);
 }
 
 const blocked = ({ blockerKinds = [] }: ViewerRowUpdate): boolean =>
@@ -131,7 +158,8 @@ export class HubActions {
   readonly #more: HTMLElement;
   readonly #intents = new Map<string, Intent>();
   #row: ViewerRowUpdate | undefined;
-  #retryInboxId: string | undefined;
+  #inboxId: string | undefined;
+  #human = false;
   readonly #task = new OneTask(
     () => this.#paint(),
     (error) =>
@@ -194,16 +222,13 @@ export class HubActions {
   update(
     state: LiveState,
     row: ViewerRowUpdate | undefined,
-    retryInboxId?: string,
+    inboxId?: string,
   ): void {
     if (state.scopeEpoch !== this.#epoch) {
       this.#epoch = state.scopeEpoch;
       this.#intents.clear();
     }
-    if (
-      row?.workId !== this.#row?.workId ||
-      retryInboxId !== this.#retryInboxId
-    ) {
+    if (row?.workId !== this.#row?.workId || inboxId !== this.#inboxId) {
       this.dispose();
       this.#reason.value = "";
       this.#quickReason.value = "";
@@ -213,8 +238,9 @@ export class HubActions {
     if (asked && asked.state !== "sending" && isShown(asked, row))
       this.#intents.delete(row.workId);
     this.#row = row;
-    this.#retryInboxId = retryInboxId;
-    this.#more.hidden = retryInboxId !== undefined;
+    this.#inboxId = inboxId;
+    this.#human = state.authority?.principalKind === "human";
+    this.#more.hidden = inboxId !== undefined;
     this.root.hidden =
       !row || !state.authority?.capabilities.includes("work.operate");
     const recorded = this.#intent?.state === "recorded";
@@ -257,7 +283,7 @@ export class HubActions {
 
   #start(): void {
     const reason = this.#reason.value.trim();
-    if (this.#retryInboxId || (this.#reason.required && !reason)) return;
+    if (this.#inboxId || (this.#reason.required && !reason)) return;
     this.#ask(this.#selected(), reason, this.#scope.value as StopScope);
   }
 
@@ -272,7 +298,9 @@ export class HubActions {
       expectedEvidenceRevision: row.evidenceRevision,
     };
     const note = reason ? { reason } : {};
-    const expectedInboxId = this.#retryInboxId;
+    const expectedInboxId = this.#inboxId?.startsWith("refused:")
+      ? undefined
+      : this.#inboxId;
     const viewer = this.#viewer;
     const send: Intent["send"] = {
       retry: (signal: AbortSignal) =>
@@ -367,16 +395,23 @@ export class HubActions {
 
   /** The buttons, or the question one of them asks before it sends. */
   #paintQuick(ready: boolean): void {
-    const retryInboxId = this.#retryInboxId;
-    const verbs: readonly Quick[] = retryInboxId
-      ? ["retry"]
-      : this.#row
-        ? quickVerbs(this.#row)
-        : [];
-    const issueRetry = retryInboxId?.startsWith("exhausted:");
+    const inboxId = this.#inboxId;
+    const verbs = verbsFor(this.#row, inboxId, this.#human);
+    const issueRetry =
+      inboxId !== undefined
+        ? inboxId.startsWith("exhausted:")
+        : this.#row?.state === "blocked" && this.#row.prNumber === undefined;
     if (this.#asking && !verbs.includes(this.#asking)) this.#asking = undefined;
     const asking = this.#asking;
-    const key = JSON.stringify([verbs, asking, ready, issueRetry]);
+    const askText =
+      asking === "release"
+        ? releaseAsk(this.#row)
+        : asking === "retry" && issueRetry
+          ? "Ask the Hub for another attempt?"
+          : asking
+            ? quick[asking].ask
+            : "";
+    const key = JSON.stringify([verbs, asking, ready, issueRetry, askText]);
     if (key === this.#quickKey) return;
     this.#quickKey = key;
     this.#quick.hidden = verbs.length === 0;
@@ -410,16 +445,10 @@ export class HubActions {
     }
     replaceWithFocus(
       this.#quick,
-      h(
-        "p",
-        "",
-        asking === "retry" && issueRetry
-          ? "Ask the Hub for another attempt?"
-          : quick[asking].ask,
-      ),
+      h("p", "", askText),
       h("label", "facet-field", "Reason", this.#quickReason),
       act(quick[asking].send, "button primary", () => {
-        if (retryInboxId !== this.#retryInboxId) return;
+        if (inboxId !== this.#inboxId) return;
         const reason = this.#quickReason.value.trim() || NO_REASON;
         this.#asking = undefined;
         this.#ask(asking, reason, "attempt");

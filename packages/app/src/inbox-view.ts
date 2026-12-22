@@ -126,6 +126,14 @@ function retryable(item: ViewerInboxItem | undefined): item is ViewerInboxItem {
   );
 }
 
+function releasable(
+  item: ViewerInboxItem | undefined,
+): item is ViewerInboxItem {
+  return (
+    item?.category === "budget-exhausted" && item.inboxId.startsWith("refused:")
+  );
+}
+
 function byUrgency(a: ViewerInboxItem, b: ViewerInboxItem): number {
   return (
     inboxRank(a) - inboxRank(b) ||
@@ -388,7 +396,7 @@ export class InboxView {
       !kept &&
       item?.category === "review-ready" &&
       item.inboxId.startsWith("publication:");
-    const isExhausted = !kept && retryable(item);
+    const hasActions = !kept && (retryable(item) || releasable(item));
     this.#publication?.update(
       this.#state,
       { section: "inbox", ...(isPublication ? { workId: item.workId } : {}) },
@@ -396,8 +404,8 @@ export class InboxView {
     );
     this.#actions?.update(
       this.#state,
-      this.#retryRow(isExhausted ? item : undefined),
-      isExhausted ? item.inboxId : undefined,
+      this.#retryRow(hasActions ? item : undefined),
+      hasActions ? item.inboxId : undefined,
     );
   }
 
@@ -444,7 +452,8 @@ export class InboxView {
         item.inboxId.startsWith("publication:")
       )
         controls.push(this.#publication.root);
-      if (this.#actions && retryable(item)) controls.push(this.#actions.root);
+      if (this.#actions && (retryable(item) || releasable(item)))
+        controls.push(this.#actions.root);
       return [h("p", "muted inbox-guidance", guidanceOf(item)), ...controls];
     }
     const read = answerable(item);

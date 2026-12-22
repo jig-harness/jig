@@ -41,7 +41,9 @@ export function inboxRank({ category, inboxId }: ViewerInboxItem): number {
     case "review-ready":
       return inboxId.startsWith("pull-review:") ? 4 : 1;
     case "budget-exhausted":
-      return inboxId.startsWith("round:") || inboxId.startsWith("followup")
+      return inboxId.startsWith("refused:") ||
+        inboxId.startsWith("round:") ||
+        inboxId.startsWith("followup")
         ? 2
         : 5;
     case "merge-ready":
@@ -78,6 +80,7 @@ function escalatedKind(inboxId: string, summary: string): string {
 }
 
 function exhaustedKind(inboxId: string): string {
+  if (inboxId.startsWith("refused:")) return "Publication refused";
   if (inboxId.startsWith("round:")) return "Repair handed off";
   return inboxId.startsWith("followup")
     ? "Follow-up handed off"
@@ -140,6 +143,8 @@ export function guidanceOf({
     case "merge-ready":
       return "Checks and review requirements are met for this commit. Open it in Merge to inspect the diff and merge.";
     case "budget-exhausted":
+      if (inboxId.startsWith("refused:"))
+        return "The Hub placed this work on hold after publication was refused. Only a person can release it. Release the hold here or open in Work.";
       if (inboxId.startsWith("round:"))
         return "Automatic repair rounds stopped for this pull request. Open it in Work to inspect the latest rounds and take over.";
       if (inboxId.startsWith("followup-manual:"))

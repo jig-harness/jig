@@ -11,7 +11,7 @@ import {
   resolveLinearState,
   withIssueKey,
 } from "./linear.ts";
-import { PublicationProblem, StateStays, Unanswered } from "./problem.ts";
+import { person, StateStays, Unanswered } from "./problem.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import {
   commitsOf,
@@ -36,8 +36,7 @@ function requireLinearRoute(
 ): LinearRoute | undefined {
   if (!parseLinearWorkId(workId)) return undefined;
   const checked = linearRoute(settings.linear, workId, repo);
-  if ("refusal" in checked)
-    throw new PublicationProblem("person", checked.refusal);
+  if ("refusal" in checked) throw person(checked.code, checked.detail);
   return checked.route;
 }
 
@@ -94,10 +93,7 @@ function linearFollowupTracker(
         (!takenOver && branchItem !== itemId) ||
         typeof baseBranch !== "string"
       )
-        throw new PublicationProblem(
-          "person",
-          "GitHub does not show this merge of a pull request for this Linear issue",
-        );
+        throw person("linear-merge-not-found");
       return {
         issue: itemId,
         baseBranch,

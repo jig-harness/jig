@@ -19,7 +19,7 @@ import type {
   WorkResultRequest,
 } from "@jig/protocol/contract";
 import type { ChangedFile } from "./git.ts";
-import { PublicationProblem } from "./problem.ts";
+import { person, PublicationProblem } from "./problem.ts";
 import { digestOf, type Proposal, type PublicationClaim } from "./proposal.ts";
 import type { PublisherSettings } from "./settings.ts";
 
@@ -297,8 +297,8 @@ export function openPublications(root: string) {
       // Cut short, so it is damaged as well.
     }
     if (!valid(value))
-      throw new PublicationProblem(
-        "person",
+      throw person(
+        "record-damaged",
         `This host's record of the publication is damaged at ${path}`,
       );
     return value;
@@ -375,8 +375,8 @@ export function openPublications(root: string) {
       return undefined;
     const finished = publication.prepared();
     if (finished) return finished;
-    throw new PublicationProblem(
-      "person",
+    throw person(
+      "record-missing",
       `This host's record of the publication is missing at ${join(publication.folder, "prepared.json")}`,
     );
   }

@@ -13,7 +13,7 @@ import {
   type gitRepository,
   MOVED as BRANCH_MOVED,
 } from "./git.ts";
-import { PublicationProblem, Unanswered } from "./problem.ts";
+import { person, PublicationProblem, Unanswered } from "./problem.ts";
 import {
   digestOf,
   patchDigestOf,
@@ -78,10 +78,7 @@ async function roundParents(
   const defaultBranch = await forge.defaultBranch();
   const baseBranch = claim.baseBranch ?? defaultBranch;
   if (branch === baseBranch || branch === defaultBranch)
-    throw new PublicationProblem(
-      "person",
-      "The round's branch is a base branch",
-    );
+    throw person("round-branch-is-base");
   if (!hasComparison && claim.baseBranch !== undefined)
     await forge.requireBase(prNumber, branch, baseBranch);
   await alone(async () => {

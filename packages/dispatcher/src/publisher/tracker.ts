@@ -2,7 +2,7 @@
 // follows, what carries a mark, a new comment or issue, and closing an issue.
 import { issueOfBranch } from "@jig/protocol/attempt-branch";
 import { githubApi, object } from "./forge.ts";
-import { PublicationProblem, Unanswered } from "./problem.ts";
+import { person, Unanswered } from "./problem.ts";
 
 const PAGE = 100;
 
@@ -88,7 +88,7 @@ export function githubTracker(
       String(shown.number) !== number ||
       (shown.pull_request && number !== takenFor)
     )
-      throw new PublicationProblem("person", "The issue is not there any more");
+      throw person("issue-missing");
     return { ...observed(shown), isClosed: shown.state === "closed" };
   }
 
@@ -107,10 +107,7 @@ export function githubTracker(
         !number ||
         typeof baseBranch !== "string"
       )
-        throw new PublicationProblem(
-          "person",
-          "GitHub does not show this merge of a pull request that Jig looks after",
-        );
+        throw person("merge-not-found");
       return {
         issue: number,
         baseBranch,

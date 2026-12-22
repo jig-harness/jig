@@ -317,6 +317,31 @@ function humanMergeBlockerEntry(
   };
 }
 
+function refusalHoldEntry(
+  work: WorkItem,
+  repoId: string,
+): RankedItem | undefined {
+  const hold = work.refusalHold;
+  if (!hold) return undefined;
+  if (!work.open && work.settled?.settlement.outcome !== "merged")
+    return undefined;
+  const inboxId = inboxSubjectId("refused", `${work.workId}:${hold.requestId}`);
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "budget-exhausted",
+      summary: clipSummary(
+        `Publication refused — ${hold.reason} (${itemName(work)})`,
+      ),
+      createdAtMs: Math.max(0, work.changedAtMs),
+    },
+  };
+}
+
 function exhaustedEntry(
   work: WorkItem,
   repoId: string,
@@ -453,6 +478,7 @@ export function createInboxItems({
       storage.hasLiveMergeWish(work.workId, work.item, nowMs);
     return [
       publicationEntry(work, repoId, hostVisible, nowMs),
+      refusalHoldEntry(work, repoId),
       roundEntry(work, repoId),
       followupEntry(work, repoId),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
