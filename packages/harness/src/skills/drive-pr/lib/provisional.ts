@@ -17,7 +17,7 @@
 import {
   answersKey,
   type CommentLike,
-  prComments,
+  prCommentsRead,
   threadComments,
 } from "./driver/rearm.ts";
 import { withoutAnswerRecord } from "./answer-comment.ts";
@@ -341,7 +341,9 @@ export async function readReversals(
   const needsConversation = decisions.some(
     (d) => d.class === "decide-provisional",
   );
-  const conversation = needsConversation ? await prComments(pr) : [];
+  const conversation = needsConversation
+    ? await prCommentsRead(pr)
+    : ok<CommentLike[]>([]);
   for (const d of decisions) {
     const key = d.key ?? "";
     if (d.class === "provisional-reply") {
@@ -357,12 +359,16 @@ export async function readReversals(
     } else
       out.set(
         d,
-        conversation === null
-          ? failed("unreadable", "the pull request's conversation did not read")
-          : reversalRead(
-              certainReversal(conversation, (listed) =>
+        conversation.ok
+          ? reversalRead(
+              certainReversal(conversation.value, (listed) =>
                 reversalInConversation(listed, key, d.at),
               ),
+            )
+          : failedBy(
+              "unreadable",
+              conversation.failure,
+              `the pull request's conversation did not read: ${conversation.failure.reason}`,
             ),
       );
   }

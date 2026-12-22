@@ -2,7 +2,10 @@ import { describe, expect, it } from "bun:test";
 import type { ParkedItem } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
 import { parkAnswers } from "../../../packages/harness/src/skills/drive-pr/lib/driver/rearm.ts";
 import { parseThreadComments } from "../../../packages/harness/src/skills/drive-pr/lib/driver/park-answers.ts";
-import { verifyParkComments } from "../../../packages/harness/src/skills/drive-pr/lib/thread-comments.ts";
+import {
+  threadComments,
+  verifyParkComments,
+} from "../../../packages/harness/src/skills/drive-pr/lib/thread-comments.ts";
 import { repositoryAuthorTrust } from "../../../packages/harness/src/shared/trusted-authors.ts";
 import { humanVerdictNotice } from "../../../packages/harness/src/skills/drive-pr/lib/driver/human-answer-notice.ts";
 import { redactStrings } from "../../../plugin/shared/redact.ts";
@@ -184,7 +187,9 @@ describe("one park interpretation for local state and the published ledger", () 
     expect(result.answered).toEqual([]);
     expect(result.waiting).toEqual([item]);
     expect(result.unread).toEqual([item]);
-    expect(result.threadFailures).toEqual(new Map([[item.key, failure]]));
+    expect(result.unreadReasons).toEqual(
+      new Map([[item.key, "the history is incomplete"]]),
+    );
     expect(result.responded).toEqual([item]);
   });
 
@@ -222,6 +227,36 @@ describe("one park interpretation for local state and the published ledger", () 
     if ("unreadable" in result) throw new Error("fixture unreadable");
     expect(result.answered).toEqual([]);
     expect(result.unread).toEqual([item]);
+    expect(result.unreadReasons).toEqual(
+      new Map([
+        [
+          item.key,
+          "an answer's author could not be verified as a repository writer",
+        ],
+      ]),
+    );
+  });
+
+  it("names an unknown park time as the reason an item stays unread", async () => {
+    const { at: _at, ...undated } = item;
+    const result = await parkAnswers(12, [undated], "example/repo", [], {
+      threadComments: async () => ok({ comments: [], isResolved: false }),
+    });
+    if ("unreadable" in result) throw new Error("fixture unreadable");
+    expect(result.unread).toEqual([undated]);
+    expect(result.unreadReasons).toEqual(
+      new Map([[item.key, "its park time is unknown"]]),
+    );
+  });
+
+  it("asks nothing once the deadline has passed before the thread read", async () => {
+    expect(await threadComments("PRRT_a", 0, "example/repo")).toEqual({
+      ok: false,
+      failure: outboundFailure(
+        "unreachable",
+        "the deadline passed before the thread was asked for",
+      ),
+    });
   });
 
   it("keeps a verified answer usable beside an unreadable GitHub App comment", async () => {

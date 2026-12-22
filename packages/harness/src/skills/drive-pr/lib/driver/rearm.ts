@@ -252,6 +252,7 @@ export {
 export {
   parkAnswers,
   prComments,
+  prCommentsRead,
   threadComments,
 } from "./park-answers.ts";
 
@@ -265,7 +266,7 @@ async function answeredParks(
   const found = await parkAnswers(state.pr, state.parked);
   if ("unreadable" in found) {
     console.error(
-      `re-arm: could not read the comments that would answer parked ${found.unreadable} (${found.failure.reason}); leaving every item parked.`,
+      `re-arm: could not read the comments that would answer parked ${found.unreadable} (${found.failure.reason}), nor the pull request's conversation (${found.conversationFailure.reason}); leaving every item parked.`,
     );
     return null;
   }
@@ -296,7 +297,7 @@ async function answeredParks(
   // answer in an unread one must never be decided over.
   if (unread.length > 0) {
     const named = unread.map((p) => {
-      const why = found.threadFailures.get(p.key)?.reason;
+      const why = found.unreadReasons.get(p.key);
       return `${p.kind} ${p.key}${why === undefined ? "" : ` (${why})`}`;
     });
     console.error(

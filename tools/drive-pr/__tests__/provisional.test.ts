@@ -356,6 +356,18 @@ describe("record-decision for decide's provisional ruling", () => {
     expectSpawnExit(r, 3);
     expect(r.stderr).toContain("only at the wide autonomy level");
   });
+
+  it("names the conversation's own failure when its reversal is unreadable", async () => {
+    const forge = fakeForge(WIDE);
+    expectSpawnExit(await record(forge), 0);
+    forge.write("fail-comments-after", "0");
+    const r = await sweep(forge);
+    expectSpawnExit(r, 0);
+    expect(r.stdout.trim()).toBe("1");
+    expect(r.stderr).toContain(
+      "the pull request's conversation did not read: gh exited 1: comments failed",
+    );
+  });
 });
 
 describe("reply-to-thread.ts", () => {
@@ -731,6 +743,60 @@ describe("re-arming a HITL-parked drive with items unanswered", () => {
       "thread PRRT_e2 (GitHub GraphQL: Something went wrong)",
     );
     expect((await decisions(forge)).parked).toHaveLength(2);
+  });
+
+  it("names the conversation's failure beside the thread's when neither read", async () => {
+    const forge = fakeForge(WIDE);
+    await park(forge, "PRRT_e1", "escalated");
+    forge.write("more-PRRT_e1", "");
+    forge.write("fail-comments-after", "0");
+    const r = await rearm(forge);
+    expectSpawnExit(r, 0);
+    expect(r.stderr).toContain(
+      `parked thread PRRT_e1 (${INCOMPLETE}), nor the pull request's conversation (gh exited 1: comments failed)`,
+    );
+    expect((await decisions(forge)).parked).toHaveLength(1);
+  });
+
+  it("names the conversation as the reason a readable thread stays unread", async () => {
+    const forge = fakeForge(WIDE);
+    await park(forge, "PRRT_e1", "escalated");
+    forge.write("fail-comments-after", "0");
+    const r = await rearm(forge);
+    expectSpawnExit(r, 0);
+    expect(r.stderr).toContain(
+      "thread PRRT_e1 (the pull request's conversation did not read: gh exited 1: comments failed)",
+    );
+    expect((await decisions(forge)).parked).toHaveLength(1);
+  });
+
+  it("says why the checkout's repository did not resolve before a thread read", async () => {
+    const read = (forge: Forge) =>
+      runIn(forge, "-e", [
+        `import(${JSON.stringify(join(SCRIPTS, "lib", "thread-comments.ts"))}).then(async (m) => console.log(JSON.stringify(await m.threadComments("PRRT_p"))));`,
+      ]);
+    const failing = fakeForge(WIDE);
+    failing.write("fail-repo-view", "");
+    const failed = await read(failing);
+    expectSpawnExit(failed, 0);
+    expect(JSON.parse(failed.stdout)).toMatchObject({
+      ok: false,
+      failure: {
+        reason:
+          "could not resolve the checkout's repository: gh exited 1: repo view failed",
+      },
+    });
+    const garbled = fakeForge(WIDE);
+    garbled.write("repo-view.txt", "not a repository\n");
+    const misread = await read(garbled);
+    expectSpawnExit(misread, 0);
+    expect(JSON.parse(misread.stdout)).toEqual({
+      ok: false,
+      failure: {
+        code: "invalid",
+        reason: "the checkout's repository did not read as owner/name",
+      },
+    });
   });
 
   it("below wide, unparks nothing while an item is unanswered", async () => {
