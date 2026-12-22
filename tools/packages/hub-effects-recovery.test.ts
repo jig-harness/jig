@@ -478,7 +478,11 @@ test("the signed escalation preserves exclusivity at the pending Inbox projectio
     evidenceRevision: 1,
   };
   recordProposal(hub, lease);
-  await hub.admin.allowViewer(terms);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: [...terms.capabilities, "fleet.read"],
+    fleetScope: "all",
+  });
 
   let escalated: EffectEscalateReply["payload"] | undefined;
   using ledger = openLedger(
@@ -528,9 +532,13 @@ test("the signed escalation preserves exclusivity at the pending Inbox projectio
     status: 200,
     payload: {
       rows: expect.arrayContaining([expect.objectContaining({ workId: WORK })]),
-      // The Inbox projection is owed in #3797. The independent contract
-      // case separately requires this item, using the ID from the reply.
-      inbox: [],
+      inbox: [
+        expect.objectContaining({
+          inboxId: escalated.inboxItemId,
+          workId: WORK,
+          category: "escalated-effect",
+        }),
+      ],
     },
   });
 });

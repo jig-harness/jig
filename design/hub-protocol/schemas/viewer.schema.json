@@ -646,6 +646,16 @@
         "approvalAskedAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
         },
+        "agentModel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "repairRounds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
         "priority": {
           "oneOf": [
             {
@@ -1583,6 +1593,61 @@
           "type": "array",
           "items": {
             "$ref": "common.schema.json#/$defs/subjectId"
+          },
+          "maxItems": 64
+        },
+        "tokenRenewals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "ownerId",
+              "owner",
+              "state",
+              "checkedAtMs",
+              "endsAtMs",
+              "reason"
+            ],
+            "properties": {
+              "ownerId": {
+                "$ref": "common.schema.json#/$defs/subjectId"
+              },
+              "owner": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "state": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "ok"
+                  },
+                  {
+                    "type": "string",
+                    "const": "failed"
+                  },
+                  {
+                    "type": "string",
+                    "const": "stale"
+                  },
+                  {
+                    "type": "string",
+                    "const": "expired"
+                  }
+                ]
+              },
+              "checkedAtMs": {
+                "$ref": "common.schema.json#/$defs/nullableEpochMs"
+              },
+              "endsAtMs": {
+                "$ref": "common.schema.json#/$defs/nullableEpochMs"
+              },
+              "reason": {
+                "$ref": "common.schema.json#/$defs/nullableString"
+              }
+            },
+            "additionalProperties": false
           },
           "maxItems": 64
         },
@@ -2837,6 +2902,9 @@
             "idempotencyKey": {
               "$ref": "common.schema.json#/$defs/subjectId"
             },
+            "expectedInboxId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
             "reason": {
               "type": "string",
               "minLength": 1,
@@ -3470,6 +3538,22 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 512
+        },
+        "waitReason": {
+          "type": "object",
+          "required": ["reason", "host"],
+          "properties": {
+            "reason": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,63}$"
+            },
+            "host": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

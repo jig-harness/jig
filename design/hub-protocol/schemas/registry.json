@@ -1643,7 +1643,7 @@
       "audience": "outbound",
       "direction": "hub-to-source",
       "version": 1,
-      "scope": "cutover",
+      "scope": "later",
       "idempotencyClass": "keyed-replay"
     },
     {
@@ -1653,7 +1653,7 @@
       "audience": "outbound",
       "direction": "source-to-hub",
       "version": 1,
-      "scope": "cutover",
+      "scope": "later",
       "idempotencyClass": "keyed-replay"
     },
     {

@@ -18,7 +18,8 @@ import {
   ghTransport,
   requestRepository,
 } from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
-import type { ghCall } from "../../drive/proc.ts";
+import { unpublishedRun, type ghCall } from "../../proc.ts";
+import { ManagedPublication } from "../../outbound/publication.ts";
 import { runWithFakeGh } from "../../../../lib/test-helpers/run-with-fake-gh.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { conn, issueNode } from "./github-fixtures.ts";
@@ -163,6 +164,33 @@ describe("gh api graphql runs of the GitHub tracker", () => {
     }) as unknown as typeof ghCall);
     await transport("query Q { viewer { login } }", {});
     expect(envs).toEqual([undefined]);
+  });
+
+  it("preserves a managed-target refusal from the gh runner with the request destination", async () => {
+    const reason =
+      "authority-unverified: a checkout remote is managed by a hub";
+    const transport = ghTransport(
+      async () =>
+        unpublishedRun({
+          code: "authority-unverified",
+          reason,
+          managedTarget: true,
+        }),
+      SLUG,
+    );
+    const mutation =
+      "mutation M($input: CreateIssueInput!) { createIssue(input: $input) { clientMutationId } }";
+    const answer = await transport(mutation, {
+      input: { repositoryId: "R_1" },
+    }).catch((error: unknown) => error);
+
+    expect(answer).toMatchObject({
+      code: "unauthorized",
+      message: reason,
+      sent: false,
+    });
+    expect((answer as Error).cause).toBeInstanceOf(ManagedPublication);
+    expect((answer as Error).cause).toMatchObject({ repository: SLUG });
   });
 
   it("name the repository of the issue a mutation by node id changes", async () => {

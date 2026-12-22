@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import {
   MAX_PUSH_READY_COUNT,
+  type PushAlertState,
   type PushEventKind,
   type PushNotificationPayload,
 } from "@jig/protocol/web-push";
@@ -26,6 +27,8 @@ export interface PushCandidateEvent {
   readonly serial: number;
   /** Optional host ID that the viewer must be allowed to see (`publication-waiting`). */
   readonly requiresHostId?: string;
+  /** Alarm or recovery state for `token-renewal` notices. */
+  readonly alert?: PushAlertState;
 }
 
 export interface PullReadyUpdate {
@@ -194,6 +197,10 @@ const SINGLE_COPY: Record<
     title: "Result waits for approval",
     body: "An agent result is waiting for your approval.",
   },
+  "token-renewal": {
+    title: "GitHub token renewal alarm",
+    body: "Open Relay Health to check token renewal.",
+  },
 };
 
 const BURST_PATH: Record<PushEventKind, string> = {
@@ -201,6 +208,7 @@ const BURST_PATH: Record<PushEventKind, string> = {
   "pr-ready": "/#merge",
   "followup-failed": "/#work",
   "publication-waiting": "/#work",
+  "token-renewal": "/#health",
 };
 
 function burstTitle(kind: PushEventKind, count: number): string {
@@ -213,6 +221,8 @@ function burstTitle(kind: PushEventKind, count: number): string {
       return `${count} follow-ups failed`;
     case "publication-waiting":
       return `${count} results wait for approval`;
+    case "token-renewal":
+      return `${count} GitHub token renewals need attention`;
   }
 }
 
@@ -223,6 +233,63 @@ function opaqueTag(instanceId: string, key: string): string {
     .update(`${instanceId}\0${key}`)
     .digest("hex")
     .slice(0, 32);
+}
+
+function singlePushPayload(
+  instanceId: string,
+  first: PushCandidateEvent,
+  badge: { readonly readyCount?: number },
+): PushNotificationPayload {
+  const clear = first.kind === "token-renewal" && first.alert === "clear";
+  const copy = clear
+    ? {
+        title: "GitHub token renewal recovered",
+        body: "GitHub token renewal is working again.",
+      }
+    : SINGLE_COPY[first.kind];
+  return {
+    v: 1,
+    kind: first.kind,
+    title: copy.title,
+    body: copy.body,
+    tag: opaqueTag(instanceId, first.dedupKey),
+    path: first.path,
+    ...(first.alert ? { alert: first.alert } : {}),
+    ...badge,
+  };
+}
+
+function burstPushPayload(
+  instanceId: string,
+  events: readonly PushCandidateEvent[],
+  first: PushCandidateEvent,
+  badge: { readonly readyCount?: number },
+): PushNotificationPayload {
+  const sameKind = events.every((event) => event.kind === first.kind);
+  const kind = first.kind;
+  const isToken = sameKind && kind === "token-renewal";
+  const allClear = isToken && events.every((event) => event.alert === "clear");
+  const title = allClear
+    ? `${events.length} GitHub token renewals recovered`
+    : sameKind
+      ? burstTitle(kind, events.length)
+      : `${events.length} items need your attention`;
+  const summaryKey = `summary:${sameKind ? kind : "mixed"}:${events
+    .map((e) => e.dedupKey)
+    .sort((a, b) => a.localeCompare(b))
+    .join("\n")}`;
+  return {
+    v: 1,
+    kind,
+    title,
+    body: allClear
+      ? "GitHub token renewal is working again."
+      : "Open Relay to review them.",
+    tag: opaqueTag(instanceId, summaryKey),
+    path: sameKind ? BURST_PATH[kind] : "/#work",
+    ...(isToken ? { alert: allClear ? "clear" : "alarm" } : {}),
+    ...badge,
+  };
 }
 
 /** Builds a lock-screen-safe payload for 1 event or collapses a burst (`>= 2`)
@@ -242,35 +309,7 @@ export function buildPushPayload(
     readyCount <= MAX_PUSH_READY_COUNT
       ? { readyCount }
       : {};
-  if (events.length === 1) {
-    const copy = SINGLE_COPY[first.kind];
-    return {
-      v: 1,
-      kind: first.kind,
-      title: copy.title,
-      body: copy.body,
-      tag: opaqueTag(instanceId, first.dedupKey),
-      path: first.path,
-      ...badge,
-    };
-  }
-  const sameKind = events.every((event) => event.kind === first.kind);
-  const kind = first.kind;
-  const title = sameKind
-    ? burstTitle(kind, events.length)
-    : `${events.length} items need your attention`;
-  const path = sameKind ? BURST_PATH[kind] : "/#work";
-  const summaryKey = `summary:${sameKind ? kind : "mixed"}:${events
-    .map((e) => e.dedupKey)
-    .sort((a, b) => a.localeCompare(b))
-    .join("\n")}`;
-  return {
-    v: 1,
-    kind,
-    title,
-    body: "Open Relay to review them.",
-    tag: opaqueTag(instanceId, summaryKey),
-    path,
-    ...badge,
-  };
+  return events.length === 1
+    ? singlePushPayload(instanceId, first, badge)
+    : burstPushPayload(instanceId, events, first, badge);
 }

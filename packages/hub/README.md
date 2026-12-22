@@ -208,7 +208,9 @@ Take a backup with the `backup` command. The Hub may keep serving. The command
 writes the committed state to a new file that only the service account can
 read, and refuses a file that exists. First it rehearses the restore of that
 file, which reads every entry of the recovery log: a log that lost or changed
-an entry is found now, not when you need the backup. Encrypt the file and
+an entry is found now, not when you need the backup. If the Hub is too busy
+writing or restarts during the backup, `backup` refuses as `hub-busy` without
+writing the file; try again. Encrypt the file and
 store it away from the Hub machine.
 The backup does not contain the recovery log, and cannot be restored without it.
 
@@ -319,12 +321,12 @@ once the registry binds it to this Hub.
 The new authority generation ends every attempt from before the restore: the
 Hub admits no further effect of it. The restore also ends every offer that still
 waited for a host in the backup. Issues with the pickup label are offered again
-after the quarantine; repeat `dispatch` for any other. A host
-learns the new generation when it greets the Hub again, and can then settle the
-effects it had already started. A running dispatcher does not greet again by
-itself, and its claims are refused as `grant-stale`: restart it once the Hub has
-started. The restore does not write to a registry, so the
-generation in a source's own record stays as its owner left it.
+after the quarantine; repeat `dispatch` for any other. A running dispatcher
+greets the Hub again by itself as soon as it sees the new recovery epoch, learns
+the new generation, settles any effects it had already started, and claims new
+work once the quarantine ends; no dispatcher restart is needed. The restore
+does not write to a registry, so the generation in a source's own record stays
+as its owner left it.
 
 ### Go back to the release before schema 8
 
@@ -834,12 +836,15 @@ upgrade from a version that ran one attempt at a time.
 Each step is on disk before it is taken, so a new dispatcher knows what the
 last one may have done. It never continues an agent: it ends what is left of
 each attempt and gives the leases back. Those attempts are spent, except one
-whose draft was [already on its way](#publish-what-an-attempt-made) and one of
-an issue whose result waits for approval. That result keeps waiting, and you can
-approve it before, during or after the restart. The new dispatcher has to run
-within five minutes, because the lease ends then. A repair round or a follow-up
-that waits for approval still ends with a restart, so restart the dispatcher
-when `proposals` prints none of them. What an agent proposed is never deleted before it is published: the
+whose draft was [already on its way](#publish-what-an-attempt-made), and one
+whose result the dispatcher had already saved: of an issue, a repair round or a
+follow-up. A result is saved as soon as the agent has ended, so one whose agent
+ended in the last moment before the restart may be lost with it. Such a result keeps waiting for its approval, which you can give
+before, during or after the restart, and the new dispatcher makes each write
+that is not made yet, once. A round whose pull request's branch moved meanwhile
+pushes nothing, and Work says why. The new dispatcher has to run within five
+minutes, because the lease ends then. An agent that was still working ends
+with the restart, and its attempt is spent. What an agent proposed is never deleted before it is published: the
 patch and the text stay in `unpublished/<lease>` in the dispatcher's directory,
 however the attempt ended. Delete them yourself. A dispatcher that the Hub fenced, because `restart` was run or another machine took its identity,
 ends with exit code 3 and is not started again by itself.
@@ -966,6 +971,33 @@ offers the work to another host. The host lowers the number at once and raises i
 after three minutes of room. Running agents are never ended for it. While a
 figure cannot be read the host keeps its last number, and the journal says
 `memory-unreadable`. Without `memory` the host's memory limits nothing.
+
+**To limit a single agent**, add `agentLimits` with one or both of these:
+
+```json
+"agentLimits": { "memoryMiB": 24576, "tasks": 4096 }
+```
+
+Without it nothing limits one agent but the service's own `MemoryMax` and
+`TasksMax`. `memory` above is what an agent usually needs, and never ends one.
+The limits hold for the agent with everything it starts, and the agent gets no
+swap once `memoryMiB` is set. File cache counts toward the memory, but the kernel
+drops it first. When that is not enough, the kernel kills one process of that
+agent, most often the largest. That is usually a test run, and the agent works
+on; if it is the agent itself, the attempt ends. Beyond `tasks`, a new
+process or thread is refused. An attempt that then ends without a result says
+`agent-memory-limit` or `agent-tasks-limit`, and like any failed attempt it is
+not started again by itself.
+
+Choose a memory limit well above what your heaviest test suite uses: on one host,
+sessions that ran large suites peaked at 10 to 22 GiB with their file cache, and
+at more than 1,000 processes and threads.
+
+The limits need Linux with systemd and control groups v2, and the unit that
+`unit` prints. A host that cannot set them works on without them, and its journal
+says `agent-limits-unavailable`; otherwise it says `agent-limits`. Work that you
+start with the harness alone has no such limits. A dispatcher older than this
+setting does not start with it, so remove it before you go back.
 
 ### The workspace of an attempt
 
@@ -1178,6 +1210,17 @@ because the setting has another value or names one that GitHub does not allow,
 nothing is sent, the request keeps waiting until it expires, and the
 dispatcher's log says `merge-waiting` with the reason.
 
+A dispatcher that leaves an offered merge waiting tells the Hub why with the
+`waiting` step, once for each new reason, and the Merge page names the reason
+and what a person can do. The reason stays until the merge goes on. The Hub,
+the page and the dispatchers can be updated in any order: until all have it,
+the page says In line.
+
+Each press stays valid until its turn. When an earlier merge moves the base
+branch, a waiting press is pinned to the new base and judged again there: its
+head unchanged, checks green, review current and no hold. Until then it is not
+offered. A new head, another base branch or a hold still end it.
+
 GitHub's write pins the head. The publisher checks the base just before the
 write and checks the parents on read-back: the base and the head of a merge
 commit, the base alone of a squash. If the base moves between the read
@@ -1208,19 +1251,13 @@ GitHub.
 A finished pickup or repair round publishes at once: the pull
 request is where the change is checked, reviewed and gated by its merge. The
 publisher waits for the owner of the host only when the change touches a
-protected path. Protected paths for publishing are a fixed approval list —
-automation and forge files that can act or alter gates on a push or checkout
-(`.github/`, `.config/`, any `CODEOWNERS` file, any `action.yml` or
-`action.yaml`, `.gitmodules`, and any symbolic link or submodule) plus
-checked-in hook paths (any `hooks/`, `.githooks/`, `.husky/` or `.lefthook/`
-directory, Lefthook's configuration files and `.pre-commit-config.yaml`) and the
-settings from which an agent runs commands when it opens the checkout
-(`.claude/settings.json`, `.claude/settings.local.json`, `.codex/config.toml`,
-`.codex/hooks.json` and `.mcp.json`, in any directory) — plus
+protected path: one in the fixed approval list that dashboard merges share
+(`plugin/CONFIGURATION.md` § Publishing names it, including the `hooks/`
+folders below `src/` or `app/` that it leaves out), or one matched by
 `pull_requests.publish.protected_paths` in the committed `.config/jig.yaml` on
 the branch the pull request goes into (the merge target, or the default branch
 when none is recorded). List any scripts or action helpers that branch-push
-workflows execute there too. What a conflict round only takes over from the base
+workflows execute there too, and in `pull_requests.merge.protected_paths`. What a conflict round only takes over from the base
 branch counts as none of its changes. When that key is absent from a readable
 file, only the fixed list applies; when `.config/jig.yaml` is missing, a
 symlink, unreadable or malformed, every changed file is protected. The policy is
@@ -1291,7 +1328,11 @@ changes nothing about the work. An attempt that a person must look at ends as
 
 A comment on the issue while the attempt runs does not stop it. A change to the
 facts the Hub keeps about the issue, such as its state, labels or assignee,
-does. The pickup label that follows a dispatch from the dashboard does not.
+does until the agent has finished. The pickup label that follows a dispatch from
+the dashboard does not. Once the result is proposed, another title, priority,
+parent, label or assignee no longer keeps it from its draft pull request.
+Closing the issue, a hold label, taking the pickup label off and taking a Linear
+issue back from the assignee that the claim gave it still do.
 
 ## Take over a pull request
 
@@ -2018,12 +2059,14 @@ the Hub reads only the other.
   change then lets it go on. A person's ends it if it changes the state, the
   assignee, a label, the title, the priority, the parent or a blocker. A new
   description or comment does not, and the agent gets it. A claim that ends
-  before an agent starts gives the issue its earlier state and assignee back,
-  unless it was changed since. The host logs `claim-undone`, or `claim-left`
-  with the state it left. Such an end costs no attempt, but the third in a row
-  does, and the issue then waits for a person. A host that is killed during a
-  claim leaves the issue as it is: the attempt is not spent either, and the next
-  offer goes on with that claim.
+  before an agent starts—whether it was deferred, cut short by a rate limit,
+  or left by a killed host—gives the issue its earlier state and assignee
+  back, unless it was changed since. The host logs `claim-undone`, or
+  `claim-left` with the state it left. Such an end costs no attempt, but the
+  third in a row does, and the issue then waits for a person. A host that is
+  killed during a claim keeps what the claim wrote on disk, so the next host
+  puts it back too; the attempt is not spent either, and the next offer
+  claims the issue again.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
@@ -2335,6 +2378,24 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    }
    ```
 
+   **Workflow files (`workflows` permission):** The publisher token omits
+   `"workflows": "write"` by default, so an installation token cannot alter
+   `.github/workflows/`. Beside each renewed token file, `renew-tokens` writes
+   `<file>.permissions` (mode `0600`, holding only the token's end time, a
+   non-secret SHA-256 digest of the token, and the granted permissions, with no
+   secret). The host reads that file locally
+   without extra GitHub requests: when `"workflows": "write"` is absent, each
+   work order tells the agent it cannot deliver workflow changes, and the
+   publisher refuses any proposal that touches `.github/workflows/` before
+   trying a push—naming the file, the missing right, and how a person takes the
+   kept patch from `unpublished/<lease>` and pushes it by hand. A conflict round
+   may still take the base branch's own workflow files over unchanged. Granting
+   **Workflows: Read and write** on the GitHub App and adding
+   `"workflows": "write"` to the publisher entry in `github-tokens.json` opens
+   pushing changes under `.github/workflows/` (still gated by protected-path
+   approval when approval is enabled); because workflows run on GitHub Actions
+   with access to repository secrets, granting it is an explicit owner choice.
+
    Each file gets the owner of its directory, and only that account can read it.
    So make one directory for each reader first, owned by the account that the
    Hub or the dispatcher runs as, which may be the same one:
@@ -2383,14 +2444,41 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    file; with `github.owners` each owner's file is both. Keep the personal tokens until this has run for a day: naming their
    files again is the way back.
 
-A renewal that fails prints `github-token-renewal-failed` with the
-installation, the file, the reason and `currentTokenEndsAt`, and the unit
-counts as failed. The other files are renewed all the same, those of other
-installations too. Watch
-`systemctl --failed`, or name a unit that tells you in `OnFailure=`.
-`GitHub answered 401` means a wrong App ID or key, 404 a wrong installation,
-and 422 a repository or permission that the installation does not have. To see
-it once, suspend the installation on GitHub, start the service, and resume it.
+A renewal run writes a non-secret status file beside each token,
+`<file>.status.json` (mode `0600`, same owner as the directory), holding `ok`,
+`checkedAt`, `endsAt` and, on failure, `reason`. A renewal that fails also
+prints `github-token-renewal-failed` with the installation, the file, the
+reason and `currentTokenEndsAt`, and the unit counts as failed. The other files
+are renewed all the same, those of other installations too. A status file that
+cannot be written prints `github-token-status-not-written` and fails the unit,
+but the token is renewed.
+
+The Hub reads each configured GitHub owner's token expiry and `<file>.status.json`
+and reports them per owner on Relay's Health page (`tokenRenewals`, requested
+with `X-Jig-Token-Renewals: 1`). Health shows a failed renewal at once. The
+alarm follows when the token has 35 minutes or less left: with a run every ten
+minutes, one failed run sends nothing, and an alarm comes about 25 minutes after
+the last good run. The Hub watches the files that it reads itself; a publisher's
+own token file shows only in `systemctl --failed` and the journal. An
+unreadable token or status file raises it immediately, and so does a renewed
+token that reaches 25 minutes before its end without a fresh renewal (so a stopped timer
+raises the alarm at least 20 minutes before the token ends). When Web Push is
+enabled on the Hub, viewers with `health.read` for that owner receive one
+lock-screen-safe alarm notice; repeated failures send no duplicate. Once
+renewals succeed again (without restarting the Hub), Health clears and one
+all-clear notice is sent. New Web Push subscriptions include token renewal
+alarms by default; devices enrolled before this release enable "A GitHub token
+renewal fails or recovers" on the Account page.
+
+To update an existing renewal timer after upgrading the Hub, replace
+`/usr/local/lib/jig-renew-tokens` with the new Hub build owned by `root`, run
+`systemctl start jig-renew-tokens.service` once, and confirm `<file>.status.json`
+appears beside each token file. The timer unit itself does not change.
+`GitHub answered 401` means a wrong App ID or key, `404` a wrong installation,
+and `422` a repository or permission that the installation does not have. To
+drill the alarm once, suspend the installation on GitHub, start the service and
+confirm Health; the push notice follows once 35 minutes are left. Then resume the installation and start the
+service again to confirm recovery and the all-clear.
 
 The host's own `gh`, which reads an offered issue, keeps its sign-in. No timer
 renews that.

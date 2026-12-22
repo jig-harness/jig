@@ -319,6 +319,10 @@ export const viewerPart1 = {
       approvalAskedAtMs: Type.Optional(
         Type.Ref("common.schema.json#/$defs/epochMs"),
       ),
+      agentModel: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+      repairRounds: Type.Optional(
+        Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+      ),
       priority: Type.Optional(
         OneOf([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]),
       ),
@@ -609,6 +613,29 @@ export const viewerPart1 = {
       degradedSources: Type.Array(
         Type.Ref("common.schema.json#/$defs/subjectId"),
         { maxItems: 64 },
+      ),
+      tokenRenewals: Type.Optional(
+        Type.Array(
+          Type.Object(
+            {
+              ownerId: Type.Ref("common.schema.json#/$defs/subjectId"),
+              owner: Type.String({ minLength: 1, maxLength: 128 }),
+              state: OneOf([
+                Type.Literal("ok"),
+                Type.Literal("failed"),
+                Type.Literal("stale"),
+                Type.Literal("expired"),
+              ]),
+              checkedAtMs: Type.Ref(
+                "common.schema.json#/$defs/nullableEpochMs",
+              ),
+              endsAtMs: Type.Ref("common.schema.json#/$defs/nullableEpochMs"),
+              reason: Type.Ref("common.schema.json#/$defs/nullableString"),
+            },
+            { additionalProperties: false },
+          ),
+          { maxItems: 64 },
+        ),
       ),
       sourceBudgetWaits: Type.Optional(
         Type.Array(

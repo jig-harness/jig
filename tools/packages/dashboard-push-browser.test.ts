@@ -496,7 +496,7 @@ test.skipIf(skipBrowser)(
               ?.eventKinds.join(","),
           { timeout: 5_000 },
         )
-        .toBe("need-parked,followup-failed,publication-waiting");
+        .toBe("need-parked,followup-failed,publication-waiting,token-renewal");
 
       // Flip switch OFF -> Hub PushStore deletes the subscription.
       await toggle.click();

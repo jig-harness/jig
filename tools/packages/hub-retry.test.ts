@@ -201,6 +201,7 @@ function retry(
   key = "retry",
   listener: "feed" | "auth" = "feed",
   revision?: number,
+  expectedInboxId?: string,
 ) {
   const { hub } = offers;
   const work = hub.hub.workItem(WORK_ID, [String(REPO_ID)]);
@@ -213,6 +214,7 @@ function retry(
       workId: WORK_ID,
       expectedEvidenceRevision: revision ?? work?.order?.evidenceRevision,
       idempotencyKey: key,
+      ...(expectedInboxId === undefined ? {} : { expectedInboxId }),
     }),
   );
 }
@@ -289,6 +291,58 @@ for (const outcome of ["failed", "refused", "aborted"] as const) {
     expect((await feed.poll(null)).events).toEqual([]);
   });
 }
+
+postgres("an old Inbox card cannot retry a newer failed attempt", async () => {
+  await using offers = await openOffers();
+  const first = await openAttempt(offers);
+  expect(await end(offers, first, "failed")).toMatchObject({ ok: true });
+  const firstDevice = await browser(offers.hub);
+  const secondDevice = (await signIn(offers.hub)).write;
+  const evidence = offers.hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.order
+    ?.evidenceRevision;
+  const oldInboxId = `exhausted:${WORK_ID}:1`;
+  const send = (key: string) =>
+    retry(offers, firstDevice, key, "feed", evidence, oldInboxId);
+  const accepted = await send("first-device");
+  expect(accepted.status).toBe(200);
+  expect(await send("first-device")).toEqual(accepted);
+  expect(await send("other-press")).toEqual(refused(409, "budget-exhausted"));
+
+  await offers.dispatch();
+  const second = await offers.feed.poll(null);
+  const next = await claimFromListener(offers, second);
+  expect(next.attempt).toBe(2);
+  expect(
+    await end(offers, second, "failed", next.attempt, next.leaseId),
+  ).toMatchObject({ ok: true });
+  const newerEvidence = offers.hub.hub.workItem(WORK_ID, [String(REPO_ID)])
+    ?.order?.evidenceRevision;
+  expect(
+    await retry(
+      offers,
+      secondDevice,
+      "old-card",
+      "auth",
+      newerEvidence,
+      oldInboxId,
+    ),
+  ).toEqual(refused(409, "stale-revision"));
+  expect(
+    offers.hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.order?.remaining,
+  ).toBe(0);
+  expect(
+    (
+      await retry(
+        offers,
+        secondDevice,
+        "fresh-card",
+        "auth",
+        newerEvidence,
+        `exhausted:${WORK_ID}:2`,
+      )
+    ).status,
+  ).toBe(200);
+});
 
 postgres(retryWithLabel, async () => {
   await using offers = await openOffers();
@@ -567,8 +621,10 @@ for (const state of [
       issueAnswer({ number: variables.number }),
     );
     const later = await offers.dispatch({ repo: REPO, number: "13" });
-    const suspended = await offers.feed.poll(null);
-    expect(suspended.events).toEqual([]);
+    const passed = await offers.feed.poll(null);
+    expect(passed.events).toMatchObject([
+      { payload: { offerId: later.offerId } },
+    ]);
     expect(await askForClaim(offers, served)).toMatchObject({
       status: 409,
       payload: { code: "offer-expired" },
@@ -576,25 +632,18 @@ for (const state of [
 
     if (state === "merged-after-offer") {
       await observePull(offers, "merged");
-      const remaining = await offers.feed.poll(suspended.cursor, {
-        maxEvents: 1,
-      });
-      expect(
-        remaining.events.map(
-          ({ kind, payload }) => kind === "work.offered" && payload.offerId,
-        ),
-      ).toEqual([later.offerId]);
+      expect((await offers.feed.poll(passed.cursor)).events).toEqual([]);
       expect(await askForClaim(offers, served)).toMatchObject({
         status: 409,
       });
     } else {
       await observePull(offers, "closed");
-      const resumed = await offers.feed.poll(suspended.cursor);
+      const resumed = await offers.feed.poll(passed.cursor);
       expect(
         resumed.events.map(
           ({ kind, payload }) => kind === "work.offered" && payload.offerId,
         ),
-      ).toEqual([retryOffer.offerId, later.offerId]);
+      ).toEqual([retryOffer.offerId]);
       expect((await claimFromListener(offers, resumed)).attempt).toBe(2);
     }
   });

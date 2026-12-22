@@ -215,7 +215,12 @@ function recordRequest(
       WHERE p='work' AND target=${workId} AND ${controlInForce(nowMs)}`);
   let attempt = request.attempt;
   if (action === "retry") {
-    const granted = grantRetrySlot(tx, workId);
+    const { expectedInboxId } = request.arguments;
+    const granted = grantRetrySlot(
+      tx,
+      workId,
+      typeof expectedInboxId === "string" ? expectedInboxId : undefined,
+    );
     if (!granted.ok) return granted;
     attempt = granted.attempt;
   }

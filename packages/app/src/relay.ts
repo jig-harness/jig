@@ -4,6 +4,12 @@ import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
+import {
+  DeviceKeep,
+  endKeeping,
+  keepingHere,
+  refuseKeeping,
+} from "./device-keep.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
 import { h, link, timestamp } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
@@ -23,6 +29,8 @@ import { PushSettings } from "./push-settings.ts";
 import { QueueView } from "./queue-view.ts";
 import { ReadyBadge } from "./ready-badge.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
+import { ViewStore } from "./view-store.ts";
+import { indexedRecords } from "./view-store-idb.ts";
 import { destinations } from "./shortcuts.ts";
 import {
   clearDashboardServiceWorkerCache,
@@ -74,10 +82,21 @@ function hostsOnline({ view, authority }: LiveState): string {
 }
 
 /** Rows that nobody confirms now are kept to read, and say how old they are. */
-function staleText({ current, view, confirmedAtMs }: LiveState) {
-  return view && !current && confirmedAtMs !== undefined
-    ? `What you see is from ${timestamp(confirmedAtMs).textContent} and may have changed.`
-    : undefined;
+function staleText({ current, view, confirmedAtMs, kept }: LiveState) {
+  if (!view || current || confirmedAtMs === undefined) return undefined;
+  const at = timestamp(confirmedAtMs).textContent;
+  return kept
+    ? `As of ${at}, as this device kept it. Nothing can be done here until the Hub answers.`
+    : `What you see is from ${at} and may have changed.`;
+}
+
+/** How much of a new list has come, while it comes. */
+function progressText({ progress }: LiveState): string | undefined {
+  if (!progress) return undefined;
+  const { received, total } = progress;
+  return total && total > received
+    ? `Reading the newest list: ${received} of about ${total}.`
+    : `Reading the newest list: ${received} so far.`;
 }
 
 /** What a Hub without feeds shows instead, and what is missing. */
@@ -90,10 +109,18 @@ function listText({ view }: LiveState): string {
   return `${part} Updated every few seconds. Search, Merge, Inbox, Queue and Health appear once this Hub serves its live feeds.`;
 }
 
-function mountRelay(
-  root: HTMLElement,
-  viewer = new LiveViewer(new ViewerProtocol(browser)),
-): () => void {
+export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
+  const storage = browserStorage();
+  const viewer =
+    given ??
+    new LiveViewer(
+      new ViewerProtocol(browser),
+      undefined,
+      new ViewStore(indexedRecords(), {
+        allowed: keepingHere(storage),
+        refuse: () => refuseKeeping(storage),
+      }),
+    );
   const lifetime = new AbortController();
   const signal = lifetime.signal;
   const narrow = matchMedia(PHONE_QUERY);
@@ -104,7 +131,6 @@ function mountRelay(
     ["merge", matchMedia("(max-width: 965px)")],
     ["inbox", matchMedia("(max-width: 760px)")],
   ]);
-  const storage = browserStorage();
   const vault = new CredentialVault({
     storage,
     unlock: deviceUnlock,
@@ -116,6 +142,9 @@ function mountRelay(
   const visits = new PushVisits(viewer);
   let push: PushSettings | undefined;
   const endDevice = async () => {
+    // Signing out leaves no list of this person's work on the device.
+    endKeeping(storage);
+    await viewer.forgetDevice(true).catch(() => undefined);
     const ended = await endDevicePush(viewer);
     await push?.recheck();
     return ended;
@@ -242,7 +271,7 @@ function mountRelay(
       action.append(queue.action);
       grid.replaceChildren(queue.root);
     } else if (route.section === "inbox") {
-      const view = new InboxView(state, writes);
+      const view = new InboxView(state, writes, viewer);
       refresh = () => view.update(state, route.workId, opensFirst());
       content = view;
       grid.replaceChildren(view.root, view.detail);
@@ -261,6 +290,7 @@ function mountRelay(
         globalThis.navigator?.locks,
       );
       const card = new AccountCard(endDevice);
+      const device = new DeviceKeep(storage, () => viewer.forgetDevice());
       refresh = () => {
         card.update(state);
         settings.update(state);
@@ -276,19 +306,24 @@ function mountRelay(
       };
       grid.replaceChildren(
         card.root,
-        h("div", "list-column", settings.root, credentials.root, tokens.root),
+        h(
+          "div",
+          "list-column",
+          settings.root,
+          credentials.root,
+          tokens.root,
+          device.root,
+        ),
       );
     } else mountRecords(route.section);
   }
 
-  /** What waits for a person: questions asked, and work that says it needs a
-   * decision while the Hub sends no question for it. */
+  /** What waits for a person: every unanswered Inbox item once confirmed, and
+   * work that says it needs a decision while the Hub sends no Inbox item for it. */
   function decisions() {
-    const asked = [...(state.view?.inbox.values() ?? [])].filter(
-      (item) => item.category === "needs-decision",
-    );
-    const open = asked.filter(
-      (item) => writes.outcome(writes.answerSubject(item))?.state !== "sent",
+    if (state.kept) return { open: 0, total: 0, at: relayHref("inbox") };
+    const open = [...(state.view?.inbox.values() ?? [])].filter(
+      (item) => !writes.answered(item),
     ).length;
     const others = unasked(state.view);
     return {
@@ -342,6 +377,7 @@ function mountRelay(
       listed,
       ready,
       decisions: waiting.open,
+      decisionsPartial: Boolean(view?.health.degradedSources.length),
       capacityWaiting:
         phase === "live" && (view?.health.capacityWaitUntilMs ?? 0) > state.now,
       hostSilent: phase === "live" && !!view?.health.hosts?.some(isSilent),
@@ -387,6 +423,7 @@ function mountRelay(
     const message = [
       state.problem,
       stale,
+      progressText(state),
       listed === undefined ? undefined : listText(state),
       shown ? undefined : "This page needs them. Open Work instead.",
     ]
@@ -568,7 +605,8 @@ function syncWorkerAfterState(
     void updateDashboardServiceWorker();
 }
 
-const root = document.getElementById("relay");
+const root =
+  typeof document === "undefined" ? null : document.getElementById("relay");
 if (root) {
   mountRelay(root);
   registerDashboardServiceWorker();

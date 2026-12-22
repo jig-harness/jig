@@ -6,11 +6,9 @@ test("the approved digest binds the complete review, including the exact title a
     commit: "a".repeat(40),
     title: "Handle retries",
     body: "Wait before retrying",
-    files: [
-      ".github/workflows/test.yml",
-      "src/hooks/check.ts",
-      "src/retry.ts",
-    ].map((path) => ({ path, change: "M" })),
+    files: [".github/workflows/test.yml", "hooks/check.ts", "src/retry.ts"].map(
+      (path) => ({ path, change: "M" }),
+    ),
   };
   const config =
     "pull_requests: { publish: { protected_paths: ['src/retry.ts'] } }";
@@ -107,16 +105,13 @@ test("each file from which Lefthook or an agent runs commands in a checkout is p
     ".lefthook-local.yaml",
     ".claude/settings.json",
     ".claude/settings.local.json",
+    ".claude/skills/a/SKILL.md",
     "apps/web/.claude/settings.json",
     ".codex/config.toml",
     ".codex/hooks.json",
     ".mcp.json",
   ];
-  const others = [
-    ".claude/skills/a/SKILL.md",
-    "docs/lefthook.md",
-    "settings.json",
-  ];
+  const others = ["src/hooks/useAuth.ts", "docs/lefthook.md", "settings.json"];
   expect(
     protectedPaths(
       [...files, ...others].map((path) => ({ path })),

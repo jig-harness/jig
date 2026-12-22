@@ -14,10 +14,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { PublicationPreview } from "@jig/protocol/contract";
+import type {
+  PublicationPreview,
+  WorkResultRequest,
+} from "@jig/protocol/contract";
 import type { ChangedFile } from "./git.ts";
 import { PublicationProblem } from "./problem.ts";
-import { digestOf, type PublicationClaim } from "./proposal.ts";
+import { digestOf, type Proposal, type PublicationClaim } from "./proposal.ts";
 import type { PublisherSettings } from "./settings.ts";
 
 /** One answer to a review thread, as it will be posted. */
@@ -79,6 +82,17 @@ export interface PreparedFollowup {
   /** What was asked for and this host does not do, and what the agent could
    * not settle. */
   readonly leftOut: readonly string[];
+}
+
+/** What the agent of a repair round or a follow-up left, so that a later
+ * process of this host can publish it. */
+export interface KeptResult {
+  readonly proposal: Proposal;
+  /** Where the harness left the files the proposal names. */
+  readonly files: string;
+  readonly executionMeta?: NonNullable<
+    WorkResultRequest["payload"]["executionMeta"]
+  >;
 }
 
 export interface Prepared {
@@ -177,7 +191,11 @@ const has = <K extends string>(
 function isPrepared(value: unknown): value is Prepared {
   if (
     !has(value, "version", "id", "files", "forge") ||
-    !has(value.forge, "api", "git")
+    !has(value.forge, "api", "git") ||
+    !Array.isArray(value.files) ||
+    !value.files.every(
+      (file: unknown) => has(file, "path") && typeof file.path === "string",
+    )
   )
     return false;
   const prepared = value as unknown as Prepared;
@@ -202,6 +220,28 @@ const isApproval = (
   has(value, "id") &&
   typeof value.id === "string" &&
   (!has(value, "decision") || typeof value.decision === "string");
+
+const isArtifact = (value: unknown) =>
+  has(value, "artifactId", "kind", "relativePath", "digest", "sizeBytes") &&
+  typeof value.artifactId === "string" &&
+  typeof value.kind === "string" &&
+  typeof value.relativePath === "string" &&
+  typeof value.digest === "string" &&
+  typeof value.sizeBytes === "number";
+
+/** What the publisher reads of a kept proposal, so that a damaged one ends its
+ * attempt and not every process that finds it. */
+const isKept = (value: unknown): value is KeptResult =>
+  has(value, "proposal", "files") &&
+  typeof value.files === "string" &&
+  has(value.proposal, "workId", "attempt", "summary", "artifacts") &&
+  typeof value.proposal.workId === "string" &&
+  typeof value.proposal.attempt === "number" &&
+  typeof value.proposal.summary === "string" &&
+  Array.isArray(value.proposal.artifacts) &&
+  value.proposal.artifacts.every(isArtifact) &&
+  (!has(value.proposal, "threadOutcomes") ||
+    Array.isArray(value.proposal.threadOutcomes));
 
 const isWaiting = (value: unknown): value is Waiting =>
   has(value, "for", "reason", "sinceMs");
@@ -242,9 +282,10 @@ export function openPublications(root: string) {
     name: string,
     valid: (value: unknown) => value is T,
   ): T | undefined {
+    const path = join(directory, folder, `${name}.json`);
     let text: string;
     try {
-      text = readFileSync(join(directory, folder, `${name}.json`), "utf8");
+      text = readFileSync(path, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
@@ -258,7 +299,7 @@ export function openPublications(root: string) {
     if (!valid(value))
       throw new PublicationProblem(
         "person",
-        `This host's record of the publication is damaged: ${name}`,
+        `This host's record of the publication is damaged at ${path}`,
       );
     return value;
   }
@@ -282,6 +323,9 @@ export function openPublications(root: string) {
   function open(folder: string) {
     return {
       folder: join(directory, folder),
+      kept: () => read(folder, "kept", isKept),
+      keep: ({ proposal, files, executionMeta }: KeptResult) =>
+        write(folder, "kept", { proposal, files, executionMeta }),
       prepared: () => read(folder, "prepared", isPrepared),
       prepare(content: Omit<Prepared, "id" | "version">): Prepared {
         const prepared = { version: 1, id: contentId(content), ...content };
@@ -322,13 +366,28 @@ export function openPublications(root: string) {
     };
   }
 
+  function preparedForListing(publication: ReturnType<typeof open>) {
+    const prepared = publication.prepared();
+    if (prepared) return prepared;
+    // The first write may have created the directory and its temporary file.
+    // Once any final record exists, the preparation should also be readable.
+    if (!readdirSync(publication.folder).some((file) => file.endsWith(".json")))
+      return undefined;
+    const finished = publication.prepared();
+    if (finished) return finished;
+    throw new PublicationProblem(
+      "person",
+      `This host's record of the publication is missing at ${join(publication.folder, "prepared.json")}`,
+    );
+  }
+
   return {
     of: (
       instanceId: string,
       { workId, attempt }: Pick<PublicationClaim, "workId" | "attempt">,
     ) => open(nameOf([instanceId, workId, attempt])),
-    /** Every publication that has not ended, oldest first. */
-    waiting() {
+    /** Read pending publications in order and report damaged entries by path. */
+    waiting(report?: (message: string) => void) {
       let folders: string[];
       try {
         folders = readdirSync(directory);
@@ -339,10 +398,21 @@ export function openPublications(root: string) {
       return folders
         .flatMap((folder) => {
           const publication = open(folder);
-          const prepared = publication.prepared();
-          return prepared && !publication.ended()
-            ? [{ publication, prepared }]
-            : [];
+          try {
+            const prepared = preparedForListing(publication);
+            if (!prepared || publication.ended()) return [];
+            const approved = publication.approved(prepared.id);
+            const waiting = publication.waitsFor();
+            return [{ publication, prepared, approved, waiting }];
+          } catch (error) {
+            if (report === undefined) throw error;
+            report(
+              error instanceof PublicationProblem
+                ? error.message
+                : `This host could not read the publication at ${publication.folder}`,
+            );
+            return [];
+          }
         })
         .sort((a, b) => a.prepared.preparedAtMs - b.prepared.preparedAtMs);
     },

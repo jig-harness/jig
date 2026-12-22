@@ -58,8 +58,11 @@ import {
   type FeedReadOptions,
   feedReads,
 } from "../../packages/hub/src/viewer/feed-reads.ts";
+import { deliveredUsageHandler } from "../../packages/hub/src/viewer/delivered-usage.ts";
 import { healthTotalsHandler } from "../../packages/hub/src/viewer/health-totals.ts";
+import { healthUseHandler } from "../../packages/hub/src/viewer/health-use.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
+import type { SourcesConfig } from "../../packages/hub/src/program/sources-config.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
 import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
 import {
@@ -105,6 +108,7 @@ function seededRandom(seed: string) {
 export function enrollmentScratch({ realTime = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "jig-enrollment-"));
   let nowMs = 1_800_000_000_000;
+  let advancedMs = 0;
   const clock: HostClock = {
     now: realTime ? systemNow : () => nowMs,
     sleep: () => Promise.resolve(),
@@ -112,8 +116,10 @@ export function enrollmentScratch({ realTime = false } = {}) {
   return {
     directory,
     clock,
+    elapsedMs: () => advancedMs,
     advance(ms: number) {
       nowMs += ms;
+      if (ms > 0) advancedMs += ms;
     },
     [Symbol.dispose]: () => rmSync(directory, { recursive: true, force: true }),
   };
@@ -179,6 +185,8 @@ export async function openHub(
     readonly serviceWorker?: boolean;
     /** The label that makes this Hub offer an issue by itself. */
     readonly githubPickupLabel?: string;
+    /** The pickup labels that the storage knows from the configuration. */
+    readonly pickupLabels?: readonly string[];
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     readonly dispatchSource?: IssueSource | (() => IssueSource | undefined);
     /** What Health says of the sources, for a Hub that reads them. */
@@ -192,6 +200,8 @@ export async function openHub(
     readonly quarantine?: boolean;
     /** Optional Web Push configuration (enabled when VAPID key is provided). */
     readonly push?: PushRuntimeConfig;
+    /** Optional configured sources for token renewal alarms in Web Push. */
+    readonly sources?: SourcesConfig;
     /** Optional repository icon store for browser viewer feeds. */
     readonly repoIcons?: FeedReadOptions["repoIcons"];
   } = {},
@@ -200,6 +210,7 @@ export async function openHub(
   const config = {
     databasePath: join(scratch.directory, `${instanceId}.sqlite`),
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
+    pickupLabels: options.pickupLabels ?? [],
   };
   provision(config);
   if (!options.quarantine) endFirstStartHold(config.databasePath);
@@ -308,6 +319,8 @@ export async function openHub(
       ...workReadHandlers(views),
       ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),
       ...healthTotalsHandler(views),
+      ...deliveredUsageHandler(views),
+      ...healthUseHandler(views),
       ...workRoundsHandler(views),
       ...optionalPushHandlers({
         ...views,
@@ -383,13 +396,19 @@ export async function openHub(
     });
     assert(started.ok, JSON.stringify(started));
     const notices = connectors.start();
-    const pushClock = { ...createSystemClock(), wallMs: scratch.clock.now };
+    const sysClock = createSystemClock();
+    const pushClock = {
+      ...sysClock,
+      wallMs: scratch.clock.now,
+      monotonicMs: () => sysClock.monotonicMs() + scratch.elapsedMs(),
+    };
     pushDelivery = startOptionalPushDelivery({
       instanceId,
       dashboardOrigin,
       recoveryEpoch: hub.fence.recoveryEpoch,
       storage: hub,
       repositories,
+      sources: options.sources,
       clock: pushClock,
       config: options.push,
       defaultCoalesceMs: 20,

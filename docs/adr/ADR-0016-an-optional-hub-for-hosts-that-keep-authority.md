@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.14"
+version: "1.15"
 last_updated: 2026-12-21
 owner: maintainers
 decision_date: 2026-11-17
@@ -455,9 +455,58 @@ host's session is review's to hold.
 
 ## Amendments
 
+### 2026-12-21 · The dashboard keeps its last list on the device (v1.15)
+
+Touches the [one feed for the whole dashboard](../../design/hub-application.md#one-feed-for-the-whole-dashboard)
+rules, which kept the committed view only in the page's memory. The
+dashboard now also keeps its last confirmed view and that view's cursor in
+the browser's own database
+([IndexedDB](../../GLOSSARY.md#indexeddb)), so a page that starts again
+shows it at once and asks the Hub only for what changed since.
+
+- **What it holds.** The rows, questions and health summary the list shows,
+  the feed cursor, and whose they are (instance, principal, grant revision,
+  scope digest, grant expiry). No credential, synchronizer token, thread,
+  receipt or comment body. The titles of private repositories are in it, so
+  it is cleared at sign-out, when the Hub refuses or narrows the grant, when
+  the person, Hub or scope differs at hello, on `version-incompatible`, and
+  when the person chooses _Forget this device_, which also stops keeping.
+- **What it allows.** Nothing. A kept row is shown as of the time the Hub
+  last confirmed it, and its merge readiness counts as spent until the Hub
+  has said what changed since; every act still waits for a live feed and
+  the owning service's own checks. A cursor from the device is a position
+  the Hub may refuse like any other: then, or when its answer cannot be
+  read, the page reads a new snapshot and shows the kept rows as old until
+  the new ones are whole.
+- **How it is written.** Only confirmed views, at most every 10 seconds and
+  when the page is hidden: a few changes in one transaction, a whole list in
+  steps of 250 rows under a new generation that its head names last, so a
+  page that ends in the middle leaves the previous list whole. Two pages
+  never write into one generation. A list older than 7 days, past its
+  grant's expiry, from a clock set back, in another format or in a row shape
+  the contract refuses is removed unread.
+- **Where it fails.** Private browsing keeps it for the window only; a full
+  disk, an evicted database or a browser without IndexedDB or without
+  [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API)
+  leaves the page as it was. A list the browser will not remove is never
+  shown again: the device stops keeping, and keeps again only once the old
+  list is gone. A removal that takes more than 10 seconds counts as
+  refused. A connection the browser drops, as Safari does for a page in the
+  background, is opened again. A sign-out in one tab stops every open tab
+  writing. A page that cannot store the mark by which it learns of that keeps nothing. Safari removes script-written storage of a site not used for 7 days
+  of browsing unless the page is installed on the home screen. The list
+  belongs to the browser profile: two people sharing one profile behind the
+  same gateway would see each other's last list until hello, so they use
+  _Forget this device_.
+
+The Hub keeps changes for a cursor as long as its last 20,000 decisions and
+2,000 changed items reach. On a day of reading in repositories, 2,000 items
+changed within about 8,000 decisions, about 4 hours, so a night away needs a
+new snapshot; a longer window helps only where most rows did not change.
+
 ### 2026-12-21 · One person's several GitHub owners are one hub's scope (v1.14)
 
-Touches *Costs* above and the scope that
+Touches _Costs_ above and the scope that
 [design/hub-enterprise-auth.md](../../design/hub-enterprise-auth.md#left-out)
 leaves out. A hub serves one person or one organization. A person whose
 work spans several GitHub owners, such as an employer's organization and
@@ -476,7 +525,7 @@ of any owner. The hub admits only the owners its configuration lists.
 
 ### 2026-12-20 · The recovery log is a SQLite file by default (v1.13)
 
-Touches *Share storage behavior across databases* in the
+Touches _Share storage behavior across databases_ in the
 [hosted application amendment](#2026-12-16--hosted-application-and-managed-mode-v111)
 and the recovery service in
 [design/hub-application.md](../../design/hub-application.md#deployment-and-recovery).
@@ -507,12 +556,12 @@ offered to teams for both stores together
 A throw-away implementation was tested on 2026-12-20, on one Linux
 machine with ext4 on a solid-state disk:
 
-| Question | Result |
-| --- | --- |
-| Can an old Hub write after a newer fence? | No, in 120 races, 60 of them with a process that was frozen and then woken. A process frozen while it holds the write lock makes the next start refuse until it ends. |
-| Does an acknowledged entry survive? | Yes, through 300 forced kills and 2,094 simulated states of the disk after a power cut. The simulation keeps what was synced and any part of the rest. With weaker syncing it lost entries. |
-| What does an append cost? | 0.9 ms at the 95th percentile, against 3.1 ms for PostgreSQL with its standby on the same disk. |
-| Which tested rollbacks stop a start? | An older database or an older log. Copying both back as files also stops a start when the file checks are enabled. |
+| Question                                  | Result                                                                                                                                                                                      |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Can an old Hub write after a newer fence? | No, in 120 races, 60 of them with a process that was frozen and then woken. A process frozen while it holds the write lock makes the next start refuse until it ends.                       |
+| Does an acknowledged entry survive?       | Yes, through 300 forced kills and 2,094 simulated states of the disk after a power cut. The simulation keeps what was synced and any part of the rest. With weaker syncing it lost entries. |
+| What does an append cost?                 | 0.9 ms at the 95th percentile, against 3.1 ms for PostgreSQL with its standby on the same disk.                                                                                             |
+| Which tested rollbacks stop a start?      | An older database or an older log. Copying both back as files also stops a start when the file checks are enabled.                                                                          |
 
 Not tested: a real power cut, a network file system, a second physical disk,
 and the installed program on this log. The test ran the Hub's own storage and
@@ -863,8 +912,8 @@ new admissions while local work outside managed scope can continue.
 
 ### 2026-12-15 · Hub-native human sign-in, self-enrollment, contributor mode and host-owner feed scope (v1.10)
 
-Reopens `§ When to reopen` (*"A team needs to sign in to the hub without a
-private-network front"*) and touches the Decision's portable core, listener
+Reopens `§ When to reopen` (_"A team needs to sign in to the hub without a
+private-network front"_) and touches the Decision's portable core, listener
 isolation, enrollment, owner duties and source-feed visibility rules. Multi-contributor
 teams operating 20 to 50 engineer workstations alongside headless repository
 owner hosts need browser sign-in without requiring a shared private-network
@@ -942,7 +991,7 @@ design is
   `mode: contributor`), serving only the people listed in their local `serve[]`
   and never acquiring, renewing, or deadlocking repository
   [owner leases](../../GLOSSARY.md#owner-lease) (excluded from `release-owner
-  --to` and `release-owner --undo` acknowledgements); pickup, rearm, and
+--to` and `release-owner --undo` acknowledgements); pickup, rearm, and
   follow-up candidates are filtered to `serve[]` identities rather than added
   to factory and pool lanes. Before self-enrollment is enabled, `hello`,
   `/v1/renew`, `readOwnerRecipient`, and `sealOwnerUndo` refuse
@@ -976,10 +1025,10 @@ design is
   budgets (`budget-counts-v2`) that protect owner hosts on shared quotas.
 - **Standing decisions preserved (`ADR-0013` and `ADR-0028`).**
   [ADR-0013](ADR-0013-records-not-a-daemon.md#when-to-reopen) explicitly names
-  *"a second person acts through a host's dashboard, or needs a scope Jig
-  itself keeps rather than one a private-network front's grant carries"* as a
-  reopening condition answered by *"a small control-plane service with a
-  database, which the hosts write to and a person reads"* decided in ADR-0016.
+  _"a second person acts through a host's dashboard, or needs a scope Jig
+  itself keeps rather than one a private-network front's grant carries"_ as a
+  reopening condition answered by _"a small control-plane service with a
+  database, which the hosts write to and a person reads"_ decided in ADR-0016.
   Accordingly, ADR-0013 stays unchanged: host-local dashboards still keep no
   human accounts or sessions, hub-managed viewer sessions and grants live in
   the hub's directory partition, and every new hub SQLite table registers in

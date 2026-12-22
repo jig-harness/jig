@@ -1,4 +1,5 @@
 import {
+  isFixedProtectedPath,
   isProtectedPath,
   protectionGlob,
   protectionRule,
@@ -13,15 +14,6 @@ import type {
 import { globProblem, matchesGlob } from "../core/eligibility/glob.ts";
 import type { MergeFileEvidence, MergeReason } from "../core/pull-readiness.ts";
 
-const FIXED_PATHS = [
-  ".github/**",
-  ".config/**",
-  "**/CODEOWNERS",
-  "**/hooks/**",
-  "**/.githooks/**",
-  "**/.husky/**",
-  "**/.lefthook/**",
-];
 const PATH_LIMIT = 50;
 
 export interface MergeControlsInput {
@@ -75,14 +67,15 @@ export function protectedPaths(files: MergeFileEvidence | undefined) {
   const regular = new Set(files.regularPaths);
   const paths = [
     ...new Set(
-      files.paths.filter((path) =>
-        isProtectedPath(
+      files.paths.filter((path) => {
+        const isRegular = regular.has(path);
+        return isProtectedPath(
           path,
-          FIXED_PATHS.some((glob) => matchesGlob(path, glob)),
-          regular.has(path),
+          isFixedProtectedPath(path, isRegular),
+          isRegular,
           rules,
-        ),
-      ),
+        );
+      }),
     ),
   ].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
   return { paths, digest: protectedPathsDigest(paths) };

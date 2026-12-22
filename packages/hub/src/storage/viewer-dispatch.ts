@@ -6,6 +6,7 @@ import type {
   RequestRecordedReply,
   WorkDispatchRequest,
 } from "@jig/protocol/contract";
+import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
 import type { ViewerAccess, ViewerResult } from "../core/viewer/ports.ts";
 import {
@@ -29,7 +30,7 @@ import {
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
-import { HOLD_LABEL } from "./retry.ts";
+import { repoHoldLabels } from "./repo-hold-labels.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemView, SourceTarget } from "./source-model.ts";
 import {
@@ -149,6 +150,16 @@ function checkTrackerQueue({ workflow, assignee, presence }: SourceItemView) {
   return undefined;
 }
 
+function issueHoldRefusal(
+  tx: Queries,
+  labels: readonly string[],
+  repositoryId: string,
+): Extract<Decision, { ok: false }> | undefined {
+  const holdLabels = repoHoldLabels(tx, repositoryId);
+  if (holdLabels === null) return refuse("work-unavailable");
+  return matchedHoldLabel(labels, holdLabels) ? refuse("work-held") : undefined;
+}
+
 export function checkIssueReady(
   tx: Queries,
   terms: OfferTerms,
@@ -175,7 +186,8 @@ export function checkIssueReady(
   const { issueLabels, blockedBy } = item.families;
   if (!issueLabels || issueLabels.coverage === "unknown")
     return refuse("work-unavailable");
-  if (item.labels.includes(HOLD_LABEL)) return refuse("work-held");
+  const held = issueHoldRefusal(tx, item.labels, terms.publishTo.repositoryId);
+  if (held) return held;
   if (!blockedBy || blockedBy.coverage === "unknown")
     return refuse("work-unavailable");
   if (pickupBlocked(tx, terms.inputs)) return refuse("effect-forbidden");
@@ -194,13 +206,20 @@ function knownBaseFromOffers(
   repositoryId: string,
   baseBranch: string,
 ): { baseBranch: string; baseSha: string } | undefined {
-  const prefix = `issue:${forgeId}:${repositoryId}:`;
+  // The work ID identifies the tracker issue. The branch target identifies
+  // the repository where the Hub offered to run it.
   const rows = db.all<{ delta: string }>(
-    sql`SELECT delta FROM stream_delta
-      WHERE p='work' AND audience='dispatcher'
-        AND substr(json_extract(delta,'$.workId'), 1, ${prefix.length}) = ${prefix}
-        AND json_extract(delta,'$.target.targetKind')='pickup'
-      ORDER BY stream_seq DESC LIMIT 16`,
+    sql`SELECT d.delta FROM stream_delta AS d
+      JOIN offer AS o ON o.p=d.p AND o.offer_id=json_extract(d.delta,'$.offerId')
+      WHERE d.p='work' AND d.audience='dispatcher'
+        AND json_extract(d.delta,'$.target.targetKind')='pickup'
+        AND EXISTS (
+          SELECT 1 FROM json_each(o.payload,'$.targets') AS t
+          WHERE json_extract(t.value,'$.kind')='branch'
+            AND json_extract(json_extract(t.value,'$.id'),'$[0]')=${forgeId}
+            AND json_extract(json_extract(t.value,'$.id'),'$[1]')=${repositoryId}
+        )
+      ORDER BY d.stream_seq DESC LIMIT 16`,
   );
   for (const row of rows) {
     const body = parseStoredJson(row.delta) as

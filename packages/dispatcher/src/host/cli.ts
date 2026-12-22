@@ -20,7 +20,13 @@ import { hostHub } from "./hub.ts";
 import { keepReport, measureInstalled } from "./installed.ts";
 import { runHost } from "./loop.ts";
 import { endPauses } from "./pause.ts";
-import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
+import {
+  holdAlone,
+  isInUnit,
+  limitAgents,
+  openGroup,
+  StillRunning,
+} from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
 import { reportLimit } from "./quotas.ts";
 import { SIGN_IN_VARS } from "./runners.ts";
@@ -84,8 +90,12 @@ export async function follow(
     : undefined;
   using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
   // Found out now and not by the first attempt, which it would spend.
+  limitAgents(config.agentLimits, log);
   await openGroup("check")?.clear(clock);
-  const hub = hostHub(state, clock);
+  const lifecycle = hostLifecycle(state, digest, clock, installed);
+  const hub = hostHub(state, clock, {
+    greet: (incarnation) => lifecycle.greet(incarnation).then(() => undefined),
+  });
   const shutdown = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const)
     process.once(signal, () => shutdown.abort());
@@ -101,8 +111,7 @@ export async function follow(
         join(config.state, `${config.instance}.attempt.json`),
       ),
       async takeOver() {
-        const host = hostLifecycle(state, digest, clock, installed);
-        const { incarnation, rollout } = await host.restart();
+        const { incarnation, rollout } = await lifecycle.restart();
         hub.speakAs(incarnation);
         if (!installed) return;
         keepReport(config, { incarnation, installed });

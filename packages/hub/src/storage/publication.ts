@@ -117,6 +117,7 @@ export interface AgentRun {
   readonly startedAtMs: number;
   /** Absent while it runs, and when nobody saw how it ended. */
   readonly endedAtMs?: number;
+  readonly model?: string;
 }
 
 /** When the agent of an attempt ran, as its host proved it. Undefined without
@@ -126,13 +127,18 @@ export function agentRunOf(
   workId: string,
   attempt: number,
 ): AgentRun | undefined {
-  const row = first<{ started: bigint; ended: bigint | null }>(
+  const row = first<{
+    started: bigint;
+    ended: bigint | null;
+    model: string | null;
+  }>(
     db,
     sql`SELECT json_extract(evidence,'$.startedAtMs') AS started,
-        json_extract(evidence,'$.appliedProof.exitedAtMs') AS ended
+        json_extract(evidence,'$.appliedProof.exitedAtMs') AS ended,
+        json_extract(target_body,'$.model') AS model
       FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
         AND effect_kind='launch' AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
-      ORDER BY started DESC LIMIT 1`,
+      ORDER BY started DESC,consumed_ms DESC,reservation DESC LIMIT 1`,
   );
   return (
     row && {
@@ -140,8 +146,23 @@ export function agentRunOf(
       ...(row.ended === null
         ? {}
         : { endedAtMs: storedInteger(row.ended, "agent end") }),
+      ...(row.model?.trim() ? { model: row.model } : {}),
     }
   );
+}
+
+/** Count each repair attempt whose host proved it started. */
+export function startedRepairRounds(db: Queries, pullId: string) {
+  const rounds = first<{ count: bigint; first: bigint | null }>(
+    db,
+    sql`SELECT count(DISTINCT attempt_no) AS count, min(json_extract(evidence,'$.startedAtMs')) AS first FROM effect
+      WHERE p='work' AND work_id=${pullId} AND effect_kind='launch' AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
+      AND json_extract(target_body,'$.workflow') IN ('ci.repair','conflict.resolve','review.respond')`,
+  );
+  return {
+    count: storedInteger(rounds?.count ?? 0n, "repair rounds"),
+    firstAtMs: rounds?.first == null ? null : Number(rounds.first),
+  };
 }
 
 const pullNumber = (recordId: string | null) =>

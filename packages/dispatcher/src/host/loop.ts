@@ -7,8 +7,15 @@ import { SettingsProblem } from "../publisher/settings.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import { type CancelReason, CLEANUP_MS } from "./harness.ts";
-import { isDisowned, mayAnswerLater, type ReleaseReason } from "./hub.ts";
-import { keepLease, pause } from "./lease.ts";
+import {
+  type Grant,
+  isDisowned,
+  mayAnswerLater,
+  type ReleaseReason,
+  type Renewal,
+} from "./hub.ts";
+import { keepLease, pause, untilAnswered } from "./lease.ts";
+import type { ClaimRecord } from "./linear-claim.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
 import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
@@ -20,6 +27,8 @@ import { statusReport } from "./status.ts";
 
 const RETRY_MS = 5_000;
 const RECOVER_MS = 60_000;
+/** What a renewal says once an attempt is no longer its host's. */
+const GONE = new Set<Renewal["status"]>(["lease-lost", "attempt-closed"]);
 
 type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
 
@@ -105,8 +114,23 @@ export async function runHost(
       }
   }
 
-  /** End the attempts an earlier process held, except an approved
-   * publication that was saved: that one goes on. */
+  /** Take back a claim that an earlier process left without an agent, but
+   * only while the Hub still counts the attempt as this host's: until it is
+   * released or lapses, no other attempt may take the issue. The lease of the
+   * earlier process is fenced and cannot be renewed, so the Hub's answer to a
+   * renewal is what says so, and not the grant's first end. */
+  async function giveBack(grant: Grant, claim: ClaimRecord | undefined) {
+    const linear = ports.linear;
+    if (!claim || !linear) return;
+    const renewal = await untilAnswered(() => hub.renew(grant), ending).catch(
+      () => undefined,
+    );
+    if (!renewal || GONE.has(renewal.status)) return;
+    await linear.undoClaim(grant, claim, ending);
+  }
+
+  /** End the attempts an earlier process held, except those whose saved result
+   * can still be published: they go on. */
   async function recover() {
     const left = slots.held();
     // Only the process that claimed can learn what a lost answer said, so ask
@@ -132,7 +156,10 @@ export async function runHost(
       log("recovered", { workId, attempt, phase: held.phase });
       const resume = held.phase === "launched" && ports.resume?.(held);
       if (resume) resumePublication(slot, held, resume);
-      else await attempts.release(slot, held.offer, held.grant, reasonOf(held));
+      else {
+        if (held.phase !== "ending") await giveBack(held.grant, held.claim);
+        await attempts.release(slot, held.offer, held.grant, reasonOf(held));
+      }
     }
   }
 
@@ -153,24 +180,32 @@ export async function runHost(
       stoppedAttempt.abort(why);
     };
     const lease = keepLease(hub, clock, grant, stop, true);
+    let isProposed = false;
+    const renewNow = () => {
+      if (isProposed) lease.renewNow();
+    };
     const ended = (async () => {
       try {
         {
           await using kept = lease;
-          kept.renewNow();
-          await resume({
+          const over = await resume({
+            proposed() {
+              isProposed = true;
+              renewNow();
+            },
             signal,
             obstacle: kept.obstacle,
             recheck: kept.renewNow,
             leaseWake: kept.wakeSignal,
           });
+          if (!signal.aborted) reason = over ?? reason;
         }
         if (!ending.aborted) await attempts.release(slot, offer, grant, reason);
       } finally {
         leave();
       }
     })();
-    void keepTrack({ renewNow: lease.renewNow, ended });
+    void keepTrack({ renewNow, ended });
   }
 
   const open = new Set<Taken>();
@@ -343,6 +378,11 @@ export async function runHost(
       });
   }
 
+  function wakeOpenOnReset(reset: boolean | undefined) {
+    if (!reset) return;
+    for (const { renewNow } of open) renewNow();
+  }
+
   async function follow() {
     let cursor: string | null = null;
     while (!ending.aborted) {
@@ -363,6 +403,7 @@ export async function runHost(
       try {
         const batch = await hub.feed(cursor, signal);
         ({ cursor } = batch);
+        wakeOpenOnReset(batch.reset);
         receive(batch.events);
       } catch (error) {
         if (signal.aborted) continue;

@@ -53,6 +53,7 @@ function fixture(
     port: 0,
     async fetch(request) {
       expect(request.headers.get("authorization")).toBe("Bearer fixture-token");
+      expect(request.headers.get("x-jig-work-run-facts")).toBe("1");
       const { payload, id } = (await request.json()) as {
         id: string;
         payload: Record<string, unknown>;

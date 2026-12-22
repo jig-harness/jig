@@ -191,10 +191,10 @@ metered use.
 
 Next comes delegated merge. Then come what lets a second team adopt Jig: one
 control plane for a team on several machines and a reference reviewer for
-pull requests. The control plane brings the line to a team's chat. Then come
-work that arrives complete, reviews that catch what checks cannot, practices
-the modules and skills lack, measurement and tooling for the developer
-machine.
+pull requests. Then come work that arrives complete and the features for
+teams, after which the control plane brings the line to a team's chat. Then
+come reviews that catch what checks cannot, practices the modules and skills
+lack, measurement and tooling for the developer machine.
 
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
@@ -235,25 +235,6 @@ machines with room to run it. Each machine keeps its own credentials.
 The switch requires a planned outage. It retires independent dispatch.
 If the hub goes offline, it can grant no new permission to start work
 or publish changes. The team must account for writes already approved.
-
-### 54. The line in a team's chat
-
-The dispatcher posts to the team's chat. Slack comes first, and other chat
-tools fit behind the same seams. A pull request ready to merge arrives with
-its link, a decision with its options, and each stop only a person can
-settle. Each piece of work gets one thread, kept current when the work
-moves on or a person answers elsewhere, and a digest arrives once a day.
-
-A team that also runs the [chat bridge](GLOSSARY.md) answers a decision
-with a click. Its `/jig` commands ask where an item or a pull request
-stands and what waits on a person, and tell the line to pick an item up,
-hold or stop. The bridge connects out to the chat and opens no route
-into any machine. On the [hub](GLOSSARY.md) it posts under an identity of
-its own that names the person who clicked. Where the hub runs on a machine
-that runs no pass, an answer from the chat is never mistaken for an
-agent's. On a machine that does run passes, the two look alike. Merging stays a person's act on the
-forge unless the repository opted into
-[delegated merge](#9-delegated-merge-pull_requestsmerge-auto-on-converged).
 
 ### 62. Event-driven reactive remediation
 
@@ -303,6 +284,25 @@ dashboard, each contributor sees shared repository work beside their own
 workstation's capacity and health, never a teammate's private machine. Hosts
 keep their own credentials, webhooks stay isolated on their own listener, and
 simultaneous hub outages back off with divided fallback budgets.
+
+### 54. The line in a team's chat
+
+After the features for teams, the dispatcher posts to the team's chat.
+Slack comes first, and other chat tools fit behind the same seams. A pull request ready to merge arrives with
+its link, a decision with its options, and each stop only a person can
+settle. Each piece of work gets one thread, kept current when the work
+moves on or a person answers elsewhere, and a digest arrives once a day.
+
+A team that also runs the [chat bridge](GLOSSARY.md) answers a decision
+with a click. Its `/jig` commands ask where an item or a pull request
+stands and what waits on a person, and tell the line to pick an item up,
+hold or stop. The bridge connects out to the chat and opens no route
+into any machine. On the [hub](GLOSSARY.md) it posts under an identity of
+its own that names the person who clicked. Where the hub runs on a machine
+that runs no pass, an answer from the chat is never mistaken for an
+agent's. On a machine that does run passes, the two look alike. Merging stays a person's act on the
+forge unless the repository opted into
+[delegated merge](#9-delegated-merge-pull_requestsmerge-auto-on-converged).
 
 ### 26. `init`: setting a repository up for Jig
 

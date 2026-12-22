@@ -3,7 +3,7 @@
 Detailed specifications for Boundary 6 (unified consequential action admission,
 conditional abandonment, four-way settlement/reconciliation, escalation,
 delegated merge, authority transfer and grant propagation) and Boundary 7
-(cutover Slack preservation and post-cutover extensions including hierarchical
+(post-cutover extensions including Slack notifications, the chat bridge and hierarchical
 teams). See [catalog.md](catalog.md) for the master index and field definitions.
 
 ## Boundary 6: Consequential actions
@@ -191,7 +191,7 @@ authority to change which work the host can take.
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · one dashboard wish and its exact repository, pull, base and head.
 - **Permission:** Active scoped dispatcher incarnation and a current isolation report bound to the dashboard origin and front secret commitment. A host that sends no merges reports with `report`, which names no repository and no secret; it counts toward every host's isolation and never toward sending. New admissions require the requester's active `work.merge` grant and forge write access. Publisher identity reuse requires explicit private host configuration and one dispatcher and one merge-capable person.
 - **Preconditions:** Poll offers an exact target to read or a continuation for another bounded page. Reserve binds the fingerprint also seen by the Hub's governed GitHub reader. Consume repeats the readiness, scope, authority, fingerprint and reservation checks under the same writer as withdrawal. This host duty takes no attempt lease.
-- **State transition / Durable decision point:** Consume changes `sending` to `verifying` before replying, once per reservation. A repeat gets a refusal. Poll may return a read-back instruction; that instruction cannot authorize a merge. An unresolved handoff holds repository exclusivity. A scoped isolated successor may verify it, with no send admission. An administrator may acknowledge a recorded forge contradiction to clear the repository lock.
+- **State transition / Durable decision point:** Consume changes `sending` to `verifying` before replying, once per reservation. A repeat gets a refusal. Poll may return a read-back instruction; that instruction cannot authorize a merge. A host that may send in the repository names with `waiting` why it leaves an offered merge waiting; the Hub keeps the reason on the waiting request for the dashboard and drops it at the next reservation. A single press stays valid while its base branch moves: it is pinned to the new base and judged again there before it is offered, and a new head, another base branch or a hold still end it. An unresolved handoff holds repository exclusivity. A scoped isolated successor may verify it, with no send admission. An administrator may acknowledge a recorded forge contradiction to clear the repository lock.
 - **Allowed effects:** The original consumer reads GitHub again and sends once, with the exact head SHA and forge attribution. Reconciliation confirms a matching merge commit, records a contradiction for a person, or records a definitive refusal. A switch may retry a definitively refused send at most twice. A pre-handoff check that prevents the write may return a switch to waiting with a separate bounded and paced retry limit.
 - **Transport / Route & Proof:** `POST /v1/merge/send` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`merge.send.reply`).
 - **Limits, Timeouts & Retries:** A reservation lasts 30 seconds; the original publisher stops before handoff after its shorter local deadline. An unknown write is reconciled by reading GitHub only.
@@ -199,13 +199,13 @@ authority to change which work the host can take.
 
 ## Boundary 7: Extensions
 
-Cutover preserves existing Slack notifications and the `ADR-0022` Socket Mode
-chat bridge (`OP-EXT-01`, `OP-EXT-02`). All other extensions (`OP-EXT-03`–`OP-EXT-19`)
-are explicitly deferred past cutover.
+All extensions (`OP-EXT-01`–`OP-EXT-19`), including Slack notifications and the
+`ADR-0022` Socket Mode chat bridge (`OP-EXT-01`, `OP-EXT-02`), are deferred
+past cutover.
 
 ### `OP-EXT-01` — `chat.slack.notify` (`v: 1`)
 
-- **Disposition / Scope:** `retained` · `cutover`
+- **Disposition / Scope:** `retained` · `later`
 - **Owner:** `hub` / `dispatcher`
 - **Sender → Recipient / Audience:** Hub or Owner Host → Slack Webhook · `outbound`
 - **Hub instance / Subject:** Repository notice or parked-decision alert
@@ -219,7 +219,7 @@ are explicitly deferred past cutover.
 
 ### `OP-EXT-02` — `chat.slack.action` (`v: 1`)
 
-- **Disposition / Scope:** `retained` · `cutover`
+- **Disposition / Scope:** `retained` · `later`
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Slack Socket Mode → Hub Chat Bridge → Checked Request · `outbound` (bridge-initiated)
 - **Hub instance / Subject:** One interactive click on a posted decision or work action (`ADR-0022`)

@@ -187,8 +187,8 @@ ends at the first consumption.
 
 | ID | Kind / Verb | Disposition | Scope | Idempotency | Direction | Transport / Route |
 | --- | --- | --- | --- | --- | --- | --- |
-| `OP-EXT-01` | `chat.slack.notify` | `retained` | `cutover` | `keyed-replay` | Hub / Owner Host → Slack Webhook | Governed outbound HTTPS (`ADR-0021`) |
-| `OP-EXT-02` | `chat.slack.action` | `retained` | `cutover` | `keyed-replay` | Slack Socket Mode → Hub Chat Bridge | Outbound Socket Mode (`ADR-0022`) |
+| `OP-EXT-01` | `chat.slack.notify` | `retained` | `later` | `keyed-replay` | Hub / Owner Host → Slack Webhook | Governed outbound HTTPS (`ADR-0021`) |
+| `OP-EXT-02` | `chat.slack.action` | `retained` | `later` | `keyed-replay` | Slack Socket Mode → Hub Chat Bridge | Outbound Socket Mode (`ADR-0022`) |
 | `OP-EXT-03` | `outbound.webhook.deliver` | `new` | `later` | `keyed-replay` | Hub → External HTTPS Receiver | Governed signed HTTPS + pinned DNS |
 | `OP-EXT-04` | `outbound.webhook.callback` | `new` | `later` | `keyed-replay` | External Receiver → Hub | `POST /webhooks/callback/:subscriptionId` (`webhooks`) |
 | `OP-EXT-05` | `slot.pool.acquire` | `new` | `later` | `keyed-replay` | Dispatcher → Hub | `POST /v1/slot/acquire` (`host`, `slot-pools-v1`) |

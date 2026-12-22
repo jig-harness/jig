@@ -2,17 +2,21 @@
 // the hub says so: any other answer, or none for too long, stops it while the
 // lease still covers the cleanup. Once the worker has ended, its proposal may
 // wait for the hub as long as it takes.
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostClock } from "@jig/protocol/hub-client";
 import { type CancelReason, CLEANUP_MS } from "./harness.ts";
 import {
   type Grant,
   type HostHub,
+  isDisowned,
   mayAnswerLater,
   type Renewal,
 } from "./hub.ts";
 
 const RENEW_MS = 60_000;
 const RETRY_MS = 5_000;
+/** The longest a timer can wait. */
+const UNTIL_WOKEN_MS = 2 ** 31 - 1;
 /** The end of a harness that has to be killed still fits in this. */
 const MARGIN_MS = CLEANUP_MS + 15_000;
 
@@ -56,6 +60,48 @@ export async function untilAnswered<T>(
       if (!mayAnswerLater(error) || signal.aborted) throw error;
       await pause(RETRY_MS, signal);
     }
+}
+
+/** How often a report that nothing waits for may fail in the hub itself. */
+const MOST_FAILURES = 3;
+
+/** `ask`, which a hub that fails on it every time refuses in the end, so that
+ * it holds no slot. A hub that cannot be reached is still waited for. */
+export function fewTimes(ask: () => Promise<unknown>): () => Promise<unknown> {
+  let failures = 0;
+  return async () => {
+    try {
+      return await ask();
+    } catch (error) {
+      if (!(error instanceof HubRefusal) || error.code !== "internal-defect")
+        throw error;
+      failures += 1;
+      if (failures < MOST_FAILURES) throw error;
+      throw new HubRefusal("usage-not-taken", error.message);
+    }
+  };
+}
+
+/** Ask until the hub answers, and say whether it agreed. A refusal is told to
+ * `refused`; a fenced process leaves the lease to the one that comes after it. */
+export async function untilSettled(
+  ask: () => Promise<unknown>,
+  signal: AbortSignal,
+  refused: (code: string) => void,
+): Promise<boolean> {
+  try {
+    await untilAnswered(ask, signal);
+    return true;
+  } catch (error) {
+    if (
+      !(error instanceof HubRefusal) ||
+      mayAnswerLater(error) ||
+      isDisowned(error)
+    )
+      throw error;
+    refused(error.code);
+    return false;
+  }
 }
 
 interface Asked {
@@ -119,6 +165,8 @@ export async function untilRead<Outcome extends Asked>(
   }
 }
 
+/** `recovering` keeps the lease of an earlier process, whose worker has ended.
+ * The Hub is first asked when `renewNow` says that it holds the result. */
 export function keepLease(
   hub: Pick<HostHub, "renew">,
   clock: HostClock,
@@ -196,7 +244,7 @@ export function keepLease(
   }
 
   async function keep() {
-    let waitMs: number | undefined = RENEW_MS;
+    let waitMs: number | undefined = recovering ? UNTIL_WOKEN_MS : RENEW_MS;
     while (waitMs !== undefined) {
       await pause(waitMs, AbortSignal.any([over.signal, wake.signal]));
       if (over.signal.aborted) return;

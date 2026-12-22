@@ -9,7 +9,6 @@ import type {
   WorkResultRequest,
 } from "@jig/protocol/contract";
 import { DECIDED, type EffectTry } from "../effects/journal.ts";
-import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { hubMark } from "@jig/protocol/hub-mark";
 import { publicationRefusals } from "@jig/protocol/publication-preview";
 import type {
@@ -20,7 +19,7 @@ import type {
   ThreadTarget,
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
-import { prepareGuarded, requireUnguarded } from "./dashboard-preview.ts";
+import { prepareGuarded } from "./dashboard-preview.ts";
 import {
   carryFollowup,
   prepareFollowup,
@@ -58,21 +57,29 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
-import { proposalResult, terminalResult } from "./results.ts";
+import { proposalResult, type Reported, terminalResult } from "./results.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
-import { neverPushed, savedApproval } from "./recovery.ts";
-import { checkRoundBase, observePush, pushPrepared } from "./push.ts";
+import { keptResult, neverPushed, savedApproval } from "./recovery.ts";
+import {
+  checkRoundBase,
+  observePush,
+  pushPrepared,
+  requireApprovedHead,
+  requireRoundHead,
+  unaskedRecheck,
+  workflowPushProblem,
+} from "./push.ts";
 import {
   ApprovalEnded,
   carryOut,
-  causeOf,
   codeOf,
   createPauses,
   Interrupted,
+  look,
   OVER,
+  outcome,
   person,
-  Stopped,
   unobstructed,
   type Work,
 } from "./work.ts";
@@ -111,7 +118,7 @@ export interface PublisherOptions {
   ) => void;
 }
 
-export interface ResumeRequest {
+export interface ResumeRequest extends Reported {
   readonly claim: PublicationClaim;
   readonly lease: () => AttemptLease;
   readonly obstacle: () => "hold" | "hub" | undefined;
@@ -119,6 +126,9 @@ export interface ResumeRequest {
   readonly signal: AbortSignal;
   /** Aborts when a renewal clears a local obstacle. */
   readonly leaseWake?: () => AbortSignal;
+  /** Told once the Hub holds the proposal. It renews no lease of an earlier
+   * process before that. */
+  readonly proposed?: () => void;
 }
 
 export interface PublishRequest extends ResumeRequest {
@@ -128,11 +138,7 @@ export interface PublishRequest extends ResumeRequest {
   readonly files: string;
 }
 
-const RETRY_MS = 5_000;
-/** How often to look for an effect whose answer was lost. */
-const LOOKS = 5;
-
-type CloseRequest = Pick<ResumeRequest, "claim" | "signal"> &
+type CloseRequest = Pick<ResumeRequest, "claim" | "signal" | "measured"> &
   Pick<PublishRequest, "executionMeta">;
 
 export function createPublisher(options: PublisherOptions) {
@@ -328,35 +334,13 @@ export function createPublisher(options: PublisherOptions) {
     return observed ? wroteAt(observed.revision) : undefined;
   }
 
-  /** Look for an effect whose answer was lost. It may still be on its way, so
-   * finding nothing proves nothing. */
-  async function look(
-    seen: () => Promise<AppliedProof | undefined>,
-  ): Promise<AppliedProof | undefined> {
-    for (let looks = 1; ; looks += 1) {
-      try {
-        const proof = await seen();
-        if (proof) return proof;
-      } catch (error) {
-        if (!causeOf(error)) throw error;
-      }
-      if (looks === LOOKS) return undefined;
-      await sleep(RETRY_MS);
-    }
-  }
-
   /** Unasked replies also check policy at handover. */
-  function recheckOf(prepared: Prepared, headSha: string) {
-    if (prepared.followup || !settings.approval || asks(prepared))
-      return undefined;
-    const services = places(prepared.repo);
-    return async () => {
-      await inTurn(prepared.repo, () =>
-        requireUnguarded(services.git, prepared),
-      );
-      await requireRoundComparison(prepared, headSha, services);
-    };
-  }
+  const recheckOf = (prepared: Prepared, headSha: string) =>
+    prepared.followup || !settings.approval || asks(prepared)
+      ? undefined
+      : unaskedRecheck(prepared, headSha, places(prepared.repo), (run) =>
+          inTurn(prepared.repo, run),
+        );
 
   const push = (
     work: Work,
@@ -370,6 +354,7 @@ export function createPublisher(options: PublisherOptions) {
       now,
       checkUnguarded: settings.approval && !asks(prepared),
       decision,
+      settings,
     });
 
   async function openPull(work: Work, prepared: Prepared, recovering = false) {
@@ -389,7 +374,7 @@ export function createPublisher(options: PublisherOptions) {
         )
           throw person(publicationRefusals["another-pull"]);
       }
-      await approvedHead(request.claim, prepared);
+      await requireApprovedHead(request.claim, prepared, places(prepared.repo));
     };
     const proof = await carryOut(
       work,
@@ -426,21 +411,6 @@ export function createPublisher(options: PublisherOptions) {
       recovering ? check : undefined,
     );
     return Number((proof as { forgeRecordId?: string }).forgeRecordId);
-  }
-
-  async function approvedHead(claim: PublicationClaim, prepared: Prepared) {
-    const { git, forge } = places(prepared.repo);
-    const defaultBranch = await forge.defaultBranch();
-    if (
-      prepared.branch === defaultBranch ||
-      prepared.baseBranch !== (claim.baseBranch ?? defaultBranch) ||
-      !(await git.head(prepared.baseBranch))
-    )
-      throw person(publicationRefusals["base-changed"]);
-    const head = await git.head(prepared.branch);
-    if (!head) throw person(publicationRefusals["branch-absent"]);
-    if (head !== prepared.commit)
-      throw person(publicationRefusals["branch-moved"]);
   }
 
   /** One answer to a thread, or false when GitHub or the hub refuses it. The
@@ -614,13 +584,21 @@ export function createPublisher(options: PublisherOptions) {
     pause: Work["pause"],
     prepared: Prepared,
   ) {
+    const blocked = await workflowPushProblem(
+      request.claim,
+      prepared,
+      settings,
+      places(prepared.repo).git,
+    );
     const result = proposalResult(
       request,
       prepared,
-      asks(prepared),
+      !blocked && asks(prepared),
       settings.dashboardApproval,
     );
     await pause.answered(() => options.report(result));
+    request.proposed?.();
+    if (blocked) throw person(blocked);
   }
 
   async function approved(
@@ -636,6 +614,13 @@ export function createPublisher(options: PublisherOptions) {
         : `approve ${id}`,
     } as const;
     while (asks(prepared) && !publication.approved(id)) {
+      // An earlier process may have begun to write under it. The Hub checks it
+      // again before each write.
+      const saved = publication.dashboardApproval(id);
+      if (saved && saved !== previousDecision) {
+        pause.goOn();
+        return saved;
+      }
       const decision =
         settings.dashboardApproval &&
         preview &&
@@ -676,21 +661,6 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
-  async function outcome(run: () => Promise<Ended>): Promise<Ended> {
-    try {
-      return await run();
-    } catch (error) {
-      if (error instanceof PublicationProblem)
-        return { state: error.ends, reason: error.message };
-      if (error instanceof Stopped || OVER.has(codeOf(error)))
-        return {
-          state: "stopped",
-          reason: error instanceof HubRefusal ? error.code : String(error),
-        };
-      throw error;
-    }
-  }
-
   async function carryRound(
     work: Work,
     request: PublishRequest,
@@ -723,9 +693,16 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
-  async function carry(work: Work, request: PublishRequest): Promise<Ended> {
+  async function carry(
+    work: Work,
+    request: PublishRequest,
+    resumed: boolean,
+  ): Promise<Ended> {
     const { publication, pause } = work;
+    const { claim } = request;
     return outcome(async () => {
+      if (!resumed && (claim.round || claim.followup))
+        publication.keep(request);
       const prepared =
         publication.prepared() ??
         (await pause.answered(() => prepare(request, publication)));
@@ -734,6 +711,10 @@ export function createPublisher(options: PublisherOptions) {
       if (prepared.patchDigest !== patchDigestOf(request.proposal))
         throw person("The attempt already proposed another patch");
       const { round, followup, patchDigest } = prepared;
+      if (round && resumed)
+        await pause.answered(() =>
+          requireRoundHead(places(prepared.repo).git, prepared, now),
+        );
       if (round) return await carryRound(work, request, prepared, round);
       await propose(request, pause, prepared);
       publication.propose(prepared.id);
@@ -752,7 +733,7 @@ export function createPublisher(options: PublisherOptions) {
 
   /** Close the attempt at the hub. An attempt that is over stays as it is. */
   async function close(
-    request: Pick<PublishRequest, "claim" | "executionMeta">,
+    request: Pick<PublishRequest, "claim" | "executionMeta" | "measured">,
     pause: Work["pause"],
     ended: EndedAt,
   ) {
@@ -797,12 +778,30 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
+  const publish = (request: PublishRequest, resumed = false) =>
+    finish(request, (publication, pause) =>
+      carry(
+        {
+          request,
+          publication,
+          pause,
+          effects,
+          token: tokenOf(request.claim.repo),
+        },
+        request,
+        resumed,
+      ),
+    );
+
   async function resume(
     request: ResumeRequest,
     history: () => readonly EffectTry[],
     recover: () => Promise<void>,
   ) {
     const { claim } = request;
+    const kept = keptResult(claim, publications.of(instanceId, claim));
+    if (kept) return publish({ ...request, ...kept }, true);
+    request.proposed?.();
     return finish(
       request,
       (publication, pause) =>
@@ -832,7 +831,9 @@ export function createPublisher(options: PublisherOptions) {
               pullRequest: await openPull(work, prepared),
             };
           }
-          await pause.answered(() => approvedHead(claim, prepared));
+          await pause.answered(() =>
+            requireApprovedHead(claim, prepared, places(prepared.repo)),
+          );
           for (;;) {
             const push = savedApproval(claim, publication, history())?.push;
             if (push?.step === "applied" && push.reported) break;
@@ -851,7 +852,9 @@ export function createPublisher(options: PublisherOptions) {
             );
             await recover();
             await unobstructed(work);
-            await pause.answered(() => approvedHead(claim, prepared));
+            await pause.answered(() =>
+              requireApprovedHead(claim, prepared, places(prepared.repo)),
+            );
           }
           return {
             state: "published",
@@ -870,19 +873,7 @@ export function createPublisher(options: PublisherOptions) {
      * request after a crash: it goes on where it was and publishes nothing
      * twice. `undefined` means the signal ended it before the attempt did.
      */
-    publish: (request: PublishRequest) =>
-      finish(request, (publication, pause) =>
-        carry(
-          {
-            request,
-            publication,
-            pause,
-            effects,
-            token: tokenOf(request.claim.repo),
-          },
-          request,
-        ),
-      ),
+    publish: (request: PublishRequest) => publish(request),
 
     canResume(
       request: Pick<ResumeRequest, "claim">,
@@ -891,6 +882,7 @@ export function createPublisher(options: PublisherOptions) {
       const publication = publications.of(instanceId, request.claim);
       try {
         return !!(
+          keptResult(request.claim, publication) ??
           neverPushed(request.claim, publication, history) ??
           savedApproval(request.claim, publication, history)
         );
@@ -988,7 +980,7 @@ export function createPublisher(options: PublisherOptions) {
         return proof && { applied: proof };
       }
       const { followup } = prepared;
-      const proof = await look(async () => {
+      const proof = await look(sleep, async () => {
         if (request.effectKind === "tracker.write")
           return written(
             prepared,

@@ -13,6 +13,11 @@ import {
 import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
 import { grantContinues } from "./enrollment-records.ts";
 import { followupOfAttempt, issueControls } from "./followup.ts";
+import {
+  pullRepositoryId,
+  recordSourceIneligible,
+  repoHoldLabels,
+} from "./repo-hold-labels.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type CheckedHost, decidedNow, quarantined } from "./records.ts";
 import {
@@ -27,6 +32,7 @@ import {
 } from "./replay.ts";
 import { combinationProblem } from "./rollout-gate.ts";
 import { blockingControls } from "./work.ts";
+import { keepsResult } from "./work-id.ts";
 
 /** How long a granted or renewed work lease lasts without another renewal. */
 export const WORK_LEASE_MS = 300_000;
@@ -114,9 +120,9 @@ function renewalMatches(
 ) {
   return (
     checkedGenerationAndGrant(tx, input) &&
+    lease.generation === BigInt(input.authorityGeneration) &&
     (recovering
-      ? lease.generation === BigInt(input.authorityGeneration) &&
-        grantContinues(tx, input, lease.grant_rev)
+      ? grantContinues(tx, input, lease.grant_rev)
       : lease.grant_rev === BigInt(input.grantRevision)) &&
     !combinationProblem(tx, input, "continue")
   );
@@ -132,8 +138,32 @@ function leaseControls(
   const followup = followupOfAttempt(tx, workId, attempt);
   return [
     ...blockingControls(tx, workId, lease.target, nowMs),
-    ...(followup ? issueControls(tx, followup, nowMs) : []),
+    ...(followup
+      ? issueControls(
+          tx,
+          followup,
+          nowMs,
+          repoHoldLabels(tx, pullRepositoryId(workId)),
+        )
+      : []),
   ];
+}
+
+function markLeaseReleased(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  leaseId: string,
+  reason: string,
+  nowMs: number,
+): void {
+  tx.run(
+    sql`UPDATE attempt SET terminal=${`released:${reason}`} WHERE p='work' AND lease_id=${leaseId}`,
+  );
+  if (reason === "tracker-rate-limited" || reason === "source-ineligible")
+    returnPickupBudget(tx, workId, attempt, reason);
+  if (reason === "source-ineligible" && !hasLaunchEffect(tx, workId, attempt))
+    recordSourceIneligible(tx, workId, attempt, leaseId, nowMs);
 }
 
 /** Extend a lease, or say why it must end. A stop is named before anything that
@@ -152,7 +182,7 @@ function renewed(
   if (lease?.host_id !== input.hostId) return { leaseId, status: "lease-lost" };
   if (lease.terminal !== null) return { leaseId, status: "attempt-closed" };
   const recovering = lease.boot !== input.boot;
-  if (recovering && !(workId.startsWith("issue:") && lease.proposal !== null))
+  if (recovering && !(keepsResult(workId) && lease.proposal !== null))
     return { leaseId, status: "incarnation-fenced" };
   const controls = leaseControls(tx, held, lease, nowMs);
   if (controls.includes("stop"))
@@ -176,7 +206,7 @@ function renewed(
     "renewed lease expiry",
   );
   // A successor can wait on controls and report observations. It takes over
-  // writing only when the Hub admits a draft for this attempt's settled push.
+  // writing only when the Hub admits a write of the recorded result.
   tx.run(
     sql`UPDATE attempt SET expires_ms=${leaseExpiresAtMs} WHERE p='work' AND lease_id=${leaseId}`,
   );
@@ -198,6 +228,20 @@ function freeTargets(tx: Queries, workId: string, attempt: number): boolean {
     sql`DELETE FROM exclusive_target WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`,
   );
   return true;
+}
+
+/** Whether a launch of this attempt was admitted. A launch that was abandoned
+ * was never admitted. */
+function hasLaunchEffect(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+): boolean {
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
+      AND attempt_no=${attempt} AND effect_kind='launch' AND status<>'abandoned' LIMIT 1`,
+  );
 }
 
 /** How often in a row a pickup may end as `source-ineligible` without costing
@@ -226,11 +270,7 @@ function returnPickupBudget(
     !workId.startsWith("issue:") ||
     (reason === "tracker-rate-limited" &&
       workId.startsWith("issue:github.com:")) ||
-    first(
-      tx,
-      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-      AND attempt_no=${attempt} AND effect_kind='launch' AND status<>'abandoned' LIMIT 1`,
-    ) ||
+    hasLaunchEffect(tx, workId, attempt) ||
     (reason === "source-ineligible" && endsTooOften(tx, workId))
   )
     return;
@@ -303,16 +343,8 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
             return { ...unchanged, value: decodeReceipt(replay.outcome) };
           const lease = storedLease(tx, request);
           if (lease?.host_id !== hostId) return refuse("not-found");
-          if (lease.terminal === null) {
-            tx.run(
-              sql`UPDATE attempt SET terminal=${`released:${reason}`} WHERE p='work' AND lease_id=${leaseId}`,
-            );
-            if (
-              reason === "tracker-rate-limited" ||
-              reason === "source-ineligible"
-            )
-              returnPickupBudget(tx, workId, attempt, reason);
-          }
+          if (lease.terminal === null)
+            markLeaseReleased(tx, workId, attempt, leaseId, reason, nowMs);
           const value: LeaseReleaseReceipt = {
             leaseId,
             releasedAtMs: nowMs,

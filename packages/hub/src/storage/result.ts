@@ -138,6 +138,12 @@ function summaryOfFollowup(
     .join("\n");
 }
 
+/** One line of what a host says, as the work's page shows it. */
+const oneLine = (text: string) =>
+  stripVTControlCharacters(text)
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+    .slice(0, 512);
+
 /** Close the attempt. An effect that may still act keeps the attempt's targets
  * until it is settled, so no other attempt can act on them meanwhile. */
 function closeAttempt(
@@ -151,11 +157,7 @@ function closeAttempt(
   const checkoutPrefix = "stale-revision: the workspace ";
   const checkoutRefusal =
     outcome === "failed" && result.summary?.startsWith(checkoutPrefix)
-      ? stripVTControlCharacters(
-          result.summary.slice("stale-revision: ".length),
-        )
-          .replace(/[\p{Cc}\p{Cf}]/gu, " ")
-          .slice(0, 512)
+      ? oneLine(result.summary.slice("stale-revision: ".length))
       : undefined;
   const roundComparisonMoved =
     outcome === "failed" &&
@@ -164,7 +166,12 @@ function closeAttempt(
   const followupSummary = summaryOfFollowup(tx, result);
   const details = {
     ...(checkoutRefusal ? { checkoutRefusal } : {}),
-    ...(roundComparisonMoved ? { roundComparisonMoved: true } : {}),
+    ...(roundComparisonMoved
+      ? {
+          roundComparisonMoved: true,
+          ...(result.summary ? { roundRefusal: oneLine(result.summary) } : {}),
+        }
+      : {}),
     ...(followupSummary ? { followupSummary } : {}),
   };
   if (Object.keys(details).length) {
