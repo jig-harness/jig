@@ -673,6 +673,38 @@ test("a kept list shows its hosts as last reported before the Hub answers", () =
   }
 });
 
+test("alarms of a kept list are said as the last report's", () => {
+  const view = setup({
+    health: {
+      quarantineActive: true,
+      tokenRenewals: [
+        {
+          ownerId: "1",
+          owner: "example",
+          state: "failed",
+          checkedAtMs: NOW,
+          endsAtMs: null,
+          reason: null,
+        },
+      ],
+    },
+  });
+  try {
+    expect(view.text()).toContain("The Hub is in quarantine.");
+    view.change({
+      ...beforeHello,
+      scopeEpoch: 1,
+      keptReads: { capabilities: ["health.read"], fleetScope: "all" },
+    });
+    expect(view.text()).toContain("At the last report the Hub was in quaran");
+    expect(view.text()).toContain("renewal needed attention for example");
+    expect(view.text()).toContain("1 owner needed attention");
+    expect(view.text()).not.toMatch(/Hub is in|needs attention/);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
 test("a kept list shows no more of Health than its grant could read", () => {
   const view = setup({ health: { hosts: [mine] } });
   try {

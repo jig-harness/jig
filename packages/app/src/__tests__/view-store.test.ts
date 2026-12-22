@@ -159,6 +159,9 @@ test("a kept list says what its grant could read, or nothing", async () => {
     undefined,
     {},
     { ...reads, capabilities: "health.read" },
+    { ...reads, capabilities: ["health.read", 1] },
+    { ...reads, fleetScope: "everything" },
+    { ...reads, fleetScope: "toString" },
   ]) {
     assert(device.head);
     device.head = { ...device.head, reads: odd as typeof reads };

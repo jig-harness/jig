@@ -591,8 +591,12 @@ export class FleetHealth {
       if (phase !== "live")
         alerts.push("Not live. Values are from the last report.");
       if (view.health.quarantineActive)
-        alerts.push("The Hub is in quarantine. It offers no new work.");
-      alerts.push(...tokenRenewalAlerts(view.health));
+        alerts.push(
+          phase === "live"
+            ? "The Hub is in quarantine. It offers no new work."
+            : "At the last report the Hub was in quarantine and offered no new work.",
+        );
+      alerts.push(...tokenRenewalAlerts(view.health, phase === "live"));
       if (this.#healthProblem) alerts.push(this.#healthProblem);
     }
     paint(this.#alerts, alerts.map(notice));

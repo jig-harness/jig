@@ -114,6 +114,10 @@ test("a start shows the kept list before hello and goes on from its cursor", asy
     for (const row of shown.view?.rows.values() ?? [])
       expect(mergeStatus(row, shown.now)).not.toBe("ready");
     helloReply.resolve();
+    // From here on the Hub's grant decides, while the rows are still kept ones.
+    const named = await until(viewer, (state) => state.authority !== undefined);
+    expect(named.kept).toBe(true);
+    expect(named.keptReads).toBeUndefined();
     const live = await until(viewer, (state) => state.phase === "live");
     expect(reads.some((read) => read.kind === "viewer.snapshot")).toBe(false);
     expect(live.kept).toBe(false);

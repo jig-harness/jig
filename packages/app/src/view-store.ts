@@ -217,10 +217,22 @@ function icons(
   return kept;
 }
 
+const FLEET_SCOPES: Record<KeptReads["fleetScope"], true> = {
+  none: true,
+  owned: true,
+  "team-scoped": true,
+  all: true,
+};
+
 /** The kept reads, or undefined for any other shape, which shows no health. */
 function readsOf({ reads }: KeptHead): KeptReads | undefined {
   if (!Array.isArray(reads?.capabilities)) return undefined;
-  return typeof reads.fleetScope === "string" ? reads : undefined;
+  if (!reads.capabilities.every((name: unknown) => typeof name === "string"))
+    return undefined;
+  return typeof reads.fleetScope === "string" &&
+    Object.hasOwn(FLEET_SCOPES, reads.fleetScope)
+    ? reads
+    : undefined;
 }
 
 /** The kept list as a view, or undefined when it may not be shown. */
