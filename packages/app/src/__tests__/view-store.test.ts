@@ -217,6 +217,18 @@ test("a head without all of its rows is removed, not shown", async () => {
   expect(db.head).toBeUndefined();
 });
 
+test("a list an earlier release kept, whole Health and all, is removed unread", async () => {
+  const db = memoryRecords();
+  const page = store(db.records);
+  page.keep(keptOf(viewOf(rowsOf(2))));
+  await page.flush();
+  if (!db.head) throw new Error("Nothing was kept");
+  db.head = { ...db.head, format: 1 };
+  expect(await store(db.records).load()).toBeUndefined();
+  expect(db.head).toBeUndefined();
+  expect(db.rows.size).toBe(0);
+});
+
 test("a row in another release's shape is refused", async () => {
   const db = memoryRecords();
   const page = store(db.records);
@@ -238,9 +250,10 @@ test("a row in another release's shape is refused", async () => {
 
 test("a list too old, past its grant, or from a clock set back is not shown", () => {
   const head: KeptHead = {
-    format: 1,
+    format: 2,
     gen: "g",
     writer: "p",
+    signIn: "",
     scope: keptOf(viewOf(new Map())).scope,
     cursor: "feed-start",
     streamSeq: 1,
@@ -291,7 +304,7 @@ test("a device that may keep nothing keeps nothing, and clearing drops what wait
   const db = memoryRecords();
   let allowed = false;
   const page = new ViewStore(db.records, {
-    allowed: () => allowed,
+    signIn: () => (allowed ? "one" : undefined),
     writeMs: 60_000,
     now: () => NOW,
   });
@@ -335,7 +348,7 @@ test("a list the browser will not remove is shown no more, and kept no more", as
   const db = memoryRecords();
   const storage = flags();
   const page = new ViewStore(db.records, {
-    allowed: keepingHere(storage),
+    signIn: keepingHere(storage),
     refuse: () => refuseKeeping(storage),
     writeMs: 60_000,
     now: () => NOW,
@@ -369,7 +382,7 @@ test("a sign-out in one tab stops every other tab keeping", async () => {
   const db = memoryRecords();
   const storage = flags();
   const other = new ViewStore(db.records, {
-    allowed: keepingHere(storage),
+    signIn: keepingHere(storage),
     writeMs: 60_000,
     now: () => NOW,
   });
@@ -388,7 +401,7 @@ test("a list read while another tab signs out is not shown", async () => {
   const db = memoryRecords();
   const storage = flags();
   const page = new ViewStore(db.records, {
-    allowed: keepingHere(storage),
+    signIn: keepingHere(storage),
     writeMs: 60_000,
     now: () => NOW,
   });
@@ -400,6 +413,58 @@ test("a list read while another tab signs out is not shown", async () => {
     return read();
   };
   expect(await page.load()).toBeUndefined();
+});
+
+test("a list of an ended sign-in is not read, though a writer still holds the lock", async () => {
+  const db = memoryRecords();
+  const storage = flags();
+  let last = Promise.resolve();
+  db.records.exclusive = (task) => {
+    const run = last.then(task);
+    last = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+  let refused = 0;
+  const open = () =>
+    new ViewStore(db.records, {
+      signIn: keepingHere(storage),
+      refuse: () => (refused += 1),
+      writeMs: 60_000,
+      now: () => NOW,
+    });
+  const alice = open();
+  alice.keep(keptOf(viewOf(rowsOf(2)), "alice"));
+  await alice.flush();
+  expect((await open().load())?.scope.principalId).toBe("alice");
+  // Her page stops in the middle of the next write, with the lock.
+  const writing = Promise.withResolvers<void>();
+  const going = Promise.withResolvers<void>();
+  db.stallOn((step) => {
+    if (step !== "stage") return undefined;
+    writing.resolve();
+    return going.promise;
+  });
+  alice.keep(keptOf(viewOf(rowsOf(600), "feed-next"), "alice"));
+  const written = alice.flush();
+  await writing.promise;
+  const signer = open();
+  endKeeping(storage);
+  const cleared = signer.clear();
+  const bob = open();
+  expect(await bob.load()).toBeUndefined();
+  expect(db.head?.scope.principalId).toBe("alice");
+  going.resolve();
+  await Promise.all([written, cleared, bob.flush()]);
+  expect(db.head).toBeUndefined();
+  expect(db.rows.size).toBe(0);
+  expect(refused).toBe(0);
+  // What is kept under the new sign-in comes back in it.
+  bob.keep(keptOf(viewOf(rowsOf(2)), "bob"));
+  await bob.flush();
+  expect((await open().load())?.scope.principalId).toBe("bob");
 });
 
 test("a removal another page holds up counts as refused, so a sign-out ends", async () => {
@@ -430,18 +495,18 @@ test("a sign-out stops the other tabs and forgetting holds where the browser's s
   };
   const other = keepingHere(storage);
   const third = keepingHere(storage);
-  expect(other()).toBe(true);
-  expect(third()).toBe(true);
+  expect(other()).toBeString();
+  expect(third()).toBeString();
   room = [...kept].flat().join("").length;
   refuseKeeping(storage);
   expect(keepsView(storage)).toBe(false);
   kept.clear();
   room = Number.POSITIVE_INFINITY;
   const tab = keepingHere(storage);
-  expect(tab()).toBe(true);
+  expect(tab()).toBeString();
   room = 0;
   endKeeping(storage);
-  expect(tab()).toBe(false);
+  expect(tab()).toBeUndefined();
   // Nothing could tell a page opened now of a sign-out, so it keeps nothing.
-  expect(keepingHere(storage)()).toBe(false);
+  expect(keepingHere(storage)()).toBeUndefined();
 });

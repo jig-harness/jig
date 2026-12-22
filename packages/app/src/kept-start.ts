@@ -2,9 +2,15 @@
 // shown before the Hub is asked, with every row's readiness spent, and gives
 // way as soon as the Hub says what changed since; a confirmed list is kept
 // again for the next start.
-import type { ViewerHelloReply, ViewerRowUpdate } from "@jig/protocol/contract";
+import type {
+  ViewerHealthSummary,
+  ViewerHelloReply,
+  ViewerRowUpdate,
+} from "@jig/protocol/contract";
+import { hostInScope } from "./query.ts";
 import type { KeptView, ViewStore } from "./view-store.ts";
 import type { CommittedView, SnapshotAssembly } from "./viewer-state.ts";
+import { hasHealth } from "./viewer-rules.ts";
 import { deviceNow } from "./wall-time.ts";
 
 type Authority = ViewerHelloReply["payload"];
@@ -50,6 +56,21 @@ function unconfirmed(row: ViewerRowUpdate): ViewerRowUpdate {
   return row.readinessExpiresAtMs == null
     ? row
     : { ...row, readinessExpiresAtMs: 0 };
+}
+
+/** The summary as Health shows it to this person. Without a right to Health it
+ * names no `hosts`, and Health then shows nothing of it: the kept list says
+ * nothing else of what the person may read. */
+function shownHealth(
+  health: ViewerHealthSummary,
+  { capabilities, fleetScope }: Authority,
+): ViewerHealthSummary {
+  const { hosts, ...rest } = health;
+  if (!hosts || !hasHealth(capabilities)) return rest;
+  return {
+    ...rest,
+    hosts: hosts.filter((host) => hostInScope(host, fleetScope)),
+  };
 }
 
 export class KeptStart {
@@ -172,7 +193,7 @@ export class KeptStart {
         scopeDigest: authority.scopeDigest,
         grantExpiresAtMs,
       },
-      view,
+      view: { ...view, health: shownHealth(view.health, authority) },
       confirmedAtMs,
       serverTimeMs,
     });

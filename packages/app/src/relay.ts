@@ -7,6 +7,7 @@ import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
 import {
   DeviceKeep,
+  endedBy,
   endKeeping,
   keepingHere,
   refuseKeeping,
@@ -114,7 +115,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       new ViewerProtocol(browser),
       undefined,
       new ViewStore(indexedRecords(), {
-        allowed: keepingHere(storage),
+        signIn: keepingHere(storage),
         refuse: () => refuseKeeping(storage),
       }),
     );
@@ -206,6 +207,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   let pickEpic = () => false;
   let defaultSelection: string | undefined;
   let pickLabel: string | undefined;
+  /** Signed out in another tab, and nobody has come back to this one yet. */
+  let left = false;
 
   /** Beside its list, the first item stands open without a choice. */
   const opensFirst = () => ownPage.get(route.section)?.matches === false;
@@ -458,7 +461,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   /** Credentials follow the last person and Hub seen, across a reconnect. */
   function bindCredentials() {
     const { authority } = state;
-    if (authority)
+    if (left) writes.bind(undefined);
+    else if (authority)
       writes.bind(authority.principalKind === "human" ? authority : undefined);
   }
 
@@ -559,7 +563,11 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     const visible = document.visibilityState === "visible";
     if (visible && !looking) word.looked();
     looking = visible;
-    viewer.setActive(navigator.onLine && visible);
+    viewer.setActive(!left && navigator.onLine && visible);
+  };
+  const returned = () => {
+    if (document.visibilityState === "visible") left = false;
+    syncConnection();
   };
   // A page kept for the back button, or frozen, must hold no plaintext.
   const leave = () => {
@@ -580,21 +588,44 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   window.addEventListener(
     "storage",
     (event) => {
-      if (event.storageArea === storage) vault.storageChanged(event.key);
+      if (event.storageArea !== storage) return;
+      vault.storageChanged(event.key);
+      if (!endedBy(event.key)) return;
+      // Nothing of the person stays here. The gateway may take their session a
+      // while longer, so the Hub is asked again only once somebody comes back.
+      left = true;
+      viewer.setActive(false);
+      viewer.reauthenticate();
+      void viewer.forgetDevice(true).catch(() => undefined);
     },
     { signal },
   );
-  document.addEventListener("visibilitychange", syncConnection, { signal });
+  document.addEventListener("visibilitychange", returned, { signal });
   // A touch asks for the newest now, not after the wait that follows a failure.
   const nudge = () => {
     if (state.phase === "offline" || state.phase === "busy") syncConnection();
   };
-  window.addEventListener("pointerdown", nudge, { signal, passive: true });
+  window.addEventListener(
+    "pointerdown",
+    () => {
+      if (left) returned();
+      else nudge();
+    },
+    { signal, passive: true },
+  );
   window.addEventListener("focus", nudge, { signal });
+  window.addEventListener(
+    "keydown",
+    () => {
+      if (left) returned();
+    },
+    { signal },
+  );
   onWake(() => {
     looking = false;
     viewer.setActive(false);
-    syncConnection();
+    // A device that wakes is not yet a person who comes back.
+    if (!left) syncConnection();
   }, signal);
   document.addEventListener("freeze", leave, { signal });
   document.addEventListener("resume", back, { signal });
