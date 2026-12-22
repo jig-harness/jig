@@ -223,7 +223,7 @@ test("escalated effects stay hidden from viewers without host visibility", async
     hub,
     nowMs,
     { hostId, boot },
-    "host-vis",
+    "vis",
     leaseId,
   );
 
