@@ -123,3 +123,69 @@ test("blankCode marks files that already contain Private Use Area characters", (
   expect(out).toContain("8 guides total");
   expect(out).toContain("\uE000\uE001");
 });
+
+test("blankCode masks inline code in shortcut, collapsed, and reference-labeled links", () => {
+  expectBlanked([
+    [
+      "[`7 guides total`]\n\n[`7 guides total`]: https://example.com\n",
+      "[                ]\n\n[                ]: https://example.com\n",
+    ],
+    [
+      "[`7 guides total`][]\n\n[`7 guides total`]: https://example.com\n",
+      "[                ][]\n\n[                ]: https://example.com\n",
+    ],
+    [
+      '[`7 guides\ntotal`]\n\n[`7 GUIDES TOTAL`]: https://example.com "Title"\n',
+      '[         \n      ]\n\n[                ]: https://example.com "Title"\n',
+    ],
+    [
+      "[`7 guides total`] and [`7 guides total`][]\n\n[`7 guides total`]: <https://example.com>\n",
+      "[                ] and [                ][]\n\n[                ]: <https://example.com>\n",
+    ],
+    [
+      "> [`7 guides total`]\n>\n> [`7 guides total`]: https://example.com\n",
+      "> [                ]\n>\n> [                ]: https://example.com\n",
+    ],
+    [
+      "```\n[`fake`]: https://example.com\n```\n[`fake`]\n",
+      "   \n                             \n   \n[      ]\n",
+    ],
+    [
+      "[7 guides total]: https://example.com\n",
+      "[7 guides total]: https://example.com\n",
+    ],
+    [
+      "[`7 guides total`][`7 guides total`]\n\n[`7 guides total`]: https://example.com\n",
+      "[                ][`7 guides total`]\n\n[                ]: https://example.com\n",
+    ],
+    [
+      "a `b\n[`x`]: https://example.com\n`\n",
+      "a   \n  x                       \n \n",
+    ],
+    [
+      '[`7 guides total`]\n\n[`7 guides total`]: https://example.com\n  "Line 1\n  Line 2"\n',
+      '[                ]\n\n[                ]: https://example.com\n  "Line 1\n  Line 2"\n',
+    ],
+    [
+      "[`7 guides \\] total`]\n\n[`7 guides \\] total`]: https://example.com\n",
+      "[                   ]\n\n[                   ]: https://example.com\n",
+    ],
+  ]);
+});
+
+test("blankCode masks all spans after 100 shortcut or collapsed code-labeled references", () => {
+  for (const suffix of ["", "[]"]) {
+    const refs = Array.from(
+      { length: 100 },
+      (_, i) =>
+        `[\`item ${i}\`]${suffix}\n\n[\`item ${i}\`]: https://example.com/${i}\n`,
+    ).join("\n");
+    const input = `${refs}\n\`7 guides total\`\n`;
+    const out = blankCode(input);
+    expect(out.split("\n")).toHaveLength(input.split("\n").length);
+    expect(out).not.toContain("item 0");
+    expect(out).not.toContain("item 99");
+    expect(out).not.toContain("7 guides total");
+    expect(out).toContain("https://example.com/99");
+  }
+});

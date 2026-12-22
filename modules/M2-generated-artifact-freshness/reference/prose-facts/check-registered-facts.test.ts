@@ -384,3 +384,47 @@ test("an escaped backtick opens no code span, and an escaped backslash does not 
   );
   expect(findings.map((f) => f.line)).toEqual([1]);
 });
+
+test("scanProse masks inline code in shortcut and collapsed reference labels", () => {
+  const fact: Fact = {
+    id: "g",
+    source: { files: ["g"], exclude: [] },
+    phrasings: ["N guides total"],
+  };
+  for (const text of [
+    "[`7 guides total`]\n\n[`7 guides total`]: https://example.com\n",
+    "[`7 guides total`][]\n\n[`7 guides total`]: https://example.com\n",
+    '[`7 guides\ntotal`]\n\n[`7 GUIDES TOTAL`]: https://example.com "Guides"\n',
+    "[`7 guides total`] and [`7 guides total`][]\n\n[`7 guides total`]: <https://example.com>\n",
+    "> [`7 guides total`]\n>\n> [`7 guides total`]: https://example.com\n",
+  ]) {
+    const { stated, findings } = scanProse(text, new Map([[fact, 3]]), "f.md");
+    expect({ text, stated, findings }).toEqual({
+      text,
+      stated: 0,
+      findings: [],
+    });
+  }
+});
+
+test("scanProse still masks an ordinary inline code sample after 100 code-labeled references", () => {
+  const fact: Fact = {
+    id: "g",
+    source: { files: ["g"], exclude: [] },
+    phrasings: ["N guides total"],
+  };
+  for (const suffix of ["", "[]"]) {
+    const refs = Array.from(
+      { length: 100 },
+      (_, i) =>
+        `[\`item ${i}\`]${suffix}\n\n[\`item ${i}\`]: https://example.com/${i}\n`,
+    ).join("\n");
+    const text = `${refs}\n\`7 guides total\`\n`;
+    const { stated, findings } = scanProse(text, new Map([[fact, 3]]), "f.md");
+    expect({ suffix, stated, findings }).toEqual({
+      suffix,
+      stated: 0,
+      findings: [],
+    });
+  }
+});
