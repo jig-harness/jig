@@ -1,3 +1,4 @@
+import { observeLoopPass } from "./adapters/loop-stalls.ts";
 import { createServer } from "node:http";
 import type { Server as NetServer } from "node:net";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -156,7 +157,10 @@ async function requestFrame(
       context,
       listener,
       correlation,
-      (sign) => frameReply(context, listener, correlation, outcome.value, sign),
+      (sign) =>
+        observeLoopPass("request.reply", () =>
+          frameReply(context, listener, correlation, outcome.value, sign),
+        ),
       outcome.value,
     );
   } catch (cause) {

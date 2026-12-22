@@ -69,7 +69,7 @@ type SessionRoute =
   | "viewer.snapshot"
   | "request.show"
   | Status
-  | `health.${"totals" | "deliveries" | "use"}`
+  | `health.${"totals" | "deliveries" | "stall" | "use"}`
   | "work.rounds"
   | "viewer.token.list"
   | "push.config"
@@ -492,6 +492,10 @@ export class LiveViewer {
   healthTotals(days: 7 | 14, signal: AbortSignal) {
     return this.#call("health.totals", { days }, signal);
   }
+  healthStall(signal: AbortSignal) {
+    return this.#call("health.stall", {}, signal, this.#authority?.csrfToken);
+  }
+
   readonly healthUse = (signal: AbortSignal) =>
     this.#call("health.use", {}, signal);
 

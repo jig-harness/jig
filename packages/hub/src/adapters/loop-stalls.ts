@@ -1,0 +1,165 @@
+// Scope: bounded process-local timing of synchronous work on the hub's loop.
+import { AsyncLocalStorage } from "node:async_hooks";
+
+export interface LoopStall {
+  readonly name: string;
+  readonly milliseconds: number;
+  readonly rows: number;
+  readonly bytes: number;
+}
+
+interface Sample {
+  readonly stall: LoopStall;
+  readonly endedAt: number;
+}
+
+interface Turn {
+  milliseconds: number;
+  endedAt: number;
+  rows: number;
+  bytes: number;
+}
+
+interface Pass {
+  readonly name: string;
+  turn: Turn | undefined;
+  measuring: boolean;
+}
+
+const HOUR_MS = 3_600_000;
+const LIMIT_MS = 100;
+const context = new AsyncLocalStorage<Pass>();
+let active: ReturnType<typeof monitor> | undefined;
+
+function monitor(
+  emit: (stall: LoopStall) => void,
+  limitMs: number,
+  now: () => number,
+) {
+  let candidates: Sample[] = [];
+  let first = 0;
+  const pending = new Set<Pass>();
+  let immediate: ReturnType<typeof setImmediate> | undefined;
+
+  function expire() {
+    const cutoff = now() - HOUR_MS;
+    for (
+      let sample = candidates[first];
+      sample && sample.endedAt <= cutoff;
+      sample = candidates[first]
+    )
+      first++;
+    if (first > 64 && first * 2 >= candidates.length) {
+      candidates = candidates.slice(first);
+      first = 0;
+    }
+  }
+
+  function publish(
+    { name }: Pass,
+    { milliseconds, rows, bytes, endedAt }: Turn,
+  ) {
+    const stall = { name, milliseconds: Math.ceil(milliseconds), rows, bytes };
+    expire();
+    // A longer, newer sample outlives every smaller sample ahead of it.
+    while (
+      candidates.length > first &&
+      (candidates.at(-1)?.stall.milliseconds ?? 0) <= stall.milliseconds
+    )
+      candidates.pop();
+    candidates.push({ stall, endedAt });
+    emit(stall);
+  }
+
+  function finish() {
+    immediate = undefined;
+    const slow: { pass: Pass; turn: Turn }[] = [];
+    for (const pass of pending) {
+      const turn = pass.turn;
+      pass.turn = undefined;
+      if (turn && turn.milliseconds > limitMs) slow.push({ pass, turn });
+    }
+    pending.clear();
+    for (const { pass, turn } of slow.sort(
+      (a, b) => a.turn.endedAt - b.turn.endedAt,
+    ))
+      publish(pass, turn);
+  }
+
+  return {
+    measure<T>(pass: Pass, work: () => T): T {
+      if (pass.measuring) return work();
+      if (!pass.turn) {
+        pass.turn = { milliseconds: 0, endedAt: 0, rows: 0, bytes: 0 };
+        pending.add(pass);
+        immediate ??= setImmediate(finish);
+        immediate.unref();
+      }
+      const turn = pass.turn;
+      pass.measuring = true;
+      const started = now();
+      try {
+        return work();
+      } finally {
+        const ended = now();
+        turn.milliseconds += ended - started;
+        turn.endedAt = ended;
+        pass.measuring = false;
+      }
+    },
+    worst(): LoopStall | null {
+      expire();
+      return candidates[first]?.stall ?? null;
+    },
+    stop() {
+      if (immediate) clearImmediate(immediate);
+      finish();
+    },
+  };
+}
+
+export function enableLoopStalls({
+  emit,
+  limitMs = LIMIT_MS,
+  now = () => performance.now(),
+}: {
+  readonly emit: (stall: LoopStall) => void;
+  readonly limitMs?: number;
+  readonly now?: () => number;
+}) {
+  const previous = active;
+  const installed = monitor(emit, limitMs, now);
+  active = installed;
+  return {
+    worst: installed.worst,
+    [Symbol.dispose]() {
+      if (active === installed) active = previous;
+      installed.stop();
+    },
+  };
+}
+
+/** Name a scheduled pass or a selected contract operation using its fixed name. */
+export function observeLoopPass<T>(name: string, work: () => T): T {
+  const installed = active;
+  if (!installed) return work();
+  const pass: Pass = { name, measuring: false, turn: undefined };
+  return context.run(pass, () => installed.measure(pass, work));
+}
+
+/** Count only the synchronous portion of a call. Async I/O and long polls
+ * keep the pass name across awaits but add no elapsed time while waiting. */
+export function measureLoopWork<T>(work: () => T): T {
+  const installed = active;
+  if (!installed) return work();
+  const pass = context.getStore();
+  return pass ? installed.measure(pass, work) : work();
+}
+
+/** Actual rows delivered by SQLite or bytes materialized by a handler. */
+export function countLoopRead(rows: number, bytes = 0): void {
+  const turn = active && context.getStore()?.turn;
+  if (!turn) return;
+  turn.rows += rows;
+  turn.bytes += bytes;
+}

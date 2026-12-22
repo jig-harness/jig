@@ -1,3 +1,4 @@
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: recover missed GitHub webhooks while their App log can account for
 // them. The log holds the outcomes of asynchronous requests across Hub starts.
 import type {
@@ -251,7 +252,7 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
     while (!signal.aborted) {
       let wait: number | null = null;
       try {
-        wait = await pass();
+        wait = await observeLoopPass("source-delivery-repair", pass);
       } catch (error) {
         report(faultKind(error));
       }
