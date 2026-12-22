@@ -325,7 +325,7 @@ export function createPickups(options: PickupOptions) {
     const repo = repoName(repository);
     return offerToHost(
       options,
-      { repo, workId: issue.workId },
+      { repo, workId: issue.workId, stage: "pickup" },
       (host, lifetimeMs) =>
         storage.offerWork({
           ...pickupTerms(own, host, {

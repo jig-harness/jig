@@ -12,6 +12,7 @@ import {
 } from "../intake/index.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
+import type { HostStage } from "../storage/host-stages.ts";
 import {
   type OfferedWork,
   type RecoveredHubStorage,
@@ -119,12 +120,26 @@ function checkRead(result: RefreshResult): void {
   }
 }
 
+const STAGE_WORDS: Record<HostStage, string> = {
+  pickup: "pickup",
+  repair: "repair",
+  followup: "follow-up",
+  review: "review",
+};
+
+/** Why no host can take work of `stage` now. */
+export function noHostReason(why: NoHost, stage: HostStage = "pickup"): string {
+  return why === "hosts-busy"
+    ? `no host can take a ${STAGE_WORDS[stage]} now`
+    : NO_HOST[why];
+}
+
 export const NO_HOST: Record<NoHost, string> = {
   "no-host": "no host is enrolled",
   "outside-scope": "the grant of no enrolled host names this repository",
   "grant-unavailable": REASONS["grant-unavailable"],
   "hosts-outdated": "every host that serves this repository needs an update",
-  "hosts-busy": "every host that serves this repository has no free slot",
+  "hosts-busy": "no host can take a pickup now",
 };
 
 /** The host an offer goes to, or why none may take it now. */
@@ -133,13 +148,21 @@ function chosenHost(
   repo: string,
   nowMs: number,
   workId: string,
+  stage: HostStage = "pickup",
 ): StoredEnrollment {
-  const chosen = hostChoice(storage, nowMs).pick(repo, undefined, workId);
+  const chosen = hostChoice(storage, nowMs).pick(
+    repo,
+    undefined,
+    workId,
+    false,
+    stage,
+  );
   if (chosen.host) return chosen.host;
   throw new RefusedCommand(
     chosen.why,
-    NO_HOST[chosen.why as NoHost] ??
-      `The last offer was declined (${chosen.why}).`,
+    NO_HOST[chosen.why as NoHost]
+      ? noHostReason(chosen.why as NoHost, stage)
+      : `The last offer was declined (${chosen.why}).`,
   );
 }
 
@@ -355,6 +378,8 @@ export function createDispatch(options: DispatchOptions) {
       repo,
       undefined,
       issue.work.workId,
+      false,
+      "pickup",
     );
     if (!host) throw new RequestRefusal("dependency-unavailable");
     await ensureFresh(storage, source, issue.source, signal);
@@ -428,21 +453,31 @@ export async function reofferDispatches(
     );
     if (
       !repository ||
-      !hostChoice(storage, clock.wallMs()).pick(repo, undefined, workId).host
+      !hostChoice(storage, clock.wallMs()).pick(
+        repo,
+        undefined,
+        workId,
+        false,
+        "pickup",
+      ).host
     )
       return;
     if (!(await stillBound(source, repository, workId))) return;
     let stale = false;
-    await offerToHost(options, { repo, workId }, async (host, lifetimeMs) => {
-      const result = await storage.reofferDispatch({
-        ...host,
-        previous,
-        offerId: random(16).toString("hex"),
-        lifetimeMs,
-      });
-      stale = !result.ok && result.code === "stale-evidence";
-      return result;
-    });
+    await offerToHost(
+      options,
+      { repo, workId, stage: "pickup" },
+      async (host, lifetimeMs) => {
+        const result = await storage.reofferDispatch({
+          ...host,
+          previous,
+          offerId: random(16).toString("hex"),
+          lifetimeMs,
+        });
+        stale = !result.ok && result.code === "stale-evidence";
+        return result;
+      },
+    );
     if (stale)
       await renewDispatch(
         options,
@@ -523,19 +558,22 @@ async function renewDispatch(
       return;
     if (!base.ok) return;
     const { baseBranch, baseSha } = base.value;
-    await offerToHost(options, { repo, workId }, (host, lifetimeMs) =>
-      storage.offerWork({
-        ...pickupTerms(issue, host, {
-          offerId: random(16).toString("hex"),
-          watermark,
-          repo,
-          number,
-          baseBranch,
-          baseSha,
+    await offerToHost(
+      options,
+      { repo, workId, stage: "pickup" },
+      (host, lifetimeMs) =>
+        storage.offerWork({
+          ...pickupTerms(issue, host, {
+            offerId: random(16).toString("hex"),
+            watermark,
+            repo,
+            number,
+            baseBranch,
+            baseSha,
+          }),
+          lifetimeMs,
+          ...(linear ? { checkTrackerQueue: true } : {}),
         }),
-        lifetimeMs,
-        ...(linear ? { checkTrackerQueue: true } : {}),
-      }),
     );
   } catch (error) {
     if (!(error instanceof RefusedCommand)) throw error;

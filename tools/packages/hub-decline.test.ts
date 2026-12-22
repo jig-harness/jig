@@ -18,6 +18,7 @@ import {
 } from "../../packages/hub/src/program/pickups.ts";
 import { PASSING_DECLINE_MS } from "../../packages/hub/src/storage/offer-declines.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
+import { storeWork } from "./hub-work-fixture.ts";
 import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
 import {
   claim,
@@ -206,6 +207,7 @@ function status(
   usableSlots: number,
   accountWalls: NonNullable<HostStatusRequest["payload"]["accountWalls"]> = [],
   accounts?: readonly string[],
+  extra: Partial<HostStatusRequest["payload"]> = {},
 ) {
   return signedBy(host.state.current(), hub.pin, scratch.clock, "/v1/status", {
     kind: "host.status",
@@ -233,6 +235,7 @@ function status(
             ],
           }
         : {}),
+      ...extra,
     },
   })();
 }
@@ -312,6 +315,71 @@ test("a new host process with room releases an earlier capacity decline", async 
   await offers.host.restart();
   expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
   expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: id });
+});
+
+test("a pickup decline is not lifted by a review or follow-up ending, and is lifted when a pickup ends", async () => {
+  await using offers = await openOffers();
+  const { hub, host, scratch } = offers;
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  const enrollment = host.state.current();
+  const nowMs = scratch.clock.now();
+  const pickupWork = `issue:github.com:${REPO_ID}:13`;
+  const pullWorks = [
+    `pull:github.com:${REPO_ID}:41`,
+    `pull:github.com:${REPO_ID}:42`,
+  ];
+  storeWork(hub, (db) => {
+    for (const [workId, item] of [
+      [pickupWork, "13"],
+      ...pullWorks.map((workId, index) => [workId, String(41 + index)]),
+    ] as const)
+      db.run(
+        "INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,remaining,eligibility) VALUES ('work',?,?,1,1,1,'{}')",
+        [workId, JSON.stringify([String(REPO_ID), item])],
+      );
+    for (const [index, workId] of [pickupWork, ...pullWorks].entries())
+      db.run(
+        "INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,granted_ms) VALUES ('work',?,1,?,?,1,?,?,?)",
+        [
+          workId,
+          enrollment.hostId,
+          enrollment.incarnation,
+          String(index + 1).padStart(32, "a"),
+          nowMs + 60_000,
+          nowMs,
+        ],
+      );
+  });
+  expect(
+    await status(offers, 1, 3, [], undefined, {
+      stageSlots: { pickup: 1, repair: 3, followup: 3, review: 3 },
+    }),
+  ).toMatchObject({ status: 200 });
+  expect(await decline(offers, offerId, "no-capacity")).toMatchObject({
+    status: 200,
+  });
+  const pick = () =>
+    hostChoice(hub.hub, scratch.clock.now()).pick(
+      ISSUE.repo,
+      undefined,
+      WORK_ID,
+    );
+  expect(pick()).toEqual({ why: "no-capacity" });
+  for (const pullWork of pullWorks) {
+    storeWork(hub, (db) =>
+      db.run("UPDATE attempt SET terminal='completed' WHERE work_id=?", [
+        pullWork,
+      ]),
+    );
+    expect(pick()).toEqual({ why: "no-capacity" });
+  }
+  storeWork(hub, (db) =>
+    db.run("UPDATE attempt SET terminal='completed' WHERE work_id=?", [
+      pickupWork,
+    ]),
+  );
+  expect(pick()).toMatchObject({ host: { hostId: enrollment.hostId } });
 });
 
 test("a harness that missed its handshake gets the issue again from the same host process", async () => {

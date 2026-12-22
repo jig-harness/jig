@@ -344,6 +344,8 @@ export function workDispatchActions(
           repo,
           undefined,
           issue.work.workId,
+          false,
+          "pickup",
         );
         if (!host) throw new RequestRefusal("dependency-unavailable");
         const signal = AbortSignal.any([

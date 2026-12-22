@@ -2,6 +2,7 @@
 // and the form its results take for a Hub that is older than the host.
 import { describe, expect, test } from "bun:test";
 import type { HostConfig } from "../../packages/dispatcher/src/host/config.ts";
+import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import type { HostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { statusReport } from "../../packages/dispatcher/src/host/status.ts";
 import { hubResults } from "../../packages/dispatcher/src/publisher/results.ts";
@@ -95,6 +96,82 @@ describe("what the host says of its slots", () => {
     await eventually("the word that holds", () => said[2] === 1);
     ending.abort();
   }, 15_000);
+});
+
+test("a host reports usable room for every stage after stages, caps and its limit", async () => {
+  const said: Record<string, unknown>[] = [];
+  const ending = new AbortController();
+  const seats = openSeats(
+    {
+      runners: [
+        {
+          name: "claude",
+          kind: "claude",
+          model: "claude-sonnet",
+          procedure: "do-item",
+          minutes: 45,
+          slots: 2,
+          stages: ["pickup", "repair"],
+          stageCaps: { pickup: 1 },
+        },
+        {
+          name: "reviewer",
+          kind: "codex",
+          model: "gpt-6",
+          procedure: "do-item",
+          minutes: 45,
+          slots: 1,
+          stages: ["review"],
+        },
+      ],
+      limit: 6,
+    },
+    () => true,
+    () => undefined,
+  );
+  const status = statusReport(
+    {
+      hub: {
+        status: async (sample: Record<string, unknown>) => {
+          said.push(sample);
+        },
+      } as unknown as HostHub,
+      clock: { now: () => 0 } as HostClock,
+      config: { isPaused: () => false } as HostConfig,
+      log: () => undefined,
+    },
+    seats,
+    ending.signal,
+  );
+  status.say([]);
+  await status.ended();
+  expect(said.at(-1)).toMatchObject({
+    usableSlots: 3,
+    stageSlots: { pickup: 1, repair: 2, followup: 0, review: 1 },
+  });
+  const saidBefore = said.length;
+  const paused = statusReport(
+    {
+      hub: {
+        status: async (sample: Record<string, unknown>) => {
+          said.push(sample);
+        },
+      } as unknown as HostHub,
+      clock: { now: () => 0 } as HostClock,
+      config: { isPaused: () => true } as HostConfig,
+      log: () => undefined,
+    },
+    seats,
+    ending.signal,
+  );
+  paused.say([]);
+  await paused.ended();
+  expect(said.length).toBe(saidBefore + 1);
+  expect(said.at(-1)).toMatchObject({
+    usableSlots: 0,
+    stageSlots: { pickup: 0, repair: 0, followup: 0, review: 0 },
+  });
+  ending.abort();
 });
 
 test.each(["refused", "held already"])(

@@ -10,7 +10,7 @@ import type { HostPorts } from "./attempt.ts";
 import { mayAnswerLater } from "./hub.ts";
 import { pause } from "./lease.ts";
 import type { Runners, Skip } from "./runners.ts";
-import type { Seats } from "./seats.ts";
+import { noStageSlots, type Seats } from "./seats.ts";
 
 const RETRY_MS = 5_000;
 const REPORT_MS = 30_000;
@@ -31,7 +31,10 @@ export function statusReport(
     log,
     config,
   }: Pick<HostPorts, "hub" | "clock" | "log" | "config">,
-  seats: Pick<Seats, "counts" | "capacity">,
+  seats: Pick<Seats, "counts"> & {
+    readonly capacity: () => Omit<ReturnType<Seats["capacity"]>, "stageSlots"> &
+      Partial<Pick<ReturnType<Seats["capacity"]>, "stageSlots">>;
+  } & Partial<Pick<Seats, "stageSlots">>,
   ending: AbortSignal,
   budgets?: {
     accounts: Runners["accountBudgets"];
@@ -65,6 +68,7 @@ export function statusReport(
         // No time ends a failed sign-in. Its owner does.
         resetsAtMs: why === "limit" ? untilMs : null,
       }));
+    const hasStages = seats.stageSlots !== undefined;
     return {
       ...counts,
       ...(paused
@@ -72,6 +76,7 @@ export function statusReport(
             availableSlots: 0,
             usableSlots: 0,
             limitedBy: counts.activeAttempts ? "draining" : "paused",
+            ...(hasStages ? { stageSlots: noStageSlots() } : {}),
           }
         : seats.capacity()),
       degraded: paused || skipped.length > 0,

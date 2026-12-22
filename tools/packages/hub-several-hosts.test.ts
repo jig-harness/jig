@@ -540,6 +540,48 @@ test("a refusal to end lapsed attempts is reported", async () => {
   await loop[Symbol.asyncDispose]();
 });
 
+test("a pickup is offered to a host with pickup room before one with more free slots", async () => {
+  const { offers, hosts, idOf } = await twoHosts(SCOPE, 3);
+  await using _offers = offers;
+  const [first, second] = hosts;
+  if (!first || !second) throw new Error("two hosts");
+  for (const { feed } of hosts) await feed.poll(null);
+  await reportCapacity({ ...offers, host: first.host }, 3, [], 1, {
+    usableSlots: 3,
+    stageSlots: { pickup: 0, repair: 3, followup: 3, review: 3 },
+  });
+  await reportCapacity({ ...offers, host: second.host }, 1, [], 1, {
+    usableSlots: 1,
+    stageSlots: { pickup: 1, repair: 1, followup: 1, review: 1 },
+  });
+  const offered = await offers.dispatch(ISSUE);
+  expect(offered.hostId).toBe(idOf(second));
+});
+
+test("a pickup waits when every host has reached its pickup cap, and starts once one ends", async () => {
+  const { offers, hosts } = await twoHosts(SCOPE, 3);
+  await using _offers = offers;
+  for (const { feed } of hosts) await feed.poll(null);
+  for (const host of hosts)
+    await reportCapacity({ ...offers, host: host.host }, 3, [], 1, {
+      usableSlots: 3,
+      stageSlots: { pickup: 0, repair: 3, followup: 3, review: 3 },
+    });
+  await expect(offers.dispatch(ISSUE)).rejects.toMatchObject({
+    code: "hosts-busy",
+    message: "no host can take a pickup now",
+  });
+  const [first] = hosts;
+  if (!first) throw new Error("two hosts");
+  await reportCapacity({ ...offers, host: first.host }, 3, [], 2, {
+    usableSlots: 3,
+    stageSlots: { pickup: 1, repair: 3, followup: 3, review: 3 },
+  });
+  expect(await offers.dispatch(ISSUE)).toMatchObject({
+    hostId: first.host.state.current().hostId,
+  });
+});
+
 async function reportCapacity(
   { hub, scratch, host }: Awaited<ReturnType<typeof openOffers>>,
   availableSlots: number,

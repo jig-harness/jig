@@ -6,6 +6,11 @@ import {
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
 import { latestHostSample } from "./host.ts";
+import {
+  type HostStage,
+  openAttemptStages,
+  type HostAttemptStages,
+} from "./host-stages.ts";
 import { canonicalJson, type CheckedHost, parseStoredJson } from "./records.ts";
 import {
   checkedGenerationAndGrant,
@@ -37,6 +42,26 @@ function attempts(db: Queries, hostId: string): number {
     WHERE p='work' AND host_id=${hostId} AND terminal IS NULL`,
   );
   return storedInteger(count?.n ?? 0n, "held attempts");
+}
+
+function offerStage(payload: string): HostStage {
+  const body = decodeOffer(payload);
+  if (body.followup) return "followup";
+  if (body.round)
+    return body.round.task === "review.respond" ? "review" : "repair";
+  return "pickup";
+}
+
+function canStartStage(
+  sample: ReturnType<typeof latestHostSample>,
+  attemptsNow: HostAttemptStages,
+  stage: HostStage,
+): boolean {
+  const stageSlots = sample?.stageSlots?.[stage];
+  if (stageSlots === undefined) return false;
+  const total = capacity(sample) - attemptsNow.running;
+  const room = stageSlots - attemptsNow.stages[stage].running;
+  return Math.min(total, room) > 0;
 }
 
 function capacity(sample: ReturnType<typeof latestHostSample>): number {
@@ -78,6 +103,11 @@ interface Decline {
   readonly sampleSeq: number;
   readonly slots: number;
   readonly held: number;
+  readonly stage?: HostStage;
+  readonly stageSlots?: number;
+  readonly stageHeld?: number;
+  readonly stageRunning?: number;
+  readonly stageStartable?: boolean;
   readonly walls: ReturnType<typeof accountWalls>;
 }
 
@@ -125,7 +155,8 @@ export function recordDecline(
     offer.current === 1n &&
     storedInteger(offer.expires_ms, "offer expiry") > nowMs &&
     offerStands(tx, workId, decodeOffer(offer.payload), nowMs);
-  if (active && !markDeclined(tx, input)) return refuse("stale-evidence");
+  if (active && !markDeclined(tx, input, offer.payload))
+    return refuse("stale-evidence");
   const value = previous
     ? storedInteger(previous.occurred_ms, "decline time")
     : nowMs;
@@ -133,14 +164,27 @@ export function recordDecline(
   return { ok: true, changed: true, value } as const;
 }
 
-function markDeclined(tx: Queries, input: DeclineInput) {
+function markDeclined(tx: Queries, input: DeclineInput, payload: string) {
   const { offerId, workId, hostId, nowMs, reason } = input;
   const sample = latestHostSample(tx, input);
+  const stage = offerStage(payload);
+  const open = openAttemptStages(tx, hostId);
+  const stageCounts = open.stages[stage];
+  const stageSlots = sample?.stageSlots?.[stage];
   const body: Decline = {
     reason,
     sampleSeq: sample?.hostSampleSeq ?? 0,
     slots: capacity(sample),
-    held: attempts(tx, hostId),
+    held: open.held,
+    ...(stageSlots === undefined
+      ? {}
+      : {
+          stage,
+          stageSlots,
+          stageHeld: stageCounts.held,
+          stageRunning: stageCounts.running,
+          stageStartable: canStartStage(sample, open, stage),
+        }),
     walls: reason === "account-wall" ? accountWalls(tx, workId, sample) : [],
   };
   if (reason === "account-wall" && !body.walls.length) return false;
@@ -228,12 +272,30 @@ function lifted(
 ) {
   const sample = latestHostSample(db, host);
   switch (decline.reason) {
-    case "no-capacity":
+    case "no-capacity": {
+      if (
+        decline.stage !== undefined &&
+        decline.stageSlots !== undefined &&
+        decline.stageStartable !== undefined &&
+        sample?.stageSlots?.[decline.stage] !== undefined
+      ) {
+        const open = openAttemptStages(db, host.hostId);
+        if (!canStartStage(sample, open, decline.stage)) return false;
+        if (!decline.stageStartable) return true;
+        const now = open.stages[decline.stage];
+        return (
+          (sample.stageSlots[decline.stage] ?? 0) > decline.stageSlots ||
+          host.boot !== priorBoot ||
+          now.running < (decline.stageRunning ?? now.running) ||
+          now.held < (decline.stageHeld ?? now.held)
+        );
+      }
       return (
         capacity(sample) > decline.slots ||
         (host.boot !== priorBoot && (sample?.availableSlots ?? 0) > 0) ||
         attempts(db, host.hostId) < decline.held
       );
+    }
     case "draining":
       return (
         sample !== undefined &&

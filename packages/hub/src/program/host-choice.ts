@@ -2,9 +2,11 @@
 // the storage keeps one claimable offer and one open attempt per work, so two
 // hosts never hold one work. A host is chosen only while its grant names the
 // repository, it has connected with that grant and it reports usable capacity.
-// With several hosts, it also needs a free slot and a recent feed request.
-// An automatic offer gets a shorter window when another host could serve it.
+// With several hosts, it also needs free room for the work's stage and a
+// recent feed request. An automatic offer gets a shorter window when another
+// host could serve it.
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
+import type { HostStage } from "../storage/host-stages.ts";
 import type { DeclineReason } from "../storage/offer-declines.ts";
 import type { HostLoad } from "../storage/host-load.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
@@ -58,10 +60,13 @@ export function hostChoice(storage: Storage, nowMs: number) {
       held: 0,
       running: 0,
       waiting: 0,
+      stageRunning: { pickup: 0, repair: 0, followup: 0, review: 0 },
       capacity: undefined,
     };
-  const free = (host: StoredEnrollment) => {
-    const { capacity, held, running, waiting } = loadOf(host.hostId);
+  const free = (host: StoredEnrollment, stage?: HostStage) => {
+    const { capacity, held, running, waiting, stageRunning } = loadOf(
+      host.hostId,
+    );
     const enrolledFree = host.totalSlots - held;
     // Claims since the sample also use the reported room. A pause or a
     // completely exhausted host reports zero until its next update.
@@ -72,21 +77,28 @@ export function hostChoice(storage: Storage, nowMs: number) {
           ? capacity.availableSlots -
             Math.max(0, held - capacity.activeAttempts)
           : Infinity;
-    return Math.min(enrolledFree, reportedFree) - waiting;
+    const total = Math.min(enrolledFree, reportedFree) - waiting;
+    if (stage === undefined || capacity?.stageSlots === undefined) return total;
+    const reported = capacity.stageSlots[stage];
+    if (reported === undefined) return total;
+    const stageFree = reported - (stageRunning[stage] ?? 0);
+    return Math.min(total, stageFree);
   };
   const servingRepo = (repo: string) =>
     hosts.filter(({ scope }) => scope.repositories.includes(repo));
   const present = ({ hostId }: StoredEnrollment) =>
     !several || (storage.feedAskedAt(hostId) ?? -Infinity) > nowMs - PRESENT_MS;
 
-  /** The host for an offer in `repo`, the one named by `prefer` when it may
-   * take it, else the one with the most free slots. `takenOver` asks for one
-   * that carries on a pull request which was handed over. */
+  /** The host for an offer in `repo` for `stage`, the one named by `prefer`
+   * when it may take it, else the one with the most free room for that stage.
+   * `takenOver` asks for one that carries on a pull request which was handed
+   * over. */
   function pick(
     repo: string,
     prefer?: string,
     workId?: string,
     takenOver = false,
+    stage: HostStage = "pickup",
   ): HostChoice {
     if (!hosts.length) return { why: "no-host" };
     const serving = servingRepo(repo);
@@ -107,7 +119,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     const open = ready.filter(
       (host) =>
         !declined?.has(host.hostId) &&
-        ((!several && !loadOf(host.hostId).capacity) || free(host) > 0),
+        ((!several && !loadOf(host.hostId).capacity) || free(host, stage) > 0),
     );
     const expired =
       workId !== undefined && open.length > 1
@@ -118,7 +130,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
       (a, b) =>
         turnOf(a) - turnOf(b) ||
         Number(b.hostId === prefer) - Number(a.hostId === prefer) ||
-        free(b) - free(a) ||
+        free(b, stage) - free(a, stage) ||
         loadOf(a.hostId).held - loadOf(b.hostId).held ||
         a.hostId.localeCompare(b.hostId),
     );
@@ -165,11 +177,13 @@ export const offerToHost = (
     prefer,
     workId,
     takenOver,
+    stage = "pickup",
   }: {
     readonly repo: string;
     readonly prefer?: string | undefined;
     readonly workId: string;
     readonly takenOver?: boolean;
+    readonly stage?: HostStage;
   },
   offer: (
     host: StoredEnrollment,
@@ -178,6 +192,6 @@ export const offerToHost = (
 ): Promise<boolean | undefined> =>
   inTurn(async () => {
     const choices = hostChoice(storage, clock.wallMs());
-    const { host } = choices.pick(repo, prefer, workId, takenOver);
+    const { host } = choices.pick(repo, prefer, workId, takenOver, stage);
     return host ? (await offer(host, choices.lifetime(repo))).ok : undefined;
   });

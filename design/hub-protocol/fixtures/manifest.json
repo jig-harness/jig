@@ -1919,6 +1919,22 @@
       "expectedInstancePath": "/payload/usableSlots"
     },
     {
+      "path": "accepted/host-status-stage-slots.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "accept",
+      "description": "A host reports usable slots for each stage"
+    },
+    {
+      "path": "rejected/host-status-stage-slots-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "reject",
+      "description": "Rejects a stage slot count above 200",
+      "expectedKeywords": [
+        "maximum"
+      ],
+      "expectedInstancePath": "/payload/stageSlots/pickup"
+    },
+    {
       "path": "accepted/host-status-limit-reason.json",
       "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
       "expect": "accept",

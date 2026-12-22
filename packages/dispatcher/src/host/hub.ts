@@ -287,10 +287,13 @@ export function hostHub(
           "The host status report is invalid",
         );
       const plain = withoutReasons(sample);
-      const { usableSlots, limitedBy, ...prior } = plain;
+      const { usableSlots, limitedBy, stageSlots, ...prior } = plain;
       const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...legacy } =
         prior;
-      const hadCapacity = usableSlots !== undefined || limitedBy !== undefined;
+      const hadCapacity =
+        usableSlots !== undefined ||
+        limitedBy !== undefined ||
+        stageSlots !== undefined;
       const hadBudgets =
         accountBudgets !== undefined ||
         quotaWaits !== undefined ||
