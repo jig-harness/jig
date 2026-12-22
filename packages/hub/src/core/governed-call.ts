@@ -941,7 +941,7 @@ type SchedulerFailureCode =
 
 type KeyDependencies = Omit<GovernedDependencies, "budget" | "trust">;
 
-export async function transactKey<Answer>(
+async function transactKey<Answer>(
   deps: KeyDependencies,
   key: string,
   deadline: Deadline | undefined,

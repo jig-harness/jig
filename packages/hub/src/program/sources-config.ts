@@ -36,6 +36,8 @@ const MAX_SUBJECTS = 50;
 /** Each owner takes two breaker keys, and one Hub registers 64 at most. */
 const MAX_OWNERS = 20;
 const MAX_CHECKPOINT_KEYS = 50;
+/** As many as one Hub registers breaker keys. */
+const MAX_BREAKERS = 64;
 const MAX_CALLS_PER_HOUR = 100_000;
 /** The old and the new one, while a source changes over. */
 const MAX_WEBHOOK_SECRETS = 2;
@@ -58,9 +60,20 @@ export interface OwnerCheckpointKey extends Readonly<CheckpointPublicKey> {
   readonly ownerId: string;
 }
 
+/** What the operator declares about one breaker key: whether it has a cheap,
+ * authenticated, read-only recovery check. A key without one waits for an
+ * operator when it is held; a start with one makes that key due for its check. */
+export interface BreakerEntry {
+  readonly key: string;
+  readonly safeCheck: boolean;
+}
+
 export interface SourcesConfig {
   readonly registries: readonly ConfiguredRegistry[];
   readonly checkpointKeys: readonly OwnerCheckpointKey[];
+  /** The breaker keys whose safe check the operator declares. Every other key
+   * keeps its own. */
+  readonly breakers?: readonly BreakerEntry[];
   /** One credential for every registry. Without it, each owner's token file also
    * reads that owner's registry, if there is one. */
   readonly registryTokenFile?: string;
@@ -337,6 +350,28 @@ function checkpointKeys(
     : fail("A checkpoint key names an owner without a registry");
 }
 
+function breakerEntry(value: unknown): BreakerEntry {
+  exact(value, ["key", "safeCheck"]);
+  if (typeof value.key !== "string" || value.key.length === 0)
+    return fail("Invalid breaker key");
+  if (typeof value.safeCheck !== "boolean")
+    return fail("Invalid breaker safeCheck");
+  return { key: value.key, safeCheck: value.safeCheck };
+}
+
+function breakers(value: unknown): Pick<SourcesConfig, "breakers"> {
+  if (value === undefined) return {};
+  return {
+    breakers: list(
+      value,
+      "breakers",
+      MAX_BREAKERS,
+      breakerEntry,
+      ({ key }) => key,
+    ),
+  };
+}
+
 /** The registries' own token file. With `owners` in github, each owner's file
  * reads its registry instead. Without a registry there is nothing to read. */
 function sharedRegistryFile(
@@ -372,6 +407,7 @@ export function readSources(value: unknown): SourcesConfig {
     github,
     linear,
     checkpointKeys: keys,
+    breakers: declared,
     registryTokenFile: shared,
     registries: listed = [],
     ...rest
@@ -388,6 +424,7 @@ export function readSources(value: unknown): SourcesConfig {
       ...named.map(({ location }) => location.ownerId),
       ...(forge?.repositories ?? []).map(({ ownerId }) => ownerId),
     ]),
+    ...breakers(declared),
     ...registryFile,
     ...(forge === undefined ? {} : { github: forge }),
     ...(linear === undefined ? {} : { linear: linearSource(linear) }),

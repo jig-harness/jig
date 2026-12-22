@@ -214,11 +214,14 @@ export function governance({
 }: Pick<SourceIntakeOptions, "config" | "clock" | "onBudgetExhausted"> & {
   readonly kept?: Pick<RecoveredOutboundOptions, "storage" | "onFault">;
 }): GovernedDependencies {
+  const declared = new Map(
+    (config.breakers ?? []).map(({ key, safeCheck }) => [key, safeCheck]),
+  );
   const entry = (key: string, destination: string) => ({
     key,
     scopeId: key,
     destination,
-    safeCheck: true,
+    safeCheck: declared.get(key) ?? true,
     backoff: BACKOFF,
     probeLeaseMs: PROBE_LEASE_MS,
   });
@@ -231,6 +234,13 @@ export function governance({
     entry(KEYS.linear, GRAPHQL_URL.linear),
   ]);
   if (!registry.ok) throw new Refusal("invalid-configuration", registry);
+  for (const key of declared.keys())
+    if (registry.value.get(key) === undefined)
+      throw new Refusal(
+        "invalid-configuration",
+        undefined,
+        "sources.breakers names a key this Hub does not register",
+      );
   const trust = createTimeTrust(clock, TIME_TRUST);
   const outbound = kept && { ...kept, clock, registry: registry.value };
   const github = githubBudgetLimits(config);

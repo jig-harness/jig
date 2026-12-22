@@ -2331,6 +2331,15 @@ teams [in the registry itself](#binding-and-checking-linear-teams-in-a-registry)
   `ownerId` of the registry's owner, the `keyId` and the `publicKey`, and counts
   for that owner's registry only. These are public keys, so they stand in
   `hub.json` itself. List the new key beside the old one to rotate.
+- **`breakers`** is optional. Each entry names a breaker `key` of this Hub, as
+  Health shows a held call, and declares with `safeCheck` whether that dependency has
+  a cheap, authenticated, read-only recovery check. Every key has one unless an
+  entry says `false`; such a key, once held, waits for an operator instead of
+  being probed. An entry for a key the Hub does not register, a repeated key or
+  an unknown field refuses the start. The entries take effect at a start: a
+  key held for an operator whose safe check the configuration registers again
+  becomes due for that check's probe, and only the probe's success closes the
+  hold.
 
 ### How the Hub checks a binding
 
