@@ -63,7 +63,7 @@ export type NoReading =
   | "not-read-yet";
 
 /** The provider behind a gateway's address, when it is a known one. */
-function gatewayProvider(baseUrl: string): AccountBudgetProvider {
+export function gatewayProvider(baseUrl: string): AccountBudgetProvider {
   const { hostname } = new URL(baseUrl);
   const isAt = (domain: string) =>
     hostname === domain || hostname.endsWith(`.${domain}`);

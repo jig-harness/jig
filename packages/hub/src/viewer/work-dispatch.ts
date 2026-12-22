@@ -1,8 +1,9 @@
 // Scope: direct dashboard dispatch (`OP-VIEW-21`, POST /feed/work/dispatch).
 // Authenticated browser sessions with `work.operate` reach the Hub's offer
-// machinery directly without waiting on the five-minute GitHub listing. When
-// the Hub already holds trusted up-to-date issue evidence and a known base
-// commit, dispatch completes even with the Hub's GitHub read budget exhausted.
+// machinery directly without waiting on the five-minute GitHub listing. Each
+// dispatch reads the base branch and its provider policy from GitHub. When that
+// read fails, for example with the Hub's GitHub read budget exhausted, the Hub
+// makes no offer, keeps the reason for Work and answers 503.
 import type { WorkDispatchRequest } from "@jig/protocol/contract";
 import type { HubClock } from "../core/clock.ts";
 import { viewerValue } from "../identity/refusals.ts";

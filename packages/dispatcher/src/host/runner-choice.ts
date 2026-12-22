@@ -1,6 +1,6 @@
 // The runner's kind of work, pickup tier and share are independent of its sign-in.
 import type { AllowedProviders } from "@jig/protocol/contract";
-import { runnerProvider } from "./account-budgets.ts";
+import { dispatchProvider } from "./dispatch-provider.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
 import type { Runner, RunnerStage, RunnerTier } from "./config.ts";
 import { clip } from "./issue.ts";
@@ -57,7 +57,7 @@ export function routingEnabled(runner: Runner): boolean {
 
 function providerDenial(runner: Runner, allowedProviders?: AllowedProviders) {
   if (!allowedProviders) return undefined;
-  const provider = runnerProvider(runner);
+  const provider = dispatchProvider(runner);
   return allowedProviders.includes(provider)
     ? undefined
     : `dispatch.allowed_providers excludes ${provider} for ${runner.name}`;

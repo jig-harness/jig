@@ -1,5 +1,5 @@
 import type { RunnerProviderRoutes } from "@jig/protocol/contract";
-import { runnerProvider } from "./account-budgets.ts";
+import { dispatchProvider } from "./dispatch-provider.ts";
 import type { HostConfig, RunnerStage } from "./config.ts";
 import { outsideRoute } from "./runner-choice.ts";
 
@@ -10,7 +10,7 @@ export function providerRoutes({
 }: Pick<HostConfig, "repositories" | "runners">): RunnerProviderRoutes {
   const identities = runners.map((runner) => ({
     runner,
-    provider: runnerProvider(runner),
+    provider: dispatchProvider(runner),
   }));
   return Object.keys(repositories).map((repo) => {
     const providersFor = (stage: RunnerStage) => [

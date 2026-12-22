@@ -3407,7 +3407,8 @@ make, use the entry's term instead.
   *dispatcher* starts no pass for the repository on an account of another
   provider; a subscription account counts under its vendor's provider. A
   repository with no list uses only its Claude and OpenAI subscription
-  accounts.
+  accounts under the local dispatcher; a hosted Hub then restricts no
+  provider.
 - **BYOK (bring your own key)** — paying a model provider with a key the
   team or the host already holds, in place of a subscription the agent
   program's vendor sells. In Jig that is a *provider account*.

@@ -938,10 +938,17 @@ it and before it admits the agent launch. It stops new pickups, rounds and
 follow-ups if the policy is unreadable or invalid. An omitted or null list
 leaves routing unrestricted. An empty list permits no runners.
 
-The dispatcher matches the list against each runner's `account.provider`.
-When a runner has no explicit account, it uses the same provider identity as
-its account budget report. Only hosts that report a compatible runner can
-receive restricted work. Work explains when no runner is permitted.
+The list takes the names `anthropic`, `openai`, `google`, `gemini`,
+`openscale`, `melious`, `openrouter`, `opencode-go`, `opencode` and `other`.
+The Hub stops the work when the list has any other name. The dispatcher
+matches the list against each runner's `account.provider`. When a runner has
+no explicit account, it uses the runner's `baseUrl`, or its `kind` without one.
+An `account.provider` of `opencode` or `other` covers several providers, so a
+known `baseUrl` decides there too: `https://opencode.ai/zen/go` is
+`opencode-go`, any other address of OpenCode is `opencode`, and neither name
+permits the other. Account budget reports keep the name `opencode` for both.
+Only hosts that report a compatible runner can receive restricted work. Work
+explains when no runner is permitted.
 
 For a Claude subscription, sign into Claude Code with `CLAUDE_CONFIG_DIR`
 pointing to the private quota directory on this host. The dispatcher reads the

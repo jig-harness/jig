@@ -1,7 +1,7 @@
 import {
   type AllowedProviders,
   isAllowedProviders,
-  isAccountBudgetProvider,
+  isDispatchProvider,
 } from "@jig/protocol/contract";
 import { load } from "../../../../plugin/shared/yaml.ts";
 import { object } from "../server/wire.ts";
@@ -44,7 +44,7 @@ export function providerPolicyOf(blob: unknown): ProviderPolicy {
   if (Array.isArray(providers)) {
     const unknown = providers.find(
       (value: unknown) =>
-        typeof value === "string" && !isAccountBudgetProvider(value),
+        typeof value === "string" && !isDispatchProvider(value),
     );
     if (typeof unknown === "string")
       return {

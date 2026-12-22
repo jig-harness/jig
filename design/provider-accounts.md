@@ -742,7 +742,10 @@ dispatch:
   unreviewed branch cannot widen it. The machine's file chooses the accounts
   that exist and the repositories the host serves, and cannot add a provider
   the repository's list lacks.
-- **What an absent list means.** The repository uses the accounts it uses now:
+- **What an absent list means.** This rule is the local dispatcher's; under a
+  hosted Hub an absent list
+  [restricts no provider](../packages/hub/README.md#several-agents-at-once).
+  The repository uses the accounts it uses now:
   the Claude and OpenAI **subscription** accounts. A `provider` account is
   never admitted by an absent list, even one whose provider is `anthropic` or
   `openai`: it needs the list to name its provider. Every new provider is

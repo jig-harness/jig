@@ -3,12 +3,27 @@
   "$id": "https://jig-harness.dev/design/hub-protocol/schemas/host.schema.json",
   "title": "Hosted Hub Protocol Boundary 4: Host Feed, Resync, Claims, Leases, Results and Owner Duties",
   "$defs": {
+    "dispatchProvider": {
+      "enum": [
+        "anthropic",
+        "openai",
+        "google",
+        "gemini",
+        "openscale",
+        "melious",
+        "openrouter",
+        "opencode",
+        "opencode-go",
+        "other"
+      ],
+      "type": "string"
+    },
     "allowedProviders": {
       "type": "array",
       "items": {
-        "$ref": "common.schema.json#/$defs/accountBudgetProvider"
+        "$ref": "#/$defs/dispatchProvider"
       },
-      "maxItems": 7,
+      "maxItems": 10,
       "uniqueItems": true
     },
     "runnerProviderRoutes": {
