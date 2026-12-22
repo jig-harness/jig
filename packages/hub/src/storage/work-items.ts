@@ -245,7 +245,7 @@ export function workItemOperations(db: Queries, now: () => number) {
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
               AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS runner_choice,
           coalesce(json_extract(a.proposal,'$.checkoutRefusal'),json_extract(a.proposal,'$.roundRefusal'),
-            json_extract(a.proposal,'$.questionRefusal')) AS host_refusal,
+            json_extract(a.proposal,'$.questionRefusal'),json_extract(a.proposal,'$.workerRefusal')) AS host_refusal,
           json_extract(a.proposal,'$.followupSummary') AS followup_summary,
           (SELECT c.request_id FROM control_request AS c
             WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'

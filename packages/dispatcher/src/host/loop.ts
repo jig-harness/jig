@@ -6,7 +6,7 @@ import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { SettingsProblem } from "../publisher/settings.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
-import { isBudgetRefusal, refusalOf } from "./finished.ts";
+import { isBudgetRefusal } from "./finished.ts";
 import {
   type CancelReason,
   CLEANUP_MS,
@@ -33,8 +33,13 @@ const RETRY_MS = 5_000;
 const RECOVER_MS = 60_000;
 /** When a harness that did not say whether it takes questions is asked again. */
 const PROBE_MS = 600_000;
-/** What a renewal says once an attempt is no longer its host's. */
-const GONE = new Set<Renewal["status"]>(["lease-lost", "attempt-closed"]);
+/** What a renewal says while no other attempt may take the work. The Hub fences
+ * the lease of an earlier process only while its attempt is open. */
+const STILL_OURS = new Set<Renewal["status"]>([
+  "renewed",
+  "work-stopped",
+  "incarnation-fenced",
+]);
 
 type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
 
@@ -129,11 +134,10 @@ export async function runHost(
   }
 
   /** Take back a claim that an earlier process left without an agent, or whose
-   * agent refused the work, and tell the issue of that refusal. Only while the
-   * Hub still counts the attempt as this host's: until it is released or
-   * lapses, no other attempt may take the issue. The lease of the earlier
-   * process is fenced and cannot be renewed, so the Hub's answer to a renewal
-   * is what says so, and not the grant's first end. */
+   * agent refused the work. Only while the Hub still counts the attempt as this
+   * host's: until it is released or lapses, no other attempt may take the issue.
+   * The lease of the earlier process is fenced and cannot be renewed, so the
+   * Hub's answer to a renewal is what says so, and not the grant's first end. */
   async function giveBack(
     held: Extract<Held, { phase: "granted" | "launched" }>,
   ) {
@@ -144,16 +148,27 @@ export async function runHost(
       const renewal = await untilAnswered(() => hub.renew(grant), ending).catch(
         () => undefined,
       );
-      return renewal !== undefined && !GONE.has(renewal.status);
+      return renewal !== undefined && STILL_OURS.has(renewal.status);
     };
     if (!(await holds())) return;
+    const isRefused = held.phase === "launched" && held.refused;
+    await linear.undoClaim(grant, claim, ending, isRefused ? holds : undefined);
+  }
+
+  /** Finish what an earlier process left of an attempt, and say how its lease
+   * ends. Undefined when this process is cut short during a refusal, which then
+   * stays in the slot for the next one. */
+  async function settle(
+    held: Exclude<Held, { phase: "claiming" }>,
+  ): Promise<ReleaseReason | undefined> {
+    if (held.phase !== "ending") await giveBack(held);
     const refused = held.phase === "launched" ? held.refused : undefined;
-    await linear.undoClaim(
-      grant,
-      claim,
-      ending,
-      refused && refusalOf(refused, holds),
-    );
+    if (!refused) return reasonOf(held);
+    const isTold =
+      !isBudgetRefusal(refused) &&
+      (await ports.refused?.(held, refused, ending));
+    if (ending.aborted) return undefined;
+    return isTold ? "completed" : reasonOf(held);
   }
 
   /** End the attempts an earlier process held, except those whose saved result
@@ -184,11 +199,9 @@ export async function runHost(
       const resume = held.phase === "launched" && ports.resume?.(held);
       if (resume) resumePublication(slot, held, resume);
       else {
-        if (held.phase !== "ending") await giveBack(held);
-        // Cut short, it stays in the slot for the next process to finish.
-        if (ending.aborted && held.phase === "launched" && held.refused)
-          continue;
-        await attempts.release(slot, held.offer, held.grant, reasonOf(held));
+        const reason = await settle(held);
+        if (reason)
+          await attempts.release(slot, held.offer, held.grant, reason);
       }
     }
   }

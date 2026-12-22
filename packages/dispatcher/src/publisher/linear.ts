@@ -906,12 +906,9 @@ export function linearClient(
       itemId: string,
       body: string,
       mark: string,
-      mayWrite?: () => boolean | Promise<boolean>,
     ): Promise<Written> {
       // Confirm org & team scope before posting.
       const { issue } = await readIssue(teamId, itemId, { openOnly: false });
-      if (mayWrite && !(await mayWrite()))
-        throw new ProgramFailed("The attempt no longer holds the issue");
       const id = commentIdOf(mark);
       const result = await mutate(
         COMMENT_MUTATION,

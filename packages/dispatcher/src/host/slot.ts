@@ -41,7 +41,7 @@ export type Held =
        * ledger says whether one did. A refusal brings it back. */
       readonly claim?: ClaimRecord;
       /** The worker's refusal of a claimed issue, until the claim is taken back
-       * and the issue told, so that the next host can finish both. */
+       * and the Hub told, so that the next host can finish both. */
       readonly refused?: Refused;
     }
   /** Nothing of the attempt runs any more, and the hub is to be told. */

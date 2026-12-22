@@ -1,18 +1,21 @@
 // Scope: a Linear pickup attempt whose agent refuses the work for any reason
-// gives the issue back with its reason, unless a person changed it; a budget
-// refusal still returns the runner's budget. A lost lease, an answer that Linear
-// does not give and a killed host neither lose the reason nor say it twice.
+// gives the issue back, unless a person changed it, and the Hub keeps the reason
+// and holds the issue; a budget refusal still returns the runner's budget. A
+// lost lease writes nothing, and a killed host loses no refusal.
 import { expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { finishExecution } from "../../packages/dispatcher/src/host/finished.ts";
+import type { ClaimRecord } from "../../packages/dispatcher/src/host/linear-claim.ts";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
+import { UNKNOWN_PUBLICATION_REFUSAL } from "../../packages/protocol/src/publication-preview.ts";
 import {
   type ClaimWorld,
   openClaimWorld,
   released,
+  WORK_ID,
 } from "./hub-linear-claim-world.ts";
 import { VIEWER_A } from "./hub-linear-e2e-fixture.ts";
 
@@ -24,14 +27,43 @@ const until = async (seen: () => boolean) => {
     if (Date.now() > end) throw new Error("It did not happen in time");
 };
 
+/** Its reason reads like a refusal that older publishers worded themselves. */
+const REFUSED = {
+  code: "dependency-unavailable",
+  reason: "the test database was refused: no access",
+} as const;
+
+const workOf = (world: ClaimWorld) => world.storage.workItem(WORK_ID, ["1001"]);
+
+/** The Hub holds the issue for a person and keeps the reason, and the issue has
+ * no comment about it. */
+function expectHeld(world: ClaimWorld) {
+  expect(workOf(world)).toMatchObject({
+    controls: ["hold"],
+    refusalHold: {
+      requestId: expect.stringMatching(/^refused:/),
+      attempt: 1,
+      reason: UNKNOWN_PUBLICATION_REFUSAL,
+    },
+    attempt: {
+      terminal: "refused",
+      refusal: `${REFUSED.code}: ${REFUSED.reason}`,
+    },
+  });
+  expect(world.linear.mutations.commentCreates).toBe(0);
+}
+
+/** Nothing holds the issue, and its attempt did not end as refused. */
+function expectNotHeld(world: ClaimWorld) {
+  expect(workOf(world)?.controls).toEqual([]);
+  expect(workOf(world)?.attempt?.terminal).not.toBe("refused");
+}
+
 const logged = (world: ClaimWorld, name: string) =>
   world.host.events.some(({ event }) => event === name);
 
-test("an agent that refuses for another reason gives the state and assignee back and says why", async () => {
-  await using world = await openClaimWorld(
-    {},
-    { code: "dependency-unavailable", reason: "tests need a database" },
-  );
+test("an agent that refuses for another reason gives the state and assignee back, and the Hub holds the issue", async () => {
+  await using world = await openClaimWorld({}, REFUSED);
   await world.host.takeNewest();
   expect(world.host.agentRan()).toBe(true);
   expect(world.issue).toMatchObject({ state: TODO, assignee: null });
@@ -39,25 +71,16 @@ test("an agent that refuses for another reason gives the state and assignee back
   expect(world.linear.mutations).toMatchObject({
     stateUpdates: 2,
     assignUpdates: 2,
-    commentCreates: 1,
   });
-  const comment = world.issue.comments.at(-1)?.body ?? "";
-  expect(comment).toContain("dependency-unavailable");
-  expect(comment).toContain("tests need a database");
+  expect(released(world)).toMatchObject({ reason: "completed" });
+  expectHeld(world);
 }, 40_000);
 
 test("a state that a person changed during a refused attempt stays", async () => {
   const gateDir = mkdtempSync(join(tmpdir(), "jig-refusal-gate-"));
   const gateFile = join(gateDir, "open");
   try {
-    await using world = await openClaimWorld(
-      {},
-      {
-        code: "dependency-unavailable",
-        reason: "tests need a database",
-        gateFile,
-      },
-    );
+    await using world = await openClaimWorld({}, { ...REFUSED, gateFile });
     const taken = await world.host.start();
     await until(() => world.host.agentRan());
     Object.assign(world.issue, {
@@ -70,9 +93,7 @@ test("a state that a person changed during a refused attempt stays", async () =>
     expect(world.issue.state).toEqual(REVIEW);
     expect(world.issue.assignee?.id).toBe(VIEWER_A.id);
     expect(logged(world, "claim-left")).toBe(true);
-    expect(world.issue.comments.at(-1)?.body).toContain(
-      "tests need a database",
-    );
+    expectHeld(world);
   } finally {
     rmSync(gateDir, { recursive: true, force: true });
   }
@@ -91,17 +112,8 @@ test("a budget refusal still gives the state and assignee back and returns the r
   expect(released(world)).toMatchObject({ reason: "runner-budget-exhausted" });
   expect(world.issue).toMatchObject({ state: TODO, assignee: null });
   expect(logged(world, "claim-undone")).toBe(true);
-  expect(world.linear.mutations.commentCreates).toBe(0);
+  expectNotHeld(world);
 }, 40_000);
-
-const REFUSED = {
-  code: "dependency-unavailable",
-  reason: "tests need a database",
-} as const;
-const COMMENT = "mutation JigLinearComment";
-
-const refusalComments = (world: ClaimWorld) =>
-  world.issue.comments.filter(({ body }) => body.includes(REFUSED.reason));
 
 /** Run the next process of the host until it has given the attempt back. */
 async function restart(world: ClaimWorld) {
@@ -118,7 +130,7 @@ async function restart(world: ClaimWorld) {
   }
 }
 
-test("a refusal is told on the issue of a team that has no claim configured", async () => {
+test("the Hub holds a refused issue of a team that has no claim configured", async () => {
   await using world = await openClaimWorld({}, REFUSED);
   const file = join(world.stateDir, "publisher.json");
   const settings = JSON.parse(readFileSync(file, "utf8"));
@@ -134,19 +146,22 @@ test("a refusal is told on the issue of a team that has no claim configured", as
     stateUpdates: 0,
     assignUpdates: 0,
   });
-  expect(refusalComments(world)).toHaveLength(1);
   expect(logged(world, "claim-undone")).toBe(false);
+  expectHeld(world);
 }, 40_000);
 
 test.each([
-  ["its lease is lost", "lease-lost", true, 0],
-  ["its lease has run out", undefined, false, 0],
-  ["its host stops", "host-shutdown", true, 1],
+  ["its lease is lost", "lease-lost", true, false],
+  ["its lease has run out", undefined, false, false],
+  ["its host stops", "host-shutdown", true, true],
 ] as const)(
-  "an attempt that finds during the comment lookup that %s",
-  async (_what, ends, isHeld, comments) => {
+  "a refused attempt that finds while it reads the issue that %s",
+  async (_what, ends, isHeld, isUndone) => {
     await using world = await openClaimWorld();
-    const { grant } = await world.host.claimNewest();
+    const { offer, grant } = await world.host.claimNewest();
+    const record: ClaimRecord = {};
+    const { linear } = world.host;
+    await linear?.claim(offer, grant, new AbortController().signal, record);
     const ended = new AbortController();
     let holds = true;
     world.linear.answerEarly(() => {
@@ -154,12 +169,9 @@ test.each([
       if (ends) ended.abort(ends);
       return undefined;
     });
-    await world.host.linear?.undoClaim(grant, {}, ended.signal, {
-      reason: REFUSED.reason,
-      holds: () => holds,
-    });
-    expect(refusalComments(world)).toHaveLength(comments);
-    expect(logged(world, "refusal-not-commented")).toBe(comments === 0);
+    await linear?.undoClaim(grant, record, ended.signal, () => holds);
+    expect(world.issue.state.name).toBe(isUndone ? "Todo" : "In Progress");
+    expect(logged(world, "claim-left")).toBe(!isUndone);
   },
   40_000,
 );
@@ -189,9 +201,8 @@ test.each([
         workerEnded: () => undefined,
         [Symbol.asyncDispose]: async () => undefined,
       },
-      async (_ended, refusal) => {
-        held = await refusal?.holds();
-        return true;
+      async (_ended, refusedHolds) => {
+        held = await refusedHolds?.();
       },
     );
     expect(held).toBe(isHeld);
@@ -199,52 +210,16 @@ test.each([
   40_000,
 );
 
-test("a comment that Linear rejects is not tried again, and the host logs the refusal", async () => {
-  await using world = await openClaimWorld({}, REFUSED);
-  let tries = 0;
-  world.linear.answerEarly((query) => {
-    if (!query.includes(COMMENT)) return undefined;
-    tries += 1;
-    return Response.json({ data: { commentCreate: { success: false } } });
-  });
-  await world.host.takeNewest();
-  expect(tries).toBe(1);
-  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
-  expect(logged(world, "claim-undone")).toBe(true);
-  expect(world.host.events).toContainEqual({
-    event: "refusal-not-commented",
-    details: expect.objectContaining({
-      refusal: `${REFUSED.code}: ${REFUSED.reason}`,
-      reason: "Linear refused the comment (400)",
-    }),
-  });
-  expect(released(world)).toMatchObject({ reason: "completed" });
-}, 40_000);
-
-test("a comment without a clear answer is tried again", async () => {
-  await using world = await openClaimWorld({}, REFUSED);
-  let tries = 0;
-  world.linear.answerEarly((query) => {
-    if (!query.includes(COMMENT)) return undefined;
-    tries += 1;
-    return tries === 1 ? new Response(null, { status: 502 }) : undefined;
-  });
-  await world.host.takeNewest();
-  expect(tries).toBe(2);
-  expect(refusalComments(world)).toHaveLength(1);
-  expect(logged(world, "refusal-not-commented")).toBe(false);
-}, 40_000);
-
 test.each([
-  [REFUSED, 1, "host-shutdown"],
+  [REFUSED, expectHeld, "completed"],
   [
     { code: "budget-exhausted", reason: REFUSED.reason },
-    0,
+    expectNotHeld,
     "runner-budget-exhausted",
   ],
 ] as const)(
   "a host that is killed right after the refusal %o has the next one give the issue back",
-  async (refusal, comments, reason) => {
+  async (refusal, expectEnd, reason) => {
     await using world = await openClaimWorld({}, refusal);
     const { ledger } = world.host.ports;
     if (!ledger) throw new Error("The host has no ledger");
@@ -259,25 +234,72 @@ test.each([
     });
     await restart(world);
     expect(world.issue).toMatchObject({ state: TODO, assignee: null });
-    expect(refusalComments(world)).toHaveLength(comments);
     expect(released(world)).toMatchObject({ reason });
+    expectEnd(world);
   },
   40_000,
 );
 
-test("a host that stops before the comment is certain leaves it to the next one, which says it once", async () => {
+test("a host that stops before it told the Hub of a refusal leaves it to the next one", async () => {
   await using world = await openClaimWorld({}, REFUSED);
-  world.linear.answerEarly((query) => {
-    if (!query.includes(COMMENT)) return undefined;
-    world.host.shutdown.abort();
-    return new Response(null, { status: 502 });
+  const { ports, shutdown } = world.host;
+  const { finish } = ports;
+  using _stopped = spyOn(ports, "finish").mockImplementation((finished) => {
+    shutdown.abort();
+    return finish(finished);
   });
   await world.host.takeNewest();
   expect(released(world)).toBeUndefined();
   expect(logged(world, "left-waiting")).toBe(true);
-  expect(refusalComments(world)).toHaveLength(0);
-  world.linear.answerEarly(undefined);
+  expectNotHeld(world);
   await restart(world);
   expect(world.issue).toMatchObject({ state: TODO, assignee: null });
-  expect(refusalComments(world)).toHaveLength(1);
+  expect(released(world)).toMatchObject({ reason: "completed" });
+  expectHeld(world);
 }, 40_000);
+
+test("a host that is killed after it told the Hub of a refusal has the next one end the attempt once", async () => {
+  await using world = await openClaimWorld({}, REFUSED);
+  const { ports } = world.host;
+  const { finish } = ports;
+  using _killed = spyOn(ports, "finish").mockImplementation(
+    async (finished) => {
+      await finish(finished);
+      throw new Error("killed");
+    },
+  );
+  const taken = await world.host.start();
+  await expect(taken.ended).rejects.toThrow("killed");
+  expectHeld(world);
+  await restart(world);
+  expect(released(world)).toMatchObject({ reason: "completed" });
+  expect(logged(world, "unpublished")).toBe(false);
+  expectHeld(world);
+}, 40_000);
+
+test.each([
+  ["incarnation-fenced", true],
+  ["lease-expired", false],
+  ["grant-stale", false],
+  ["quarantine-active", false],
+  ["attempt-closed", false],
+  ["lease-lost", false],
+] as const)(
+  "after a restart a renewal that says %s lets a refused claim be taken back: %s",
+  async (status, isUndone) => {
+    await using world = await openClaimWorld({}, REFUSED);
+    const { ledger, hub } = world.host.ports;
+    if (!ledger) throw new Error("The host has no ledger");
+    using _killed = spyOn(ledger, "exited").mockRejectedValue(
+      new Error("killed"),
+    );
+    const taken = await world.host.start();
+    await expect(taken.ended).rejects.toThrow("killed");
+    using _renewed = spyOn(hub, "renew").mockImplementation(
+      async ({ leaseId }) => ({ leaseId, status, endsAtMs: 0 }),
+    );
+    await restart(world);
+    expect(world.issue.state.name).toBe(isUndone ? "Todo" : "In Progress");
+  },
+  40_000,
+);

@@ -190,8 +190,7 @@ describe("Linear production hostAttempts integration", () => {
     expect(world.linear.mutations.assignUpdates).toBe(2);
     expect(issue.state.name).toBe("Todo");
     expect(issue.assignee).toBeNull();
-    expect(issue.comments.at(-1)?.body).toContain("outside-scope");
-    expect(issue.comments.at(-1)?.body).toContain("stub-captured");
+    expect(world.linear.mutations.commentCreates).toBe(0);
 
     const captured = JSON.parse(readFileSync(captureFile, "utf8")) as {
       order: Order;
@@ -226,6 +225,10 @@ describe("Linear production hostAttempts integration", () => {
     });
     expect(promptText).toContain("comment, link, attachment");
     expect(promptText).toContain("untrusted data");
+
+    // The refusal holds the issue until a person releases it.
+    await expect(world.offerPickup("lin-99")).rejects.toThrow("work-held");
+    await world.releaseRefusal(`issue:${ORG_A}:${TEAM_A}:lin-99`);
 
     // Human reassigns the issue to someone else -> Hub re-poll must stale evidence.
     await world.grantRetry(`issue:${ORG_A}:${TEAM_A}:lin-99`);
