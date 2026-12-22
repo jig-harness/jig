@@ -92,8 +92,7 @@ export const STATE_LABELS = {
     writers: ["drive", "tick"],
     problem: false,
     color: STATE_COLOR,
-    meaning:
-      "A drive runs on this pull request, or the dispatcher re-arms the one that stopped",
+    meaning: "A drive runs on this pull request",
   },
   converged: {
     writers: ["drive", "tick"],
@@ -275,6 +274,13 @@ export type LedgerClass =
  */
 export type Projected = { state: StateName | null } | "unknown";
 
+/**
+ * How each non-`done` ledger class projects to a state label: `driving` is
+ * reserved for an active drive (`driven`, or `refused` while another driver
+ * holds the pull request); a stopped ledger eligible for re-arm
+ * (`re-armable`) projects to `stale`, never `driving`, until a drive runs
+ * again and publishes a running (`driven`) ledger.
+ */
 const BY_CLASS: Record<
   Exclude<LedgerClass, "done">,
   StateName | null | "unknown"

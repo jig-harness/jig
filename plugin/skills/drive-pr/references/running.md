@@ -464,9 +464,9 @@ outlives the session that spawned it, so its console is not where you look:
   (`lib/status/exit-classes.ts`, which the dispatcher's classifier reads
   too): `converged` on `CONVERGED` only while the head is the verified
   head, `parked` for a park, a person's stop, a stop only a person settles
-  and a stop the dispatcher re-drives (where it would read `stale`),
-  `driving` for one it re-arms or a second driver refused, nothing for
-  `PR_NOT_OPEN` or `TAKEN_OVER` (the full list:
+  and a stop the dispatcher re-drives or re-arms (where it would read
+  `stale`), `driving` only for a running drive or a second driver refused,
+  nothing for `PR_NOT_OPEN` or `TAKEN_OVER` (the full list:
   [terminal states](terminal-states.md#exit-codes)). A
   `converged` write can start CI on the verified head where workflows run
   on label events, so the drive, still holding the pull request, then
@@ -493,9 +493,10 @@ outlives the session that spawned it, so its console is not where you look:
   only when the labels disagree; a refusal is one `labels:` line on stderr
   and never changes the exit. A pass never writes a state label. Where
   `issue_tracker.states.blocked` is set, the same write moves each item the
-  pull request links (`Closes`/`Refs <KEY>`) to `blocked` on a `parked`
-  stop, with each park's class and reason, and back to the state it left
-  on `driving` (`shared/pickup/blocked-move.ts`), under the same
+  pull request links (`Closes`/`Refs <KEY>`) to `blocked` when the canonical
+  ledger class projects to `parked` (not for the `stale` or `re-armable`
+  label override), with each park's class and reason, and back to the state
+  it left on `driving`, `converged` or `stale` (`shared/pickup/blocked-move.ts`), under the same
   rules; a pass never moves one.
 - **Relocating the state dir** — `$DRIVE_PR_STATE_DIR` relocates the state
   root: the database and one `<clone-key>/` directory per clone (the hash of

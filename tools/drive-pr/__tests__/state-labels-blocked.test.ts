@@ -13,7 +13,11 @@ import {
 } from "../../../packages/harness/src/skills/drive-pr/lib/driver/state-labels.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
 import type { CanonicalState } from "../../../plugin/shared/tracker/port.ts";
-import { DRIVE_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts";
+import { exitClass } from "../../../packages/harness/src/skills/drive-pr/lib/status/exit-classes.ts";
+import {
+  DRIVE_EXIT,
+  type DriveExitName,
+} from "../../../packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts";
 
 const restore: Array<() => void> = [];
 afterEach(() => {
@@ -63,6 +67,10 @@ function items(state: string) {
     postComment: async (_key, body) => {
       at.comments.push(body);
     },
+    writeBlockedFields: async () => {
+      at.calls.push("writeBlockedFields");
+      return true;
+    },
   };
   return { at, tracker };
 }
@@ -71,7 +79,9 @@ function source(
   tracker: ItemTracker | null,
   enabled = true,
   labels: string[] = [],
+  edits: Array<{ add: readonly string[]; remove: readonly string[] }> = [],
 ): LabelSource {
+  let current = [...labels];
   return {
     settings: async () =>
       ok({
@@ -79,11 +89,19 @@ function source(
         config: { enabled, prefix: "jig:", onlyLabeled: false },
       }),
     forge: () => ({
-      labels: async () => ok({ labels }),
-      edit: async () => ok(undefined),
+      labels: async () => ok({ labels: [...current] }),
+      edit: async (_pr, add, remove) => {
+        edits.push({ add, remove });
+        current = [
+          ...current.filter((l) => !remove.includes(l)),
+          ...add.filter((l) => !current.includes(l)),
+        ];
+        return ok(undefined);
+      },
     }),
     items: () => tracker,
-    pullRequest: async () => ok({ body: "Closes ENG-1", labels, url: null }),
+    pullRequest: async () =>
+      ok({ body: "Closes ENG-1", labels: current, url: null }),
   };
 }
 
@@ -128,6 +146,54 @@ describe("the drive's blocked output", () => {
     expect(at.comments[0]).toContain(
       "`stopped-by-person`: a person stopped the drive",
     );
+  });
+
+  it("re-armable and stale stops label jig:parked without blocking linked items", async () => {
+    quiet();
+    const names = (Object.keys(DRIVE_EXIT) as DriveExitName[]).filter((n) => {
+      const c = exitClass(DRIVE_EXIT[n]).class;
+      return c === "re-armable" || c === "stale";
+    });
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) {
+      const { at, tracker } = items("In Progress");
+      const edits: Array<{
+        add: readonly string[];
+        remove: readonly string[];
+      }> = [];
+      await labelDrive(
+        "7",
+        {
+          stopped: DRIVE_EXIT[name],
+          byPerson: false,
+          verifiedSha: "a".repeat(40),
+          stop: `stop-${name}`,
+        },
+        source(tracker, true, ["jig:driving"], edits),
+      );
+      expect(edits).toEqual([{ add: ["jig:parked"], remove: ["jig:driving"] }]);
+      expect(at.state).toBe("In Progress");
+      expect(at.comments).toEqual([]);
+      expect(at.calls).toEqual(["get"]);
+    }
+  });
+
+  it("a re-armable stop returns a linked item blocked by this PR", async () => {
+    quiet();
+    const { at, tracker } = items("In Progress");
+    await labelDrive("7", PARKED, source(tracker));
+    expect(at.state).toBe("Blocked");
+    await labelDrive(
+      "7",
+      {
+        stopped: DRIVE_EXIT.QUOTA_PARKED,
+        byPerson: false,
+        verifiedSha: "a".repeat(40),
+        stop: "quota-stop",
+      },
+      source(tracker, true, ["jig:driving"]),
+    );
+    expect(at.state).toBe("In Progress");
   });
 
   it("labels off, no blocked state, or a hold label: no tracker call", async () => {

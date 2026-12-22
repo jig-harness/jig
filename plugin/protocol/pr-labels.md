@@ -47,7 +47,7 @@ label with the prefix that neither table lists ignores it.
 
 | Label | Written by | Meaning |
 | --- | --- | --- |
-| `jig:driving` | drive, tick | A drive runs on this pull request, or the dispatcher re-arms the one that stopped |
+| `jig:driving` | drive, tick | A drive runs on this pull request |
 | `jig:converged` | drive, tick | The drive converged at the pull request's head: a person merges |
 | `jig:parked` | drive, tick | The drive stopped on something only a person settles |
 | `jig:stale` | tick | Its drive went stale once converged, or stopped where the dispatcher re-drives or re-arms it |
@@ -69,11 +69,10 @@ whatever its exit, so it takes precedence over the mapping below; for the rest
 - parked: the park `8`; a stop only a person settles (`1`, `2`, `6`, `7`,
   `22` and any code the registry does not name); a person's stop (`18`,
   `19`, and a recorded stop through `drives.ts`, which names no exit); and a
-  stop the dispatcher re-drives (`9`, `12`, `14`, `15`, `21`, `23`, `24`), which a
-  dispatcher's tick turns into stale where one runs;
-- driving: `4` and `16`, which the dispatcher re-arms (a dispatcher's tick
-  turns them into stale where one runs), and `11` and `13`, a second driver
-  refused while another drives;
+  stop the dispatcher re-drives (`9`, `12`, `14`, `15`, `21`, `23`, `24`,
+  `25`) or re-arms (`4`, `16`, `26`), which a dispatcher's tick turns into
+  stale where one runs;
+- driving: `11` and `13`, a second driver refused while another drives;
 - nothing: `5`, a pull request no longer open; `20`, whose ledger is the
   successor's; and a stop with no exit and no person's stop recorded.
 
