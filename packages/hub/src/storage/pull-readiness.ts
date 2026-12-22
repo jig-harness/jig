@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm/sql";
 import {
   judgePull,
   MERGE_REASONS,
+  type MergeReason,
   type PullJudgment,
   type PullReadinessFacts,
 } from "../core/pull-readiness.ts";
@@ -35,6 +36,27 @@ import { standingObservation } from "./standing-merge.ts";
 const FAMILY = "pull-readiness";
 const FRESH_MS = 120_000;
 const QUIET_POLL_MS = 300_000;
+const ACTIVE: readonly MergeReason[] = [
+  "checks",
+  "check-failed",
+  "conflict",
+  "behind-base",
+  "threads",
+  "changes-requested",
+];
+const FOR_A_PERSON: readonly MergeReason[] = ["review", "approval", "hold"];
+
+/** Whether a pull only waits for a person or a reviewer. Such a verdict always
+ * names a reason, so it allows no merge however long it stands. */
+const isQuiet = ({ reasons, checks }: PullJudgment) =>
+  !reasons.some((reason) => ACTIVE.includes(reason)) &&
+  (reasons.includes("draft") ||
+    (checks === "passed" &&
+      reasons.some((reason) => FOR_A_PERSON.includes(reason))));
+
+/** A quiet verdict lasts until its slower poll has had time to replace it.
+ * Otherwise what the pull waits for would vanish between two polls. */
+const lifetimeMs = (quiet: boolean) => FRESH_MS + (quiet ? QUIET_POLL_MS : 0);
 
 const generationOf = (db: Queries) =>
   Number(
@@ -82,7 +104,8 @@ export function recordPullReadiness(
     complete,
     readiness: pullReadiness,
   });
-  const expiresAtMs = observedAtMs + FRESH_MS;
+  const quiet = isQuiet(verdict);
+  const expiresAtMs = observedAtMs + lifetimeMs(quiet);
   const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
   // The feed wakes at this deadline for both a ready and a waiting verdict.
   const current =
@@ -102,6 +125,7 @@ export function recordPullReadiness(
       baseSha,
       baseRef: pull.approvalEvidence?.baseRef,
       verdict,
+      quiet,
       ...(standing ? { standing } : {}),
     },
   });
@@ -291,8 +315,7 @@ export function pullReadinessOperations(db: Queries) {
             sql`SELECT 1 FROM (${authoredNumbers(partition, authors)}) WHERE number=${String(number)}`,
           ),
       ),
-    // A check or pull delivery clears the expiry immediately. A quiet poll
-    // can wait longer without extending the lifetime of a merge verdict.
+    // A check or pull delivery clears the expiry, which makes a quiet pull due.
     pullsToRead(
       partition: string,
       repo: string,
@@ -328,12 +351,7 @@ export function pullReadinessOperations(db: Queries) {
           AND NOT (
             i.source_state IS 'open' AND i.readiness_expires IS NOT NULL
             AND COALESCE(readiness.occurred_ms,0)>${nowMs - QUIET_POLL_MS}
-            AND NOT EXISTS (SELECT 1 FROM json_each(readiness.body,'$.verdict.reasons')
-              WHERE value IN ('checks','check-failed','conflict','behind-base','threads','changes-requested'))
-            AND (i.draft IS 1 OR (
-              json_extract(readiness.body,'$.verdict.checks') IS 'passed'
-              AND EXISTS (SELECT 1 FROM json_each(readiness.body,'$.verdict.reasons')
-                WHERE value IN ('review','approval','hold')))))
+            AND json_extract(readiness.body,'$.quiet') IS 1)
         ORDER BY i.source_state IS 'closed',COALESCE(readiness.occurred_ms,0),o.number LIMIT 100`)
           .flatMap(({ number }) =>
             /^[1-9]\d{0,14}$/.test(number)

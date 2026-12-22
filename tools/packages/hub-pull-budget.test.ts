@@ -2,6 +2,8 @@ import { strict as assert } from "node:assert";
 import { describe, expect, test } from "bun:test";
 import { createGraphqlTransport } from "../../packages/hub/src/adapters/sources/graphql-transport.ts";
 import { memoryScratchRoot } from "../design/memory-scratch.ts";
+import { startDeadline } from "../../packages/hub/src/core/clock.ts";
+import { governedCall } from "../../packages/hub/src/core/governed-call.ts";
 import {
   createHarness,
   TRACKER,
@@ -175,6 +177,8 @@ function standIn(
     },
     clock: governed.clock,
     faults: () => faults,
+    governed,
+    faultyTransport,
     counts: () => ({ comparisons, requests }),
   };
 }
@@ -207,7 +211,8 @@ test("40 open pulls stay inside the hourly budget with fresh evidence", async ()
     for (const { partition, target, number } of targets)
       expect(storage.sourceItem(partition, target)).toMatchObject({
         headSha: headOf(number),
-        readinessExpiresAtMs: nowMs() + 120_000,
+        // Drafts stay on show past the slower poll.
+        readinessExpiresAtMs: nowMs() + 420_000,
       });
     await clock.advance(90_000);
   }
@@ -357,103 +362,126 @@ test("a comparison that moves during a shared read is read again in the same pas
   ).toEqual(batch.map(() => ({ kind: "refreshed" })));
   expect(storage.sourceItem(moved.partition, moved.target)).toMatchObject({
     headSha: head,
-    readinessExpiresAtMs: clock.wallMs() + 120_000,
+    // A draft without a finding is quiet: two minutes past its slower poll.
+    readinessExpiresAtMs: clock.wallMs() + 420_000,
   });
   expect(counts()).toEqual({ comparisons: 4, requests: 10 });
 });
 
-test("a pull that repeatedly hits a resource limit leaves its neighbors readable", async () => {
-  using database = openIntakeStorage();
-  const { storage } = database;
-  const { reader, clock, failWith, overrides } = standIn();
-  const refresher = createSourceRefresher({
-    storage,
-    readers: [reader],
-    nowMs: clock.wallMs,
-  });
-  const batch = targets.slice(0, 3);
-  const poll = (items: readonly SourceTarget[]) =>
-    refresher.refreshBatch(items, (idle) =>
-      reader.readPulls(REPOSITORY.repositoryId, idle),
-    );
-  for (const { number } of batch)
-    overrides.set(number, {
-      isDraft: false,
-      mergeable: "MERGEABLE",
-      reviewDecision: null,
+test.each(["server fault", "resource limit"] as const)(
+  "a pull that repeatedly hits a %s leaves its neighbors readable",
+  async (broken) => {
+    using database = openIntakeStorage();
+    const { storage } = database;
+    const { reader, clock, faults, failWith, overrides } = standIn();
+    const refresher = createSourceRefresher({
+      storage,
+      readers: [reader],
+      nowMs: clock.wallMs,
     });
-  expect(await poll(batch)).toEqual(batch.map(() => ({ kind: "refreshed" })));
-  await clock.advance(90_000);
-  failWith("resource limit");
-  const first = poll(batch);
-  await clock.advance(0);
-  await clock.advance(1_000);
-  expect(await first).toMatchObject([
-    { kind: "refreshed" },
-    {
-      kind: "unread",
-      holdUntilAtMs: expect.any(Number),
-      reason: "incomplete-read",
-    },
-    { kind: "refreshed" },
-  ]);
+    const batch = targets.slice(0, 3);
+    const poll = (items: readonly SourceTarget[]) =>
+      refresher.refreshBatch(items, (idle) =>
+        reader.readPulls(REPOSITORY.repositoryId, idle),
+      );
+    for (const { number } of batch)
+      overrides.set(number, {
+        isDraft: false,
+        mergeable: "MERGEABLE",
+        reviewDecision: null,
+      });
+    expect(await poll(batch)).toEqual(batch.map(() => ({ kind: "refreshed" })));
+    await clock.advance(90_000);
+    failWith(broken);
+    const first = poll(batch);
+    // The batch fails, then the pull alone, then its repeat.
+    for (let step = 0; step < 4; step++) await clock.advance(500);
+    expect(await first).toMatchObject([
+      { kind: "refreshed" },
+      {
+        kind: "unread",
+        holdUntilAtMs: expect.any(Number),
+        reason: broken === "server fault" ? "server-fault" : "incomplete-read",
+      },
+      { kind: "refreshed" },
+    ]);
+    // The batch once, and the pull alone with one repeat.
+    if (broken === "server fault") expect(faults()).toBe(3);
 
-  await clock.advance(90_000);
-  const due = storage.pullsToRead(
-    PULL.partition,
-    "example-owner/sample",
-    clock.wallMs(),
-    ["person-501"],
-  );
-  expect(due.map(({ target }) => target)).toEqual(['["pull",1]', '["pull",3]']);
-  expect(await poll(due)).toEqual([
-    { kind: "refreshed" },
-    { kind: "refreshed" },
+    await clock.advance(90_000);
+    const due = storage.pullsToRead(
+      PULL.partition,
+      "example-owner/sample",
+      clock.wallMs(),
+      ["person-501"],
+    );
+    expect(due.map(({ target }) => target)).toEqual([
+      '["pull",1]',
+      '["pull",3]',
+    ]);
+    expect(await poll(due)).toEqual([
+      { kind: "refreshed" },
+      { kind: "refreshed" },
+    ]);
+  },
+);
+
+test("an outage that another read meets holds the pull reads too", async () => {
+  const { reader, governed, faultyTransport, counts } = standIn();
+  const { clock } = governed;
+  const request = {
+    operation: "JigIssues",
+    query: "query JigIssues { viewer { login } }",
+    variables: {},
+    destination: "https://api.github.com/graphql",
+  };
+  const listing = governedCall(governed, {
+    key: TRACKER,
+    cost: 1,
+    deadline: startDeadline(clock, { allowancesMs: [10_000] }),
+    requestId: uniqueRequestId("listing"),
+    send: ({ deadline }) => faultyTransport.send({ ...request, deadline }),
+  });
+  for (let step = 0; step < 4; step++) await clock.advance(500);
+  expect(await listing).toMatchObject({ ok: false });
+  expect(
+    await reader.readPulls(REPOSITORY.repositoryId, targets.slice(0, 2)),
+  ).toMatchObject([
+    { ok: false, failure: { code: "breaker-open" } },
+    { ok: false, failure: { code: "breaker-open" } },
   ]);
+  expect(counts().requests).toBe(0);
 });
 
-test("a sustained server fault opens the shared outage hold", async () => {
-  using database = openIntakeStorage();
-  const { storage } = database;
-  const { reader, clock, faults, failWith, overrides } = standIn();
-  const refresher = createSourceRefresher({
-    storage,
-    readers: [reader],
-    nowMs: clock.wallMs,
-  });
-  const batch = targets.slice(0, 3);
-  const poll = (items: readonly SourceTarget[]) =>
-    refresher.refreshBatch(items, (idle) =>
-      reader.readPulls(REPOSITORY.repositoryId, idle),
-    );
-  for (const { number } of batch)
-    overrides.set(number, {
-      isDraft: false,
-      mergeable: "MERGEABLE",
-      reviewDecision: null,
-    });
-  expect(await poll(batch)).toEqual(batch.map(() => ({ kind: "refreshed" })));
-  await clock.advance(90_000);
-  failWith("server fault");
-  const first = poll(batch);
-  for (let turn = 0; turn < 5; turn += 1) await clock.advance(1_000);
-  expect(await first).toMatchObject([
-    { kind: "refreshed" },
-    {
-      kind: "unread",
-      holdUntilAtMs: expect.any(Number),
-      reason: "server-fault",
+test("one server fault on the read of a single pull is repeated at once", async () => {
+  const { clock, budget, store } = createHarness({ capacity: 10 });
+  let sent = 0;
+  const { send } = createGraphqlTransport({
+    source: "github",
+    key: TRACKER,
+    token: () => "sample-token",
+    requestId: () => uniqueRequestId("single-http"),
+    clock,
+    budget,
+    store,
+    async fetch() {
+      sent++;
+      return sent === 1
+        ? new Response(null, { status: 502 })
+        : Response.json({ data: { repository: null } });
     },
-    { kind: "unread", reason: "breaker-open" },
-  ]);
-  expect(faults()).toBe(3);
-
-  const held = poll(batch);
+  });
+  const answer = send({
+    operation: "JigPullReadiness",
+    query: "query JigPullReadiness { viewer { login } }",
+    variables: {},
+    destination: "https://api.github.com/graphql",
+    deadline: startDeadline(clock, { allowancesMs: [10_000] }),
+  });
+  await clock.advance(0);
   await clock.advance(1_000);
-  expect(await held).toMatchObject(
-    batch.map(() => ({ kind: "unread", reason: "breaker-open" })),
-  );
-  expect(faults()).toBe(3);
+  expect(await answer).toMatchObject({ kind: "success" });
+  expect(sent).toBe(2);
 });
 
 test("drafts and pulls waiting for review poll less often, but a check delivery makes its pull due immediately", async () => {

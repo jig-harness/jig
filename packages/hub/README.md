@@ -2084,16 +2084,17 @@ the Hub reads only the other.
   active pulls every 90 seconds. Quiet drafts and pulls waiting for review,
   approval or a hold become eligible again after five minutes. A pull or
   check delivery for its head makes the pull due right away.
-  The slower poll does not extend the lifetime of a merge verdict.
+  What such a pull waits for stays on show until that poll. A verdict that
+  allows a merge still ends after two minutes.
   The Hub sends another two requests for each new head/base pair to verify
   its changed files, and two more when a changed file may be exempt from
   protected paths. It reuses that verified comparison while the two commits
   and the protected paths match.
   A batch that times out, is cut short or hits a server fault can fall back to
   individual queries.
-  An individual pull whose answer is incomplete or refused waits before its
-  next poll while its neighbors continue. A server fault on an individual
-  query opens the shared outage hold. A stand-in reading 40 unchanged open
+  An individual pull that still fails after one repeat waits before its next
+  poll while its neighbors continue. An outage that any other read meets
+  holds these reads too. A stand-in reading 40 unchanged open
   pulls every 90 seconds takes 280 requests in its first hour, including cold
   comparisons, and 200 in a warm hour. Allow extra requests for scans, longer
   review histories, new commits, deliveries, issue listings and publication.
