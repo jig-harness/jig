@@ -50,12 +50,15 @@ does not take that comment as an answer.
 - **The answer goes to the hub, not into a forge comment.** The person picks an
   option in the dashboard, with a note if they want one. The answer names the
   work, the [occurrence](../../GLOSSARY.md) of the question and the digest of
-  what the person read. The hub refuses an answer to an earlier question, and
-  returns the same receipt for a repeated one.
+  what the person read. The hub refuses an answer to an earlier question. The
+  first answer counts: a later one with another choice is refused, and only the
+  same request sent again returns the same receipt.
 - **Only a person who may already decide on that repository's work can answer.**
   This adds no right. The hub records who answered.
 - **An answer lifts only the question's own hold.** A hold or stop that a person
-  placed stays. A changed or closed issue ends the question.
+  placed stays. A changed or closed issue ends the question. When the chosen
+  option's `next` is `hold` or `person`, the work stays held in that person's
+  name until a person releases it, as the record's contract says.
 - **The next attempt gets the question, the chosen option and the note** as the
   person's decision within its order. The choice never widens what the attempt
   may do. The agent's own text stays data: the hub and the dashboard show it and
