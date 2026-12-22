@@ -1359,12 +1359,12 @@ for one week, counted under the records and issues as last read. A lane that had
 nothing to start, not even an offer that no host took yet, does not catch up for
 that time.
 
-**No repository waits for long.** A repository with ready work waits for at
-most 4 starts of other repositories; the next start is its own, with its first
-issue in this order. Where several wait that long, the one that waited longest
-goes first. This holds also for a repository without a record and ahead of
-urgent work elsewhere. An open offer counts as a start. The rest of the order
-stays as above.
+**No repository waits for long.** After four starts elsewhere, a repository
+with ready work gets a turn. It waits at most one more start for each other
+repository already due at the same time. The longest wait goes first. This
+also applies to a repository without a record and takes precedence over
+urgent work elsewhere. An open offer counts as a start. The Hub skips a
+refused offer and tries the next issue in order.
 
 **What belongs to an objective.** An issue that the objective names by its key,
 one below an epic that it names, or one that carries a named label, itself or on
