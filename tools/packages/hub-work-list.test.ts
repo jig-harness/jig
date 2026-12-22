@@ -373,3 +373,70 @@ test("the dashboard opens with more than 2,000 open items", async () => {
     await listed(hub, { sort: [{ field: "priority", direction: "asc" }] }),
   ).toMatchObject({ totalEstimate: 2_402, hasMore: true });
 });
+
+test("Work groups partition open rows and return search counts with the page", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openVariety(scratch);
+  const now = scratch.clock.now();
+  await keepIssue(hub, at(40), now, {
+    title: "Work in progress",
+    workflowState: "in-progress",
+  });
+  await keepIssue(hub, at(41), now, { title: "Waiting for a machine" });
+  await keepIssue(hub, at(42), now, { title: "Parked work" });
+  await keepIssue(hub, at(43), now, { title: "Needs approval" });
+  storeWork(hub, (db) => {
+    db.run(
+      `INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
+      VALUES ('work',?, ?,1,1,1,'{"waitingStage":"pickup"}')`,
+      [at(41), at(41)],
+    );
+    db.run(
+      `INSERT INTO control_request VALUES ('work','park',?,'hold','operator',1,'{}',NULL)`,
+      [at(42)],
+    );
+    db.run(
+      `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'lease',?,NULL,NULL,NULL,1)`,
+      [at(43), HOST, now + 60_000],
+    );
+    db.run(`INSERT INTO item_edge VALUES ('repo:["github.com","1001"]','["pull",7]','closes',
+        'tracker:github.com','["1001","40"]','["forge","1001","closing"]','1')`);
+  });
+  const expected = {
+    active: [at(41), at(42), at(43)],
+    pulls: [PULL, at(40)],
+    backlog: [at(20), at(21), ISSUE],
+  };
+  for (const [group, ids] of Object.entries(expected)) {
+    const found = await list(hub, { filter: { group } });
+    expect(found).toMatchObject({
+      status: 200,
+      payload: {
+        items: expect.arrayContaining(
+          ids.map((workId) => expect.objectContaining({ workId })),
+        ),
+        groupCounts: { active: 3, pulls: 2, backlog: 3 },
+        page: { totalEstimate: ids.length },
+      },
+    });
+  }
+  expect(
+    await list(hub, { filter: { group: "active", query: "walls" } }),
+  ).toMatchObject({
+    status: 200,
+    payload: { items: [], groupCounts: { active: 0, pulls: 0, backlog: 1 } },
+  });
+  expect(
+    await list(hub, { filter: { group: "active", includeRecentlyDone: true } }),
+  ).toMatchObject({
+    status: 200,
+    payload: {
+      items: expect.arrayContaining([
+        expect.objectContaining({ workId: at(30) }),
+      ]),
+      groupCounts: { active: 3, pulls: 2, backlog: 3 },
+      page: { totalEstimate: 4 },
+    },
+  });
+  expect((await list(hub)).payload).not.toHaveProperty("groupCounts");
+});

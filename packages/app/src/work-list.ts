@@ -31,6 +31,14 @@ import {
   sortWorkPage,
   workOrderDiffers,
 } from "./work-page-changes.ts";
+import {
+  type WorkGroup,
+  hasWorkSearch,
+  makeWorkGroups,
+  rememberWorkGroup,
+  workGroupAtAddress,
+  workGroups,
+} from "./work-groups.ts";
 import { paintWorkTable, tableHead, tableRow } from "./work-table.ts";
 import { tick } from "./work-time.ts";
 
@@ -60,6 +68,11 @@ export class WorkList {
   readonly #suggestions = new Suggestions();
   readonly #start: ListQuery;
   #query: ListQuery;
+  readonly #groups: ReturnType<typeof makeWorkGroups> | undefined;
+  readonly #onGroup: (() => void) | undefined;
+  #group: WorkGroup = "active";
+  #groupSupported: boolean | undefined;
+  #groupCounts: ListPage["groupCounts"];
   #page: ListPage | undefined;
   #pageQuery: ListQuery | undefined;
   #boundary: ViewerRowUpdate | undefined;
@@ -78,13 +91,24 @@ export class WorkList {
    * the list does not jump while a person types. */
   #outdated = false;
 
-  constructor(viewer: LiveViewer, section: "work" | "merge", onPick: OnPick) {
+  constructor(
+    viewer: LiveViewer,
+    section: "work" | "merge",
+    onPick: OnPick,
+    onGroup?: () => void,
+  ) {
     this.#viewer = viewer;
     this.#section = section;
     this.#start = section === "merge" ? mergeQuery : initialQuery;
     this.#query = this.#start;
     this.#state = viewer.state;
     this.#onPick = onPick;
+    this.#onGroup = onGroup;
+    if (section === "work") {
+      this.#group = workGroupAtAddress();
+      rememberWorkGroup(this.#group, false);
+      this.#groups = makeWorkGroups((group) => this.#pickGroup(group));
+    }
     this.#facets = makeFacets((query) => {
       this.keepCurrentOrder();
       this.#query = query;
@@ -109,6 +133,7 @@ export class WorkList {
       "section",
       "list-column",
       this.#facets.form,
+      this.#groups?.root,
       this.#list,
       this.#navigation,
     );
@@ -134,11 +159,20 @@ export class WorkList {
     opensFirst = false,
   ): void => {
     this.#opensFirst = opensFirst;
+    if (this.#groups) {
+      const group = workGroupAtAddress();
+      if (group !== this.#group) {
+        rememberWorkGroup(group, false);
+        this.#resetGroup(group);
+      }
+    }
     const rowsChanged = state.view?.rows !== this.#state.view?.rows;
     if (state.scopeEpoch !== this.#state.scopeEpoch) {
       this.#page = undefined;
       this.#pages.reset();
       this.#message = undefined;
+      this.#groupCounts = undefined;
+      this.#groupSupported = undefined;
       this.#needsRefresh = true;
       this.#workOrder = [];
       this.keepCurrentOrder();
@@ -154,6 +188,26 @@ export class WorkList {
     }
     this.#render();
   };
+
+  #pickGroup(group: WorkGroup): void {
+    if (group === this.#group) return;
+    rememberWorkGroup(group, true);
+    this.#selection = undefined;
+    this.#resetGroup(group);
+    this.#request();
+    this.#onGroup?.();
+    this.#groups?.focus(group);
+  }
+
+  #resetGroup(group: WorkGroup): void {
+    this.#group = group;
+    this.#page = undefined;
+    this.#pages.reset();
+    this.#workOrder = [];
+    this.#outdated = true;
+    this.#needsRefresh = true;
+    this.keepCurrentOrder();
+  }
 
   /** A return gives the page one chance to take the chosen order. */
   restoreOnReturn(): void {
@@ -247,13 +301,17 @@ export class WorkList {
     const baseFilter: WorkListFilter = hasFleetAccess(this.#state)
       ? this.#query.filter
       : (({ hostIds: _hostIds, ...rest }) => rest)(this.#query.filter);
+    const group =
+      this.#groups && this.#groupSupported !== false ? this.#group : undefined;
     const filter: WorkListFilter =
       this.#section === "merge" && !baseFilter.mergeReadiness
         ? {
             ...baseFilter,
             mergeReadiness: [...queueReadiness],
           }
-        : baseFilter;
+        : group === undefined
+          ? baseFilter
+          : { ...baseFilter, group };
     const cursor = this.#pages.cursor;
     if (!preserve) {
       this.#page = undefined;
@@ -274,6 +332,10 @@ export class WorkList {
       .then((page) => {
         if (controller.signal.aborted) return;
         this.#signal = undefined;
+        if (group !== undefined) {
+          this.#groupSupported = page.groupCounts !== undefined;
+          this.#groupCounts = page.groupCounts;
+        }
         // The rows of a later page may be gone by now.
         if (!page.items.length && this.#pages.index > 1) {
           this.#pages.back();
@@ -285,7 +347,10 @@ export class WorkList {
           this.#suggestions.forget();
           this.#workOrder = [];
         }
-        this.#pageQuery = query;
+        this.#pageQuery =
+          this.#groupSupported === false
+            ? { ...query, filter: baseFilter }
+            : query;
         this.#boundary = page.page.hasMore ? page.items.at(-1) : undefined;
         this.#page =
           this.#section === "work"
@@ -301,6 +366,17 @@ export class WorkList {
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         this.#signal = undefined;
+        if (
+          group !== undefined &&
+          this.#groupSupported === undefined &&
+          error instanceof ViewerError &&
+          error.code === "invalid-request"
+        ) {
+          this.#groupSupported = false;
+          this.#pages.reset();
+          this.#request(preserve);
+          return;
+        }
         if (
           this.#pages.index > 1 &&
           error instanceof ViewerError &&
@@ -358,7 +434,10 @@ export class WorkList {
   #listedRows(): ListedRow[] {
     const roster = this.#state.view?.rows;
     if (!roster) return [];
-    const fallback = !this.#page && this.#defaultPage();
+    const fallback =
+      !this.#page &&
+      this.#defaultPage() &&
+      (!this.#groups || this.#listed || this.#groupSupported === false);
     const results = this.#page?.items ?? (fallback ? roster.values() : []);
     const rows: ListedRow[] = [];
     for (const result of results) {
@@ -381,14 +460,14 @@ export class WorkList {
     this.#back.hidden = single;
     this.#next.hidden = single;
     const estimate = this.#page?.page.totalEstimate;
-    let summary = single
-      ? `${count} ${count === 1 ? "item" : "items"}`
-      : `Page ${index}`;
-    if (estimating) summary += " · Updating";
-    else if (!single && estimate != null)
-      summary += ` · About ${estimate} matches`;
-    if (this.#section === "work")
-      summary += " · Sorting does not affect scheduling.";
+    const total = estimate ?? count;
+    const items = `${total.toLocaleString()} ${total === 1 ? "item" : "items"}`;
+    const summary =
+      this.#section === "merge" && !single
+        ? `Page ${index}${estimating ? " · Updating" : estimate == null ? "" : ` · About ${estimate} matches`}`
+        : estimating
+          ? "Updating…"
+          : items;
     if (this.#summary.textContent !== summary)
       this.#summary.textContent = summary;
   }
@@ -401,6 +480,11 @@ export class WorkList {
     if (this.#message) return this.#message;
     if (this.#signal) return "Loading work…";
     const plain = this.#section === "work" && this.#page && this.#defaultPage();
+    if (this.#groupSupported && plain) {
+      if (this.#group === "active") return "No work in progress.";
+      if (this.#group === "pulls") return "No open pull requests.";
+      return "No backlog items.";
+    }
     if (this.#listed || plain) return "No open work in your repositories.";
     if (this.#page) {
       if (this.#section === "work") return "No matching work.";
@@ -460,6 +544,18 @@ export class WorkList {
         reset.addEventListener("click", this.#facets.clear);
         empty.append(" ", reset);
       }
+      const counts = this.#page?.groupCounts;
+      if (counts && this.#pageQuery && hasWorkSearch(this.#pageQuery.filter)) {
+        const links = workGroups
+          .filter(([group]) => group !== this.#group)
+          .map(([group, label]) => {
+            const go = button(`${label} (${counts[group].toLocaleString()})`);
+            go.disabled = counts[group] === 0;
+            go.addEventListener("click", () => this.#pickGroup(group));
+            return go;
+          });
+        empty.append(h("span", "work-group-matches", ...links));
+      }
       replaceWithFocus(this.#list, empty);
       return;
     }
@@ -509,6 +605,11 @@ export class WorkList {
     const live = state.phase === "live";
     const availableHosts = visibleHosts(state);
     this.#facets.form.hidden = this.#listed;
+    this.#groups?.update(
+      this.#group,
+      this.#groupCounts,
+      this.#listed || this.#groupSupported === false,
+    );
     this.#navigation.hidden = this.#listed;
     this.#facets.update(availableHosts, visibleRepositories(state), live);
     const rows = this.#listedRows();
@@ -523,6 +624,7 @@ export class WorkList {
       this.#selected,
       this.#pages.index,
       this.#page?.page,
+      this.#page?.groupCounts,
       this.#message,
       orderDiffers,
       this.#canSort(),

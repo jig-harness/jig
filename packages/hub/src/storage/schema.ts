@@ -22,6 +22,9 @@ import mergeWishes from "./migrations/0007_merge_wishes.sql" with {
 };
 
 import rollouts from "./migrations/0008_rollouts.sql" with { type: "text" };
+import workGroups from "./migrations/0009_work_groups.sql" with {
+  type: "text",
+};
 
 import {
   BACKUP_APPLICATION_ID,
@@ -40,6 +43,7 @@ const migrations = [
   revokedEffects,
   mergeWishes,
   rollouts,
+  workGroups,
 ];
 
 const ROLLOUT_TABLES = [
@@ -64,6 +68,7 @@ export function withoutRollouts(db: Database): string | undefined {
     db.query(`SELECT 1 FROM ${table} LIMIT 1`).get(),
   );
   if (used) return used;
+  db.exec("DROP INDEX IF EXISTS open_work_groups");
   for (const table of ROLLOUT_TABLES) db.exec(`DROP TABLE ${table}`);
   assert(
     schema(db) === expectedSchemas()[BEFORE_ROLLOUTS - 1],

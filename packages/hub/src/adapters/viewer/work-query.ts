@@ -102,6 +102,7 @@ const RULES: {
     work: WorkItem,
   ) => boolean;
 } = {
+  group: (_row, wanted, { group }) => (group ?? "active") === wanted,
   repoIds: ({ repoId }, wanted) => wanted.includes(repoId),
   // A row names its host only to whoever may see it.
   hostIds: ({ hostId }, wanted) => isOneOf(hostId, wanted),

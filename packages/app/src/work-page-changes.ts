@@ -14,6 +14,14 @@ type Row = ViewerRowUpdate;
 /** Which visible facts can change the Hub's answer to an active filter.
  * Unclaimed work also depends on the Hub's attempt record. */
 const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
+  group: [
+    "state",
+    "attempt",
+    "workflowState",
+    "linkedPulls",
+    "blockerKinds",
+    "closedAtMs",
+  ],
   repoIds: ["repoId"],
   hostIds: ["hostId"],
   unclaimedOnly: null,

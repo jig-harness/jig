@@ -2,6 +2,10 @@ import type { SQL } from "drizzle-orm/sql";
 
 export type WorkReadRows = <Row>(query: SQL) => Iterable<Row>;
 
+export function completeWorkRead<T>(read: Generator<void, T>): T;
+export function completeWorkRead<T>(
+  read: Generator<void, T> | undefined,
+): T | undefined;
 export function completeWorkRead<T>(
   read: Generator<void, T> | undefined,
 ): T | undefined {

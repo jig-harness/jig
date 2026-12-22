@@ -3,7 +3,7 @@ import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { EpicView } from "../epic-view.ts";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
 import { WorkList } from "../work-list.ts";
-import { ViewerProtocol } from "../protocol.ts";
+import { ViewerError, ViewerProtocol } from "../protocol.ts";
 import { BatchAssembly } from "../viewer-state.ts";
 import { browser } from "./binding.ts";
 import { until, useDocument } from "./dom.ts";
@@ -130,7 +130,7 @@ test("Work keeps the active keyset page across health updates and rereads unknow
     await until(() => !!work.root.textContent?.includes(second.title));
     work.update(fixture.batch(), undefined);
     expect(work.root.querySelector(".list-summary")?.textContent).toContain(
-      "Page 2",
+      "1 item",
     );
     expect(fixture.starts).toEqual([undefined, "page-two"]);
     pageTwo = {
@@ -390,7 +390,7 @@ test("a later page that has emptied gives way to the one before it", async () =>
   await until(() => !!list.root.textContent?.includes(first.title));
   expect(starts).toEqual([undefined, "page-two", "page-two", undefined]);
   expect(list.root.querySelector(".list-summary")?.textContent).toContain(
-    "Page 1",
+    "1 item",
   );
   list.dispose();
 });
@@ -718,5 +718,73 @@ test("Work keeps rows in place when the order line appears at the top", async ()
     setScroll.mockRestore();
     work.root.remove();
     work.dispose();
+  }
+});
+
+test("Work starts with active work and search can jump to another group", async () => {
+  const { viewer } = setup();
+  const calls: unknown[] = [];
+  spyOn(viewer, "list").mockImplementation(async ({ filter }) => {
+    calls.push(filter);
+    const group = Reflect.get(filter ?? {}, "group");
+    return {
+      ...scope,
+      items: group === "backlog" ? [second] : [],
+      page: {
+        ...snapshot.page,
+        hasMore: false,
+        nextCursor: null,
+        totalEstimate: 0,
+      },
+      groupCounts: { active: 0, pulls: 0, backlog: 1 },
+    };
+  });
+  const list = new WorkList(viewer, "work", () => undefined);
+  try {
+    document.body.append(list.root);
+    await until(
+      () =>
+        !!list.root.querySelector(
+          'input[type="radio"][value="active"]:checked',
+        ),
+    );
+    expect(calls).toEqual([{ group: "active" }]);
+    const search = list.root.querySelector<HTMLInputElement>(
+      'input[type="search"]',
+    );
+    if (!search) throw new Error("Missing search");
+    search.value = "second";
+    search.dispatchEvent(new Event("input"));
+    await until(
+      () => !!list.root.querySelector(".work-group-matches button"),
+      1500,
+    );
+    control(list.root, "Backlog (1)").click();
+    await until(() => workTitles(list).includes(second.title));
+    expect(calls.at(-1)).toEqual({ query: "second", group: "backlog" });
+    expect(new URL(location.href).searchParams.get("work")).toBe("backlog");
+    expect(window.localStorage.getItem("jig-work-group")).toBe("backlog");
+  } finally {
+    list.dispose();
+  }
+});
+
+test("Work retries an older hub with the original list filter", async () => {
+  const { viewer } = setup();
+  const calls: unknown[] = [];
+  spyOn(viewer, "list").mockImplementation(async ({ filter }) => {
+    calls.push(filter);
+    if (filter?.group) throw new ViewerError("invalid-request");
+    return { ...scope, items: [first], page: snapshot.page };
+  });
+  const list = new WorkList(viewer, "work", () => undefined);
+  try {
+    await until(() => workTitles(list).includes(first.title));
+    expect(calls).toEqual([{ group: "active" }, {}]);
+    expect(list.root.querySelector<HTMLElement>(".work-groups")?.hidden).toBe(
+      true,
+    );
+  } finally {
+    list.dispose();
   }
 });

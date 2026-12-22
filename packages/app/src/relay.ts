@@ -244,12 +244,20 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       grid.replaceChildren(graph.root, detail.root);
       return;
     }
-    const list = new WorkList(viewer, section, (id, label) => {
-      if (defaultSelection === id && pickLabel === label) return;
-      defaultSelection = id;
-      pickLabel = label;
-      detailUpdate();
-    });
+    const list = new WorkList(
+      viewer,
+      section,
+      (id, label) => {
+        if (defaultSelection === id && pickLabel === label) return;
+        defaultSelection = id;
+        pickLabel = label;
+        detailUpdate();
+      },
+      () => {
+        route = relayRoute(location.hash);
+        paint();
+      },
+    );
     if (section === "merge") {
       refresh = () => list.update(state, route.workId, opensFirst());
       content = list;
@@ -535,6 +543,13 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     );
     paint();
   });
+  window.addEventListener(
+    "popstate",
+    () => {
+      if (relayRoute(location.hash).section === route.section) paint();
+    },
+    { signal },
+  );
   window.addEventListener(
     "hashchange",
     () => {

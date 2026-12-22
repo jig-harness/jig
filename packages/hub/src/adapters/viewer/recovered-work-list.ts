@@ -35,7 +35,10 @@ import {
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
 type Query = WorkListRequest["payload"];
-export type WorkPage = Pick<WorkListReply["payload"], "items" | "page">;
+export type WorkPage = Pick<
+  WorkListReply["payload"],
+  "items" | "page" | "groupCounts"
+>;
 
 export interface RecoveredWorkListOptions {
   readonly storage: Pick<RecoveredHubStorage, "openWorkItems" | "linkedItems">;
@@ -116,11 +119,13 @@ export function createRecoveredWorkList({
     nowMs: number,
     after?: SortKey,
   ) {
-    const { repoIds, ...others } = filter;
-    const whole = sort || pageCursor || Object.keys(others).length;
+    const { repoIds, group, ...others } = filter;
+    const whole = sort || pageCursor || group || Object.keys(others).length;
     const search = searchFilter(others);
+    const searchAll = group !== undefined && search !== undefined;
     const canSelect =
       whole &&
+      !searchAll &&
       Object.keys(others).every((field) => field === "includeRecentlyDone") &&
       order.every(({ field }) => field !== "driveState");
     const args: Parameters<RecoveredHubStorage["openWorkItems"]> = [
@@ -139,6 +144,21 @@ export function createRecoveredWorkList({
       {
         linkedRepositories: visible(access),
         rejectOverflow: !!whole,
+        ...(others.workflowStates?.every(
+          (state) => state === "done" || state === "cancelled",
+        )
+          ? { endedOnly: true }
+          : {}),
+        ...(group === undefined
+          ? {}
+          : {
+              groups: {
+                selected: group,
+                searchAll,
+                visibleHostIds: access.visibleHostIds,
+                repositoryNames: names,
+              },
+            }),
         ...(canSelect
           ? {
               select: selectPage(order, limit, after),
@@ -148,14 +168,20 @@ export function createRecoveredWorkList({
       },
     ];
     const rows: { row: ViewerRowUpdate; key: SortKey }[] = [];
+    const searchCounts = searchAll
+      ? { active: 0, pulls: 0, backlog: 0 }
+      : undefined;
     return {
       args,
       rows,
+      searchCounts,
       whole: Boolean(whole),
       visit(items: WorkItems["items"], links: WorkItems["links"]) {
         for (const work of items) {
           const row = rowOf(work, access, nowMs, "", links?.get(work.workId));
-          if (row && matches(others, row, work))
+          if (!row || !matches(others, row, work)) continue;
+          if (searchCounts && work.group) searchCounts[work.group]++;
+          if (matches(group === undefined ? {} : { group }, row, work))
             rows.push({ row, key: sortKey(row, order) });
         }
       },
@@ -195,6 +221,7 @@ export function createRecoveredWorkList({
       total: candidates,
       revision,
       remaining,
+      groupCounts,
     }: Omit<WorkItems, "items" | "links">,
     access: ViewerAccess,
   ): ViewerResult<WorkPage> {
@@ -211,7 +238,9 @@ export function createRecoveredWorkList({
     const last = shown.at(-1);
     const hasMore = (remaining ?? (after ? rest.length : total)) > limit;
     const watermark = prior ?? revision;
+    const counts = work.searchCounts ?? groupCounts;
     return succeed({
+      ...(counts ? { groupCounts: counts } : {}),
       items: shown.map(({ row }): ViewerRowUpdate => row),
       page: {
         limit,

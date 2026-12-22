@@ -812,8 +812,12 @@ export const viewerPart1 = {
     },
     { additionalProperties: false },
   ),
+  // An open pull or a visible link to one takes precedence. A started issue
+  // goes in active, the other open issues in backlog. Recently done widens active.
+  workGroup: Type.Enum(["active", "pulls", "backlog"], { type: "string" }),
   workListFilter: Type.Object(
     {
+      group: Type.Optional(Type.Ref("#/$defs/workGroup")),
       repoIds: Type.Optional(
         Type.Array(Type.Ref("common.schema.json#/$defs/repoSlug"), {
           minItems: 1,
