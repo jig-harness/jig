@@ -415,6 +415,67 @@ test("planning reads a commit range whose git log exceeds the default 1 MiB spaw
   expect(result.commits.every((c) => c.kind === "content")).toBe(true);
 });
 
+test.each([
+  {
+    name: "buffer error despite a successful exit",
+    command: "log",
+    result: { status: 0, error: "spawnSync git ENOBUFS" },
+    detail: "spawnSync git ENOBUFS",
+  },
+  {
+    name: "buffer error alongside an ancestry result",
+    command: "merge-base",
+    result: {
+      status: 1,
+      error: "spawnSync git ENOBUFS",
+      stderr: " diagnostic\n",
+    },
+    detail: "spawnSync git ENOBUFS; diagnostic",
+  },
+  {
+    name: "signal without stderr",
+    command: "log",
+    result: { status: null, signal: "SIGTERM" },
+    detail: "SIGTERM",
+  },
+  {
+    name: "nonzero exit without stderr",
+    command: "merge-base",
+    result: { status: 42, stderr: " \n" },
+    detail: "exit 42",
+  },
+])("listing reports a Git $name", ({ name, command, result, detail }) => {
+  const { root } = scratch(name);
+  // Keep the mock in a subprocess so other tests retain the real Git runner.
+  const source = `
+    import { mock } from "bun:test";
+    import { cli } from ${JSON.stringify(join(import.meta.dir, "../lib/cli.ts"))};
+    import * as git from ${JSON.stringify(join(import.meta.dir, "../plugin/shared/guarded-git-spawn.ts"))};
+    const { spawnSync } = git;
+    const { error, ...result } = ${JSON.stringify(result)};
+    mock.module(${JSON.stringify(join(import.meta.dir, "../plugin/shared/guarded-git-spawn.ts"))}, () => ({
+      ...git,
+      spawnSync: (program, args, options) => args[2] === ${JSON.stringify(command)}
+        ? { stdout: "", stderr: "", signal: null, ...result, error: error && new Error(error) }
+        : spawnSync(program, args, options),
+    }));
+    const { main } = await import(${JSON.stringify(join(import.meta.dir, "website-sync.ts"))});
+    cli(() => main(${JSON.stringify(root)}, []));
+  `;
+  const child = Bun.spawnSync(
+    [process.execPath, "--no-env-file", "-e", source],
+    {
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  expectSpawnExit(child, 2);
+  const stderr = child.stderr.toString().trimEnd();
+  expect(stderr).toStartWith(`git ${command} `);
+  expect(stderr).toEndWith(` failed: ${detail}`);
+  expect(child.stdout.toString()).toBe("");
+});
+
 test("a missing or malformed record is an error, never an empty plan", () => {
   const { root } = scratch("malformed");
   writeFileSync(join(root, RECORD), 'date: "2026-01-01"\n');
