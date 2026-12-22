@@ -224,7 +224,7 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
     clock,
     `delete process.env.BUN_OPTIONS;
 require(${JSON.stringify(at("clock.js"))});
-const { existsSync, readFileSync, unlinkSync, writeFileSync } = require("node:fs");
+const { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } = require("node:fs");
 const restartGate = ${JSON.stringify(restartGate)};
 const restartBy = performance.now() + 20_000;
 while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
@@ -252,7 +252,8 @@ globalThis.fetch = Object.assign((url, options) => {
   const cuts = ${JSON.stringify(cutsFile)};
   const [cut, ...later] = existsSync(cuts) ? JSON.parse(readFileSync(cuts, "utf8")) : [];
   if (cut && String(url).endsWith(cut.path) && String(options?.body).includes(cut.has ?? "")) {
-    writeFileSync(cuts, JSON.stringify(later));
+    writeFileSync(cuts + ".tmp", JSON.stringify(later));
+    renameSync(cuts + ".tmp", cuts);
     if (!cut.after) process.kill(process.pid, "SIGKILL");
     return fetch(url, options).then(async (answer) => {
       await answer.arrayBuffer();
@@ -297,7 +298,7 @@ globalThis.setTimeout = Object.assign(
         ...variables,
         // Model the user manager's default cwd using the disposable home.
         ...(extra ? [`WorkingDirectory=${home.home}`] : []),
-        "RestartSec=1",
+        "RestartSec=100ms",
         `StandardOutput=append:${output}`,
         `StandardError=append:${at("dispatcher.err")}`,
         "",
@@ -595,6 +596,15 @@ globalThis.setTimeout = Object.assign(
       writeFileSync(cutsFile, JSON.stringify(cuts)),
     /** The cuts that the dispatcher has not come to. */
     cutsLeft: (): readonly Cut[] => JSON.parse(readFileSync(cutsFile, "utf8")),
+    /** Wait for each scheduled cut to run, giving each restart its own deadline. */
+    async throughCuts(total: number) {
+      for (let left = total; left > 0; left -= 1) {
+        await eventually(
+          `cut ${total - left + 1} of ${total}`,
+          () => JSON.parse(readFileSync(cutsFile, "utf8")).length < left,
+        );
+      }
+    },
     expireLease: () => program.clock.set(310_000),
     locks: (issue: Item) =>
       readHub(config.databasePath, (db) =>
