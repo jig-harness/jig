@@ -571,6 +571,8 @@ export function offerOperations(
 
     /** Explicit dispatches have no label or duty loop to make their next offer. */
     declinedDispatches() {
+      // Check for candidates once. If any qualify, walk the dispatcher feed
+      // once to resolve their announcements in stream order.
       return readQuery(() =>
         read
           .all<{
@@ -580,12 +582,18 @@ export function offerOperations(
             expires_ms: bigint;
             payload: string;
           }>(
-            sql`SELECT s.delta,s.stream_seq,o.status,o.expires_ms,o.payload FROM offer o
-            JOIN work_order w USING (p,work_id)
-            JOIN stream_delta s ON s.p=o.p AND s.audience='dispatcher'
-              AND s.binding=o.host_id AND s.revision=o.evaluation
-              AND json_extract(s.delta,'$.offerId')=o.offer_id
-            WHERE o.p='work' AND (${waitingDispatch} OR ${askedDispatch}) ORDER BY s.stream_seq`,
+            sql`WITH eligible AS MATERIALIZED (
+              SELECT o.offer_id,o.host_id,o.evaluation,o.status,o.expires_ms,o.payload
+              FROM offer o JOIN work_order w USING (p,work_id)
+              WHERE o.p='work' AND (${waitingDispatch} OR ${askedDispatch})
+            )
+            SELECT s.delta,s.stream_seq,e.status,e.expires_ms,e.payload
+            FROM (SELECT 1 FROM eligible LIMIT 1) AS gate
+            CROSS JOIN stream_delta s
+            CROSS JOIN eligible e ON e.offer_id=json_extract(s.delta,'$.offerId')
+              AND e.host_id=s.binding AND e.evaluation=s.revision
+            WHERE s.p='work' AND s.audience='dispatcher'
+            ORDER BY s.stream_seq`,
           )
           .filter(
             ({ payload }) =>

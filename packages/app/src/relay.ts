@@ -699,6 +699,6 @@ function syncWorkerAfterState(
 const root =
   typeof document === "undefined" ? null : document.getElementById("relay");
 if (root) {
-  mountRelay(root);
   registerDashboardServiceWorker();
+  mountRelay(root);
 }

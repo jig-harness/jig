@@ -219,7 +219,7 @@ make, use the entry's term instead.
   improvised", "no backward compatibility yet") paired with the explicit
   condition under which it flips (its *flip condition*). A disposition
   without a flip condition becomes dogma. In the Procedures pilot's records it
-  means something else: a person's decision about one *finding*.
+  means something else: a person's decision about one [*finding*](#finding).
 - **Tool delta** — a runtime-specific instruction file (`CLAUDE.md`,
   `.cursorrules`, …) carrying only what is specific to that runtime, with the
   universal instruction file brought in by the runtime's import or native
@@ -1715,14 +1715,14 @@ make, use the entry's term instead.
 
 <a id="finding"></a>
 
-- **Finding (Procedures pilot)** — one cause that a check reported in one
+- **Procedures pilot finding** — one cause that a check reported in one
   repository. Seeing the same cause again updates it rather than adding
   another.
 
 <a id="intervention"></a>
 
 - **Intervention** — in the proposed Procedures pilot, a merged change meant
-  to remove the cause of a *finding*, recorded with the goal it should meet.
+  to remove the cause of a [*finding*](#finding), recorded with the goal it should meet.
 
 <a id="recheck"></a>
 
@@ -2472,7 +2472,7 @@ make, use the entry's term instead.
   inbox and processes it into *proposed* scaffolding changes, which a human
   approves before anything is edited (self-modifying rules stay *HITL*).
 - **Reflection store** — where reflection's records accumulate, shared by
-  every repository that reflects into it: an append-only log of *findings*
+  every repository that reflects into it: an append-only log of findings
   (what a session learned about the scaffolding) and *decisions* about them,
   from which a finding's status is computed. Any store answering the same
   contract (`check`, `append`, `list`, `diagnose`) will do; a folder of files

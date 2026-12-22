@@ -701,9 +701,9 @@ function decidePass(
     // Keep the stage in the driver: its child passes do not inherit the variable.
     const stage = passStage(process.env);
     delete process.env[ROUTING_STAGE_ENV];
-    const pass = effectivePassAt(agent, model, stage);
-    const extra = effectivePassArgs(pass.argv, args);
-    return { ...pass, argv: extra.argv, args: extra, stage };
+    const extra = effectivePassArgs(agent, args);
+    const pass = effectivePassAt(extra.argv, model, stage);
+    return { ...pass, args: extra, stage };
   } catch (e) {
     return fail(
       e instanceof PassModelUsageError || e instanceof PassArgsUsageError
