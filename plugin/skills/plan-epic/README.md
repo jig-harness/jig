@@ -70,7 +70,8 @@ each edge's reason.
    not explain. A person's approval is a digest of the rows they saw: if the epic
    or the plan has moved since, nothing is written.
 
-`sweep` ranks every open epic by the health of its plan, read-only. Upstream,
+`sweep` ranks every open epic by plan health. It batches tracker reads and
+writes nothing. Upstream,
 [`/jig:file-issue`](../file-issue/README.md) files the epic and its children;
 downstream, `/jig:do-item`, `/jig:work-batch` and the dispatcher pick children up
 in the order the relations and the block allow. The stage is described in

@@ -234,6 +234,14 @@ function readTreeFile(
   return readBlobUtf8(objects, leaf.sha, maxBytes, checkpoint);
 }
 
+/** Reads the repository's `.config/jig.yaml` as it is at `commit`. */
+export function readBaseConfig(objects: GitObjects, commit: string): FileRead {
+  const rootTreeSha = commitTreeSha(objects, commit);
+  return rootTreeSha === undefined
+    ? { status: "refused", reason: "the commit cannot be read" }
+    : readTreeFile(objects, rootTreeSha, OVERLAY_PATH, OVERLAY_MAX_BYTES);
+}
+
 function checkTitlePatternSize(pattern: string, refused: string[]): boolean {
   if (
     Buffer.byteLength(pattern, "utf8") <= TITLE_PATTERN_MAX_BYTES &&

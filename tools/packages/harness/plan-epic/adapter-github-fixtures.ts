@@ -2,7 +2,8 @@
  * A small GitHub repository kept in memory, and a GraphQL transport that
  * answers each of the real adapter's operations from it in GitHub's response
  * shape (the `TrackerIssue`, `TrackerChildren`, `TrackerIssues`,
- * `TrackerComments` and `TrackerLabels` reads, and the mutations the planner's
+ * `TrackerComments` and `TrackerLabels` reads, those that take many issues
+ * under an alias each, and the mutations the planner's
  * writes send). A write changes the repository, so the planner's read-backs and
  * its residue read see what the run wrote.
  */
@@ -139,9 +140,20 @@ export class GitHubRepo {
             duplicate: { ...ref(d.number), duplicateOf: ref(issue.number) },
           })),
         ),
+        comments: conn(issue.comments.map((body) => ({ body }))),
         issueType: null,
       },
     });
+  }
+
+  /** Many issues in one answer, each repository under the alias its variables number. */
+  private aliased(variables: Record<string, unknown>): unknown {
+    const data: Record<string, unknown> = {};
+    for (let i = 0; `number${i}` in variables; i++) {
+      const issue = this.issues.get(Number(variables[`number${i}`]));
+      data[`i${i}`] = { issue: issue === undefined ? null : this.full(issue) };
+    }
+    return data;
   }
 
   /** The answer to one GraphQL operation, or an `Error` for an operation the fixture does not know. */
@@ -156,6 +168,9 @@ export class GitHubRepo {
           repository: { issue: issue === undefined ? null : this.full(issue) },
         };
       }
+      case "TrackerEpicOutlines":
+      case "TrackerRelatedIssues":
+        return this.aliased(v);
       case "TrackerChildren": {
         const kids = [...this.issues.values()].filter(
           (i) => i.parent === Number(v.number),

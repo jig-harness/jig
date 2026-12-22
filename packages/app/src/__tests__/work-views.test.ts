@@ -4,6 +4,7 @@ import { EpicView } from "../epic-view.ts";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
 import { WorkList } from "../work-list.ts";
 import { ViewerProtocol } from "../protocol.ts";
+import { BatchAssembly } from "../viewer-state.ts";
 import { browser } from "./binding.ts";
 import { until, useDocument } from "./dom.ts";
 import { hello, NOW, ready, scope, snapshot } from "./fixtures.ts";
@@ -75,6 +76,21 @@ function setup(
     get state() {
       return state;
     },
+    feed(updates: ViewerRowUpdate[], removals: string[] = []) {
+      const current = state.view;
+      if (!current) throw new Error("Missing test snapshot");
+      const streamSeq = current.streamSeq + 1;
+      const view = new BatchAssembly(current).add({
+        ...scope,
+        cursor: `feed-${streamSeq}`,
+        streamSeq,
+        updates,
+        removals,
+      });
+      if (!("rows" in view)) throw new Error("Incomplete batch");
+      state = { ...state, view, dataVersion: state.dataVersion + 1 };
+      return state;
+    },
     batch(rows?: ReadonlyMap<string, ViewerRowUpdate>) {
       const current = state.view;
       if (!current) throw new Error("Missing test snapshot");
@@ -100,8 +116,12 @@ function control(root: HTMLElement, label: string): HTMLButtonElement {
   return found;
 }
 
-test("Work keeps the active keyset page across health and row updates", async () => {
-  const fixture = setup();
+test("Work keeps the active keyset page across health updates and rereads unknown positions", async () => {
+  let pageTwo = second;
+  const fixture = setup((cursor) => ({
+    items: [cursor ? pageTwo : first],
+    page: { hasMore: !cursor, nextCursor: cursor ? null : "page-two" },
+  }));
   const work = new WorkList(fixture.viewer, "work", () => undefined);
   try {
     const next = control(work.root, "Next");
@@ -113,14 +133,15 @@ test("Work keeps the active keyset page across health and row updates", async ()
       "Page 2",
     );
     expect(fixture.starts).toEqual([undefined, "page-two"]);
-    const rows = new Map(fixture.state.view?.rows);
-    rows.set(second.workId, {
+    pageTwo = {
       ...second,
       title: "Updated second pull",
+      updatedAtMs: second.updatedAtMs + 1,
       evidenceRevision: 10,
-    });
-    work.update(fixture.batch(rows), undefined);
-    await until(() => fixture.starts.length === 3);
+    };
+    work.update(fixture.feed([pageTwo]), undefined);
+    await until(() => !!work.root.textContent?.includes(pageTwo.title));
+    expect(fixture.starts).toHaveLength(3);
     expect(fixture.starts.at(-1)).toBe("page-two");
     expect(work.root.textContent).toContain("Updated second pull");
   } finally {
@@ -389,4 +410,142 @@ test("an empty first page says there is no open work, not that nothing matched",
   );
   expect(control(list.root, "Next").hidden).toBe(true);
   list.dispose();
+});
+
+function workTitles(work: WorkList): (string | null)[] {
+  return [
+    ...work.root.querySelectorAll(".work-row .record-name a:first-child"),
+  ].map((link) => link.textContent);
+}
+
+test("Work applies 100 feed updates without rereading or reordering the open page", async () => {
+  const fixture = setup(() => ({ items: [first, second] }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  try {
+    await until(() => workTitles(work).length === 2);
+    for (let n = 1; n <= 100; n++) {
+      const row = {
+        ...second,
+        title: `Updated ${n}`,
+        updatedAtMs: second.updatedAtMs + n,
+        evidenceRevision: second.evidenceRevision + n,
+      };
+      work.update(fixture.feed([row]), first.workId);
+      await Promise.resolve();
+      expect(workTitles(work)).toEqual([first.title, row.title]);
+    }
+    expect(fixture.starts).toHaveLength(1);
+  } finally {
+    work.dispose();
+  }
+});
+
+test("Work drops a changed row from its filter before the list read answers", async () => {
+  const visible = first;
+  let results = [visible];
+  const fixture = setup(() => ({ items: results }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  try {
+    await until(() => workTitles(work).length === 1);
+    const input = work.root.querySelector<HTMLInputElement>(
+      'input[type="search"]',
+    );
+    if (!input) throw new Error("Missing search input");
+    input.value = first.title;
+    work.root.querySelector("form")?.requestSubmit();
+    await until(
+      () => fixture.starts.length === 2 && workTitles(work).length === 1,
+    );
+    await Promise.resolve();
+    results = [];
+    work.update(
+      fixture.feed([
+        { ...visible, title: "Now outside the search", evidenceRevision: 20 },
+      ]),
+      first.workId,
+    );
+    expect(workTitles(work)).toEqual([]);
+    expect(fixture.starts).toHaveLength(3);
+    await until(
+      () => work.root.textContent?.includes("No matching work.") === true,
+    );
+    expect(workTitles(work)).toEqual([]);
+  } finally {
+    work.dispose();
+  }
+});
+
+test("Work drops a withdrawn list-only row while the replacement page is pending", async () => {
+  const listed = { ...first, workId: "list-only", title: "Listed separately" };
+  const fixture = setup(() => ({ items: [listed, second] }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  try {
+    await until(() => workTitles(work).length === 2);
+    work.update(fixture.feed([], [listed.workId]), second.workId);
+    expect(workTitles(work)).toEqual([second.title]);
+    expect(fixture.starts).toHaveLength(2);
+  } finally {
+    work.dispose();
+  }
+});
+
+test("Work adds new results after rows already being read when a change needs a new page", async () => {
+  const incoming = {
+    ...first,
+    workId: "incoming",
+    title: "New result",
+    updatedAtMs: first.updatedAtMs + 10,
+  };
+  let results = [first, second];
+  const fixture = setup(() => ({ items: results }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  try {
+    await until(() => workTitles(work).length === 2);
+    results = [incoming, second, first];
+    work.update(fixture.feed([incoming]), second.workId);
+    await until(() => workTitles(work).length === 3);
+    expect(fixture.starts).toHaveLength(2);
+    expect(workTitles(work)).toEqual([
+      first.title,
+      second.title,
+      incoming.title,
+    ]);
+    expect(work.root.querySelector("[aria-current=true]")?.textContent).toBe(
+      second.title,
+    );
+  } finally {
+    work.dispose();
+  }
+});
+
+test("Work drops a pull request that becomes a draft when drafts are excluded", async () => {
+  let results = [first];
+  const fixture = setup(() => ({ items: results }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  try {
+    await until(() => workTitles(work).length === 1);
+    const draft = [...work.root.querySelectorAll("select")].find((menu) =>
+      [...menu.options].some(
+        (option) => option.textContent === "Exclude drafts",
+      ),
+    );
+    if (!draft) throw new Error("Missing draft filter");
+    draft.value = "false";
+    work.root.querySelector("form")?.requestSubmit();
+    await until(
+      () =>
+        work.root.querySelector(".results-panel")?.getAttribute("aria-busy") ===
+        "false",
+    );
+    expect(fixture.starts).toHaveLength(2);
+    results = [];
+    work.update(
+      fixture.feed([{ ...first, isDraft: true, evidenceRevision: 20 }]),
+      first.workId,
+    );
+    expect(workTitles(work)).toEqual([]);
+    expect(fixture.starts).toHaveLength(3);
+  } finally {
+    work.dispose();
+  }
 });

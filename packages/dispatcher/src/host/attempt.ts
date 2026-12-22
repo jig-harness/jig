@@ -295,7 +295,7 @@ export function hostAttempts(
   }: Offer): Promise<{ wish: string | undefined; route: Route }> {
     if (target.targetKind !== "pickup") {
       const stage = stageOf(target.targetKind, actionKind);
-      return { wish: undefined, route: { stage } };
+      return { wish: undefined, route: { stage, repo } };
     }
     const previous = wishes.get(offerId);
     if (previous) return previous;
@@ -326,7 +326,11 @@ export function hostAttempts(
           shutdown,
         )
       : undefined;
-    const route: Route = { stage: "pickup", ...(tier ? { tier } : {}) };
+    const route: Route = {
+      stage: "pickup",
+      ...(tier ? { tier } : {}),
+      repo,
+    };
     if (wish !== undefined) {
       const runner = config.runners.find(
         (candidate) => candidate.name === wish,

@@ -17,6 +17,7 @@ import {
 } from "./dispatcher-host-fixture.ts";
 import { isAlive } from "./harness/session.ts";
 import { attemptOnHub, isolated, launch } from "./hub-effects-fixture.ts";
+import { registerPackageTestUnit } from "./package-test-units.ts";
 
 const SLOW = 60_000;
 
@@ -24,6 +25,7 @@ const SLOW = 60_000;
 async function launchedInService(effect: object, outside?: string) {
   const on = await attemptOnHub({ realTime: true });
   const unit = `jig-effects-test-${crypto.randomUUID()}`;
+  registerPackageTestUnit(`${unit}.service`);
   const at = (name: string) => join(on.directory, name);
   const control = (...args: string[]) =>
     Bun.spawnSync(["systemctl", "--user", ...args]);
@@ -42,6 +44,7 @@ async function launchedInService(effect: object, outside?: string) {
     "systemd-run",
     "--user",
     "--quiet",
+    "--collect",
     `--unit=${unit}`,
     ...[
       ...unitProperties().filter((each) => !each.startsWith("RestartSec=")),

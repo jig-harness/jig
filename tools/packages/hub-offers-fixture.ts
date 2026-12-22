@@ -96,6 +96,7 @@ export async function openOffers({
   teamRepositories,
   takeOverAuthors,
   dashboardApprovalHosts,
+  agentQuestions,
   forgeId = FORGE,
   relay,
 }: {
@@ -103,6 +104,7 @@ export async function openOffers({
   relay?: NonNullable<Parameters<typeof openHub>[2]>["relay"];
   /** The hosts whose agents are known not to reach the dashboard. */
   dashboardApprovalHosts?: readonly string[];
+  agentQuestions?: (() => boolean) | undefined;
   /** The forge of the repository, where a test needs GitHub's own name. */
   forgeId?: string;
   /** The authors whose pull requests the Hub takes over. */
@@ -129,6 +131,7 @@ export async function openOffers({
     ...(rollout ? { rollout } : {}),
     ...(relay ? { relay } : {}),
     ...(dashboardApprovalHosts ? { dashboardApprovalHosts } : {}),
+    ...(agentQuestions ? { agentQuestions } : {}),
     withoutDeclines,
     pickupLabels: ["ready"],
     ...(wrapLog ? { wrapLog } : {}),

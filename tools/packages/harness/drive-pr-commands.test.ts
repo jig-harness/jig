@@ -47,7 +47,7 @@ const DAY = "2026-01-02T03:04:05Z";
 const INTERNAL = ["orca-tabs", "pass-guard"];
 
 /** The scripts that came after the captured release, and the one that went before the harness held any. */
-const SINCE = ["drive-local", "round-task"];
+const SINCE = ["drive-local", "round-task", "time-left"];
 const RETIRED = ["refresh-base-merge"];
 
 /** What the captured release says otherwise, by script: its answer as it reads now. */
@@ -385,6 +385,19 @@ describe.skipIf(
       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0,
     ]);
   }, 300_000);
+
+  test("the time left is printed with no repository on hand", async () => {
+    const m = machine();
+    // One second after the epoch: long past, whatever the clock reads.
+    const ran = await installedRun({ ...m, repo: m.root }, [
+      "time-left",
+      "1000",
+    ]);
+    expectSpawnExit(ran, 0);
+    expect(Number(ran.stdout)).toBeLessThan(0);
+    const unusable = await installedRun(m, ["time-left", "tomorrow"]);
+    expectSpawnExit(unusable, 2);
+  });
 
   test("a script started in another directory works there", async () => {
     const m = machine();

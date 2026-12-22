@@ -194,7 +194,8 @@ describe("sweep over the GitHub adapter", () => {
   it("lists the open epics by the epic label and fails closed on a missing label", async () => {
     const repo = repository();
     const { tracker, ctx } = githubOverRepo(repo);
-    expect(await listOpenEpics(tracker, ctx.settings)).toEqual(["#1"]);
+    const epics = await listOpenEpics(tracker, ctx.settings);
+    expect(epics.map((epic) => epic.identifier)).toEqual(["#1"]);
     repo.get(1).labels = repo.get(1).labels.filter((l) => l !== "epic");
     repo.labels.delete("epic");
     await expect(listOpenEpics(tracker, ctx.settings)).rejects.toThrow(

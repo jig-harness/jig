@@ -6,6 +6,7 @@ import {
   formatPublicationRefusal,
   type PublicationRefusalCode,
 } from "@jig/protocol/publication-preview";
+import { MAX_SNAPSHOT_COMMENTS } from "@jig/protocol/snapshot-comments";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
 import { createHash } from "node:crypto";
 import { clip, CUT, IssueIneligible } from "../host/issue.ts";
@@ -208,7 +209,7 @@ const HOST_ISSUE_QUERY = `query JigHostLinearIssue($team: String!, $issue: ID!) 
         state { id name type }
         assignee { id displayName }
         labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
-        comments(first: 50) {
+        comments(first: ${MAX_SNAPSHOT_COMMENTS}) {
           nodes { id body createdAt updatedAt user { displayName name } }
           pageInfo { hasNextPage endCursor }
         }
@@ -233,7 +234,7 @@ const HOST_COMMENTS_QUERY = `query JigHostLinearComments($team: String!, $issue:
     issues(filter: { id: { eq: $issue } }, includeArchived: true, first: 1) {
       nodes {
         id
-        comments(first: 50, after: $after) {
+        comments(first: ${MAX_SNAPSHOT_COMMENTS}, after: $after) {
           nodes { id body createdAt updatedAt user { displayName name } }
           pageInfo { hasNextPage endCursor }
         }
@@ -326,7 +327,7 @@ function parseComments(value: unknown): {
 } {
   const snapshot: SnapshotComment[] = [];
   const raw: { id: string; body: string; updatedAtMs: number }[] = [];
-  for (const node of nodesOf(value).slice(0, 50)) {
+  for (const node of nodesOf(value).slice(0, MAX_SNAPSHOT_COMMENTS)) {
     const id = str(node.id);
     const body = str(node.body);
     const user = obj(node.user);

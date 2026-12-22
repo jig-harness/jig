@@ -15,6 +15,7 @@ import {
   type ViewerResult,
 } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage } from "../../storage/index.ts";
+import type { WorkCandidate } from "../../storage/work-items.ts";
 import {
   type CursorOwner,
   ownerOf,
@@ -60,6 +61,23 @@ const MAX_ITEMS = 10_000;
 /** How long the contract keeps ended work in the list. */
 const RECENTLY_DONE_MS = 14 * 24 * 60 * 60 * 1_000;
 
+function selectPage(
+  order: readonly WorkListSortSpec[],
+  limit: number,
+  after?: SortKey,
+) {
+  return (candidates: readonly WorkCandidate[]) => {
+    const rest = candidates
+      .map((work) => ({ work, key: sortKey(work, order) }))
+      .filter(({ key }) => !after || compareKeys(key, after, order) > 0)
+      .sort((a, b) => compareKeys(a.key, b.key, order));
+    return {
+      page: rest.slice(0, limit).map(({ work }) => work),
+      remaining: rest.length,
+    };
+  };
+}
+
 export function createRecoveredWorkList({
   storage,
   repositories,
@@ -96,11 +114,16 @@ export function createRecoveredWorkList({
     { filter = {}, sort, pageCursor, limit = PAGE }: Query,
     order: readonly WorkListSortSpec[],
     access: ViewerAccess,
+    after?: SortKey,
   ) {
     const { repoIds, ...others } = filter;
     const nowMs = now();
     const whole = sort || pageCursor || Object.keys(others).length;
     const search = searchFilter(others);
+    const canSelect =
+      whole &&
+      Object.keys(others).every((field) => field === "includeRecentlyDone") &&
+      order.every(({ field }) => field !== "driveState");
     const found = storage.openWorkItems(
       visible(access, repoIds),
       whole ? MAX_ITEMS : limit,
@@ -114,18 +137,29 @@ export function createRecoveredWorkList({
             mayHaveLinkedIssues,
           ),
       },
+      {
+        linkedRepositories: visible(access),
+        rejectOverflow: !!whole,
+        ...(canSelect
+          ? {
+              select: selectPage(order, limit, after),
+              updatedTimes: order.some(({ field }) => field === "updatedAtMs"),
+            }
+          : {}),
+      },
     );
     if (whole && found.total > MAX_ITEMS) return undefined;
     const rows = found.items.flatMap((work) => {
-      const row = rowOf(work, access, nowMs);
+      const row = rowOf(work, access, nowMs, "", found.links?.get(work.workId));
       return row && matches(others, row, work)
         ? [{ row, key: sortKey(row, order) }]
         : [];
     });
     return {
       rows: rows.sort((a, b) => compareKeys(a.key, b.key, order)),
-      total: whole ? rows.length : found.total,
+      total: whole && found.remaining === undefined ? rows.length : found.total,
       revision: found.revision,
+      remaining: found.remaining,
     };
   }
 
@@ -138,16 +172,17 @@ export function createRecoveredWorkList({
     const cursor =
       pageCursor === undefined ? undefined : opened(pageCursor, digest, access);
     if (cursor && !cursor.ok) return cursor;
-    const found = rowsOf(query, order, access);
+    const after = cursor?.value.after;
+    const found = rowsOf(query, order, access, after);
     if (!found) return refuse("hub-busy", "There is too much work to filter.");
     const { total, revision } = found;
-    const after = cursor?.value.after;
-    const rest = after
-      ? found.rows.filter(({ key }) => compareKeys(key, after, order) > 0)
-      : found.rows;
+    const rest =
+      after && found.remaining === undefined
+        ? found.rows.filter(({ key }) => compareKeys(key, after, order) > 0)
+        : found.rows;
     const shown = rest.slice(0, limit);
     const last = shown.at(-1);
-    const hasMore = after ? rest.length > limit : total > limit;
+    const hasMore = (found.remaining ?? (after ? rest.length : total)) > limit;
     const watermark = cursor?.value.watermark ?? revision;
     return succeed({
       items: shown.map(({ row }): ViewerRowUpdate => row),

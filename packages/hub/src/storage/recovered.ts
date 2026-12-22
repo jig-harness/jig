@@ -115,6 +115,7 @@ import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
 import { workItemOperations } from "./work-items.ts";
+import { snapshotWork } from "./snapshot-work.ts";
 
 interface MutationConfig {
   readonly retryKey?: string;
@@ -577,6 +578,7 @@ export async function recoverHubStorage(
     ),
     {
       onDecision: writer.onDecision,
+      snapshotWork: snapshotWork(config.databasePath),
       recordNonce: writer.recordNonce,
       propagateGrant: (subject: string) =>
         propagateGrant(directory, subject, now),

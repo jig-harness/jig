@@ -264,6 +264,9 @@ export class JiraSite {
         (i) => i.parent !== null && wanted.includes(i.parent),
       );
     }
+    const keys = /^key in \(([^)]*)\)/.exec(jql)?.[1];
+    if (keys !== undefined)
+      return keys.split(",").flatMap((k) => this.issues.get(k.trim()) ?? []);
     const label = /labels in \("([^"]+)"\)/.exec(jql)?.[1];
     if (label !== undefined)
       return [...this.issues.values()].filter(

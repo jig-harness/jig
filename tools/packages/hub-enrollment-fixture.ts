@@ -161,6 +161,7 @@ export async function openHub(
   options: {
     readonly seed?: string;
     readonly dashboardApprovalHosts?: readonly string[];
+    readonly agentQuestions?: () => boolean;
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
     readonly recovery?: Pick<HubRecoveryOptions, "log" | "coordinator">;
@@ -215,7 +216,7 @@ export async function openHub(
     readonly repoIcons?: FeedReadOptions["repoIcons"];
   } = {},
 ) {
-  const { dashboardOrigin = ORIGIN } = options;
+  const { dashboardOrigin = ORIGIN, agentQuestions = () => false } = options;
   const config = {
     databasePath: join(scratch.directory, `${instanceId}.sqlite`),
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
@@ -290,6 +291,7 @@ export async function openHub(
       ...(options.forge ? { forge: options.forge } : {}),
       random,
       rollout: starting.rollout,
+      agentQuestions: agentQuestions(),
       ...(options.dashboardApprovalHosts
         ? { dashboardApprovalHosts: options.dashboardApprovalHosts }
         : {}),

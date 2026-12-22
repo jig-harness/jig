@@ -111,6 +111,7 @@ async function pause(ms: number, signal: AbortSignal): Promise<void> {
 
 export function hostFeed(options: HubIdentityOptions) {
   const { hub, now, random, dashboardApprovalHosts = [] } = options;
+  const questionHosts = options.agentQuestions ? dashboardApprovalHosts : [];
   const cursors = cursorCodec(derivedKey(options, "host-cursor"));
   const { recoveryEpoch } = hub.fence;
   const stopping = new AbortController();
@@ -185,9 +186,7 @@ export function hostFeed(options: HubIdentityOptions) {
             after,
             deferred,
             takesOver,
-            ...(carries
-              ? { questions: { verifiedHosts: dashboardApprovalHosts } }
-              : {}),
+            ...(carries ? { questions: { verifiedHosts: questionHosts } } : {}),
             limit: remaining,
           });
     const hasEvents = page.ready.length + decisions.length > 0;

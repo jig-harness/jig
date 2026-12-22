@@ -402,6 +402,7 @@ export class Desk {
     return {
       HOME: home,
       USERPROFILE: home,
+      TMPDIR: this.scratch,
       PATH: [
         this.#bin,
         dirname(process.execPath),

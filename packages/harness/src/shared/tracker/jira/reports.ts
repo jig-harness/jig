@@ -19,6 +19,7 @@
 import { childrenUnless } from "../graphql.ts";
 import type {
   CanonicalState,
+  FacetReadOptions,
   FoundComment,
   IssueFact,
   LabelledIssueState,
@@ -28,7 +29,15 @@ import type {
 } from "../../../../../../plugin/shared/tracker/port.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";
 import { epicTypesOfLabel } from "../../../../../../plugin/shared/tracker-labels.ts";
-import type { CorePoolIssue, CoreTracker } from "../facets/tracker.ts";
+import {
+  readSignal,
+  refuseStopped,
+} from "../../../../../../plugin/shared/tracker/facets/bounds.ts";
+import type {
+  CorePoolIssue,
+  CoreRelatedIssue,
+  CoreTracker,
+} from "../facets/tracker.ts";
 import {
   CLOSED_STATE_TYPES,
   TrackerRequestError,
@@ -58,6 +67,7 @@ import {
   widened,
 } from "./jql.ts";
 import { offsetPages } from "./offset-pages.ts";
+import { relationsOf } from "./relations.ts";
 import { abortedError, JiraApiError, searchPages } from "./transport.ts";
 
 /** The issue's type by name, as `Issue.nativeType`. */
@@ -82,6 +92,8 @@ type ReportOps = Pick<
   | "openPopulation"
   | "poolScopeCounts"
   | "dispatchSource"
+  | "epicOutlines"
+  | "relatedIssues"
 >;
 
 /** The ancestors the attribution walk reads; a further one fails the read. */
@@ -143,17 +155,25 @@ export function reportOperations(
 
   /**
    * The issues of `keys`, by key, through `key in (...)` in batches. A key
-   * JQL refuses as unknown is dropped and the batch asked again.
+   * JQL refuses as unknown is dropped and the batch asked again. An aborted
+   * `signal` starts no further batch.
    */
   async function byKeys(
     keys: ReadonlyArray<string>,
     bound: boolean,
+    signal?: AbortSignal,
   ): Promise<Map<string, JiraIssue>> {
     const out = new Map<string, JiraIssue>();
     const unique = [...new Set(keys)];
-    for (let i = 0; i < unique.length; i += BATCH)
-      for (const issue of await batchByKeys(unique.slice(i, i + BATCH), bound))
+    for (let i = 0; i < unique.length; i += BATCH) {
+      refuseStopped(signal);
+      for (const issue of await batchByKeys(
+        unique.slice(i, i + BATCH),
+        bound,
+        signal,
+      ))
         out.set(issue.key, issue);
+    }
     return out;
   }
 
@@ -161,13 +181,15 @@ export function reportOperations(
   async function batchByKeys(
     keys: string[],
     bound: boolean,
+    signal?: AbortSignal,
   ): Promise<JiraIssue[]> {
     let batch = keys;
     while (batch.length > 0) {
+      refuseStopped(signal);
       const clause = `key in ${keyList(batch)}`;
       const jql = bound ? inProject(project, clause) : `${clause}${ORDER}`;
       const read = await client
-        .search(jql, `issues ${batch.join(", ")}`)
+        .search(jql, `issues ${batch.join(", ")}`, signal)
         .catch((err: unknown) => err);
       if (Array.isArray(read)) return read;
       const missing = missingKeys(read, batch);
@@ -753,6 +775,54 @@ export function reportOperations(
       return issue === null
         ? null
         : ((await pools([issue], signal))[0] ?? null);
+    },
+
+    async epicOutlines(keys, options?: FacetReadOptions) {
+      const signal = readSignal(options);
+      refuseStopped(signal);
+      const epics = await byKeys(keys, false, signal);
+      const out = new Map(
+        [...epics].map(([key, epic]) => [
+          key,
+          { description: epic.description, children: [] as string[] },
+        ]),
+      );
+      const found = [...epics.keys()];
+      for (let i = 0; i < found.length; i += BATCH) {
+        refuseStopped(signal);
+        const parents = found.slice(i, i + BATCH);
+        const where = `children of ${parents.join(", ")}`;
+        // No project clause: an Epic's children may live in other projects.
+        for (const child of await searchPages(
+          client.transport,
+          `parent in ${keyList(parents)}${ORDER}`,
+          ["parent"],
+          where,
+          signal,
+        )) {
+          const parent = record(record(child.fields, where).parent, where).key;
+          const epic = out.get(String(parent));
+          if (epic === undefined)
+            throw new JiraApiError(
+              `${where}: ${String(child.key)} is a child of ${String(parent)}`,
+            );
+          epic.children.push(String(child.key));
+        }
+      }
+      return out;
+    },
+
+    async relatedIssues(keys, options?: FacetReadOptions) {
+      const signal = readSignal(options);
+      refuseStopped(signal);
+      const types = await client.linkTypes(signal);
+      const issues = await byKeys(keys, false, signal);
+      const out = new Map<string, CoreRelatedIssue>();
+      for (const read of await pools([...issues.values()], signal)) {
+        const issue = issues.get(read.identifier) as JiraIssue;
+        out.set(issue.key, { ...read, relations: relationsOf(issue, types) });
+      }
+      return out;
     },
 
     async assignedIssues(identity, states, signal) {

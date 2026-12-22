@@ -11,6 +11,8 @@ import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
 import { type FollowupState, followupState } from "./followup.ts";
+import { linkedWork } from "./linked-work.ts";
+import { publicationLinks } from "./publication-links.ts";
 import {
   type AgentRun,
   agentRunOf,
@@ -156,11 +158,32 @@ export interface LinkedItems {
 
 export interface WorkItems {
   readonly items: readonly WorkItem[];
+  readonly links?: ReadonlyMap<string, LinkedItems>;
+  readonly remaining?: number;
   /** Items the read may see over every page. */
   readonly total: number;
   /** The highest evidence revision among those items, or 0 for none. It moves
    * only with what the read may see. */
   readonly revision: number;
+}
+
+export interface WorkCandidate {
+  readonly workId: string;
+  readonly updatedAtMs: number;
+  readonly priority: number | null;
+  readonly prNumber: number | null;
+  readonly closedAtMs: number | null;
+}
+
+interface WorkListRead {
+  readonly linkedRepositories: readonly string[];
+  readonly rejectOverflow?: boolean;
+  readonly updatedTimes?: boolean;
+  /** Select the page from fields whose viewer projection is already known. */
+  readonly select?: (candidates: readonly WorkCandidate[]) => {
+    readonly page: readonly WorkCandidate[];
+    readonly remaining: number;
+  };
 }
 
 /** Facts available before loading an item's history, links and work state. */
@@ -366,8 +389,9 @@ export function workItemOperations(db: Queries, now: () => number) {
   function settledPull(
     ref: SourceItemRef,
     nowMs: number,
+    managed?: { readonly pullId: string },
   ): SettledPull | undefined {
-    const pullId = managedPulls(db, ref).at(-1)?.pullId;
+    const pullId = (managed ?? managedPulls(db, ref).at(-1))?.pullId;
     const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
     const settlement = pull && settlementOf(db, pull);
     if (!pullId || !settlement || settlement.outcome === "reopened")
@@ -386,13 +410,18 @@ export function workItemOperations(db: Queries, now: () => number) {
     ref: SourceItemRef,
     { approval }: SourceItemView,
     nowMs: number,
+    managed?: readonly { readonly hostId?: string; readonly repoId: string }[],
   ): Pick<WorkItem, "autoMergeUntilMs" | "baseChanged" | "repairRounds"> {
     const autoMergeUntilMs = standingUntil(db, workId, nowMs);
     const baseChanged =
       approval && !matchesOpeningBase(db, ref, approval.baseRef);
-    const repoIds = managedPulls(db, ref).flatMap(({ attempt, repoId }) =>
-      attempt === undefined ? [] : [repoId],
-    );
+    const repoIds = managed
+      ? managed.flatMap(({ hostId, repoId }) =>
+          hostId === undefined ? [] : [repoId],
+        )
+      : managedPulls(db, ref).flatMap(({ attempt, repoId }) =>
+          attempt === undefined ? [] : [repoId],
+        );
     return {
       ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
       ...(baseChanged ? { baseChanged: true } : {}),
@@ -423,7 +452,10 @@ export function workItemOperations(db: Queries, now: () => number) {
 
   /** Which of these items the Hub has records of, read once for a whole list.
    * Most items of a tracker have none, and asking for each would cost seconds. */
-  function recordedWork(workIds: readonly string[]) {
+  function recordedWork(
+    workIds: readonly string[],
+    includePublications: boolean,
+  ) {
     const among = (ids: readonly string[]) =>
       sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`;
     const ids = (table: "attempt" | "offer") =>
@@ -436,12 +468,14 @@ export function workItemOperations(db: Queries, now: () => number) {
           .map(({ id }) => id),
       );
     // One pass over what the lookup of a single pull request reads as well.
-    const opened = db.all<{ work_id: string; number: string | null }>(
-      sql`SELECT e.work_id,${openedPullNumber} AS number FROM effect AS e WHERE ${openedPullEffect}`,
-    );
+    const opened = includePublications
+      ? db.all<{ work_id: string; number: string | null }>(
+          sql`SELECT e.work_id,${openedPullNumber} AS number FROM effect AS e WHERE ${openedPullEffect}`,
+        )
+      : [];
     const openers = new Set(opened.map(({ work_id }) => work_id));
     const numbers = new Set(opened.map(({ number }) => number));
-    const taken = everTaken(db);
+    const taken = includePublications ? everTaken(db) : undefined;
     const attempted = ids("attempt");
     const offered = ids("offer");
     const orders = db.all<{ id: string; target: string }>(
@@ -475,7 +509,7 @@ export function workItemOperations(db: Queries, now: () => number) {
        * was taken over. */
       published: (id: string) =>
         openers.has(id) ||
-        taken.has(id) ||
+        taken?.has(id) === true ||
         (id.startsWith("pull:") &&
           numbers.has(id.slice(id.lastIndexOf(":") + 1))),
     };
@@ -489,10 +523,11 @@ export function workItemOperations(db: Queries, now: () => number) {
     target: string,
     nowMs: number,
     records: RecordedWork | undefined,
+    published: boolean,
   ) {
     const isIdle =
       records &&
-      !records.published(workId) &&
+      !published &&
       !records.controlled(workId) &&
       !records.controlled(target);
     const controls = isIdle ? [] : blockingControls(db, workId, target, nowMs);
@@ -553,16 +588,18 @@ export function workItemOperations(db: Queries, now: () => number) {
     sourceChangedMs: number,
     sourceOpen: boolean,
     records?: RecordedWork,
+    managed?: ReturnType<typeof publicationLinks>,
   ): WorkItem | undefined {
     const item = sourceItem(ref.partition, ref.item);
     if (!item) return undefined;
     const nowMs = now();
-    const has = (kind: keyof RecordedWork) => !records || records[kind](workId);
+    const has = (kind: Exclude<keyof RecordedWork, "holdLabels">) =>
+      !records || records[kind](workId);
     const ordered = has("ordered") ? orderOf(workId) : undefined;
     const target = ordered?.target ?? workId;
     const newest = has("attempted") ? newestAttempt(workId) : undefined;
     const judgment = pullJudgment(db, item, nowMs);
-    const settled = has("published") ? settledPull(ref, nowMs) : undefined;
+    const published = managed?.has(workId) ?? has("published");
     const repair = roundState(db, workId, nowMs);
     return {
       workId,
@@ -570,8 +607,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
-      ...(item.kind === "pull" ? pullState(workId, ref, item, nowMs) : {}),
-      ...(settled ? { settled } : {}),
+      ...publicationFields(workId, item, nowMs, published, managed),
       ...(repair ? { repair: repairOf(repair) } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
@@ -583,9 +619,29 @@ export function workItemOperations(db: Queries, now: () => number) {
             newest?.attempt.terminal === null,
           )
         : {}),
-      ...controlsOf(workId, target, nowMs, records),
+      ...controlsOf(workId, target, nowMs, records, published),
       ...refusalHoldField(workId, records),
       ...issueHold(item, sourceOpen, records),
+    };
+  }
+
+  function publicationFields(
+    workId: string,
+    item: SourceItemView,
+    nowMs: number,
+    published: boolean,
+    managed: ReturnType<typeof publicationLinks> | undefined,
+  ) {
+    const links = managed ? (managed.get(workId) ?? []) : undefined;
+    const opened = links?.at(-1);
+    const settled = (links ? opened !== undefined : published)
+      ? settledPull(item, nowMs, opened)
+      : undefined;
+    return {
+      ...(item.kind === "pull"
+        ? pullState(workId, item, item, nowMs, links)
+        : {}),
+      ...(settled ? { settled } : {}),
     };
   }
 
@@ -624,9 +680,12 @@ export function workItemOperations(db: Queries, now: () => number) {
         pr_number: bigint | null;
         epic_id: string | null;
         may_link: bigint;
+        priority: bigint | null;
+        closed_ms: bigint | null;
+        readiness_expires: bigint | null;
       }>(
         sql`SELECT i.p,i.item,i.evidence_rev,${search ? sql`NULL` : changedMs} AS changed,
-          ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number,i.epic_id,
+          ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number,i.epic_id,i.priority,i.closed_ms,i.readiness_expires,
           ${search?.linkedIssueRepositories ? mayLinkIssues(search.linkedIssueRepositories) : sql`0`} AS may_link FROM source_item AS i
           WHERE ${within(repositoryIds)} AND (${isOpen} OR i.closed_ms>=${closedSinceMs ?? null} OR (i.p,i.item) IN
             (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
@@ -645,6 +704,9 @@ export function workItemOperations(db: Queries, now: () => number) {
           pr_number,
           epic_id,
           may_link,
+          priority,
+          closed_ms,
+          readiness_expires,
         }) => {
           const ref = { partition: p, item };
           const workId = workIdOf(ref);
@@ -674,7 +736,19 @@ export function workItemOperations(db: Queries, now: () => number) {
           const grantedMs = started.get(workId)?.granted_ms ?? 0;
           const changedAtMs = Math.max(sourceChangedMs, Number(grantedMs));
           const sourceOpen = open === 1n;
-          return [{ ref, workId, sourceChangedMs, changedAtMs, sourceOpen }];
+          return [
+            {
+              ref,
+              workId,
+              sourceChangedMs,
+              changedAtMs,
+              sourceOpen,
+              priority: priority === null ? null : Number(priority),
+              prNumber: pr_number === null ? null : Number(pr_number),
+              closedAtMs: closed_ms === null ? null : Number(closed_ms),
+              readinessExpires: readiness_expires,
+            },
+          ];
         },
       )
       .sort(
@@ -692,7 +766,111 @@ export function workItemOperations(db: Queries, now: () => number) {
     )?.changed;
   }
 
+  type Candidate = ReturnType<typeof candidates>["matching"][number];
+
+  /** Latest attempt number supplies the projected time. The newest page in
+   * storage instead starts from the maximum grant time of any attempt. */
+  function selection(
+    matching: readonly Candidate[],
+    select: NonNullable<WorkListRead["select"]>,
+    updatedTimes: boolean | undefined,
+  ) {
+    const nowMs = now();
+    const grants = updatedTimes
+      ? new Map(
+          db
+            .all<{ work_id: string; granted_ms: bigint }>(sql`
+          SELECT work_id,granted_ms FROM attempt AS a WHERE a.p='work'
+          AND attempt_no=(SELECT MAX(attempt_no) FROM attempt
+            WHERE p=a.p AND work_id=a.work_id)`)
+            .map(({ work_id, granted_ms }) => [work_id, Number(granted_ms)]),
+        )
+      : undefined;
+    const newestRead = ({ ref, readinessExpires }: Candidate) => {
+      if (readinessExpires === null || readinessExpires <= nowMs) return 0;
+      const item = sourceItem(ref.partition, ref.item);
+      return item ? (pullJudgment(db, item, nowMs)?.checkedAtMs ?? 0) : 0;
+    };
+    const byId = new Map(
+      matching.map((candidate) => [candidate.workId, candidate]),
+    );
+    const { page, remaining } = select(
+      matching.map((candidate) => ({
+        ...candidate,
+        updatedAtMs: grants
+          ? Math.max(
+              candidate.sourceChangedMs,
+              grants.get(candidate.workId) ?? 0,
+              newestRead(candidate),
+            )
+          : candidate.changedAtMs,
+      })),
+    );
+    return {
+      items: page.flatMap(({ workId }) => byId.get(workId) ?? []),
+      remaining,
+    };
+  }
+
+  function prepareWorkItems(
+    repositoryIds: readonly string[],
+    limit: number,
+    closedSinceMs?: number,
+    search?: CandidateFilter,
+    options?: WorkListRead,
+  ) {
+    const { matching, revision } = candidates(
+      repositoryIds,
+      closedSinceMs,
+      search,
+    );
+    const overflow = options?.rejectOverflow && matching.length > limit;
+    const selected =
+      options?.select && !overflow
+        ? selection(matching, options.select, options.updatedTimes)
+        : undefined;
+    const shown = overflow ? [] : (selected?.items ?? matching.slice(0, limit));
+    const workIds = shown.map(({ workId }) => workId);
+    const records = shown.length ? recordedWork(workIds, !options) : undefined;
+    return {
+      count: shown.length,
+      fields: {
+        total: matching.length,
+        revision,
+        ...(selected ? { remaining: selected.remaining } : {}),
+      },
+      publications() {
+        return shown.length && options
+          ? publicationLinks(db, workIds)
+          : undefined;
+      },
+      links(managed: ReturnType<typeof publicationLinks> | undefined) {
+        return managed && options
+          ? linkedWork(
+              db,
+              shown.map(({ ref, workId }) => ({ ...ref, workId })),
+              managed,
+              options.linkedRepositories,
+            )
+          : undefined;
+      },
+      items(
+        start: number,
+        end: number,
+        managed: ReturnType<typeof publicationLinks> | undefined,
+      ) {
+        return shown
+          .slice(start, end)
+          .map(({ workId, ref, sourceChangedMs, sourceOpen }) =>
+            load(workId, ref, sourceChangedMs, sourceOpen, records, managed),
+          )
+          .filter((item) => item !== undefined);
+      },
+    };
+  }
+
   return {
+    prepareWorkItems,
     /** One item as work, while it belongs to one of these repositories. */
     workItem(
       workId: string,
@@ -725,25 +903,22 @@ export function workItemOperations(db: Queries, now: () => number) {
       limit: number,
       closedSinceMs?: number,
       search?: CandidateFilter,
+      options?: WorkListRead,
     ): WorkItems {
       return readQuery(() => {
-        const { matching, revision } = candidates(
+        const found = prepareWorkItems(
           repositoryIds,
+          limit,
           closedSinceMs,
           search,
+          options,
         );
-        const shown = matching.slice(0, limit);
-        if (!shown.length)
-          return { items: [], total: matching.length, revision };
-        const records = recordedWork(shown.map(({ workId }) => workId));
+        const managed = found.publications();
+        const links = found.links(managed);
         return {
-          items: shown
-            .map(({ workId, ref, sourceChangedMs, sourceOpen }) =>
-              load(workId, ref, sourceChangedMs, sourceOpen, records),
-            )
-            .filter((item) => item !== undefined),
-          total: matching.length,
-          revision,
+          ...found.fields,
+          ...(links ? { links } : {}),
+          items: found.items(0, found.count, managed),
         };
       });
     },

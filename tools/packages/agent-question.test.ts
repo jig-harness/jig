@@ -228,6 +228,7 @@ test.skipIf(isSkipped)(
             sources,
             dashboardOrigin: ORIGIN,
             dashboardApprovalHosts,
+            agentQuestions: true,
             authMode: "both",
             frontSecretFile,
           },

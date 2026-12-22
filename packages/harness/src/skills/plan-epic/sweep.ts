@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
  * `/jig:plan-epic sweep`. Reads every open epic of the tracker's scope
- * (`listOpenEpics`), snapshots each one the way `snapshot` does, lints it, and
+ * (`listOpenEpics`), snapshots them all (`fetchSnapshots`, many epics per
+ * request where the tracker allows it), lints each one, and
  * prints a ranked dry-run table of plan health: no plan, a stale stamp, lint
  * findings by severity. No writes: this only ranks.
  *
@@ -16,20 +17,12 @@ import { parseArgs } from "node:util";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import { EXIT, UsageError } from "./lib/exits.ts";
 import { runCli } from "./lib/failure.ts";
-import {
-  computeEpicHealth,
-  type EpicHealth,
-  formatSweepTable,
-  rankEpics,
-} from "./lib/sweep.ts";
+import { computeEpicHealth, formatSweepTable, rankEpics } from "./lib/sweep.ts";
 import { defaultRuntime, type Runtime } from "./lib/runtime.ts";
-import {
-  fetchSnapshot,
-  listOpenEpics,
-  ShapeError,
-} from "./lib/tracker-read.ts";
+import { fetchSnapshots } from "./lib/sweep-read.ts";
+import { listOpenEpics, ShapeError } from "./lib/tracker-read.ts";
 
-/** Bounds the whole per-epic read loop below, not one epic's own read. */
+/** Bounds every read of the epics together, not one request. */
 const SWEEP_FETCH_DEADLINE_MS = 15 * 60_000;
 
 export async function main(
@@ -62,26 +55,24 @@ export async function main(
   const age = maxAge ?? runtime.settings().maxPlanAgeDays;
   const nowMs = runtime.nowMs();
 
-  const identifiers = await listOpenEpics(tracker, ctx.settings, ctx.epicTypes);
-  const healths: EpicHealth[] = [];
-  // One epic's read is bounded on its own, but summed over every open epic
-  // that bound is not a sweep-wide one. Checked between iterations: this
-  // stops the sequence from STARTING more work past the deadline.
+  const epics = await listOpenEpics(tracker, ctx.settings, ctx.epicTypes);
+  // Each request has its own deadline; this one stops the sweep from
+  // starting another read once their sum has gone on too long, and the
+  // batched reads are given it so no page of theirs starts past it either.
   const deadline = currentMs() + SWEEP_FETCH_DEADLINE_MS;
-  for (const identifier of identifiers) {
-    if (currentMs() > deadline)
-      throw new ShapeError(
-        `sweep: reading past ${SWEEP_FETCH_DEADLINE_MS / 1000}s with ${healths.length}/${identifiers.length} epic(s) read; refusing to keep reading an unbounded sequence`,
-      );
-    const snap = await fetchSnapshot(tracker, identifier, { ...ctx, nowMs });
-    healths.push(
-      computeEpicHealth(snap, {
-        nowMs,
-        maxAgeDays: age,
-        scope: runtime.settings().scope,
-      }),
-    );
-  }
+  const bound = {
+    deadline,
+    tick: (): void => {
+      if (currentMs() > deadline)
+        throw new ShapeError(
+          `sweep: reading ${epics.length} epic(s) took longer than ${SWEEP_FETCH_DEADLINE_MS / 1000}s; refusing to keep reading an unbounded sequence`,
+        );
+    },
+  };
+  const { scope } = runtime.settings();
+  const healths = (
+    await fetchSnapshots(tracker, epics, { ...ctx, nowMs }, bound)
+  ).map((snap) => computeEpicHealth(snap, { nowMs, maxAgeDays: age, scope }));
   const ranked = rankEpics(healths);
   out(json ? formatJson(ranked) : formatSweepTable(ranked));
   return EXIT.ok;

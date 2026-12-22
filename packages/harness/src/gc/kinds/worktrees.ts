@@ -86,6 +86,7 @@ import { snapshotBaseHooks } from "./worktree-base-hooks.ts";
 import {
   managedCheckoutProof,
   ownedCheckoutProof,
+  whileOnDisk,
   withOrcaEvidence,
 } from "./worktree-owned-proof.ts";
 import { shellQuote } from "../../../../../plugin/shared/cli.ts";
@@ -780,6 +781,7 @@ export function worktreesKind(
   >();
   // Every path this inventory found a checkout in, for verifier exclusion.
   let excludedRoots: string[] = [];
+  const early = (resource: Resource) => proveEarly(orca, resource, repository);
   return {
     name: "worktrees",
     repository,
@@ -841,9 +843,7 @@ export function worktreesKind(
         checkout.agent,
       ]);
     },
-    prove: async (resource) => {
-      const early = proveEarly(orca, resource, repository);
-      if (early !== null) return early;
+    prove: whileOnDisk(early, async (resource) => {
       const resolved =
         policy === undefined ? await worktreePolicy(repository) : ok(policy);
       if (!resolved.ok)
@@ -887,7 +887,7 @@ export function worktreesKind(
       if (settled.identity !== null)
         proved.set(resource.id, { identity: settled.identity, content });
       return withHeldBranch(resource, settled.proof);
-    },
+    }),
     collect: async (resource) => {
       const settled =
         orca === undefined ? null : settledClaim(resource, repository);

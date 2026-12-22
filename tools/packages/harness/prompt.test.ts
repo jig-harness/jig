@@ -1,10 +1,12 @@
 // What an agent is told, and what is said of one that ended: how to work and
 // whose rules count, its order's files by whether they are due, and its
 // final-output diagnostic.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { lastWords } from "../../../packages/harness/src/last-words.ts";
 import { ORDER_KINDS } from "../../../packages/harness/src/orders.ts";
 import { orderPrompt } from "../../../packages/harness/src/prompt.ts";
@@ -22,12 +24,17 @@ const deadlineAtMs = Date.UTC(2026, 0, 2, 3, 4, 5);
 
 const MERGED = { mergeSha: "a".repeat(40), owedArms: ["tracker"] };
 
-const told = (kind: string, procedure = "do-item", places = {}): string =>
+const told = (
+  kind: string,
+  procedure = "do-item",
+  places = {},
+  endsAtMs = deadlineAtMs,
+): string =>
   orderPrompt(
     {
       kind,
       payload: {
-        execution: { procedure, deadlineAtMs },
+        execution: { procedure, deadlineAtMs: endsAtMs },
         ...(kind === "followup.execute" ? MERGED : {}),
       },
     } as unknown as Order,
@@ -173,11 +180,51 @@ describe("how an agent is told to work", () => {
     );
   });
 
-  test("the end of the time is named as a clock shows it", () => {
-    expect(told("ci.repair", "fix-ci")).toContain(
-      "stopped at 2026-01-02T03:04:05Z (UTC)",
-    );
+  test("the time is named as what is left, with a check and no clock time", () => {
+    setSystemTime(deadlineAtMs - 5_400_000);
+    try {
+      const prompt = told("ci.repair", "fix-ci");
+      expect(prompt).toContain(
+        "You are stopped 1 hour 30 minutes (5400 seconds) after your start",
+      );
+      expect(prompt).toContain(
+        `\`echo $(( ${deadlineAtMs / 1000} - $(date -u +%s) ))\` prints the seconds you have left`,
+      );
+      expect(prompt).not.toContain("2026-01-02");
+    } finally {
+      setSystemTime();
+    }
   });
+
+  test.skipIf(skipsOnWindows("git-bash", "a managed worker's shell is POSIX"))(
+    "the check of the time left prints seconds, and none once the time is up",
+    () => {
+      const endSec = deadlineAtMs / 1000;
+      // The end, what a pinned `date` answers, and what is left. An end within
+      // a second is still ahead when `date` first shows that second.
+      for (const [endsAtMs, dateSec, left] of [
+        [deadlineAtMs, endSec - 90, 90],
+        [deadlineAtMs, endSec, 0],
+        [deadlineAtMs, endSec + 5, -5],
+        [deadlineAtMs + 1, endSec, 1],
+        [deadlineAtMs + 999, endSec, 1],
+        [deadlineAtMs + 999, endSec + 1, 0],
+      ] as const) {
+        const prompt = told("ci.repair", "fix-ci", {}, endsAtMs);
+        const command = /`(echo \$\(\( [^`]+)`/.exec(prompt)?.[1];
+        const child = Bun.spawnSync(
+          [
+            "sh",
+            "-c",
+            `date() { [ "$*" = "-u +%s" ] && echo ${dateSec}; }\n${command}`,
+          ],
+          { stdout: "pipe", stderr: "pipe" },
+        );
+        expectSpawnExit(child, 0);
+        expect(child.stdout.toString()).toBe(`${left}\n`);
+      }
+    },
+  );
 });
 
 describe("the instructions of an order", () => {

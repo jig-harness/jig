@@ -895,6 +895,8 @@ agent, with a number of slots:
 | `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
 | `weight` | Relative share of eligible launches. When any runner names a weight, omitted weights count as 1. A weight of 0 holds the runner out, and at least one runner needs more. |
 | `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
+| `repositories` | Repositories this runner serves, each one of the host's `repositories`. Leave out to serve every one. It takes no pickup, repair round, review response or follow-up of another repository, even when it is the only free runner. |
+| `repositoryStages` | Kinds of work this runner serves in a repository, in place of `stages` there, for example `{"owner/name": ["repair"]}`. Each repository is one of the host's and of the runner's `repositories`. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
 A new attempt takes the next eligible runner by weight, or in list order when
@@ -931,7 +933,7 @@ journal records that it came from an outside consumer.
 **To choose the runner of one issue**, give the issue the label `runner:<name>`
 before you dispatch it. Then it waits for that runner. The host does not claim an
 issue that names two runners, one it does not have, or one held out by its stage,
-tier or weight.
+tier, weight or repositories.
 
 **A runner that cannot work is skipped**: one whose account has reached its
 limit, until the time the limit ends, and one whose sign-in failed, until the
@@ -1323,8 +1325,10 @@ a recorded approval if a dispatcher leaves the list.
 The viewer needs a human dashboard sign-in with `work.read` and
 `work.operate` scoped to the repository.
 
-The same list decides whether agents may ask a person. An agent that works on
-an issue can then end its attempt with a question. The Hub gives the try back,
+Set `"agentQuestions": true` in the Hub configuration and restart it to let
+agents on verified hosts ask a person. A question already waiting can still
+be answered with the switch off while the isolation proof holds. An agent that
+works on an issue can then end its attempt with a question. The Hub gives the try back,
 holds the issue and takes the answer from a person who may operate work in that
 repository; the next attempt gets the answer as data. After two questions in a
 row, or when the issue closes or its title or blockers change, no answer is

@@ -36,6 +36,7 @@ import type { TrackerScopeProbe } from "./scope-probe.ts";
 import type { TrackerAssignmentWindow } from "./assignment-window.ts";
 import type { TrackerAttachments } from "./attachment.ts";
 import type { TrackerBlockedFields } from "./blocked-port.ts";
+import type { TrackerEpicReads } from "./epic-port.ts";
 import type { TrackerFootprints } from "./footprint-port.ts";
 import type {
   FoundComment,
@@ -579,6 +580,7 @@ export interface Tracker
   extends TrackerAttachments,
     TrackerAssignmentWindow,
     TrackerBlockedFields,
+    TrackerEpicReads,
     TrackerFootprints,
     TrackerScopeProbe,
     TrackerVisibility {

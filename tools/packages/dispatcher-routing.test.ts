@@ -107,6 +107,56 @@ test("routing skips runners outside the stage or pickup tier and explains why", 
   ).toBeUndefined();
 });
 
+test("a runner limited to one repository takes no work of another, even when it alone is free", () => {
+  const seats = openSeats(
+    {
+      runners: [
+        runner("ours", { repositories: ["acme/app"] }),
+        runner("busy", { slots: 1 }),
+      ],
+      limit: 8,
+    },
+    () => true,
+    () => undefined,
+  );
+  expect(seats.take("busy", { stage: "pickup" })).toBeDefined();
+  for (const stage of ["pickup", "repair", "followup", "review"] as const)
+    expect(seats.take(undefined, { stage, repo: "acme/lib" })).toBeUndefined();
+  expect(seats.explain(undefined, { stage: "repair", repo: "acme/lib" })).toBe(
+    "No runner is available for repair because busy has no free slot, ours does not serve acme/lib.",
+  );
+  expect(
+    seats.take("ours", { stage: "pickup", repo: "acme/lib" }),
+  ).toBeUndefined();
+  expect(
+    seats.take(undefined, { stage: "repair", repo: "acme/app" })?.runner().name,
+  ).toBe("ours");
+});
+
+test("a runner's stages may differ by repository", () => {
+  const seats = openSeats(
+    {
+      runners: [
+        runner("mixed", {
+          stages: ["pickup", "repair"],
+          repositoryStages: { "acme/lib": ["repair"] },
+        }),
+      ],
+      limit: 8,
+    },
+    () => true,
+    () => undefined,
+  );
+  const on = (stage: "pickup" | "repair", repo: string) =>
+    seats.take(undefined, { stage, repo })?.runner().name;
+  expect(on("pickup", "acme/app")).toBe("mixed");
+  expect(on("repair", "acme/lib")).toBe("mixed");
+  expect(on("pickup", "acme/lib")).toBeUndefined();
+  expect(seats.explain(undefined, { stage: "pickup", repo: "acme/lib" })).toBe(
+    "No runner is available for pickup because mixed does not serve pickup in acme/lib.",
+  );
+});
+
 test("a stage cap frees a slot for a different stage and clears when the agent ends", () => {
   const seats = openSeats(
     { runners: [runner("frontier", { stageCaps: { repair: 2 } })], limit: 6 },
@@ -173,7 +223,7 @@ const hostOf = (runners: readonly object[]) =>
       manifestDigest: `sha256:${"a".repeat(64)}`,
       packageDigest: `sha256:${"a".repeat(64)}`,
     },
-    repositories: { "acme/app": "/srv/app" },
+    repositories: { "acme/app": "/srv/app", "acme/lib": "/srv/lib" },
     runners,
     git: "/usr/bin/git",
     gh: "/usr/bin/gh",
@@ -200,6 +250,19 @@ test.each([
   ["stageCaps", { stageCaps: { steward: 1 } }],
   ["repair", { stageCaps: { repair: 0 } }],
   ["repair", { stageCaps: { repair: 3 } }],
+  ["repositories", { repositories: [] }],
+  ["repositories", { repositories: ["acme/other"] }],
+  ["repositories", { repositories: ["acme/app", "acme/app"] }],
+  ["repositoryStages", { repositoryStages: {} }],
+  ["repositoryStages", { repositoryStages: { "acme/other": ["repair"] } }],
+  ["repositoryStages", { repositoryStages: { "acme/app": ["steward"] } }],
+  [
+    "repositoryStages",
+    {
+      repositories: ["acme/app"],
+      repositoryStages: { "acme/lib": ["repair"] },
+    },
+  ],
   ["reserve", { reserve: { weekly: 101 } }],
   ["monthly", { reserve: { monthly: 10 } }],
   ["quotaSource", { quotaSource: "profile" }],
@@ -213,6 +276,29 @@ test.each([
   ],
 ])("a wrong %s is refused at start by its name: %j", (name, fields) => {
   expect(() => hostOf([written(fields)])).toThrow(name);
+});
+
+test("a runner's repositories and their stages are read from the configuration", () => {
+  const [read] = hostOf([
+    written({
+      repositories: ["acme/app", "acme/lib"],
+      repositoryStages: { "acme/lib": ["repair", "followup"] },
+    }),
+  ]).runners;
+  expect(read).toMatchObject({
+    repositories: ["acme/app", "acme/lib"],
+    repositoryStages: { "acme/lib": ["repair", "followup"] },
+  });
+  expect(() =>
+    hostOf([
+      written({
+        kind: "antigravity",
+        model: "gemini-4-neon-high",
+        signIn: "/srv/jig/antigravity",
+        repositoryStages: { "acme/lib": ["repair"] },
+      }),
+    ]),
+  ).toThrow("repositoryStages");
 });
 
 test("a host whose runners all have weight 0 is refused, for it would take nothing", () => {
