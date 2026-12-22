@@ -22,6 +22,8 @@ interface StoredProposal {
   readonly publicationPreview?: PublicationPreview;
   readonly decision?: PublicationDecision;
   readonly roundComparisonMoved?: true;
+  /** Failed checks that the round's agent found outside the pull request's change. */
+  readonly unrelatedChecks?: readonly string[];
   /** What the attempt asked a person when it ended. */
   readonly question?: StoredQuestion;
 }

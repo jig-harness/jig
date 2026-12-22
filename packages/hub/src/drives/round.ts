@@ -1,11 +1,14 @@
 // Scope: whether a pull request that the Hub looks after gets another round of
 // repair, and what that one round answers. The facts come from one moment of
 // the database, so the offer and the claim can each decide it again.
+import { checkProvider } from "../core/check-provider.ts";
 import {
   headChecks,
+  isSameCheck,
   type PullCheck,
   type PullReadinessFacts,
   type ReviewPoint,
+  supersedes,
 } from "../core/pull-readiness.ts";
 
 /** After this many rounds that resolve a conflict, or this many that answer a
@@ -28,7 +31,11 @@ export interface DriveRound {
   readonly baseSha: string;
   readonly baseBranch?: string;
   readonly points: readonly ReviewPoint[];
-  readonly checks: readonly Pick<PullCheck, "id" | "name" | "app">[];
+  /** With when each began: a retried commit status keeps its ID. */
+  readonly checks: readonly Pick<
+    PullCheck,
+    "id" | "name" | "app" | "startedAtMs"
+  >[];
 }
 
 export interface RoundFacts {
@@ -50,8 +57,19 @@ export interface RoundFacts {
   readonly readiness?: PullReadinessFacts;
   /** The highest revision of each point that a reply of Jig's answers. */
   readonly answered: ReadonlyMap<string, number>;
-  /** What each earlier round was bound to, oldest first. */
-  readonly rounds: readonly Pick<DriveRound, "task" | "headSha" | "baseSha">[];
+  /** The failed checks of the base commit's newest completed run that the Hub
+   * observed, each with the provider that ran it. They count only where the
+   * read of the pull request shows no completed run on the base. */
+  readonly baseFailedChecks?: readonly {
+    readonly provider: string;
+    readonly name: string;
+  }[];
+  /** What each earlier round was bound to, oldest first, and the failed
+   * checks its agent found outside the change. */
+  readonly rounds: readonly (Pick<DriveRound, "task" | "headSha" | "baseSha"> &
+    Partial<Pick<DriveRound, "checks">> & {
+      readonly unrelatedChecks?: readonly string[];
+    })[];
 }
 
 export type RoundWait =
@@ -61,7 +79,9 @@ export type RoundWait =
   | "checks"
   | "reviewer"
   | "comparison-refused"
-  | "earlier-line";
+  | "earlier-line"
+  | "base-red"
+  | "unrelated-check";
 export type RoundDecision =
   /** Nothing asks for a round, or nobody may start one. */
   | { readonly kind: "none" }
@@ -121,6 +141,54 @@ const failedChecks = ({
     (check) => check.status === "failed" && !reviewers.includes(check),
   );
 
+/** Whether an earlier round's agent found this very run on the head outside the
+ * change. A retry is judged again: a check run then has a new ID, and a commit
+ * status, which keeps its ID, a new time. */
+const isDeclared = (
+  { pull, rounds }: RoundFacts,
+  { id, name, app, startedAtMs }: PullCheck,
+): boolean =>
+  rounds.some(
+    ({ headSha, checks = [], unrelatedChecks = [] }) =>
+      headSha === pull.headSha &&
+      checks.some(
+        (check) =>
+          check.id === id &&
+          check.name === name &&
+          check.app === app &&
+          check.startedAtMs === startedAtMs,
+      ) &&
+      // When apps share a name, suppress the group only if every entry was named.
+      unrelatedChecks.filter((named) => named === name).length >=
+        checks.filter((check) => check.name === name).length,
+  );
+
+/** Whether the check also fails on the base. Only the same name from the same
+ * app counts, so a check that may be another one stays for a round. */
+function isRedOnBase(
+  { readiness, baseFailedChecks = [] }: RoundFacts,
+  check: PullCheck,
+): boolean {
+  if (readiness?.baseChecks === null) return false;
+  const runs = readiness?.baseChecks?.filter((base) =>
+    isSameCheck(base, check),
+  );
+  const completed = runs?.filter(({ status }) => status !== "pending") ?? [];
+  if (completed.length)
+    return completed
+      .filter((run) => !completed.some((other) => supersedes(other, run)))
+      .every(({ status }) => status === "failed");
+  if (runs?.length === 0) return false;
+  // An observation names no app for a custom provider.
+  const provider = checkProvider(check.app);
+  return (
+    provider !== "custom" &&
+    baseFailedChecks.some(
+      (base) => base.name === check.name && base.provider === provider,
+    )
+  );
+}
+
 /** How many of these rounds do the same kind of work as `task`. A busy base
  * then cannot use up the rounds that a review still needs. */
 export const roundsLike = (
@@ -159,6 +227,56 @@ function occupied({
   return elsewhere ? "earlier-line" : undefined;
 }
 
+/** A round that resolves the conflict, unless the rounds for it are used up. */
+function conflictRound(facts: RoundFacts): RoundDecision {
+  const limit = limitOf(facts, "conflict.resolve");
+  return limit
+    ? { kind: "person", reason: limit }
+    : {
+        kind: "round",
+        round: {
+          task: "conflict.resolve",
+          ...facts.pull,
+          points: [],
+          checks: [],
+        },
+      };
+}
+
+/** The points that no reply of Jig's answers at their revision yet. */
+const openPoints = (
+  points: readonly ReviewPoint[],
+  answered: RoundFacts["answered"],
+) =>
+  points
+    .filter(({ id, revision }) => revision > (answered.get(id) ?? 0))
+    .slice(0, MAX_POINTS);
+
+/** The failed checks that a round can repair, leaving out those red on the
+ * base and the runs declared outside the change, and why a round waits when
+ * none is left. */
+function repairableChecks(
+  facts: RoundFacts,
+  failed: readonly PullCheck[],
+  repairOnly: boolean,
+): { readonly checks: DriveRound["checks"]; readonly excluded: RoundWait } {
+  const excluded = (check: PullCheck) =>
+    isRedOnBase(facts, check) || isDeclared(facts, check);
+  return {
+    checks: (repairOnly ? failed.filter((check) => !excluded(check)) : failed)
+      .slice(0, MAX_CHECKS)
+      .map(({ id, name, app, startedAtMs }) => ({
+        id,
+        name,
+        app,
+        startedAtMs,
+      })),
+    excluded: failed.some((check) => isRedOnBase(facts, check))
+      ? "base-red"
+      : "unrelated-check",
+  };
+}
+
 export function nextRound(facts: RoundFacts): RoundDecision {
   const { isOpen, held, readiness, answered } = facts;
   if (!isOpen || held) return NONE;
@@ -168,31 +286,17 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   if (!readiness?.policy) return { kind: "wait", reason: "evidence" };
   // The forge runs no checks for a pull request that it cannot merge, so this
   // comes first and waits for none.
-  if (readiness.mergeable === "CONFLICTING") {
-    const limit = limitOf(facts, "conflict.resolve");
-    return limit
-      ? { kind: "person", reason: limit }
-      : {
-          kind: "round",
-          round: {
-            task: "conflict.resolve",
-            ...facts.pull,
-            points: [],
-            checks: [],
-          },
-        };
-  }
+  if (readiness.mergeable === "CONFLICTING") return conflictRound(facts);
   const head = headChecks(readiness);
   if (!readiness.points || !head) return { kind: "wait", reason: "evidence" };
-  const points = readiness.points
-    .filter(({ id, revision }) => revision > (answered.get(id) ?? 0))
-    .slice(0, MAX_POINTS);
-  const checks = failedChecks(head)
-    .slice(0, MAX_CHECKS)
-    .map(({ id, name, app }) => ({ id, name, app }));
-  if (!points.length && !checks.length) return NONE;
+  const points = openPoints(readiness.points, answered);
+  const failed = failedChecks(head);
+  if (!points.length && !failed.length) return NONE;
   const reason = unfinished(head, facts.isDraft);
   if (reason) return { kind: "wait", reason };
+  const { checks, excluded } = repairableChecks(facts, failed, !points.length);
+  if (!points.length && !checks.length)
+    return { kind: "wait", reason: excluded };
   const task = points.length ? "review.respond" : "ci.repair";
   const limit = limitOf(facts, task);
   if (limit) return { kind: "person", reason: limit };

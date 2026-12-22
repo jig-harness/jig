@@ -24,6 +24,10 @@ import {
   type RunResult,
 } from "../../../../../plugin/shared/proc.ts";
 import { onlyUnrelatedMountWarnings } from "../../shared/lsof-mounts.ts";
+import {
+  setAsideHolder,
+  type AsyncProbeRun,
+} from "../../shared/process-cwd.ts";
 import { gcGit as git, gitEnvironment, refStore } from "../git.ts";
 import type { WorktreeRequest } from "./worktree-evidence.ts";
 import { unlessVanished } from "../vanished.ts";
@@ -477,6 +481,21 @@ export function holderReading(
   );
 }
 
+/** Runs one command of the working-directory probe for gc; a run cut short is no listing. */
+const cwdProbe: AsyncProbeRun = async (argv, cwd, timeoutSec = 30) => {
+  const done = await run(argv, {
+    timeoutSec,
+    env: gitEnvironment(),
+    ...(cwd === undefined ? {} : { cwd }),
+  });
+  const cut = done.signal !== undefined || done.bufferExceeded;
+  return {
+    status: cut ? -1 : done.code,
+    stdout: done.stdout,
+    stderr: done.stderr,
+  };
+};
+
 /**
  * The processes holding `path`: `lsof +D` lists them, and an idle Orca login
  * shell (`excusedShells`) whose only hold is its working directory holds nothing
@@ -485,6 +504,10 @@ export function holderReading(
  * that report still find only the same idle shells. With no configured Orca
  * command, no readable process table or no usable report, every listed
  * process stays a holder.
+ *
+ * `lsof` passes over a process it cannot read, so its "not held" stands only
+ * when no container process whose working directory is hidden mounts the
+ * worktree, and none is left that cannot be told from one (`setAsideHolder`).
  */
 export async function holderOf(
   path: string,
@@ -498,22 +521,31 @@ export async function holderOf(
       env: gitEnvironment(),
     });
   const result = await list();
-  const resolve = () => {
+  const resolve = (): string | null => {
     const resolved = attempt("unreadable", "Cannot resolve the worktree", () =>
       realpathSync.native(path),
     );
     return resolved.ok ? resolved.value : null;
   };
-  const reading = holderReading(result, resolve, path);
-  if (reading.held !== true) return reading;
-  const excused = await excusedShells(
-    path,
-    orca,
-    { result, resolve, list },
-    timeoutSec,
-  );
-  if (excused === null) return reading;
-  return holderReading(excused.again, resolve, path, excused.idle);
+  let reading = holderReading(result, resolve, path);
+  if (reading.held === true) {
+    const excused = await excusedShells(
+      path,
+      orca,
+      { result, resolve, list },
+      timeoutSec,
+    );
+    if (excused === null) return reading;
+    reading = holderReading(excused.again, resolve, path, excused.idle);
+  }
+  if (reading.held !== false) return reading;
+  const resolved = resolve();
+  if (resolved === null)
+    return { held: null, unknown: "the worktree path could not be resolved" };
+  const hidden = await setAsideHolder(cwdProbe, [path, resolved], {
+    deadlineMs: seconds * 1000,
+  });
+  return hidden === null ? reading : { held: null, unknown: hidden };
 }
 
 /**

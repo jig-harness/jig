@@ -169,6 +169,9 @@ export function proposalResult(
     ...(proposal.learningSignals
       ? { learningSignals: proposal.learningSignals }
       : {}),
+    ...("unrelatedChecks" in proposal && proposal.unrelatedChecks
+      ? { unrelatedChecks: proposal.unrelatedChecks }
+      : {}),
     summary: proposal.summary,
     completedAtMs: prepared.preparedAtMs,
   };
@@ -217,9 +220,19 @@ export function hubResults(client: HubClient, signer: () => HostSigner) {
   };
 }
 
-/** The same report for Hubs before a part of it: without the newer counts, and
- * without where the run took place. */
+/** The same report for Hubs before a part of it: without the failed checks
+ * found outside the change, without the newer counts, and without where the
+ * run took place. */
 function olderForms(
+  payload: WorkResultRequest["payload"],
+): WorkResultRequest["payload"][] {
+  if (!("unrelatedChecks" in payload) || !payload.unrelatedChecks)
+    return countsAndPlace(payload);
+  const { unrelatedChecks: _, ...known } = payload;
+  return [known, ...countsAndPlace(known)];
+}
+
+function countsAndPlace(
   payload: WorkResultRequest["payload"],
 ): WorkResultRequest["payload"][] {
   const { usage, ...rest } = payload;
@@ -258,9 +271,10 @@ function summaryOf(
   claim: PublicationClaim,
   end: Exclude<Ended, Asked>,
 ): string {
-  const written = (end.written ?? []).map(({ action, url }) =>
-    url ? `${WROTE[action]} ${url}` : WROTE[action],
-  );
+  const written = (end.written ?? []).map(({ action, url, parkedIn }) => {
+    const what = parkedIn ? `Left open in ${parkedIn}` : WROTE[action];
+    return url ? `${what} ${url}` : what;
+  });
   if (end.state !== "published")
     return [...written, end.reason].join("\n").slice(0, 1_024);
   const { pullRequest, undone, leftOut = [] } = end;

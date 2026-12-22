@@ -148,6 +148,10 @@ const hostWaits: Readonly<Record<string, string>> = {
     "The repository or a branch rule doesn’t allow the merge method in .config/jig.yaml. Change one of them.",
   "no-method":
     "Neither a merge commit nor a squash is allowed here, by the repository’s settings or by a branch rule on GitHub. Allow one of them.",
+  "issue-unread":
+    "The host could not read the issues that this merge would close. Check that its publisher sign-in may read issues.",
+  "operator-steps":
+    "Merging would close an issue that may still owe a step outside the code. Say `Refs` in place of `Closes` for it in the pull request and its commits, or finish the step.",
 };
 
 export function hostWaitText({

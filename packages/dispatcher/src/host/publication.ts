@@ -40,6 +40,7 @@ import {
   type ReleaseReason,
 } from "./hub.ts";
 import { pause } from "./lease.ts";
+import { askOpsCheck } from "./ops-check.ts";
 import {
   claimLinearIssue,
   observeLinearClaim,
@@ -72,6 +73,7 @@ type Effects = Pick<
   | "ledger"
   | "finish"
   | "asked"
+  | "refused"
   | "measure"
   | "refuses"
   | "conflictRefusal"
@@ -128,13 +130,23 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
   );
 }
 
-/** Why an answer holds no change to publish. */
-const whyNothing = (
+/** How an attempt ends whose answer holds no change to publish. A Linear issue
+ * whose agent refused it waits for a person at the Hub. */
+function endOf(
+  { workId, round, followup }: PublicationClaim,
   answer: Exclude<Finished["answer"], { kind: "proposed" | "asked" }>,
-) =>
-  answer.kind === "refused"
-    ? `${answer.code}: ${answer.reason}`
-    : "The harness ended without an answer";
+) {
+  if (answer.kind === "ended")
+    return {
+      state: "failed",
+      reason: "The harness ended without an answer",
+    } as const;
+  const isLinearPickup = !round && !followup && parseLinearWorkId(workId);
+  return {
+    state: isLinearPickup ? "person" : "failed",
+    reason: `${answer.code}: ${answer.reason}`,
+  } as const;
+}
 
 /** Throws when the publisher's settings or its token cannot be used, because
  * work that nobody can publish is better not started. */
@@ -205,18 +217,25 @@ export function hostEffects(
     effects: {
       /** While the hub takes the agent for running, it admits nothing else of
        * the attempt. It may have been away when the agent ended. */
-      async perform(lease, effect, handOver, beforeHandOver) {
+      async perform(lease, effect, handOver, beforeHandOver, beforeReserve) {
         const heard = () =>
           ledger
             .history(lease.workId, lease.attempt)
             .every(({ slot, reported }) => slot !== "launch" || reported);
         if (!heard()) await recover();
         return heard()
-          ? await ledger.perform(lease, effect, handOver, beforeHandOver)
+          ? await ledger.perform(
+              lease,
+              effect,
+              handOver,
+              beforeHandOver,
+              beforeReserve,
+            )
           : { state: "not-started", code: "hub-unreachable", reported: false };
       },
     },
     report,
+    askOpsCheck: askOpsCheck(config),
     dashboardDecision: (prepared) => decisions.get(keyOf(prepared)),
     now,
     sleep,
@@ -272,18 +291,22 @@ export function hostEffects(
             );
           }
         },
-        async undoClaim(grant, record, ended, why) {
+        async undoClaim(grant, record, ended, refusedHolds, liveHolds) {
           const { workId, attempt } = grant;
           const tries = ledger.history(workId, attempt);
           const written = writtenClaim(record, tries);
-          if (written.revision === undefined || workerMayHaveStarted(tries))
+          if (
+            written.revision === undefined ||
+            (!refusedHolds && workerMayHaveStarted(tries))
+          )
             return;
           const left = await undoLinearClaim(
             settings,
             grant,
             written,
             ended,
-            why,
+            refusedHolds,
+            liveHolds,
           );
           log(left ? "claim-left" : "claim-undone", {
             workId,
@@ -431,6 +454,33 @@ export function hostEffects(
       const claim = claimOf(held);
       if (claim) publisher.questions.keep(claim, question);
     },
+    async refused(held, refused, signal) {
+      const claim = claimOf(held);
+      if (!claim) return false;
+      const { workId, attempt, leaseId } = claim;
+      const measured = measuredIn(join(config.attempts, leaseId), held.grant);
+      try {
+        const ended = await publisher.fail(
+          { claim, signal, measured },
+          endOf(claim, { kind: "refused", ...refused }),
+        );
+        if (ended) log("finished", { workId, attempt, ...ended });
+        return true;
+      } catch (error) {
+        // The earlier process told the Hub, in words of its own.
+        if (error instanceof HubRefusal && error.code === "key-reused")
+          return true;
+        // Thrown on, it would end every process that finds the slot.
+        if (
+          !(error instanceof HubRefusal) ||
+          isDisowned(error) ||
+          mayAnswerLater(error)
+        )
+          throw error;
+        log("unpublished", { workId, attempt, reason: error.code });
+        return false;
+      }
+    },
     async finish(finished) {
       const claim = claimOf(finished);
       if (!claim) return;
@@ -471,7 +521,7 @@ export function hostEffects(
               ...(leaseWake ? { leaseWake } : {}),
               signal,
             })
-          : await publisher.fail(told, whyNothing(answer));
+          : await publisher.fail(told, endOf(claim, answer));
       if (ended?.state === "published")
         rmSync(files, { recursive: true, force: true });
       else if (answer.kind === "proposed")

@@ -76,6 +76,7 @@ import {
   readReadiness,
   reviewEvidence,
   reviewPoints,
+  sameAcrossPages,
 } from "./github-readiness.ts";
 import { createReviewPermissionCache } from "./github-review-permission.ts";
 import type {
@@ -289,13 +290,8 @@ class PullRead {
   #compareReadiness(pull: Json, policy: unknown): boolean {
     if (comparisonMoved(pull)) return false;
     const readiness = readReadiness(pull, policy);
-    const {
-      threadsComplete: _threadsComplete,
-      fingerprint: _fingerprint,
-      ...sameAcrossPages
-    } = readiness;
     const snapshot = JSON.stringify([
-      sameAcrossPages,
+      sameAcrossPages(readiness),
       pull.isDraft,
       pull.state,
       pull.reviewDecision,

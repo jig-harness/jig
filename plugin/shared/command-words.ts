@@ -4,7 +4,7 @@
  * inside one, and no shell runs it, so the same setting behaves alike on
  * every operating system and nothing in it is expanded or substituted.
  */
-import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
+import { failed, ok, type Outcome } from "./outcome.ts";
 
 /**
  * The words of `line`, or why it has none to give: an unclosed quote. The

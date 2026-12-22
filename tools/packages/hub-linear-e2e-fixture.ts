@@ -252,8 +252,8 @@ export function startStandInLinearServer(
       assignee: found.assignee,
       parent: null,
       labels: {
-        nodes: found.labels.map((name) => ({ name })),
-        pageInfo: { hasNextPage: false },
+        nodes: found.labels.slice(0, 64).map((name) => ({ name })),
+        pageInfo: { hasNextPage: found.labels.length > 64 },
       },
       comments: pagedComments(found.comments, commentAfter),
       attachments: {

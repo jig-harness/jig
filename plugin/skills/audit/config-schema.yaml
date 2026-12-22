@@ -1811,7 +1811,7 @@ fields:
 
   plan_epic.ops_check_command:
     type: any
-    read_by: [plan-epic]
+    read_by: [plan-epic, do-item, work-batch, followup, dispatch]
     since: 0.394.0
   plan_epic.max_plan_age_days:
     type: number

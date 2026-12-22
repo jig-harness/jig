@@ -21,13 +21,13 @@ import {
   ORIGIN,
   signedBy,
 } from "./hub-enrollment-fixture.ts";
+import { CLOSES_NOTHING } from "./hub-merge-fixture.ts";
 import { terms } from "./hub-viewer-requests.ts";
 import { keepPull, openWork, PULL } from "./hub-work-fixture.ts";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
 const MERGED = "c".repeat(40);
-const EMPTY = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
 const RAW = {
   number: 7,
   state: "OPEN",
@@ -36,8 +36,7 @@ const RAW = {
   isDraft: false,
   mergeable: "MERGEABLE",
   mergeStateStatus: "CLEAN",
-  labels: EMPTY,
-  reviewThreads: { ...EMPTY, totalCount: 0 },
+  ...CLOSES_NOTHING,
   baseRef: { target: { oid: BASE } },
   headRef: { target: { oid: HEAD, statusCheckRollup: null } },
 };

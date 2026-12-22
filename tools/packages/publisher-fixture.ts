@@ -118,6 +118,7 @@ interface TrackerIssue {
   readonly body: string;
   state: "open" | "closed";
   state_reason?: string;
+  labels?: { name: string }[];
   readonly created_at: string;
   updated_at: string;
 }
@@ -150,6 +151,7 @@ function scriptedForge(headOf: (branch: string) => string) {
     reviewThread: undefined as string | undefined,
     threadReplies: [] as string[],
     threadResolved: false,
+    refuseLabelRemoval: false,
   };
   const listed = (pull: Pull) => ({
     number: pull.number,
@@ -216,6 +218,37 @@ function scriptedForge(headOf: (branch: string) => string) {
         },
       },
     });
+  }
+
+  async function handleLabels(
+    request: Request,
+    pathname: string,
+  ): Promise<Response | undefined> {
+    const labels = /\/issues\/(\d+)\/labels(?:\/(.+))?$/.exec(pathname);
+    const labelled = script.issues.find(
+      ({ number }) => number === Number(labels?.[1]),
+    );
+    if (!labels || !labelled) return undefined;
+    const removed = decodeURIComponent(labels[2] ?? "");
+    if (request.method === "DELETE" && script.refuseLabelRemoval)
+      return Response.json({}, { status: 503 });
+    const added =
+      request.method === "POST"
+        ? ((await request.json()) as { labels: string[] }).labels
+        : [];
+    labelled.labels = [
+      ...(labelled.labels ?? []).filter(({ name }) => name !== removed),
+      ...added
+        .filter(
+          (name) =>
+            !(labelled.labels ?? []).some((label) => label.name === name),
+        )
+        .map((name) => ({ name })),
+    ];
+    labelled.updated_at = nextIso();
+    return request.method === "DELETE"
+      ? new Response(null, { status: 204 })
+      : Response.json(labelled.labels);
   }
 
   async function handleIssues(
@@ -312,6 +345,7 @@ function scriptedForge(headOf: (branch: string) => string) {
           default_branch: script.defaultBranch,
         });
       const handled =
+        (await handleLabels(request, pathname)) ??
         (await handleIssues(request, pathname)) ??
         handlePullFiles(request, pathname, searchParams);
       if (handled) return handled;
@@ -402,6 +436,7 @@ function ledger(file: string, observer: () => Publisher) {
     effect,
     handOver,
     beforeHandOver,
+    beforeReserve,
   ): Promise<EffectOutcome> => {
     const { effectKind: kind } = effect;
     const slot = slotOf(effect);
@@ -431,6 +466,7 @@ function ledger(file: string, observer: () => Publisher) {
         proof: object;
         reported: boolean;
       };
+    await beforeReserve?.();
     script.beforeHandOver?.();
     await beforeHandOver?.();
     script.effects.push(effect);
@@ -475,6 +511,7 @@ export interface Changes {
   readonly forge?: PublisherOptions["settings"]["forge"];
   readonly report?: PublisherOptions["report"];
   readonly dashboardDecision?: PublisherOptions["dashboardDecision"];
+  readonly askOpsCheck?: PublisherOptions["askOpsCheck"];
 }
 
 /** One host with one attempt that has ended its work. */
@@ -659,6 +696,7 @@ export function publisherScratch() {
       forge,
       report,
       dashboardDecision,
+      askOpsCheck,
     }: Changes = {}) {
       publisher = createPublisher({
         instanceId: "hub",
@@ -666,6 +704,7 @@ export function publisherScratch() {
         settings: { ...settings(changed), ...(forge ? { forge } : {}) },
         effects,
         ...(dashboardDecision ? { dashboardDecision } : {}),
+        ...(askOpsCheck ? { askOpsCheck } : {}),
         report:
           report ??
           ((result) => {

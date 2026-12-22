@@ -345,14 +345,14 @@
       "name": "plan_epic.ops_check_command",
       "setting": "plan_epic.ops_check_command",
       "exit": null,
-      "runBy": "plan-epic",
+      "runBy": "plan-epic, do-item, work-batch, followup, dispatch",
       "shell": false,
-      "given": "A command line split into words, or a list of words, run without a shell, with the key of the epic's child (the issue waiting on an operator step) appended as its one argument. Nothing on standard input.",
-      "answers": "Exit 0 and one JSON line on standard output, `{\"complete\": true|false, \"evidence\": \"<text>\"}`, at most 64 KiB. Only `complete: true` with evidence lets the planner propose the child's closure, as a row that needs approval; `false`, an empty or malformed line, a non-zero exit or a run past its deadline keeps the child open and is reported. Without the command, the planner never closes such a child.",
+      "given": "A command line split into words, or a list of words, run without a shell, with the key of the issue (an epic's child waiting on an operator step, or a merged issue about to close) appended as its one argument. Nothing on standard input. The hosted Hub's dispatcher runs it in a checkout of the managed base branch prepared by `workspace.setup`, isolated: without a network, a token or the git directory.",
+      "answers": "Exit 0 and one JSON line on standard output, `{\"complete\": true|false, \"evidence\": \"<text>\"}`, at most 64 KiB. Only `complete: true` with evidence lets the planner propose the child's closure, as a row that needs approval; `false`, an empty or malformed line, a non-zero exit or a run past its deadline keeps the child open and is reported. Without the command, the planner never closes such a child. For a proposed post-merge close, the same answer permits closure. A refused close leaves the issue open. An agent can request parking directly when it finds an owed step. Without the command, the manual-operations label and operator checklist govern a proposed close. The Hub publishes the status and discards raw command evidence and diagnostics.",
       "commandStore": false,
       "deadlineSec": 60,
       "deadlineChangedBy": "fixed",
-      "meaning": "Says whether the operator step a child is waiting on is complete, so the planner may propose closing it."
+      "meaning": "Says whether an issue's operator steps are complete, so that the planner may propose closing a waiting child and a merged issue may close."
     },
     {
       "kind": "command",

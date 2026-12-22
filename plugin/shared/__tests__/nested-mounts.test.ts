@@ -1,0 +1,369 @@
+/**
+ * nested-mounts.ts through the probes that ask it: a process of a nested PID
+ * namespace whose working directory is hidden leaves a tree without an answer
+ * only when its mounts show that tree.
+ */
+import { describe, expect, test } from "bun:test";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  mountsArgv,
+  nestedAnswer,
+  readNestedMounts,
+} from "../../../packages/harness/src/shared/nested-mounts.ts";
+import {
+  cwdHolders,
+  holdersIn,
+  scanCwds,
+  setAsideHolder,
+  type ProbeRun,
+} from "../../../packages/harness/src/shared/process-cwd.ts";
+import type { RunResult } from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
+
+const TOP = "/home/dev/trees/app";
+const result = (status: number, stdout: string, stderr = ""): RunResult => ({
+  status,
+  stdout,
+  stderr,
+});
+
+/** The host: `/home` on a device of its own, and a file system mounted inside the tree. */
+const HOST = [
+  "20 1 8:1 / /",
+  "21 20 8:2 / /home",
+  "22 21 8:3 /caches/app /home/dev/trees/app/cache",
+];
+/** A container's own root and a file its runtime binds from the host. */
+const CONTAINER = [
+  "90 80 0:50 / /",
+  "91 90 8:1 /var/lib/runtime/1/hosts /etc/hosts",
+];
+const UNREADABLE = "unreadable";
+
+interface Host {
+  /** Each hidden process's mounts, or that they cannot be read. */
+  mounts: Record<string, string[] | typeof UNREADABLE>;
+  own?: string[];
+  capPrm?: string;
+  /** What resolving the tree's symbolic links answers; itself when absent. */
+  resolved?: RunResult;
+}
+
+/** A host where process 2 works elsewhere and every process of `mounts` is a container's with its directory hidden. */
+function hostRun(host: Host): ProbeRun {
+  const pids = Object.keys(host.mounts);
+  const section = (lines: string[] | typeof UNREADABLE) =>
+    lines === UNREADABLE
+      ? "==rc:2==\n"
+      : `${lines.map((line) => `${line}\n`).join("")}==rc:0==\n`;
+  return (argv) => {
+    if (argv.length === 3)
+      return result(
+        1,
+        "/proc/2\t/srv\n",
+        pids
+          .map((pid) => `find: '/proc/${pid}/cwd': Permission denied\n`)
+          .join(""),
+      );
+    if (argv[3] === "resolve")
+      return host.resolved ?? result(0, `${argv[4]}\n`);
+    if (argv[3] === "mounts")
+      return result(
+        0,
+        `==self==\n${section(host.own ?? HOST)}${argv
+          .slice(4)
+          .map((pid) => `==pid:${pid}==\n${section(host.mounts[pid] ?? [])}`)
+          .join("")}`,
+      );
+    return result(
+      0,
+      `==self==\nNStgid:\t9\n==rc:0==\n${argv
+        .slice(4)
+        .map(
+          (pid) =>
+            `==pid:${pid}==\nNStgid:\t${pid}\t1\nCapPrm:\t${host.capPrm ?? "0000000000000000"}\n==rc:0==\n`,
+        )
+        .join("")}`,
+    );
+  };
+}
+
+/** What the one-tree probe, the shared scan and gc's question each answer for `top`. */
+async function answers(host: Host, top = TOP) {
+  const run = hostRun(host);
+  const later = async (argv: string[], cwd?: string) => run(argv, cwd);
+  const scan = await scanCwds(later, {}, "linux");
+  const hidden = await setAsideHolder(later, [top], {}, "linux");
+  return [
+    cwdHolders(run, top, "linux"),
+    holdersIn(scan, top, top),
+    hidden === null ? { pids: [] } : { unknown: hidden },
+  ];
+}
+const FREE = Array(3).fill({ pids: [] });
+const mayHold = (pid: string, top = TOP) =>
+  Array(3).fill({
+    unknown: `process ${pid} runs in a nested PID namespace that mounts ${top}, a directory holding it or one inside it, and its working directory cannot be read`,
+  });
+
+describe("a hidden process of a nested PID namespace", () => {
+  test.each([
+    ["the tree at the same path", `92 90 8:2 /dev/trees/app ${TOP}`],
+    ["the tree at another path", "92 90 8:2 /dev/trees/app /workspace"],
+    ["a directory holding the tree", "92 90 8:2 /dev /mnt"],
+    ["the tree's whole file system", "92 90 8:2 / /mnt"],
+    ["a directory inside the tree", "92 90 8:2 /dev/trees/app/src /src"],
+    ["a file system mounted in the tree", "92 90 8:3 /caches /cache"],
+  ])("may hold a tree when it mounts %s", async (_label, mount) => {
+    const mounts = { "41": CONTAINER, "42": [...CONTAINER, mount] };
+    expect(await answers({ mounts })).toEqual(mayHold("42"));
+  });
+
+  test.each([
+    ["nothing of the host's trees", []],
+    ["another tree", ["92 90 8:2 /dev/trees/app-2 /workspace"]],
+    ["the same directory of another device", ["92 90 8:9 /dev/trees/app /w"]],
+    ["another tree at this one's path", [`92 90 8:2 /dev/trees/b ${TOP}`]],
+  ])("leaves the answer complete when it mounts %s", async (_label, more) => {
+    expect(
+      await answers({ mounts: { "42": [...CONTAINER, ...more] } }),
+    ).toEqual(FREE);
+  });
+
+  test("is judged by its mounts even when it holds privileges", async () => {
+    const mounts = { "42": ["92 90 8:2 /dev/trees/app /workspace"] };
+    expect(await answers({ mounts, capPrm: "0000000000000400" })).toEqual(
+      mayHold("42"),
+    );
+  });
+
+  test("leaves every tree without an answer when its mounts cannot be read", async () => {
+    expect(await answers({ mounts: { "42": UNREADABLE } })).toEqual(
+      Array(3).fill({
+        unknown: "process 42's working directory and mounts cannot be read",
+      }),
+    );
+  });
+
+  test("lists no mount when confined to a directory that is none, and is set aside", async () => {
+    expect(await answers({ mounts: { "42": [] } })).toEqual(FREE);
+  });
+
+  test("a mount laid over an ancestor directory is the one the tree is on", async () => {
+    // `/home/dev` was mounted first and `/home` over it, so only the latter shows.
+    const own = ["20 1 8:1 / /", "21 20 8:4 / /home/dev", "22 20 8:2 / /home"];
+    const on = (device: string, root: string) => ({
+      own,
+      mounts: { "42": [`92 90 ${device} ${root} /workspace`] },
+    });
+    expect(await answers(on("8:2", "/dev/trees/app"))).toEqual(mayHold("42"));
+    expect(await answers(on("8:4", "/trees/app"))).toEqual(FREE);
+  });
+
+  test("a mounted name with a space is compared unescaped", async () => {
+    const mounts = { "42": ["92 90 8:2 /dev/my\\040app /workspace"] };
+    const top = "/home/dev/my app";
+    expect(await answers({ mounts }, top)).toEqual(mayHold("42", top));
+  });
+});
+
+describe("a tree reached through a symbolic link", () => {
+  const mounts = { "42": ["92 90 8:2 /dev/trees/app /workspace"] };
+  test("is compared as resolved on the host", () => {
+    const run = hostRun({ mounts, resolved: result(0, `${TOP}\n`) });
+    expect(cwdHolders(run, "/alias/app", "linux")).toEqual(mayHold("42")[0]);
+  });
+
+  test("is no answer when it cannot be resolved, gone or not", () => {
+    const failing = (stderr: string, shown = mounts["42"]) =>
+      cwdHolders(
+        hostRun({
+          mounts: { "42": shown },
+          resolved: result(1, "", stderr),
+        }),
+        "/alias/app",
+        "linux",
+      );
+    for (const why of ["Permission denied", "No such file or directory"]) {
+      const stderr = `ls: /alias/app: ${why}`;
+      expect(failing(`${stderr}\n`)).toEqual({
+        unknown: `a process of a nested PID namespace cannot be read and /alias/app cannot be resolved to compare with its mounts: ${stderr}`,
+      });
+      // A process that shows no mounts leaves nothing to compare.
+      expect(failing(`${stderr}\n`, [])).toEqual({ pids: [] });
+    }
+  });
+
+  test("is no answer from a shared scan that is not given its resolved name", async () => {
+    const run = hostRun({ mounts });
+    const scan = await scanCwds(async (argv) => run(argv), {}, "linux");
+    expect(holdersIn(scan, "/alias/app")).toEqual({
+      unknown:
+        "a process of a nested PID namespace cannot be read and the resolved name of /alias/app is unknown",
+    });
+    expect(holdersIn(scan, "/alias/app", TOP)).toEqual(mayHold("42")[0]);
+  });
+});
+
+describe("gc's question about a process whose directory is hidden", () => {
+  const OWN = "NStgid:\t9\n";
+  const NO_CAPS = "CapPrm:\t0000000000000000\n";
+  /** The answer when process 42 is listed by `listed` and its status section reads `section`. */
+  const asked = (section: string, self = OWN, listed = "/proc/42\t") =>
+    setAsideHolder(
+      async (argv) =>
+        argv.length === 3
+          ? result(0, `/proc/2\t/srv\n${listed}\n`)
+          : result(0, `==self==\n${self}==rc:0==\n==pid:42==\n${section}`),
+      [TOP],
+      {},
+      "linux",
+    );
+
+  test.each(["/proc/42\t", "hidden /proc/42"])(
+    "passes over an ordinary process, one with privileges and one that ended: %j",
+    async (listed) => {
+      for (const section of [
+        `NStgid:\t42\n${NO_CAPS}==rc:0==\n`,
+        "NStgid:\t42\nCapPrm:\t0000000800000000\n==rc:0==\n",
+        "==rc:1==\n",
+      ])
+        expect(await asked(section, OWN, listed)).toBeNull();
+    },
+  );
+
+  test.each([
+    [
+      "its status cannot be read",
+      "==rc:2==\n",
+      OWN,
+      "process 42's working directory and status cannot be read",
+    ],
+    [
+      "its status names no namespace",
+      `${NO_CAPS}==rc:0==\n`,
+      OWN,
+      "process 42's working directory cannot be read",
+    ],
+    [
+      "/proc is an ancestor namespace's",
+      `NStgid:\t42\t1\n${NO_CAPS}==rc:0==\n`,
+      "NStgid:\t90\t9\n",
+      "the /proc mounted here is not the probe's own PID namespace's",
+    ],
+  ])("has no answer when %s", async (_label, section, self, why) => {
+    expect(await asked(section, self)).toBe(why);
+    expect(await asked(section, self, "hidden /proc/42")).toBe(why);
+  });
+
+  test("is told of an unread status behind an ordinary process", async () => {
+    const answer = setAsideHolder(
+      async (argv) =>
+        argv.length === 3
+          ? result(0, "/proc/41\t\n/proc/42\t\n")
+          : result(
+              0,
+              `==self==\n${OWN}==rc:0==\n==pid:41==\nNStgid:\t41\n${NO_CAPS}==rc:0==\n==pid:42==\n==rc:2==\n`,
+            ),
+      [TOP],
+      {},
+      "linux",
+    );
+    expect(await answer).toBe(
+      "process 42's working directory and status cannot be read",
+    );
+  });
+});
+
+// Root reads every program, so none it runs is made undumpable this way.
+test.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
+  "the listing finds this user's process whose links in /proc belong to root",
+  async () => {
+    const tree = realpathSync(mkdtempSync(join(tmpdir(), "hidden-cwd-")));
+    const program = join(tree, "sleep");
+    copyFileSync(Bun.which("sleep") as string, program);
+    // The kernel makes a process undumpable when its user cannot read its program.
+    chmodSync(program, 0o111);
+    const child = Bun.spawn([program, "600"], {
+      cwd: tree,
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    const pid = String(child.pid);
+    /** The real probes, the listing cut to the child and a process elsewhere; `nested` puts the child in a container. */
+    const probe =
+      (nested: boolean): ProbeRun =>
+      (argv) => {
+        const read = Bun.spawnSync(argv, { cwd: "/" });
+        const out = read.stdout.toString();
+        if (argv.length === 3) {
+          const named = out
+            .split("\n")
+            .filter((line) => new RegExp(`/proc/${pid}(\\t|$)`).test(line));
+          return result(0, ["/proc/1\t/", ...named, ""].join("\n"));
+        }
+        return result(
+          read.exitCode ?? 1,
+          nested
+            ? out.replace(`NStgid:\t${pid}\n`, `NStgid:\t${pid}\t1\n`)
+            : out,
+        );
+      };
+    const both = async (nested: boolean) => {
+      const run = probe(nested);
+      return [
+        cwdHolders(run, tree, "linux"),
+        await setAsideHolder(async (argv) => run(argv), [tree], {}, "linux"),
+      ];
+    };
+    try {
+      const { unknown } = mayHold(pid, tree)[0] as { unknown: string };
+      const until = performance.now() + 10_000;
+      let answers = await both(true);
+      while (answers[1] === null && performance.now() < until) {
+        await Bun.sleep(20);
+        answers = await both(true);
+      }
+      expect(answers).toEqual([{ unknown }, unknown]);
+      // As the ordinary process it is, it is passed over.
+      expect(await both(false)).toEqual([{ pids: [] }, null]);
+    } finally {
+      child.kill("SIGKILL");
+      await child.exited;
+      rmSync(tree, { recursive: true, force: true });
+    }
+  },
+  20_000,
+);
+
+test("only a host with /proc is asked about processes set aside", async () => {
+  const never = () => Promise.reject(new Error("no probe expected"));
+  expect(await setAsideHolder(never, [TOP], {}, "darwin")).toBeNull();
+});
+
+test.skipIf(process.platform !== "linux")(
+  "the mount probe reads real mounts, and passes over a process that vanished",
+  () => {
+    const own = String(process.pid);
+    const pids = [own, "999999999"];
+    const read = Bun.spawnSync(mountsArgv(pids), { cwd: "/" });
+    const nested = readNestedMounts(
+      pids,
+      result(
+        read.exitCode ?? 1,
+        read.stdout.toString(),
+        read.stderr.toString(),
+      ),
+    );
+    if ("unknown" in nested) throw new Error(nested.unknown);
+    expect(nested.processes.map(({ pid }) => pid)).toEqual([own]);
+    // This process shares the probe's mounts, so it may be in any tree.
+    expect(nestedAnswer([nested], [process.cwd()])).toHaveProperty("unknown");
+  },
+);

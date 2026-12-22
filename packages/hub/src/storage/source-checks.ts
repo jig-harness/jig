@@ -10,6 +10,8 @@ import type { FamilyRevision, SourceCoverage } from "./source-model.ts";
 
 interface Check {
   readonly name: string;
+  readonly provider: string;
+  readonly checkName: string;
   readonly run: string;
   readonly attempt: number;
   readonly status: string;
@@ -53,6 +55,8 @@ function decodeCheck(row: {
     throw new HubStorageError("invalid-database", "invalid stored check");
   return {
     name: canonicalJson([observation.provider, observation.checkName]),
+    provider: observation.provider,
+    checkName: observation.checkName,
     run: observation.runId,
     attempt: observation.runAttempt,
     status: observation.status,
@@ -106,9 +110,56 @@ function reports(
       sql`SELECT revision,coverage,details FROM observation
         WHERE p=${partition} AND binding=${target} AND source='ci'
           AND substr(event_id,1,${prefix.length})=${prefix}
-          AND (${confirmedRevision ?? null} IS NULL OR revision=${confirmedRevision ?? null})`,
+          AND (${confirmedRevision ?? null} IS NULL OR revision=${confirmedRevision ?? null})
+        ORDER BY observed_ms DESC,revision DESC`,
     )
     .map(decodeCheck);
+}
+
+/** Every trusted read and connector report of a commit's checks, with when
+ * each was observed. */
+function everyReport(
+  db: Queries,
+  partition: string,
+  target: string,
+): readonly (Check & { readonly observedMs: number })[] {
+  return db
+    .all<{
+      revision: bigint;
+      coverage: string;
+      details: string;
+      observed_ms: bigint;
+    }>(
+      sql`SELECT revision,coverage,details,observed_ms FROM observation
+        WHERE p=${partition} AND binding=${target} AND source='ci'
+          AND (substr(event_id,1,8)='trusted:'
+            OR substr(event_id,1,10)='connector:')`,
+    )
+    .map((row) => ({
+      ...decodeCheck(row),
+      observedMs: storedInteger(row.observed_ms, "observation.observed_ms"),
+    }));
+}
+
+/** Run IDs of one provider grow with each run, so the longer or, at equal
+ * length, the greater one is the later run. */
+function compareRuns(one: string, other: string): number {
+  if (one.length !== other.length) return one.length - other.length;
+  return one < other ? -1 : one > other ? 1 : 0;
+}
+
+/** Whether `one` reports a later run of its check than `other`. One read
+ * observes all its checks at once, so the run decides a tie. */
+function isLater(
+  one: Check & { readonly observedMs: number },
+  other: Check & { readonly observedMs: number },
+): boolean {
+  const order =
+    one.observedMs - other.observedMs ||
+    compareRuns(one.run, other.run) ||
+    one.attempt - other.attempt ||
+    one.revision - other.revision;
+  return order > 0;
 }
 
 /** What the newest trusted read found. With no check at all it left no
@@ -152,4 +203,44 @@ export function headChecks(
       coverage,
     },
   };
+}
+
+/** A check as its provider names it. */
+export interface CommitCheck {
+  readonly provider: string;
+  readonly name: string;
+}
+
+/** The failed checks of the newest completed run of each check on a commit,
+ * each with its provider. A check that is still running or queued on that
+ * commit does not hide the completed run before it; a check absent from the
+ * newest trusted read is no longer on the commit. */
+export function failedCommitChecks(
+  db: Queries,
+  partition: string,
+  headSha: string,
+): readonly CommitCheck[] {
+  const target = canonicalJson(["commit", headSha]);
+  const confirmed = newestConfirmation(db, { partition, target });
+  let current: ReadonlySet<string> | undefined;
+  if (confirmed) {
+    const revision = storedInteger(
+      confirmed.body.sourceRevision,
+      "confirmed source revision",
+      1,
+    );
+    current = new Set(
+      reports(db, partition, target, revision).map(({ name }) => name),
+    );
+  }
+  const completed = new Map<string, ReturnType<typeof everyReport>[number]>();
+  for (const report of everyReport(db, partition, target)) {
+    if (current && !current.has(report.name)) continue;
+    if (report.status === "running" || report.status === "queued") continue;
+    const prior = completed.get(report.name);
+    if (!prior || isLater(report, prior)) completed.set(report.name, report);
+  }
+  return [...completed.values()]
+    .filter(({ status }) => status === "failed")
+    .map(({ provider, checkName }) => ({ provider, name: checkName }));
 }

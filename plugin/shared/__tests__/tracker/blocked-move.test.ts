@@ -291,8 +291,8 @@ describe("a tracker with a blocked state", () => {
     expect(none.calls).toEqual([]);
   });
 
-  test("a pull request carrying hold or held is left, and nothing is read", async () => {
-    for (const label of ["jig:hold", "jig:held"]) {
+  test("a pull request carrying hold or held, in any casing, is left, and nothing is read", async () => {
+    for (const label of ["jig:hold", "jig:held", "JIG:Hold", "Jig:HELD"]) {
       const fake = fresh({ "ENG-123": "In Progress" });
       expect(
         await projectBlocked(

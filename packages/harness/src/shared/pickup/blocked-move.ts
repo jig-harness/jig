@@ -29,7 +29,7 @@ import {
   wantOf,
 } from "../pr-labels/blocked.ts";
 import {
-  hasCommand,
+  carriedLabel,
   type LabelConfig,
   labelName,
   type Projected,
@@ -117,10 +117,10 @@ function standsAside(
   if (trackerStateMaps(tracker).every((map) => map.blocked === null))
     return "issue_tracker.states.blocked is not set";
   if (wantOf(pr.projected) === "none") return "its ledger gives no state";
-  if (hasCommand(labels, pr.labels, "hold"))
-    return `it carries ${labelName(labels, "hold")}`;
-  const held = labelName(labels, "held");
-  return pr.labels.includes(held) ? `it carries ${held}` : null;
+  const carried =
+    carriedLabel(pr.labels, labelName(labels, "hold")) ??
+    carriedLabel(pr.labels, labelName(labels, "held"));
+  return carried === undefined ? null : `it carries ${carried}`;
 }
 
 /** Project the pull request's ledger onto each item its description links. */

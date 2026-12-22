@@ -2,7 +2,7 @@
 // which part of the named procedure is its own, and what a proposal needs
 // before another program may publish it. It names no repository's files but
 // the instruction files agents commonly read, and no repository's commands.
-import { formatPrGuidance } from "./pr-guidance.ts";
+import { formatPrGuidance, NEVER_CLOSED_BY_MERGE } from "./pr-guidance.ts";
 import type { PromptPlaces } from "./prompt.ts";
 import type { Order, OrderName } from "./protocol.ts";
 import { durationWords } from "./shared/session-deadline.ts";
@@ -125,10 +125,19 @@ function workSteps(
         "Add a change note where the repository's instructions ask for one for this kind of change, in the form they describe.",
         CHECKS,
         REVIEW,
-        `${HONEST} This goes into the pull request's text, which follows the repository's conventions for a title and description, ${pickupIssueSentence(issueLink)} and tells a reviewer what changed and why, what was run, and what is left to do outside this change.`,
+        `${HONEST} This goes into the pull request's text, which follows the repository's conventions for a title and description, ${pickupIssueSentence(issueLink)} and tells a reviewer what changed and why, what was run, and what is left to do outside this change.${issueLink === "none" || issueLink === "refs" ? "" : ` ${NEVER_CLOSED_BY_MERGE}`}`,
+      ];
+    case "ci.repair":
+      return [
+        "A failing check outside the pull request's change is to be answered, not repaired: name it in unrelatedChecks in your result and change no file the pull request did not already change for that purpose. Hand over a patch unless you name every failed check there; then hand over no patch, and give your evidence in a log-summary artifact.",
+        "Find the cause before you change anything, and change only what this order asks for.",
+        TESTS,
+        "Keep the pull request's change note true where the repository asks for one.",
+        CHECKS,
+        REVIEW,
+        `${HONEST} Put this in the summary, with a log-summary artifact if it needs more room.`,
       ];
     case "review.respond":
-    case "ci.repair":
     case "conflict.resolve":
       return [
         "Find the cause before you change anything, and change only what this order asks for.",

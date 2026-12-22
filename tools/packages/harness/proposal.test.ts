@@ -17,7 +17,10 @@ import { join } from "node:path";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { agentEnv } from "../../../packages/harness/src/agent-env.ts";
 import { collectArtifacts } from "../../../packages/harness/src/artifacts.ts";
-import { CONTENT_CHECKS } from "../../../packages/harness/src/orders.ts";
+import {
+  CONTENT_CHECKS,
+  repairProblem,
+} from "../../../packages/harness/src/orders.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import {
   emptyDirectoryBelow,
@@ -105,6 +108,37 @@ describe("an agent's result", () => {
     expect(told).toContain(reason);
   });
 });
+
+test.each<[readonly string[], readonly "patch"[], boolean, string[]?]>([
+  [["test", "lint"], [], true],
+  [["test"], [], false],
+  [[], [], false],
+  [[], ["patch"], true],
+  [["test"], [], false, ["test", "test"]],
+  [["test", "test"], [], true, ["test", "test"]],
+])(
+  "a repair that names %j outside the change, with files %j, answers two failed checks: %p",
+  (unrelatedChecks, kinds, isAnswer, failed = ["test", "lint"]) => {
+    const refs = kinds.map((kind) => ({
+      artifactId: kind,
+      kind,
+      relativePath: kind,
+      digest: digestOf(kind),
+      sizeBytes: 5,
+    }));
+    const problem = repairProblem(
+      {
+        schema: "jig-worker-result/v1",
+        summary: "Done.",
+        artifacts: refs,
+        unrelatedChecks: [...unrelatedChecks],
+      },
+      { refs, contents: [] },
+      failed,
+    );
+    expect(problem === undefined).toBe(isAnswer);
+  },
+);
 
 describe.skipIf(
   skipsOnWindows("file-system", "the cases make links and read POSIX modes"),

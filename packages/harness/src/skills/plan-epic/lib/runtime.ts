@@ -5,6 +5,7 @@
  * (`shared/consumer.ts`) and opens its tracker through the port.
  */
 
+import { run } from "../../../../../../plugin/shared/proc.ts";
 import { currentMs } from "../../../../../../plugin/shared/time.ts";
 import { trackerConfig } from "../../../../../../plugin/shared/tracker/config.ts";
 import { openTracker } from "../../../shared/tracker/index.ts";
@@ -13,8 +14,11 @@ import {
   issueKeysOrNull,
 } from "../../../../../../plugin/shared/tracker/keys.ts";
 import { executionPlanBlock } from "../../../shared/pickup/execution-plan-block.ts";
-import { runOpsCheck, type OpsRunner } from "./ops-check.ts";
-import type { OpsCheck } from "./model.ts";
+import {
+  type OpsCheck,
+  type OpsRunner,
+  runOpsCheck,
+} from "../../../../../../plugin/shared/ops-check.ts";
 import { defaultStartEvidence, type StartEvidence } from "./start-evidence.ts";
 import { type PlanEpicSettings, planEpicSettings } from "./settings.ts";
 import {
@@ -74,7 +78,8 @@ function readContextOf(
   const checkOps =
     command === null
       ? undefined
-      : (key: string): Promise<OpsCheck> => runOpsCheck(command, key, runner);
+      : (key: string): Promise<OpsCheck> =>
+          runOpsCheck(command, key, runner ?? run);
   return {
     settings: snapshotSettings(tracker, config.labels, block),
     epicTypes: config.labels.epicTypes,

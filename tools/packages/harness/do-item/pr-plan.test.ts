@@ -383,11 +383,11 @@ describe("pr-plan.ts open", () => {
     expect(r.stdout).toContain("size:        3 changed lines");
   });
 
-  it("links a GitHub issue as #<n>", () => {
+  it("references a GitHub issue as #<n> when issue facts are missing", () => {
     overlay("issue_tracker:\n  adapter: github\n");
     commitLines("a.txt", 1);
     const p = JSON.parse(plan("open", "--issue", "12", "--json").stdout);
-    expect(p.body.issueLink).toBe("Closes #12");
+    expect(p.body.issueLink).toBe("Refs #12");
   });
 
   it("opens Ready and adds labels when the policy says so", () => {

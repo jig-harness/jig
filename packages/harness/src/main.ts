@@ -45,7 +45,7 @@ import {
   MERGE_ISOLATION_INSIDE,
   mergeReachable,
 } from "./merge-isolation-inside.ts";
-import { ORDER_KINDS, verdictProblem } from "./orders.ts";
+import { ORDER_KINDS, repairProblem, verdictProblem } from "./orders.ts";
 import { cwdGitCommonDir, isCommitSha } from "./patch-check.ts";
 import { handInPatchProblem, readHandIn } from "./proposal.ts";
 import type { OrderName } from "./protocol.ts";
@@ -310,13 +310,10 @@ const COMMANDS: Readonly<
       print("The question's format is valid.");
       return EXIT.done;
     }
-    const problem = checkHandInExtra(
-      orderKind,
-      directory,
-      checked.value.made,
-      commitOrMerge,
-      owedArms,
-    );
+    const { proposal, made } = checked.value;
+    const problem =
+      (orderKind === "ci.repair" ? repairProblem(proposal, made) : undefined) ??
+      checkHandInExtra(orderKind, directory, made, commitOrMerge, owedArms);
     if (problem !== undefined)
       return refused(refuse("proposal-mismatch", problem));
     print("Hand-in format is valid.");

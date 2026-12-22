@@ -39,9 +39,6 @@ import { refuseRenamedSection } from "../pickup/overlay.ts";
 import {
   CANONICAL_STATES,
   type CanonicalState,
-  OPTIONAL_STATES,
-  type OptionalState,
-  type RequiredState,
   type StateNames,
   type StateMap,
 } from "./port.ts";
@@ -64,6 +61,8 @@ import {
 import { fold, namesIn, PRIORITY_NAMES } from "./facets/values.ts";
 import { firstRepeat, refuseSharedNames } from "./settings-fields.ts";
 import { DEFAULT_TAXONOMY } from "../taxonomy/config.ts";
+import { trackerStateNames } from "./state-names.ts";
+export { defaultStateName, defaultStateNames } from "./state-names.ts";
 
 export interface TrackerConfig {
   adapter: string;
@@ -90,28 +89,6 @@ export interface TrackerConfig {
 }
 
 export const DEFAULT_ADAPTER = "github";
-
-/** A canonical key as a display name: `in_progress` → `In Progress`. */
-export function defaultStateName(state: CanonicalState): string {
-  return state
-    .split("_")
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
-}
-
-function isOptionalState(state: CanonicalState): state is OptionalState {
-  return (OPTIONAL_STATES as readonly string[]).includes(state);
-}
-
-/** Every state at its default: each required key title-cased, each optional one unset. */
-export function defaultStateNames(): StateNames {
-  return Object.fromEntries(
-    CANONICAL_STATES.map((s) => [
-      s,
-      isOptionalState(s) ? null : defaultStateName(s as RequiredState),
-    ]),
-  ) as StateNames;
-}
 
 /** A team key as issue identifiers carry it. */
 const TEAM_KEY_PATTERN = /^[A-Z][A-Z0-9]*$/;
@@ -422,23 +399,7 @@ export function parseTrackerConfig(
 
   const personChecks = parsePersonChecks(section);
 
-  const states = defaultStateNames();
-  const rawStates = section.states;
-  if (rawStates !== undefined && rawStates !== null) {
-    if (!isRecord(rawStates))
-      throw new Error("issue_tracker.states must be a mapping");
-    for (const [key, name] of Object.entries(rawStates)) {
-      if (!(CANONICAL_STATES as readonly string[]).includes(key))
-        throw new Error(
-          `issue_tracker.states.${key} is not a canonical state (${CANONICAL_STATES.join(", ")})`,
-        );
-      if (typeof name !== "string" || name.trim() === "")
-        throw new Error(
-          `issue_tracker.states.${key} must be a nonempty string`,
-        );
-      states[key as CanonicalState] = name;
-    }
-  }
+  const states = trackerStateNames(section.states);
   const facets = parseFacetEntries(section.facets, adapter);
   const github = withFacetPriorityLabels(
     parseGitHubSettings(section.github),
