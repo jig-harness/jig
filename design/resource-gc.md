@@ -268,9 +268,15 @@ inherits nothing from the shell that installed it.
 
 The schedule is coarse by design: the job runs daily, collects weekly, and
 on the other days only reports, with the report available any time by hand.
-A machine under disk pressure can set a free-space threshold; a daily run
-that finds the disk below it collects instead of only reporting. Nothing in
-this design sweeps on every run of anything.
+The free-space threshold is on by default at 400 GiB; a daily run that finds
+the home filesystem below it collects instead of only reporting, and a
+machine sets the threshold to `0` for weekday-only collection. Nothing in
+this design sweeps on every run of anything. A dispatched process checkout's
+loose ignored working files under `.context/` are set aside by the
+`process-context` rule, while `.context/unfiled/`, `.context/facet-move/`
+and `.context/scout-findings.md` keep the checkout
+([the collector's ignored content
+rules](../packages/harness/src/gc/README.md#ignored-content)).
 
 ### Proposed recovery for worktrees with verified files
 
