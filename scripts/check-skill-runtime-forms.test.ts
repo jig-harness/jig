@@ -675,4 +675,11 @@ test("visible link and image destinations are checked for skill-directory paths 
   const fencedDef =
     "Delegate to [the arbiter][ra].\n\n```\n[ra]: ../../agents/review-arbiter.md\n```\n";
   expect(markdownBlocks(fencedDef).map((b) => b.line)).toEqual([1, 3]);
+  // Backslash-escaped destinations still unescape for both arbiter and path checks.
+  expect(
+    rules("Delegate to [the arbiter](../../agents/review\\-arbiter.md).\n"),
+  ).toEqual(["subagent-form"]);
+  expect(visibleSkillDirPaths(`[esc](${DIR}/scripts/a\\_b.ts)\n`)).toEqual([
+    "/scripts/a_b.ts",
+  ]);
 });

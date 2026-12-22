@@ -7,7 +7,6 @@ import {
   statSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { unescapeDestination } from "./markdown-links.ts";
 
 const repoFilesCache = new AsyncLocalStorage<Map<string, string[]>>();
 
@@ -466,20 +465,14 @@ function rawNodeText(nodes: MdNode[]): string {
 function collectLink(node: MdNode): MarkdownInline {
   const inner: MarkdownInline[] = [];
   collectInlines(node.children, inner);
-  const href =
-    typeof node.meta?.href === "string"
-      ? unescapeDestination(node.meta.href)
-      : "";
+  const href = typeof node.meta?.href === "string" ? node.meta.href : "";
   return { kind: "link", href, children: inner };
 }
 
 function collectImage(node: MdNode): MarkdownInline {
   const inner: MarkdownInline[] = [];
   collectInlines(node.children, inner);
-  const src =
-    typeof node.meta?.src === "string"
-      ? unescapeDestination(node.meta.src)
-      : "";
+  const src = typeof node.meta?.src === "string" ? node.meta.src : "";
   return { kind: "image", src, children: inner };
 }
 

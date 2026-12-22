@@ -36,7 +36,7 @@ import {
   repoPath,
   reportFindings,
 } from "../lib/findings.ts";
-import { decode } from "../lib/markdown-links.ts";
+import { decode, unescapeDestination } from "../lib/markdown-links.ts";
 
 const SKILL_DIR = `\${CLAUDE_SKILL_DIR}`;
 const PLUGIN_ROOT = "CLAUDE_PLUGIN_ROOT";
@@ -288,7 +288,9 @@ function explainsDirectory(text: string, isSkillPage: boolean): boolean {
 }
 
 function blockTargets(block: MarkdownBlock): string[] {
-  return block.inlines ? inlineTargets(block.inlines) : [];
+  return block.inlines
+    ? inlineTargets(block.inlines).map(unescapeDestination)
+    : [];
 }
 
 function decodeDestination(target: string): string {
@@ -388,10 +390,13 @@ const HANDS_OVER = new RegExp(
 /** Whether a link destination names the agent's own file, by its whole basename. */
 function namesAgentFile(destination: string): boolean {
   const target = (
-    destination.trim().replace(/^</, "").split(/[\s>]/)[0] ?? ""
+    unescapeDestination(destination)
+      .trim()
+      .replace(/^</, "")
+      .split(/[\s>]/)[0] ?? ""
   ).split(/[#?]/)[0] as string;
   return (
-    target.slice(target.lastIndexOf("/") + 1).toLowerCase() ===
+    decode(target.slice(target.lastIndexOf("/") + 1)).toLowerCase() ===
     "review-arbiter.md"
   );
 }
