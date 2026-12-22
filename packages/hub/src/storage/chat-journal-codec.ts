@@ -18,7 +18,7 @@ import { digestBytes } from "../recovery-log/integrity.ts";
 import type { RecoveryEvidence } from "../recovery-log/port.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 
-export const DEFAULT_SCAN_LIMIT = 100;
+const DEFAULT_SCAN_LIMIT = 100;
 export const MAX_SCAN_LIMIT = 500;
 
 export const isSafeMs = (value: unknown): value is number =>

@@ -24,8 +24,10 @@ export const CONFIG: SlackBridgeConfig = {
   bridgeIdentity: "jig-chat-bridge",
 };
 
-export async function setupHarness() {
-  const fx = await openRecoveredChatFixture(CONFIG.instanceId);
+export async function setupHarness(
+  wrapLog?: Parameters<typeof openRecoveredChatFixture>[1],
+) {
+  const fx = await openRecoveredChatFixture(CONFIG.instanceId, wrapLog);
   const clock = createScriptedClock({ wallMs: 1_700_000_000_000 });
   const works = new Map<string, ScopedWork>([
     [

@@ -32,7 +32,7 @@ import { canonicalJson, parseStoredJson } from "./records.ts";
 const DIRECTORY_PARTITION = "directory";
 const CHAT_LINK_FAMILY = "chat-link";
 
-export type ChatStorageResult<T> =
+type ChatStorageResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly code: string };
 

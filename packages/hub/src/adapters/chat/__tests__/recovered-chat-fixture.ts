@@ -5,6 +5,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { HostedRecoveryLog } from "../../../recovery-log/port.ts";
 import {
   createSqliteRecoveryLog,
   openSqliteRecoveryCoordinator,
@@ -30,6 +31,8 @@ export interface RecoveredChatFixture {
 
 export async function openRecoveredChatFixture(
   instanceId: string,
+  /** Lets a test interpose on the independent log the storage writes to. */
+  wrapLog: (log: HostedRecoveryLog) => HostedRecoveryLog = (log) => log,
 ): Promise<RecoveredChatFixture> {
   const dir = mkdtempSync(join(tmpdir(), "jig-chat-recovery-"));
   const databasePath = join(dir, "hub.sqlite");
@@ -43,7 +46,8 @@ export async function openRecoveredChatFixture(
     "INSERT INTO partition_head VALUES ('directory', 'directory', 0, NULL, NULL), ('work', 'work', 0, NULL, NULL)",
   );
   createSqliteRecoveryLog(logPath, instanceId, ["directory", "work"]);
-  const log = openSqliteRecoveryLog(logPath);
+  const ownedLog = openSqliteRecoveryLog(logPath);
+  const log = wrapLog(ownedLog);
   const coordinator = openSqliteRecoveryCoordinator(logPath);
 
   async function open(
@@ -89,7 +93,7 @@ export async function openRecoveredChatFixture(
     },
     close() {
       current[Symbol.dispose]();
-      log[Symbol.dispose]();
+      ownedLog[Symbol.dispose]();
       coordinator[Symbol.dispose]();
       db.close();
       rmSync(dir, { recursive: true, force: true });

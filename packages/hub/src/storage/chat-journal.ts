@@ -49,11 +49,11 @@ import {
   readQuery,
   unchanged,
 } from "./connection.ts";
+import { deleteUnchangedRows, WORK_PARTITION } from "./chat-journal-rows.ts";
 import { readVerifiedEvidence } from "./evidence.ts";
 import { purgedThrough } from "./purged.ts";
 import type { RecoveryMutation, RecoveryPurge } from "./recovered.ts";
 
-const WORK_PARTITION = "work";
 const ACTION_DESTINATION_PREFIX = "slack-action:";
 const MAX_CONCURRENCY_RETRIES = 3;
 
@@ -215,6 +215,87 @@ export function chatJournalOperations(
           : { refusalReason: ev.value.evidence.refusalReason }),
       },
     };
+  }
+
+  async function eraseSubjectPass(input: {
+    readonly workspaceId?: string;
+    readonly chatUserId?: string;
+    readonly principalId?: string;
+  }): Promise<ChatJournalResult<{ deleted: number; raced: number }>> {
+    if (!serving()) return { ok: false, code: "recovery-paused" };
+    const rows = readQuery(() =>
+      input.workspaceId === undefined
+        ? read.all<RawJournalRow>(
+            sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
+                WHERE p=${WORK_PARTITION} AND destination LIKE ${`${ACTION_DESTINATION_PREFIX}%`}`,
+          )
+        : read.all<RawJournalRow>(
+            sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
+                WHERE p=${WORK_PARTITION} AND destination=${`${ACTION_DESTINATION_PREFIX}${input.workspaceId}`}`,
+          ),
+    );
+    const matched: Array<{
+      readonly deliveryId: string;
+      readonly workspaceId: string;
+      readonly interactionId: string;
+      readonly throughRev: number;
+      readonly arguments: string;
+      readonly receipt: string | null;
+    }> = [];
+    for (const row of rows) {
+      const workspaceId = row.destination.slice(
+        ACTION_DESTINATION_PREFIX.length,
+      );
+      const args = parseJournalArguments(row.arguments);
+      if (args === undefined) return { ok: false, code: "corrupt-journal" };
+      const settled =
+        row.receipt === null ? undefined : parseSettledMetadata(row.receipt);
+      if (row.receipt !== null && settled === undefined) {
+        return { ok: false, code: "corrupt-journal" };
+      }
+      const evRev =
+        settled === undefined ? args.evidenceRev : settled.evidenceRev;
+      const evDigest =
+        settled === undefined ? args.evidenceDigest : settled.evidenceDigest;
+      const loaded = await readEvidencePayload(
+        workspaceId,
+        row.occurrence,
+        evRev,
+        evDigest,
+        settled?.status,
+      );
+      if (!loaded.ok) return loaded;
+      if (
+        evidenceMatchesSubject(
+          loaded.value.evidence,
+          input.chatUserId,
+          input.principalId,
+        )
+      ) {
+        matched.push({
+          deliveryId: row.delivery_id,
+          workspaceId,
+          interactionId: row.occurrence,
+          throughRev: maxEvidenceRev(args, settled),
+          arguments: row.arguments,
+          receipt: row.receipt,
+        });
+      }
+    }
+    if (matched.length === 0) {
+      return { ok: true, value: { deleted: 0, raced: 0 } };
+    }
+    for (const item of matched) {
+      if (item.throughRev > 0) {
+        const purged = await purgeActionEvidence(
+          item.workspaceId,
+          item.interactionId,
+          item.throughRev,
+        );
+        if (!purged.ok) return purged;
+      }
+    }
+    return deleteUnchangedRows(mutate, matched);
   }
 
   async function purgeActionEvidence(
@@ -868,28 +949,18 @@ export function chatJournalOperations(
           if (!purged.ok) return purged;
         }
       }
-      const deliveryIds = candidates.map((row) => row.delivery_id);
-      const written = await mutate(WORK_PARTITION, [], (tx) => {
-        let deleted = 0;
-        for (const deliveryId of deliveryIds) {
-          const existing = first<{ delivery_id: string }>(
-            tx,
-            sql`SELECT delivery_id FROM pending_delivery
-              WHERE p=${WORK_PARTITION} AND delivery_id=${deliveryId} AND receipt IS NOT NULL`,
-          );
-          if (existing === undefined) continue;
-          tx.run(
-            sql`DELETE FROM pending_delivery
-              WHERE p=${WORK_PARTITION} AND delivery_id=${deliveryId} AND receipt IS NOT NULL`,
-          );
-          deleted += 1;
-        }
-        return deleted === 0
-          ? { ...unchanged, value: 0 }
-          : { ...changed, value: deleted };
-      });
-      if (!written.ok) return { ok: false, code: written.code };
-      return { ok: true, value: written.value };
+      // A row rewritten since the scan points at a revision the purge above
+      // did not cover; deleteUnchangedRows keeps it for the next prune.
+      const written = await deleteUnchangedRows(
+        mutate,
+        candidates.map((row) => ({
+          deliveryId: row.delivery_id,
+          arguments: row.arguments,
+          receipt: row.receipt,
+        })),
+      );
+      if (!written.ok) return written;
+      return { ok: true, value: written.value.deleted };
     },
 
     async eraseChatInteractionSubject(input: {
@@ -900,94 +971,16 @@ export function chatJournalOperations(
       if (input.chatUserId === undefined && input.principalId === undefined) {
         return { ok: true, value: 0 };
       }
-      if (!serving()) return { ok: false, code: "recovery-paused" };
-      const rows = readQuery(() =>
-        input.workspaceId === undefined
-          ? read.all<RawJournalRow>(
-              sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
-                WHERE p=${WORK_PARTITION} AND destination LIKE ${`${ACTION_DESTINATION_PREFIX}%`}`,
-            )
-          : read.all<RawJournalRow>(
-              sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
-                WHERE p=${WORK_PARTITION} AND destination=${`${ACTION_DESTINATION_PREFIX}${input.workspaceId}`}`,
-            ),
-      );
-      const matched: Array<{
-        readonly deliveryId: string;
-        readonly workspaceId: string;
-        readonly interactionId: string;
-        readonly throughRev: number;
-      }> = [];
-      for (const row of rows) {
-        const workspaceId = row.destination.slice(
-          ACTION_DESTINATION_PREFIX.length,
-        );
-        const args = parseJournalArguments(row.arguments);
-        if (args === undefined) return { ok: false, code: "corrupt-journal" };
-        const settled =
-          row.receipt === null ? undefined : parseSettledMetadata(row.receipt);
-        if (row.receipt !== null && settled === undefined) {
-          return { ok: false, code: "corrupt-journal" };
-        }
-        const evRev =
-          settled === undefined ? args.evidenceRev : settled.evidenceRev;
-        const evDigest =
-          settled === undefined ? args.evidenceDigest : settled.evidenceDigest;
-        const loaded = await readEvidencePayload(
-          workspaceId,
-          row.occurrence,
-          evRev,
-          evDigest,
-          settled?.status,
-        );
-        if (!loaded.ok) return loaded;
-        if (
-          evidenceMatchesSubject(
-            loaded.value.evidence,
-            input.chatUserId,
-            input.principalId,
-          )
-        ) {
-          matched.push({
-            deliveryId: row.delivery_id,
-            workspaceId,
-            interactionId: row.occurrence,
-            throughRev: maxEvidenceRev(args, settled),
-          });
-        }
+      let deleted = 0;
+      for (let attempt = 0; attempt < MAX_CONCURRENCY_RETRIES; attempt += 1) {
+        const pass = await eraseSubjectPass(input);
+        if (!pass.ok) return pass;
+        deleted += pass.value.deleted;
+        // A row rewritten between the scan and the delete now points at a
+        // revision this pass did not purge; scan again so it is erased too.
+        if (pass.value.raced === 0) return { ok: true, value: deleted };
       }
-      if (matched.length === 0) return { ok: true, value: 0 };
-      for (const item of matched) {
-        if (item.throughRev > 0) {
-          const purged = await purgeActionEvidence(
-            item.workspaceId,
-            item.interactionId,
-            item.throughRev,
-          );
-          if (!purged.ok) return purged;
-        }
-      }
-      const written = await mutate(WORK_PARTITION, [], (tx) => {
-        let deleted = 0;
-        for (const item of matched) {
-          const existing = first<{ delivery_id: string }>(
-            tx,
-            sql`SELECT delivery_id FROM pending_delivery
-              WHERE p=${WORK_PARTITION} AND delivery_id=${item.deliveryId}`,
-          );
-          if (existing === undefined) continue;
-          tx.run(
-            sql`DELETE FROM pending_delivery
-              WHERE p=${WORK_PARTITION} AND delivery_id=${item.deliveryId}`,
-          );
-          deleted += 1;
-        }
-        return deleted === 0
-          ? { ...unchanged, value: 0 }
-          : { ...changed, value: deleted };
-      });
-      if (!written.ok) return { ok: false, code: written.code };
-      return { ok: true, value: written.value };
+      return { ok: false, code: "hub-busy" };
     },
   };
 }
