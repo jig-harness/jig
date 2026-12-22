@@ -3,6 +3,7 @@
 // worker, offline fallback and server kill switch through Hub and front.
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
+import { existsSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { join } from "node:path";
 import type { BrowserWindow, HTMLElement } from "happy-dom";
@@ -23,19 +24,35 @@ declare const caches: {
   keys(): Promise<string[]>;
   open(name: string): Promise<{ keys(): Promise<readonly { url: string }[]> }>;
 };
+interface BrowserServiceWorker {
+  readonly scriptURL: string;
+  readonly state: string;
+  addEventListener(type: "statechange", listener: () => void): void;
+  removeEventListener(type: "statechange", listener: () => void): void;
+}
 interface BrowserNavigator {
   readonly serviceWorker: {
     readonly ready: Promise<{
-      readonly active: {
-        readonly scriptURL: string;
-        readonly state: string;
-      } | null;
+      readonly active: BrowserServiceWorker | null;
     }>;
     getRegistrations(): Promise<readonly unknown[]>;
   };
 }
 
 const ROOT = join(import.meta.dirname, "../..");
+
+function browserLaunchOptions() {
+  const configured =
+    process.env.JIG_TEST_CHROMIUM ??
+    process.env.JIG_CHROMIUM ??
+    Bun.which("google-chrome") ??
+    Bun.which("chromium");
+  if (configured && existsSync(configured))
+    return { executablePath: configured };
+  return existsSync("/opt/google/chrome/chrome")
+    ? { channel: "chrome" as const }
+    : { executablePath: chromium.executablePath() };
+}
 
 async function openServeProxy(
   assetsSocket: () => string,
@@ -140,7 +157,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
     const context = await chromium.launchPersistentContext(
       join(scratch.directory, "chrome-profile"),
       {
-        channel: "chrome",
+        ...browserLaunchOptions(),
         headless: true,
         viewport: { width: 390, height: 844 },
         isMobile: true,
@@ -176,6 +193,26 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       const sw = await page.evaluate(async () => {
         const reg = await (navigator as unknown as BrowserNavigator)
           .serviceWorker.ready;
+        const worker = reg.active;
+        // Per the Service Workers spec, `ready` resolves as soon as `active` is
+        // set in state "activating", before `activate`'s waitUntil() finishes.
+        // The wait ends after 10 s, and a worker still activating then fails
+        // the state check below.
+        if (worker && worker.state === "activating") {
+          await new Promise<void>((resolve) => {
+            const done = () => {
+              clearTimeout(end);
+              worker.removeEventListener("statechange", onChange);
+              resolve();
+            };
+            const onChange = () => {
+              if (worker.state !== "activating") done();
+            };
+            const end = setTimeout(done, 10_000);
+            worker.addEventListener("statechange", onChange);
+            onChange();
+          });
+        }
         const names = await caches.keys();
         const cached: string[] = [];
         for (const name of names) {
@@ -184,8 +221,8 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
             cached.push(new URL(req.url).pathname);
         }
         return {
-          script: reg.active?.scriptURL,
-          state: reg.active?.state,
+          script: worker?.scriptURL,
+          state: worker?.state,
           cached: cached.sort(),
         };
       });

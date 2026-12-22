@@ -222,6 +222,30 @@ export function withoutWorkRanOn(reply: HubReply): HubReply {
   return { ...reply, message: { ...message, payload: rest } };
 }
 
+const inboxSections = new Map([
+  ["viewer.snapshot", "inbox"],
+  ["viewer.batch", "inboxUpdates"],
+]);
+
+/** An older dashboard would send the answer to the forge, where nobody reads
+ * it, so it sees nothing of a question that an agent asks through the Hub. */
+export function withoutHubQuestions(reply: HubReply): HubReply {
+  const message = object(reply.message);
+  const payload = object(message?.payload);
+  const section =
+    typeof message?.kind === "string" && inboxSections.get(message.kind);
+  const items = section && payload?.[section];
+  if (!section || !Array.isArray(items)) return reply;
+  const kept = items.filter((value: unknown) => {
+    const id = object(value)?.inboxId;
+    return typeof id !== "string" || !id.startsWith("question:");
+  });
+  return {
+    ...reply,
+    message: { ...message, payload: { ...payload, [section]: kept } },
+  };
+}
+
 /** Older viewers use a closed schema for `viewerHealthSummary`. */
 export function withoutTokenRenewals(reply: HubReply): HubReply {
   const message = object(reply.message);

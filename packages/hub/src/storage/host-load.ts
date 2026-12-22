@@ -98,6 +98,7 @@ function loadOf(
 export function hostLoadOperations(read: Queries, now: () => number) {
   const askedAt = new Map<string, number>();
   const takesOver = new Set<string>();
+  const carries = new Set<string>();
   return {
     /** Each host's load, read at one moment. */
     hostLoads(hosts: readonly Host[]): ReadonlyMap<string, HostLoad> {
@@ -157,16 +158,25 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       ),
 
     /** A host asked for its feed now, and said whether it carries on a pull
-     * request that no attempt of this Hub opened. */
-    feedAsked(hostId: string, takesOverPulls = false): void {
+     * request that no attempt of this Hub opened, and questions for people. */
+    feedAsked(
+      hostId: string,
+      takesOverPulls = false,
+      carriesQuestions = false,
+    ): void {
       askedAt.set(hostId, safeInteger(now(), "Hub clock"));
       if (takesOverPulls) takesOver.add(hostId);
       else takesOver.delete(hostId);
+      if (carriesQuestions) carries.add(hostId);
+      else carries.delete(hostId);
     },
 
     /** Whether the host said so in its last feed request. An older host cannot
      * read such an offer, and says nothing. */
     takesOverPulls: (hostId: string): boolean => takesOver.has(hostId),
+
+    /** Whether the host reads the answers of people, by its last request. */
+    carriesQuestions: (hostId: string): boolean => carries.has(hostId),
 
     /** When the host last asked for its feed since this Hub started. */
     feedAskedAt: (hostId: string): number | undefined => askedAt.get(hostId),

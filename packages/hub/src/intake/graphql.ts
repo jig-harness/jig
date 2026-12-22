@@ -8,6 +8,7 @@ import type { Json } from "./values.ts";
 export interface AnswerError {
   readonly path: readonly unknown[];
   readonly notFound: boolean;
+  readonly type: string | null;
 }
 
 export function answerErrors(answer: SourceAnswer): readonly AnswerError[] {
@@ -16,9 +17,11 @@ export function answerErrors(answer: SourceAnswer): readonly AnswerError[] {
   const errors = Array.isArray(answer.errors) ? answer.errors : [undefined];
   return errors.map((error) => {
     const detail = object(error);
+    const code = detail?.type ?? object(detail?.extensions)?.code;
     return {
       path: Array.isArray(detail?.path) ? detail.path : [],
-      notFound: detail?.type === "NOT_FOUND",
+      notFound: code === "NOT_FOUND",
+      type: typeof code === "string" ? code : null,
     };
   });
 }

@@ -13,9 +13,11 @@ import {
 } from "./github-changed-files.ts";
 import { ok } from "../core/outcome.ts";
 import {
+  BATCH_RETRY,
   PULL_BATCH_SIZE,
   pullBatchQuery,
   pullPage,
+  pullQueryFailure,
 } from "./github-pull-batch.ts";
 import { object } from "../server/wire.ts";
 import { repoPartition, trackerPartition } from "../storage/records.ts";
@@ -248,7 +250,10 @@ async function seek(
 ): Promise<ReadOutcome<Located>> {
   const variables = { ...address(repository), ...request.variables };
   const answer = await pages.page({ ...request, variables });
-  return answer.ok ? locate(answer.value, repository, sought) : answer;
+  return answer.ok
+    ? (pullQueryFailure(answer.value, sought.field) ??
+        locate(answer.value, repository, sought))
+    : answer;
 }
 
 function factContext(
@@ -565,14 +570,6 @@ async function readPull(
   return unread("incomplete-read");
 }
 
-/** Failures of a query for several pulls that one pull alone may not meet. */
-const BATCH_ONLY: readonly CoverageGapReason[] = [
-  "invalid-reply",
-  "deadline-passed",
-];
-
-/** Read several pulls by one query. A pull it does not show is read again
- * alone, because the query can fail for its size or for another pull in it. */
 async function readPullBatch(
   session: Session,
   numbers: readonly number[],
@@ -583,7 +580,7 @@ async function readPullBatch(
     query: pullBatchQuery(numbers),
     variables: address(session.repository),
   });
-  if (!page.ok && !BATCH_ONLY.includes(page.failure.code))
+  if (!page.ok && !BATCH_RETRY.includes(page.failure.code))
     return numbers.map(() => page);
   const answers: ReadOutcome<TargetAnswer>[] = [];
   for (const [index, number] of numbers.entries()) {
@@ -591,11 +588,14 @@ async function readPullBatch(
       answers.push(await readPull(continueRead(), number, true));
       continue;
     }
-    const first = locate(pullPage(page.value, index), session.repository, {
-      field: "pullRequest",
-      id: "number",
-      value: number,
-    });
+    const alias = pullPage(page.value, index);
+    const first =
+      pullQueryFailure(alias, "pullRequest") ??
+      locate(alias, session.repository, {
+        field: "pullRequest",
+        id: "number",
+        value: number,
+      });
     const origin = {
       startedAtMs: session.pages.startedAtMs,
       authorityGeneration: page.value.authorityGeneration,

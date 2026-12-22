@@ -93,8 +93,10 @@ export function createPullLister(options: {
         const batch = targets.slice(index, index + PULL_BATCH_SIZE);
         const first = batch[0];
         if (!first) break;
-        const results = await refresher.refreshBatch(batch, (idle) =>
-          reader.readPulls(repositoryId, idle, signal),
+        const results = await refresher.refreshBatch(
+          batch,
+          (idle) => reader.readPulls(repositoryId, idle, signal),
+          signal,
         );
         for (const result of results) {
           if (result.kind === "refused")

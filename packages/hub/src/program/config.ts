@@ -25,6 +25,7 @@ import {
   type SourceSecrets,
   registrySources,
 } from "./sources-config.ts";
+import { breakerRegistry } from "./sources.ts";
 
 function digest(value: unknown): string {
   if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value))
@@ -129,6 +130,7 @@ function splitFields(value: unknown) {
   } = value as Record<string, unknown>;
   const sources =
     sourceFields === undefined ? undefined : readSources(sourceFields);
+  if (sources) breakerRegistry(sources);
   // Only a Hub that trusts a front needs the secret that proves it.
   const trustsFront = "authMode" in input && input.authMode !== "hub";
   // The log is one file, or a PostgreSQL database that two roles connect to.

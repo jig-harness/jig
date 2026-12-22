@@ -1627,7 +1627,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "8e139a7b87446f0aeae014edcdcefd65c8c689a150f073946a434cf9ed416a83",
+      "specSha256": "7b38a992c1c404fa5019a32f99e799b2cb02d9f24a29622b58c80edf0b766ee6",
       "disposition": "modeled",
       "rules": [
         "instance-boundary",
@@ -1635,7 +1635,7 @@
         "decisions",
         "source-intake"
       ],
-      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same."
+      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same. A host that carries questions gets optional offer fields, and an answered item is withheld from other hosts. Eligibility, generations and offers keep their transitions."
     },
     {
       "id": "OP-HOST-02",
@@ -1699,10 +1699,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "8ec1b8e58c169311345d374286082374aa7a535c8946e1d5fbbbf7220f88e6e3",
+      "specSha256": "39c1679fc90609353cd7b9eecd8cba07fb6057eff05d3f4dc8e5acaae6fa9553",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same."
+      "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same. A question closes its attempt through the same terminal transition and then adds a hold; the hold and its answer are the deferred obligation of OP-VIEW-22."
     },
     {
       "id": "OP-HOST-08",
@@ -2089,10 +2089,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "670ad30c431ecf67074cae87f24afa31a57a6945a702a0d9ee17094b76b43b11",
+      "specSha256": "e4dbaca3bd1eba79c0e8aa7d59457e5b8570dd9d7f7dead8a99b353b3649322f",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Viewer row timing, model, repair rounds, review rounds, newest attempt and named holds are optional and their HTTP opt-ins leave source-binding models unchanged"
+      "unchangedReason": "Viewer row timing, model, repair rounds, review rounds, newest attempt and named holds are optional and their HTTP opt-ins leave source-binding models unchanged. The Inbox opt-in for agent questions is viewer presentation and leaves source intake unchanged."
     },
     {
       "id": "OP-VIEW-01",
@@ -2122,10 +2122,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "4119892e75f8215e1cb5ff1d938423c4f4fbe5f26d46deb7f3279fdc7b443b75",
+      "specSha256": "354c0ca1b3fdacbc6a427008e1b9ab7755a11108f9fad5d536b1cb9530d927ef",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The section now states how feed sequences and split parts are numbered and how many request slots a viewer may hold. The instance-boundary model covers only which instance's key and grant a read uses, and models neither sequences nor admission slots."
+      "unchangedReason": "The section now states that a batch may carry the whole Inbox in place of the one the client has. The instance-boundary model covers only which instance's key and grant a read uses, and models no payload; the whole Inbox is made under the same current grant."
     },
     {
       "id": "OP-VIEW-04",
@@ -2330,6 +2330,19 @@
       "reason": "The scheduling model covers offer admission and replay. Direct dashboard dispatch is exercised through the real viewer route and contract cases and still owes a dedicated formal transition.",
       "issue": "#4117",
       "unchangedReason": "The new direct dashboard dispatch transition is recorded as a deferred formal obligation in #4117."
+    },
+    {
+      "id": "OP-VIEW-22",
+      "kind": "work.answer",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "af1a91f8c91b7ca42140af63337414f9aa09f53ef76ead0915831756b58e2cfd",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "The scheduling model covers holds, offers and replay. A person's answer to an agent's question is exercised through the real viewer and host routes and contract cases and still owes a dedicated formal transition.",
+      "issue": "#4443",
+      "unchangedReason": "The new answer transition is recorded as a deferred formal obligation in #4443."
     },
     {
       "id": "OP-WORK-01",

@@ -3,6 +3,7 @@ import type { PublicationPreview } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { readEnrollments } from "./enrollment-records.ts";
+import type { StoredQuestion } from "./questions.ts";
 import { parseStoredJson } from "./records.ts";
 
 export interface PublicationDecision {
@@ -21,6 +22,8 @@ interface StoredProposal {
   readonly publicationPreview?: PublicationPreview;
   readonly decision?: PublicationDecision;
   readonly roundComparisonMoved?: true;
+  /** What the attempt asked a person when it ended. */
+  readonly question?: StoredQuestion;
 }
 
 export const proposalRecord = (value: string | null) =>

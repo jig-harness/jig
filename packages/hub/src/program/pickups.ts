@@ -532,6 +532,7 @@ export function startPickups(
   const { signal } = stopping;
 
   async function evaluateWaiting(from: IssueSource) {
+    await storage.endQuestions();
     const retry = await reofferDispatches(options, from, signal);
     const due =
       githubLabel === undefined && linearLabel === undefined

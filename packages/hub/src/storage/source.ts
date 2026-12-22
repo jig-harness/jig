@@ -225,7 +225,7 @@ function decodeDelivery(body: string) {
   return value;
 }
 
-function appliedSource(tx: Queries, p: string, target: string) {
+export function appliedSource(tx: Queries, p: string, target: string) {
   const work = first<{ applied: bigint; value_body: string }>(
     tx,
     sql`SELECT applied,value_body FROM work_input
@@ -360,7 +360,7 @@ export interface ClaimedTrackerFields {
 
 /** The facts of the trusted, complete read committed at this watermark,
  * without the time and revision at which it was read, and without one label. */
-function trackerFacts(
+export function trackerFacts(
   tx: Queries,
   p: string,
   target: string,
@@ -551,7 +551,7 @@ const EDITABLE = [
 
 type Observed = Record<string, unknown>;
 
-const observed = (raw: string) =>
+export const observed = (raw: string) =>
   (parseStoredJson(raw) as { observation?: Observed } | undefined)?.observation;
 
 /** Whether the latest read of an issue still lets a finished result publish.
@@ -914,13 +914,13 @@ export function sourceOperations<Result>(
         }
         tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
           VALUES (${partition},'delivery',${identity},1,${target},${input.receivedAtMs},${body})`);
-        retireJudgments(tx, partition, target);
-        addInvalidation(
-          tx,
-          partition,
-          target,
-          canonicalJson({ version: 1, kind: "delivery", entity: identity }),
-        );
+        const delta = canonicalJson({
+          version: 1,
+          kind: "delivery",
+          entity: identity,
+        });
+        for (const due of [target, ...retireJudgments(tx, partition, target)])
+          addInvalidation(tx, partition, due, delta);
         return changed;
       });
     },

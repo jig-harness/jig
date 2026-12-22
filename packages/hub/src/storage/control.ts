@@ -351,7 +351,7 @@ export function storedViewerRequest(
   const row = first<StoredControl>(
     db,
     sql`SELECT request_id,target,action,revision,disposition,arguments FROM control_request
-      WHERE p='work' AND request_id=${requestId}`,
+      WHERE p='work' AND request_id=${requestId} AND actor<>'hub'`,
   );
   return row && decodeRequest(row, safeInteger(nowMs, "Hub clock"));
 }
