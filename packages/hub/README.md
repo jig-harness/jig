@@ -1180,8 +1180,11 @@ repository, or one `tokenFile` for several owners are refused, and the dispatche
 ### Send dashboard merges from this host
 
 Dashboard merges are disabled by default. Give the dashboard owner the
-`work.merge` capability with their GitHub login. Enable merge commits on the
-target repository. For installations without a Jig merge-check runner, set
+`work.merge` capability with their GitHub login. The repository and branch
+rules must allow a merge commit or a squash. A squash-only repository can
+keep that policy. When both are allowed, set `pull_requests.merge.method: squash`
+on the base branch to select squash. For installations without a Jig
+merge-check runner, set
 `pull_requests.merge.check: none` in `.config/jig.yaml` on the branch that the
 pull requests merge into. GitHub's required checks and Jig's existing readiness checks still
 apply.
