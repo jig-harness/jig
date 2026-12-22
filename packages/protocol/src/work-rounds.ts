@@ -20,9 +20,10 @@
 // - `withheld`: rests on work outside the viewer's current grant.
 // - `withdrawn`: evidence for this round was purged/withdrawn at `atMs`.
 //
-// `newComments` counts the comments that opened a review thread in the round, and
-// what their author added to one. A reply by anybody else is an answer, not a new
-// comment. `openThreads` is what the last read inside the round showed.
+// `newComments` counts the comments written on the round's commit that opened a
+// review thread, and what their author added to one. A reply by anybody else is an answer, not a new
+// comment. `openThreads` is what the last read inside the round showed. Both are
+// `absent` for the active round while the newest read of the pull failed.
 // A round that was only read once it was over has `readLater`: comments deleted
 // before that read are missing. A Hub sends it to a client that asks with
 // `ROUND_READS_HEADER: 1`, because older clients refuse a field they do not know.

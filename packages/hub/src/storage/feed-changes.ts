@@ -156,7 +156,8 @@ export function feedChangeOf(
   function event(row: StoredCells) {
     if (row.family === "pull-takeover") touch(row.p, row.entity);
     if (row.family === "pull-readiness") add(waiting, row.p, row.entity);
-    if (row.family === "coverage-gap") add(rounds, row.p, row.entity);
+    const isPull = String(row.entity).startsWith('["pull",');
+    if (row.family === "coverage-gap" && isPull) add(rounds, row.p, row.entity);
   }
 
   /** A row shows the review rounds of its pull request. A read that begins or
