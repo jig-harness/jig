@@ -29,7 +29,10 @@ useDrivePrSuite();
 const STARTED = "2026-09-10T10:01:00Z";
 
 /** A drive over a held head whose required checks' runs are skips, or queued. */
-async function driveReleased(status: "completed" | "queued") {
+async function driveReleased(
+  status: "completed" | "queued",
+  seed?: (fixtureDir: string) => void,
+) {
   const { dir, stateDir } = writeFixture({
     threads: [],
     head: scratchClean.head,
@@ -81,6 +84,7 @@ async function driveReleased(status: "completed" | "queued") {
     scratchClean.dir,
   );
   expectSpawnExit(seeded, 0);
+  seed?.(dir);
   rmSync(join(scratchClean.dir, ".context"), { recursive: true, force: true });
   return runDriveIn(
     dir,
@@ -108,6 +112,28 @@ describe("the final-CI wait after a release whose runs are all skips", () => {
   it("does not stop under it while a newer run of the check is queued", async () => {
     const r = await driveReleased("queued");
     expect(r.stderr).toContain("CI hold label removed");
+    expect(r.stderr).not.toContain("parking skipped-required-run");
+  }, 120_000);
+
+  it("does not stop under it while a workflow run on the head is unfinished", async () => {
+    const r = await driveReleased("completed", (dir) =>
+      writeFileSync(
+        join(dir, "workflow-runs.json"),
+        JSON.stringify({
+          workflow_runs: [
+            {
+              id: 900,
+              workflow_id: 9,
+              status: "in_progress",
+              conclusion: null,
+              check_suite_id: 77_777,
+              created_at: STARTED,
+            },
+          ],
+        }),
+      ),
+    );
+    expect(r.stderr).toContain("a workflow run on the head has not finished");
     expect(r.stderr).not.toContain("parking skipped-required-run");
   }, 120_000);
 });

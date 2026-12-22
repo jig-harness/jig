@@ -18,9 +18,18 @@ import type { CheckRunLite } from "./ci-hold.ts";
 /** The parked finding a required check with only skipped runs stops the drive under. */
 export const SKIPPED_RUN_PARK_KEY = "skipped-required-run";
 
-/** The lint that reports a workflow skipping a required job on label events. */
-export const WORKFLOW_CONVENTION_LINT =
-  "modules/M13-pipeline-economy/reference/workflow-conventions";
+const JIG_REPOSITORY = "https://github.com/jig-harness/jig";
+const LINT_DIR = "modules/M13-pipeline-economy/reference/workflow-conventions";
+
+/**
+ * Where a person reads about the lint that reports a workflow skipping a
+ * required job on label events. A web address: the lint is in Jig's
+ * repository, and neither the plugin nor a repository that uses it holds it.
+ */
+export const WORKFLOW_CONVENTION_LINT = `${JIG_REPOSITORY}/blob/main/${LINT_DIR}/README.md`;
+
+/** How to get the lint and run it, from the root of the repository to check. */
+export const WORKFLOW_CONVENTION_LINT_COMMAND = `jig_dir="$(mktemp -d)" && git clone --depth 1 ${JIG_REPOSITORY}.git "$jig_dir" && bun "$jig_dir/${LINT_DIR}/check-workflow-conventions.ts" --root .`;
 
 /** A required check whose runs that count are all completed skips, and its newest skip. */
 export interface SkippedOnlyCheck {
@@ -138,7 +147,7 @@ export function skippedRunDecision(
       why: "A workflow that skips the required job on label events leaves only skips after every hold change, and no event starts a real run on an unchanged head.",
     },
     steps: [
-      `Run the workflow-convention lint (${WORKFLOW_CONVENTION_LINT}); it reports a workflow that skips a required job on label events.`,
+      `From the root of a checkout of this repository, run the workflow-convention lint with \`${WORKFLOW_CONVENTION_LINT_COMMAND}\`; it reports a workflow that skips a required job on label events (${WORKFLOW_CONVENTION_LINT}).`,
       "Answer in a pull-request comment and re-arm the drive.",
     ],
     alreadyDone:

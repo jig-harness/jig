@@ -1,60 +1,122 @@
 /**
  * The live stop for a required check whose runs on the head are all
  * completed skips (`skipped-required-run.ts`): name the check, its newest
- * skipped run and the event behind it, and park the drive for a person. The
- * head's workflow runs are read only to name the event; a failed read names
- * it unknown.
+ * skipped run and the event behind it, and park the drive for a person.
+ * Before it parks it reads the head's commit statuses, its workflow runs and
+ * then its check runs again: a workflow run still to finish may yet report
+ * the check, a required check that failed is the drive's to repair, and
+ * evidence that did not read parks nothing.
  */
 import { type CheckRunLite, requiredFailedOnHead } from "./ci-hold.ts";
 import type { CiPolicy } from "../../../../../../plugin/shared/drive/ci-policy.ts";
 import { readCheckRuns, readCiState, readPrSnapshot } from "./ci-hold-state.ts";
 import {
+  changesWorkflows,
+  readHeadEvidence,
+  WORKFLOWS_DIR,
+} from "./required-run-reads.ts";
+import {
   describeSkipped,
   type ReleaseFloor,
   SKIPPED_RUN_PARK_KEY,
+  type SkippedOnlyCheck,
   skippedOnlyRequired,
   skippedRunDecision,
   WORKFLOW_CONVENTION_LINT,
 } from "./skipped-required-run.ts";
 import { clearParkedFinding, parkFinding } from "./state/park-finding.ts";
-import { readWorkflowRuns } from "./status/workflow-runs.ts";
+
+/**
+ * What the check found: `none` with only skips, `wait` for a run that may
+ * yet come or a failure to repair, `parked` for a person, or
+ * `workflow-change` when the commits about to be pushed change the
+ * workflows, so the push itself may bring a real run.
+ */
+export type SkippedRunAnswer = "none" | "wait" | "parked" | "workflow-change";
+
+interface SkippedRunInput {
+  required: readonly string[];
+  /** The head's check runs, already read. */
+  runs: readonly CheckRunLite[];
+  apps?: ReadonlyMap<string, readonly number[]> | undefined;
+  /** After a release, the runs that count. */
+  floor?: ReleaseFloor | undefined;
+  /** Whether the caller is about to push local commits that could repair the workflow. */
+  beforePush: boolean;
+}
+
+function waiting(reason: string): "wait" {
+  console.error(
+    `ci-hold: a required check has only skipped runs on this head, and ${reason}; not parking, waiting`,
+  );
+  return "wait";
+}
+
+/**
+ * The checks still only skipped by a fresh reading, each named with the event
+ * behind its newest skip; `wait` while the head's evidence does not settle it.
+ */
+async function confirmSkipped(
+  head: string,
+  { required, apps, floor }: SkippedRunInput,
+): Promise<string[] | "wait"> {
+  const evidence = await readHeadEvidence(head);
+  if (!evidence.ok) return waiting(evidence.reason);
+  const { runs, statuses, workflowRuns } = evidence;
+  if (workflowRuns.some((run) => run.status !== "completed"))
+    return waiting(
+      "a workflow run on the head has not finished and may report it",
+    );
+  if (requiredFailedOnHead(runs, statuses, required, head, apps))
+    return waiting("a required check failed there, which a repair answers");
+  const eventOf = ({ suiteId }: SkippedOnlyCheck): string | null =>
+    suiteId === null
+      ? null
+      : (workflowRuns.find((r) => r.checkSuiteId === suiteId)?.event ?? null);
+  return skippedOnlyRequired(runs, required, head, apps, floor).map((s) =>
+    describeSkipped(s, eventOf(s)),
+  );
+}
 
 /**
  * Park `skipped-required-run` when a required check's runs on `head` that
  * count (all of them, or those after the release `floor`) are all completed
- * skips; `none` otherwise, clearing an earlier park of it.
+ * skips and a fresh reading confirms no run is still to come; `none` when
+ * they are not, clearing an earlier park of it.
  */
 export async function stopOnSkippedRequiredRun(
   pr: string,
   head: string,
-  required: readonly string[],
-  runs: readonly CheckRunLite[],
-  apps?: ReadonlyMap<string, readonly number[]>,
-  floor?: ReleaseFloor,
-): Promise<"none" | "parked"> {
-  const skipped = skippedOnlyRequired(runs, required, head, apps, floor);
-  if (skipped.length === 0) {
+  input: SkippedRunInput,
+): Promise<SkippedRunAnswer> {
+  const { required, runs, apps, floor, beforePush } = input;
+  const named =
+    skippedOnlyRequired(runs, required, head, apps, floor).length === 0
+      ? []
+      : await confirmSkipped(head, input);
+  if (named === "wait") return "wait";
+  if (named.length === 0) {
     await clearParkedFinding(pr, SKIPPED_RUN_PARK_KEY);
     return "none";
   }
-  const workflowRuns = await readWorkflowRuns("{owner}", "{repo}", head);
-  if (!workflowRuns.ok)
-    console.error(
-      `ci-hold: the head's workflow runs did not read (${workflowRuns.failure.code}: ${workflowRuns.failure.reason}); naming the skipped run's event unknown`,
-    );
-  const eventOf = (suiteId: number | null): string | null =>
-    !workflowRuns.ok || suiteId === null
-      ? null
-      : (workflowRuns.value.find((r) => r.checkSuiteId === suiteId)?.event ??
-        null);
-  const named = skipped.map((s) => describeSkipped(s, eventOf(s.suiteId)));
-  const live = await readPrSnapshot(pr, null);
-  if (!live.ok || live.value.state !== "OPEN" || live.value.head !== head) {
-    console.error(
-      "ci-hold: the pull request's head or state changed or cannot be read while the skipped check was examined; not parking, waiting",
-    );
-    return "none";
+  if (beforePush) {
+    const changes = await changesWorkflows(head);
+    if (changes === null)
+      return waiting(
+        `whether the commits about to be pushed change ${WORKFLOWS_DIR} cannot be read`,
+      );
+    if (changes) {
+      console.error(
+        `ci-hold: required check(s) ${named.join(", ")} have only skipped runs on this head, and the commits about to be pushed change ${WORKFLOWS_DIR}; pushing unheld so the change can start a real run`,
+      );
+      return "workflow-change";
+    }
   }
+  const live = await readPrSnapshot(pr, null);
+  if (!live.ok || live.value.state !== "OPEN" || live.value.head !== head)
+    return waiting(
+      "the pull request's head or state changed or cannot be read",
+    );
   console.error(
     `ci-hold: required check(s) ${named.join(", ")} have only skipped runs on this head${floor === undefined ? "" : " since the hold's release"} and nothing newer queued or running, so no run will come; a workflow's other-label handling needs M13's mirror run or a real run (see ${WORKFLOW_CONVENTION_LINT}); parking ${SKIPPED_RUN_PARK_KEY} for a person`,
   );
@@ -65,24 +127,29 @@ export async function stopOnSkippedRequiredRun(
 /**
  * In the final-CI wait after the hold's release on `head`: park
  * `skipped-required-run` when a required check's runs since the release are
- * all completed skips. `none` when the hold was not released on this head,
- * the check runs do not read, or another required check already failed
- * there, which the final-CI wait repairs; the wait goes on then.
+ * all completed skips. Any other answer lets the wait go on: the hold was
+ * not released on this head, the evidence does not read, a workflow run is
+ * still to finish, or a required check failed there, by a check run or a
+ * commit status, which the final-CI wait repairs.
  */
 export async function parkSkippedAfterRelease(
   pr: string,
   head: string,
   policy: CiPolicy,
-): Promise<"none" | "parked"> {
+): Promise<SkippedRunAnswer> {
   const state = await readCiState(pr);
   if (state?.phase !== "released" || state.head !== head) return "none";
   const runs = await readCheckRuns(head);
-  if (!runs.ok) return "none";
-  const { requiredChecks: required, requiredApps: apps } = policy;
-  if (requiredFailedOnHead(runs.value, [], required, head, apps)) return "none";
-  return stopOnSkippedRequiredRun(pr, head, required, runs.value, apps, {
-    after: state.createdAt,
-    watermark: state.checkRunWatermark,
-    strictAfter: state.source === "external",
+  if (!runs.ok) return "wait";
+  return stopOnSkippedRequiredRun(pr, head, {
+    required: policy.requiredChecks,
+    runs: runs.value,
+    apps: policy.requiredApps,
+    floor: {
+      after: state.createdAt,
+      watermark: state.checkRunWatermark,
+      strictAfter: state.source === "external",
+    },
+    beforePush: false,
   });
 }

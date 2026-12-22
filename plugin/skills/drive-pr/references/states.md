@@ -249,11 +249,16 @@ nothing has run on yet keeps the wait.
 A required check whose runs on the head that count (every run before the
 hold is first added, the runs after the release before it is re-added) are
 all completed skips, with nothing newer queued or running, never completes
-either: no event starts a real run there. Unless another required check
-already failed, `ensure` parks `skipped-required-run`, naming each such
-check, its newest skipped run and the event behind it, and pointing to M13's
-mirror run and the workflow-convention lint; it prints `skipped-required-run`
-and exits `8`.
+either: no event starts a real run there. `ensure` then reads the head's
+commit statuses, its workflow runs and its check runs again. It keeps the wait
+(exit `4`) while a workflow run on the head is still to finish, when one of
+those reads fails, or when they newly show a failed required check, whose
+repair the next `ensure` lets through unheld. Otherwise, when the commits
+about to be pushed change `.github/workflows/`, it prints `workflow-change`
+and the push goes ahead unheld; else it parks `skipped-required-run`, naming
+each such check, its newest skipped run and the event behind it, and giving
+M13's mirror run and the command that fetches and runs the
+workflow-convention lint, prints `skipped-required-run` and exits `8`.
 The hold label is a CI cost setting, not a signal to the drive. A live label
 this drive holds no record of (one an earlier run lost track of, a drive that
 died left, or anyone else added) is adopted: `ensure` records its newest
@@ -463,8 +468,9 @@ missing a grace after this drive began waiting on it, whatever the aggregate
 verdict reads, the drive parks `missing-required-run` with a fresh-push
 recovery command. It stops with [`HITL_PARKED`](../../../protocol/drive-exits.md).
 After the hold's release, a required check whose runs since the release are
-all completed skips, with nothing newer queued or running and no required
-check failed, parks `skipped-required-run` the same way.
+all completed skips parks `skipped-required-run` the same way, once every
+workflow run on the head finished and unless a required check failed there, by
+a check run or a commit status; a read that fails keeps the wait.
 A required check whose fresh run completed `skipped` is *passing* to the
 aggregate verdict and *no witness at all* to the exact-head check, and nothing
 later turns a skipped run into a successful one. The drive reports [`NOT_SETTLED`](../../../protocol/drive-exits.md) there

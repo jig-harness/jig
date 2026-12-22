@@ -967,14 +967,14 @@ for a in "$@"; do
       emit "$F/check-runs.json"; exit 0 ;;
     *actions/runs*)
       [ -f "$F/hold-read-seen" ] && fail_counted "$F/runs-read-fails"
-      emit "$F/workflow-runs.json"; exit 0 ;;
+      emit "$F/workflow-runs.json"; mv -f "$F/check-runs-next.json" "$F/check-runs.json" 2> /dev/null || true; exit 0 ;;
     */status|*/status'?'*)
       if [ "$paginate" -eq 1 ] && [ -f "$F/status-all.json" ]; then
         emit "$F/status-all.json"
       else
         emit "$F/status.json"
       fi
-      exit 0 ;;
+      mv -f "$F/status-next.json" "$F/status.json" 2> /dev/null || true; exit 0 ;;
     */collaborators/*/permission)
       login="\${a%/permission}"
       login="\${login##*/}"

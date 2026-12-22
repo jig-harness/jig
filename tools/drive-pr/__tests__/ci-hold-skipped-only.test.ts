@@ -8,7 +8,14 @@
  * running run still waits.
  */
 import { describe, expect, it } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -19,9 +26,11 @@ import {
   SKIPPED_RUN_PARK_KEY,
   skippedOnlyRequired,
   skippedRunDecision,
+  WORKFLOW_CONVENTION_LINT,
+  WORKFLOW_CONVENTION_LINT_COMMAND,
 } from "../../../packages/harness/src/skills/drive-pr/lib/skipped-required-run.ts";
 import { RELEASED_TIMELINE } from "./ci-hold-fixtures.ts";
-import { useDrivePrSuite } from "./drive-pr-harness.ts";
+import { gitCleanEnv, useDrivePrSuite } from "./drive-pr-harness.ts";
 import { createFindingsFinishRoundFixtures } from "./drive-pr-findings-finish-round-fixtures.ts";
 import { readState } from "./state-rows.ts";
 
@@ -140,6 +149,29 @@ describe("the skipped-required-run stop", () => {
   });
 });
 
+describe("the lint the stop names", () => {
+  it("is reachable from a repository that holds only its own files", () => {
+    const steps = skippedRunDecision(HEAD, ["'tests'"]).steps.join(" ");
+    expect(steps).toContain(WORKFLOW_CONVENTION_LINT_COMMAND);
+    expect(steps).toContain(WORKFLOW_CONVENTION_LINT);
+    // Every mention of Jig's tree is a web address or inside the clone.
+    const bare = steps
+      .replaceAll(/https:\/\/\S+/g, "")
+      .replaceAll(/"\$jig_dir\/[^"]+"/g, "");
+    expect(bare).not.toContain("modules/");
+  });
+
+  it("names files Jig's repository holds", () => {
+    const root = join(import.meta.dir, "../../..");
+    const script = /"\$jig_dir\/([^"]+)"/.exec(
+      WORKFLOW_CONVENTION_LINT_COMMAND,
+    )?.[1];
+    const page = WORKFLOW_CONVENTION_LINT.split("/blob/main/")[1];
+    for (const path of [script, page])
+      expect(path !== undefined && existsSync(join(root, path))).toBe(true);
+  });
+});
+
 /** The drive's parked items, as the state keeps them. */
 const parkedIn = (stateDir: string) =>
   (readState(stateDir, "999")?.parked ?? []) as Array<{
@@ -148,7 +180,8 @@ const parkedIn = (stateDir: string) =>
   }>;
 
 describe("ci-hold.ts ensure on a required check whose runs are all skips", () => {
-  const { finishRound } = createFindingsFinishRoundFixtures();
+  const { finishRound, scratchWithOrigin } =
+    createFindingsFinishRoundFixtures();
 
   /** The fixture's `tests` runs, each made a completed skip, then `extra` added. */
   const skippedTests = (
@@ -267,5 +300,165 @@ describe("ci-hold.ts ensure on a required check whose runs are all skips", () =>
     expectSpawnExit(r, 4);
     expect(r.report.state).toBe("CI_HOLD_WAIT");
     expect(parkedIn(r.stateDir)).toEqual([]);
+  });
+
+  /** The head's one workflow run, of another workflow, in `status`. */
+  const workflowRun = (fixtureDir: string, status: string) =>
+    writeFileSync(
+      join(fixtureDir, "workflow-runs.json"),
+      JSON.stringify({
+        workflow_runs: [
+          {
+            id: 900,
+            workflow_id: 9,
+            status,
+            conclusion: status === "completed" ? "success" : null,
+            check_suite_id: 77_777,
+            created_at: "2026-09-10T10:03:00Z",
+          },
+        ],
+      }),
+    );
+
+  it.each(["queued", "in_progress", "waiting"])(
+    "still waits while a workflow run that has not reported the check is %s",
+    async (status) => {
+      const r = await finishRound({
+        fixture: { threads: [] },
+        seedState: async ({ fixtureDir }) => {
+          skippedTests(fixtureDir);
+          workflowRun(fixtureDir, status);
+        },
+      });
+      expectSpawnExit(r, 4);
+      expect(r.report.state).toBe("CI_HOLD_WAIT");
+      expect(r.stderr).toContain("a workflow run on the head has not finished");
+      expect(parkedIn(r.stateDir)).toEqual([]);
+    },
+  );
+
+  it("parks once every workflow run on the head finished", async () => {
+    const r = await finishRound({
+      fixture: { threads: [] },
+      seedState: async ({ fixtureDir }) => {
+        skippedTests(fixtureDir);
+        workflowRun(fixtureDir, "completed");
+      },
+    });
+    expectSpawnExit(r, 8);
+    expect(parkedIn(r.stateDir)[0]).toMatchObject({
+      key: SKIPPED_RUN_PARK_KEY,
+    });
+  });
+
+  it("waits when a run of the check registered while the workflow runs were read", async () => {
+    const r = await finishRound({
+      fixture: { threads: [] },
+      seedState: async ({ fixtureDir }) => {
+        const path = join(fixtureDir, "check-runs.json");
+        const before = readFileSync(path, "utf8");
+        skippedTests(fixtureDir, [
+          { id: 999_999, status: "queued", conclusion: null, started_at: null },
+        ]);
+        // The stub swaps this listing in after it answers the workflow runs.
+        renameSync(path, join(fixtureDir, "check-runs-next.json"));
+        writeFileSync(path, before);
+        skippedTests(fixtureDir);
+      },
+    });
+    expectSpawnExit(r, 4);
+    expect(r.report.state).toBe("CI_HOLD_WAIT");
+    expect(parkedIn(r.stateDir)).toEqual([]);
+  });
+
+  it.each([
+    ["failure", 4],
+    ["error", 4],
+    ["pending", 8],
+  ])(
+    "judges a required commit status that turned %s since the failure check, exiting %i",
+    async (state, exit) => {
+      const r = await finishRound({
+        fixture: { threads: [] },
+        seedState: async ({ fixtureDir }) => {
+          skippedTests(fixtureDir);
+          // The stub swaps this answer in after the first status read.
+          writeFileSync(
+            join(fixtureDir, "status-next.json"),
+            JSON.stringify({
+              state,
+              statuses: [{ context: "Schema gate", state, description: "ci" }],
+            }),
+          );
+        },
+      });
+      expectSpawnExit(r, exit);
+      expect(r.pushed).toBe("");
+      expect(r.stderr.includes("a required check failed there")).toBe(
+        exit === 4,
+      );
+      expect(parkedIn(r.stateDir)).toHaveLength(exit === 4 ? 0 : 1);
+    },
+  );
+
+  it("waits when the head's workflow runs do not read", async () => {
+    const r = await finishRound({
+      fixture: { threads: [] },
+      seedState: async ({ fixtureDir }) => {
+        skippedTests(fixtureDir);
+        rmSync(join(fixtureDir, "workflow-runs.json"));
+      },
+    });
+    expectSpawnExit(r, 4);
+    expect(r.stderr).toContain("its workflow runs cannot be read");
+    expect(parkedIn(r.stateDir)).toEqual([]);
+  });
+
+  /** A finish from a tree one unpushed commit, which adds `path`, past the head. */
+  const finishWithUnpushed = async (path: string) => {
+    const repo = scratchWithOrigin();
+    mkdirSync(join(repo.dir, path, ".."), { recursive: true });
+    writeFileSync(join(repo.dir, path), "on: push\n");
+    for (const args of [
+      ["add", "."],
+      ["commit", "-qm", "repair"],
+    ])
+      expectSpawnExit(
+        Bun.spawnSync(["git", ...args], {
+          cwd: repo.dir,
+          env: gitCleanEnv(),
+          stdout: "pipe",
+          stderr: "pipe",
+        }),
+        0,
+      );
+    return finishRound({
+      repo,
+      fixture: { threads: [] },
+      seedState: async ({ fixtureDir }) => {
+        skippedTests(fixtureDir);
+        // The push is refused, so the round ends at it: no head to sync.
+        writeFileSync(join(fixtureDir, "push-fails"), "");
+      },
+    });
+  };
+
+  it("pushes unheld, parking nothing, when the round's own commits change the workflows", async () => {
+    const r = await finishWithUnpushed(".github/workflows/ci.yml");
+    expectSpawnExit(r, 1);
+    expect(r.report.state).toBe("PUSH_FAILED");
+    expect(r.stderr).toContain(
+      "pushing unheld so the change can start a real run",
+    );
+    expect(r.stderr).not.toContain("CI hold label");
+    expect(parkedIn(r.stateDir)).toEqual([]);
+  });
+
+  it("parks when the round's own commits change only files beside the workflows", async () => {
+    const r = await finishWithUnpushed(".github/workflows-notes/ci.yml");
+    expectSpawnExit(r, 8);
+    expect(parkedIn(r.stateDir)[0]).toMatchObject({
+      key: SKIPPED_RUN_PARK_KEY,
+    });
   });
 });

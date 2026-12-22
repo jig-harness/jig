@@ -11,5 +11,9 @@ release: patch
   whose runs that count are all completed skips, with nothing newer queued or
   running, now stops the drive under the `skipped-required-run` parked finding
   instead of `CI_HOLD_WAIT` rounds ending in `STALLED`. The stop names the
-  check, its newest skipped run and the event behind it, and points to M13's
-  mirror run and the workflow-convention lint that reports the shape.
+  check, its newest skipped run and the event behind it, and gives M13's
+  mirror run and a command that fetches and runs the workflow-convention lint
+  that reports the shape. The drive keeps waiting while a workflow run on the
+  head is still to finish or the head's evidence does not read, repairs a
+  required check that failed by a check run or a commit status, and pushes
+  without the hold when the commits about to be pushed change the workflows.

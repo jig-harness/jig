@@ -311,7 +311,7 @@ describe("finish-round on a head whose required check already failed", () => {
     expectUnheldPush(r);
   });
 
-  it("judges the check runs alone when the commit statuses do not read", async () => {
+  it("waits, parking nothing, when only skips are left and the commit statuses do not read", async () => {
     const r = await finishRound({
       fixture: { threads: [] },
       seedState: async ({ fixtureDir }) => {
@@ -325,11 +325,11 @@ describe("finish-round on a head whose required check already failed", () => {
         released(fixtureDir);
       },
     });
-    // No failure is read, so nothing is pushed; every run since the release
-    // is a skip, so the drive stops for a person rather than waiting.
-    expectSpawnExit(r, 8);
-    expect(r.report.state).toBe("HITL_PARKED");
-    expect(String(r.report.reason)).toContain("skipped-required-run");
+    // No failure is read, so nothing is pushed; an unread status may be one,
+    // so the skips park nothing either.
+    expectSpawnExit(r, 4);
+    expect(r.report.state).toBe("CI_HOLD_WAIT");
+    expect(r.stderr).toContain("its commit statuses cannot be read");
     expect(r.pushed).toBe("");
   });
 

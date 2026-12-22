@@ -2,15 +2,15 @@
  * What `ci-hold.ts ensure` does about a required check that already failed on
  * the head, and what it does while the checks the hold waits for have not
  * completed: push the repair unheld, recover a cancelled run, park a required
- * check no workflow run ever reported, or tell the caller to wait.
+ * check no workflow run ever reported or every run skipped, or tell the caller to wait.
  *
  * `ensure` prints the hold's outcome on stdout: `added`, `owned`, `adopted`,
  * or one of the outcomes that push unheld: `disabled`, `conflicting`,
- * `workflow-change` (a required check never ran on the head and the push
- * changes the workflows) and `timed-out` (a required check's job stopped at
- * its time limit) or `required-check-failed` (the push replaces a head on
- * which a required check run or commit status already failed). The failure
- * is read before the hold is acquired, whether or not the other required
+ * `workflow-change` (a required check never ran on the head, or only skipped
+ * there, and the push changes the workflows), `timed-out` (a required check's
+ * job stopped at its time limit) or `required-check-failed` (the push replaces
+ * a head on which a required check run or commit status already failed). The
+ * failure is read before the hold is acquired, whether or not the other required
  * checks have finished: a completed failure meets the hold precondition, and
  * a hold over that head could never converge. At exit 8 it prints
  * `missing-required-run` when it parked a required check with no run on the
@@ -183,19 +183,23 @@ async function waitOnUnobserved(
     if (push !== null) return push;
     // A required check whose runs that count are all completed skips never
     // completes either: no event starts a real run on this head.
-    if (
-      missing === "none" &&
-      (await stopOnSkippedRequiredRun(
-        pr,
-        head,
-        required,
-        currentRuns,
-        apps,
-        floor,
-      )) === "parked"
-    ) {
+    const skipped =
+      missing === "none"
+        ? await stopOnSkippedRequiredRun(pr, head, {
+            required,
+            runs: currentRuns,
+            apps,
+            floor,
+            beforePush: true,
+          })
+        : "none";
+    if (skipped === "parked") {
       process.stdout.write(`${SKIPPED_RUN_PARK_KEY}\n`);
       return DRIVE_EXIT.HITL_PARKED;
+    }
+    if (skipped === "workflow-change") {
+      process.stdout.write("workflow-change\n");
+      return 0;
     }
   }
   console.error(
