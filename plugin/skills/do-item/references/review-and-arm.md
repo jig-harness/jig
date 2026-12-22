@@ -569,8 +569,10 @@ same way while an open issue owes an operator step: it carries `manual-ops`, its
 `plan_epic.ops_check_command`, where set, does not answer complete with
 evidence. That output has `moveTo: "ops_pending"`: move the issue there with
 `--post-merge` and comment its `refused` reason and `steps`. On the Linear
-native transport (`mcp__linear__save_issue`), move it to `done` only when that
-output's `state` is `done`. A person's own `transition` without the flag still
+tracker, use the same guarded script to complete the transition. A successful
+`done` transition returns exit 0 with `state: done` and a concrete `name`.
+Stop on a refusal or a skipped move. Exit 3 can echo `state: done` when the
+guard refuses it. A person's own `transition` without the flag still
 works. This applies to each sub-issue, to the follow-up after the merge, and
 to `/jig:work-batch after-merge`; Step 5a applies it to the epic.
 

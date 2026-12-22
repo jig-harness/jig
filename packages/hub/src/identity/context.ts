@@ -1,3 +1,4 @@
+import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 // Scope: what every identity operation of one Hub instance works with.
 import {
   createHash,
@@ -34,6 +35,10 @@ export interface HubIdentityOptions {
   /** Where the Hub reads what became of a push or a pull request. */
   readonly forge?: ForgeReader;
   readonly followupThreads?: GithubReader["followupThreads"] | undefined;
+  readonly githubParking?: (
+    repositoryId: string,
+    scope: readonly string[],
+  ) => Promise<GitHubParking | undefined>;
   /** What the trusted front sends with each request it verified. */
   readonly frontSecret?: string;
   /** The configured GitHub label that requests evaluation of an open issue. */

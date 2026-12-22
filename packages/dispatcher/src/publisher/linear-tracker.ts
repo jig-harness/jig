@@ -2,8 +2,9 @@
 // for the publisher. Keeps GitHub merge verification alongside Linear reads,
 // comments (with pull request link + HMAC mark), and workflow state transitions.
 import { issueItemOfBranch } from "@jig/protocol/attempt-branch";
-import { githubApi, object } from "./forge.ts";
+import { githubApi } from "./forge.ts";
 import {
+  isOpenLinearState,
   linearClient,
   type LinearRoute,
   linearRoute,
@@ -11,22 +12,14 @@ import {
   resolveLinearState,
   withIssueKey,
 } from "./linear.ts";
-import { person, StateStays, Unanswered } from "./problem.ts";
+import { person, StateStays } from "./problem.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import {
-  commitsOf,
+  githubMergeReader,
   githubTracker,
   type Tracker,
   type Written,
 } from "./tracker.ts";
-
-const momentOf = (value: unknown): number => {
-  try {
-    return Temporal.Instant.from(String(value)).epochMilliseconds;
-  } catch {
-    throw new Unanswered("GitHub did not say when it was merged");
-  }
-};
 
 /** Resolve and validate a Linear route for a pickup or follow-up claim. */
 function requireLinearRoute(
@@ -68,7 +61,7 @@ function linearFollowupTracker(
   githubToken: () => string,
   takenOver: boolean,
 ) {
-  const { ask, readable } = githubApi(settings.forge.api, repo, githubToken);
+  const forge = githubApi(settings.forge.api, repo, githubToken);
   const linearToken = tokenUse.of(route.org.tokenFile);
   const client = linearClient(
     route.work.organizationId,
@@ -81,33 +74,21 @@ function linearFollowupTracker(
     token: linearToken,
     prUrl: (prNumber: number) =>
       `${settings.forge.git}/${repo}/pull/${prNumber}`,
-    async merge(prNumber: number, mergeSha: string) {
-      const pull = object(readable(await ask(`/pulls/${prNumber}`)));
-      const branch = object(pull.head).ref;
-      const baseBranch = object(pull.base).ref;
-      const branchItem =
-        typeof branch === "string" ? issueItemOfBranch(branch) : undefined;
-      if (
-        pull.merged !== true ||
-        pull.merge_commit_sha !== mergeSha ||
-        (!takenOver && branchItem !== itemId) ||
-        typeof baseBranch !== "string"
-      )
-        throw person("linear-merge-not-found");
-      return {
-        issue: itemId,
-        baseBranch,
-        text: typeof pull.body === "string" ? pull.body : "",
-        mergedAtMs: momentOf(pull.merged_at),
-        commits: commitsOf(pull),
-      };
-    },
+    merge: githubMergeReader(
+      forge,
+      (branch) =>
+        takenOver || (branch && issueItemOfBranch(branch) === itemId)
+          ? itemId
+          : undefined,
+      "linear-merge-not-found",
+    ),
 
-    async issue(number: string, targetState?: string) {
+    async issue(number: string, targetState?: string, signal?: AbortSignal) {
       const state = await client.isClosed(
         teamId,
         number,
         targetState ?? route.team.settleState,
+        signal,
       );
       return {
         isClosed: state.isClosed,
@@ -116,6 +97,7 @@ function linearFollowupTracker(
         targetState: state.targetStateName,
         issueKey: state.issueKey,
         labels: state.labels,
+        labelsIncomplete: state.labelsIncomplete,
         body: state.body,
         ...(state.url ? { url: state.url } : {}),
       };
@@ -134,14 +116,32 @@ function linearFollowupTracker(
 
     file: async (): Promise<Written> => ({ refused: 400 }),
 
-    park: (number: string, state: string): Promise<Written> =>
-      client.applyState(teamId, number, state, (read) => {
-        if (read.isClosed)
-          throw new StateStays(
-            "The issue was closed meanwhile, so it stays closed",
-          );
-        return undefined;
-      }),
+    canPark: (number: string, state: string) =>
+      client.canPark(teamId, number, state),
+
+    park: (
+      number: string,
+      state: string,
+      _replaces: readonly string[],
+      signal?: AbortSignal,
+    ): Promise<Written> =>
+      client.applyState(
+        teamId,
+        number,
+        state,
+        (read) => {
+          if (read.isClosed)
+            throw new StateStays(
+              "The issue was closed meanwhile, so it stays closed",
+            );
+          if (!isOpenLinearState(resolveLinearState(read.teamStates, state)))
+            throw new StateStays(
+              "Linear no longer shows an open parking state",
+            );
+          return undefined;
+        },
+        signal,
+      ),
 
     close(number: string, targetState?: string): Promise<Written> {
       const target = targetState ?? route.team.settleState ?? "Done";
@@ -228,6 +228,7 @@ export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
   readonly issue: (
     number: string,
     targetState?: string,
+    signal?: AbortSignal,
   ) => Promise<{
     readonly isClosed: boolean;
     readonly inTargetState?: boolean;
@@ -236,6 +237,7 @@ export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
     readonly issueKey?: string;
     readonly url?: string;
     readonly labels: readonly string[];
+    readonly labelsIncomplete?: boolean;
     readonly body: string;
   }>;
   readonly close: (number: string, targetState?: string) => Promise<Written>;

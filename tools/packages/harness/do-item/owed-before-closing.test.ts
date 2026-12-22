@@ -69,3 +69,9 @@ test("only a complete answer of the ops check lets the issue close", async () =>
     guard({}, { plan_epic: { ops_check_command: 3 } }),
   ).rejects.toThrow("plan_epic.ops_check_command must be");
 });
+
+test("a malformed plan_epic section refuses a post-merge close", async () => {
+  await expect(guard({}, { plan_epic: ["invalid"] })).rejects.toThrow(
+    "plan_epic must be a mapping",
+  );
+});

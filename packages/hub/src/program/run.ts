@@ -20,7 +20,7 @@ import { connectConnectors } from "./connectors.ts";
 import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
-import { takeTurns } from "./issue-offers.ts";
+import { githubParkingFor, takeTurns } from "./issue-offers.ts";
 import { startAdoptions } from "./adoptions.ts";
 import { startFollowups } from "./followups.ts";
 import { startLapses } from "./lapses.ts";
@@ -259,6 +259,7 @@ async function serve(
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     ...(intake?.forge ? { forge: intake.forge } : {}),
     followupThreads,
+    githubParking: githubParkingFor(issueSource),
     random: randomBytes,
     dashboardApprovalHosts: config.dashboardApprovalHosts,
     ...(sources?.github ? { repositoryOf } : {}),

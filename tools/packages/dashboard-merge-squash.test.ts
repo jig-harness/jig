@@ -918,7 +918,7 @@ test("follow-up and revert check work for a squashed merge commit", async () => 
       filesDir,
       {
         tracker,
-        rules: async () => closingRules("", false),
+        rules: async () => ({ ...closingRules("", false), baseSha: squashSha }),
         managedBase: "main",
         directory: trackerDir,
         origin: "https://github.com",

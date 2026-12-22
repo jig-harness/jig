@@ -59,6 +59,16 @@ export function opsCheckWords(
     : ok(words);
 }
 
+/** Reads the command from the repository's plan_epic section. */
+export function opsCheckFrom(
+  section: unknown,
+): Outcome<string[] | null, "invalid"> {
+  if (section === undefined || section === null) return ok(null);
+  if (!isRecord(section))
+    return failed("invalid", "plan_epic must be a mapping");
+  return opsCheckWords(section.ops_check_command);
+}
+
 export type OpsRunner = (
   argv: string[],
   options: RunOptions,

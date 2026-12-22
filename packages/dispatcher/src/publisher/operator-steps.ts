@@ -9,10 +9,11 @@ import {
 } from "../../../../plugin/shared/operator-steps.ts";
 import {
   type OpsCheck,
-  opsCheckWords,
+  opsCheckFrom,
 } from "../../../../plugin/shared/ops-check.ts";
 import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
 import { gitHubModel } from "../../../../plugin/shared/tracker/github/model.ts";
+import { githubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 import type { FollowupTracker } from "./linear-tracker.ts";
 import { PublicationProblem } from "./problem.ts";
 import type { TrackerWrite } from "./publications.ts";
@@ -49,23 +50,22 @@ export function closingRules(
   try {
     const values = Bun.YAML.parse(text ?? "") ?? {};
     if (!isRecord(values)) return { unreadable: "it is not a mapping" };
-    const { plan_epic: section } = values;
-    const words = opsCheckWords(
-      isRecord(section) ? section.ops_check_command : undefined,
-    );
+    const words = opsCheckFrom(values.plan_epic);
     if (!words.ok) return { unreadable: words.failure.reason };
     const command = words.value;
     const { adapter, states, labels, github } = parseTrackerConfig(values);
-    const model = gitHubModel(states, github);
-    const label = model.stateLabel("ops_pending");
+    const parking =
+      adapter === "github"
+        ? githubParking(gitHubModel(states, github))
+        : undefined;
     return {
       manualOpsLabel: labels.manualOps,
       waitsIn: isLinear
         ? [states.ops_pending, states.in_review]
-        : adapter === "github" && label !== null
-          ? [label]
+        : parking
+          ? [parking.targetState]
           : [],
-      replaces: isLinear ? [] : model.stateLabels,
+      replaces: isLinear ? [] : (parking?.removeLabels ?? []),
       ...(command ? { ask: (key: string) => ask(command, key) } : {}),
     };
   } catch (error) {
@@ -83,8 +83,7 @@ async function stateFor(
 ): Promise<string | undefined> {
   for (const state of waitsIn)
     try {
-      await tracker.issue(issue, state);
-      return state;
+      if (await tracker.canPark(issue, state)) return state;
     } catch (error) {
       if (!(error instanceof PublicationProblem)) throw error;
     }
@@ -121,8 +120,8 @@ export interface Settled {
   /** What the comment adds. */
   readonly says?: string;
   readonly leftOut: readonly string[];
-  /** The label to look for once more right before the issue closes. */
-  readonly manualOpsLabel?: string;
+  /** Whether the comment records why an operator step is still owed. */
+  readonly operatorSteps?: true;
 }
 
 /** How an issue ends whose change is merged and complete. `isAskedToWait`
@@ -158,11 +157,11 @@ export async function settleIssue(
     return {
       writes: [close],
       leftOut: [],
-      ...(answer.evidence === undefined
-        ? { manualOpsLabel }
-        : {
-            says: `The repository's ops check says that every operator step is complete: ${answer.evidence}`,
-          }),
+      ...(answer.checked
+        ? {
+            says: "The repository's ops check says that every operator step is complete.",
+          }
+        : {}),
     };
   const state = await stateFor(tracker, issue, waitsIn);
   return {
@@ -171,11 +170,12 @@ export async function settleIssue(
           {
             action: "state-transition",
             state,
-            parks: replaces.filter((name) => name !== state),
+            parks: replaces,
           },
         ]
       : [],
     says: owedText(answer, state),
+    operatorSteps: true,
     leftOut: [
       `The issue is not closed: ${answer.why}`,
       ...(state

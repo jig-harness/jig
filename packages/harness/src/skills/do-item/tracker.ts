@@ -616,6 +616,28 @@ async function startRules(
   });
 }
 
+/** Resolve the tracker's native state and send a permitted transition. */
+async function moveIssue(
+  tracker: ReturnType<typeof openTracker>,
+  key: string,
+  state: CanonicalState,
+) {
+  const issue = tracker.adapter === "jira" ? await tracker.getIssue(key) : null;
+  if (tracker.adapter === "jira" && issue === null)
+    throw new TrackerRequestError("unresolved", `issue ${key} does not exist`);
+  const name =
+    issue === null ? tracker.stateName(state) : tracker.stateName(state, issue);
+  if (name === null)
+    return {
+      issue: key,
+      state,
+      name,
+      skipped: `${issue?.nativeType == null ? "issue_tracker.states" : `issue_tracker.jira.states_by_type.${issue.nativeType}`}.${state} is not set`,
+    };
+  await tracker.transition(key, state);
+  return { issue: key, state, name };
+}
+
 const OPERATIONS: Record<string, Operation> = {
   states: {
     arity: 0,
@@ -683,28 +705,7 @@ const OPERATIONS: Record<string, Operation> = {
           return { issue: key, state, ...owed };
         }
       }
-      const issue =
-        tracker.adapter === "jira"
-          ? await tracker.getIssue(key as string)
-          : null;
-      if (tracker.adapter === "jira" && issue === null)
-        throw new TrackerRequestError(
-          "unresolved",
-          `issue ${key} does not exist`,
-        );
-      const name =
-        issue === null
-          ? tracker.stateName(state as CanonicalState)
-          : tracker.stateName(state as CanonicalState, issue);
-      if (name === null)
-        return {
-          issue: key,
-          state,
-          name,
-          skipped: `${issue?.nativeType == null ? "issue_tracker.states" : `issue_tracker.jira.states_by_type.${issue.nativeType}`}.${state} is not set`,
-        };
-      await tracker.transition(key as string, state as CanonicalState);
-      return { issue: key, state, name };
+      return await moveIssue(tracker, key as string, state as CanonicalState);
     },
     exitOf: (out) =>
       typeof out === "object" && out !== null && "refused" in out ? 3 : 0,

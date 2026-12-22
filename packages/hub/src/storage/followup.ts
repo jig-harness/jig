@@ -1,3 +1,4 @@
+import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 // Scope: the one follow-up that a merge of a pull request of this Hub is owed:
 // whether it is due, whether an offered or a running one still stands, and what
 // its attempt may change. All of it is decided again from the stored facts.
@@ -253,11 +254,26 @@ function withinPickupClaim(workId: string, target: TrackerTarget): boolean {
   return target.action === "state-transition" && target.targetState.length > 0;
 }
 
-/** Whether a follow-up may ask for this state. On GitHub it is `closed`, or the
- * label that an issue waits under for an operator step. Only a person reopens. */
+/** A generic GitHub state transition is a close. Parking has its own effect. */
 export const mayMoveTo = (source: string, state: string): boolean =>
-  state.length > 0 &&
-  !(source === "github.com" && /^(re)?open(ed)?$/i.test(state));
+  source === "github.com" ? state === "closed" : state.length > 0;
+
+/** The Hub's own managed-branch read must authorize each GitHub label in the move. */
+export function mayPark(
+  source: string,
+  { targetState, removeLabels }: GitHubParking,
+  authorized: GitHubParking | undefined,
+): boolean {
+  if (source !== "github.com")
+    return targetState.length > 0 && removeLabels.length === 0;
+  return (
+    authorized !== undefined &&
+    targetState === authorized.targetState &&
+    removeLabels.length === authorized.removeLabels.length &&
+    new Set(removeLabels).size === removeLabels.length &&
+    removeLabels.every((label) => authorized.removeLabels.includes(label))
+  );
+}
 
 /** A follow-up launches nothing but a follow-up, pushes nothing, and writes to
  * the tracker only what is listed here, on the issue whose change was merged.
@@ -268,6 +284,7 @@ export function withinFollowup(
   workId: string,
   attempt: number,
   target: EffectTarget,
+  authorizedParking?: GitHubParking,
 ): boolean {
   const followup = followupOfAttempt(tx, workId, attempt);
   if ("workflow" in target)
@@ -282,7 +299,10 @@ export function withinFollowup(
     return false;
   switch (target.action) {
     case "comment":
+    case "operator-comment":
       return true;
+    case "park-issue":
+      return mayPark(issue.sourceInstanceId, target, authorizedParking);
     case "state-transition":
       return mayMoveTo(issue.sourceInstanceId, target.targetState);
     case "create-followup":

@@ -3,6 +3,7 @@ import {
   DEFAULT_HOLD_LABELS,
   parseHoldLabels,
 } from "@jig/protocol/hold-labels";
+import { githubParkingFrom } from "../../../../plugin/shared/tracker/github/parking.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import {
@@ -78,6 +79,15 @@ export function locateHoldLabels(
   return policyHoldLabels(enclosing.priorityPolicy);
 }
 
+function locateGitHubParking(found: Json) {
+  const policy = found.priorityPolicy;
+  if (policy === null || policy === undefined) return githubParkingFrom(null);
+  const blob = object(policy);
+  if (blob?.isTruncated !== false || typeof blob.text !== "string")
+    return undefined;
+  return githubParkingFrom(Bun.YAML.parse(blob.text));
+}
+
 export function baseAt(
   found: Json,
   configured: string | undefined,
@@ -139,7 +149,12 @@ function validateBaseAnswer(
   const holdLabels = locateHoldLabels(found, errors);
   if (!holdLabels)
     return { ok: false, invalidPolicy: true, failure: INVALID_POLICY };
-  return { ok: true, base: base.value, holdLabels };
+  const githubParking = locateGitHubParking(found);
+  return {
+    ok: true,
+    base: { ...base.value, ...(githubParking ? { githubParking } : {}) },
+    holdLabels,
+  };
 }
 
 /** Fenced in-memory cache of repository hold labels, keyed by repository ID.

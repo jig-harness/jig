@@ -1,6 +1,10 @@
 // Scope: automatic and manual approval, and recovery of follow-up writes.
 import { expect, test } from "bun:test";
 import { renameSync } from "node:fs";
+import { join } from "node:path";
+import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
+import { githubTracker } from "../../packages/dispatcher/src/publisher/tracker.ts";
+import { shownWrite } from "../../packages/dispatcher/src/publisher/followup.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { BRANCH, Killed, publisherScratch, REPO } from "./publisher-fixture.ts";
 import {
@@ -198,7 +202,7 @@ test.each(["", "killBefore", "killAfter"] as const)(
     Object.assign(issue ?? {}, {
       labels: [{ name: "manual-ops" }, { name: "state:in-review" }],
     });
-    const move = "tracker.write:state-transition";
+    const move = "tracker.write:park-issue";
     if (when) {
       host.effects[when] = move;
       await expect(host.start().publish(request)).rejects.toThrow(Killed);
@@ -219,8 +223,9 @@ test.each(["", "killBefore", "killAfter"] as const)(
       "stays open in state:ops-pending",
     );
     expect(host.effects.effects.at(-1)?.target).toMatchObject({
-      action: "state-transition",
+      action: "park-issue",
       targetState: "state:ops-pending",
+      removeLabels: expect.arrayContaining(["state:in-review"]),
     });
     const summary = host.reports.at(-1)?.summary;
     expect(summary).toContain("Left open in state:ops-pending");
@@ -236,8 +241,15 @@ test("the ops check of the base branch is asked before the issue closes", async 
   ] as const) {
     await using host = publisherScratch();
     const { request, mergeSha } = followupRequest(host, {
-      policy: `${PARKING}plan_epic: { ops_check_command: [bun, ops.ts] }\n`,
+      policy: `${PARKING}plan_epic: { ops_check_command: [bun, merged.ts] }\n`,
     });
+    host.remote.commit(
+      POLICY,
+      `${PARKING}plan_epic: { ops_check_command: [bun, current.ts] }\n`,
+    );
+    host.remote.git("push", "--quiet", "origin", "main");
+    const baseSha = host.remote.show("rev-parse", "main");
+    expect(baseSha).not.toBe(mergeSha);
     const asked: object[] = [];
     const askOpsCheck = async (question: object) => {
       asked.push(question);
@@ -247,29 +259,150 @@ test("the ops check of the base branch is asked before the issue closes", async 
     expect(await publisher.publish(request)).toMatchObject(published);
     expect(host.forge.issues[0]?.state).toBe(state);
     if (answer)
-      expect(asked).toMatchObject([
-        {
-          repo: REPO,
-          baseSha: mergeSha,
-          command: ["bun", "ops.ts"],
-          key: "#7",
-        },
-      ]);
+      expect(asked).toEqual(
+        Array.from({ length: state === "closed" ? 2 : 1 }, () =>
+          expect.objectContaining({
+            repo: REPO,
+            baseSha,
+            command: ["bun", "current.ts"],
+            key: "#7",
+          }),
+        ),
+      );
   }
 });
 
-test("a step that comes to be owed before the close keeps the issue open", async () => {
+test("a step that comes to be owed before handover gets a newly approved parking move", async () => {
   await using host = publisherScratch();
-  const { request } = followupRequest(host);
+  const { request } = followupRequest(host, { policy: PARKING });
   host.effects.beforeHandOver = () => {
-    if (host.effects.slots.length === 2)
-      Object.assign(host.forge.issues[0] ?? {}, {
-        body: "## Manual steps\n\n- [ ] Rotate the key",
-      });
+    if (host.effects.slots.length !== 2) return;
+    host.effects.beforeHandOver = undefined;
+    Object.assign(host.forge.issues[0] ?? {}, {
+      body: "## Manual steps\n\n- [ ] Rotate the key",
+    });
   };
-  expect(await host.start().publish(request)).toMatchObject({
-    ...published,
-    undone: expect.stringContaining("owe an operator step"),
+  const approvals: string[] = [];
+  host.onWait(() => {
+    const { id } = JSON.parse(host.cli("proposals").stdout);
+    approvals.push(id);
+    expectSpawnExit(host.cli("approve", id), 0);
   });
-  expect(host.forge.issues[0]?.state).toBe("open");
+  const result = await host
+    .start({ settings: { followupApproval: true } })
+    .publish(request);
+  expect(result).toMatchObject(published);
+  expect(new Set(approvals).size).toBe(2);
+  expect(host.forge.issues[0]).toMatchObject({
+    state: "open",
+    labels: [{ name: "state:ops-pending" }],
+  });
+  expect(host.forge.issueComments).toHaveLength(2);
+  expect(host.forge.issueComments[1]?.body).toContain("- [ ] Rotate the key");
+});
+
+test("a command-backed close checks the managed policy again after approval", async () => {
+  await using host = publisherScratch();
+  const { request, mergeSha } = followupRequest(host, {
+    policy: `${PARKING}plan_epic: { ops_check_command: [bun, first.ts] }\n`,
+  });
+  const asked: string[] = [];
+  host.onWait(() => {
+    if (asked.length === 1) {
+      host.remote.commit(
+        POLICY,
+        `${PARKING}plan_epic: { ops_check_command: [bun, later.ts] }\n`,
+      );
+      host.remote.git("push", "--quiet", "origin", "main");
+    }
+    const { id } = JSON.parse(host.cli("proposals").stdout);
+    expectSpawnExit(host.cli("approve", id), 0);
+  });
+  const publisher = host.start({
+    settings: { followupApproval: true },
+    askOpsCheck: async ({ baseSha }) => {
+      asked.push(baseSha);
+      return baseSha === mergeSha
+        ? { status: "complete", evidence: "First answer" }
+        : { status: "incomplete", evidence: null };
+    },
+  });
+  expect(await publisher.publish(request)).toMatchObject(published);
+  expect(asked.length).toBeGreaterThan(1);
+  expect(host.forge.issues[0]).toMatchObject({ state: "open" });
+  expect(host.forge.issueComments.at(-1)?.body).toContain(
+    "a step is not complete",
+  );
+});
+
+test("an approved v1 close with no recorded guard is checked after restart", async () => {
+  await using host = publisherScratch();
+  const { request } = followupRequest(host, { policy: PARKING });
+  const settings = { followupApproval: true };
+  host.onWait(() => {
+    throw new Killed();
+  });
+  await expect(host.start({ settings }).publish(request)).rejects.toThrow(
+    Killed,
+  );
+  const publication = openPublications(join(host.state, "publisher")).of(
+    "hub",
+    request.claim,
+  );
+  const prepared = publication.prepared();
+  if (!prepared?.followup) throw new Error("Missing prepared close");
+  const { prNumber, issue, writes, mergedAtMs, leftOut } = prepared.followup;
+  const { version: _version, id: _id, ...content } = prepared;
+  const legacy = publication.prepare({
+    ...content,
+    followup: { prNumber, issue, writes, mergedAtMs, leftOut },
+  });
+  publication.approve(legacy.id, 0);
+  Object.assign(host.forge.issues[0] ?? {}, {
+    labels: [{ name: "manual-ops" }],
+  });
+  host.onWait(() => {
+    const { id } = JSON.parse(host.cli("proposals").stdout);
+    expect(id).not.toBe(legacy.id);
+    expectSpawnExit(host.cli("approve", id), 0);
+  });
+  expect(await host.start({ settings }).publish(request)).toMatchObject(
+    published,
+  );
+  expect(host.forge.issues[0]).toMatchObject({
+    state: "open",
+    labels: [{ name: "manual-ops" }, { name: "state:ops-pending" }],
+  });
+});
+
+test("an interrupted parking move is observed only when the old state label is gone", async () => {
+  await using host = publisherScratch();
+  followupRequest(host, { policy: PARKING });
+  const [issue] = host.forge.issues;
+  Object.assign(issue ?? {}, { labels: [{ name: "state:in-review" }] });
+  const tracker = githubTracker(host.forge.origin, REPO, () => "token");
+  const write = {
+    action: "state-transition",
+    state: "state:ops-pending",
+    parks: ["state:in-review"],
+  } as const;
+  const followup = {
+    issue: "7",
+    prNumber: 1,
+    mergedAtMs: 1,
+    writes: [write],
+    leftOut: [],
+  };
+  host.forge.refuseLabelRemoval = true;
+  await expect(tracker.park("7", write.state, write.parks)).rejects.toThrow(
+    "503",
+  );
+  expect(issue?.labels?.map(({ name }) => name)).toEqual([
+    "state:in-review",
+    "state:ops-pending",
+  ]);
+  expect(await shownWrite(tracker, followup, write)).toBeUndefined();
+  host.forge.refuseLabelRemoval = false;
+  await tracker.park("7", write.state, write.parks);
+  expect(await shownWrite(tracker, followup, write)).toBeDefined();
 });

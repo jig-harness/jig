@@ -4,10 +4,9 @@
  * issue through `tracker transition <KEY> done --post-merge`, so all of them
  * keep the Hub's rule (`plugin/shared/operator-steps.ts`).
  */
-import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { closingAnswer } from "../../../../../../plugin/shared/operator-steps.ts";
 import {
-  opsCheckWords,
+  opsCheckFrom,
   type OpsRunner,
   runOpsCheck,
 } from "../../../../../../plugin/shared/ops-check.ts";
@@ -43,10 +42,7 @@ export async function owedBeforeClosing(
   manualOpsLabel: string,
   runner?: OpsRunner,
 ): Promise<RefusedClose | null> {
-  const section = overlay.plan_epic;
-  const words = opsCheckWords(
-    isRecord(section) ? section.ops_check_command : undefined,
-  );
+  const words = opsCheckFrom(overlay.plan_epic);
   if (!words.ok) throw new OpsCheckConfigError(words.failure.reason);
   const command = words.value;
   const issue = await tracker.getIssue(key);

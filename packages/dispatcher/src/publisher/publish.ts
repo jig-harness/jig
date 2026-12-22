@@ -18,14 +18,13 @@ import type {
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import { prepareGuarded } from "./dashboard-preview.ts";
+import { prepareFollowup, shownWrite, writeOf } from "./followup.ts";
 import {
-  carryFollowup,
-  prepareFollowup,
-  shownWrite,
-  takenBy,
-  writeOf,
-} from "./followup.ts";
-import { type AskOpsCheck, followupPlaces } from "./followup-places.ts";
+  type AskOpsCheck,
+  followupPlaces,
+  carryPreparedFollowup,
+  carryFollowupOnBranch,
+} from "./followup-places.ts";
 import { githubForge, type ShownPull } from "./forge.ts";
 import { gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
 import { pullMark } from "./marks.ts";
@@ -48,7 +47,6 @@ import {
   type EndedAt,
   openPublications,
   type Prepared,
-  type PreparedFollowup,
   type PreparedReply,
   type PreparedRound,
   type Publication,
@@ -506,31 +504,6 @@ export function createPublisher(options: PublisherOptions) {
     return { state: "published", pullRequest: round.prNumber };
   }
 
-  function publishFollowup(
-    work: Work,
-    prepared: Prepared,
-    followup: PreparedFollowup,
-  ): Promise<Ended> {
-    const dest = followupTrackerFor(
-      settings,
-      prepared.repo,
-      followup,
-      tokenOf(prepared.repo),
-    );
-    const { repo, baseBranch, baseSha: mergeSha } = prepared;
-    return carryFollowup(work, followup, {
-      isReverted: () =>
-        onBase(repo, baseBranch, mergeSha, (git) =>
-          git.isReverted(mergeSha, followup.prNumber),
-        ),
-      tracker: dest.tracker,
-      token: dest.token,
-      label: dest.label,
-      now,
-      isTaken: takenBy(places(repo).forge, work.request.claim.followup),
-    });
-  }
-
   async function propose(
     request: PublishRequest,
     pause: Work["pause"],
@@ -669,12 +642,24 @@ export function createPublisher(options: PublisherOptions) {
       if (round) return await carryRound(work, request, prepared, round);
       if (!followup && asks(prepared) && settings.dashboardApproval)
         publication.keep(request);
-      await propose(request, pause, prepared);
-      publication.propose(prepared.id);
-      if (followup) {
-        await approved(work, prepared);
-        return await publishFollowup(work, prepared, followup);
-      }
+      await ask(request, work, prepared);
+      if (followup)
+        return await carryPreparedFollowup(prepared, {
+          approve: (current) => approved(work, current),
+          carry: (current, settlement) =>
+            carryFollowupOnBranch(work, current, settlement, options, {
+              ...places(current.repo),
+              token: tokenOf(current.repo),
+              onBranch: (branch, read) =>
+                onBase(current.repo, branch, current.baseSha, read),
+            }),
+          reprepare: async () => {
+            const next = await pause.answered(() =>
+              prepare(request, publication),
+            );
+            return await ask(request, work, next);
+          },
+        });
       if (!patchDigest) throw person("missing-patch");
       const pushed = await pushWithRecheck(
         prepared,

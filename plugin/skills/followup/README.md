@@ -103,6 +103,7 @@ follows the same steps:
 | `facts <PR>` | Reads the merge facts as JSON (the state, the merge commit and the range it brought in, the changed files and change areas, the tracker items it names and how it links each, the epics, the out-of-tree steps, scaffolding candidates) and starts the run's ledger under `.context/scratch/followup/` |
 | `arms` | The arms this run settles, the repository's own included, and the ones it skips with why |
 | `references` | The items the merge names without closing them, as JSON: each it only references, with the comment naming the merge or the reason an archived Linear issue gets no comment, and each whose links disagree, left for a person |
+| `item <issue.json>... [--operator-refusal <file>] [--park-in-review <KEY>]` | Plans where the merged issues end and which item owns their steps. Replans a proposed close after an operator-step refusal. |
 | `record <arm> <verdict> --evidence <text> [--item <ref>]` | Records one arm's verdict; refuses empty evidence |
 | `check <arm>` | Runs a repository arm's check command and records its verdict, `unread` when it does not answer |
 | `instructions <arm>` | Prints a repository arm's instructions file as the integration branch holds it |

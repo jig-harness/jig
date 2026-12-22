@@ -1,0 +1,32 @@
+// Scope: authoritative Linear data that the post-merge closing guard reads.
+import { expect, test } from "bun:test";
+import { linearClient } from "../../packages/dispatcher/src/publisher/linear.ts";
+import { owedStep } from "../../plugin/shared/operator-steps.ts";
+import {
+  LINEAR_WRITE_KEY_A,
+  makeLinearIssue,
+  ORG_A,
+  startStandInLinearServer,
+  TEAM_A,
+} from "./hub-linear-e2e-fixture.ts";
+
+test("Linear settlement reads the full description and treats a partial label list as owing", async () => {
+  await using linear = startStandInLinearServer();
+  const body =
+    "x".repeat(33_000) + "\n\n## Manual steps\n\n- [ ] Rotate the key";
+  const issue = makeLinearIssue("lin-123", { description: body });
+  linear.issues.set(issue.id, issue);
+  const client = linearClient(ORG_A, linear.url, () => LINEAR_WRITE_KEY_A);
+  const described = await client.isClosed(TEAM_A, issue.id);
+  expect(described.body).toBe(body);
+  expect(owedStep(described, "manual-ops")?.steps).toEqual(["Rotate the key"]);
+
+  issue.description = "";
+  issue.labels = [
+    ...Array.from({ length: 64 }, (_, at) => `another-${at}`),
+    "manual-ops",
+  ];
+  const partial = await client.isClosed(TEAM_A, issue.id);
+  expect(partial.labels).toHaveLength(64);
+  expect(owedStep(partial, "manual-ops")?.why).toContain("all its labels");
+});

@@ -59,6 +59,7 @@ export type TrackerWrite =
       readonly action: "comment";
       readonly body: string;
       readonly mark: string;
+      readonly operatorSteps?: true;
     }
   | {
       readonly action: "state-transition";
@@ -88,9 +89,6 @@ export interface PreparedFollowup {
   readonly writes: readonly TrackerWrite[];
   readonly priorWrites?: readonly FollowupReceipt[];
   readonly issueUrl?: string;
-  /** The label that keeps an issue open. It and the operator checklist are read
-   * once more before the issue closes. Absent when the ops check settled them. */
-  readonly manualOpsLabel?: string;
   /** What was asked for and this host does not do, and what the agent could
    * not settle. */
   readonly leftOut: readonly string[];

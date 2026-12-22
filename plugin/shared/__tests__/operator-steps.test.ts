@@ -32,6 +32,26 @@ describe("untickedSteps", () => {
       "Announce it",
     ]);
   });
+  test("reads setext headings and ignores hidden boxes", () => {
+    expect(
+      untickedSteps(
+        [
+          "Operator Checklist",
+          "==================",
+          "- [ ] Visible",
+          "<!--",
+          "## Notes",
+          "- [ ] Hidden",
+          "-->",
+          "- [ ] Also visible",
+          "",
+          "Notes",
+          "=====",
+          "- [ ] Unrelated",
+        ].join("\n"),
+      ),
+    ).toEqual(["Visible", "Also visible"]);
+  });
 });
 
 describe("closingAnswer", () => {
@@ -49,15 +69,18 @@ describe("closingAnswer", () => {
       closingAnswer(issue, "ops", async () => check as never);
     expect(
       await answer(owing, { status: "complete", evidence: "Run 5" }),
-    ).toEqual({ closes: true, evidence: "Run 5" });
+    ).toEqual({ closes: true, checked: true });
     expect(
       await answer(plain, { status: "incomplete", evidence: "No run" }),
-    ).toMatchObject({ closes: false, why: expect.stringContaining("No run") });
+    ).toMatchObject({
+      closes: false,
+      why: expect.stringContaining("not complete"),
+    });
     expect(
       await answer(plain, { status: "unchecked", reason: "it timed out" }),
     ).toMatchObject({
       closes: false,
-      why: expect.stringContaining("timed out"),
+      why: expect.stringContaining("no usable answer"),
     });
   });
 });

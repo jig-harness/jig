@@ -5,7 +5,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -17,6 +16,7 @@ import {
   askOpsCheck,
   type OpsQuestion,
 } from "../../packages/dispatcher/src/host/ops-check.ts";
+import { attemptWorkspace } from "../../packages/dispatcher/src/host/workspace.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "jig-ops-check-"));
@@ -46,11 +46,12 @@ function git(cwd: string, ...args: string[]): string {
   return result.stdout.toString().trim();
 }
 
-function host(name: string) {
+function host(name: string, probe?: string) {
   const clone = join(scratch, name);
   mkdirSync(clone);
   git(clone, "init", "--quiet");
   writeFileSync(join(clone, "ops.sh"), OPS, { mode: 0o755 });
+  if (probe) writeFileSync(join(clone, "probe.ts"), probe);
   git(clone, "add", "--all");
   git(clone, "commit", "--quiet", "-m", "Base");
   writeFileSync(join(scratch, "secret"), "a token");
@@ -63,23 +64,25 @@ function host(name: string) {
     leaseId: "lease",
     signal: new AbortController().signal,
   };
+  const attempts = join(state, "attempts");
+  const attempt = join(attempts, question.leaseId);
   const config = {
     git: "git",
     repositories: { [REPO]: clone },
     registries: {},
-    state,
+    attempts,
   };
   /** Nothing of a question stays on this host. */
   const isClean = () =>
-    readdirSync(join(state, "ops-checks")).length === 0 &&
+    !existsSync(join(attempt, "ops-check")) &&
     git(clone, "worktree", "list").split("\n").length === 1;
-  return { config, question, state, isClean };
+  return { config, question, clone, attempt, isClean };
 }
 
 test("the command runs in the base commit's files, which are gone afterwards", async () => {
-  const { config, question, state, isClean } = host("asked");
+  const { config, question, attempt, isClean } = host("asked");
   // What an earlier process of the same attempt left.
-  mkdirSync(join(state, "ops-checks", "lease", "workspace"), {
+  mkdirSync(join(attempt, "ops-check", "workspace"), {
     recursive: true,
   });
   const seen: string[] = [];
@@ -92,6 +95,28 @@ test("the command runs in the base commit's files, which are gone afterwards", a
     evidence: "Run 5",
   });
   expect(seen).toEqual([OPS, "./ops.sh", "#7"]);
+  expect(isClean()).toBe(true);
+});
+
+test("the lease's normal attempt cleanup owns an interrupted check checkout", async () => {
+  const { config, question, clone, attempt, isClean } =
+    host("attempt-owns-check");
+  const ask = askOpsCheck(config, async (_root, workspace) => {
+    expect(workspace).toBe(join(attempt, "ops-check", "workspace"));
+    return { code: 0, said: "", stdout: COMPLETE, isTooLong: false };
+  });
+  const result = await ask(question);
+  expect(result).toMatchObject({ status: "complete" });
+  const abandoned = attemptWorkspace(
+    config.git,
+    clone,
+    join(attempt, "ops-check"),
+    [],
+  );
+  mkdirSync(join(attempt, "ops-check"), { recursive: true });
+  await abandoned.checkout(question.baseSha, question.signal);
+  expect(isClean()).toBe(false);
+  await attemptWorkspace(config.git, clone, attempt, []).remove();
   expect(isClean()).toBe(true);
 });
 
@@ -122,13 +147,81 @@ test("a check that cannot run gives no answer, and one that is stopped is asked 
 });
 
 describe.skipIf(skipsIsolation("the ops check"))("in its isolation", () => {
-  test("the command answers and sees nothing of this host", async () => {
-    const { config, question, isClean } = host("isolated");
-    expect(await askOpsCheck(config)(question)).toEqual({
-      status: "complete",
-      evidence: "Run 5",
+  test("the checkout cannot use host credentials, Git metadata or either network path", async () => {
+    let requests = 0;
+    const endpoint = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        requests += 1;
+        return new Response("host");
+      },
     });
-    expect(existsSync(join(scratch, "secret"))).toBe(true);
-    expect(isClean()).toBe(true);
-  });
+    try {
+      expect(await (await fetch(endpoint.url)).text()).toBe("host");
+      const probe = `
+import { connect } from "node:net";
+import { existsSync } from "node:fs";
+import assert from "node:assert/strict";
+assert.equal(process.argv[2], "#7");
+assert.equal(process.env.OPS_TEST_CREDENTIAL, undefined);
+assert.equal(existsSync(${JSON.stringify(join(scratch, "secret"))}), false);
+assert.notEqual(Bun.spawnSync(["/usr/bin/git", "rev-parse", "--git-dir"]).exitCode, 0);
+const url = ${JSON.stringify(endpoint.url.href)};
+const connected = await new Promise((resolve) => {
+  const socket = connect(${endpoint.port}, "127.0.0.1");
+  const done = (value) => { socket.destroy(); resolve(value); };
+  socket.once("connect", () => done(true));
+  socket.once("error", () => done(false));
+  socket.setTimeout(500, () => done(false));
+});
+assert.equal(connected, false);
+assert.ok(process.env.HTTP_PROXY);
+const relayed = await fetch(url, {
+  proxy: process.env.HTTP_PROXY,
+  signal: AbortSignal.timeout(1_000),
+}).then((response) => response.ok, () => false);
+assert.equal(relayed, false);
+console.log(${JSON.stringify(COMPLETE)});
+`;
+      const { config, question, isClean } = host("isolated", probe);
+      const entry = new URL(
+        "../../packages/dispatcher/src/host/ops-check.ts",
+        import.meta.url,
+      ).href;
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          "-e",
+          `import { askOpsCheck } from ${JSON.stringify(entry)};
+          console.log(JSON.stringify(await askOpsCheck(${JSON.stringify(config)})({
+            ...${JSON.stringify(question)},
+            signal: AbortSignal.timeout(10_000),
+            command: ["/run/jig/runtime", "--no-env-file", "./probe.ts"],
+          })));`,
+        ],
+        {
+          env: { ...process.env, OPS_TEST_CREDENTIAL: "fake-token" },
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 15_000,
+        },
+      );
+      const [exitCode, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      expectSpawnExit({ exitCode, stdout, stderr }, 0);
+      expect(JSON.parse(stdout)).toEqual({
+        status: "complete",
+        evidence: "Run 5",
+      });
+      expect(requests).toBe(1);
+      expect(existsSync(join(scratch, "secret"))).toBe(true);
+      expect(isClean()).toBe(true);
+    } finally {
+      await endpoint.stop(true);
+    }
+  }, 20_000);
 });

@@ -47,6 +47,9 @@ async function prepare(
     config = undefined as string | null | undefined,
     opsCheck = undefined as OpsCheck | undefined,
     states = undefined as readonly string[] | undefined,
+    closedStates = [] as readonly string[],
+    baseBranch = "stable",
+    canReadRules = true,
   } = {},
 ) {
   const artifact = (
@@ -90,7 +93,7 @@ async function prepare(
   const shown = {
     merge: async () => ({
       issue: "12",
-      baseBranch: "stable",
+      baseBranch,
       text,
       mergedAtMs: 1,
     }),
@@ -99,6 +102,10 @@ async function prepare(
         throw person("linear-state-ambiguous");
       return { isClosed, revision: 1, labels, body: issueBody };
     },
+    canPark: async (_issue: string, state: string) => {
+      await shown.issue(_issue, state);
+      return !closedStates.includes(state);
+    },
     filed: seen,
     commented: seen,
   } as unknown as Tracker;
@@ -106,11 +113,22 @@ async function prepare(
   const prepared = await prepareFollowup(CLAIM, 41, proposal, scratch, {
     isReverted: async () => isReverted,
     isTaken: async () => false,
-    rules: async () =>
-      closingRules(config, issueWorkId !== undefined, async (...question) => {
-        asked.push(question);
-        return opsCheck ?? { status: "unchecked", reason: "nobody answers" };
-      }),
+    rules: async () => {
+      if (!canReadRules) throw new Error("managed base unavailable");
+      return {
+        ...closingRules(
+          config,
+          issueWorkId !== undefined,
+          async (...question) => {
+            asked.push(question);
+            return (
+              opsCheck ?? { status: "unchecked", reason: "nobody answers" }
+            );
+          },
+        ),
+        baseSha: MERGE,
+      };
+    },
     tracker: shown,
     managedBase,
     directory: scratch,
@@ -333,7 +351,7 @@ test("an issue that owes an operator step moves to ops-pending with a comment", 
     expect(body).toContain(says);
     expect(body).not.toMatch(/Tests|Tell support|Later/);
     expect(leftOut).toEqual([expect.stringContaining("is not closed")]);
-    expect(followup.manualOpsLabel).toBeUndefined();
+    expect(followup.writes[0]).toMatchObject({ operatorSteps: true });
   }
 });
 
@@ -342,18 +360,25 @@ test("the ops check alone decides where the repository has one", async () => {
     config: CHECKED,
     labels: ["manual-ops"],
     issueBody: CHECKLIST,
-    opsCheck: { status: "complete", evidence: "Key rotated in run 5" },
+    opsCheck: { status: "complete", evidence: "PRIVATE " + "x".repeat(61_000) },
   });
   expect(complete.asked).toEqual([[["bun", "ops.ts"], "#12"]]);
   expect(complete.writes.at(-1)).toEqual({
     action: "state-transition",
     state: "closed",
   });
-  expect(complete.body).toContain("Key rotated in run 5");
+  expect(complete.body).toContain("every operator step is complete");
+  expect(complete.body).not.toContain("PRIVATE");
   for (const [opsCheck, why] of [
-    [{ status: "incomplete", evidence: "No run yet" }, "No run yet"],
+    [
+      { status: "incomplete", evidence: "PRIVATE " + "x".repeat(61_000) },
+      "is not complete",
+    ],
     [{ status: "incomplete", evidence: null }, "is not complete"],
-    [{ status: "unchecked", reason: "exited 1" }, "gave no answer: exited 1"],
+    [
+      { status: "unchecked", reason: "PRIVATE diagnostic" },
+      "gave no usable answer",
+    ],
   ] as const) {
     const { writes, body } = await prepare([CLOSE], {
       config: CHECKED,
@@ -361,6 +386,7 @@ test("the ops check alone decides where the repository has one", async () => {
     });
     expect(writes.at(-1)).toMatchObject({ state: "state:ops-pending" });
     expect(body).toContain(why);
+    expect(body).not.toContain("PRIVATE");
   }
 });
 
@@ -395,6 +421,7 @@ test("an issue stays open where the rules or the state cannot be used", async ()
     null,
     "- a list",
     "plan_epic: { ops_check_command: 3 }",
+    "plan_epic: [invalid]",
   ]) {
     const { actions, leftOut } = await prepare([CLOSE], { config });
     expect(actions).toEqual(["comment"]);
@@ -427,4 +454,75 @@ test("a Linear team without an ops-pending state holds the issue in review", asy
     ).toEqual({ action: "state-transition", state, parks: [] });
   const none = await prepare([close], { ...linear, states: ["Done"] });
   expect(none.actions).toEqual(["comment"]);
+});
+
+test("an ineligible state request leaves the comment independent of the managed base", async () => {
+  for (const [update, baseBranch] of [
+    [CLOSE, "other"],
+    [{ ...CLOSE, itemId: "13" }, "stable"],
+  ] as const) {
+    const { actions } = await prepare([update], {
+      baseBranch,
+      canReadRules: false,
+    });
+    expect(actions).toEqual(["comment"]);
+  }
+});
+
+test("an issue avoids a closed Linear parking destination", async () => {
+  const close = { ...CLOSE, sourceInstanceId: "org" };
+  const { writes } = await prepare([close], {
+    issueWorkId: "issue:org:team:12",
+    labels: ["manual-ops"],
+    config: "issue_tracker: { adapter: linear }",
+    states: ["Ops Pending", "In Review"],
+    closedStates: ["Ops Pending"],
+  });
+  expect(writes.at(-1)).toMatchObject({ state: "In Review" });
+});
+
+test("an ordinary merge comment does not spend the operator explanation", async () => {
+  const marks = marksOf(scratch, REPO, 41, MERGE);
+  const once = await prepare([CLOSE], {
+    config: PARKING,
+    labels: ["manual-ops"],
+    marks: [marks.comment],
+  });
+  expect(once.writes[0]).toMatchObject({
+    action: "comment",
+    operatorSteps: true,
+    mark: marks.operatorComment,
+  });
+  const again = await prepare([CLOSE], {
+    config: PARKING,
+    labels: ["manual-ops"],
+    marks: [marks.comment, marks.operatorComment],
+  });
+  expect(again.actions).toEqual(["state-transition"]);
+});
+
+test("an operator explanation gets its own comment when the ordinary one is full", async () => {
+  const { writes } = await prepare(
+    [
+      CLOSE,
+      ...Array.from({ length: 4 }, () => ({
+        ...ITEM,
+        action: "comment",
+        comment: "a".repeat(14_975),
+      })),
+    ],
+    { config: PARKING, issueBody: CHECKLIST },
+  );
+  expect(writes).toMatchObject([
+    { action: "comment" },
+    {
+      action: "comment",
+      operatorSteps: true,
+      body: expect.stringContaining("- [ ] Rotate the key"),
+    },
+    { action: "state-transition", parks: expect.any(Array) },
+  ]);
+  for (const write of writes)
+    if (write.action === "comment")
+      expect(write.body.length).toBeLessThanOrEqual(60_000);
 });

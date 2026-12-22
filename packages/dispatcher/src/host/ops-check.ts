@@ -30,12 +30,16 @@ export interface OpsQuestion {
  * the answer `unchecked`, which closes nothing. */
 export const askOpsCheck =
   (
-    config: Pick<HostConfig, "git" | "repositories" | "registries" | "state">,
+    config: Pick<
+      HostConfig,
+      "git" | "repositories" | "registries" | "attempts"
+    >,
     run = runInWorkspace,
   ) =>
   async (question: OpsQuestion): Promise<OpsCheck> => {
     const { repo, baseSha, command, key, leaseId, signal } = question;
-    const root = join(config.state, "ops-checks", leaseId);
+    // Attempt cleanup removes this directory even if the check never resumes.
+    const root = join(config.attempts, leaseId, "ops-check");
     const workspace = attemptWorkspace(
       config.git,
       config.repositories[repo] ?? "",

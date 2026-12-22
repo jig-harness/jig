@@ -73,6 +73,7 @@ export interface ItemInput {
   outOfTree: Facts["outOfTree"];
   /** `do_item.post_merge_state` and `do_item.post_merge_closer`. */
   policy: { state: PostMergeState; closer: string | null };
+  operatorRefusal?: OperatorRefusal;
 }
 
 /** Whether `labels` holds `label`, ignoring case. */
@@ -95,7 +96,7 @@ function closingOf(
 }
 
 function checklistPlan(input: ItemInput, unchecked: string[]): ItemPlan {
-  const state: PostMergeState = "ops_pending";
+  const state = input.operatorRefusal?.state ?? "ops_pending";
   if (input.archived)
     return {
       key: input.key,
@@ -116,7 +117,9 @@ function checklistPlan(input: ItemInput, unchecked: string[]): ItemPlan {
     fileSteps: false,
     waitsOn: unchecked.length > 0 ? unchecked : ["its operator checklist"],
     closing: closingOf(state, input.policy.closer, true),
-    reason: `${input.key} carries ${input.manualOpsLabel}: it is the home of the steps a person owes, so it parks in ops_pending and the out-of-tree arm files no item of its own for them`,
+    reason:
+      input.operatorRefusal?.reason ??
+      `${input.key} carries ${input.manualOpsLabel}: it is the home of the steps a person owes, so it parks in ops_pending and the out-of-tree arm files no item of its own for them`,
   };
 }
 
@@ -125,6 +128,10 @@ export function planItem(input: ItemInput): ItemPlan {
   const unchecked = input.outOfTree.steps
     .filter((s) => !s.done)
     .map((s) => s.text);
+  if (input.operatorRefusal)
+    return checklistPlan(input, [
+      ...new Set([...unchecked, ...input.operatorRefusal.steps]),
+    ]);
   if (carries(input.labels, input.manualOpsLabel))
     return checklistPlan(input, unchecked);
   const state = input.policy.state;
@@ -152,24 +159,28 @@ export function planItems(inputs: readonly ItemInput[]): ItemPlan[] {
   const plans = inputs.map(planItem);
   const home = plans.find((p) => p.stepsHome === "item");
   if (home === undefined) return plans;
-  return plans.map((p) => {
+  return plans.map((p, index) => {
     if (p === home) return p;
     // Another manual-ops item keeps its own checklist open, but the merge's
     // out-of-tree steps live in the first home only.
-    if (p.stepsHome === "item")
+    if (p.stepsHome === "item") {
+      const refusal = inputs[index]?.operatorRefusal;
       return {
         ...p,
         stepsHome: "none",
-        waitsOn: ["its operator checklist"],
-        reason: `${p.key} carries the manual-operations label and parks in ops_pending for its own operator checklist; the merge's out-of-tree steps live in ${home.key}`,
+        waitsOn: refusal?.steps.length
+          ? [...refusal.steps]
+          : ["its operator checklist"],
+        reason: `${p.reason}. The merge's out-of-tree steps live in ${home.key}.`,
       };
+    }
     return {
       ...p,
       stepsHome: "none",
       fileSteps: false,
       reason: p.archivedChecklist
         ? `${p.reason} The owed steps live in ${home.key}.`
-        : `the owed steps live in ${home.key}, which carries the manual-operations label: ${p.key} moves to ${p.state}`,
+        : `the owed steps live in ${home.key}, which keeps its operator checklist: ${p.key} moves to ${p.state}`,
     };
   });
 }
@@ -196,6 +207,37 @@ export function leftOpen(plans: Partial<Record<string, ItemPlan>>): LeftOpen[] {
           },
         ],
   );
+}
+
+/** An operator-step refusal from `tracker transition done --post-merge`. */
+export interface OperatorRefusal {
+  readonly key: string;
+  readonly steps: readonly string[];
+  readonly reason: string;
+  readonly state: "ops_pending" | "in_review";
+}
+
+export function operatorRefusalOf(
+  value: unknown,
+  source: string,
+): Outcome<OperatorRefusal, "not-a-refusal"> {
+  if (
+    !isMapping(value) ||
+    value.state !== "done" ||
+    value.moveTo !== "ops_pending" ||
+    typeof value.issue !== "string" ||
+    typeof value.refused !== "string" ||
+    !value.refused.trim() ||
+    !Array.isArray(value.steps) ||
+    !value.steps.every((step): step is string => typeof step === "string")
+  )
+    return failed("not-a-refusal", `${source} holds no operator-step refusal`);
+  return ok({
+    key: value.issue,
+    steps: value.steps,
+    reason: value.refused,
+    state: "ops_pending",
+  });
 }
 
 /** An item as `get_issue.ts` prints it: its key and its label names. */
@@ -246,6 +288,8 @@ export function withItemPlans(
   issues: readonly IssueRead[],
   manualOpsLabel: string,
   policy: ItemInput["policy"],
+  refusals: readonly OperatorRefusal[] = [],
+  parkedInReview: readonly string[] = [],
 ): Outcome<{ run: RunFile; plans: ItemPlan[] }, "items-mismatch"> {
   const wanted = run.facts.items.map((i) => i.key);
   if (wanted.length === 0)
@@ -271,13 +315,34 @@ export function withItemPlans(
         .join("; ") +
         `; pass the issue file of every item the merge closes (${wanted.join(", ")}), each once`,
     );
+  const byKey = new Map(refusals.map((refusal) => [refusal.key, refusal]));
+  if (
+    byKey.size !== refusals.length ||
+    refusals.some(({ key }) => !wanted.includes(key))
+  )
+    return failed(
+      "items-mismatch",
+      "each refusal must name a different item the merge closes",
+    );
+  const inReview = new Set(parkedInReview);
+  if (parkedInReview.some((key) => !byKey.has(key)))
+    return failed(
+      "items-mismatch",
+      "--park-in-review requires an operator refusal for that item",
+    );
+  for (const [key, refusal] of byKey)
+    if (inReview.has(key)) byKey.set(key, { ...refusal, state: "in_review" });
   const plans = planItems(
-    issues.map((i) => ({
-      ...i,
-      manualOpsLabel,
-      outOfTree: run.facts.outOfTree,
-      policy,
-    })),
+    issues.map((issue) => {
+      const operatorRefusal = byKey.get(issue.key);
+      return {
+        ...issue,
+        manualOpsLabel,
+        outOfTree: run.facts.outOfTree,
+        policy,
+        ...(operatorRefusal ? { operatorRefusal } : {}),
+      };
+    }),
   );
   return ok({
     run: { ...run, items: Object.fromEntries(plans.map((p) => [p.key, p])) },

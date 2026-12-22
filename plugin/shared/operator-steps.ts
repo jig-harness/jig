@@ -13,16 +13,40 @@
  * An issue that may not close parks in `ops_pending`.
  */
 import type { OpsCheck } from "./ops-check.ts";
-import { HEADING, headingKey, markdownLines } from "./spec/markdown.ts";
+import { isRecord } from "./guards.ts";
+import { headingKey } from "./spec/markdown.ts";
 
 /** The headings an issue lists its operator steps under. */
 const CHECKLISTS = new Set(["operator checklist", "manual steps"]);
-const UNTICKED = /^\s*(?:(?:[-*+]|\d+[.)])\s+)+\[ \](?:\s+(.*))?$/;
+const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"];
+const LISTS = new Set(["ul", "ol"]);
+
+const partsOf = (node: Record<string, unknown>): unknown[] => {
+  const children = isRecord(node.props) ? node.props.children : undefined;
+  return Array.isArray(children) ? children : [children];
+};
+
+function visibleText(node: unknown): string {
+  if (typeof node === "string") return node.startsWith("<!--") ? "" : node;
+  if (!isRecord(node) || LISTS.has(String(node.type)) || node.type === "html")
+    return "";
+  return partsOf(node).map(visibleText).join("");
+}
+
+function collectSteps(node: unknown, steps: string[]): void {
+  if (!isRecord(node)) return;
+  if (node.type === "li") {
+    if (isRecord(node.props) && node.props.checked === false)
+      steps.push(visibleText(node).trim() || "(a step without a text)");
+  } else if (!LISTS.has(String(node.type))) return;
+  for (const part of partsOf(node)) collectSteps(part, steps);
+}
 
 /** What the rule reads of an issue. */
 export interface MergedIssue {
   readonly labels: readonly string[];
   readonly body: string;
+  readonly labelsIncomplete?: boolean;
 }
 
 /** Why an issue may not close, and the steps its checklist still lists. */
@@ -32,7 +56,7 @@ export interface OwedStep {
 }
 
 export type ClosingAnswer =
-  | { readonly closes: true; readonly evidence?: string }
+  | { readonly closes: true; readonly checked?: true }
   | ({ readonly closes: false } & OwedStep);
 
 /** The text of each unticked box below the issue's operator checklist. */
@@ -40,29 +64,29 @@ export function untickedSteps(body: string): string[] {
   const steps: string[] = [];
   /** The level of the checklist's heading, 0 outside one. */
   let level = 0;
-  for (const { line, kind, quoted, inItem } of markdownLines(body)) {
-    if (quoted) continue;
-    if (kind === "heading" && !inItem) {
-      const [, marks = "", title = ""] = HEADING.exec(line) ?? [];
-      const isChecklist = CHECKLISTS.has(
-        headingKey(title.replace(/\s+#+\s*$/, "")),
-      );
-      if (isChecklist) level = marks.length;
-      else if (marks.length <= level) level = 0;
-    } else if (level > 0 && kind === "text") {
-      const box = UNTICKED.exec(line);
-      if (box) steps.push(box[1]?.trim() || "(a step without a text)");
-    }
+  // Bun's CommonMark parser classifies headings, task items, quotes, code
+  // and HTML together, so only visible lists under a document heading count.
+  const document: unknown = Bun.markdown.react(body);
+  if (!isRecord(document)) return steps;
+  for (const block of partsOf(document)) {
+    if (!isRecord(block)) continue;
+    const heading = HEADINGS.indexOf(String(block.type)) + 1;
+    if (heading > 0) {
+      if (CHECKLISTS.has(headingKey(visibleText(block)))) level = heading;
+      else if (heading <= level) level = 0;
+    } else if (level > 0) collectSteps(block, steps);
   }
   return steps;
 }
 
 /** The step that the issue itself says is owed, if it says so. */
 export function owedStep(
-  { labels, body }: MergedIssue,
+  { labels, body, labelsIncomplete }: MergedIssue,
   manualOpsLabel: string,
 ): OwedStep | undefined {
   const steps = untickedSteps(body);
+  if (labelsIncomplete)
+    return { why: "the tracker did not show all its labels", steps };
   const want = manualOpsLabel.trim().toLowerCase();
   if (labels.some((label) => label.trim().toLowerCase() === want))
     return {
@@ -87,14 +111,13 @@ export async function closingAnswer(
     return owed ? { closes: false, ...owed } : { closes: true };
   }
   const answer = await ask();
-  if (answer.status === "complete")
-    return { closes: true, evidence: answer.evidence };
+  if (answer.status === "complete") return { closes: true, checked: true };
   return {
     closes: false,
     why:
       answer.status === "incomplete"
-        ? `the repository's ops check says that a step is not complete${answer.evidence === null ? "" : `: ${answer.evidence}`}`
-        : `the repository's ops check gave no answer: ${answer.reason}`,
+        ? "the repository's ops check says that a step is not complete"
+        : "the repository's ops check gave no usable answer",
     steps: untickedSteps(issue.body),
   };
 }

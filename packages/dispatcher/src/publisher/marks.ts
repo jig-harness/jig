@@ -10,6 +10,7 @@ export interface Marks {
   /** Stands in everything that the follow-ups of this merge write. */
   readonly key: string;
   readonly comment: string;
+  readonly operatorComment: string;
   /** One issue is filed for a title. */
   readonly filed: (title: string) => string;
 }
@@ -44,6 +45,7 @@ export function marksOf(
   return {
     key,
     comment: `<!-- ${key} -->`,
+    operatorComment: `<!-- jig:operator-steps ${nameOf("comment", "operator-steps")} -->`,
     filed: (title) => `<!-- ${key} ${nameOf(title)} -->`,
   };
 }

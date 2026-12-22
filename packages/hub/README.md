@@ -1753,24 +1753,32 @@ An issue that still owes a step outside the code doesn't close. The publisher
 moves it to the repository's `ops_pending` state, and the comment lists what is
 owed. It reads the rules from `.config/jig.yaml` on the managed base branch:
 
-- Where [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md) is set,
-  its answer alone decides. The issue closes only on complete, with evidence,
-  which the comment quotes. The host runs the command in a checkout of that
-  branch, prepared and isolated as [an agent's workspace](../../plugin/CONFIGURATION.md#workspace)
-  is, but without any network. A command that needs one gives no answer there,
-  and the issue waits.
-- Elsewhere the label `issue_tracker.labels.manual_ops`, or an unticked box
-  under the issue's `Operator Checklist` or `Manual Steps` heading, keeps it
-  open. Both are read again just before the issue closes.
+- For a proposed close, a configured
+  [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md) decides
+  whether the issue may close. A complete answer with evidence permits the
+  close. The publisher checks again before handing over the write and revises
+  the proposal if the issue now needs to wait. It reports the answer's status
+  and discards the raw output, including evidence and diagnostics. The host
+  runs the command in an isolated checkout of the managed branch without
+  network access.
+- When no command is configured, the label `issue_tracker.labels.manual_ops`
+  or an unticked box under the issue's `Operator Checklist` or `Manual Steps`
+  heading keeps it open. The publisher reads both again before closing.
+- When the agent already asks to park the issue, the publisher can park it
+  directly and explain what is owed.
 
-On GitHub the state is a label, and the publisher takes the label of the
-earlier state away. It doesn't move an issue on a Projects board, which then
-stays where it is, open and with the comment. A Linear team without the state
-holds the issue in its `in_review` state. When the configuration can't be read,
-the issue stays open. Update the Hub before its hosts: an older Hub doesn't
-admit the move of a GitHub issue. A closing word in a pull request makes GitHub
-close the issue at the merge, and the follow-up reopens nothing, so an agent is
-told to write `Refs` for such an issue.
+On GitHub, the Hub authorizes the parking labels from its own read of the
+managed branch. The publisher adds the destination label, removes the other
+configured state labels and checks that the issue shows the whole move. On
+a Projects board the issue stays where it is, open and with the comment.
+Linear issues move to an open `ops_pending` state or fall back to an open
+`in_review` state. When the configuration can't be read, the issue stays
+open. Update the Hub before its hosts so it can admit the parking and
+explanation effects.
+
+GitHub honors closing keywords in pull request descriptions when the pull
+request targets the default branch. The follow-up leaves already closed
+issues as it finds them, so use `Refs` for an issue that still owes a step.
 
 The agent has read text of strangers. So in what it writes, a mention notifies
 nobody, only links and references into the repository itself work, and hidden
