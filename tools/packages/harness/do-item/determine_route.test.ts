@@ -418,14 +418,9 @@ describe("the translation", () => {
     expect(standard.runtime_model).toBe("gpt-6.1-terra");
   });
 
-  it("reports the model id Claude Code is given", () => {
-    const r = route({ type: "spike" });
-    expect(r.model).toBe("opus");
-    expect(r.runtime_model).toBe("claude-opus-5-5");
-    expect(r.reasons).toContain(
-      "model: claude-opus-5-5 for claude-code (the model opus names)",
-    );
-    expect(route({ type: "bug" }).runtime_model).toBe("claude-sonnet-5-5");
+  it("offers Claude's Agent tool the family alias for an open model field", () => {
+    expect(route({ type: "spike" }).runtime_model).toBe("opus");
+    expect(route({ type: "bug" }).runtime_model).toBe("sonnet");
   });
 
   it("reads a runtime's row from routing.models", () => {
@@ -640,6 +635,7 @@ describe("determine_route.ts", () => {
       tier: "complex",
       effort: "high",
       model: "opus",
+      runtime_model: "opus",
       runtime: "claude-code",
       declared: true,
     });

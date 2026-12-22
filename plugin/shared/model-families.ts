@@ -5,10 +5,8 @@
  * Jig repository). This is the one place a release updates when a vendor
  * ships a new model under a family.
  *
- * A runtime is given the model the alias names here, never the alias: a
- * client update cannot move a route to a model nobody measured. A family's
- * newer models are classified with it before its alias names them, so a
- * configuration may pin one to compare it with the model in use.
+ * The catalog holds model IDs for comparison and for targets that take IDs.
+ * Newer models can be classified with a family before its alias points at them.
  */
 
 /** M0's model tiers, cheapest first. */
@@ -33,11 +31,14 @@ export interface ModelFamily {
 }
 
 export interface RuntimeFamilies {
+  /** Whether delegation to this runtime passes the family alias. */
+  takesAlias: boolean;
   families: readonly ModelFamily[];
 }
 
 const MODEL_FAMILIES: Readonly<Record<string, RuntimeFamilies>> = {
   "claude-code": {
+    takesAlias: true,
     families: [
       { alias: "haiku", model: "claude-haiku-5-5", tier: "scout" },
       {
@@ -61,6 +62,7 @@ const MODEL_FAMILIES: Readonly<Record<string, RuntimeFamilies>> = {
     ],
   },
   codex: {
+    takesAlias: false,
     families: [
       { alias: "luna", model: "gpt-6-luna", tier: "scout" },
       {
@@ -114,23 +116,28 @@ export function familyOfModel(
 }
 
 /**
- * The model `runtime` is given for `alias`: the model the alias names
- * today, or a name outside the list as written.
+ * The model spelling proposed for delegation. Claude's Agent tool takes
+ * family aliases for open model fields. An explicitly configured ID passes
+ * through for the caller to validate against the target tool.
  */
 export function runtimeModel(runtime: string, alias: string): string {
+  const known = familiesOf(runtime);
+  if (known === undefined || known.takesAlias) return alias;
   return familyOf(runtime, alias)?.model ?? alias;
 }
 
-/** A model name without the snapshot date or `-latest` suffix a vendor points at the same model with. */
+/** Resolve catalog aliases for comparison. An ID is opaque, including any snapshot date. */
 function modelIdentity(runtime: string, name: string): string {
-  return runtimeModel(runtime, name).replace(/(?:-\d{8}|@\d{8}|-latest)$/, "");
+  const hasExtendedWindow = runtime === "claude-code" && name.endsWith("[1m]");
+  const base = hasExtendedWindow ? name.slice(0, -"[1m]".length) : name;
+  const family = familyOf(runtime, base);
+  if (family === undefined) return name;
+  return hasExtendedWindow ? `${family.model}[1m]` : family.model;
 }
 
 /**
- * Whether two model names, whether an alias, a model id, a dated id or a
- * `-latest` id, name the same model for `runtime`. A name resolves through
- * the family list first, so an alias compares as the model it names today,
- * and different releases of one family stay different.
+ * Whether two names denote the same model in Jig's family catalog.
+ * This is a catalog comparison. A client or provider may map its own aliases.
  */
 export function sameModel(runtime: string, a: string, b: string): boolean {
   return modelIdentity(runtime, a) === modelIdentity(runtime, b);

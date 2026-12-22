@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -62,7 +62,8 @@ function subscriptionEnv(): Record<string, string> {
       value !== undefined &&
       key !== "JIG_PROVIDER_IDENTITY" &&
       key !== "JIG_PROVIDER_MODEL" &&
-      key !== "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
+      key !== "CLAUDE_CODE_MAX_CONTEXT_TOKENS" &&
+      key !== "ANTHROPIC_BASE_URL"
     )
       env[key] = value;
   return env;
@@ -112,13 +113,8 @@ describe("the CI repair pass model", () => {
     );
     expect(out).toEqual({
       noRole: argv,
-      pickup: [
-        "claude",
-        "--model",
-        "claude-sonnet-5-5",
-        ...CLAUDE_PASS.slice(1),
-      ],
-      rearm: ["claude", "--model", "claude-opus-5-5", ...CLAUDE_PASS.slice(1)],
+      pickup: ["claude", "--model", "sonnet", ...CLAUDE_PASS.slice(1)],
+      rearm: ["claude", "--model", "opus", ...CLAUDE_PASS.slice(1)],
     });
   });
 
@@ -195,20 +191,20 @@ describe("the CI repair pass model", () => {
     expect(out).toEqual({ declared: pinned, plain: pinned });
   });
 
-  it("refuses an unproven model on a provider context-window launch", () => {
-    const argv = [
-      "claude",
-      "--model",
-      "gateway/other-model",
-      ...CLAUDE_PASS.slice(1),
-    ];
-    const out = probeChild(
-      {
-        JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
-        JIG_PROVIDER_MODEL: "gateway/declared-model",
-        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
-      },
-      `
+  it.each([
+    ["gateway/other-model", "gateway/declared-model"],
+    ["claude-opus-5-5", "opus"],
+  ])(
+    "refuses %s when a provider declares %s with its context window",
+    (model, declared) => {
+      const argv = ["claude", "--model", model, ...CLAUDE_PASS.slice(1)];
+      const out = probeChild(
+        {
+          JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
+          JIG_PROVIDER_MODEL: declared,
+          CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
+        },
+        `
         const argv = ${JSON.stringify(argv)};
         const overlay = () => (${JSON.stringify(ROLE)});
         let message = null;
@@ -219,10 +215,35 @@ describe("the CI repair pass model", () => {
         }
         process.stdout.write(JSON.stringify({ message }));
       `,
+      );
+      expect(String(out.message)).toContain(
+        "JIG_PROVIDER_MODEL names the same model",
+      );
+    },
+  );
+
+  it("keeps an alias with the same catalog model and context window as the repair role", () => {
+    const argv = ["claude", "--model=opus[1m]", ...CLAUDE_PASS.slice(1)];
+    const model = "claude-opus-5-5[1m]";
+    const overlay = {
+      routing: {
+        model_tiers: {
+          "claude-code": {
+            [model]: { tier: "strategic", reason: "Extended context" },
+          },
+        },
+        subagents: { ci_repair: { "claude-code": model } },
+      },
+    };
+    const out = probeChild(
+      { CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000" },
+      `
+        const argv = ${JSON.stringify(argv)};
+        const overlay = () => (${JSON.stringify(overlay)});
+        process.stdout.write(JSON.stringify({ decided: ciRepairPassModel(argv, overlay, "rearm") }));
+      `,
     );
-    expect(String(out.message)).toContain(
-      "JIG_PROVIDER_MODEL names the same model",
-    );
+    expect(out.decided).toEqual(argv);
   });
 
   it("keeps the model the dispatcher pins across the review and CI-repair passes", () => {
@@ -270,17 +291,12 @@ describe("the CI repair pass model", () => {
     expect(decided.argv).toEqual([
       "claude",
       "--model",
-      "claude-sonnet-5-5",
+      "sonnet",
       ...CLAUDE_PASS.slice(1),
     ]);
     expect(
       ciRepairPassModel(decided.argv, overlay, "rearm", "example", false),
-    ).toEqual([
-      "claude",
-      "--model",
-      "claude-opus-5-5",
-      ...CLAUDE_PASS.slice(1),
-    ]);
+    ).toEqual(["claude", "--model", "opus", ...CLAUDE_PASS.slice(1)]);
   });
 
   it("does not treat a model option that names no model as a pin", () => {
@@ -291,7 +307,7 @@ describe("the CI repair pass model", () => {
     expect(ciRepairPassModel(argv, overlay, "rearm", "example")).toEqual([
       "claude",
       "--model",
-      "claude-opus-5-5",
+      "opus",
       ...CLAUDE_PASS.slice(1),
     ]);
   });
@@ -350,25 +366,23 @@ function wouldRun(stderr: string): string {
 }
 
 describe("the pass model", () => {
-  it("is sonnet's model id with no setting, added after claude and named in the driver log", async () => {
+  it("uses the Sonnet alias with no setting, added after claude and named in the driver log", async () => {
     const r = await dryRun([]);
     expect(wouldRun(r.stderr)).toBe(
-      "claude --model claude-sonnet-5-5 -p /jig:drive-pr --bots-only 999",
+      "claude --model sonnet -p /jig:drive-pr --bots-only 999",
     );
     expect(r.stderr).toContain(
-      "pass model: claude-sonnet-5-5 (the default; drive.pass_model is not set)",
+      "pass model: sonnet (the default; drive.pass_model is not set)",
     );
     const log = /driver log → (\S+)/.exec(r.stderr)?.[1] ?? "";
-    expect(readFileSync(log, "utf8")).toContain(
-      "pass model: claude-sonnet-5-5",
-    );
+    expect(readFileSync(log, "utf8")).toContain("pass model: sonnet");
   });
 
   it("is drive.pass_model when set, a tier resolved through routing.models", async () => {
     const r = await dryRun([], { JIG__DRIVE__PASS_MODEL: "strategic" });
-    expect(wouldRun(r.stderr)).toStartWith("claude --model claude-opus-5-5 -p");
+    expect(wouldRun(r.stderr)).toStartWith("claude --model opus -p");
     expect(r.stderr).toContain(
-      "pass model: claude-opus-5-5 (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex (opus))",
+      "pass model: opus (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex)",
     );
   });
 
@@ -391,10 +405,10 @@ describe("the pass model", () => {
       { env: { DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1" } },
     );
     expect(wouldRun(r.stderr)).toBe(
-      "claude --model claude-haiku-5-5 -p /jig:drive-pr 999",
+      "claude --model haiku -p /jig:drive-pr 999",
     );
     expect(r.stderr).toContain(
-      "pass model: claude-haiku-5-5 (--pass-model: the model haiku names, replacing the pass command's --model opus)",
+      "pass model: haiku (--pass-model, replacing the pass command's --model opus)",
     );
   });
 
@@ -420,17 +434,17 @@ describe("the pass model", () => {
       JIG__DRIVE__PASS_MODEL: "strategic",
     });
     expect(setting.stderr).toContain(
-      "pass model: claude-opus-5-5 (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex (opus), as the pass command's --model)",
+      "pass model: opus (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex, as the pass command's --model)",
     );
     expect(wouldRun(setting.stderr)).toContain(
-      "claude --model claude-opus-5-5 -p /jig:drive-pr 999",
+      "claude --model opus -p /jig:drive-pr 999",
     );
     const flag = await armed(["--pass-model", "complex"], "opus");
     expect(wouldRun(flag.stderr)).toBe(
-      "claude --model claude-opus-5-5 -p /jig:drive-pr 999",
+      "claude --model opus -p /jig:drive-pr 999",
     );
     expect(flag.stderr).toContain(
-      "pass model: claude-opus-5-5 (--pass-model: the complex tier, routing.models.claude-code.complex (opus))",
+      "pass model: opus (--pass-model: the complex tier, routing.models.claude-code.complex)",
     );
   });
 
@@ -524,6 +538,21 @@ function claudeStub(): { bin: string; claude: string; log: string } {
       "import { appendFileSync, copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';",
       "import { join } from 'node:path';",
       "appendFileSync(process.env.CLAUDE_ARGV_LOG, JSON.stringify(process.argv.slice(2)) + '\\n');",
+      "const model = process.argv.find((arg) => arg.startsWith('--model='))?.slice(8) ?? process.argv[process.argv.indexOf('--model') + 1];",
+      "const expected = process.env.EXPECTED_CLAUDE_MODELS?.split(',');",
+      "if (expected && !expected.includes(model)) {",
+      "  console.error('unsupported model: ' + model);",
+      "  process.exit(2);",
+      "}",
+      "if (process.env.EXPECTED_CONTEXT_WINDOW && process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== process.env.EXPECTED_CONTEXT_WINDOW) {",
+      "  console.error('context window changed before launch');",
+      "  process.exit(3);",
+      "}",
+      "if (process.env.CLAUDE_SETTINGS_MARKER) {",
+      "  const settings = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'), 'utf8'));",
+      "  const chosen = settings.env['ANTHROPIC_DEFAULT_' + model.toUpperCase() + '_MODEL'];",
+      "  if (chosen !== process.env.CLAUDE_SETTINGS_MARKER) process.exit(3);",
+      "}",
       "const state = process.env.DRIVE_PR_STATE_DIR;",
       "const calls = join(state, '.calls');",
       "const n = (existsSync(calls) ? Number(readFileSync(calls, 'utf8')) : 0) + 1;",
@@ -553,12 +582,18 @@ function ranArgv(log: string): string[][] {
 async function runRedCiDrive(
   pass: string[],
   env: Record<string, string> = {},
-): Promise<string[][]> {
+  settings?: Record<string, string>,
+): Promise<{ argv: string[][]; log: string }> {
   const stub = claudeStub();
   const base = writeFixture(green(true));
   const failing = writeFixture(red());
   const clean = writeFixture(green(false));
   try {
+    if (settings !== undefined)
+      writeFileSync(
+        join(stub.bin, "settings.json"),
+        JSON.stringify({ env: settings }),
+      );
     const result = await runDriveIn(
       base.dir,
       base.stateDir,
@@ -581,6 +616,7 @@ async function runRedCiDrive(
           DRIVE_PR_CI_REPAIR_ROUNDS: "1",
           JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
           CLAUDE_ARGV_LOG: stub.log,
+          CLAUDE_CONFIG_DIR: stub.bin,
           RED_FIXTURE: failing.dir,
           CLEAN_FIXTURE: clean.dir,
           GREEN_FIXTURE: clean.dir,
@@ -589,8 +625,9 @@ async function runRedCiDrive(
         },
       },
     );
-    expect(result.exitCode, result.stderr).toBe(0);
-    return ranArgv(stub.log);
+    expectSpawnExit({ ...result, stdout: null }, 0);
+    const log = /driver log → (\S+)/.exec(result.stderr)?.[1] ?? "";
+    return { argv: ranArgv(stub.log), log: readFileSync(log, "utf8") };
   } finally {
     rmSync(stub.bin, { recursive: true, force: true });
   }
@@ -598,7 +635,7 @@ async function runRedCiDrive(
 
 describe("the CI-repair model the driver dispatches, from a red-CI fixture", () => {
   it("keeps the dispatcher's pin on the review and CI-repair passes", async () => {
-    const ran = await runRedCiDrive(
+    const { argv: ran } = await runRedCiDrive(
       ["--model", "deepseek/deepseek-v4.1-flash"],
       {
         JIG_PROVIDER_MODEL: "deepseek/deepseek-v4.1-flash",
@@ -615,12 +652,94 @@ describe("the CI-repair model the driver dispatches, from a red-CI fixture", () 
   });
 
   it("applies the role to a provider account that pins no model", async () => {
-    const ran = await runRedCiDrive([]);
+    const { argv: ran } = await runRedCiDrive([]);
     expect(ran).toHaveLength(2);
     const model = (argv: string[]) => argv[argv.indexOf("--model") + 1];
     // The review pass runs the driver's own default; the CI-repair pass
     // applies the role, because the command named no model to keep.
-    expect(model(ran[0] as string[])).toBe("claude-sonnet-5-5");
-    expect(model(ran[1] as string[])).toBe("claude-opus-5-5");
+    expect(model(ran[0] as string[])).toBe("sonnet");
+    expect(model(ran[1] as string[])).toBe("opus");
+  });
+});
+
+/** Each pass should hand the same model token to the launcher. */
+function launchedModels(argv: string[][]): Array<string | undefined> {
+  return argv.map((pass) => pass[pass.indexOf("--model") + 1]);
+}
+
+describe("Claude model choices at launch", () => {
+  const rearm = {
+    DRIVE_PR_ROUTING_STAGE: "rearm",
+    JIG__ROUTING__STAGES:
+      '{"rearm":{"models":{"claude-code":{"standard":"opus"}}}}',
+  };
+
+  it("keeps a profiled Opus alias and its context window on both passes", async () => {
+    const { argv, log } = await runRedCiDrive(["--model", "opus"], {
+      ...rearm,
+      JIG_PROVIDER_MODEL: "opus",
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
+      EXPECTED_CONTEXT_WINDOW: "200000",
+    });
+    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
+    expect(log).toContain("pass model: opus (");
+    expect(log).toContain("CI repair pass model: opus (");
+  });
+
+  it("keeps the command's alias on a gateway without a profile identity", async () => {
+    const { argv, log } = await runRedCiDrive(["--model", "opus"], {
+      ...rearm,
+      JIG_PROVIDER_IDENTITY: "",
+      ANTHROPIC_BASE_URL: "https://gateway.example.test",
+      JIG__routing__subagents__ci_repair: '{"claude-code":"sonnet"}',
+    });
+    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
+    expect(log).toContain("pass model: opus (");
+  });
+
+  it.each(["opus", "sonnet"])(
+    "runs %s on an alias-only launcher",
+    async (model) => {
+      const { argv, log } = await runRedCiDrive([], {
+        JIG_PROVIDER_IDENTITY: "",
+        ...(model === "opus" ? rearm : {}),
+        EXPECTED_CLAUDE_MODELS: model,
+        JIG__routing__subagents__ci_repair: JSON.stringify({
+          "claude-code": model,
+        }),
+      });
+      expect(launchedModels(argv)).toEqual([model, model]);
+      expect(log).toContain(`pass model: ${model} (`);
+    },
+  );
+
+  it("lets client settings map the alias and logs the argument passed to the client", async () => {
+    const marker = "settings-model-marker";
+    const { argv, log } = await runRedCiDrive(
+      ["--model", "opus"],
+      {
+        ...rearm,
+        JIG_PROVIDER_IDENTITY: "",
+        CLAUDE_SETTINGS_MARKER: marker,
+      },
+      { ANTHROPIC_DEFAULT_OPUS_MODEL: marker },
+    );
+    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
+    expect(log).toContain("pass model: opus (");
+    expect(log).toContain("CI repair pass model: opus (");
+    expect(log).not.toContain("claude-opus-5-5");
+  });
+
+  it("launches a caller's dated snapshot as written", async () => {
+    const snapshot = "claude-opus-5-5-20260101";
+    const { argv, log } = await runRedCiDrive([`--model=${snapshot}`], {
+      ...rearm,
+      JIG_PROVIDER_MODEL: snapshot,
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
+      EXPECTED_CLAUDE_MODELS: snapshot,
+    });
+    expect(argv).toHaveLength(2);
+    for (const pass of argv) expect(pass).toContain(`--model=${snapshot}`);
+    expect(log).toContain(`pass model: ${snapshot} (`);
   });
 });

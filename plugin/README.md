@@ -749,7 +749,7 @@ drive:
   pass_deadline_retries: 2    # passes one drive restarts (deadline or background task), across re-arms; default 2
   pass_transport_retries: 2   # passes one drive restarts after a provider transport reset, across re-arms; default 2
   ci_repair_rounds: 2         # CI-repair passes per head and failing check on red final CI; 0 stops on red; default 2
-  pass_model: sonnet          # model each pass runs on: a model id, a Claude Code alias or a routing tier; default sonnet (as claude-sonnet-5-5)
+  pass_model: sonnet          # model each pass runs on: a model id, a Claude Code alias or a routing tier; default sonnet
 ci:
   required_checks: [build, test]   # check runs that must complete on the final head; default: what the base branch's protection requires
   hold_label: ci:hold         # label your workflows honour to skip heavy jobs between review rounds; default: none (every push runs full CI)

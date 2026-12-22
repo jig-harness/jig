@@ -152,7 +152,7 @@ describe("drive.ts loop control", () => {
         },
       );
       expectSpawnExit({ ...r, stdout: null }, CI_REPAIR_SPENT_EXIT);
-      expect(r.stderr).toContain("ci-repair model=claude-opus-5-5 stage=unset");
+      expect(r.stderr).toContain("ci-repair model=opus stage=unset");
       expect(r.stderr).toContain(
         "routing.stages.rearm.models.claude-code.simple",
       );

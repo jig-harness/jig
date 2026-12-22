@@ -98,7 +98,7 @@ describe("the pass arguments", () => {
   it("adds drive.pass_args before -p and names the permission mode in the driver log", async () => {
     const r = await dryRun(["claude", "-p", PROMPT], [], SETTING);
     expect(wouldRun(r.stderr)).toBe(
-      `claude --model claude-sonnet-5-5 --permission-mode bypassPermissions -p ${PROMPT}`,
+      `claude --model sonnet --permission-mode bypassPermissions -p ${PROMPT}`,
     );
     expect(r.stderr).toContain(
       "pass args: --permission-mode bypassPermissions (drive.pass_args)",
@@ -111,7 +111,7 @@ describe("the pass arguments", () => {
 
   it("runs an arm command's words once, as written, with or without the forwarded --pass-args", async () => {
     const armed = ["claude", "--model", "sonnet", ...BYPASS, "-p", PROMPT];
-    const expected = `claude --model claude-sonnet-5-5 --permission-mode bypassPermissions -p ${PROMPT}`;
+    const expected = `claude --model sonnet --permission-mode bypassPermissions -p ${PROMPT}`;
     const setting = await dryRun(armed, [], SETTING);
     expect(wouldRun(setting.stderr)).toBe(expected);
     expect(setting.stderr).toContain(
@@ -126,9 +126,7 @@ describe("the pass arguments", () => {
 
   it("names the default permission mode when nothing sets one", async () => {
     const r = await dryRun(["claude", "-p", PROMPT]);
-    expect(wouldRun(r.stderr)).toBe(
-      `claude --model claude-sonnet-5-5 -p ${PROMPT}`,
-    );
+    expect(wouldRun(r.stderr)).toBe(`claude --model sonnet -p ${PROMPT}`);
     expect(r.stderr).toContain(
       "permission mode: inherited (the pass command sets no --permission-mode; Claude Code's settings decide)",
     );
@@ -179,7 +177,7 @@ describe("the pass arguments", () => {
       JIG__DRIVE__PASS_ARGS: "[--permission-mode, default]",
     });
     expect(wouldRun(r.stderr)).toBe(
-      `claude --model claude-sonnet-5-5 --permission-mode default -p ${PROMPT}`,
+      `claude --model sonnet --permission-mode default -p ${PROMPT}`,
     );
   });
 
@@ -204,7 +202,7 @@ describe("the pass arguments", () => {
     it("a host that opts in runs the pass with its words", async () => {
       const r = await layered(WORDS, null);
       expect(wouldRun(r.stderr)).toBe(
-        `claude --model claude-sonnet-5-5 --permission-mode bypassPermissions -p ${PROMPT}`,
+        `claude --model sonnet --permission-mode bypassPermissions -p ${PROMPT}`,
       );
     });
 
@@ -225,14 +223,14 @@ describe("the pass arguments", () => {
     expect(printed.agent).toEqual([
       "claude",
       "--model",
-      "claude-sonnet-5-5",
+      "sonnet",
       ...BYPASS,
       "-p",
       PROMPT,
     ]);
     const again = await dryRun(printed.agent, printed.flags);
     expect(wouldRun(again.stderr)).toBe(
-      `claude --model claude-sonnet-5-5 --permission-mode bypassPermissions -p ${PROMPT}`,
+      `claude --model sonnet --permission-mode bypassPermissions -p ${PROMPT}`,
     );
   });
 
@@ -243,9 +241,7 @@ describe("the pass arguments", () => {
     ]);
     expect(printed.flags).toEqual(["--pass-args", ""]);
     const again = await dryRun(printed.agent, printed.flags, SETTING);
-    expect(wouldRun(again.stderr)).toBe(
-      `claude --model claude-sonnet-5-5 -p ${PROMPT}`,
-    );
+    expect(wouldRun(again.stderr)).toBe(`claude --model sonnet -p ${PROMPT}`);
     expect(again.stderr).toContain("pass args: none (--pass-args)");
     // Without the printed flag the setting would apply again.
     const bare = await dryRun(printed.agent, [], SETTING);
@@ -296,7 +292,7 @@ describe("the pass arguments", () => {
     expect(r.stderr).toContain("permission mode: bypassPermissions");
     expect(JSON.parse(readFileSync(record, "utf8"))).toEqual([
       "--model",
-      "claude-sonnet-5-5",
+      "sonnet",
       ...BYPASS,
       "-p",
       PROMPT,

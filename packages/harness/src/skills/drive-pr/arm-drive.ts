@@ -129,7 +129,6 @@ import {
   PASS_RUNTIME,
   resolveModelValue,
 } from "./lib/pass-model.ts";
-import { runtimeModel } from "../../../../../plugin/shared/model-families.ts";
 import {
   git,
   gitIdentityEnv,
@@ -281,7 +280,7 @@ const PASS_FLAGS = new Set(["--pass-model", "--pass-args"]);
 function fallbackModel(vendor: HarnessName): ArmModel {
   return vendor === "claude"
     ? {
-        model: runtimeModel(PASS_RUNTIME, DEFAULT_PASS_MODEL),
+        model: DEFAULT_PASS_MODEL,
         source: "the default, since the configured model could not be read",
       }
     : {
@@ -498,7 +497,7 @@ async function recordTab(
   for (const line of closed) console.error(`arm-drive.ts: ${line}`);
 }
 
-export async function main(): Promise<number> {
+export async function runArmDrive(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   const inputs = await readInputs(args);
   if ("report" in inputs) return answer(inputs);
@@ -514,4 +513,4 @@ export async function main(): Promise<number> {
   return answer(await arm(inputs, deps));
 }
 
-if (import.meta.main) runMain("arm-drive.ts", main);
+if (import.meta.main) runMain("arm-drive.ts", runArmDrive);

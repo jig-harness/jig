@@ -718,7 +718,7 @@ stage's own row in place of that default, so a repository that sets no stage
 row keeps them on it: a follow-up's pass runs on the `followup` row's
 standard cell, else the agent's own model; a Claude Code pass of a drive the
 dispatcher starts runs on `drive.pass_model`, else the `rearm` row's standard
-cell, else `sonnet` (given as the model id its family names, `claude-sonnet-5-5`). A tier a pass names through `drive.pass_model` or `--pass-model` resolves through the stage's
+cell, else `sonnet`. A tier a pass names through `drive.pass_model` or `--pass-model` resolves through the stage's
 row first, then the all-stages row; the follow-up's own cell is not a tier selection.
 
 The family list's role in the audit and in the route's reasons is unchanged.

@@ -18,8 +18,7 @@
  *                    a Claude Code alias (`sonnet`) or a complexity tier
  *                    (`simple`, `standard`, `complex`; `execution` and
  *                    `strategic` read as the last two). Default: the pass command's
- *                    own `--model`, else `drive.pass_model`, else `sonnet`
- *                    (given as the model id its family names).
+ *                    own `--model`, else `drive.pass_model`, else `sonnet`.
  *                    Applies to a `claude` pass only (`lib/pass-model.ts`);
  *                    the driver log and `drives.ts` name the model.
  *   --pass-args "W"  extra arguments for a `claude` pass, for this run: one

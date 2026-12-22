@@ -569,7 +569,7 @@ describe("arm-drive.ts", () => {
     expect(answer).toMatchObject({
       way: "background",
       status: "spawn",
-      model: "claude-sonnet-5-5",
+      model: "sonnet",
       armDrive: { value: "auto", source: "the default" },
     });
     expect(readBack(answer.command ?? "")).toEqual(answer.argv.slice(1));
@@ -623,7 +623,7 @@ describe("arm-drive.ts", () => {
     expect(argv.slice(separator + 1, separator + 4)).toEqual([
       "claude",
       "--model",
-      "claude-opus-5-5",
+      "opus",
     ]);
   });
 
@@ -679,9 +679,9 @@ describe("arm-drive.ts", () => {
     expect(report(run)).toMatchObject({
       status: "print",
       armDrive: { value: "print", source: "do_item.arm_drive" },
-      model: "claude-opus-5-5",
+      model: "opus",
     });
-    expect(report(run).command).toContain("claude --model claude-opus-5-5 -p");
+    expect(report(run).command).toContain("claude --model opus -p");
   });
 
   it("answers a setting outside its values with a failed report, its command on the configured model", async () => {
@@ -694,12 +694,10 @@ describe("arm-drive.ts", () => {
     expect(report(bad)).toMatchObject({
       status: "failed",
       armDrive: null,
-      model: "claude-sonnet-5-5",
+      model: "sonnet",
     });
     expect(report(bad).reason).toContain("do_item.arm_drive");
-    expect(report(bad).command).toContain(
-      "claude --model claude-sonnet-5-5 -p",
-    );
+    expect(report(bad).command).toContain("claude --model sonnet -p");
     const tab = await runArm(tree, ["42", "--mode", "tab"], CLAUDE);
     expectSpawnExit(tab, 1);
     expect(report(tab).status).toBe("failed");
@@ -738,14 +736,9 @@ describe("arm-drive.ts", () => {
       JIG__ROUTING: "not-a-mapping",
     });
     expectSpawnExit(tier, 1);
-    expect(report(tier)).toMatchObject({
-      status: "failed",
-      model: "claude-sonnet-5-5",
-    });
+    expect(report(tier)).toMatchObject({ status: "failed", model: "sonnet" });
     expect(report(tier).reason).toContain("routing");
-    expect(report(tier).command).toContain(
-      "claude --model claude-sonnet-5-5 -p",
-    );
+    expect(report(tier).command).toContain("claude --model sonnet -p");
     const flag = await runArm(
       tree,
       ["42", "--pass-model", "two words"],
@@ -771,13 +764,13 @@ describe("arm-drive.ts", () => {
       "--",
       "claude",
       "--model",
-      "claude-sonnet-5-5",
+      "sonnet",
       "-p",
       passPrompt("claude", 42),
     ]);
     expect(answer.command).toBe(commandLine(answer.argv));
     expect(answer.command).toEndWith(
-      ` 42 --bots-only -- claude --model claude-sonnet-5-5 -p "${passPrompt("claude", 42)}"`,
+      ` 42 --bots-only -- claude --model sonnet -p "${passPrompt("claude", 42)}"`,
     );
     expect(answer).toMatchObject({
       passArgs: [],
@@ -797,13 +790,13 @@ describe("arm-drive.ts", () => {
     expect(passOf(answer.argv)).toEqual([
       "claude",
       "--model",
-      "claude-sonnet-5-5",
+      "sonnet",
       ...BYPASS,
       "-p",
       passPrompt("claude", 42),
     ]);
     expect(answer.command).toContain(
-      `claude --model claude-sonnet-5-5 --permission-mode bypassPermissions -p "${passPrompt("claude", 42)}"`,
+      `claude --model sonnet --permission-mode bypassPermissions -p "${passPrompt("claude", 42)}"`,
     );
     expect(answer.argv).not.toContain("--pass-args");
     expect(answer).toMatchObject({
@@ -842,7 +835,7 @@ describe("arm-drive.ts", () => {
     expect(passOf(report(none).argv)).toEqual([
       "claude",
       "--model",
-      "claude-sonnet-5-5",
+      "sonnet",
       "-p",
       passPrompt("claude", 42),
     ]);
@@ -862,9 +855,7 @@ describe("arm-drive.ts", () => {
       expectSpawnExit(bad, 1);
       expect(report(bad)).toMatchObject({ status: "failed", passArgs: [] });
       expect(report(bad).reason).toContain("drive.pass_args");
-      expect(report(bad).command).toContain(
-        "claude --model claude-sonnet-5-5 -p",
-      );
+      expect(report(bad).command).toContain("claude --model sonnet -p");
     }
     const flag = await runArm(
       tree,

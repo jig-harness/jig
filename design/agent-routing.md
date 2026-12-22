@@ -151,11 +151,10 @@ family aliases and the model each names today are kept in one place,
 `haiku` (`claude-haiku-5-5`), `sonnet` (`claude-sonnet-5-5`), `opus`
 (`claude-opus-5-5`) and `fable` (`claude-fable-5-2`); OpenAI's `luna`
 (`gpt-6-luna`), `terra` (`gpt-6.1-terra`), `sol` (`gpt-6.2-sol`) and
-`astra` (`gpt-6.3-astra`). A runtime is given the model the alias names
-today, never the alias, so a client update cannot move a route to a model
-nobody measured; a pinned id passes as written. Two model names are
-compared as models, whichever way each is written (an alias, an id, a dated
-id or a `-latest` id), and different releases of a family stay different.
+`astra` (`gpt-6.3-astra`). Codex receives the catalog ID for a family alias.
+Claude Code receives the selected spelling. Its CLI can take explicit IDs,
+and its Agent tool needs an alias for an open model field. When the CLI
+receives an alias, the client or provider resolves it.
 A Codex pass with no model of its own runs the standard tier's Codex model
 rather than Codex's own default.
 

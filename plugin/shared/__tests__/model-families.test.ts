@@ -68,11 +68,9 @@ describe("the known families", () => {
 });
 
 describe("runtimeModel", () => {
-  it("gives both runtimes the model id the family names", () => {
-    expect(runtimeModel("claude-code", "opus")).toBe("claude-opus-5-5");
-    expect(runtimeModel("claude-code", "sonnet")).toBe("claude-sonnet-5-5");
-    expect(runtimeModel("claude-code", "haiku")).toBe("claude-haiku-5-5");
-    expect(runtimeModel("claude-code", "fable")).toBe("claude-fable-5-2");
+  it("preserves Claude aliases and resolves Codex aliases for delegation", () => {
+    for (const { alias } of familiesOf("claude-code")?.families ?? [])
+      expect(runtimeModel("claude-code", alias)).toBe(alias);
     expect(runtimeModel("codex", "sol")).toBe("gpt-6.2-sol");
   });
 
@@ -93,20 +91,23 @@ describe("sameModel", () => {
     expect(sameModel("codex", "gpt-6.1-sol", "gpt-6.2-sol")).toBe(false);
   });
 
-  it("compares a dated or -latest id with the model it points at", () => {
-    expect(
-      sameModel("claude-code", "claude-opus-5-5", "claude-opus-5-5-20260101"),
-    ).toBe(true);
-    expect(
-      sameModel(
-        "claude-code",
-        "claude-3-5-haiku-20241022",
-        "claude-3-5-haiku-latest",
-      ),
-    ).toBe(true);
-    expect(
-      sameModel("claude-code", "claude-sonnet-5-5-latest", "claude-sonnet-5-6"),
-    ).toBe(false);
+  it("compares Claude aliases with the same context-window suffix", () => {
+    expect(sameModel("claude-code", "opus[1m]", "claude-opus-5-5[1m]")).toBe(
+      true,
+    );
+    expect(sameModel("claude-code", "opus[1m]", "claude-opus-5-5")).toBe(false);
+  });
+
+  it("keeps explicit snapshots and latest names distinct", () => {
+    const dated = "claude-opus-5-5-20260101";
+    expect(sameModel("claude-code", dated, dated)).toBe(true);
+    for (const other of [
+      "claude-opus-5-5-20260201",
+      "claude-opus-5-5@20260101",
+      "claude-opus-5-5",
+      "claude-opus-5-5-latest",
+    ])
+      expect(sameModel("claude-code", dated, other)).toBe(false);
   });
 
   it("compares names outside the list as written", () => {

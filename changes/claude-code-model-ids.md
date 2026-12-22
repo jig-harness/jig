@@ -2,12 +2,11 @@
 release: patch
 ---
 
-### Changed
+### Fixed
 
-- Claude Code is given the model id its family names (`claude-opus-5-5` for
-  `opus`, `claude-sonnet-5-5` for `sonnet`) rather than the family alias,
-  so a Claude Code update cannot move a route to a model nobody measured.
-  A pinned model id passes as written, Codex still receives ids, and a drive
-  compares a pass model with a pass command's `--model` as models, so an
-  alias, an id, a dated id or a `-latest` id naming the same model counts
-  as one and different releases stay different. **Consumer action:** none.
+- A Claude Code review pass keeps the command's model spelling, including
+  aliases and dated snapshots, unless `--pass-model` overrides the choice.
+  Claude Code provider pins stay in place during automated CI repair. The
+  Agent tool receives the configured family alias for an open model field, and
+  compatible command-line launches can use an explicit model ID.
+  **Consumer action:** none.
