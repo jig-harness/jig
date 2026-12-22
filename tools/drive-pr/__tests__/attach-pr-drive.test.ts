@@ -433,7 +433,8 @@ describe("DRIVE_PR_ATTACH", () => {
 });
 
 describe("a round on a detached tree", () => {
-  test("runs attach, drive-status, commit, finish-round and push using the tree record", () => {
+  /** A clone whose PR #42 round reads are faked, and a tree attached to it. */
+  function attachedRound(): { c: Clone; tree: string } {
     const c = fresh();
     c.pr({
       baseRefName: "main",
@@ -451,6 +452,11 @@ describe("a round on a detached tree", () => {
     const tree = c.tree("wt1");
     expectSpawnExit(c.attach(tree, "42"), 0, "attach");
     expect(branchOf(c, tree)).toBe("");
+    return { c, tree };
+  }
+
+  test("runs attach, drive-status, commit, finish-round and push using the tree record", () => {
+    const { c, tree } = attachedRound();
 
     // drive-status.ts is passed the recorded PR (it does not call resolvePr),
     // and reads the attached branch through the tree record for base drift.
@@ -500,5 +506,50 @@ describe("a round on a detached tree", () => {
     const state = c.script(tree, "drive-state.ts", "get");
     expectSpawnExit(state, 0, "drive-state.ts get");
     expect(JSON.parse(state.stdout)).toMatchObject({ pr: 42 });
+  });
+
+  test("stamps the pushed head onto a held item recorded through the tree record", () => {
+    const { c, tree } = attachedRound();
+    const url = "https://github.com/example/app/pull/42#discussion_r1";
+    const hold = c.script(
+      tree,
+      "drive-state.ts",
+      "hold",
+      "--key",
+      "PRRT_held",
+      "--kind",
+      "thread",
+      "--outcome",
+      "moot",
+      "--comment-url",
+      url,
+    );
+    expectSpawnExit(hold, 0, "drive-state.ts hold");
+    const fix = c.commit(tree, "fix.txt");
+
+    const finished = c.script(tree, "finish-round.ts", "--json");
+    const report = JSON.parse(finished.stdout);
+    expect(report).toMatchObject({
+      pr: 42,
+      head: fix,
+      pushed: true,
+      stamped: true,
+      headSynced: true,
+    });
+    expect(c.git(c.remote, "rev-parse", "refs/heads/feature")).toBe(fix);
+
+    // The claim passes the hold's stamp check; only the fake forge's missing
+    // live re-read of the thread refuses it, so the hold is restored to the
+    // batch, and its persisted stamp must be the SHA this round pushed.
+    expectSpawnExit(finished, 6, "finish-round.ts");
+    expect(report.items).toMatchObject([
+      { key: "PRRT_held", kind: "thread", action: "refused" },
+    ]);
+    expect(report.items[0].diagnostic).toContain("cannot re-read thread");
+    const held = c.script(tree, "drive-state.ts", "held");
+    expectSpawnExit(held, 0, "drive-state.ts held");
+    expect(JSON.parse(held.stdout)).toMatchObject([
+      { key: "PRRT_held", kind: "thread", commentUrl: url, verifiedSha: fix },
+    ]);
   });
 });
