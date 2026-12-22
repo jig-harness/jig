@@ -487,24 +487,36 @@ orphanTest(
 
 type Identity = { pid: number; start: string };
 
+const REPOSITORY_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const REAP_PRELOAD_SUITES = [
+  { label: "the repository's preloads", dir: REPOSITORY_ROOT },
+  {
+    label: "plugin/shared/__tests__'s preloads",
+    dir: join(REPOSITORY_ROOT, "plugin/shared/__tests__"),
+  },
+  {
+    label: "tools/drive-pr/__tests__'s preloads",
+    dir: join(REPOSITORY_ROOT, "tools/drive-pr/__tests__"),
+  },
+] as const;
+
 /**
- * Run `bun test` on one probe file with the repository's bunfig.toml, so the
- * preload's registration is what is tested, not the function it calls. The
- * probe writes the identity of the process it leaves behind to the file it is
- * given. Every process the probe run had is also owned here, whatever the
- * preload under test did: the identities the probe writes to the owned file
- * before it relies on the preload, and those captured from outside while the
- * run lasts. All of them are killed by identity afterwards, never by bare
- * pid, so a pid the system has since reused is left alone. With `parallel`,
- * the probe runs beside a second, empty file under `--parallel`, so each runs
- * in a worker process of its own, as the repository's suite does.
+ * Run `bun test` on one probe file with the `bunfig.toml` in `cwd` (defaulting
+ * to the repository root), so the preload's registration is what is tested, not
+ * the function it calls. The probe writes the identity of the process it leaves
+ * behind to the file it is given. Every process the probe run had is also owned
+ * here, whatever the preload under test did: the identities the probe writes to
+ * the owned file before it relies on the preload, and those captured from
+ * outside while the run lasts. All of them are killed by identity afterwards,
+ * never by bare pid, so a pid the system has since reused is left alone. With
+ * `parallel`, the probe runs beside a second, empty file under `--parallel`, so
+ * each runs in a worker process of its own, as the repository's suite does.
  */
 async function withProbe(
   source: (identityFile: string, dir: string, ownedFile: string) => string,
   check: (stderr: string, identity: Identity) => Promise<void>,
-  { parallel = false } = {},
+  { parallel = false, cwd = REPOSITORY_ROOT } = {},
 ) {
-  const root = fileURLToPath(new URL("..", import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), "jig-test-reap-"));
   const identityFile = join(dir, "identity.json");
   const ownedFile = join(dir, "owned.json");
@@ -525,7 +537,7 @@ async function withProbe(
     ? [process.execPath, "test", `--parallel=${files.length}`, ...files]
     : [process.execPath, "test", probe];
   const run = Bun.spawn(command, {
-    cwd: root,
+    cwd,
     stdout: "pipe",
     stderr: "pipe",
     timeout: 60_000,
@@ -577,9 +589,10 @@ async function withProbe(
   }
 }
 
-test("a test process run with the repository's preloads reaps the child its test leaked", async () => {
-  await withProbe(
-    (identityFile) => `import { test } from "bun:test";
+for (const suite of REAP_PRELOAD_SUITES) {
+  test(`a test process run with ${suite.label} reaps the child its test leaked`, async () => {
+    await withProbe(
+      (identityFile) => `import { test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { processTable } from ${JSON.stringify(tableModule)};
 test("leaks an idle child", async () => {
@@ -594,20 +607,22 @@ test("leaks an idle child", async () => {
   writeFileSync(${JSON.stringify(identityFile)}, JSON.stringify({ pid: child.pid, start }));
 }, 30_000);
 `,
-    async (stderr, identity) => {
-      expect(stderr).toContain(
-        `test-reap: killed 1 process(es) a test left running (pid ${identity.pid})`,
-      );
-      const deadline = Date.now() + 15_000;
-      let gone = await identityTargetsGone([identity]);
-      while (!gone && Date.now() < deadline) {
-        await Bun.sleep(50);
-        gone = await identityTargetsGone([identity]);
-      }
-      expect(gone).toBe(true);
-    },
-  );
-}, 90_000);
+      async (stderr, identity) => {
+        expect(stderr).toContain(
+          `test-reap: killed 1 process(es) a test left running (pid ${identity.pid})`,
+        );
+        const deadline = Date.now() + 15_000;
+        let gone = await identityTargetsGone([identity]);
+        while (!gone && Date.now() < deadline) {
+          await Bun.sleep(50);
+          gone = await identityTargetsGone([identity]);
+        }
+        expect(gone).toBe(true);
+      },
+      { cwd: suite.dir },
+    );
+  }, 90_000);
+}
 
 // A worker a test created launches after the capture interval, where polling
 // for this realm's own launch has stopped: only the worker's own lifetime
