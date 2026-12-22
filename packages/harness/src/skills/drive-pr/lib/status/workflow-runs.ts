@@ -48,6 +48,8 @@ export interface WorkflowRun {
   attempt: number;
   /** When the run last changed; for a completed run, about when it ended. */
   updatedAt?: string;
+  /** The event that started it (`pull_request`, `push`, ...), when the forge names one. */
+  event?: string;
 }
 
 /** What a check run has to say for its run to be read. */
@@ -106,6 +108,7 @@ function parseWorkflowRun(raw: unknown): WorkflowRun | null {
     ...(typeof run.updated_at === "string"
       ? { updatedAt: run.updated_at }
       : {}),
+    ...(typeof run.event === "string" ? { event: run.event } : {}),
   };
 }
 

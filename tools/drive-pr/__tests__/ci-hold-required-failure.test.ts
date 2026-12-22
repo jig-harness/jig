@@ -325,8 +325,11 @@ describe("finish-round on a head whose required check already failed", () => {
         released(fixtureDir);
       },
     });
-    expectSpawnExit(r, 4);
-    expect(r.report.state).toBe("CI_HOLD_WAIT");
+    // No failure is read, so nothing is pushed; every run since the release
+    // is a skip, so the drive stops for a person rather than waiting.
+    expectSpawnExit(r, 8);
+    expect(r.report.state).toBe("HITL_PARKED");
+    expect(String(r.report.reason)).toContain("skipped-required-run");
     expect(r.pushed).toBe("");
   });
 

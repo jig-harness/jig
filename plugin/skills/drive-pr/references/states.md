@@ -246,6 +246,14 @@ name none or several, prints `missing-required-run` and exits `8`, which
 pushed change `.github/workflows/`, it prints `workflow-change` instead and
 the push goes ahead unheld, so the change can start the check. A head
 nothing has run on yet keeps the wait.
+A required check whose runs on the head that count (every run before the
+hold is first added, the runs after the release before it is re-added) are
+all completed skips, with nothing newer queued or running, never completes
+either: no event starts a real run there. Unless another required check
+already failed, `ensure` parks `skipped-required-run`, naming each such
+check, its newest skipped run and the event behind it, and pointing to M13's
+mirror run and the workflow-convention lint; it prints `skipped-required-run`
+and exits `8`.
 The hold label is a CI cost setting, not a signal to the drive. A live label
 this drive holds no record of (one an earlier run lost track of, a drive that
 died left, or anyone else added) is adopted: `ensure` records its newest
@@ -454,6 +462,9 @@ When the exact head has zero workflow runs and a required check is still
 missing a grace after this drive began waiting on it, whatever the aggregate
 verdict reads, the drive parks `missing-required-run` with a fresh-push
 recovery command. It stops with [`HITL_PARKED`](../../../protocol/drive-exits.md).
+After the hold's release, a required check whose runs since the release are
+all completed skips, with nothing newer queued or running and no required
+check failed, parks `skipped-required-run` the same way.
 A required check whose fresh run completed `skipped` is *passing* to the
 aggregate verdict and *no witness at all* to the exact-head check, and nothing
 later turns a skipped run into a successful one. The drive reports [`NOT_SETTLED`](../../../protocol/drive-exits.md) there

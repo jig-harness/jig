@@ -34,6 +34,7 @@ import {
 import { clearParkedFinding, parkFinding } from "./state/park-finding.ts";
 import { readCommitStatuses } from "./status/evidence.ts";
 import { readWorkflowRuns } from "./status/workflow-runs.ts";
+import { parkSkippedAfterRelease } from "./skipped-required-run-live.ts";
 
 /** Where a repository keeps its GitHub Actions workflows. */
 const WORKFLOWS_DIR = ".github/workflows";
@@ -103,13 +104,21 @@ async function workflowFiles(
   return { files, complete };
 }
 
-/** Park after review when no workflow was created for the exact head. */
+/**
+ * Park after review when no workflow was created for the exact head, or
+ * (`skipped-required-run`) when a required check's runs since the hold's
+ * release on it are all skips.
+ */
 export async function parkZeroWorkflowRuns(
   pr: string,
   head: string,
   policy: CiPolicy,
   observedAt: number,
 ): Promise<"parked" | "grace" | "none"> {
+  // A release's own run that skipped a required job leaves nothing to wait
+  // for either: no event starts a real run on this head.
+  if ((await parkSkippedAfterRelease(pr, head, policy)) === "parked")
+    return "parked";
   const { requiredChecks: required, holdLabel } = policy;
   const missing = await readZeroRunChecks(head, required, observedAt);
   if (typeof missing === "string") return missing;
