@@ -505,3 +505,46 @@ test("descendantsGone tracks captured detached descendants, zombies, uncertainty
   failedTracker.captureOnLeaderExit(200);
   expect(await failedTracker.descendantsGone(200)).toBe(false);
 });
+
+test("preserves uncertainty across an unreadable intermediate's subtree after the intermediate exits", async () => {
+  const coarse = "Mon Oct 19 12:34:56 2026";
+  const selfStart = `${coarse} [linux-start:1]`;
+  const rootStart = `${coarse} [linux-start:100]`;
+  const childStart = `${coarse} [linux-start:400]`;
+  const grandStart = `${coarse} [linux-start:500]`;
+  const calls: Array<{ target: number; signal: NodeJS.Signals }> = [];
+  let rows: ProcessRow[] = [
+    row(SELF, 1, OWN_PGID, selfStart),
+    row(200, SELF, 200, rootStart),
+    row(300, 200, 300, ""),
+    row(400, 300, 400, childStart),
+  ];
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    platform: "linux",
+    table: () => rows,
+    kill: (target, signal) => {
+      calls.push({ target, signal });
+    },
+  });
+
+  tracker.signal([{ pid: 200, stillOwned: () => true }], "SIGTERM");
+  // Unreadable intermediate 300 must not authorize signalling -300 or its child -400.
+  expect(calls).toEqual([{ target: -200, signal: "SIGTERM" }]);
+
+  // Root 200 and unreadable intermediate 300 exit; detached child 400 survives and spawns 500.
+  rows = [
+    row(SELF, 1, OWN_PGID, selfStart),
+    row(400, 1, 400, childStart),
+    row(500, 400, 500, grandStart),
+  ];
+  expect(await tracker.descendantsGone(200)).toBe(false);
+
+  // Even after 400 exits, its child 500 remains uncertain until it disappears too.
+  rows = [row(SELF, 1, OWN_PGID, selfStart), row(500, 1, 500, grandStart)];
+  expect(await tracker.descendantsGone(200)).toBe(false);
+
+  // Once the whole untraversed subtree is gone, descendantsGone confirms true.
+  rows = [row(SELF, 1, OWN_PGID, selfStart)];
+  expect(await tracker.descendantsGone(200)).toBe(true);
+});
