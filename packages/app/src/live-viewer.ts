@@ -707,8 +707,12 @@ export class LiveViewer {
       const previous = this.#view;
       if (!previous) throw new ViewerError("cursor-expired");
       const started = this.#clock.mark();
-      const next = await readViewerBatch(previous, fresh, (payload) =>
-        this.#readChange(payload, capabilities, signal),
+      const next = await readViewerBatch(
+        previous,
+        fresh,
+        signal,
+        (payload, deadline) =>
+          this.#readChange(payload, capabilities, deadline),
       );
       signal.throwIfAborted();
       const merged = this.#mergeHealth(next, previous);

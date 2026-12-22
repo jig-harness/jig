@@ -11,11 +11,16 @@ export type ChangeRequest = ViewerChangesRequest["payload"];
 
 /** Leave time for the Hub and the network within the changes request deadline. */
 const HOLD_MS = 3_000;
+const DEADLINE_MS = 6_000;
 
 export async function readViewerBatch(
   previous: CommittedView,
   wait: boolean,
-  read: (payload: ChangeRequest) => Promise<{ part: BatchPart; made: Made }>,
+  signal: AbortSignal,
+  read: (
+    payload: ChangeRequest,
+    signal: AbortSignal,
+  ) => Promise<{ part: BatchPart; made: Made }>,
 ): Promise<CommittedView> {
   const parts = new BatchAssembly(previous);
   let payload: ChangeRequest = {
@@ -23,7 +28,11 @@ export async function readViewerBatch(
     waitMs: wait ? HOLD_MS : 0,
   };
   while (true) {
-    const { part, made } = await read(payload);
+    const deadline = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(DEADLINE_MS),
+    ]);
+    const { part, made } = await read(payload, deadline);
     if (
       part.scopeInvalidation &&
       part.scopeInvalidation.reason !== "cursor-expired"
