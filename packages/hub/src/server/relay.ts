@@ -7,7 +7,7 @@ import type { HubListener, HubOptions } from "./types.ts";
 import { readHeaders, readTarget } from "./wire.ts";
 
 /** Response header on `viewer.hello` naming the dashboard build or `"off"`. */
-export const RELAY_BUILD_HEADER = "X-Jig-Relay-Build";
+export const RELAY_BUILD_HEADER = "X-Jig-Dashboard-Build";
 
 /** The dashboard build this Hub serves (`jig-relay-<24hex>`), or `"off"` when
  * the Hub serves no service worker (disabled or pre-PWA bundle). */

@@ -81,15 +81,17 @@ export interface DashboardReleaseAdopter {
 async function clearBuckets(
   caches: CacheStorageClearLike | undefined,
   keepBuilds = false,
-): Promise<boolean> {
-  if (!caches) return true;
+): Promise<void> {
+  if (!caches) return;
   const names = await caches.keys();
-  const targets = names.filter(
-    (name) =>
-      isRelayCacheName(name) && !(keepBuilds && isRelayBuildCache(name)),
+  await Promise.all(
+    names
+      .filter(
+        (name) =>
+          isRelayCacheName(name) && !(keepBuilds && isRelayBuildCache(name)),
+      )
+      .map((name) => caches.delete(name)),
   );
-  const results = await Promise.all(targets.map((name) => caches.delete(name)));
-  return results.every(Boolean);
 }
 
 const SYNC_FETCH_TIMEOUT_MS = 6_000;
@@ -174,7 +176,7 @@ const RELOAD_COOLDOWN_MS = 10_000;
 const MAX_RECOVERY_RETRIES = 2;
 const WAITING_NUDGE_MS = 250;
 const MAX_WAITING_NUDGES = 20;
-const RELOAD_GUARD_KEY = "jig-relay-reload";
+const RELOAD_GUARD_KEY = "jig-dashboard-reload";
 
 const watchedRegistrations = new WeakSet<ServiceWorkerRegistrationLike>();
 const watchedWorkers = new WeakSet<ServiceWorkerLike>();
@@ -470,6 +472,7 @@ export function adoptDashboardReleases(
   let checkedTarget: string | undefined;
   let lastCheckAtMs = -retryCooldownMs;
   let failedAttempts = 0;
+  let failedTarget: string | undefined;
   let hasDeferred = false;
   let deferredTarget: string | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -574,9 +577,13 @@ export function adoptDashboardReleases(
     return ok;
   };
   const disableOff = async (): Promise<boolean> => {
-    if (!fromDevice && ownBuild === undefined) {
-      const reg = await container.getRegistration?.("/").catch(() => undefined);
-      if (!reg) {
+    if (!fromDevice && ownBuild === undefined && container.getRegistration) {
+      let lookupFailed = false;
+      const reg = await container.getRegistration("/").catch(() => {
+        lookupFailed = true;
+        return undefined;
+      });
+      if (!lookupFailed && !reg) {
         checkedTarget = "off";
         return true;
       }
@@ -599,7 +606,13 @@ export function adoptDashboardReleases(
       Boolean(own && container.controller && container.controller !== own)
     );
   };
+  const resetFailuresFor = (target: string | undefined) => {
+    if (target === failedTarget) return;
+    failedTarget = target;
+    failedAttempts = 0;
+  };
   const scheduleDeferred = (target: string | undefined, delayMs: number) => {
+    resetFailuresFor(target);
     if (failedAttempts >= MAX_RECOVERY_RETRIES) return;
     deferredTarget = target;
     hasDeferred = true;
@@ -620,6 +633,7 @@ export function adoptDashboardReleases(
   const recover = async (target: string | undefined): Promise<void> => {
     if (reloading) return;
     if (target !== undefined && checkedTarget === target) return;
+    resetFailuresFor(target);
     if (recoveryInFlight) {
       deferredTarget = target;
       hasDeferred = true;

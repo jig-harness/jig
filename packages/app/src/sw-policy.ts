@@ -63,9 +63,9 @@ export const BUILD_QUERY_MESSAGE = "JIG_SW_BUILD";
 export const SERVICE_WORKER_OFF_HEADER = "x-jig-service-worker";
 
 /** Response header sent on `viewer.hello` naming the served build or `"off"`. */
-export const RELAY_BUILD_HEADER = "x-jig-relay-build";
+export const RELAY_BUILD_HEADER = "x-jig-dashboard-build";
 
-/** Parses `X-Jig-Relay-Build` into a validated build name or `"off"`. */
+/** Parses `X-Jig-Dashboard-Build` into a validated build name or `"off"`. */
 export function parseServedRelayBuild(
   value: string | null | undefined,
 ): string | undefined {

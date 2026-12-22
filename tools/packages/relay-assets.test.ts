@@ -258,7 +258,7 @@ test("a newer Hub still loads and serves an older 8-file Relay artifact", async 
         }),
       });
       expect(hello.status).toBe(200);
-      expect(hello.headers.get("x-jig-relay-build")).toBe("off");
+      expect(hello.headers.get("x-jig-dashboard-build")).toBe("off");
     } finally {
       front.closeAllConnections();
       front.close();
@@ -315,7 +315,7 @@ test("viewer.hello names the served dashboard build or off when service workers 
         }),
       });
       expect(reply.status).toBe(200);
-      expect(reply.headers.get("x-jig-relay-build")).toBe(expected);
+      expect(reply.headers.get("x-jig-dashboard-build")).toBe(expected);
     } finally {
       front.closeAllConnections();
       front.close();

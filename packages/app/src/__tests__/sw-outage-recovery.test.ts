@@ -140,7 +140,7 @@ describe("post-outage feed recovery and loop guards", () => {
     expect(parseServedRelayBuild(null)).toBeUndefined();
     expect(parseServedRelayBuild("jig-relay-short")).toBeUndefined();
     expect(parseServedRelayBuild("other-value")).toBeUndefined();
-    expect(RELAY_BUILD_HEADER).toBe("x-jig-relay-build");
+    expect(RELAY_BUILD_HEADER).toBe("x-jig-dashboard-build");
   });
 
   test("asks once and reloads once after an outage longer than every adoption window", async () => {
