@@ -4,9 +4,17 @@
  * is admitted against it, and what its answer says is recorded there.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { expectSpawnExited } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import {
   budgetGovernor,
   sqliteBudgetStore,
@@ -22,11 +30,8 @@ import {
   stopHolding,
 } from "../../../../plugin/shared/outbound/hold.ts";
 import { setDefaultLedgerPath } from "../../../../plugin/shared/outbound/ledger.ts";
-import { ghRunFailure } from "../../../../plugin/shared/outbound/github.ts";
-import type { OutboundFailure } from "../../../../plugin/shared/outbound/failure.ts";
 import { closeDatabase } from "../../../../plugin/shared/records/db.ts";
 import { currentMs } from "../../../../plugin/shared/time.ts";
-import { traceGhRunner } from "../../../../plugin/shared/trace.ts";
 import {
   GitHubApiError,
   httpTransport,
@@ -35,14 +40,11 @@ import { GitHubClient } from "../../../../packages/harness/src/skills/reflect/li
 
 const TOKEN = "https-budget-token";
 const ENV = { GH_TOKEN: TOKEN };
-
-interface Run {
-  code: number;
-  stdout: string;
-  stderr: string;
-  timedOut: boolean;
-  held?: OutboundFailure;
-}
+const PROCESS_FIXTURE = join(
+  import.meta.dir,
+  "fixtures",
+  "github-https-budget-process.ts",
+);
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -50,7 +52,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-/** The machine's one budget database, which each simulated process opens a store over. */
+/** The machine's one budget database, which each test case opens a store over. */
 function databasePath(): string {
   const dir = mkdtempSync(join(tmpdir(), "jig-https-budget-"));
   const path = join(dir, "budget.sqlite");
@@ -79,38 +81,116 @@ function stubServer(answer: () => Response): {
   return { url: `http://127.0.0.1:${server.port}/graphql`, hits: () => hits };
 }
 
-/** A forge client signed in with the same token, whose `gh` answers `{}` and counts what it was asked to run. */
-function ghClient(): {
-  run: (args: string[]) => Promise<Run>;
-  sent: string[][];
+/** An isolated home directory and fake `gh` program on PATH for separate child processes. */
+function isolatedMachine(mode: "ok" | "refuse-pulls"): {
+  home: string;
+  binDir: string;
+  logFile: string;
+  calls: () => string[][];
 } {
-  const sent: string[][] = [];
-  const runner = traceGhRunner<
-    Run,
-    { env?: Record<string, string>; timeoutSec?: number }
-  >(
-    async (argv) => {
-      sent.push(argv);
-      return { code: 0, stdout: "{}", stderr: "", timedOut: false };
-    },
-    () => 10,
-    { env: ENV },
-    (failure) => ({
-      code: 1,
-      stdout: "",
-      stderr: `${failure.reason}\n`,
-      timedOut: false,
-      held: failure,
-    }),
+  const root = mkdtempSync(join(tmpdir(), "jig-https-budget-proc-"));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, "home");
+  const binDir = join(root, "bin");
+  const logFile = join(root, "gh-calls.jsonl");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+  const script = `#!/usr/bin/env bun
+import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const logFile = process.env.JIG_FAKE_GH_LOG;
+if (logFile) appendFileSync(logFile, JSON.stringify(args) + "\\n");
+if (args[0] === "api" && args[1] === "user") {
+  const reset = Math.floor(Date.now() / 1000) + 1800;
+  const body = JSON.stringify({ id: 42, login: "octocat" });
+  if (args.includes("--include")) {
+    process.stdout.write(
+      \`HTTP/2.0 200 OK\\r\\nX-Ratelimit-Resource: core\\r\\nX-Ratelimit-Limit: 5000\\r\\nX-Ratelimit-Remaining: 4999\\r\\nX-Ratelimit-Reset: \${reset}\\r\\n\\r\\n\${body}\`,
+    );
+  } else {
+    process.stdout.write(body);
+  }
+  process.exit(0);
+}
+if (${JSON.stringify(mode)} === "refuse-pulls" && args[0] === "api" && args[1] === "repos/o/r/pulls") {
+  const body = JSON.stringify({ message: "You have exceeded a secondary rate limit" });
+  process.stdout.write(
+    args.includes("--include")
+      ? \`HTTP/2.0 403 Forbidden\\nRetry-After: 120\\n\\n\${body}\`
+      : body,
   );
-  return { run: (args) => runner(args, { env: ENV }), sent };
+  process.stderr.write("gh: You have exceeded a secondary rate limit (HTTP 403)\\n");
+  process.exit(1);
+}
+process.stdout.write("{}");
+process.exit(0);
+`;
+  writeFakeProgram(join(binDir, "gh"), script);
+  return {
+    home,
+    binDir,
+    logFile,
+    calls: () =>
+      existsSync(logFile)
+        ? readFileSync(logFile, "utf8")
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as string[])
+        : [],
+  };
+}
+
+interface HttpsProcessResult {
+  ok: boolean;
+  data?: unknown;
+  isGitHubApiError?: boolean;
+  code?: string | null;
+  until?: number | null;
+  sent?: boolean | null;
+  message?: string;
+}
+
+interface GhProcessResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+  failure: { code: string; until: number | null; reason: string } | null;
+}
+
+async function runChild<T>(
+  machine: { home: string; binDir: string; logFile: string },
+  extraEnv: Record<string, string>,
+): Promise<T> {
+  const child = Bun.spawn([process.execPath, PROCESS_FIXTURE], {
+    stdout: "pipe",
+    stderr: "pipe",
+    env: {
+      ...process.env,
+      HOME: machine.home,
+      USERPROFILE: machine.home,
+      PATH: `${machine.binDir}${delimiter}${process.env.PATH ?? ""}`,
+      GH_TOKEN: TOKEN,
+      JIG_FORGE_BUDGET: "on",
+      JIG_GITHUB_TRANSPORT: "gh",
+      JIG_FAKE_GH_LOG: machine.logFile,
+      ...extraEnv,
+    },
+  });
+  try {
+    await expectSpawnExited(child, 0, extraEnv.JIG_TEST_MODE);
+    return JSON.parse((await new Response(child.stdout).text()).trim()) as T;
+  } finally {
+    child.kill();
+    await child.exited;
+  }
 }
 
 const QUERY = "query Viewer { viewer { login } }";
 
 describe("a GitHub request over HTTPS in the shared budget record", () => {
   it("holds a gh call in another process after the refusal it met, until its retry-after passes", async () => {
-    const path = databasePath();
+    const machine = isolatedMachine("ok");
     const server = stubServer(
       () =>
         new Response(
@@ -126,73 +206,85 @@ describe("a GitHub request over HTTPS in the shared budget record", () => {
           },
         ),
     );
-    // Two processes: each its own store over the machine's one database.
-    setForgeGovernor(
-      budgetGovernor(sqliteBudgetStore(path), { share: () => null }),
-    );
-    const refused = await httpTransport(server.url, TOKEN)(
-      QUERY,
-      {},
-      undefined,
-      true,
-    ).then(
-      () => null,
-      (error: unknown) => error,
-    );
-    expect(refused).toBeInstanceOf(GitHubApiError);
-    expect((refused as GitHubApiError).code).toBe("rate-limited");
+    const refused = await runChild<HttpsProcessResult>(machine, {
+      JIG_TEST_MODE: "https",
+      JIG_TEST_URL: server.url,
+    });
+    expect(refused.ok).toBe(false);
+    expect(refused.isGitHubApiError).toBe(true);
+    expect(refused.code).toBe("rate-limited");
+    expect(refused.until).toBeGreaterThan(currentMs() + 100_000);
     expect(server.hits()).toBe(1);
 
-    let offset = 0;
-    setForgeGovernor(
-      budgetGovernor(sqliteBudgetStore(path), {
-        share: () => null,
-        clock: () => currentMs() + offset,
-      }),
-    );
-    const gh = ghClient();
-    const held = await gh.run(["pr", "view", "1", "--json", "title"]);
-    expect(gh.sent).toHaveLength(0);
-    const failure = ghRunFailure(held);
-    expect(failure?.code).toBe("rate-limited");
-    expect(failure?.until).toBeGreaterThan(currentMs() + 100_000);
-    expect(failure?.until).toBeLessThanOrEqual(currentMs() + 121_000);
+    const held = await runChild<GhProcessResult>(machine, {
+      JIG_TEST_MODE: "gh",
+      JIG_TEST_GH_ARGS: JSON.stringify(["pr", "view", "1", "--json", "title"]),
+    });
+    expect(held.code).toBe(1);
+    expect(held.failure?.code).toBe("rate-limited");
+    expect(held.failure?.until).toBeGreaterThan(currentMs() + 100_000);
+    expect(held.failure?.until).toBeLessThanOrEqual(currentMs() + 121_000);
+    expect(machine.calls().filter((argv) => argv[0] === "pr")).toHaveLength(0);
 
-    offset = 125_000;
-    expect((await gh.run(["pr", "view", "1", "--json", "title"])).code).toBe(0);
-    expect(gh.sent).toHaveLength(1);
+    // Once the owner is cached, a second gh child makes no gh invocation at all while held.
+    const countBeforeSecond = machine.calls().length;
+    const stillHeld = await runChild<GhProcessResult>(machine, {
+      JIG_TEST_MODE: "gh",
+      JIG_TEST_GH_ARGS: JSON.stringify(["pr", "view", "1", "--json", "title"]),
+    });
+    expect(stillHeld.failure?.code).toBe("rate-limited");
+    expect(machine.calls()).toHaveLength(countBeforeSecond);
+
+    const after = await runChild<GhProcessResult>(machine, {
+      JIG_TEST_MODE: "gh",
+      JIG_TEST_GH_ARGS: JSON.stringify(["pr", "view", "1", "--json", "title"]),
+      JIG_TEST_CLOCK_OFFSET_MS: "125000",
+    });
+    expect(after.code).toBe(0);
+    expect(machine.calls().filter((argv) => argv[0] === "pr")).toEqual([
+      ["pr", "view", "1", "--json", "title"],
+    ]);
   });
 
   it("sends nothing while a gh call's refusal holds the token, answering with the wait the record names", async () => {
-    const path = databasePath();
+    const machine = isolatedMachine("refuse-pulls");
     const server = stubServer(() =>
       Response.json({ data: { viewer: { login: "x" } } }),
     );
-    setForgeGovernor(
-      budgetGovernor(sqliteBudgetStore(path), { share: () => null }),
-    );
-    const store = sqliteBudgetStore(path);
-    const until = currentMs() + 300_000;
-    store.update(githubCredential(ENV), () => ({
-      requests: { limit: null, remaining: null, resetAt: null },
-      complexity: { limit: null, remaining: null, resetAt: null },
-      limitedUntil: until,
-      why: "GitHub refused the credential: secondary rate limit",
-      observedAt: currentMs(),
-    }));
-    const refused = await httpTransport(server.url, TOKEN)(
-      QUERY,
-      {},
-      undefined,
-      true,
-    ).then(
-      () => null,
-      (error: unknown) => error,
-    );
-    expect(refused).toBeInstanceOf(GitHubApiError);
-    expect((refused as GitHubApiError).code).toBe("rate-limited");
-    expect((refused as GitHubApiError).until).toBe(until);
+    const ghRefusal = await runChild<GhProcessResult>(machine, {
+      JIG_TEST_MODE: "gh",
+      JIG_TEST_GH_ARGS: JSON.stringify(["api", "repos/o/r/pulls"]),
+    });
+    expect(ghRefusal.code).toBe(1);
+    expect(ghRefusal.stdout).not.toStartWith("HTTP/");
+    expect(ghRefusal.failure?.code).toBe("rate-limited");
+    const until = ghRefusal.failure?.until ?? 0;
+    expect(until).toBeGreaterThan(currentMs() + 100_000);
+    expect(until).toBeLessThanOrEqual(currentMs() + 121_000);
+    expect(machine.calls()).toContainEqual([
+      "api",
+      "repos/o/r/pulls",
+      "--include",
+    ]);
+
+    const held = await runChild<HttpsProcessResult>(machine, {
+      JIG_TEST_MODE: "https",
+      JIG_TEST_URL: server.url,
+    });
+    expect(held.ok).toBe(false);
+    expect(held.isGitHubApiError).toBe(true);
+    expect(held.code).toBe("rate-limited");
+    expect(held.until).toBe(until);
     expect(server.hits()).toBe(0);
+
+    const resumed = await runChild<HttpsProcessResult>(machine, {
+      JIG_TEST_MODE: "https",
+      JIG_TEST_URL: server.url,
+      JIG_TEST_CLOCK_OFFSET_MS: "125000",
+    });
+    expect(resumed.ok).toBe(true);
+    expect(resumed.data).toEqual({ viewer: { login: "x" } });
+    expect(server.hits()).toBe(1);
   });
 
   it("records the GraphQL balance an answer's headers report, reserving a point before it is sent", async () => {

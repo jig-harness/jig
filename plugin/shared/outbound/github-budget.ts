@@ -68,6 +68,7 @@ import {
 import {
   githubCredential,
   githubHost,
+  githubToken,
   installationToken,
   legacyGithubCredential,
   unverifiedOwner,
@@ -586,6 +587,26 @@ export interface HttpsGovernance {
 const HTTPS_GRAPHQL = ["api", "graphql"] as const;
 
 /**
+ * The budget record key for a GitHub token: its established quota owner from
+ * the machine's owner store when known (or the installation's record for an
+ * installation token), else the token's own credential key. Matches the record
+ * a `gh` run signed in with the same token keeps.
+ */
+function knownForgeOwner(
+  token: string,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const credential = credentialKey("github", token);
+  const owners = override === null ? machine().owners : overrideOwners;
+  if (owners === null) return credential;
+  const tokenEnv =
+    githubToken(env) === token
+      ? env
+      : { ...env, GH_TOKEN: token, GH_ENTERPRISE_TOKEN: token };
+  return owners.known(tokenEnv)?.owner ?? credential;
+}
+
+/**
  * The governance of one GraphQL request sent over HTTPS with `token`, under
  * the record a `gh` run signed in with the same token keeps; `null` while
  * the budget is off. It reserves a point of the GraphQL balance, as a run
@@ -596,7 +617,7 @@ export function httpsGovernance(
   env: Record<string, string | undefined> = process.env,
 ): HttpsGovernance | null {
   if (!forgeBudgetOn(env)) return null;
-  const key = credentialKey("github", token);
+  const key = knownForgeOwner(token, env);
   const request = governed(key, admission(["graphql"], HTTPS_GRAPHQL, true));
   return {
     owner: key,
