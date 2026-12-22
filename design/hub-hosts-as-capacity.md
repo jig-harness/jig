@@ -6,7 +6,7 @@ for each piece of work, and people start to see machine names they never
 asked for. This design lets a host report how much work it can take and
 keeps machine details in the views for people who run the fleet.
 
-This proposal extends [plan item 49](plan.md#49-the-hub-a-shared-control-plane-for-many-dispatchers)
+This proposal extends [the hub](control-plane.md) (retired plan item 49)
 and [the hosted hub](hosted-hub.md). It changes no decision record. A part
 marked **future** has not been tried and is not planned in the steps.
 

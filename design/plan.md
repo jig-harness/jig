@@ -61,7 +61,8 @@ loses no finished work, starts nothing twice and needs no command on the
 Hub's own machine.
 
 The program after activation follows in the order that
-[post-hub-operations.md](post-hub-operations.md) sets, which extends item 49.
+[post-hub-operations.md](post-hub-operations.md) sets, extending
+[the hub](control-plane.md).
 Production PostgreSQL
 ([#3584](https://github.com/jig-harness/jig/issues/3584)) is its first
 infrastructure step. This order does not change the repository's
@@ -387,7 +388,7 @@ joins its member items. Each join names its evidence. `jig ask` lists
 threads while they hold an open question, a merge action or a follow-up
 question, with any hiding kept by the reader. The dashboard also builds
 the views API from a
-page to its own server and the source feed, which the hub (item 49)
+page to its own server and the source feed, which [the hub](control-plane.md)
 serves for every host it serves, every fact stamped with its host and a
 visibility class; a host's dashboard read-only on loopback, answering only
 its own pages, a laptop's dashboard that serves any browser and reads
@@ -447,7 +448,7 @@ person who asked for the dashboard decides whether each is built, from the
 waiting loss measured since stage 1 shipped and what they still pieced
 together outside the page; the call is recorded here with its reason
 ([dispatch-dashboard.md § Build order](dispatch-dashboard.md#build-order)). The shared control plane
-is item 49.
+is [the hub](control-plane.md).
 
 Done when, for stage 1, on a headless host running the dispatcher, every
 pull request card shows its round and its unresolved threads, split by bot
@@ -732,114 +733,6 @@ against the Codex engine. Retiring the source repository's copy requires
 two weeks of the published build reviewing with no regression and
 [explicit human approval](../AGENTS.md).
 
-### 49. The hub: a shared control plane for many dispatchers
-
-The [hosted hub proposal](hosted-hub.md) connects this item with the
-dispatcher (33) and dashboard (42). At a coordinated cutover it would
-replace independent dispatch and the dashboard and outage rules below.
-The program lands on the `hub-1.0`
-[program branch](../GLOSSARY.md#program-branch) while `main` stays
-frozen, and [replaces the old code in place](../GLOSSARY.md#replace-in-place)
-([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
-The [design reviews](hosted-hub.md#what-to-review-before-planning-delivery)
-consider both database engines before implementation planning. Use
-SQLite at cutover. Production PostgreSQL is the first infrastructure
-priority afterwards. Serverless deployment requires a separate design.
-The [expansion design](post-hub.md) maps the subsequent work to
-installation sizes and describes how to qualify each capability.
-
-Before generating the shared validators, exercise the
-[capture boundaries](hub-storage/evidence.md#capture-boundaries) with
-producer and consumer examples. Preserve available evidence under the
-current grants and mark missing history. Use it later to evaluate
-[delivery estimates](hub-delivery-units.md), how well the checks
-[verify each change](hub-verification-assessment.md) and whether
-[quality judgments](hub-quality-assessment.md) agree with independent
-review and outcomes in use. Trial each measure separately. None
-authorizes a merge or determines whether a check must run.
-
-Every host that dispatches reads the forge and the tracker by itself, so
-hosts that dispatch for one team or one person spend one credential's
-limits several times over. One repository's pickups are dispatched from
-one host only, nobody outside a host learns that it stopped, and a person
-with several machines has a dashboard per machine.
-[design/control-plane.md](control-plane.md) has how it works and
-[ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
-the decision. What it will build: the hub, a portable core that reaches
-storage, request serving, scheduling, outbound calls and observability only
-through small ports, with no subprocess, no Bun- or Node-only module and no
-local file in it, which a gate holds. The existing target is about
-50 hosts, 30 repositories, 500 open items and 10,000 deliveries a day.
-The process adapter (`jig hub serve` in `plugin/hub/`) runs Bun with
-Drizzle and SQLite in a container under its own operating system user.
-Errors are `Outcome` values with a defect boundary per unit of work
-(ADR-0012 kept). The observability port has M11's typed events, wired
-metrics, a health answer and the dashboard. The OTLP collector and
-external heartbeat are optional settings checked when set (an exception to M11's external-monitor invariant that the hosts' own need on an unreachable hub stands in for). Enrolled hosts call it
-over HTTPS and it calls no host; enrollment is by device grant, with a
-credential per host; a host protocol of `hello`, `changes`, `read` with a
-`notOlderThan` bound, `report`, `health`, claims with leases and, last,
-`offers`, versioned by named capabilities. The forge's and the tracker's
-signed webhooks are its main feed (through a GitHub App of its own and
-a Linear OAuth application acting as itself), with only `/webhooks/`
-public, through a tunnel on the process adapter; deliveries for one target
-coalesced into one read; open pull requests with a drive re-validated
-every 10 minutes and the rest by an hourly reconciliation sweep with
-conditional requests, which counts drift; enrolled dispatchers read its
-world view and nothing else but a fence's read-back and the forge check,
-at use, of a fact that gates a write, and read for themselves when it does
-not answer; a change feed (a version per target and the kinds that moved)
-that dispatchers and drive passes wait on instead of polling; hosts pin
-the hub's identity at enrollment, keep their own credentials, and the hub
-hands out none. Then claims with leases in front of
-the forge and tracker claims, which stay the fences, so a silent host's
-work is granted to another host and a pickup is claimed before its session
-opens; a silent host noticed; the owner of each repository named by the
-hub, under a lease of its own; the source feed of every host served to the
-dispatch dashboard, its only way to show several hosts; and offers to a host
-with free slots, ordered by an offer policy declared as data (an ordered
-list of named rankers, a `command` ranker for a team's own strategy on the
-process adapter, and named policies a repository chooses among). No level
-of use requires it: the skills never call it (bar an enrolled drive's optional watch call), and a host whose hub does not
-answer reads and claims by itself. Built in waves, one pull request per
-step: the first wave (portable core and portability gate, Drizzle SQLite
-storage, process adapter and container image, host enrollment and
-reporting, signed GitHub and Linear webhooks with redrive, world view and
-reconciliation sweep, change feed for dispatchers and waiting drive passes,
-observability, and one dashboard across hosts) is built in `plugin/hub/`
-with its live acceptance week
-([#1471](https://github.com/jig-harness/jig/issues/1471)) and correctness
-and scope tails ([#3090](https://github.com/jig-harness/jig/issues/3090),
-[#1899](https://github.com/jig-harness/jig/issues/1899),
-[#2438](https://github.com/jig-harness/jig/issues/2438),
-[#2460](https://github.com/jig-harness/jig/issues/2460)) open. Next is the
-claims and owner-leases wave on the process adapter
-([ADR-0016 v1.9](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-14--reorder-claims-and-owner-leases-ahead-of-the-cloudflare-adapter-v19)),
-proceeding in parallel with first-wave acceptance: the `records.shared`
-factory and pickup work keys (seams 1 and 3), partitioned hub claims and
-renewable leases with 6-minute startup/restore quarantine, hub-fronted
-`SharedRecords` with batched renewal, silent-host detection
-and notice, and the 50-host load test. Later work includes work offers
-and the chat bridge inside the hub. See [database design](hub-data.md#database-design)
-for adapter choices and timing.
-
-Done when, for the first wave, on about 5 hosts dispatching the same
-repositories through one hub, the hub's GitHub spend over 7 days, per
-repository per day and REST and GraphQL apart, is at most 1.2 times what
-one host spends reading them alone (0.3 to 0.5 expected), the hosts' own
-dispatcher reads that spend a forge limit are about zero, a dropped
-webhook delivery is found within its freshness bound and counted as
-drift, and stopping the hub during a tick costs that tick only a note on
-its receipt. For the claims and owner-leases wave, done when no two hosts
-execute a non-repeatable owner duty (notices, labels, board writes,
-steward, reflection findings or `epic-accept`) at once across a partition,
-restore or restart, multi-host pickups coordinate through hub claims while
-the forge and tracker fences hold, a silent host is noticed with its
-unfinished follow-ups, the portability gate passes, and the 50-host load
-test passes on the process adapter. From the claims wave a stopped hub
-also suspends the non-repeatable owner duties a host cannot do without its
-lease, the one exception to a host working as it does today.
-
 ### 62. Event-driven reactive remediation: [watched workflow](../GLOSSARY.md#watched-workflow) failures to draft fix or framed runbook
 
 Periodic verification workflows, runtime canaries and branch-health CI builds
@@ -1059,7 +952,7 @@ hub are left out. It follows the features for teams (item 63, then the
 [messaging](https://github.com/jig-harness/jig/issues/3588) stage of
 expanding the hosted Hub). One pull request per step, in the design's order;
 the hub's placement waits on the hub's first stage and the cross-host
-commands on its third (item 49).
+commands on its third ([control-plane.md](control-plane.md)).
 
 Done when, on a host with Slack configured, a parked drive posts its
 decision into its pull request's thread, a click on an option re-arms the

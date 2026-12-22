@@ -30,7 +30,7 @@ nothing, and a host whose hub is unreachable works as it does today, bar
 the owner duties that wait for the hub's lease
 ([Owner duties](#owner-duties)).
 
-This is the design of [plan.md](plan.md) item 49. The first wave is built
+This is the design of retired plan item 49 ([#865](https://github.com/jig-harness/jig/issues/865)). The first wave is built
 and documented in [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md): the
 portable core (`plugin/hub/core/`), partitioned Drizzle SQLite storage
 (`plugin/hub/storage/`), the process adapter (`jig hub serve`,

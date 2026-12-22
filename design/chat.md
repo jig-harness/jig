@@ -644,7 +644,7 @@ One pull request per step, each shippable alone:
    `/jig link`; `chat.bridges` in `trusted-authors.ts` and in the
    served-person check, with the permission lookup; the forge and tracker
    verbs; a host's bridge standing down. Waits on the hub's first stage
-   (item 49), and offers drive parks only: the station decisions' writers
+   ([control-plane.md](control-plane.md)), and offers drive parks only: the station decisions' writers
    need the dispatching machine's newest line, which the hub reads from
    hosts at its third stage, so their buttons wait for step 7. Done when an answer clicked in a chat whose bridge runs on
    the hub is read by the host's re-arm as the linked person's, and a
