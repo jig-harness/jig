@@ -408,17 +408,17 @@
       "id": "publication",
       "boundary": "Publication",
       "origin": "design/hub-verification.md#which-rules-to-prove",
-      "statement": "At most one attempt holds a shared source branch, and each permission admits at most one handoff for its bound operation.",
+      "statement": "At most one attempt holds a shared source branch, and each permission admits at most one handoff for its bound operation. A counted release authorization admits at most one more re-run of each covered run at its pinned attempt.",
       "owner": "hub-verification",
       "model": {
         "path": "formal/quint/hub/publication.qnt",
         "module": "hubPublication",
-        "sha256": "cea17b4c080c12e82168d76339e2a7628602dea64f3e4099d6a4e898296caeaf"
+        "sha256": "6ab3c32745db51842ce8d50c0880204836a3f6322385019244d0f6a4bdfd942b"
       },
       "bounds": {
         "maxSteps": 12,
-        "actors": "two attempts, one shared branch and one destination",
-        "values": "permissions none, reserved, expired or consumed; at most two sends in flight"
+        "actors": "two attempts, two releases, two failed runs, one shared branch and one destination",
+        "values": "permissions none, reserved, expired or consumed; run attempts 1 and 2; owner generations 1 and 2; at most two sends in flight"
       },
       "assumptions": [
         {
@@ -435,6 +435,16 @@
           "id": "A-reservation-clock",
           "text": "An unconsumed reservation expires at its recorded expiry instant on the hub's clock.",
           "testedAt": "planned: controlled-clock replay (#3560)"
+        },
+        {
+          "id": "A-run-attempt",
+          "text": "The source shows a run's current attempt; a run's attempt never moves back, including after a cancelled check's retry or the release workflow's automatic retries.",
+          "testedAt": "design/hub-parity/cases/release-rerun.json run events; replay owed (#3560)"
+        },
+        {
+          "id": "A-release-offer",
+          "text": "An authorization is counted only for an untagged release whose decision offers a re-run, and the owner host rechecks that the release is still untagged before reserving.",
+          "testedAt": "design/hub-parity/cases/release-rerun.json release observations; replay owed (#3560)"
         }
       ],
       "transitions": [
@@ -524,6 +534,37 @@
           "note": "Source and sender evidence settles the outcome and releases or keeps the branch."
         },
         {
+          "action": "authorizeGates",
+          "kind": "transition",
+          "operations": ["OP-HOST-16"],
+          "note": "A person's gates answer counts the release's authorization and pins each covered run to its observed attempt."
+        },
+        {
+          "action": "authorizeSteward",
+          "kind": "transition",
+          "operations": ["OP-HOST-16"],
+          "note": "A steward record counts its named run's authorization at attempt 1, once per repository and run, with evidence."
+        },
+        {
+          "action": "advanceRun",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-run-attempt",
+          "note": "The source shows a run at its next attempt."
+        },
+        {
+          "action": "newOwner",
+          "kind": "transition",
+          "operations": ["OP-HOST-09"],
+          "note": "A new owner lease moves the target's owner generation."
+        },
+        {
+          "action": "reserveRerun",
+          "kind": "transition",
+          "operations": ["OP-HOST-16", "OP-EFF-01"],
+          "note": "The owner host reserves one forge.write rerun-checks for a covered run under its authorization, attempt pin, owner generation and (run, attempt) exclusivity."
+        },
+        {
           "action": "rest",
           "kind": "driver",
           "operations": [],
@@ -564,13 +605,60 @@
           "kind": "driver",
           "operations": [],
           "note": "The faulty driver: an expired reservation is consumed instead of refused."
+        },
+        {
+          "action": "unauthorizedRerunStep",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: reserves a re-run with no authorization of its release."
+        },
+        {
+          "action": "rerunPastAuthorization",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: admits a re-run past its pinned authorization."
+        },
+        {
+          "action": "rivalReleaseRerun",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: admits a second reservation for the same run and attempt."
+        },
+        {
+          "action": "staleOwnerRerun",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: admits a re-run from a stale owner generation."
+        },
+        {
+          "action": "staleAttemptRerun",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: admits a re-run naming an attempt the run moved past."
+        },
+        {
+          "action": "stewardScope",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: counts a steward record past its scope."
+        },
+        {
+          "action": "stewardEvidence",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: counts a steward record without its evidence."
         }
       ],
       "safety": [
         "atMostOneLanding",
         "oneHandoffPerPermission",
         "admittedOnlyWithProposal",
-        "admittedOnlyUnexpired"
+        "admittedOnlyUnexpired",
+        "rerunWithinAuthorization",
+        "oneReservationPerRunAttempt",
+        "rerunFromCurrentOwner",
+        "rerunAtCurrentAttempt",
+        "stewardWithinScope"
       ],
       "witness": "notCompleted",
       "faults": [
@@ -603,6 +691,48 @@
           "fault": "Admit a handoff from an expired unconsumed reservation.",
           "step": "expiredReservation",
           "invariant": "admittedOnlyUnexpired"
+        },
+        {
+          "id": "unauthorized-rerun",
+          "fault": "Reserve a run's re-run without an authorization of its release.",
+          "step": "unauthorizedRerunStep",
+          "invariant": "rerunWithinAuthorization"
+        },
+        {
+          "id": "rerun-past-authorization",
+          "fault": "Admit a re-run past its pinned authorization.",
+          "step": "rerunPastAuthorization",
+          "invariant": "rerunWithinAuthorization"
+        },
+        {
+          "id": "cross-release-reservation",
+          "fault": "Admit a second reservation of the same run and attempt by the same or another release.",
+          "step": "rivalReleaseRerun",
+          "invariant": "oneReservationPerRunAttempt"
+        },
+        {
+          "id": "stale-owner-generation",
+          "fault": "Admit a re-run from a stale owner generation.",
+          "step": "staleOwnerRerun",
+          "invariant": "rerunFromCurrentOwner"
+        },
+        {
+          "id": "stale-run-attempt",
+          "fault": "Admit a re-run naming an attempt the run has moved past.",
+          "step": "staleAttemptRerun",
+          "invariant": "rerunAtCurrentAttempt"
+        },
+        {
+          "id": "steward-out-of-scope",
+          "fault": "Count a steward record for a run past its first attempt or after one was already counted.",
+          "step": "stewardScope",
+          "invariant": "stewardWithinScope"
+        },
+        {
+          "id": "steward-without-evidence",
+          "fault": "Count a steward record without evidence for every failed job or an infrastructure failure.",
+          "step": "stewardEvidence",
+          "invariant": "stewardWithinScope"
         }
       ],
       "proof": {
@@ -1792,10 +1922,8 @@
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "11d61b8e5175c4cb621d91cf0d3a11cbc34d30ddf0d5255383d6319826cb5c02",
-      "disposition": "deferred",
-      "rules": [],
-      "issue": "#3754",
-      "reason": "The publication model covers one handoff per permission but not the counted release re-run obligations: per-release and per-run authorizations, attempt pins, cross-release exclusivity and stale-owner refusal."
+      "disposition": "modeled",
+      "rules": ["publication"]
     },
     {
       "id": "OP-HOST-17",
