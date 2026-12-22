@@ -387,13 +387,16 @@ const LABEL = "ready";
 async function closeAndReopen(
   { reads }: Offers,
   reopened: Record<string, unknown> = {},
+  closed: Record<string, unknown> = {
+    stateReason: "COMPLETED",
+    closedAt: "2026-12-16T11:00:00Z",
+  },
 ) {
   reads.answer("JigIssue", () =>
     issueAnswer({
       state: "CLOSED",
-      stateReason: "COMPLETED",
-      closedAt: "2026-12-16T11:00:00Z",
       updatedAt: "2026-12-16T11:00:00Z",
+      ...closed,
     }),
   );
   await reads.refresher.refresh({ partition: PARTITION, target: TARGET });
@@ -423,6 +426,42 @@ test("a dispatch whose issue was closed is not offered again after a reopen", as
     new AbortController().signal,
   );
   expect((await offers.feed.poll(null)).events).toEqual([]);
+});
+
+test("a read that states the issue closed only by its state ends the dispatch", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await closeAndReopen(offers, {}, { stateReason: null, closedAt: null });
+  expect(offers.hub.hub.declinedDispatches()).toEqual([]);
+});
+
+test("a dispatch whose issue closes after it was listed is not renewed", async () => {
+  await using offers = await openOffers();
+  const { hub, scratch } = offers;
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await offers.host.restart();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  const [waiting] = hub.hub.declinedDispatches();
+  const { host } = hostChoice(hub.hub, scratch.clock.now()).pick(
+    ISSUE.repo,
+    undefined,
+    WORK_ID,
+  );
+  if (!waiting || !host) throw new Error("No waiting dispatch to offer");
+  await closeAndReopen(offers);
+  // Stale evidence would rebuild the offer from the reopened issue.
+  expect(
+    await hub.hub.reofferDispatch({
+      ...host,
+      previous: waiting.offer,
+      offerId: randomBytes(16).toString("hex"),
+      lifetimeMs: 60_000,
+    }),
+  ).toMatchObject({ ok: false, code: "work-unavailable" });
 });
 
 test("a declined dispatch whose issue stays open is offered again", async () => {

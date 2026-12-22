@@ -31,7 +31,7 @@ import {
 } from "./records.ts";
 import { checkReported } from "./measurement/checks.ts";
 import { recordProvenance } from "./source-events.ts";
-import { reportedFamilies } from "./source-facts.ts";
+import { readsClosed, reportedFamilies } from "./source-facts.ts";
 import type { SourceCoverage, SourceTrust } from "./source-model.ts";
 import { projectObservation, retireJudgments } from "./source-projection.ts";
 
@@ -495,7 +495,9 @@ export function startedEvidenceMatches(
 
 /** Whether a later read of the issue found it closed. Closing an issue ends
  * the dispatch that was offered on it, however it looks when a person reopens
- * it later. */
+ * it later. Without the trusted, complete read the dispatch was admitted on,
+ * no later read counts and the dispatch goes on waiting; its offer then stands
+ * or falls on the source evidence alone. */
 export function closedSinceDispatch(
   tx: Queries,
   { partition, target, watermark }: SourcePosition,
@@ -507,8 +509,7 @@ export function closedSinceDispatch(
     sql`SELECT 1 FROM observation AS o
     WHERE o.p=${partition} AND o.source='tracker' AND o.binding=${target}
       AND o.revision>${admitted.revision} AND substr(o.event_id,1,10)<>'connector:'
-      AND (json_extract(o.details,'$.observation.closedAtMs') IS NOT NULL
-        OR json_extract(o.details,'$.observation.workflowState') IN ('done','cancelled')) LIMIT 1`,
+      AND ${readsClosed(sql`o.details`)} LIMIT 1`,
   );
 }
 

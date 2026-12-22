@@ -417,6 +417,9 @@ function replaceDeclined(
   const body = decodeOffer(row.payload);
   if (held(tx, offeredSources([workId], body.targets)))
     return refuse("recovery-paused");
+  // A close ended the dispatch. Stale evidence would have it renewed instead.
+  if (body.inputs.some((position) => closedSinceDispatch(tx, position)))
+    return refuse("work-unavailable");
   if (!offerStands(tx, workId, body, nowMs)) return refuse("stale-evidence");
   const free = obstacle(
     tx,
