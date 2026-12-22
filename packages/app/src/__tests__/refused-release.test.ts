@@ -152,3 +152,59 @@ test("Work HubActions hides Release for non-human viewers and offers Retry after
   expect(findButton(actions.root, "Retry")).toBeDefined();
   actions.dispose();
 });
+
+test("Release confirmation distinguishes exhausted and available PR repair rounds and follow-ups", async () => {
+  const fixture = await writesFixture();
+  const promptFor = (row: ViewerRowUpdate): string => {
+    const actions = new HubActions(fixture.viewer);
+    actions.update(fixture.state, row);
+    findButton(actions.root, "Release")?.click();
+    const text = actions.root.textContent ?? "";
+    actions.dispose();
+    return text;
+  };
+
+  expect(
+    promptFor({
+      ...heldAvailableRow,
+      prNumber: 42,
+      reason:
+        "On hold. The pull request used its 5 rounds without becoming ready.",
+    }),
+  ).toContain("Automatic repair rounds are exhausted");
+
+  expect(
+    promptFor({
+      ...heldAvailableRow,
+      prNumber: 42,
+      reason: "On hold. Two repair rounds in a row made no progress.",
+    }),
+  ).toContain("Automatic repair rounds are exhausted");
+
+  expect(
+    promptFor({
+      ...heldAvailableRow,
+      prNumber: 42,
+      reason:
+        "On hold. The protected files changed after the proposal was prepared.",
+    }),
+  ).toContain("may offer another repair round");
+
+  expect(
+    promptFor({
+      ...heldAvailableRow,
+      state: "merged",
+      prNumber: 42,
+      reason: "On hold. The follow-up failed too often.",
+    }),
+  ).toContain("Automatic follow-ups are exhausted");
+
+  expect(
+    promptFor({
+      ...heldAvailableRow,
+      state: "merged",
+      prNumber: 42,
+      reason: "On hold. A host could not publish the follow-up.",
+    }),
+  ).toContain("may resume or offer a follow-up");
+});

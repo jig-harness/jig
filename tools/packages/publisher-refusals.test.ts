@@ -69,9 +69,189 @@ function isKnownKeyArg(node: unknown): boolean {
   return key !== undefined && KNOWN_KEYS.has(key);
 }
 
+interface RefusalAliases {
+  readonly problemNames: ReadonlySet<string>;
+  readonly personNames: ReadonlySet<string>;
+  readonly namespaces: ReadonlySet<string>;
+}
+
+function importName(node: unknown): string | undefined {
+  if (!isNode(node)) return undefined;
+  if (node.type === "Identifier" && typeof node.name === "string")
+    return node.name;
+  return stringLiteral(node);
+}
+
+/** Resolve local names and namespace aliases for `PublicationProblem` and `person`. */
+function collectAliases(program: unknown): RefusalAliases {
+  const problemNames = new Set(["PublicationProblem"]);
+  const personNames = new Set(["person"]);
+  const namespaces = new Set<string>();
+  if (!isNode(program) || !Array.isArray(program.body))
+    return { problemNames, personNames, namespaces };
+  for (const stmt of program.body) {
+    if (!isNode(stmt) || stmt.type !== "ImportDeclaration") continue;
+    const specifiers = Array.isArray(stmt.specifiers) ? stmt.specifiers : [];
+    for (const spec of specifiers) {
+      if (!isNode(spec)) continue;
+      const local = importName(spec.local);
+      if (!local) continue;
+      if (spec.type === "ImportNamespaceSpecifier") {
+        const src = stringLiteral(stmt.source) ?? "";
+        if (src.endsWith("/problem.ts") || src.endsWith("/work.ts"))
+          namespaces.add(local);
+      } else if (spec.type === "ImportSpecifier") {
+        const imported = importName(spec.imported);
+        if (imported === "PublicationProblem") problemNames.add(local);
+        if (imported === "person") personNames.add(local);
+      }
+    }
+  }
+  return { problemNames, personNames, namespaces };
+}
+
+function matchesTarget(
+  callee: unknown,
+  directNames: ReadonlySet<string>,
+  memberName: string,
+  namespaces: ReadonlySet<string>,
+): boolean {
+  if (!isNode(callee)) return false;
+  if (callee.type === "Identifier" && typeof callee.name === "string")
+    return directNames.has(callee.name);
+  if (
+    callee.type === "MemberExpression" &&
+    !callee.computed &&
+    isNode(callee.object) &&
+    callee.object.type === "Identifier" &&
+    typeof callee.object.name === "string" &&
+    namespaces.has(callee.object.name) &&
+    isNode(callee.property) &&
+    callee.property.type === "Identifier" &&
+    callee.property.name === memberName
+  )
+    return true;
+  return false;
+}
+
+function checkNewProblem(
+  node: AstNode,
+  aliases: RefusalAliases,
+  file: string,
+  source: string,
+): Violation | undefined {
+  if (
+    node.type !== "NewExpression" ||
+    !matchesTarget(
+      node.callee,
+      aliases.problemNames,
+      "PublicationProblem",
+      aliases.namespaces,
+    ) ||
+    !Array.isArray(node.arguments) ||
+    stringLiteral(node.arguments[0]) !== "person"
+  )
+    return undefined;
+  if (isCatalogLookup(node.arguments[1])) return undefined;
+  return {
+    file,
+    line: lineOf(source, Number(node.start ?? 0)),
+    detail:
+      'new PublicationProblem("person", ...) must use a key in publicationRefusals (via person(code, detail?))',
+  };
+}
+
+function checkPersonCall(
+  node: AstNode,
+  aliases: RefusalAliases,
+  file: string,
+  source: string,
+): Violation | undefined {
+  if (
+    node.type !== "CallExpression" ||
+    !matchesTarget(
+      node.callee,
+      aliases.personNames,
+      "person",
+      aliases.namespaces,
+    ) ||
+    !Array.isArray(node.arguments)
+  )
+    return undefined;
+  const first = node.arguments[0];
+  const lit = stringLiteral(first);
+  if (lit !== undefined && !KNOWN_KEYS.has(lit))
+    return {
+      file,
+      line: lineOf(source, Number(node.start ?? 0)),
+      detail: `person("${lit}") is a literal not keyed in publicationRefusals`,
+    };
+  if (isNode(first) && first.type === "TemplateLiteral")
+    return {
+      file,
+      line: lineOf(source, Number(node.start ?? 0)),
+      detail:
+        "person(`...`) template literal is not keyed in publicationRefusals",
+    };
+  if (
+    first !== undefined &&
+    !isKnownKeyArg(first) &&
+    !isCatalogLookup(first) &&
+    !(isNode(first) && first.type === "MemberExpression") &&
+    !(isNode(first) && first.type === "Identifier")
+  )
+    return {
+      file,
+      line: lineOf(source, Number(node.start ?? 0)),
+      detail: "person(...) must take a PublicationRefusalCode key",
+    };
+  return undefined;
+}
+
+function checkPersonObject(
+  node: AstNode,
+  file: string,
+  source: string,
+): Violation | undefined {
+  if (node.type !== "ObjectExpression" || !Array.isArray(node.properties))
+    return undefined;
+  const stateProp = node.properties.find(
+    (prop) =>
+      isNode(prop) &&
+      prop.type === "Property" &&
+      isNode(prop.key) &&
+      prop.key.type === "Identifier" &&
+      prop.key.name === "state" &&
+      stringLiteral(prop.value) === "person",
+  );
+  if (!stateProp) return undefined;
+  const reasonProp = node.properties.find(
+    (prop) =>
+      isNode(prop) &&
+      prop.type === "Property" &&
+      isNode(prop.key) &&
+      prop.key.type === "Identifier" &&
+      prop.key.name === "reason",
+  );
+  if (
+    isNode(reasonProp) &&
+    !isCatalogLookup(reasonProp.value) &&
+    (stringLiteral(reasonProp.value) !== undefined ||
+      (isNode(reasonProp.value) && reasonProp.value.type === "TemplateLiteral"))
+  )
+    return {
+      file,
+      line: lineOf(source, Number(node.start ?? 0)),
+      detail:
+        '{ state: "person", reason: ... } uses a literal not in publicationRefusals',
+    };
+  return undefined;
+}
+
 /** Scan TypeScript source for any publisher `"person"` refusal not keyed in `publicationRefusals`. */
 function scanPublisherRefusals(file: string, source: string): Violation[] {
   const parsed = parseSync(file, source);
+  const aliases = collectAliases(parsed.program);
   const violations: Violation[] = [];
   const visit = (node: unknown): void => {
     if (Array.isArray(node)) {
@@ -79,103 +259,13 @@ function scanPublisherRefusals(file: string, source: string): Violation[] {
       return;
     }
     if (!isNode(node)) return;
-
-    // 1. `new PublicationProblem("person", arg)`
-    if (
-      node.type === "NewExpression" &&
-      isNode(node.callee) &&
-      node.callee.type === "Identifier" &&
-      node.callee.name === "PublicationProblem" &&
-      Array.isArray(node.arguments) &&
-      stringLiteral(node.arguments[0]) === "person"
-    ) {
-      const reasonArg = node.arguments[1];
-      if (!isCatalogLookup(reasonArg)) {
-        violations.push({
-          file,
-          line: lineOf(source, Number(node.start ?? 0)),
-          detail:
-            'new PublicationProblem("person", ...) must use a key in publicationRefusals (via person(code, detail?))',
-        });
-      }
+    for (const found of [
+      checkNewProblem(node, aliases, file, source),
+      checkPersonCall(node, aliases, file, source),
+      checkPersonObject(node, file, source),
+    ]) {
+      if (found) violations.push(found);
     }
-
-    // 2. `person(arg, ...)` — first argument must be a known key in `publicationRefusals`
-    // (or `publicationRefusals[key]` or typed identifier forwarded from a refusal-coded result).
-    if (
-      node.type === "CallExpression" &&
-      isNode(node.callee) &&
-      node.callee.type === "Identifier" &&
-      node.callee.name === "person" &&
-      Array.isArray(node.arguments)
-    ) {
-      const first = node.arguments[0];
-      const lit = stringLiteral(first);
-      if (lit !== undefined && !KNOWN_KEYS.has(lit)) {
-        violations.push({
-          file,
-          line: lineOf(source, Number(node.start ?? 0)),
-          detail: `person("${lit}") is a literal not keyed in publicationRefusals`,
-        });
-      } else if (isNode(first) && first.type === "TemplateLiteral") {
-        violations.push({
-          file,
-          line: lineOf(source, Number(node.start ?? 0)),
-          detail:
-            "person(`...`) template literal is not keyed in publicationRefusals",
-        });
-      } else if (
-        first !== undefined &&
-        !isKnownKeyArg(first) &&
-        !isCatalogLookup(first) &&
-        !(isNode(first) && first.type === "MemberExpression") &&
-        !(isNode(first) && first.type === "Identifier")
-      ) {
-        violations.push({
-          file,
-          line: lineOf(source, Number(node.start ?? 0)),
-          detail: "person(...) must take a PublicationRefusalCode key",
-        });
-      }
-    }
-
-    // 3. Direct object literal `{ state: "person", reason: ... }` outside `outcome()`.
-    if (node.type === "ObjectExpression" && Array.isArray(node.properties)) {
-      const stateProp = node.properties.find(
-        (prop) =>
-          isNode(prop) &&
-          prop.type === "Property" &&
-          isNode(prop.key) &&
-          prop.key.type === "Identifier" &&
-          prop.key.name === "state" &&
-          stringLiteral(prop.value) === "person",
-      );
-      if (stateProp) {
-        const reasonProp = node.properties.find(
-          (prop) =>
-            isNode(prop) &&
-            prop.type === "Property" &&
-            isNode(prop.key) &&
-            prop.key.type === "Identifier" &&
-            prop.key.name === "reason",
-        );
-        if (
-          isNode(reasonProp) &&
-          !isCatalogLookup(reasonProp.value) &&
-          (stringLiteral(reasonProp.value) !== undefined ||
-            (isNode(reasonProp.value) &&
-              reasonProp.value.type === "TemplateLiteral"))
-        ) {
-          violations.push({
-            file,
-            line: lineOf(source, Number(node.start ?? 0)),
-            detail:
-              '{ state: "person", reason: ... } uses a literal not in publicationRefusals',
-          });
-        }
-      }
-    }
-
     for (const [key, value] of Object.entries(node)) {
       if (key === "type" || key === "start" || key === "end") continue;
       visit(value);
@@ -185,7 +275,7 @@ function scanPublisherRefusals(file: string, source: string): Violation[] {
   return violations;
 }
 
-test("the refusal scanner catches a new literal refusal", () => {
+test("the refusal scanner catches a new literal refusal (including aliased imports)", () => {
   expect(
     scanPublisherRefusals(
       "synthetic.ts",
@@ -204,6 +294,24 @@ test("the refusal scanner catches a new literal refusal", () => {
       ["throw person(`Dynamic $", "{x} literal`);"].join(""),
     ),
   ).toHaveLength(1);
+  expect(
+    scanPublisherRefusals(
+      "synthetic.ts",
+      'import { PublicationProblem as Problem } from "./problem.ts";\nthrow new Problem("person", "Aliased literal refusal");',
+    ),
+  ).toHaveLength(1);
+  expect(
+    scanPublisherRefusals(
+      "synthetic.ts",
+      'import { person as refuse } from "./problem.ts";\nthrow refuse("Aliased helper refusal");',
+    ),
+  ).toHaveLength(1);
+  expect(
+    scanPublisherRefusals(
+      "synthetic.ts",
+      'import * as prob from "./problem.ts";\nthrow new prob.PublicationProblem("person", "Namespace literal");\nthrow prob.person("Namespace helper");',
+    ),
+  ).toHaveLength(2);
   expect(
     scanPublisherRefusals("synthetic.ts", 'throw person("base-changed");'),
   ).toEqual([]);
@@ -250,4 +358,57 @@ test("every publicationRefusals entry round-trips through format and lookup", ()
   }
   expect(publicationRefusalCode("Some unknown refusal text")).toBeUndefined();
   expect(publicationRefusalCode(undefined)).toBeUndefined();
+});
+
+test("publicationRefusalCode maps older-host parameterized messages to catalog keys", () => {
+  const legacy: readonly (readonly [string, PublicationRefusalCode])[] = [
+    [
+      "Cannot push workflow file(s) (.github/workflows/ci.yml): token lacks workflows scope",
+      "workflow-push-right",
+    ],
+    [
+      "This host's publisher settings do not name acme/app",
+      "repo-unconfigured",
+    ],
+    [
+      "The hub does not admit it: pushing the branch (already-used)",
+      "hub-unadmitted",
+    ],
+    ["pushing the branch was refused: branch protection", "write-refused"],
+    ["opening the pull request did not succeed", "write-failed"],
+    [
+      "GitHub answers for another repository than acme/app",
+      "forge-repo-mismatch",
+    ],
+    ["This host's git could not fetch (exit code 128)", "git-command-failed"],
+    [
+      "This host's record of the publication is damaged at /var/lib/pub/prepared.json",
+      "record-damaged",
+    ],
+    [
+      "This host's record of the publication is missing at /var/lib/pub/prepared.json",
+      "record-missing",
+    ],
+    [
+      "This host has no Linear token configured for organization org-1",
+      "linear-token-missing",
+    ],
+    ["This host does not serve Linear team team-1", "linear-team-unserved"],
+    [
+      "Linear team team-1 maps to acme/one, not acme/two",
+      "linear-team-mismatch",
+    ],
+    [
+      'Linear team has no unique workflow state named "Done"',
+      "linear-state-ambiguous",
+    ],
+    ["Linear did not confirm assignee user-1", "linear-assignee-unconfirmed"],
+    [
+      "Linear assignee user-1 is not visible in organization org-1",
+      "linear-assignee-hidden",
+    ],
+  ];
+  for (const [message, expected] of legacy) {
+    expect(publicationRefusalCode(message)).toBe(expected);
+  }
 });

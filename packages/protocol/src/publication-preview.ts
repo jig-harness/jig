@@ -139,6 +139,37 @@ const REFUSAL_ENTRIES = (
   Object.entries(publicationRefusals) as [PublicationRefusalCode, string][]
 ).sort((a, b) => b[1].length - a[1].length);
 
+/** Patterns emitted by older hosts before parameterized refusals carried their fixed catalog prefix. */
+const LEGACY_REFUSAL_PATTERNS: readonly (readonly [
+  PublicationRefusalCode,
+  RegExp,
+])[] = [
+  ["workflow-push-right", /^Cannot push workflow file\(s\) /],
+  ["repo-unconfigured", /^This host's publisher settings do not name /],
+  ["hub-unadmitted", /^The hub does not admit it:/],
+  ["write-refused", / was refused:/],
+  ["write-failed", / did not succeed$/],
+  ["forge-repo-mismatch", /^GitHub answers for another repository than /],
+  ["git-command-failed", /^This host's git could not \S+ \(exit code -?\d+\)$/],
+  ["record-damaged", /^This host's record of the publication is damaged at /],
+  ["record-missing", /^This host's record of the publication is missing at /],
+  [
+    "linear-token-missing",
+    /^This host has no Linear token configured for organization /,
+  ],
+  ["linear-team-unserved", /^This host does not serve Linear team /],
+  ["linear-team-mismatch", /^Linear team \S+ maps to .+, not /],
+  [
+    "linear-state-ambiguous",
+    /^Linear team has no unique workflow state named "/,
+  ],
+  ["linear-assignee-unconfirmed", /^Linear did not confirm assignee /],
+  [
+    "linear-assignee-hidden",
+    /^Linear assignee .+ is not visible in organization /,
+  ],
+];
+
 const stripPeriod = (text: string) =>
   text.endsWith(".") ? text.slice(0, -1) : text;
 
@@ -158,6 +189,9 @@ export function publicationRefusalCode(
         line.startsWith(`${message} `)
       )
         return code;
+    }
+    for (const [code, pattern] of LEGACY_REFUSAL_PATTERNS) {
+      if (pattern.test(bare)) return code;
     }
   }
   return undefined;

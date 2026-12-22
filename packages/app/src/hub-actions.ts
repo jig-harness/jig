@@ -71,7 +71,7 @@ const quick: Record<
   },
   release: {
     open: "Release",
-    ask: "Release this hold? Once released, the Hub may offer a new attempt to a host.",
+    ask: "Release this hold? Once released, the Hub may offer a new attempt if attempts remain; otherwise grant a retry afterwards.",
     send: "Release it",
   },
 };
@@ -80,10 +80,25 @@ type Quick = keyof typeof quick;
 const noAttemptsLeft = (row: ViewerRowUpdate | undefined): boolean =>
   !!row?.reason && /\bNo attempts remain\./.test(row.reason);
 
+const followupExhausted = (reason: string): boolean =>
+  /\bfollow-up failed too often\b|\bfollow-up is done\b/i.test(reason);
+
+const roundsExhausted = (reason: string): boolean =>
+  /\bused its \d+ rounds\b|Two repair rounds in a row/i.test(reason);
+
 function releaseAsk(row: ViewerRowUpdate | undefined): string {
-  return noAttemptsLeft(row)
-    ? "Release this hold? No attempts remain, so releasing does not start a new attempt; grant a retry afterwards if you want another attempt."
-    : quick.release.ask;
+  const reason = row?.reason ?? "";
+  if (noAttemptsLeft(row))
+    return "Release this hold? No attempts remain, so releasing does not start a new attempt; grant a retry afterwards if you want another attempt.";
+  if (row?.state === "merged" || /\bfollow-up\b/i.test(reason))
+    return followupExhausted(reason)
+      ? "Release this hold? Automatic follow-ups are exhausted, so releasing does not start a new attempt; grant a retry afterwards if you want another follow-up."
+      : "Release this hold? Once released, the Hub may resume or offer a follow-up only if follow-up attempts remain; otherwise grant a retry afterwards.";
+  if (row?.prNumber !== undefined)
+    return roundsExhausted(reason)
+      ? "Release this hold? Automatic repair rounds are exhausted, so releasing does not start a new round by itself."
+      : "Release this hold? Once released, the Hub may offer another repair round only if the pull request still needs one and rounds remain.";
+  return quick.release.ask;
 }
 
 /** What one press can ask for where the work stands now. */
