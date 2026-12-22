@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import { resolveBaseRef } from "../lib/base-ref.ts";
+import { withoutPassEnv } from "../lib/test-env.ts";
 import { loadLayeredConfig, valueAt } from "../plugin/shared/config-layers.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
-import { withoutPassEnv } from "../plugin/shared/pass-env.ts";
 import {
   dispatchedFrom,
   targetedChecksOptedIn,

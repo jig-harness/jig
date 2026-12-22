@@ -1,18 +1,29 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import {
   LEAKY_GIT_ENV,
   spawnSync,
   withoutLeakyGitEnv,
 } from "../plugin/shared/guarded-git-spawn.ts";
+import { repoFiles } from "./files.ts";
 import {
+  deletePassEnv,
+  normalizePathKey,
   PASS_ENV_PREFIXES,
   PASS_ENV_VARIABLES,
-} from "../plugin/shared/pass-env.ts";
+  withoutPassEnv,
+} from "./test-env.ts";
 import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
-import { normalizePathKey } from "./test-env.ts";
+import { CARRIED_PASS_KEYS } from "./test-helpers/pass-env-keys.ts";
 
 test("a Windows-spelled Path becomes PATH", () => {
   const env: Record<string, string | undefined> = { Path: "C:\\bin", A: "1" };
@@ -113,45 +124,89 @@ test("the runner and preload isolate inherited git hook variables", () => {
   }
 }, 130_000);
 
-test("the runner and preload isolate the variables a drive or pass carries", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "jig-preload-pass-"));
-  try {
-    const childProbe = join(scratch, "pass-env-child.ts");
-    writeFileSync(
-      childProbe,
-      `import { isPassEnv } from ${JSON.stringify(join(import.meta.dir, "../plugin/shared/pass-env.ts"))};
-console.log(Object.keys(process.env).filter(isPassEnv).join(","));
+test("every entry of the shared pass list has a real key the tests seed", () => {
+  const carried: readonly string[] = CARRIED_PASS_KEYS;
+  expect(PASS_ENV_VARIABLES.filter((name) => !carried.includes(name))).toEqual(
+    [],
+  );
+  expect(
+    PASS_ENV_PREFIXES.filter(
+      (prefix) => !carried.some((name) => name.startsWith(prefix)),
+    ),
+  ).toEqual([]);
+});
+
+test("the pass's shim directory leaves the search path, and nothing else does", () => {
+  const shims = join(tmpdir(), "jig-pass-guard-probe");
+  const path = [`${shims}/`, "/a", "", `${shims}-other`, shims, "/b"];
+  const env: Record<string, string | undefined> = {
+    PATH: path.join(delimiter),
+    JIG_DRIVE_PASS_SHIM_DIR: shims,
+  };
+  const clean = { PATH: ["/a", "", `${shims}-other`, "/b"].join(delimiter) };
+  expect(withoutPassEnv(env)).toEqual(clean);
+  expect(env.JIG_DRIVE_PASS_SHIM_DIR).toBe(shims);
+  deletePassEnv(env);
+  expect(env).toEqual(clean);
+  const unmarked = { PATH: path.join(delimiter), JIG_DRIVE_PASS_SHIM_DIR: "" };
+  expect(withoutPassEnv(unmarked)).toEqual({ PATH: path.join(delimiter) });
+});
+
+/** A scratch test that fails on any carried pass key or a shimmed `git`, and
+ * the environment of a pass to run it under. */
+function passProbe(scratch: string) {
+  const shims = join(scratch, "shims");
+  mkdirSync(shims);
+  writeFileSync(join(shims, "git"), "#!/bin/sh\necho pass shim\n", {
+    mode: 0o755,
+  });
+  const childProbe = join(scratch, "pass-env-child.ts");
+  writeFileSync(
+    childProbe,
+    `const names = ${JSON.stringify(CARRIED_PASS_KEYS)};
+const git = Bun.spawnSync(["git", "--version"], { env: { ...process.env } });
+console.log(JSON.stringify({
+  leaked: Object.keys(process.env).filter((key) => names.includes(key.toUpperCase())),
+  git: git.stdout.toString().split(" ").slice(0, 2).join(" "),
+}));
 `,
-    );
-    const fixture = join(scratch, "pass-env.test.ts");
-    writeFileSync(
-      fixture,
-      `
+  );
+  const fixture = join(scratch, "pass-env.test.ts");
+  writeFileSync(
+    fixture,
+    `
       import { expect, test } from "bun:test";
       import { expectSpawnExit } from ${JSON.stringify(join(import.meta.dir, "test-helpers/expect-spawn-exit.ts"))};
-      import { isPassEnv } from ${JSON.stringify(join(import.meta.dir, "../plugin/shared/pass-env.ts"))};
-      test("no drive or pass variable reaches the test process", () => {
-        expect(Object.keys(process.env).filter(isPassEnv)).toEqual([]);
+      const names = ${JSON.stringify(CARRIED_PASS_KEYS)};
+      test("nothing of the drive or pass reaches the test process", () => {
+        expect(Object.keys(process.env).filter((key) => names.includes(key.toUpperCase()))).toEqual([]);
         const result = Bun.spawnSync(
           [process.execPath, ${JSON.stringify(childProbe)}],
           process.env.PROBE_EXPLICIT_ENV === "1" ? { env: { ...process.env } } : {});
         expectSpawnExit(result, 0);
-        expect(new TextDecoder().decode(result.stdout).trim()).toBe("");
+        expect(JSON.parse(result.stdout.toString())).toEqual({ leaked: [], git: "git version" });
       });
     `,
-    );
+  );
+  const env = (mixedCase: boolean): Record<string, string> => ({
+    ...withoutLeakyGitEnv(),
+    PATH: [shims, process.env.PATH ?? ""].join(delimiter),
+    ...Object.fromEntries(
+      CARRIED_PASS_KEYS.map((name) => [
+        mixedCase ? name.toLowerCase() : name,
+        name === "JIG_DRIVE_PASS_SHIM_DIR" ? shims : "leaked",
+      ]),
+    ),
+    CI: "1",
+  });
+  return { fixture, env };
+}
+
+test("the runner and preload isolate what a drive or pass carries", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "jig-preload-pass-"));
+  try {
+    const { fixture, env } = passProbe(scratch);
     for (const mixedCase of [false, true]) {
-      const hostile = Object.fromEntries(
-        [
-          ...PASS_ENV_VARIABLES.map((name) => [name, "leaked"] as const),
-          ...PASS_ENV_PREFIXES.map(
-            (prefix) => [`${prefix}PROBE`, "leaked"] as const,
-          ),
-        ].map(([name, value]) => [
-          mixedCase ? name.toLowerCase() : name,
-          value,
-        ]),
-      );
       // The preload cleans JavaScript's environment. Bun's implicit spawn
       // environment retains startup values, so the runner also starts the
       // test process with an explicitly clean environment.
@@ -168,12 +223,7 @@ console.log(Object.keys(process.env).filter(isPassEnv).join(","));
           ],
           {
             cwd: scratch,
-            env: {
-              ...withoutLeakyGitEnv(),
-              ...hostile,
-              CI: "1",
-              PROBE_EXPLICIT_ENV: runner ? "0" : "1",
-            },
+            env: { ...env(mixedCase), PROBE_EXPLICIT_ENV: runner ? "0" : "1" },
             timeout: 30_000,
           },
         );
@@ -184,6 +234,35 @@ console.log(Object.keys(process.env).filter(isPassEnv).join(","));
         );
       }
     }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 130_000);
+
+test("every directory whose bunfig.toml scopes ad hoc tests isolates them too", () => {
+  const root = join(import.meta.dir, "..");
+  const configured = repoFiles(root).filter(
+    (file) =>
+      file.endsWith("bunfig.toml") &&
+      readFileSync(join(root, file), "utf8").includes(
+        "test-tmpdir-bun-preload.ts",
+      ),
+  );
+  expect(configured).toContain("bunfig.toml");
+  expect(configured.length).toBeGreaterThan(1);
+  const scratch = mkdtempSync(join(tmpdir(), "jig-preload-adhoc-"));
+  try {
+    const { fixture, env } = passProbe(scratch);
+    for (const file of configured)
+      expectSpawnExit(
+        Bun.spawnSync([process.execPath, "test", fixture], {
+          cwd: dirname(join(root, file)),
+          env: { ...env(false), PROBE_EXPLICIT_ENV: "1" },
+          timeout: 30_000,
+        }),
+        0,
+        file,
+      );
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

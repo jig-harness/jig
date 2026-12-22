@@ -11,13 +11,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { CARRIED_PASS_KEYS } from "../lib/test-helpers/pass-env-keys.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
-import {
-  PASS_ENV_PREFIXES,
-  PASS_ENV_VARIABLES,
-} from "../plugin/shared/pass-env.ts";
 import { CATALOG } from "./change-areas.ts";
 import {
   dispatchFastEnabled,
@@ -127,17 +124,14 @@ describe("the session condition", () => {
     expect(Object.keys(env).sort()).toEqual(["LOCK_RUN_COST", "PATH"]);
   });
 
-  test("removes every variable the preload removes, from the same shared list", () => {
+  test("removes what a drive's pass carries, its command shims included", () => {
+    const shims = join(tmpdir(), "jig-pass-guard-probe");
     const env = dispatchTestEnv({
-      ...Object.fromEntries(
-        PASS_ENV_VARIABLES.map((name) => [name, "1"] as const),
-      ),
-      ...Object.fromEntries(
-        PASS_ENV_PREFIXES.map((prefix) => [`${prefix}PROBE`, "1"] as const),
-      ),
-      PATH: "/bin",
+      ...Object.fromEntries(CARRIED_PASS_KEYS.map((name) => [name, "1"])),
+      JIG_DRIVE_PASS_SHIM_DIR: shims,
+      PATH: [shims, "/bin"].join(delimiter),
     });
-    expect(Object.keys(env).sort()).toEqual(["LOCK_RUN_COST", "PATH"]);
+    expect(env).toEqual({ LOCK_RUN_COST: "1", PATH: "/bin" });
   });
 });
 

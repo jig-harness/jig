@@ -139,7 +139,10 @@ bun test --timeout 60000 plugin/skills/<skill>/__tests__/<file>.test.ts
 ```
 
 Run the test files for what you changed and let CI's shards run the full
-`drive-pr` suite.
+`drive-pr` suite. Inside a running drive, start them through the suite's
+runner (`bun run test --timeout 60000 <file>`): it removes the drive's and
+pass's variables before Bun starts. A bare `bun test` removes them from
+`process.env` only, and a child a test spawns without an `env` still gets them.
 
 ## Changing `drive-pr`
 
