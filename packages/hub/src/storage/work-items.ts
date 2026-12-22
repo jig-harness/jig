@@ -601,13 +601,14 @@ export function workItemOperations(db: Queries, now: () => number) {
     const ordered = has("ordered") ? orderOf(workId) : undefined;
     const target = ordered?.target ?? workId;
     const newest = has("attempted") ? newestAttempt(workId) : undefined;
+    const running = newest?.attempt.terminal === null;
     const judgment = pullJudgment(db, item, nowMs);
     const published = managed?.has(workId) ?? has("published");
     const repair = roundState(db, workId, nowMs);
     return {
       workId,
       item,
-      open: sourceOpen || newest?.attempt.terminal === null,
+      open: sourceOpen || running,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
       ...(sourceOpen && item.kind === "pull" ? failedReadOf(db, item) : {}),
@@ -616,12 +617,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
       ...(has("offered") || ordered
-        ? placement(
-            workId,
-            nowMs,
-            ordered !== undefined,
-            newest?.attempt.terminal === null,
-          )
+        ? placement(workId, nowMs, ordered !== undefined, running)
         : {}),
       ...controlsOf(workId, target, nowMs, records, published),
       ...refusalHoldField(workId, records),
