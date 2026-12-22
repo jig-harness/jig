@@ -733,14 +733,30 @@ function withPersonLockedBase(reason: string): void {
   const root = fixture();
   const first = setup(root, "kept.ts");
   expireSession(first);
+  const bin = mkdtempSync(join(dirname(root), "review tools "));
+  roots.push(bin);
+  // This case exercises the Git lock. Other cases exercise real file holders.
+  writeFakeProgram(join(bin, "lsof"), "#!/bin/sh\nexit 1\n");
+  writeFakeProgram(
+    join(bin, "find"),
+    "#!/bin/sh\nprintf '/proc/%s\\t/\\n' \"$$\"\n",
+  );
+  const setupWithIdleBase = () => {
+    const result = run(root, process.execPath, [...launch, "setup"], {
+      ...process.env,
+      PATH: [bin, process.env.PATH ?? ""].join(delimiter),
+    });
+    expectSpawnExit(result, 0);
+    sessions.push(JSON.parse(result.stdout).session);
+  };
   git(root, "worktree", "lock", "--reason", reason, first.baseTree);
-  setup(root, "kept.ts");
+  setupWithIdleBase();
   expect(existsSync(first.baseTree)).toBe(true);
   expect(existsSync(first.session)).toBe(true);
   expect(git(root, "worktree", "list")).toContain(first.baseTree);
 
   git(root, "worktree", "unlock", first.baseTree);
-  setup(root, "kept.ts");
+  setupWithIdleBase();
   expect(existsSync(first.baseTree)).toBe(false);
   expect(existsSync(dirname(first.session))).toBe(false);
 }
