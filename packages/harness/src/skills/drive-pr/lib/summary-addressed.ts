@@ -8,6 +8,7 @@
  */
 import {
   ADDRESSED_MARKER,
+  ANSWER_VERIFIED_COMMENT,
   summaryAnswerBlocks,
 } from "../../../../../../plugin/shared/summary-answer-blocks.ts";
 import type { VerifiedAuthor } from "../../../shared/trusted-authors.ts";
@@ -278,10 +279,6 @@ export function collectAddressedOutcomes(
   opts: AddressedOptions = {},
 ): Map<string, AddressedOutcome> {
   const out = new Map<string, AddressedOutcome>();
-  const re = new RegExp(
-    `<!--\\s*${ADDRESSED_MARKER}:\\s*([^\\s>]+)\\s*-->`,
-    "g",
-  );
   const resolvePosition =
     opts.reviewerPosition ?? ((): ReviewerPosition => "past");
   // `resolvePosition` shells out to git (`reviewerPosition`, below) against a
@@ -297,15 +294,9 @@ export function collectAddressedOutcomes(
     positionCache.set(sha, computed);
     return computed;
   };
-  for (const body of trustedAnswerBlocks(sources)) {
-    const outcome = outcomeOf(body);
-    if (outcome === null) continue;
-    for (const m of body.matchAll(re)) {
-      const { fingerprint, sha } = parseMarkerPayload(m[1] ?? "");
-      const answer = honouredAnswer(fingerprint, sha, outcome, opts, position);
-      if (answer !== undefined)
-        recordAddressedOutcome(out, fingerprint, answer);
-    }
+  for (const { fingerprint, sha, outcome } of addressedMarkers(sources)) {
+    const answer = honouredAnswer(fingerprint, sha, outcome, opts, position);
+    if (answer !== undefined) recordAddressedOutcome(out, fingerprint, answer);
   }
   return out;
 }
@@ -370,6 +361,24 @@ function trustedAnswerBlocks(sources: AddressedSource[]): string[] {
     .flatMap((source) => summaryAnswerBlocks(source.body));
 }
 
+function* addressedMarkers(sources: AddressedSource[]) {
+  const re = new RegExp(
+    `<!--\\s*${ADDRESSED_MARKER}:\\s*([^\\s>]+)\\s*-->( ${ANSWER_VERIFIED_COMMENT})?`,
+    "g",
+  );
+  for (const body of trustedAnswerBlocks(sources)) {
+    const outcome = outcomeOf(body);
+    if (outcome === null) continue;
+    for (const match of body.matchAll(re)) {
+      yield {
+        ...parseMarkerPayload(match[1] ?? ""),
+        outcome,
+        verified: match[2] !== undefined,
+      };
+    }
+  }
+}
+
 /**
  * Was a SPECIFIC marker — this exact fingerprint, with this exact `@sha`
  * suffix (or no suffix at all, for a durable outcome) — already posted?
@@ -400,18 +409,23 @@ export function findExactMarkers(
   fingerprints: Set<string>,
   markerSha: string | undefined,
 ): Set<string> {
-  const out = new Set<string>();
-  const re = new RegExp(
-    `<!--\\s*${ADDRESSED_MARKER}:\\s*([^\\s>]+)\\s*-->`,
-    "g",
-  );
-  for (const body of trustedAnswerBlocks(sources)) {
-    if (outcomeOf(body) === null) continue;
-    for (const m of body.matchAll(re)) {
-      const { fingerprint, sha } = parseMarkerPayload(m[1] ?? "");
-      if (!fingerprints.has(fingerprint)) continue;
-      if (markerSha ? sha === markerSha : sha === "") out.add(fingerprint);
-    }
+  return findExactAnswers(sources, fingerprints, markerSha).found;
+}
+
+/** Read delivery and explicit verification from the same trusted answer block. */
+export function findExactAnswers(
+  sources: AddressedSource[],
+  fingerprints: Set<string>,
+  markerSha: string | undefined,
+): { found: Set<string>; verified: Set<string> } {
+  const found = new Set<string>();
+  const verified = new Set<string>();
+  for (const marker of addressedMarkers(sources)) {
+    const { fingerprint, sha, outcome } = marker;
+    if (!fingerprints.has(fingerprint) || sha !== (markerSha ?? "")) continue;
+    found.add(fingerprint);
+    if (sha && marker.verified && FIX_DEPENDENT_OUTCOMES.has(outcome))
+      verified.add(fingerprint);
   }
-  return out;
+  return { found, verified };
 }

@@ -191,6 +191,7 @@ export async function recordPostedFixAnswers(
   pr: string,
   pushedSha: string,
   answers: readonly SummaryAnswerInput[],
+  { onlyIfMissing = false } = {},
 ): Promise<number> {
   for (const answer of answers) {
     if (!isFixDependentOutcome(answer.outcome)) continue;
@@ -199,6 +200,7 @@ export async function recordPostedFixAnswers(
         fingerprint: answer.fingerprint,
         head: pushedSha,
         verified: answer.verified,
+        ...(onlyIfMissing ? { onlyIfMissing } : {}),
       }),
       stderr: "pipe",
       timeoutSec: helperTimeoutSeconds(),

@@ -18,7 +18,11 @@ import {
   parseReviewRound,
   reviewerStickyBody,
 } from "./status/reviewer-sticky.ts";
-import { type AddressedSource, findExactMarkers } from "./summary-addressed.ts";
+import {
+  type AddressedSource,
+  findExactAnswers,
+  findExactMarkers,
+} from "./summary-addressed.ts";
 import { MARKER_SAFE_FINGERPRINT } from "./summary-answer.ts";
 
 interface AddressProbeStickyMetadata {
@@ -88,7 +92,7 @@ export function printAddressProbe(input: AddressProbeInput): number {
       return 1;
     }
   }
-  const found = findExactMarkers(
+  const { found, verified } = findExactAnswers(
     input.sources,
     new Set(primary),
     input.markerSha,
@@ -105,6 +109,7 @@ export function printAddressProbe(input: AddressProbeInput): number {
     JSON.stringify({
       pr: input.pr,
       unaddressed: requested.filter((fp) => !found.has(fp)),
+      verifiedPosted: [...verified],
       round,
       ...addressProbeMetadata(
         input.sticky,

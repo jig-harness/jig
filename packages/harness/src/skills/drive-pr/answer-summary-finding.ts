@@ -152,7 +152,11 @@ import {
   isFixDependentOutcome,
   type Outcome,
 } from "../../shared/drive/outcome.ts";
-import { SUMMARY_ANSWER_SEPARATOR } from "../../../../../plugin/shared/summary-answer-blocks.ts";
+import {
+  ADDRESSED_MARKER,
+  ANSWER_VERIFIED_COMMENT,
+  SUMMARY_ANSWER_SEPARATOR,
+} from "../../../../../plugin/shared/summary-answer-blocks.ts";
 
 type Answer = SummaryAnswerInput;
 
@@ -501,6 +505,31 @@ export async function main(): Promise<number> {
     );
   }
   const unanswered = new Set(report.unaddressed);
+  const verifiedPosted =
+    "verifiedPosted" in report ? report.verifiedPosted : undefined;
+  const fixKeySet = new Set(fixKeys);
+  if (
+    !Array.isArray(verifiedPosted) ||
+    !verifiedPosted.every(
+      (key: unknown) =>
+        typeof key === "string" && fixKeySet.has(key) && !unanswered.has(key),
+    )
+  ) {
+    fail(
+      1,
+      `answer-summary-finding.ts: malformed verification evidence for PR #${pr}`,
+    );
+  }
+  const recoveredKeys = new Set(verifiedPosted);
+  // A retry's verification describes the current check. Only the delivered
+  // comment can supply the original answer's verification after a lost write.
+  const recovered = answers
+    .filter((answer) => recoveredKeys.has(answer.fingerprint))
+    .map((answer) => ({ ...answer, verified: true }));
+  const recoveryCode = await recordPostedFixAnswers(pr, pushedSha, recovered, {
+    onlyIfMissing: true,
+  });
+  if (recoveryCode !== 0) return recoveryCode;
   const stickyRound =
     "round" in report && typeof report.round === "number" ? report.round : null;
   const probeMeta = parseProbeMetadata(report as Record<string, unknown>);
@@ -538,7 +567,7 @@ export async function main(): Promise<number> {
   );
   if (toPost.length === 0 && toPark.length === 0) {
     console.error(
-      `answer-summary-finding.ts: every fingerprint in this call already carries a live 'drive-pr-addressed' marker on PR #${pr} — treating as already dispatched by an earlier pass and skipping the duplicate post (idempotent no-op).`,
+      `answer-summary-finding.ts: every fingerprint in this call already carries a live 'drive-pr-addressed' marker on PR #${pr} — treating as already dispatched by an earlier pass and skipping the duplicate post.`,
     );
     return 0;
   }
@@ -556,11 +585,12 @@ export async function main(): Promise<number> {
   }
 
   const roundSuffix = stickyRound === null ? "" : `#${stickyRound}`;
-  const marker = ({ fingerprint, outcome }: Answer) => {
-    const suffix = isFixDependentOutcome(outcome)
-      ? `@${pushedSha}${roundSuffix}`
-      : "";
-    return `<!-- drive-pr-addressed: ${fingerprint}${suffix} -->`;
+  const marker = ({ fingerprint, outcome, verified }: Answer) => {
+    const fixDependent = isFixDependentOutcome(outcome);
+    const suffix = fixDependent ? `@${pushedSha}${roundSuffix}` : "";
+    const evidence =
+      fixDependent && verified ? ` ${ANSWER_VERIFIED_COMMENT}` : "";
+    return `<!-- ${ADDRESSED_MARKER}: ${fingerprint}${suffix} -->${evidence}`;
   };
   const body = batch
     ? toPost

@@ -52,7 +52,7 @@ export async function recordSummaryAnswerCommand(
   }
   if (!isRecord(input))
     fail(2, "record-summary-answer: stdin is not a JSON object");
-  const { fingerprint, head, verified } = input;
+  const { fingerprint, head, verified, onlyIfMissing } = input;
   if (
     typeof fingerprint !== "string" ||
     !MARKER_SAFE_FINGERPRINT.test(fingerprint)
@@ -68,12 +68,21 @@ export async function recordSummaryAnswerCommand(
     );
   if (typeof verified !== "boolean")
     fail(2, "record-summary-answer: verified must be true or false");
+  if (onlyIfMissing !== undefined && typeof onlyIfMissing !== "boolean")
+    fail(2, "record-summary-answer: onlyIfMissing must be true or false");
+  // Check for a prior record under the same lock as the write, so retrying
+  // a delivered comment cannot overwrite an explicitly updated verification.
   // Write directly under the store lock without regenerating `.context/pr-drive-<PR>.md`:
   // the handoff does not render `summaryAnswers`, and creating `.context/` inside
   // a tree that does not gitignore it would dirty the checkout for the next
   // `answer-summary-finding.ts` clean-tree check.
   await store.locked(async () => {
     const { state } = store.read();
+    if (
+      onlyIfMissing &&
+      state.summaryAnswers?.[fingerprint]?.some((entry) => entry.head === head)
+    )
+      return;
     store.write({
       ...state,
       summaryAnswers: recordSummaryAnswerInHistory(

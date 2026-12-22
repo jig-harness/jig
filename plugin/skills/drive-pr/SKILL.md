@@ -288,11 +288,12 @@ bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/
 A summary-only finding is held through `drive-state.ts`'s `hold` verb as a finding.
 **Repeated summary-only findings: no third identical answer; verify, then park.**
 Drive state records each fix-dependent summary answer's head and whether its fix
-verified against the tree. When a re-emitted fingerprint already has verified
-answers at two distinct heads — or is body-sourced with a verified answer that
-cannot count at its reviewed head — verify the fix on the current tree first: if
-it still verifies, park it with that history as its reason instead of answering
-again (`answer-summary-finding.ts` routes verified repeats to
+verified against the tree. On a retry at the same head, the trusted comment's
+explicit verification marker restores a missing history entry. A re-emitted
+finding with verified answers at two distinct heads, or a body-sourced finding
+whose verified answer cannot count at its reviewed head, needs another check on
+the current tree. If the fix still verifies, park the finding with that history
+(`answer-summary-finding.ts` routes verified repeats to
 `drive-state.ts`'s `park-verified-finding` verb); if verification fails, it stays
 actionable. When
 `structuralEscalationDue` is set, step back as

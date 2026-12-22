@@ -5,16 +5,18 @@
  *   while still parking from surviving verified heads
  * - `park-verified-finding` leaves `summaryAnswers` to posted answers
  * - body+backlog overlapping fingerprints are treated as body-sourced
- * - reconciliation no-ops preserve recorded `verified: false` and never
- *   fabricate history for unmarked retries
+ * - reconciliation restores verified delivery history after an interrupted write
+ * - reconciliation preserves recorded `verified: false` and requires explicit evidence
  */
 import { describe, expect, it } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { unlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import { fingerprintOf } from "../../../packages/harness/src/skills/drive-pr/lib/finding-fingerprint.ts";
 import { stateDirIdentityToken } from "../../../packages/harness/src/skills/drive-pr/lib/state/lease.ts";
+import { ANSWER_VERIFIED_MARKER } from "../../../plugin/shared/summary-answer-blocks.ts";
+import { freshState } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
 import {
   SCRIPTS,
   binDir,
@@ -23,6 +25,8 @@ import {
   useDrivePrSuite,
   writeFixture,
 } from "./drive-pr-harness.ts";
+
+import { writeState } from "./state-rows.ts";
 
 useDrivePrSuite();
 
@@ -139,26 +143,16 @@ describe("verify-then-park regressions", () => {
   it("refuses dispatch when summary-answer state cannot be read (does not treat failure as empty history)", async () => {
     const repo = makeScratchRepo("unreadable-state-dispatch");
     const head1 = repo.head;
-    const f1 = writeFixture({
-      head: head1,
-      reviewedSha: head1,
-      backlog: true,
-      anchored: [".claude/agents/review-arbiter.md:31"],
-    });
-    const corrupt = Bun.spawnSync(
-      [
-        process.execPath,
-        "-e",
-        `import { resolveStateDir, writeStateRow } from ${JSON.stringify(join(SCRIPTS, "lib/state/store.ts"))}; writeStateRow(await resolveStateDir(), "999", "not json");`,
-      ],
+    const f1 = writeFixture(
       {
-        cwd: repo.dir,
-        env: fixtureEnv(f1.dir, f1.stateDir),
-        stdout: "pipe",
-        stderr: "pipe",
+        head: head1,
+        reviewedSha: head1,
+        backlog: true,
+        anchored: [".claude/agents/review-arbiter.md:31"],
       },
+      repo.dir,
     );
-    expectSpawnExit(corrupt, 0);
+    writeState(f1.stateDir, "999", "not json");
 
     const ans = await runAnswer(
       repo.dir,
@@ -183,26 +177,20 @@ describe("verify-then-park regressions", () => {
     const repo = makeScratchRepo("truncated-ledger-history-lost");
     const head1 = repo.head;
     const head2 = commitIn(repo.dir, "second.txt", "second\n", "second");
-    const f1 = writeFixture({
-      head: head2,
-      reviewedSha: head2,
-      backlog: true,
-      anchored: [".claude/agents/review-arbiter.md:31"],
-    });
-    const seedLost = Bun.spawnSync(
-      [
-        process.execPath,
-        "-e",
-        `import { openStore } from ${JSON.stringify(join(SCRIPTS, "lib/state/store.ts"))}; const s = await openStore("999"); await s.locked(async () => { const cur = s.read().state; s.write({ ...cur, summaryAnswers: { ${JSON.stringify(BACKLOG_FP)}: [{ head: ${JSON.stringify(head1)}, verified: true }] }, summaryAnswersLost: true }); }); s.lock.dispose();`,
-      ],
+    const f1 = writeFixture(
       {
-        cwd: repo.dir,
-        env: fixtureEnv(f1.dir, f1.stateDir),
-        stdout: "pipe",
-        stderr: "pipe",
+        head: head2,
+        reviewedSha: head2,
+        backlog: true,
+        anchored: [".claude/agents/review-arbiter.md:31"],
       },
+      repo.dir,
     );
-    expectSpawnExit(seedLost, 0);
+    writeState(f1.stateDir, "999", {
+      ...freshState(999),
+      summaryAnswers: { [BACKLOG_FP]: [{ head: head1, verified: true }] },
+      summaryAnswersLost: true,
+    });
 
     const refused = await runAnswer(
       repo.dir,
@@ -359,7 +347,91 @@ describe("verify-then-park regressions", () => {
     expect(parked[0]?.key).toBe(BODY_BULLET_FP);
   });
 
-  it("preserves recorded verified: false on reconciliation no-op retry and does not fabricate history for unmarked retries", async () => {
+  it("recovers a verified answer after the comment posts but its history write fails", async () => {
+    const repo = makeScratchRepo("reconcile-interrupted-post");
+    const { dir, stateDir } = writeFixture(
+      {
+        head: repo.head,
+        reviewedSha: repo.head,
+        anchored: [],
+        addressed: ["another-finding"],
+      },
+      repo.dir,
+    );
+    const args = [
+      "--outcome",
+      "accepted",
+      "--fingerprint",
+      BODY_BULLET_FP,
+      "--pushed-sha",
+      repo.head,
+    ];
+    const failure = join(dir, "corrupt-state-on-post");
+    writeFileSync(failure, "");
+    const first = await runAnswer(
+      repo.dir,
+      dir,
+      stateDir,
+      args,
+      "the current tree verifies the fix.",
+    );
+    expectSpawnExit(first, 3);
+
+    // Keep the forge's delivered comment while restoring the last good local row.
+    const { body } = JSON.parse(first.posted) as { body: string };
+    const commentsPath = join(dir, "issue-comments.json");
+    const comments = await Bun.file(commentsPath).json();
+    const deliver = (postedBody: string) => {
+      writeFileSync(
+        commentsPath,
+        JSON.stringify([
+          ...comments,
+          {
+            id: 9001,
+            body: postedBody,
+            user: { login: "example-user-2" },
+            author_association: "OWNER",
+          },
+        ]),
+      );
+    };
+    unlinkSync(failure);
+    writeState(stateDir, "999", freshState(999));
+
+    deliver(
+      body.replace(ANSWER_VERIFIED_MARKER, `${ANSWER_VERIFIED_MARKER}-example`),
+    );
+    const nearMiss = await runAnswer(
+      repo.dir,
+      dir,
+      stateDir,
+      args,
+      "the current check still verifies.",
+    );
+    expectSpawnExit(nearMiss, 0);
+    expect(nearMiss.posted).toBe(first.posted);
+    expect(
+      (await getState(repo.dir, dir, stateDir)).summaryAnswers,
+    ).toBeUndefined();
+
+    deliver(body);
+    const retry = await runAnswer(
+      repo.dir,
+      dir,
+      stateDir,
+      args,
+      "the fix still verifies on the same head.",
+    );
+    expectSpawnExit(retry, 0);
+    expect(retry.posted).toBe(first.posted);
+    const state = await getState(repo.dir, dir, stateDir);
+    expect(state.summaryAnswers?.[BODY_BULLET_FP]).toEqual([
+      { head: repo.head, verified: true },
+    ]);
+    expect(state.parked.map((park) => park.key)).toEqual([BODY_BULLET_FP]);
+  });
+
+  it("preserves recorded verified: false on reconciliation no-op retry and does not infer verification from a legacy marker", async () => {
     const repo = makeScratchRepo("reconcile-preserves-unverified");
     const head1 = repo.head;
     const f1 = writeFixture({
@@ -371,6 +443,21 @@ describe("verify-then-park regressions", () => {
         { fingerprint: BACKLOG_FP, sha: head1, round: 7 },
       ],
     });
+    const commentsPath = join(f1.dir, "issue-comments.json");
+    const comments = await Bun.file(commentsPath).json();
+    const marker = `<!-- drive-pr-addressed: ${BACKLOG_FP}@${head1}#7 -->`;
+    writeFileSync(
+      commentsPath,
+      JSON.stringify(
+        comments.map((comment: { body: string }) => ({
+          ...comment,
+          body: comment.body.replace(
+            marker,
+            `${marker} <!-- ${ANSWER_VERIFIED_MARKER} -->`,
+          ),
+        })),
+      ),
+    );
     const rec = await runDriveStateCmd(
       repo.dir,
       f1.dir,

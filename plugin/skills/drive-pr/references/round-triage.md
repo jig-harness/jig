@@ -538,9 +538,10 @@ the head it was posted on and whether its fix was verified against the tree
 newly posted answers and refuses `--unverified` or `verified: false` in
 `--batch` so unverified findings stay actionable, while a caller can invoke
 `drive-state.ts`'s `record-summary-answer` operation for explicit status
-updates). The history also travels through the takeover ledger; a truncated
-ledger marks `summaryAnswersLost` and refuses new fix-dependent posts until
-prior PR comments are inspected.
+updates). On a retry at the same head, the trusted comment's explicit verification
+marker can fill a missing history entry. The history also travels through the
+takeover ledger. Once a truncated ledger marks `summaryAnswersLost`, the drive
+refuses new fix-dependent posts pending inspection of prior PR comments.
 Because fix-dependent markers expire once the reviewer advances past their
 head — and a body-sourced finding's answer never counts at the reviewed head —
 a re-emitted finding that the reviewer refuses to drop needs a terminal path

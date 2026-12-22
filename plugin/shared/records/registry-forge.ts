@@ -8,6 +8,7 @@
 import { plain, type RecordKind } from "./registry-kind.ts";
 import {
   ADDRESSED_MARKER,
+  ANSWER_VERIFIED_MARKER,
   SUMMARY_ANSWER_MARKER,
 } from "../summary-answer-blocks.ts";
 
@@ -80,10 +81,10 @@ export const FORGE: RecordKind[] = [
     medium: "forge",
     owner: `${DRIVE}answer-summary-finding.ts`,
     at: "a comment on the pull request answering a summary finding",
-    markers: [ADDRESSED_MARKER, SUMMARY_ANSWER_MARKER],
+    markers: [ADDRESSED_MARKER, SUMMARY_ANSWER_MARKER, ANSWER_VERIFIED_MARKER],
     version: 0,
     meaning:
-      "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers.",
+      "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers. A verification marker immediately after a fix-dependent fingerprint marker lets a retry restore missing verified-answer history.",
   },
   {
     name: "thread-reply",

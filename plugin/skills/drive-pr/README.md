@@ -228,7 +228,9 @@ to report the last confirmed commit per entry.
 When a round answers several summary findings, it posts their outcomes and
 reasons in one PR comment, with a marker for each finding. Drive state also
 records each fix-dependent summary answer's commit head and whether its fix was
-verified against the tree. When a re-emitted finding already has verified
+verified against the tree. If posting succeeds before history is saved, a retry
+at the same head can restore the missing entry from the comment's explicit
+verification marker. When a re-emitted finding already has verified
 answers at two distinct heads — or is body-sourced with a verified answer that
 cannot count at its reviewed head — the drive verifies the fix on the current
 tree and parks the finding with that history instead of posting a third
