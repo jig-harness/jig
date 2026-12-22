@@ -504,18 +504,39 @@ export async function main(): Promise<number> {
   const stickyRound =
     "round" in report && typeof report.round === "number" ? report.round : null;
   const probeMeta = parseProbeMetadata(report as Record<string, unknown>);
-  const { toPark, remaining } = await partitionAnswersForParking(
+  const partition = await partitionAnswersForParking(
     pr,
     pushedSha,
     answers,
     probeMeta,
   );
+  if (!partition.ok) {
+    if (partition.stderr) process.stderr.write(partition.stderr);
+    console.error(
+      `answer-summary-finding.ts: cannot read PR #${pr}'s summary-answer history — refusing to dispatch fix-dependent answer(s) until history is readable.`,
+    );
+    return partition.code;
+  }
+  if (partition.actionable.length > 0) {
+    fail(
+      2,
+      ...partition.actionable.map(
+        ({ decision }) => `answer-summary-finding.ts: ${decision.reason}`,
+      ),
+    );
+  }
+  if (partition.historyLost.length > 0) {
+    const keys = partition.historyLost.map((a) => a.fingerprint).join(" ");
+    fail(
+      1,
+      `answer-summary-finding.ts: prior summary-finding answer history for PR #${pr} was truncated from the drive ledger — refusing to post fix-dependent answer(s) (${keys}) without inspecting existing PR comments for prior verified answers.`,
+    );
+  }
+  const { toPark, remaining } = partition;
   const toPost = remaining.filter((answer) =>
     unanswered.has(answer.fingerprint),
   );
   if (toPost.length === 0 && toPark.length === 0) {
-    const recCode = await recordPostedFixAnswers(pr, pushedSha, remaining);
-    if (recCode !== 0) return recCode;
     console.error(
       `answer-summary-finding.ts: every fingerprint in this call already carries a live 'drive-pr-addressed' marker on PR #${pr} — treating as already dispatched by an earlier pass and skipping the duplicate post (idempotent no-op).`,
     );
@@ -531,12 +552,6 @@ export async function main(): Promise<number> {
     );
   }
   if (toPost.length === 0) {
-    const recCode = await recordPostedFixAnswers(
-      pr,
-      pushedSha,
-      alreadyAnswered,
-    );
-    if (recCode !== 0) return recCode;
     return parkVerifiedCandidates(pr, pushedSha, toPark, probeMeta);
   }
 
@@ -687,10 +702,7 @@ export async function main(): Promise<number> {
   }
   process.stdout.write(post.stdout);
   if (post.code !== 0) return post.code;
-  const recCode = await recordPostedFixAnswers(pr, pushedSha, [
-    ...alreadyAnswered,
-    ...toPost,
-  ]);
+  const recCode = await recordPostedFixAnswers(pr, pushedSha, toPost);
   if (recCode !== 0) return recCode;
   if (toPark.length > 0) {
     return parkVerifiedCandidates(pr, pushedSha, toPark, probeMeta);

@@ -12,7 +12,7 @@ import {
   isReviewerLogin,
   stickyMarker,
 } from "../../../../../../plugin/shared/drive/overlay.ts";
-import { decodeBacklog, parseBodyFindings } from "./backlog.ts";
+import { parseBodyFindings } from "./backlog.ts";
 import { fingerprintOf } from "./finding-fingerprint.ts";
 import {
   parseReviewRound,
@@ -24,7 +24,6 @@ import { MARKER_SAFE_FINGERPRINT } from "./summary-answer.ts";
 interface AddressProbeStickyMetadata {
   reviewedSha?: string;
   backlogFingerprints: string[];
-  allBacklogFingerprints: string[];
   winddownDeferred: string[];
   bodyFingerprints: string[];
 }
@@ -45,13 +44,11 @@ function addressProbeMetadata(
   if (body === null) {
     return {
       backlogFingerprints: [],
-      allBacklogFingerprints: [],
       winddownDeferred: [],
       bodyFingerprints: [],
     };
   }
   const reviewedSha = reviewedShaOf(body);
-  const allBacklogFingerprints = decodeBacklog(body).map((e) => e.fingerprint);
   const bodyFingerprints = [
     ...new Set(
       parseBodyFindings(body).map((f) => fingerprintOf(f.path, f.line, f.text)),
@@ -60,7 +57,6 @@ function addressProbeMetadata(
   return {
     ...(reviewedSha === undefined ? {} : { reviewedSha }),
     backlogFingerprints: [...backlogOf(body, reviewedSha)],
-    allBacklogFingerprints,
     winddownDeferred: [...winddownOf(body, reviewedSha)],
     bodyFingerprints,
   };

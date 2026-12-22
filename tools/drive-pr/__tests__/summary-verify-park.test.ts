@@ -667,7 +667,7 @@ describe("end-to-end verify-then-park terminal state fixtures", () => {
     expect(workOf(gateAfter).parkedKeys).toContain(BODY_BULLET_FP);
   });
 
-  it("records --unverified answers as verified: false and handles abbreviated reviewedSha in park-verified-finding", async () => {
+  it("refuses --unverified fix-dependent answers so they stay actionable, and handles abbreviated reviewedSha in park-verified-finding", async () => {
     const repo = makeScratchRepo("unverified-and-short-sha");
     const head1 = repo.head;
     const f1 = writeFixture({
@@ -678,7 +678,7 @@ describe("end-to-end verify-then-park terminal state fixtures", () => {
     });
     const stateDir = f1.stateDir;
 
-    // Unverified answer records verified: false and does not count as a verified head.
+    // Unverified answer refuses to post a marker or record verified: true, leaving it actionable.
     const ansUnverified = await runAnswer(
       repo.dir,
       f1.dir,
@@ -694,7 +694,58 @@ describe("end-to-end verify-then-park terminal state fixtures", () => {
       ],
       "answered without tree verification.",
     );
-    expectSpawnExit(ansUnverified, 0);
+    expectSpawnExit(ansUnverified, 2);
+    expect(ansUnverified.posted).toBe("");
+    expect(
+      (await getState(repo.dir, f1.dir, stateDir)).summaryAnswers,
+    ).toBeUndefined();
+
+    // Direct --batch with verified: false also refuses when reviewer is behind the head.
+    const head2 = commitIn(
+      repo.dir,
+      "ahead.txt",
+      "ahead of reviewer\n",
+      "ahead commit",
+    );
+    const fAhead = writeFixture({
+      head: head2,
+      reviewedSha: head1,
+      backlog: true,
+      anchored: [".claude/agents/review-arbiter.md:31"],
+    });
+    const batchUnverified = await runAnswer(
+      repo.dir,
+      fAhead.dir,
+      stateDir,
+      ["--batch", "--pushed-sha", head2],
+      JSON.stringify([
+        {
+          fingerprint: BACKLOG_FP,
+          outcome: "accepted",
+          reason: "unverified fix ahead of reviewer",
+          verified: false,
+        },
+      ]),
+    );
+    expectSpawnExit(batchUnverified, 2);
+    expect(batchUnverified.posted).toBe("");
+    expect(
+      (await getState(repo.dir, fAhead.dir, stateDir)).summaryAnswers,
+    ).toBeUndefined();
+
+    // Direct record-summary-answer can explicitly record verified: false.
+    const recUnverified = await runDriveStateCmd(
+      repo.dir,
+      f1.dir,
+      stateDir,
+      ["record-summary-answer", "999"],
+      JSON.stringify({
+        fingerprint: BACKLOG_FP,
+        head: head1,
+        verified: false,
+      }),
+    );
+    expectSpawnExit(recUnverified, 0);
     expect(
       (await getState(repo.dir, f1.dir, stateDir)).summaryAnswers?.[BACKLOG_FP],
     ).toEqual([{ head: head1, verified: false }]);

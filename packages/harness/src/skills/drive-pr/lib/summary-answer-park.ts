@@ -13,7 +13,7 @@ import { readDriveStateSnapshot, runDriveState } from "./state/client.ts";
 import {
   decideSummaryReemission,
   type SummaryReemissionDecision,
-} from "./state/summary-answers.ts";
+} from "./state/summary-answer-model.ts";
 
 export interface SummaryAnswerInput {
   fingerprint: string;
@@ -25,7 +25,6 @@ export interface SummaryAnswerInput {
 interface ReconcileProbeMetadata {
   reviewedSha?: string;
   backlogFingerprints: Set<string>;
-  allBacklogFingerprints: Set<string>;
   winddownDeferred: Set<string>;
   bodyFingerprints: Set<string>;
 }
@@ -45,7 +44,6 @@ export function parseProbeMetadata(
   return {
     ...(reviewedSha === undefined ? {} : { reviewedSha }),
     backlogFingerprints: stringSet(report.backlogFingerprints),
-    allBacklogFingerprints: stringSet(report.allBacklogFingerprints),
     winddownDeferred: stringSet(report.winddownDeferred),
     bodyFingerprints: stringSet(report.bodyFingerprints),
   };
@@ -57,53 +55,135 @@ interface ParkCandidate {
   decision: Extract<SummaryReemissionDecision, { action: "park" }>;
 }
 
+interface ActionableCandidate {
+  answer: SummaryAnswerInput;
+  decision: Extract<SummaryReemissionDecision, { action: "actionable" }>;
+}
+
+export type PartitionAnswersResult =
+  | {
+      ok: true;
+      toPark: ParkCandidate[];
+      remaining: SummaryAnswerInput[];
+      actionable: ActionableCandidate[];
+      historyLost: SummaryAnswerInput[];
+    }
+  | {
+      ok: false;
+      code: number;
+      stderr: string;
+    };
+
+function evaluateAnswerForParking(
+  answer: SummaryAnswerInput,
+  pushedSha: string,
+  history: readonly { head: string; verified: boolean }[],
+  meta: ReconcileProbeMetadata,
+): { bodySourced: boolean; decision: SummaryReemissionDecision } {
+  // A body bullet is fresh reviewer evidence and removes same-head backlog
+  // grace even when the backlog also carries the same fingerprint.
+  const bodySourced = meta.bodyFingerprints.has(answer.fingerprint);
+  const decision = decideSummaryReemission({
+    fingerprint: answer.fingerprint,
+    currentHead: pushedSha,
+    currentVerified: answer.verified,
+    history,
+    bodySourced,
+    ...(meta.reviewedSha === undefined
+      ? {}
+      : { reviewedSha: meta.reviewedSha }),
+    reviewerPosition: (sha) => reviewerPosition(sha, meta.reviewedSha),
+    backlogFingerprints: meta.backlogFingerprints,
+    winddownDeferred: meta.winddownDeferred,
+  });
+  return { bodySourced, decision };
+}
+
+type PartitionBuckets = {
+  toPark: ParkCandidate[];
+  remaining: SummaryAnswerInput[];
+  actionable: ActionableCandidate[];
+  historyLost: SummaryAnswerInput[];
+};
+
+function placeAnswer(
+  buckets: PartitionBuckets,
+  answer: SummaryAnswerInput,
+  pushedSha: string,
+  history: readonly { head: string; verified: boolean }[],
+  historyWasLost: boolean,
+  meta: ReconcileProbeMetadata,
+): void {
+  if (!isFixDependentOutcome(answer.outcome)) {
+    buckets.remaining.push(answer);
+    return;
+  }
+  const { bodySourced, decision } = evaluateAnswerForParking(
+    answer,
+    pushedSha,
+    history,
+    meta,
+  );
+  if (decision.action === "park") {
+    buckets.toPark.push({ answer, bodySourced, decision });
+  } else if (decision.action === "actionable") {
+    buckets.actionable.push({ answer, decision });
+  } else if (historyWasLost) {
+    buckets.historyLost.push(answer);
+  } else {
+    buckets.remaining.push(answer);
+  }
+}
+
 /**
  * Partition fix-dependent answers into those that must be parked (verified
  * across two distinct heads, or body-sourced whose verified answer cannot count
- * at its reviewed head) and those that proceed through normal posting.
+ * at its reviewed head), those that stay actionable (verification failed), those
+ * blocked by truncated takeover-ledger history, and those that proceed through
+ * normal posting.
+ *
+ * Refuses with `{ ok: false }` whenever `readDriveStateSnapshot` cannot read
+ * durable history so a transient read failure never posts a duplicate answer.
  */
 export async function partitionAnswersForParking(
   pr: string,
   pushedSha: string,
   answers: readonly SummaryAnswerInput[],
   meta: ReconcileProbeMetadata,
-): Promise<{ toPark: ParkCandidate[]; remaining: SummaryAnswerInput[] }> {
-  const hasFixDependent = answers.some((a) => isFixDependentOutcome(a.outcome));
-  if (!hasFixDependent || pushedSha === "") {
-    return { toPark: [], remaining: [...answers] };
+): Promise<PartitionAnswersResult> {
+  const buckets: PartitionBuckets = {
+    toPark: [],
+    remaining: [],
+    actionable: [],
+    historyLost: [],
+  };
+  if (
+    !answers.some((a) => isFixDependentOutcome(a.outcome)) ||
+    pushedSha === ""
+  ) {
+    return { ok: true, ...buckets, remaining: [...answers] };
   }
-  const snap = await readDriveStateSnapshot(pr);
-  const summaryAnswers = snap?.ok ? snap.state.summaryAnswers : undefined;
-  const toPark: ParkCandidate[] = [];
-  const remaining: SummaryAnswerInput[] = [];
+  const snap = await readDriveStateSnapshot(pr, { stderr: "pipe" });
+  if (snap === null || !snap.ok) {
+    return {
+      ok: false,
+      code: snap?.ok === false && snap.code !== 0 ? snap.code : 1,
+      stderr: snap?.ok === false ? snap.stderr : "",
+    };
+  }
+  const summaryAnswers = snap.state.summaryAnswers;
+  const historyWasLost = snap.state.summaryAnswersLost === true;
   for (const answer of answers) {
-    if (!isFixDependentOutcome(answer.outcome)) {
-      remaining.push(answer);
-      continue;
-    }
-    const bodySourced =
-      meta.bodyFingerprints.has(answer.fingerprint) &&
-      !meta.allBacklogFingerprints.has(answer.fingerprint);
-    const decision = decideSummaryReemission({
-      fingerprint: answer.fingerprint,
-      currentHead: pushedSha,
-      currentVerified: answer.verified,
-      history: summaryAnswers?.[answer.fingerprint] ?? [],
-      bodySourced,
-      ...(meta.reviewedSha === undefined
-        ? {}
-        : { reviewedSha: meta.reviewedSha }),
-      reviewerPosition: (sha) => reviewerPosition(sha, meta.reviewedSha),
-      backlogFingerprints: meta.backlogFingerprints,
-      winddownDeferred: meta.winddownDeferred,
-    });
-    if (decision.action === "park") {
-      toPark.push({ answer, bodySourced, decision });
-    } else {
-      remaining.push(answer);
-    }
+    placeAnswer(
+      buckets,
+      answer,
+      pushedSha,
+      summaryAnswers?.[answer.fingerprint] ?? [],
+      historyWasLost,
+      meta,
+    );
   }
-  return { toPark, remaining };
+  return { ok: true, ...buckets };
 }
 
 /** Record each posted fix-dependent answer's head and verification status in drive state. */
