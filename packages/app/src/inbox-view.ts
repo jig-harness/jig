@@ -145,6 +145,11 @@ function byTime(a: ViewerInboxItem, b: ViewerInboxItem): number {
   );
 }
 
+/** What exactly an item stands for now. Its ID outlives a revised preview or
+ * newer evidence. */
+const occurrenceIn = ({ occurrenceId, inboxId }: ViewerInboxItem): string =>
+  occurrenceId ?? inboxId;
+
 /** What a card is drawn from. An action's age moves with each check of the same
  * evidence, which must not close a confirmation that is open on the card. */
 const drawnFrom = (item: ViewerInboxItem): string =>
@@ -275,7 +280,9 @@ export class InboxView {
         }),
       );
     // A question asked again or reworded takes its card back from the old answer.
-    const asked = new Set(open.map(({ item }) => item.inboxId));
+    const asked = new Map(
+      open.map(({ item }) => [item.inboxId, occurrenceIn(item)]),
+    );
     const answers = this.#writes
       .answers()
       .filter(({ item }) => !asked.has(item.inboxId))
@@ -340,11 +347,14 @@ export class InboxView {
   }
 
   /** Presses whose item has left the list, newest first. An item that came
-   * back waits again, so its press settled nothing. */
-  #receipts(listed: ReadonlySet<string>): Entry[] {
+   * back waits again, so its press settled nothing. Neither did it settle what
+   * has taken the item's place under the same ID. */
+  #receipts(listed: ReadonlyMap<string, string>): Entry[] {
     for (const [inboxId, pressed] of this.#pressed) {
-      if (!listed.has(inboxId)) pressed.left = true;
-      else if (pressed.left) this.#pressed.delete(inboxId);
+      const now = listed.get(inboxId);
+      if (now === undefined) pressed.left = true;
+      else if (pressed.left || now !== occurrenceIn(pressed.item))
+        this.#pressed.delete(inboxId);
     }
     return [...this.#pressed.values()]
       .filter(({ left }) => left)

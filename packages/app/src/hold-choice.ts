@@ -41,6 +41,11 @@ export function namedHolds(holds: readonly Hold[]): readonly NamedHold[] {
   });
 }
 
+/** Why nothing here can be released on an older Hub, which names no holds: a
+ * Release that names none could lift another person's. */
+export const UNNAMED_HOLDS =
+  "This Hub does not say which holds or stops are in force, so none can be released from here. Update the Hub first.";
+
 /** The field that names the hold to release. It never picks one by itself, so
  * a hold that ends while the form is open is not replaced by another. */
 export class HoldChoice {
@@ -69,17 +74,15 @@ export class HoldChoice {
       : "";
   }
 
-  /** Whether the Hub says that nothing here can be released. */
-  get empty(): boolean {
-    return this.#holds?.length === 0;
+  /** Why no Release can name a hold here. */
+  get none(): string | undefined {
+    if (this.#holds?.length) return undefined;
+    return this.#holds
+      ? "No hold or stop here can be released from the dashboard."
+      : UNNAMED_HOLDS;
   }
 
   get chosen(): NamedHold | undefined {
     return this.#holds?.find(({ holdId }) => holdId === this.#select.value);
-  }
-
-  /** Whether a Release would name its hold, or this Hub takes none. */
-  get settled(): boolean {
-    return this.#holds === undefined || this.chosen !== undefined;
   }
 }

@@ -224,7 +224,62 @@ test("the form in Work asks which hold, and never falls back to another", async 
   expect(sent[0]?.[1]).toMatchObject({ holdId: refusal.holdId });
 });
 
-test("Work offers no Release where only a label holds, and an older Hub's as before", async () => {
+test("the form in Work names the attempt it shows and asks again about another", async () => {
+  const { root, show, sent } = await work({ ...row, attempt: 1 });
+  const [verb, scopes] = root.querySelectorAll("select");
+  const form = root.querySelector("form");
+  const reason = form?.querySelector("input");
+  if (!verb || !scopes || !form || !reason) throw new Error("No form");
+  const submit = () =>
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+  const choose = (action: string, scope?: string) => {
+    verb.value = action;
+    verb.dispatchEvent(new Event("change"));
+    if (scope) scopes.value = scope;
+  };
+  choose("stop", "attempt");
+  reason.value = "Wrong branch";
+  expect(scopes.selectedOptions[0]?.textContent).toBe("Attempt 1");
+  show({ ...row, attempt: 2 });
+  submit();
+  choose("retry");
+  expect(form.textContent).toContain("The newest attempt is 2.");
+  show({ ...row, attempt: 3 });
+  submit();
+  expect(sent).toEqual([]);
+  expect(form.textContent).toContain("Another attempt has started");
+
+  choose("retry");
+  submit();
+  await until(() => sent.length > 0);
+  expect(sent[0]).toEqual([
+    "work.retry",
+    expect.objectContaining({ attempt: 3 }),
+  ]);
+});
+
+test("a stop of the whole drive is about the work, whichever attempt runs", async () => {
+  const { root, show, sent } = await work({ ...row, attempt: 1 });
+  const [verb] = root.querySelectorAll("select");
+  const reason = root.querySelector<HTMLInputElement>("form input");
+  if (!verb || !reason) throw new Error("No form");
+  verb.value = "stop";
+  verb.dispatchEvent(new Event("change"));
+  reason.value = "Not now";
+  show({ ...row, attempt: 2 });
+  root
+    .querySelector("form")
+    ?.dispatchEvent(new Event("submit", { cancelable: true }));
+  await until(() => sent.length > 0);
+  expect(sent[0]?.[1]).toEqual({
+    scope: "drive",
+    workId: row.workId,
+    idempotencyKey: expect.any(String),
+    reason: "Not now",
+  });
+});
+
+test("Work offers no Release where only a label holds, nor where a Hub names no hold", async () => {
   const label = await work({ ...both, blockerKinds: ["hold"], holds: [] });
   expect(
     labels(label.root.querySelector(".quick-actions") as HTMLElement),
@@ -232,10 +287,18 @@ test("Work offers no Release where only a label holds, and an older Hub's as bef
 
   const { holds: _, ...unnamed } = both;
   const older = await work(unnamed);
-  press(older.root, "Release");
-  press(older.root, "Release it");
-  await until(() => older.sent.length > 0);
-  expect(older.sent[0]?.[1]).not.toHaveProperty("holdId");
+  const quick = older.root.querySelector<HTMLElement>(".quick-actions");
+  expect(quick?.hidden).toBe(false);
+  expect(labels(quick as HTMLElement)).toEqual([]);
+  expect(quick?.textContent).toContain("Update the Hub first");
+  const verb = older.root.querySelector("select");
+  if (!verb) throw new Error("No form");
+  verb.value = "release";
+  verb.dispatchEvent(new Event("change"));
+  older.root
+    .querySelector("form")
+    ?.dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(older.sent).toEqual([]);
 });
 
 /** Runs `body` with a storage of its own for the request that is kept. */
@@ -288,7 +351,7 @@ test("a card does not merge a newer commit, and says so", () =>
     });
     const stale = await inbox(MERGE, ready, pull, [newer]);
     await until(
-      () => !!stale.view.detail.textContent?.includes("newer commit"),
+      () => !!stale.view.detail.textContent?.includes("newer commit or"),
     );
     expect(labels(stale.view.detail)).not.toContain("Merge");
     expect(linkOf(stale.view.detail, "Look again in Merge")).toBe(
@@ -313,6 +376,151 @@ test("a card does not merge a newer commit, and says so", () =>
     expect(moving.sent).toEqual([]);
     moving.view.dispose();
   }));
+
+test("a confirmation does not carry over to newer evidence on the same commit", () =>
+  withStorage(async () => {
+    const newer = mergeable({
+      evidenceRevision: 2,
+      occurrenceId: "merge-ready:rechecked",
+    });
+    const card = await inbox(MERGE, ready, pull, [mergeable()]);
+    await card.press("Merge");
+    card.merges.splice(0, 1, newer);
+    card.view.detail
+      .querySelector<HTMLButtonElement>("[data-confirm-merge]")
+      ?.click();
+    await until(
+      () =>
+        !!card.view.detail.querySelector("[data-confirmation-notice]")
+          ?.textContent,
+    );
+    expect(card.sent).toEqual([]);
+    // The card draws itself again, and a new press is about what it shows now.
+    const { occurrenceId } = newer as { occurrenceId: string };
+    card.set([{ ...ready, occurrenceId }], pull);
+    await card.press("Merge");
+    card.view.detail
+      .querySelector<HTMLButtonElement>("[data-confirm-merge]")
+      ?.click();
+    await until(() => card.sent.length > 0);
+    expect(card.sent[0]?.[1]).toMatchObject({
+      expectedOccurrenceId: occurrenceId,
+      expectedEvidenceRevision: 2,
+    });
+    card.view.dispose();
+  }));
+
+test("Merge asks again when the evidence of the same commit changed", () =>
+  withStorage(async () => {
+    const fixture = await writesFixture();
+    const sent: unknown[] = [];
+    let control = mergeable();
+    let reads = 0;
+    Object.defineProperties(fixture.viewer, {
+      merge: {
+        value: async () => {
+          reads += 1;
+          return { items: [control], truncated: false };
+        },
+      },
+      change: {
+        value: async (kind: string) => {
+          sent.push(kind);
+          return { requestId: "req-1", state: "recorded" };
+        },
+      },
+    });
+    const actions = new MergeActions(fixture.viewer);
+    actions.update(
+      fixture.set({ authority: { ...hello, capabilities: MERGE } as never }),
+      { workId: pull.workId, repoId: pull.repoId, prNumber: 7 },
+    );
+    await until(() => labels(actions.root).includes("Merge"));
+    press(actions.root, "Merge");
+    control = mergeable({
+      evidenceRevision: 2,
+      occurrenceId: "merge-ready:rechecked",
+    });
+    const before = reads;
+    press(actions.dialog, "Merge");
+    await until(() => reads > before);
+    await until(
+      () =>
+        !!actions.dialog.querySelector("[data-confirmation-notice]")
+          ?.textContent || sent.length > 0,
+    );
+    expect(sent).toEqual([]);
+    actions.dispose();
+  }));
+
+test("a merge that the Hub refused as stale is not sent again by itself", () =>
+  withStorage(async () => {
+    const one = await inbox(MERGE, ready, pull, [mergeable()]);
+    const answer = one.holdReply();
+    await one.press("Merge");
+    one.view.detail
+      .querySelector<HTMLButtonElement>("[data-confirm-merge]")
+      ?.click();
+    await until(() => one.sent.length > 0);
+    answer(new ViewerRefusal("stale-revision"));
+    await until(() =>
+      labels(one.view.detail.querySelector(".merge-standing") as HTMLElement)
+        .join()
+        .includes("Merge"),
+    );
+    expect(one.sent).toHaveLength(1);
+    one.view.dispose();
+  }));
+
+test("a revised result under the same item is shown before it can be published", async () => {
+  const { view, set, press: push, sent, status, revise } = await inbox(OPERATE);
+  await until(() => labels(view.detail).includes("Publish"));
+  const old = [...view.detail.querySelectorAll("button")].find(
+    ({ textContent }) => textContent === "Publish",
+  );
+  revise({ title: "Export report, revised" });
+  status.occurrenceId = "publication:revised";
+  set([{ ...publication, occurrenceId: "publication:revised" }]);
+  old?.click();
+  expect(sent).toEqual([]);
+  await until(() => !!view.detail.textContent?.includes("report, revised"));
+  await push("Publish");
+  await until(() => sent.length > 0);
+  expect(sent[0]?.[1]).toMatchObject({
+    expectedOccurrenceId: "publication:revised",
+  });
+  view.dispose();
+});
+
+test("a press leaves no receipt on what took its item's place", async () => {
+  const { view, set, press: push } = await inbox(OPERATE);
+  await push("Publish");
+  await until(() => !!view.detail.textContent?.includes("Publish recorded"));
+  set([{ ...publication, occurrenceId: "publication:revised" }]);
+  // Someone else settles the revised one.
+  set([]);
+  expect(view.root.textContent).toContain("Recent outcomes · 0");
+  view.dispose();
+});
+
+test("the person's own decision is not called a newer result", async () => {
+  const { view, press: push, status } = await inbox(OPERATE);
+  const decision = {
+    state: "approved",
+    actor: "alice",
+    recordedAtMs: NOW,
+  } as const;
+  await push("Publish");
+  Object.assign(status, {
+    occurrenceId: "publication:decided",
+    canApprove: false,
+    decision,
+  });
+  await until(() => !!view.detail.textContent?.includes("requested by alice"));
+  expect(view.detail.textContent).not.toContain("newer result");
+  expect(labels(view.detail)).not.toContain("Publish");
+  view.dispose();
+});
 
 test("a Hub that does not name the pull request's item gets a link to Merge", () =>
   withStorage(async () => {
@@ -398,6 +606,20 @@ test("Merge lifts each hold by its name", async () => {
     ["work.release", expect.objectContaining({ holdId: bobs.holdId })],
   ]);
   actions.dispose();
+
+  // An older Hub says that something holds it, not what.
+  Object.assign(control, {
+    releases: [{ workId: pull.workId, evidenceRevision: 1 }],
+  });
+  const older = new MergeActions(fixture.viewer);
+  older.update(fixture.state, {
+    workId: pull.workId,
+    repoId: pull.repoId,
+    prNumber: 7,
+  });
+  await until(() => !!older.root.textContent?.includes("Update the Hub first"));
+  expect(labels(older.root)).toEqual([]);
+  older.dispose();
 });
 
 test("a refused publication of a pull request keeps its number and title", () => {

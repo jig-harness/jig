@@ -29,6 +29,8 @@ export function confirmation(item: MergeControl): Confirmation | undefined {
   };
 }
 
+/** Whether a person who confirms `b` confirms what they saw in `a`. The same
+ * commit on newer evidence is another question. */
 export function sameConfirmation(a: Confirmation, b: Confirmation): boolean {
   const snapshot = ({
     repoId,
@@ -40,6 +42,8 @@ export function sameConfirmation(a: Confirmation, b: Confirmation): boolean {
     button,
     comparison,
     protectedPaths,
+    evidenceRevision,
+    occurrenceId,
   }: Confirmation) =>
     JSON.stringify([
       repoId,
@@ -51,6 +55,8 @@ export function sameConfirmation(a: Confirmation, b: Confirmation): boolean {
       button,
       comparison,
       protectedPaths,
+      evidenceRevision,
+      occurrenceId,
     ]);
   return snapshot(a) === snapshot(b);
 }

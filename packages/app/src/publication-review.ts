@@ -272,6 +272,9 @@ export class PublicationReview {
     if (!this.#shown || !status.preview || status.occurrenceId === this.#shown)
       return undefined;
     const href = relayHref("work", workId);
+    // The decision itself makes another occurrence of the same result.
+    const decided = status.decision?.state === "approved" && summary(status);
+    if (decided) return [decided, link("Open in Work", href, "button subtle")];
     return status.occurrenceId === undefined
       ? [link("Review in Work", href, "button subtle")]
       : [

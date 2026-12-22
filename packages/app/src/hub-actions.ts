@@ -4,7 +4,12 @@
 // completed one: its outcome is read back with `request.show`.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { button, choice, h, link, replaceWithFocus, words } from "./dom.ts";
-import { HoldChoice, type NamedHold, namedHolds } from "./hold-choice.ts";
+import {
+  HoldChoice,
+  type NamedHold,
+  namedHolds,
+  UNNAMED_HOLDS,
+} from "./hold-choice.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { OneTask } from "./one-task.ts";
 import {
@@ -68,7 +73,7 @@ const quick: Record<
 > = {
   stop: {
     open: "Stop attempt",
-    ask: "Stop this attempt? Its host ends it when it next renews its lease, or when the lease ends. Nothing starts again until a person releases it.",
+    ask: "Its host ends it when it next renews its lease, or when the lease ends. Nothing starts again until a person releases it.",
     send: "Stop it",
   },
   hold: {
@@ -88,33 +93,41 @@ const quick: Record<
   },
 };
 type Quick = keyof typeof quick;
-/** One quick button, and the hold it is about. */
+/** One quick button, and the hold or the attempt it is about. */
 interface Choice {
   readonly verb: Quick;
   readonly hold?: NamedHold;
+  readonly attempt?: number;
 }
 
-const releasesOf = (row: ViewerRowUpdate): readonly Choice[] =>
-  row.holds
-    ? namedHolds(row.holds).map((hold) => ({ verb: "release", hold }))
-    : [{ verb: "release" }];
+const releasesOf = ({ holds = [] }: ViewerRowUpdate): readonly Choice[] =>
+  namedHolds(holds).map((hold) => ({ verb: "release", hold }));
+
+/** `verb` on the row's newest attempt, where the Hub says which one that is. */
+const onAttempt = (
+  verb: "stop" | "retry",
+  { attempt }: ViewerRowUpdate,
+): readonly Choice[] => (attempt === undefined ? [] : [{ verb, attempt }]);
 
 /** Several releases say on the button what each one lifts. */
 const openText = ({ verb, hold }: Choice, several: boolean): string =>
   hold && several ? `Release ${hold.name}` : quick[verb].open;
 
-const askText = ({ verb, hold }: Choice): string =>
-  hold
-    ? `Release ${hold.name}? Any other hold or stop stays. If none is left, the Hub may offer this work to a host again.`
+function askText({ verb, hold, attempt }: Choice): string {
+  if (hold)
+    return `Release ${hold.name}? Any other hold or stop stays. If none is left, the Hub may offer this work to a host again.`;
+  return verb === "stop"
+    ? `Stop attempt ${attempt}? ${quick.stop.ask}`
     : quick[verb].ask;
+}
 
 /** What one press can ask for where the work stands now. */
 function quickChoices(row: ViewerRowUpdate): readonly Choice[] {
-  if (isRunning(row)) return [{ verb: "stop" }, { verb: "hold" }];
+  if (isRunning(row)) return [...onAttempt("stop", row), { verb: "hold" }];
   if (blocked(row)) return releasesOf(row);
   return row.state === "merged" &&
     /\bFollow-up attempt \d+ failed\./.test(row.reason ?? "")
-    ? [{ verb: "retry" }]
+    ? onAttempt("retry", row)
     : [];
 }
 
@@ -125,12 +138,14 @@ const settling = (
 ): readonly Choice[] =>
   verb === "retry"
     ? [{ verb }]
-    : row?.holds
+    : row
       ? releasesOf(row).filter(({ hold }) => hold?.holdId === holdId)
       : [];
 
 const same = (a: Choice | undefined, b: Choice | undefined): boolean =>
-  a?.verb === b?.verb && a?.hold?.holdId === b?.hold?.holdId;
+  a?.verb === b?.verb &&
+  a?.hold?.holdId === b?.hold?.holdId &&
+  a?.attempt === b?.attempt;
 
 const blocked = ({ blockerKinds = [] }: ViewerRowUpdate): boolean =>
   blockerKinds.includes("stopped") || blockerKinds.includes("hold");
@@ -138,7 +153,7 @@ const blocked = ({ blockerKinds = [] }: ViewerRowUpdate): boolean =>
 /** Whether the row itself shows what was asked, which says it best. */
 function isShown({ verb, holdId }: Intent, row: ViewerRowUpdate): boolean {
   if (verb === "release")
-    return holdId !== undefined && row.holds
+    return row.holds
       ? !row.holds.some((hold) => hold.holdId === holdId)
       : !blocked(row);
   if (verb === "retry") return false;
@@ -147,11 +162,15 @@ function isShown({ verb, holdId }: Intent, row: ViewerRowUpdate): boolean {
 
 const scopes: Record<StopScope, string> = {
   drive: "This drive",
-  attempt: "The current attempt",
+  attempt: "The newest attempt",
   pickup: "Pickup stage",
   followup: "Follow-up stage",
   steward: "Steward stage",
 };
+const NO_ATTEMPT =
+  "The Hub names no attempt of this work, so there is none to ask this about.";
+const OTHER_ATTEMPT =
+  "Another attempt has started since you chose. Choose again.";
 const outcomes: Record<string, string> = {
   recorded: "recorded. The Hub has not applied it yet.",
   applied: "applied.",
@@ -164,6 +183,8 @@ function refusedText(error: unknown): string {
   const code = error instanceof ViewerError ? error.code : undefined;
   if (code === "not-found")
     return "Nothing to change: this work was never offered to a host, or this Hub does not take the request yet.";
+  if (code === "work-stopped" || code === "invalid-request")
+    return "The Hub refused this: it did not take what this page named. Reload the page and look again.";
   if (code === "stale-revision")
     return "The Hub refused this: the work changed since this page showed it. Look at it again.";
   return "The Hub refused this.";
@@ -185,6 +206,9 @@ export class HubActions {
   readonly #submit = button("Ask the Hub", "button");
   readonly #status = h("div", "hub-status");
   readonly #scopeField: HTMLElement;
+  readonly #attemptScope = choice("attempt", scopes.attempt);
+  /** The form asked about an attempt that is no longer the newest. */
+  #reasked = false;
   readonly #hold = new HoldChoice();
   readonly #more: HTMLElement;
   readonly #intents = new Map<string, Intent>();
@@ -214,7 +238,9 @@ export class HubActions {
     for (const [verb, label] of Object.entries(labels))
       this.#verb.append(choice(verb, label));
     for (const [scope, label] of Object.entries(scopes))
-      this.#scope.append(choice(scope, label));
+      this.#scope.append(
+        scope === "attempt" ? this.#attemptScope : choice(scope, label),
+      );
     this.#reason.type = "text";
     const reasonNote = h("p", "muted", reasonUse);
     reasonNote.id = "hub-reason-note";
@@ -234,10 +260,13 @@ export class HubActions {
       this.#submit,
     );
     this.#submit.type = "submit";
-    this.#verb.addEventListener("change", () => {
-      this.#describe();
-      this.#paint();
-    });
+    this.#verb.required = true;
+    for (const select of [this.#verb, this.#scope])
+      select.addEventListener("change", () => {
+        this.#reasked = false;
+        this.#describe();
+        this.#paint();
+      });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       this.#start();
@@ -265,15 +294,7 @@ export class HubActions {
       this.#epoch = state.scopeEpoch;
       this.#intents.clear();
     }
-    if (
-      row?.workId !== this.#row?.workId ||
-      settles?.inboxId !== this.#settles?.inboxId
-    ) {
-      this.dispose();
-      this.#reason.value = "";
-      this.#quickReason.value = "";
-      this.#asking = undefined;
-    }
+    this.#turnTo(row, settles);
     this.#refreshConfirmation(row, settles);
     this.#row = row;
     this.#settles = settles;
@@ -294,6 +315,33 @@ export class HubActions {
       this.#follow();
     this.#version = state.dataVersion;
     this.#paint();
+  }
+
+  /** Nothing begun on one item, or on one attempt, goes on with another. */
+  #turnTo(
+    row: ViewerRowUpdate | undefined,
+    settles: Settles | undefined,
+  ): void {
+    if (
+      row?.workId !== this.#row?.workId ||
+      settles?.inboxId !== this.#settles?.inboxId
+    ) {
+      this.dispose();
+      this.#reason.value = "";
+      this.#quickReason.value = "";
+      this.#asking = undefined;
+      this.#reasked = false;
+    } else if (row?.attempt !== this.#row?.attempt) this.#askAttemptAgain();
+  }
+
+  /** What was chosen in the form was about the attempt shown then. */
+  #askAttemptAgain(): void {
+    const verb = this.#selected();
+    if (verb === "retry") this.#verb.selectedIndex = -1;
+    else if (verb === "stop" && this.#scope.value === "attempt")
+      this.#scope.selectedIndex = -1;
+    else return;
+    this.#reasked = true;
   }
 
   #refreshConfirmation(
@@ -326,37 +374,64 @@ export class HubActions {
     return this.#noOutcomes || this.#viewer.state.view?.listed !== undefined;
   }
 
-  #selected(): Verb {
-    return this.#verb.value as Verb;
+  /** Nothing is selected once the choice was taken back. */
+  #selected(): Verb | undefined {
+    return (this.#verb.value || undefined) as Verb | undefined;
+  }
+
+  /** Why the form cannot say what its request is about, where it cannot. */
+  get #unnamed(): string | undefined {
+    const verb = this.#selected();
+    if (verb === "release") return this.#hold.none;
+    return verb === "retry" && this.#row?.attempt === undefined
+      ? NO_ATTEMPT
+      : undefined;
   }
 
   #describe(): void {
     const verb = this.#selected();
+    const attempt = this.#row?.attempt;
+    this.#attemptScope.disabled = attempt === undefined;
+    this.#attemptScope.textContent =
+      attempt === undefined ? scopes.attempt : `Attempt ${attempt}`;
     this.#scopeField.hidden = verb !== "stop";
+    this.#scope.required = verb === "stop";
     this.#reason.required = verb === "hold" || verb === "stop";
     this.#reason.maxLength = verb === "retry" || verb === "stop" ? 256 : 512;
     this.#hold.update(verb === "release", this.#row?.holds);
-    this.#note.textContent =
-      verb === "release" && this.#hold.empty
-        ? "No hold or stop here can be released from the dashboard."
-        : notes[verb];
+    this.#note.textContent = this.#reasked
+      ? OTHER_ATTEMPT
+      : (this.#unnamed ?? (verb ? this.#noteOf(verb) : ""));
+  }
+
+  #noteOf(verb: Verb): string {
+    return verb === "retry"
+      ? `The newest attempt is ${this.#row?.attempt}. ${notes.retry}`
+      : notes[verb];
   }
 
   #start(): void {
     const reason = this.#reason.value.trim();
     if (this.#settles || (this.#reason.required && !reason)) return;
     const verb = this.#selected();
-    if (verb !== "release") {
-      this.#ask({ verb }, reason, this.#scope.value as StopScope);
-      return;
-    }
-    if (!this.#hold.settled) return;
-    const hold = this.#hold.chosen;
-    this.#ask({ verb, ...(hold ? { hold } : {}) }, reason, "drive");
+    const scope = this.#scope.value as StopScope | "";
+    if (!verb || this.#unnamed || (verb === "stop" && !scope)) return;
+    const hold = verb === "release" ? this.#hold.chosen : undefined;
+    if (verb === "release" && !hold) return;
+    const attempt = this.#row?.attempt;
+    this.#ask(
+      {
+        verb,
+        ...(hold ? { hold } : {}),
+        ...(attempt === undefined ? {} : { attempt }),
+      },
+      reason,
+      scope || "drive",
+    );
   }
 
   #ask(
-    { verb, hold }: { readonly verb: Verb; readonly hold?: NamedHold },
+    { verb, hold, attempt }: Choice,
     reason: string,
     scope: StopScope,
   ): void {
@@ -371,6 +446,7 @@ export class HubActions {
     };
     const note = reason ? { reason } : {};
     const named = hold ? { holdId: hold.holdId } : {};
+    const onNamedAttempt = attempt === undefined ? {} : { attempt };
     const expectedInboxId = this.#settles?.inboxId;
     const viewer = this.#viewer;
     const send: Intent["send"] = {
@@ -380,7 +456,9 @@ export class HubActions {
           {
             ...bound,
             ...note,
-            ...(expectedInboxId === undefined ? {} : { expectedInboxId }),
+            ...(expectedInboxId === undefined
+              ? onNamedAttempt
+              : { expectedInboxId }),
           },
           signal,
         ),
@@ -391,9 +469,16 @@ export class HubActions {
       stop: (signal: AbortSignal) =>
         viewer.change(
           "work.stop",
-          scope === "drive" || scope === "attempt"
-            ? { scope, workId, idempotencyKey, reason }
-            : { scope: "stage", stage: scope, workId, idempotencyKey, reason },
+          {
+            ...(scope === "attempt"
+              ? { scope, ...onNamedAttempt }
+              : scope === "drive"
+                ? { scope }
+                : { scope: "stage", stage: scope }),
+            workId,
+            idempotencyKey,
+            reason,
+          },
           signal,
         ),
     }[verb];
@@ -462,7 +547,7 @@ export class HubActions {
     const live = this.#viewer.state.phase === "live";
     const intent = this.#intent;
     const waiting = intent?.state === "sending" || intent?.state === "unknown";
-    const nothing = this.#selected() === "release" && this.#hold.empty;
+    const nothing = this.#unnamed !== undefined;
     this.#submit.disabled = !live || this.#task.busy || waiting || nothing;
     this.#paintQuick(live && !this.#task.busy && !waiting);
     const { message, busy } = this.#task;
@@ -473,6 +558,12 @@ export class HubActions {
     if (message) content.push(h("p", "form-error", message));
     if (intent) content.push(...this.#describeIntent(intent, live));
     replaceWithFocus(this.#status, ...content);
+  }
+
+  /** Work shows that something holds it, on a Hub that does not say what. */
+  get #namesNoHold(): boolean {
+    const row = this.#row;
+    return !this.#settles && !!row && blocked(row) && !row.holds;
   }
 
   /** The buttons, or the question one of them asks before it sends. */
@@ -488,6 +579,7 @@ export class HubActions {
     this.#asking = choices.find((one) => same(one, this.#asking));
     const asking = this.#asking;
     const elsewhere = settles && choices.length === 0;
+    const unnamed = this.#namesNoHold;
     const revision = settles && this.#row?.evidenceRevision;
     const key = JSON.stringify([
       choices,
@@ -497,13 +589,18 @@ export class HubActions {
       revision,
       settles?.inboxId,
       elsewhere && [this.#row?.workId, !!this.#row?.holds],
+      unnamed,
     ]);
     const moved = () =>
       settles?.inboxId !== this.#settles?.inboxId ||
       (settles && revision !== this.#row?.evidenceRevision);
     if (key === this.#quickKey) return;
     this.#quickKey = key;
-    this.#quick.hidden = choices.length === 0 && !elsewhere;
+    this.#quick.hidden = choices.length === 0 && !elsewhere && !unnamed;
+    if (unnamed) {
+      replaceWithFocus(this.#quick, h("p", "muted", UNNAMED_HOLDS));
+      return;
+    }
     if (elsewhere) {
       replaceWithFocus(this.#quick, ...this.#elsewhere());
       return;

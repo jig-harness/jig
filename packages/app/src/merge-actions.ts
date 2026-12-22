@@ -2,7 +2,7 @@
 // receipt only proves the wish was recorded. GitHub settlement comes from show.
 import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
 import { h, link, replaceWithFocus, sourceLink } from "./dom.ts";
-import { namedHolds } from "./hold-choice.ts";
+import { namedHolds, UNNAMED_HOLDS } from "./hold-choice.ts";
 import { icon } from "./icons.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { mergeBranchQueue } from "./merge-branch-queue.ts";
@@ -46,7 +46,8 @@ interface Target {
   readonly url?: string | null;
   /** The page that stays open while this is merged, if not Merge. */
   readonly at?: string;
-  /** The Inbox item a card shows: only its commit is merged there. */
+  /** The Inbox item a card shows: only its commit is merged there, on the
+   * evidence it stands for. */
   readonly occurrenceId?: string;
 }
 
@@ -472,7 +473,7 @@ export class MergeActions {
       }
       this.dialog.close();
       await this.#submit(
-        (abort) => this.#sendWish(key, shown, request, abort),
+        (abort) => this.#sendWish(key, request, abort),
         signal,
       );
     } catch (error) {
@@ -485,26 +486,11 @@ export class MergeActions {
     }
   }
 
-  async #sendWish(
-    key: string,
-    shown: Confirmation,
-    request: Wish,
-    signal: AbortSignal,
-  ) {
-    if (!(await this.#keepWish(key, request, signal))) return;
-    try {
+  /** A refused wish is not sent again on what stands now: the person saw what
+   * stood before. */
+  async #sendWish(key: string, request: Wish, signal: AbortSignal) {
+    if (await this.#keepWish(key, request, signal))
       await this.#recordWish(key, request, signal);
-    } catch (error) {
-      if (signal.aborted || code(error) !== "stale-revision") throw error;
-      const current = this.#comparable(await this.#read(signal));
-      const retry =
-        current &&
-        sameConfirmation(shown, current) &&
-        (await confirmedWish(current));
-      if (!retry || signal.aborted) throw error;
-      if (await this.#keepWish(key, retry, signal))
-        await this.#recordWish(key, retry, signal);
-    }
   }
 
   async #submit(send: Send, signal: AbortSignal): Promise<void> {
@@ -580,10 +566,7 @@ export class MergeActions {
       expectedEvidenceRevision: item.evidenceRevision,
       idempotencyKey: randomHex(16),
     };
-    this.#run(async (signal) => {
-      if (await this.#keepWish(key, request, signal))
-        await this.#recordWish(key, request, signal);
-    });
+    this.#run((signal) => this.#sendWish(key, request, signal));
   }
 
   #cancelWish(
@@ -606,13 +589,13 @@ export class MergeActions {
       : action("Cancel merge", cancel);
   }
 
-  /** One button for each hold, or one for all from a Hub that names none. */
+  /** One button for each hold. A Hub that names none gets no button. */
   #releases({
     workId,
     evidenceRevision,
     holds,
   }: NonNullable<MergeControl["releases"]>[number]): HTMLElement[] {
-    if (!holds) return [this.#lift("Lift hold", workId, evidenceRevision)];
+    if (!holds) return [h("p", "", UNNAMED_HOLDS)];
     return namedHolds(holds).map(({ holdId, name }) =>
       this.#lift(`Lift ${name}`, workId, evidenceRevision, holdId),
     );
@@ -622,12 +605,12 @@ export class MergeActions {
     label: string,
     workId: string,
     evidenceRevision: number,
-    holdId?: string,
+    holdId: string,
   ): HTMLElement {
     return action(label, () => {
       const request = {
         workId,
-        ...(holdId === undefined ? {} : { holdId }),
+        holdId,
         expectedEvidenceRevision: evidenceRevision,
         idempotencyKey: randomHex(16),
       };
@@ -665,7 +648,7 @@ export class MergeActions {
           h(
             "p",
             "",
-            "This pull request has a newer commit than the one on this card.",
+            "This pull request has a newer commit or newer evidence than this card.",
           ),
           link("Look again in Merge", href, "button subtle"),
         ];

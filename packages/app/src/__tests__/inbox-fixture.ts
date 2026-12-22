@@ -101,7 +101,10 @@ export const mergeable = (over: Partial<MergeControl> = {}): MergeControl =>
     ...over,
   }) as unknown as MergeControl;
 
-const digest = `sha256:${createHash("sha256").update(publicationPreviewBytes(content)).digest("hex")}`;
+const previewOf = (prepared: typeof content) => ({
+  ...prepared,
+  digest: `sha256:${createHash("sha256").update(publicationPreviewBytes(prepared)).digest("hex")}`,
+});
 
 export async function inbox(
   capabilities: readonly string[],
@@ -117,13 +120,18 @@ export async function inbox(
     attempt: 1,
     occurrenceId: publication.occurrenceId as string,
   };
+  let preview = previewOf(content);
+  /** The host prepares the result again with other content. */
+  const revise = (over: Partial<typeof content>) => {
+    preview = previewOf({ ...content, ...over });
+  };
   let reply: Promise<unknown> | undefined;
   const viewer = {
     get state() {
       return fixture.state;
     },
     publication: async () => ({
-      preview: { ...content, digest },
+      preview,
       canApprove: true,
       canWithdraw: false,
       ...status,
@@ -175,5 +183,5 @@ export async function inbox(
     reply = promise;
     return (fault) => (fault ? reject(fault) : resolve());
   };
-  return { view, set, press, asked, sent, status, merges, holdReply };
+  return { view, set, press, asked, sent, status, merges, holdReply, revise };
 }
