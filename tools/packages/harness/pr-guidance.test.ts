@@ -58,7 +58,7 @@ function commitAll(root: string, message: string): string {
 test("the order keeps load tests within the agent's share", () => {
   const prompt = pickupPrompt("a".repeat(40), undefined);
   expect(prompt).toContain(
-    "Keep load tests within your CPU share and never start more busy processes than your CPU cap allows.",
+    "Keep load tests within your CPU share. Start at most one worker per whole core of your cap, use one worker if the cap is unknown, and rate-limit that worker if your cap is below one core.",
   );
 });
 

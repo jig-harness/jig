@@ -189,15 +189,15 @@ async function probe(mode: string, peer?: string) {
     if (checkSettings(mode, own, at, join(root, "neighbor"), logged)) return;
     const workers = mode === "bandwidth" ? 2 : availableParallelism();
     const results = await underLoad(group, neighbor, at, workers, peer);
-    if (mode === "bandwidth") {
-      assert(
-        results.cores >= 0.25 && results.cores <= 0.65,
-        JSON.stringify(results),
-      );
-      assert(results.handshakeMs < 2_000, JSON.stringify(results));
-    } else {
-      console.log(JSON.stringify({ mode, workers, ...results }));
+    const report = JSON.stringify({ mode, workers, ...results });
+    assert(results.handshakeMs < 2_000, report);
+    if (mode === "bandwidth") assert(results.cores <= 0.65, report);
+    if (mode === "cap-run") {
+      // Run this proof where the host has at least two cores free. CI only
+      // asserts the ceiling, since a quota does not reserve processor time.
+      assert(results.cores >= 1.8 && results.cores <= 2.2, report);
     }
+    if (mode !== "bandwidth") console.log(report);
   } finally {
     await group.clear(clock);
     await neighbor.clear(clock);

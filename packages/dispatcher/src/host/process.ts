@@ -83,9 +83,11 @@ const DISPATCHER_CPU_WEIGHT = 1_000;
 const ATTEMPT_CPU_WEIGHT = 10;
 const CPU_PERIOD_US = 100_000;
 
+type Cpu = { readonly quota: string | undefined };
+
 type Placement = {
   readonly root: string;
-  cpuMax?: string;
+  cpu?: Cpu;
   agentLimits?: AgentLimits;
 };
 
@@ -104,22 +106,25 @@ const agentControllers = ({ memoryMiB, tasks }: AgentLimits) =>
     ...(tasks === undefined ? [] : ["+pids"]),
   ].join(" ");
 
-function setCpu(at: string, maximum: string) {
+function setCpu(at: string, { quota }: Cpu) {
   writeFileSync(join(at, "cpu.weight"), String(ATTEMPT_CPU_WEIGHT));
-  writeFileSync(join(at, "cpu.max"), maximum);
+  if (quota !== undefined) writeFileSync(join(at, "cpu.max"), quota);
 }
 
-function enableCpu(root: string, cores: number | undefined): string {
+function enableCpu(root: string, cores: number | undefined): Cpu {
   const control = join(root, "cgroup.subtree_control");
-  const maximum =
-    cores === undefined ? "max" : Math.round(cores * CPU_PERIOD_US);
-  const quota = `${maximum} ${CPU_PERIOD_US}`;
+  const cpu = {
+    quota:
+      cores === undefined
+        ? undefined
+        : `${Math.round(cores * CPU_PERIOD_US)} ${CPU_PERIOD_US}`,
+  };
   writeFileSync(control, "+cpu");
   try {
     const probe = join(root, "check-cpu");
     mkdirSync(probe);
     try {
-      setCpu(probe, quota);
+      setCpu(probe, cpu);
       writeFileSync(
         join(root, DISPATCHER_SUBGROUP, "cpu.weight"),
         String(DISPATCHER_CPU_WEIGHT),
@@ -131,7 +136,7 @@ function enableCpu(root: string, cores: number | undefined): string {
     writeFileSync(control, "-cpu");
     throw error;
   }
-  return quota;
+  return cpu;
 }
 
 /** The unit's group can pass controllers on only while it holds no process.
@@ -156,7 +161,7 @@ export function limitAgents(
   const unavailable: string[] = [];
   const { cpuCores, ...agentLimits } = limits ?? {};
   try {
-    placement.cpuMax = enableCpu(root, cpuCores);
+    placement.cpu = enableCpu(root, cpuCores);
   } catch (error) {
     unavailable.push(`cpu: ${error}`);
   }
@@ -173,10 +178,10 @@ export function limitAgents(
   }
   if (unavailable.length > 0)
     log("agent-limits-unavailable", { reason: unavailable.join(", ") });
-  if (placement.cpuMax || placement.agentLimits)
+  if (placement.cpu || placement.agentLimits)
     log("agent-limits", {
       ...placement.agentLimits,
-      ...(placement.cpuMax && {
+      ...(placement.cpu && {
         cpuWeight: ATTEMPT_CPU_WEIGHT,
         cpuCores,
       }),
@@ -230,7 +235,7 @@ export interface Group {
 export function openGroup(name: string): Group | undefined {
   if (!isInUnit()) return undefined;
   const at = join(placement?.root ?? ownGroup(), name);
-  const { agentLimits, cpuMax } = placement ?? {};
+  const { agentLimits, cpu } = placement ?? {};
   // With memory or task limits the harness stays beside its agent, so that
   // it can end it. CPU applies to the whole attempt, including old harnesses.
   const harness = agentLimits ? join(at, "harness") : at;
@@ -242,7 +247,7 @@ export function openGroup(name: string): Group | undefined {
   let created: string | undefined;
   try {
     created = mkdirSync(at, { recursive: true });
-    if (cpuMax) setCpu(at, cpuMax);
+    if (cpu) setCpu(at, cpu);
     if (agentLimits && agent) prepareAgent(at, harness, agent, agentLimits);
   } catch (error) {
     if (created) discard();
