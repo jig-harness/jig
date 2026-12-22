@@ -771,6 +771,7 @@ export function openRunners(options: RunnersOptions) {
     isUnread,
     canLaunch,
     skippedRunners,
+    needsSkipCheck: () => reported.size > 0 || skips.size > 0,
 
     /** Say of each runner whose time has come that it is back. The Hub offers
      * nothing to a host without one, so no offer would make it look. */
@@ -835,3 +836,15 @@ function reportModelPolicy(runner: Runner, log: RunnersOptions["log"]) {
 }
 
 export type Runners = ReturnType<typeof openRunners>;
+
+export type AttemptRunners = Pick<
+  Runners,
+  | "isUsable"
+  | "canLaunch"
+  | "capacityUntil"
+  | "ready"
+  | "learn"
+  | "savedRefusal"
+  | "start"
+  | "ended"
+>;

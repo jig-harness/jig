@@ -8,7 +8,7 @@ import type { Answer, HarnessSession, Order } from "./harness.ts";
 import type { Grant, HostHub, ReleaseReason } from "./hub.ts";
 import type { KeptLease } from "./lease.ts";
 import type { ClaimRecord, Holds } from "./linear-claim.ts";
-import type { Runners } from "./runners.ts";
+import type { AttemptRunners } from "./runners.ts";
 import type { Offer, Refused, Slot } from "./slot.ts";
 import { type Measured, measuredIn } from "./usage.ts";
 import { OUTPUT } from "./workspace.ts";
@@ -119,7 +119,10 @@ function keepAnswer(
 }
 
 /** Give recovery the same refusal as admission before ending the session. */
-export function workerEnd(ports: Pick<FinishPorts, "asked">, runners: Runners) {
+export function workerEnd(
+  ports: Pick<FinishPorts, "asked">,
+  runners: AttemptRunners,
+) {
   return async (
     {
       offer,

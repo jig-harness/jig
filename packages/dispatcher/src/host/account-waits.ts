@@ -99,9 +99,7 @@ function combineWait(
 
 function waitLength(reset: number | undefined, now: number) {
   if (reset === undefined) return DEFAULT_LIMIT_MS;
-  return isResetTime(reset)
-    ? Math.min(LONGEST_MS, Math.max(0, reset - now))
-    : 0;
+  return reset > now ? Math.min(LONGEST_MS, Math.ceil(reset - now)) : 0;
 }
 
 function readLegacy(

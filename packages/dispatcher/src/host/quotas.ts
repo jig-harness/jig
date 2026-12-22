@@ -88,12 +88,12 @@ export function quotaSignIn(profile: string, nowMs: number): QuotaSignIn {
   }
 }
 
-function accountKey({ kind }: Runner, credential: string | undefined): string {
-  if (!credential) return `${kind}:unit-sign-in`;
+function accountKey({ kind }: Runner, signInPath: string | undefined): string {
+  if (!signInPath) return `${kind}:unit-sign-in`;
   try {
-    return `${kind}:${realpathSync(credential)}`;
+    return `${kind}:${realpathSync(signInPath)}`;
   } catch {
-    return `${kind}:${resolve(credential)}`;
+    return `${kind}:${resolve(signInPath)}`;
   }
 }
 
@@ -337,9 +337,9 @@ export function hasQuotaRoom(
   });
 }
 
-export function accountWaitKey(runner: Runner, credential: string | undefined) {
+export function accountWaitKey(runner: Runner, signInPath: string | undefined) {
   return createHash("sha256")
-    .update(accountKey(runner, credential))
+    .update(accountKey(runner, signInPath))
     .digest("hex");
 }
 

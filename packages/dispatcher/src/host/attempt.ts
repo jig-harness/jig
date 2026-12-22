@@ -66,7 +66,7 @@ import {
   offerRefusals,
 } from "./attempt-refusal.ts";
 import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
-import type { Runners } from "./runners.ts";
+import type { AttemptRunners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import { launchedHeld, type Offer, type Slot, type Slots } from "./slot.ts";
 import type { Measured } from "./usage.ts";
@@ -239,7 +239,7 @@ const isLinear = (workId: string) =>
 export function hostAttempts(
   ports: HostPorts,
   seats: Seats,
-  runners: Runners,
+  runners: AttemptRunners,
   shutdown: AbortSignal,
   /** Tells the Hub why no runner takes a work, or that one does. False when it
    * knew that. */
