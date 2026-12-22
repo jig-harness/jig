@@ -982,7 +982,16 @@ sign-in changes. When nobody says how long, the host tries again after an hour.
 The journal says `runner-skipped` with the reason, and Work names the runner
 beside an issue that is offered. The host asks `jig limits` before each claim
 and again just before the start. An answer it cannot read stops nothing: then
-the host learns of the limit when an agent ends.
+the host learns of the limit when an agent ends. Fresh usage can end that
+wait early when it shows room in the affected quota windows. If the affected
+window is unknown, the reading must show room in every quota window for
+the runner's account and model group.
+
+When usage cannot be read, pause and drain the dispatcher, stop it, and run
+`clear-limit --config <file> --runner <name>` with the dispatcher's sign-in
+settings. Start the dispatcher and resume claims. The command clears the
+learned wait for the runner's sign-in and quota group. Check Health after the
+dispatcher sends its next report. An outside consumer's report still applies.
 
 An attempt moves to another runner only while no agent was started for it. When
 no runner can work, a claimed attempt keeps its lease and waits. An agent that

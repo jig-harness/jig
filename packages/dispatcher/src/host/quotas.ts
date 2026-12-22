@@ -1,9 +1,15 @@
 // The host reads quotas without an agent. The credential used for a Claude
 // usage read belongs to the limits command alone.
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
-import { readPrivate, writePrivate } from "../private-file.ts";
+import { readPrivate, removePrivate, writePrivate } from "../private-file.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import { holdAlone } from "./process.ts";
 
@@ -23,7 +29,7 @@ export function quotaGroup(runner: Runner): QuotaGroup | undefined {
 }
 
 export interface Window {
-  readonly name: "short" | "weekly";
+  readonly name: "short" | "weekly" | "monthly";
   readonly group?: QuotaGroup;
   readonly usedPercent: number;
   readonly resetsAtMs: number;
@@ -118,6 +124,9 @@ export function accountDigest(
     .digest("hex");
 }
 
+const isWindowName = (name: unknown): name is Window["name"] =>
+  name === "short" || name === "weekly" || name === "monthly";
+
 function isWindow(value: unknown): value is Window {
   if (!value || typeof value !== "object") return false;
   const { name, group, usedPercent, resetsAtMs } = value as Record<
@@ -125,7 +134,7 @@ function isWindow(value: unknown): value is Window {
     unknown
   >;
   return (
-    (name === "short" || name === "weekly") &&
+    isWindowName(name) &&
     (group === undefined || group === "gemini" || group === "claude-gpt") &&
     typeof usedPercent === "number" &&
     Number.isFinite(usedPercent) &&
@@ -157,7 +166,7 @@ export function windowLimit(
   if (look.state !== "ok") return undefined;
   const group = quotaGroup(runner);
   const reached = activeWindows(look.windows, nowMs).filter((window) => {
-    if (window.group !== group) return false;
+    if (window.group !== group || window.name === "monthly") return false;
     const kept = runner.reserve?.[window.name] ?? (group ? 0 : undefined);
     return kept !== undefined && window.usedPercent >= 100 - kept;
   });
@@ -256,8 +265,46 @@ export function reportLimit(
   return until;
 }
 
-/** The dispatcher is the only writer of learned limits. Keep them separate
- * from reports made by outside consumers, which have no sign-in stamp. */
+export interface LearnedLimit {
+  readonly untilMs: number;
+  readonly refusedAtMs: number;
+  readonly windows?: readonly Window["name"][];
+}
+
+/** A reset without a known window needs evidence for both windows. */
+export function hasQuotaRoom(
+  runner: Runner,
+  seen: Look,
+  limit: LearnedLimit,
+  nowMs: number,
+): boolean {
+  if (
+    seen.state !== "ok" ||
+    seen.cause !== undefined ||
+    seen.readAtMs === undefined ||
+    seen.readAtMs <= limit.refusedAtMs
+  )
+    return false;
+  const windows = activeWindows(seen.windows, nowMs).filter(
+    ({ group }) => group === quotaGroup(runner),
+  );
+  const needed =
+    limit.windows ??
+    (runner.kind === "opencode"
+      ? ["short", "weekly", "monthly"]
+      : ["short", "weekly"]);
+  return (
+    needed.every((name) => windows.some((window) => window.name === name)) &&
+    windows.every(
+      ({ name, usedPercent }) =>
+        usedPercent <
+        100 - (name === "monthly" ? 0 : (runner.reserve?.[name] ?? 0)),
+    )
+  );
+}
+
+/** Learned limits and outside reports keep separate records. The dispatcher
+ * writes learned limits while it holds its host lock. */
 export function storedLimits(config: ReportsConfig) {
   function fileOf(runner: Runner, credential: string | undefined) {
     const digest = createHash("sha256")
@@ -267,35 +314,52 @@ export function storedLimits(config: ReportsConfig) {
     return join(config.state, `${config.instance}.learned-limit-${digest}`);
   }
 
-  function read(file: string, stamp: string): number {
-    const [saved, raw] = readPrivate(file)?.split("\n") ?? [];
-    const untilMs = Number(raw);
-    return saved === stamp && isResetTime(untilMs) ? untilMs : 0;
+  function read(file: string, stamp: string): LearnedLimit | undefined {
+    try {
+      const [saved, raw, readAt, ...names] =
+        readPrivate(file)?.trimEnd().split("\n") ?? [];
+      const untilMs = Number(raw);
+      if (saved !== stamp || !isResetTime(untilMs)) return undefined;
+      // The old two-line record was written when the dispatcher learned it.
+      const refusedAtMs =
+        readAt === undefined ? statSync(file).mtimeMs : Number(readAt);
+      if (!Number.isFinite(refusedAtMs) || refusedAtMs < 0) return undefined;
+      const windows = names.filter(isWindowName);
+      return { untilMs, refusedAtMs, ...(windows.length ? { windows } : {}) };
+    } catch (error) {
+      if (fileError(error)) return undefined;
+      throw error;
+    }
   }
 
   return {
+    fileOf,
     outside: (runner: Runner) => outsideLimit(config, runner) ?? 0,
-    learnedUntil(
-      runner: Runner,
-      credential: string | undefined,
-      stamp: string,
-    ) {
-      try {
-        return read(fileOf(runner, credential), stamp);
-      } catch (error) {
-        if (fileError(error)) return 0;
-        throw error;
-      }
+    learned(runner: Runner, credential: string | undefined, stamp: string) {
+      return read(fileOf(runner, credential), stamp);
+    },
+    clear(runner: Runner, credential: string | undefined) {
+      removePrivate(fileOf(runner, credential));
     },
     remember(
       runner: Runner,
       credential: string | undefined,
       stamp: string,
-      untilMs: number,
-    ) {
+      next: LearnedLimit,
+    ): LearnedLimit {
       const file = fileOf(runner, credential);
-      const kept = Math.max(read(file, stamp), untilMs);
-      writePrivate(file, `${stamp}\n${kept}`);
+      const old = read(file, stamp);
+      if (old && old.refusedAtMs > next.refusedAtMs) return old;
+      const kept =
+        old && old.untilMs > next.untilMs
+          ? { untilMs: old.untilMs, refusedAtMs: next.refusedAtMs }
+          : next;
+      writePrivate(
+        file,
+        [stamp, kept.untilMs, kept.refusedAtMs, ...(kept.windows ?? [])].join(
+          "\n",
+        ),
+      );
       return kept;
     },
   };

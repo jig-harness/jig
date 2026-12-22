@@ -19,6 +19,8 @@ import {
   parseHostConfig,
   type Runner,
 } from "../../packages/dispatcher/src/host/config.ts";
+import { holdAlone } from "../../packages/dispatcher/src/host/process.ts";
+import { storedLimits } from "../../packages/dispatcher/src/host/quotas.ts";
 import {
   CLAUDE_SIGN_IN,
   openRunners,
@@ -80,6 +82,147 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     signIn: codexHome,
   };
   const claude: Runner = { ...RUNNER, name: "claude", kind: "claude" };
+
+  test.each(["codex", "claude", "antigravity", "opencode"] as const)(
+    "reconciles a learned %s refusal only with a fresh complete usage reading",
+    async (kind) => {
+      const group = kind === "antigravity" ? "gemini" : undefined;
+      const state = mkdtempSync(join(scratch, "early-reset-"));
+      const claudeSignIn = join(state, "claude.env");
+      writeFileSync(claudeSignIn, `${CLAUDE_SIGN_IN}=fixture\n`);
+      const runner: Runner = {
+        ...(kind === "codex" ? codex : claude),
+        ...(kind === "claude" ? { signIn: claudeSignIn } : {}),
+        kind,
+        model: kind === "antigravity" ? "gemini-4-neon-high" : codex.model,
+      };
+      const complete =
+        kind === "opencode"
+          ? (["short", "weekly", "monthly"] as const)
+          : (["short", "weekly"] as const);
+      const answer = join(state, "usage.json");
+      let time = nowMs;
+      const resetsAtMs = time + 7 * 86_400_000;
+      const readings = (
+        names: readonly ("short" | "weekly" | "monthly")[],
+        usedPercent: number,
+        fields: object = {},
+      ) =>
+        writeFileSync(
+          answer,
+          JSON.stringify({
+            schema: "jig-runner-limits/v1",
+            state: "ok",
+            resetsAtMs: null,
+            reason: "Usage reading",
+            windows: names.map((name) => ({
+              name,
+              group,
+              usedPercent,
+              resetsAtMs,
+            })),
+            ...fields,
+          }),
+        );
+      const options = {
+        config: {
+          harness: harness(`cat "${answer}"`),
+          runners: [runner],
+          state,
+          instance: "test",
+        },
+        unitSignIn: {
+          [CLAUDE_SIGN_IN]: "fixture",
+          JIG_ANTIGRAVITY_HOME: scratch,
+          JIG_OPENCODE_KEY_FILE: join(state, "fixture.key"),
+          JIG_OPENCODE_BASE_URL: "https://example.invalid/zen/go",
+        },
+        clock: { ...clock, now: () => time },
+        log: () => undefined,
+        changed: () => undefined,
+      };
+      const refuse = (runners: ReturnType<typeof openRunners>) =>
+        runners.learn(runner, {
+          kind: "refused",
+          code: "budget-exhausted",
+          reason: "Account is spent",
+          retryAtMs: resetsAtMs,
+        });
+      const first = openRunners(options);
+      refuse(first);
+      const restarted = openRunners(options);
+      expect(restarted.canLaunch(runner)).toBe(false);
+
+      time += 240_001;
+      readings(complete, 0, { readAtMs: nowMs - 1 });
+      await restarted.refreshBudgets(signal);
+      expect(restarted.canLaunch(runner)).toBe(false);
+
+      time += 240_001;
+      readings(["short"], 0);
+      await restarted.refreshBudgets(signal);
+      expect(restarted.canLaunch(runner)).toBe(false);
+
+      time += 240_001;
+      readings(complete, 0, { state: "unknown" });
+      await restarted.refreshBudgets(signal);
+      expect(restarted.canLaunch(runner)).toBe(false);
+
+      time += 240_001;
+      readings(complete, 100);
+      await restarted.refreshBudgets(signal);
+      expect(restarted.canLaunch(runner)).toBe(false);
+
+      time += 240_001;
+      readings(complete, 0);
+      await restarted.refreshBudgets(signal);
+      expect(restarted.canLaunch(runner)).toBe(true);
+      expect(openRunners(options).canLaunch(runner)).toBe(true);
+
+      refuse(restarted);
+      time += 2_000;
+      await restarted.refreshBudgets(signal);
+      expect(restarted.canLaunch(runner)).toBe(false);
+    },
+  );
+
+  test("clear-limit clears only the named account with the dispatcher stopped", () => {
+    const state = mkdtempSync(join(scratch, "clear-limit-"));
+    const other = { ...codex, name: "other", signIn: join(state, "other") };
+    const config = {
+      ...BASE_CONFIG,
+      state,
+      runners: [codex, other],
+    };
+    const file = join(state, "host.json");
+    writeFileSync(file, JSON.stringify(config));
+    const reset = { untilMs: nowMs + 86_400_000, refusedAtMs: nowMs };
+    const stored = storedLimits(config);
+    const credential = join(codexHome, "auth.json");
+    const otherCredential = join(other.signIn, "auth.json");
+    stored.remember(codex, credential, "stamp", reset);
+    stored.remember(other, otherCredential, "stamp", reset);
+    const clear = () =>
+      Bun.spawnSync([
+        process.execPath,
+        join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
+        "clear-limit",
+        "--config",
+        file,
+        "--runner",
+        codex.name,
+      ]);
+    {
+      using _lock = holdAlone(join(state, `${config.instance}.lock`));
+      const held = clear();
+      expectSpawnExit(held, 1);
+      expect(held.stderr.toString()).toContain("already runs");
+    }
+    expect(stored.learned(codex, credential, "stamp")).toEqual(reset);
+    expectSpawnExit(clear(), 0);
+    expect(stored.learned(codex, credential, "stamp")).toBeUndefined();
+    expect(stored.learned(other, otherCredential, "stamp")).toEqual(reset);
+  });
 
   test.each([
     [

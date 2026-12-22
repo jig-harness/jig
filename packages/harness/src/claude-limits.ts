@@ -58,7 +58,10 @@ interface Reading {
   readonly isRefused?: boolean;
 }
 
-function freshReading(file: string, atMs: number): Reading | undefined {
+function freshReading(
+  file: string,
+  atMs: number,
+): (Reading & { atMs: number }) | undefined {
   const read = readRegularSync(file, "the Claude usage cache", BODY_BYTES);
   if (!read.ok) return undefined;
   const parsed = parseJson(
@@ -71,7 +74,7 @@ function freshReading(file: string, atMs: number): Reading | undefined {
   return readAt <= atMs &&
     atMs < readAt + REUSE_MS &&
     windows.every((window) => window.resetsAtMs > atMs)
-    ? { windows }
+    ? { windows, atMs: readAt }
     : undefined;
 }
 
@@ -183,7 +186,7 @@ const pending = new Map<string, Promise<unknown>>();
 async function readUsage(
   token: string,
   fetchImpl: typeof fetch | undefined,
-): Promise<Reading> {
+): Promise<Reading & { atMs: number }> {
   const key = credentialKey(SYSTEM, token);
   const dir = join(dirname(currentLedgerPath()), "claude-usage");
   const file = entryFile(dir, key, DESTINATION);
@@ -197,7 +200,7 @@ async function readUsage(
       // kept, because its reason would be lost.
       if (!reading.isRefused)
         writeJsonFile(dir, file, { atMs, windows: reading.windows });
-      return reading;
+      return { ...reading, atMs };
     } finally {
       pending.delete(file);
     }
@@ -219,7 +222,7 @@ export async function claudeLimits(
       state: "unknown",
       reason: "no Claude subscription sign-in was supplied",
     } as const;
-  const { windows, isRefused } = await readUsage(token, fetchImpl);
+  const { windows, isRefused, atMs } = await readUsage(token, fetchImpl);
   if (isRefused)
     return {
       state: "unknown",
@@ -236,6 +239,7 @@ export async function claudeLimits(
     return {
       state: "ok",
       reason: "Claude reports usage remaining",
+      readAtMs: atMs,
       windows,
     } as const;
   const resetsAtMs = Math.max(...spent.map((window) => window.resetsAtMs));

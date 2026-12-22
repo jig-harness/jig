@@ -28,12 +28,19 @@ import {
   StillRunning,
 } from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
-import { reportLimit } from "./quotas.ts";
-import { SIGN_IN_VARS } from "./runners.ts";
+import { reportLimit, storedLimits } from "./quotas.ts";
+import { SIGN_IN_VARS, signInFile } from "./runners.ts";
 import { openSlots } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
 
-const COMMANDS = ["run", "pause", "resume", "unit", "report-limit"] as const;
+const COMMANDS = [
+  "run",
+  "pause",
+  "resume",
+  "unit",
+  "report-limit",
+  "clear-limit",
+] as const;
 type Command = (typeof COMMANDS)[number];
 
 export const isHostCommand = (
@@ -77,6 +84,13 @@ function takeSignIn(): Record<string, string> {
   return found;
 }
 
+function hostSlots(config: HostConfig) {
+  return openSlots(
+    join(config.state, `${config.instance}.attempts`),
+    join(config.state, `${config.instance}.attempt.json`),
+  );
+}
+
 /** Run the loop until the unit stops it. */
 export async function follow(
   config: HostConfig,
@@ -106,10 +120,7 @@ export async function follow(
       signIn,
       config,
       hub,
-      slots: openSlots(
-        join(config.state, `${config.instance}.attempts`),
-        join(config.state, `${config.instance}.attempt.json`),
-      ),
+      slots: hostSlots(config),
       async takeOver() {
         const { incarnation, rollout } = await lifecycle.restart();
         hub.speakAs(incarnation);
@@ -139,16 +150,49 @@ function resetOf(reset: string | undefined, nowMs: number): number | undefined {
   );
 }
 
-function report(
-  config: HostConfig,
-  options: { runner?: string; reset?: string },
-) {
-  const runner = config.runners.find(({ name }) => options.runner === name);
+function namedRunner(config: HostConfig, name?: string) {
+  const runner = config.runners.find((runner) => runner.name === name);
   if (!runner)
     throw new EnrollmentFailure(
       "invalid-arguments",
       "Name a configured runner with --runner",
     );
+  return runner;
+}
+
+function clearLimit(config: HostConfig, name?: string) {
+  const runner = namedRunner(config, name);
+  using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
+  const limits = storedLimits(config);
+  const unitSignIn = takeSignIn();
+  const credential = signInFile(runner, unitSignIn);
+  const file = limits.fileOf(runner, credential);
+  const unsettled = hostSlots(config)
+    .held()
+    .some((slot) => {
+      const held = slot.read();
+      if (held?.phase !== "launched" || !held.refused?.runner) return false;
+      const owner = config.runners.find(
+        ({ name }) => name === held.refused?.runner,
+      );
+      return (
+        owner && limits.fileOf(owner, signInFile(owner, unitSignIn)) === file
+      );
+    });
+  if (unsettled)
+    throw new EnrollmentFailure(
+      "invalid-arguments",
+      "Let the dispatcher settle the saved refusal before clearing this limit",
+    );
+  limits.clear(runner, credential);
+  log("runner-limit-cleared", { runner: runner.name });
+}
+
+function report(
+  config: HostConfig,
+  options: { runner?: string; reset?: string },
+) {
+  const runner = namedRunner(config, options.runner);
   const nowMs = clock.now();
   const reset = resetOf(options.reset, nowMs);
   const untilMs = reportLimit(config, runner, nowMs, reset);
@@ -167,6 +211,8 @@ function perform(
   switch (command) {
     case "report-limit":
       return report(config, reportOptions);
+    case "clear-limit":
+      return clearLimit(config, reportOptions.runner);
     case "run":
       if (!isInUnit())
         throw new EnrollmentFailure(
@@ -197,8 +243,11 @@ export async function host(command: Command, args: string[]) {
       args,
       options: {
         config: { type: "string" },
+        ...(command === "report-limit" || command === "clear-limit"
+          ? ({ runner: { type: "string" } } as const)
+          : {}),
         ...(command === "report-limit"
-          ? ({ runner: { type: "string" }, reset: { type: "string" } } as const)
+          ? ({ reset: { type: "string" } } as const)
           : {}),
       },
     }).values;

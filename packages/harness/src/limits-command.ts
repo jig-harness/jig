@@ -22,6 +22,8 @@ export interface Limits {
   readonly resetsAtMs?: number | undefined;
   readonly reason: string;
   readonly windows?: readonly LimitsWindow[] | undefined;
+  /** When the provider read started, if the harness can reuse readings. */
+  readonly readAtMs?: number;
   /** Set when the provider refuses to show this sign-in its usage. */
   readonly cause?: "not-permitted" | undefined;
 }
@@ -73,6 +75,7 @@ export async function limitsLine(
     resetsAtMs = null,
     reason,
     windows = [],
+    readAtMs,
     cause,
   } = await limitsOf(id, installed, env, fetchImpl);
   return JSON.stringify({
@@ -81,6 +84,7 @@ export async function limitsLine(
     resetsAtMs,
     reason,
     windows,
+    ...(readAtMs === undefined ? {} : { readAtMs }),
     ...(cause ? { cause } : {}),
   });
 }

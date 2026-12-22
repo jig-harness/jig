@@ -873,9 +873,9 @@ export function hostAttempts(
         : await answerOrHalt(session, order, refresh, halt, clock.now);
     const saved = runners.savedRefusal(runner);
     keepAnswer(ports, slot, { offer, grant }, answer, assignment.claim, saved);
+    runners.learn(runner, answer);
     const exitCode = await session.end();
     const elapsedMs = clock.now() - beganAtMs;
-    runners.learn(runner, answer);
     seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
     lease.workerEnded();

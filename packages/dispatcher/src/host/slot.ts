@@ -23,6 +23,7 @@ export interface Refused {
   /** When that runner may work again: the harness's time, or the default
    * counted from the refusal. */
   readonly retryAtMs?: number;
+  readonly refusedAtMs?: number;
   /** That runner's sign-in at the refusal. Another one may be another account,
    * of which the refusal says nothing. */
   readonly stamp?: string;

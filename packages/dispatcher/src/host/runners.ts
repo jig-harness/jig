@@ -19,7 +19,9 @@ import {
   accountDigest,
   activeWindows,
   DEFAULT_LIMIT_MS,
+  hasQuotaRoom,
   isResetTime,
+  type LearnedLimit,
   type Look,
   quotaSignIn,
   windowLimit,
@@ -92,7 +94,7 @@ const WHY: Readonly<Record<string, Skip["why"]>> = {
 };
 
 /** The file whose change signals that a failed sign-in was renewed. */
-function signInFile(
+export function signInFile(
   { kind, signIn }: Runner,
   unitSignIn: Env,
 ): string | undefined {
@@ -212,10 +214,13 @@ export function openRunners(options: RunnersOptions) {
     unitSignIn,
     log,
   });
-  const skips = new Map<Runner, Skip & { readonly stamp?: string }>();
+  const skips = new Map<
+    Runner,
+    Skip & { readonly stamp?: string; readonly learned?: LearnedLimit }
+  >();
 
   const skippedRunners = () =>
-    [...skips.values()].map(({ stamp: _, ...skip }) => skip);
+    [...skips.values()].map(({ stamp: _, learned: _limit, ...skip }) => skip);
   const tell = () => changed(skippedRunners());
 
   function rememberSkip(
@@ -224,6 +229,7 @@ export function openRunners(options: RunnersOptions) {
     reason: string,
     untilMs: number,
     stamp?: string,
+    learned?: LearnedLimit,
   ) {
     const { name } = runner;
     skips.set(runner, {
@@ -231,6 +237,7 @@ export function openRunners(options: RunnersOptions) {
       why,
       untilMs,
       ...(stamp === undefined ? {} : { stamp }),
+      ...(learned === undefined ? {} : { learned }),
     });
     const until = Temporal.Instant.fromEpochMilliseconds(untilMs).toString();
     log("runner-skipped", { runner: name, why, reason, until });
@@ -265,10 +272,14 @@ export function openRunners(options: RunnersOptions) {
       skipped.stamp === undefined ? undefined : stampOf(runner, unitSignIn);
     const isMended = stamp !== undefined && stamp !== skipped.stamp;
     if (clock.now() < skipped.untilMs && !isMended) return false;
-    skips.delete(runner);
+    back(runner);
+    return true;
+  }
+
+  function back(runner: Runner) {
+    if (!skips.delete(runner)) return;
     log("runner-back", { runner: runner.name });
     tell();
-    return true;
   }
 
   function canLaunch(runner: Runner): boolean {
@@ -277,8 +288,11 @@ export function openRunners(options: RunnersOptions) {
     const external = limits.outside(runner);
     const credential = signInFile(runner, unitSignIn);
     const stamp = stampOf(runner, unitSignIn);
-    const saved =
-      stamp === undefined ? 0 : limits.learnedUntil(runner, credential, stamp);
+    const learned =
+      stamp === undefined
+        ? undefined
+        : limits.learned(runner, credential, stamp);
+    const saved = learned?.untilMs ?? 0;
     const untilMs = Math.max(external, saved);
     if (untilMs <= clock.now()) return usable;
     if (untilMs <= (skips.get(runner)?.untilMs ?? 0)) return false;
@@ -289,6 +303,7 @@ export function openRunners(options: RunnersOptions) {
         "A run reported the account limit",
         saved,
         stamp,
+        learned,
       );
     else
       skip(
@@ -323,13 +338,21 @@ export function openRunners(options: RunnersOptions) {
     }
     try {
       const { program } = config.harness;
+      const startedAtMs = clock.now();
       const limits = { cwd, signal, timeoutMs: LOOK_MS, env };
       const said: unknown = JSON.parse(
         await runTool(program, ["limits", runner.kind], limits),
       );
       if (isLook(said)) {
         limitsFailures.delete(runner);
-        return { ...said, readAtMs: clock.now() };
+        // A harness can reuse a provider reading from before this invocation.
+        const readAtMs = said.readAtMs ?? startedAtMs;
+        return {
+          ...said,
+          readAtMs: Number.isSafeInteger(readAtMs)
+            ? Math.min(readAtMs, startedAtMs)
+            : 0,
+        };
       }
       limitsUnavailable(
         runner,
@@ -482,7 +505,16 @@ export function openRunners(options: RunnersOptions) {
     const atMs = clock.now();
     measuredAt.set(keyOf(runner), atMs);
     budgets.recordAttempt(runner, atMs);
+    const key = keyOf(runner);
+    const peers = config.runners
+      .filter((member) => keyOf(member) === key)
+      .map((member) => ({ member, stamp: stampOf(member, unitSignIn) }));
     const seen = await seeLimits(runner, env, signal);
+    if (seen && !signal.aborted)
+      for (const { member, stamp } of peers) {
+        if (stamp === stampOf(member, unitSignIn))
+          reconcileLimit(member, stamp, seen);
+      }
     if (seen?.readAtMs !== undefined)
       budgets.remember(runner, seen, seen.readAtMs);
     const why = signal.aborted ? undefined : noReadingOf(runner, seen);
@@ -495,27 +527,75 @@ export function openRunners(options: RunnersOptions) {
     return seen;
   }
 
-  function learnLimit(runner: Runner, reason: string, resetsAtMs?: number) {
+  function reconcileLimit(
+    runner: Runner,
+    stamp: string | undefined,
+    seen: Look,
+  ) {
     const nowMs = clock.now();
+    const credential = signInFile(runner, unitSignIn);
+    const skip = skips.get(runner);
+    const persisted =
+      stamp === undefined
+        ? undefined
+        : limits?.learned(runner, credential, stamp);
+    const observed = skip?.stamp === stamp ? skip?.learned : undefined;
+    const learned =
+      observed && observed.refusedAtMs > (persisted?.refusedAtMs ?? -1)
+        ? observed
+        : persisted;
+    // Even a conflicting provider reading gives the account time before the
+    // next attempt. An in-flight reading from before a new refusal cannot clear it.
+    if (
+      !learned ||
+      nowMs < learned.refusedAtMs + SHORTEST_MS ||
+      !hasQuotaRoom(runner, seen, learned, nowMs)
+    )
+      return;
+    if (persisted) limits?.clear(runner, credential);
+    if (skip?.learned) back(runner);
+    canLaunch(runner);
+  }
+
+  function learnLimit(
+    runner: Runner,
+    reason: string,
+    resetsAtMs?: number,
+    refusedAtMs = clock.now(),
+  ) {
     const stamp = stampOf(runner, unitSignIn);
     const credential = signInFile(runner, unitSignIn);
-    let untilMs = resetsAtMs ?? nowMs + UNKNOWN_MS;
-    if (!isResetTime(untilMs) || untilMs <= nowMs)
-      untilMs = nowMs + SHORTEST_MS;
-    untilMs = Math.min(untilMs, nowMs + LONGEST_MS);
+    const nowMs = clock.now();
+    let untilMs = resetsAtMs ?? refusedAtMs + UNKNOWN_MS;
+    if (!isResetTime(untilMs)) untilMs = nowMs + SHORTEST_MS;
+    untilMs = Math.min(
+      Math.max(untilMs, refusedAtMs + SHORTEST_MS),
+      nowMs + LONGEST_MS,
+    );
+    const windows =
+      resetsAtMs === undefined
+        ? []
+        : budgets.windowsAtRefusal(runner, refusedAtMs, resetsAtMs);
+    let learned: LearnedLimit = {
+      untilMs,
+      refusedAtMs,
+      ...(windows.length ? { windows } : {}),
+    };
     if (limits && stamp !== undefined) {
       try {
-        untilMs = limits.remember(runner, credential, stamp, untilMs);
+        learned = limits.remember(runner, credential, stamp, learned);
       } catch {
         log("runner-limit-not-saved", { runner: runner.name });
       }
     }
-    rememberSkip(runner, "limit", reason, untilMs, stamp);
+    rememberSkip(runner, "limit", reason, learned.untilMs, stamp, learned);
   }
 
   /** Whether to read the account when nothing starts on it. A sign-in that may
    * not read its usage is asked once, and again when its file changes. */
   function canRefreshBudget(runner: Runner): boolean {
+    if (runner.kind === "opencode")
+      return skips.get(runner)?.learned !== undefined;
     if (!canTrackBudget(runner)) return false;
     if (
       runner.quotaSource ||
@@ -563,11 +643,13 @@ export function openRunners(options: RunnersOptions) {
       const { code, reason, retryAtMs } = said;
       if (!WHY[code]) return { code, reason };
       const stamp = stampOf(runner, unitSignIn);
+      const refusedAtMs = clock.now();
       return {
         code,
         reason,
         runner: runner.name,
-        retryAtMs: retryAtMs ?? clock.now() + UNKNOWN_MS,
+        refusedAtMs,
+        retryAtMs: retryAtMs ?? refusedAtMs + UNKNOWN_MS,
         ...(stamp === undefined ? {} : { stamp }),
       };
     };
@@ -575,11 +657,13 @@ export function openRunners(options: RunnersOptions) {
   /** Restore what a saved refusal said, before a restarted host releases it.
    * One that is over, or not known to be of the current sign-in, says nothing. */
   function learnSaved(saved: Refused) {
-    const { runner: name, code, reason, retryAtMs, stamp } = saved;
+    const { runner: name, code, reason, retryAtMs, stamp, refusedAtMs } = saved;
     const runner = config.runners.find((each) => each.name === name);
     if (!runner || retryAtMs === undefined || retryAtMs <= clock.now()) return;
     if (stamp === undefined || stamp !== stampOf(runner, unitSignIn)) return;
-    learn(runner, { kind: "refused", code, reason, retryAtMs });
+    if (isResetTime(refusedAtMs ?? 0) && WHY[code] === "limit")
+      learnLimit(runner, reason, retryAtMs, refusedAtMs);
+    else learn(runner, { kind: "refused", code, reason, retryAtMs });
   }
 
   return {

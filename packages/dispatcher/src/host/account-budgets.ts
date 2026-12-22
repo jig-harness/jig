@@ -366,6 +366,18 @@ export function accountBudgets(
       return true;
     },
 
+    windowsAtRefusal(runner: Runner, refusedAtMs: number, resetsAtMs: number) {
+      const read = reads.get(keyOf(runner));
+      if (read?.atMs == null || read.atMs > refusedAtMs) return [];
+      return read.windows
+        .filter(
+          (window) =>
+            window.group === quotaGroup(runner) &&
+            window.resetsAtMs === resetsAtMs,
+        )
+        .map(({ name }) => name);
+    },
+
     lastAttemptAt(runner: Runner, nowMs: number): number | undefined {
       if (!canTrackBudget(runner)) return undefined;
       const attemptedAtMs = reads.get(keyOf(runner))?.attemptedAtMs;
