@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.15"
-last_updated: 2026-12-21
+version: "1.16"
+last_updated: 2026-12-22
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -454,6 +454,16 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-22 · The hub takes the answer to a hosted agent's question (v1.16)
+
+Touches the rules of v1.10 and v1.11 that keep people's decisions, and answering
+parked decisions, on the person's own path. One answer goes to the hub instead:
+the answer to a question that a hosted agent returned as the result of its
+attempt ([ADR-0036](ADR-0036-an-agent-asks-through-a-question-result-and-the-hub-takes-the-answer.md)).
+An answer to a decision that a drive parked, merging and `jig send` stay where
+they were. The hub still writes nothing to the forge or the tracker as the
+person.
 
 ### 2026-12-21 · The dashboard keeps its last list on the device (v1.15)
 
