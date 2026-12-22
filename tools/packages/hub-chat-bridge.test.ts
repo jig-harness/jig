@@ -20,7 +20,7 @@ import {
 } from "../../packages/hub/src/core/viewer/ports.ts";
 import { createWorkRequests } from "../../packages/hub/src/core/viewer/work-requests.ts";
 import { initial } from "../design/hub-storage-recovery-fixture.ts";
-import { openFixture } from "./hub-viewer-fixture.ts";
+import { openFixture, send } from "./hub-viewer-fixture.ts";
 
 const now = 1_800_000_000_000;
 const team = "T0123456789";
@@ -225,11 +225,31 @@ test("a press gets the refusals of a viewer command and the same limits on its e
       await press("alice", "elsewhere", { ...stop, workId: "work-order" }),
     ).toMatchObject({ code: "not-found" });
     expect(fx.entries).toHaveLength(3);
+    // A press names no hold, so it lifts one only when it is the last.
+    expect(
+      await press("alice", "several", onWork("work.release")),
+    ).toMatchObject({ code: "work-stopped" });
+    const holds = fx.db
+      .query<{ holdId: string }, []>(
+        "SELECT request_id AS holdId FROM control_request WHERE action IN ('hold','stop')",
+      )
+      .all();
+    for (const { holdId } of holds.slice(1))
+      expect(
+        (
+          await send(fx.handler(), "release", {
+            workId: "work-7",
+            expectedEvidenceRevision: 42,
+            idempotencyKey: holdId,
+            holdId,
+          })
+        ).status,
+      ).toBe(200);
     const released = await press("alice", "free", onWork("work.release"));
     expect(released.reply).toContain("may not start at once");
     const retried = await press("alice", "again", onWork("work.retry"));
     expect(retried.reply).toContain("may not start at once");
-    expect(fx.entries).toHaveLength(5);
+    expect(fx.entries).toHaveLength(7);
   } finally {
     fx.close();
   }

@@ -295,6 +295,9 @@ export const viewerPart2 = {
             "common.schema.json#/$defs/posSeq",
           ),
           idempotencyKey: Type.Ref("common.schema.json#/$defs/subjectId"),
+          holdId: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/subjectId"),
+          ),
           reason: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
         },
         { additionalProperties: false },

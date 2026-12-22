@@ -5,6 +5,7 @@ import { type ContractDocument, merge } from "../portable.ts";
 import { viewerPart1 } from "./viewer-1.ts";
 import { viewerPart2 } from "./viewer-2.ts";
 import { viewerPart3 } from "./viewer-3.ts";
+import { viewerHoldParts } from "./viewer-holds.ts";
 import { viewerRoundParts } from "./viewer-rounds.ts";
 
 export const viewer: ContractDocument = {
@@ -15,6 +16,7 @@ export const viewer: ContractDocument = {
   definitions: merge([
     viewerPart1,
     viewerRoundParts,
+    viewerHoldParts,
     viewerPart2,
     viewerPart3,
     viewerPublication,

@@ -59,7 +59,7 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-VIEW-08` | `feed.thread.get` | R | Thread ID, revision and grant | Read retained thread event |
 | `OP-VIEW-09` | `work.retry` | K | Work evidence, controls and remaining budget | Work retry request and budget accounting, schedule once |
 | `OP-VIEW-10` | `work.hold` | K | Scope and revision | Work hold, invalidate eligibility and notify |
-| `OP-VIEW-11` | `work.release` | K | Matching control and actor class | Work release and reevaluate, service cannot lift human stop |
+| `OP-VIEW-11` | `work.release` | K | Matching control and actor class | Work release of the one named or only control and reevaluate, service cannot lift human stop |
 | `OP-VIEW-12` | `work.stop` | K | Attempt, drive or stage and authority | Work stop and invalidate offers, preserve admitted effects |
 | `OP-VIEW-13` | `request.show` | R | Request ID, actor and scope | Return current control disposition |
 | `OP-VIEW-14` | `browser.personal.write` | A | Browser credential and target at source | One direct send attempt, resolve uncertainty at source, no hub credential or write |

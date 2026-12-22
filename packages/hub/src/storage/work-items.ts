@@ -33,6 +33,7 @@ import type {
   SourceItemView,
   SourceLink,
 } from "./source-model.ts";
+import { type WorkHold, workHolds } from "./controls-in-force.ts";
 import { blockingControls } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -82,6 +83,9 @@ export interface WorkItem {
   readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  /** Those of them that a release of this work can lift. Absent while nothing
+   * blocks the work, and empty when only a related control does. */
+  readonly holds?: readonly WorkHold[];
   /** The hold label currently present on an open issue, if any. */
   readonly holdLabel?: string;
   /** True when the repository's `.config/jig.yaml` hold policy was observed invalid. */
@@ -455,7 +459,11 @@ export function workItemOperations(db: Queries, now: () => number) {
       !records.published(workId) &&
       !records.controlled(workId) &&
       !records.controlled(target);
-    return isIdle ? [] : blockingControls(db, workId, target, nowMs);
+    const controls = isIdle ? [] : blockingControls(db, workId, target, nowMs);
+    return {
+      controls,
+      ...(controls.length ? { holds: workHolds(db, workId, nowMs) } : {}),
+    };
   }
 
   const repairOf = (
@@ -505,7 +513,7 @@ export function workItemOperations(db: Queries, now: () => number) {
             newest?.attempt.terminal === null,
           )
         : {}),
-      controls: controlsOf(workId, target, nowMs, records),
+      ...controlsOf(workId, target, nowMs, records),
       ...issueHold(item, sourceOpen, records),
     };
   }

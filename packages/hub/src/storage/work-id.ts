@@ -82,6 +82,31 @@ export function inboxSubjectId(prefix: string, key: string): string {
   return `${prefix}:${digest}`;
 }
 
+/** The Inbox item of a result that waits for a person's approval. */
+export const publicationInboxId = (approvalId: string): string =>
+  inboxSubjectId("publication", approvalId);
+
+/** The Inbox item of a pull request that is ready to merge at this head. */
+export function mergeReadyInboxId(
+  pullId: string,
+  item: {
+    readonly headSha: string | null;
+    readonly evidenceRevision: number;
+  },
+): string {
+  const ref = item.headSha ?? String(item.evidenceRevision);
+  return inboxSubjectId("merge-ready", `${pullId}:${ref}`);
+}
+
+/** The name a viewer reads and releases a hold or stop by: its request ID, or
+ * a digest of one that an administrator wrote in another form. */
+export function holdIdOf(requestId: string): string {
+  if (requestId.length <= MAX_LENGTH && SUBJECT_ID.test(requestId))
+    return requestId;
+  const digest = createHash("sha256").update(requestId).digest("hex");
+  return `hold:${digest.slice(0, 32)}`;
+}
+
 export function retryInboxId(workId: string, attempt: number): string {
   const category = workId.startsWith("pull:") ? "followup" : "exhausted";
   return inboxSubjectId(category, `${workId}:${attempt}`);

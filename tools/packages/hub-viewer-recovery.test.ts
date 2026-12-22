@@ -524,19 +524,23 @@ test("a restore brings back a release of a person's and an administrator's contr
     await fx
       .hub()
       .recordWorkControl({ ...adminHold("admin"), target: "work-7" });
-    expect((await send(fetch, "stop", stop)).status).toBe(200);
-    const released = await send(fetch, "release", {
-      workId: "work-7",
-      expectedEvidenceRevision: 42,
-      idempotencyKey: "release-1",
-    });
-    expect(released.status).toBe(200);
+    const stopped = await send(fetch, "stop", stop);
+    expect(stopped.status).toBe(200);
+    for (const holdId of ["admin", stopped.body.payload.requestId]) {
+      const released = await send(fetch, "release", {
+        workId: "work-7",
+        expectedEvidenceRevision: 42,
+        idempotencyKey: `release-${holdId}`,
+        holdId,
+      });
+      expect(released.status).toBe(200);
+    }
     const rows = (db: Database) =>
       ["control_request", "work_order", "replay"].map((table) =>
         db.query(`SELECT * FROM ${table} ORDER BY 1,2,3`).all(),
       );
     const live = rows(fx.db);
-    expect(live[0]).toHaveLength(3);
+    expect(live[0]).toHaveLength(4);
     await fx.reopen("restore", backup);
     using restored = new Database(backup, { readonly: true });
     expect(rows(restored)).toEqual(live);

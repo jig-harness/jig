@@ -73,6 +73,16 @@ function failure(code: StorageRefusal): ViewerFailure {
         "budget-exhausted",
         "The Hub itself decides on the repair rounds of a pull request.",
       );
+    case "hold-ended":
+      return refuse(
+        "stale-revision",
+        "This hold or stop is not in force any more. Read the work again.",
+      );
+    case "several-holds":
+      return refuse(
+        "work-stopped",
+        "Several holds or stops are in force. Choose the one to release.",
+      );
     case "work-held":
       return refuse("work-stopped", "The work is held or stopped.");
     case "busy":

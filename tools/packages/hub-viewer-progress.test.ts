@@ -609,9 +609,12 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
         ...payload,
       }),
     );
-  expect((await send("hold", { expectedEvidenceRevision: 1 })).status).toBe(
-    200,
-  );
+  const requestOf = async (answer: ReturnType<typeof send>) => {
+    const { status, payload } = await answer;
+    expect(status).toBe(200);
+    return (payload as unknown as { requestId: string }).requestId;
+  };
+  const held = await requestOf(send("hold", { expectedEvidenceRevision: 1 }));
   expect(await alice.changed()).toMatchObject({
     state: "running",
     blockerKinds: ["hold"],
@@ -619,7 +622,7 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
       "Asked to hold. The host has not confirmed it yet.",
     ),
   });
-  expect((await send("stop", { scope: "attempt" })).status).toBe(200);
+  const stopped = await requestOf(send("stop", { scope: "attempt" }));
   const asked = {
     state: "running",
     blockerKinds: ["stopped", "hold"],
@@ -640,9 +643,14 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
     reason:
       "Stopped until a person releases it. On hold. Attempt 1 ended: aborted. No attempts remain.",
   });
-  expect((await send("release", { expectedEvidenceRevision: 1 })).status).toBe(
-    200,
-  );
+  for (const holdId of [stopped, held])
+    await requestOf(
+      send("release", {
+        expectedEvidenceRevision: 1,
+        idempotencyKey: holdId,
+        holdId,
+      }),
+    );
   expect(await alice.changed()).not.toHaveProperty("blockerKinds");
 });
 
