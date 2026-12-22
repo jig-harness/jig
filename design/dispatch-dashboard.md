@@ -22,7 +22,7 @@ for the person to confirm. A host serves the page read-only on its loopback
 address, a laptop serves it to any browser, and Orca, where a person uses it,
 opens it in its own browser. A dashboard that names the person's
 [hub](../GLOSSARY.md), the optional shared control plane
-([control-plane.md](control-plane.md), item 49), shows every host the hub
+([control-plane.md](control-plane.md)), shows every host the hub
 serves behind a shared host filter. The page talks to its own server through
 one protocol, and a dashboard reads the hub through a second, the source feed.
 
@@ -1698,7 +1698,7 @@ repository's `.config/jig.yaml`, on unless set to `false`. The capability
 
 The [hub](../GLOSSARY.md), the [shared control plane](../GLOSSARY.md) for
 many dispatchers, has a design of its own
-([control-plane.md](control-plane.md), item 49). Standalone Dispatch and the
+([control-plane.md](control-plane.md)). Standalone Dispatch and the
 hub share the same Relay interface (**Work**, **Merge**, **Inbox** and
 **Health**): for the dashboard the hub is one more source serving the source
 feed of every enrolled host, and the host selector filters across them without

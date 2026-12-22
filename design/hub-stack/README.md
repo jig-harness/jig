@@ -8,7 +8,7 @@ format, storage and browser choices in the [hosted hub](../hosted-hub.md).
 
 Use these findings for the shared contracts in the
 [build order](../hosted-hub.md#build-order). They apply to the proposed
-cutover for [plan items 33, 42 and 49](../plan.md). The experiments add
+cutover for [the hub](../control-plane.md) (retired plan item 49), the retired standalone dispatcher (retired plan item 33) and [plan item 42](../plan.md). The experiments add
 no dependencies to installed products. Re-run them with the versions
 selected for implementation.
 

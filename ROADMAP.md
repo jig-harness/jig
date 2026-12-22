@@ -132,7 +132,7 @@ which review threads wait on a person rather than a bot. A pull request held
 back from CI on purpose reads held, never failing. A pickup shows its
 progress before its pull request exists. The dashboard reads the records the line
 keeps and stores no copy of them. On a machine, the dashboard only reads. A laptop serves the page to any browser, and shows every
-machine when the team runs [the hub](#49-jig-with-a-hub-the-work-runs-by-itself). Every view works without Orca. A team that uses
+machine when the team runs [the hub](GLOSSARY.md#hub). Every view works without Orca. A team that uses
 Orca opens the dashboard in Orca's own browser. A phone reaches a machine's page
 through a front on a private network. Phone access is required, with read-only
 views, visible copy controls and links to pull requests and issues. Tailscale
@@ -188,12 +188,11 @@ metered use.
 
 ## Next
 
-Next comes delegated merge. Then come what lets a second team adopt Jig: Jig
-with a hub, for a team on one machine or many, and a reference reviewer for
-pull requests. Then come work that arrives complete and the features for
-teams, after which the hub brings the line to a team's chat. Then
-come reviews that catch what checks cannot, practices the modules and skills
-lack, measurement and tooling for the developer machine.
+Next comes delegated merge. Then comes what lets a second team adopt Jig: a
+reference reviewer for pull requests. Then come work that arrives complete
+and the features for teams, after which the hub brings the line to a team's
+chat. Then come reviews that catch what checks cannot, practices the modules
+and skills lack, measurement and tooling for the developer machine.
 
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
@@ -211,35 +210,6 @@ Jig drives a pull request through review, but it writes no review itself. A team
 The reviewer lives in its own repository, planned as jig-harness/ai-review under Apache-2.0, so it releases on its own schedule. It first runs as a GitHub Action in the team's own CI. The team keeps the model key as a repository secret and chooses an OpenAI-compatible or Anthropic endpoint. A service form that watches many repositories follows. Until the reviewer is published, the [module's mappings](modules/M7-pr-lifecycle-review/mappings.md) list the reviewers a team can add today, which of them need a model key, and what each posts.
 
 Done when a repository that uses Jig and has no reviewer of its own adds the published Action with its own key, and a drive converges on its reviews. The cost per pull request and the rates of accepted and rejected findings are published against the reviewer's Codex engine.
-
-### 49. Jig with a hub: the work runs by itself
-
-Jig comes in two steps. In your session, on a repository no hub manages, a
-person starts the skills, and no server runs. With a hub, a server the team
-runs, Jig runs the work by itself, on one machine or many. The simplest
-setup runs the hub and one machine's agents together, and a team adds
-machines as it grows. One hub can serve many teams. Each machine keeps its
-own accounts and credentials.
-
-Two settings shape that step, and neither is a level above the other. The
-hub runs on a person's machine or on a team's server. For each source, it
-hears of a change at once, through [webhooks](GLOSSARY.md), or by looking
-on a schedule, and it checks for anything it missed. A private hub can take
-webhooks too. The hub shows what needs attention and offers work to machines
-with room to run it.
-
-The new hub that schedules work is on `main`, and it has no public release.
-The published release is v0.442.6, from the line before this hub. Its timer
-program schedules on one machine, and its optional service does not schedule
-work. Moving from it to the hub requires a planned outage. If the hub
-goes offline, it can grant no new permission to start work or publish
-changes. The team must account for writes already approved.
-
-Next, the [agent plugin](design/hosted-hub.md#what-each-installation-includes)
-carries only the extensions each agent tool needs, and the tools on one
-machine share one installed `jig` program. The hub and its dashboard then
-ship updates apart from the agent tools. The hub starts with embedded
-SQLite, and PostgreSQL comes first after the switch.
 
 ### 62. Event-driven reactive remediation
 

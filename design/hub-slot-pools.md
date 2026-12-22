@@ -7,7 +7,7 @@ from dispatch. An operator should be able to set the limit once, let either
 machine use spare capacity and see why a launch waits.
 
 This is a post-cutover extension proposal extending
-[plan item 49](plan.md#49-the-hub-a-shared-control-plane-for-many-dispatchers)
+[the hub](control-plane.md) (retired plan item 49)
 after [the hub's second wave](control-plane.md#second-wave-claims-owner-leases-and-silent-host-notice).
 It needs the [draft amendment below](#draft-amendment-to-adr-0016).
 No setting here is enabled today.
