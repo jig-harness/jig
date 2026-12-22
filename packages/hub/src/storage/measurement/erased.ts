@@ -88,3 +88,21 @@ export const purgedSince = (tx: Queries, sinceMs: number) =>
   tx.all(
     sql`SELECT 1 FROM applied_purge WHERE ${MEASUREMENT_PURGE} AND through_rev>${sinceMs} LIMIT 1`,
   ).length > 0;
+
+/** A feed position holds the erasures that were already visible at that point. */
+export function measurementPurgeStamp(
+  tx: Queries,
+  repositoryIds: readonly string[],
+): string | undefined {
+  if (!repositoryIds.length) return undefined;
+  const visible = new Set(repositoryIds);
+  const purges = tx
+    .all<{ object_id: string; through_ms: string }>(
+      sql`SELECT object_id,CAST(through_rev AS TEXT) AS through_ms FROM applied_purge
+      WHERE ${MEASUREMENT_PURGE} ORDER BY object_id`,
+    )
+    .filter(({ object_id }) =>
+      purgeNames(object_id).some((name) => visible.has(name)),
+    );
+  return purges.length ? digestOf(purges) : undefined;
+}

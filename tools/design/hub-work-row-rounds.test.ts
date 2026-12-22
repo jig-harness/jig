@@ -205,6 +205,42 @@ test("a row carries its rounds, tells zero from unread, and changes when a round
   expect(await roundsOf(hub, workId)).toEqual(after);
 });
 
+test("a burst coalesces by row and stays off a feed that did not ask for rounds", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await opened(scratch);
+  const startedAtMs = scratch.clock.now() + HOUR;
+  const headSha = sha("1");
+  for (const number of [7, 8])
+    await commitForge(hub, WIDGETS, number, startedAtMs, { headSha });
+  const { cursor } = await rowsOf(hub, pullId(7));
+  const changes = (headers: Record<string, string>, waitMs = 0) =>
+    read<ViewerBatchReply["payload"]>(
+      hub,
+      "/feed/changes",
+      "viewer.changes",
+      { cursor, waitMs },
+      headers,
+    );
+  const pending = changes(asking, 1_000);
+  for (let page = 0; page < 12; page++) {
+    await commitReview(
+      hub,
+      WIDGETS,
+      {
+        prNumber: 7 + (page % 2),
+        headSha,
+        observedAtMs: startedAtMs + 1_000 + page,
+      },
+      [],
+    );
+  }
+  expect((await pending).updates.map(({ workId }) => workId).sort()).toEqual([
+    pullId(7),
+    pullId(8),
+  ]);
+  expect((await changes(asAlice)).updates).toEqual([]);
+});
+
 test("a row shows the newest twenty rounds, and counts and adds up all of them", async () => {
   using scratch = enrollmentScratch();
   const base = scratch.clock.now();
@@ -289,8 +325,18 @@ test("rounds whose evidence was erased are withdrawn, not unread", async () => {
   const base = scratch.clock.now();
   await using hub = await opened(scratch);
   await threeRounds(hub, 7, base);
+  const { rows, cursor } = await rowsOf(hub, pullId(7));
+  expect(rows[0]?.reviewRounds?.comments).toBe(2);
   scratch.advance(DAY);
   expect(await hub.hub.purgeMeasurements(WIDGETS)).toMatchObject({ ok: true });
+  const batch = await read<ViewerBatchReply["payload"]>(
+    hub,
+    "/feed/changes",
+    "viewer.changes",
+    { cursor },
+    asking,
+  );
+  expect(batch.scopeInvalidation).toEqual({ reason: "scope-changed" });
   const rounds = await roundsOf(hub, pullId(7));
   const chart = await chartOf(hub, pullId(7));
   expect(rounds?.newComments).toEqual(chart as never);

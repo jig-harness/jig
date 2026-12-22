@@ -9,6 +9,7 @@ import type {
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
 import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
+import { createSystemClock } from "../adapters/system-clock.ts";
 import { readsFleet } from "../adapters/viewer/host-capacity.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
@@ -39,6 +40,10 @@ export interface FeedReadOptions {
     | undefined;
   readonly repoIcons?: Pick<RepoIconStore, "iconsFor" | "onChange"> | undefined;
 }
+
+/** Collect a burst of review pages into one change batch per open poll. */
+const ROUND_BATCH_MS = 500;
+const clock = createSystemClock();
 
 type Route = "viewer.changes" | "viewer.snapshot" | "host.capacity";
 
@@ -136,7 +141,7 @@ export function feedReads({
     payload: ViewerChangesRequest["payload"],
     access: ViewerAccess,
     allowIcons: boolean,
-    signal: AbortSignal,
+    { signal, workRounds }: HubRequest,
   ): Promise<void> {
     const { waitMs = 0 } = payload;
     if (waitMs === 0) return;
@@ -152,11 +157,21 @@ export function feedReads({
     const unsubscribeIcons = allowIcons ? repoIcons?.onChange(wake) : undefined;
     over.addEventListener("abort", wake, { once: true });
     try {
-      let since: ReturnType<typeof feed.quietSince>;
+      let since: Exclude<ReturnType<typeof feed.quietSince>, "review-rounds">;
       while (!over.aborted && viewers.verifyAccess(access).ok) {
         woken = Promise.withResolvers<void>();
-        since = feed.quietSince(payload, access, since, allowIcons);
-        if (!since) return;
+        const next = feed.quietSince(
+          payload,
+          { ...access, workRounds },
+          since,
+          allowIcons,
+        );
+        if (next === "review-rounds") {
+          await clock.sleep(ROUND_BATCH_MS, over);
+          return;
+        }
+        if (!next) return;
+        since = next;
         await woken.promise;
       }
     } finally {
@@ -215,9 +230,15 @@ export function feedReads({
         try {
           const message = request.message as ViewerChangesRequest;
           const { payload } = message;
-          await settled(payload, access, allowIcons, request.signal);
+          await settled(payload, access, allowIcons, request);
           const reader = await current(access, request.signal);
-          const batch = viewerValue(feed.changes(payload, reader, allowIcons));
+          const batch = viewerValue(
+            feed.changes(
+              payload,
+              { ...reader, workRounds: request.workRounds },
+              allowIcons,
+            ),
+          );
           const updates = rounds(request, reader, batch.updates);
           return answer("viewer.batch", message, { ...batch, updates }, reader);
         } finally {

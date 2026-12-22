@@ -132,11 +132,9 @@ test("a line whose rounds are all unread keeps the figures the row has", () => {
     openThreads: "absent",
   } satisfies Rounds;
   const row = { ...ready, commentCount: 5, unresolvedThreadCount: 1 };
-  expect(cell({ ...row, reviewRounds: unread }, "rounds")).toBe(
-    "2 rounds. 5 comments · 1 open",
-  );
-  // An older Hub sends no rounds at all.
-  expect(cell(row, "rounds")).toBe("5 comments1 open");
+  const withoutReviewPages = { ...row, reviewRounds: unread };
+  expect(cell(withoutReviewPages, "rounds")).toBe(cell(row, "rounds"));
+  expect(line(withoutReviewPages).querySelector(".round-spark")).toBeNull();
 });
 
 test("a line leads to both the pull request and its issue", () => {

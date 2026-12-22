@@ -89,26 +89,14 @@ function plainCell({
   );
 }
 
-function figures(rounds: Rounds, row: ViewerRowUpdate): HTMLElement {
-  const { newComments, openThreads } = rounds;
-  if (newComments.some((count) => count !== "absent"))
-    return h(
-      "small",
-      typeof openThreads === "number" && openThreads > 0 ? "waiting" : "",
-      `${total(rounds)} · ${open(rounds)}`,
-    );
-  const { commentCount, unresolvedThreadCount: threads } = row;
-  return h(
-    "small",
-    threads ? "waiting" : "",
-    `${commentCount === undefined ? "Unread" : counted(commentCount)} · ${threads ?? "?"} open`,
-  );
+export function hasRoundFacts(rounds: Rounds | undefined): rounds is Rounds {
+  return rounds !== undefined && rounds.comments !== "absent";
 }
 
 export function roundsCell(row: ViewerRowUpdate): HTMLElement {
   const { reviewRounds: rounds } = row;
-  if (!rounds) return plainCell(row);
-  const { count, keptFromMs } = rounds;
+  if (!hasRoundFacts(rounds)) return plainCell(row);
+  const { count, keptFromMs, openThreads } = rounds;
   return h(
     "span",
     "record-rounds",
@@ -116,6 +104,10 @@ export function roundsCell(row: ViewerRowUpdate): HTMLElement {
     `${count}${keptFromMs === undefined ? "" : "+"}`,
     h("span", "sr-only", count === 1 ? " round. " : " rounds. "),
     spark(rounds),
-    figures(rounds, row),
+    h(
+      "small",
+      typeof openThreads === "number" && openThreads > 0 ? "waiting" : "",
+      `${total(rounds)} · ${open(rounds)}`,
+    ),
   );
 }

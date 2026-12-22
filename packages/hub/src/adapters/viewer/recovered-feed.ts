@@ -25,13 +25,12 @@ import {
   type ViewerAccess,
   type ViewerResult,
 } from "../../core/viewer/ports.ts";
-import {
-  type FeedPosition,
-  HubStorageError,
-  type RecoveredHubStorage,
-  type SnapshotKey,
-  type SnapshotRow,
-  type WorkItem,
+import type {
+  FeedPosition,
+  RecoveredHubStorage,
+  SnapshotKey,
+  SnapshotRow,
+  WorkItem,
 } from "../../storage/index.ts";
 import { accountHealth } from "./account-budgets.ts";
 import { createHostCapacity, type FleetOptions } from "./host-capacity.ts";
@@ -52,8 +51,9 @@ import {
   inboxStampOf,
   type InboxStorage,
 } from "./inbox-items.ts";
-import { type BoundRepository, workRows } from "./work-rows.ts";
+import { type BoundRepository, storedRow, workRows } from "./work-rows.ts";
 
+type FeedAccess = ViewerAccess & { readonly workRounds?: boolean | undefined };
 type View = ViewerSnapshotRequest["payload"]["views"][number];
 type Unstamped<T> = Omit<
   T,
@@ -70,6 +70,7 @@ export interface RecoveredFeedOptions {
     | "openWorkItems"
     | "linkedItems"
     | "feedPosition"
+    | "feedPurgeChanged"
     | "feedChanges"
     | "workLeftSince"
     | "keepSnapshot"
@@ -157,15 +158,6 @@ interface HeldBatch {
 }
 
 type Delta = { readonly row: ViewerRowUpdate } | { readonly gone: string };
-
-/** A row as it was copied. The server checks the whole reply once more. */
-function storedRow(body: string): ViewerRowUpdate {
-  const row: unknown = JSON.parse(body);
-  const isRow = (value: unknown): value is ViewerRowUpdate =>
-    typeof value === "object" && value !== null && "workId" in value;
-  if (isRow(row)) return row;
-  throw new HubStorageError("invalid-database", "invalid stored snapshot row");
-}
 
 /** The newest change first, then the work ID, so that no two rows tie. */
 const sortOf = ({ updatedAtMs }: ViewerRowUpdate) =>
@@ -360,7 +352,7 @@ export function createRecoveredFeed({
    * because the read does not wait for anything. */
   function build(access: ViewerAccess, query: Query) {
     const nowMs = now();
-    const position = storage.feedPosition(nowMs);
+    const position = storage.feedPosition(nowMs, visible(access));
     const inbox = inboxFor(access, query, nowMs);
     const inboxStamp = watchesInbox(query.views)
       ? inboxStampOf(inbox.items)
@@ -761,17 +753,24 @@ export function createRecoveredFeed({
 
   /** What a reader of this query is told since a position, or undefined when a
    * new snapshot has to take its place. */
-  function read(query: Query, since: FeedPosition, access: ViewerAccess) {
+  function read(query: Query, since: FeedPosition, access: FeedAccess) {
     const nowMs = now();
-    const changes = storage.feedChanges(since, nowMs, visible(access));
+    const repoIds = visible(access);
+    const changes = storage.feedChanges(
+      since,
+      nowMs,
+      repoIds,
+      access.workRounds,
+    );
     if (!changes) return undefined;
     const repositoryIds = within(access, query);
     const deltas = [...changes.work]
       .map((entry) => deltaOf(access, query, repositoryIds, entry, nowMs))
       .filter((delta) => delta !== undefined);
+    const { position, roundsOnly } = changes;
     return deltas.length > MAX_CHANGES
       ? undefined
-      : { nowMs, position: changes.position, deltas };
+      : { nowMs, position, deltas, roundsOnly };
   }
 
   function inboxDiff(
@@ -814,7 +813,7 @@ export function createRecoveredFeed({
   function changesFrom(
     cursor: FeedCursor,
     sent: string,
-    access: ViewerAccess,
+    access: FeedAccess,
     allowIcons: boolean,
   ) {
     const { owner, query, streamSeq } = cursor;
@@ -957,23 +956,26 @@ export function createRecoveredFeed({
      * `since`, or undefined once `changes` has an answer. */
     quietSince(
       { cursor: sent, batchId }: ViewerChangesRequest["payload"],
-      access: ViewerAccess,
+      access: FeedAccess,
       since?: FeedPosition,
       allowIcons = true,
-    ): FeedPosition | undefined {
+    ): FeedPosition | "review-rounds" | undefined {
       const cursor = opened<FeedCursor>("viewer.changes", sent);
       if (!cursor || batchId !== undefined || !follows(cursor.owner, access))
         return undefined;
+      if (storage.feedPurgeChanged(cursor.position, visible(access)))
+        return undefined;
       if (metaChanged(cursor, access, allowIcons)) return undefined;
       const found = read(cursor.query, since ?? cursor.position, access);
-      return found?.deltas.length === 0 ? found.position : undefined;
+      if (found?.deltas.length === 0) return found.position;
+      return found?.roundsOnly ? "review-rounds" : undefined;
     },
 
     /** What changed since the cursor, read without waiting. With nothing new
      * the batch is empty and its cursor is further on. */
     changes(
       payload: ViewerChangesRequest["payload"],
-      access: ViewerAccess,
+      access: FeedAccess,
       allowIcons = true,
     ): ViewerResult<Batch> {
       const { cursor: sent, batchId, partIndex } = payload;
@@ -987,6 +989,8 @@ export function createRecoveredFeed({
         return succeed(reset("grant-narrowed", cursor.streamSeq));
       if (cursor.owner.epoch !== owner.epoch)
         return succeed(reset("cursor-expired", cursor.streamSeq));
+      if (storage.feedPurgeChanged(cursor.position, visible(access)))
+        return succeed(reset("scope-changed", cursor.streamSeq));
       return batchId === undefined
         ? succeed(changesFrom(cursor, sent, access, allowIcons))
         : heldPart(payload, access);
