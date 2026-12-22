@@ -1,6 +1,6 @@
 // Scope: a page open on kept data empties at once when the person signs out in
 // another tab of the same browser, before the Hub has answered it.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { endKeeping } from "../device-keep.ts";
 import type { ViewKeep } from "../kept-start.ts";
@@ -139,3 +139,32 @@ for (const [page, address, secret] of [
       unmount();
     }
   });
+
+test("a device that wakes does not bring back a page signed out elsewhere", async () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  let asked = 0;
+  const viewer = new LiveViewer(
+    fixture((_message, signal) => {
+      asked += 1;
+      return pending(signal);
+    }),
+  );
+  const unmount = mountRelay(root, viewer);
+  try {
+    await until(() => asked === 1);
+    signOutInAnotherTab();
+    // The page's next look at the clock, a second later, sees a sleep.
+    setSystemTime(Date.now() + 60_000);
+    await Bun.sleep(1_200);
+    expect(asked).toBe(1);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await until(() => asked === 2);
+    // Somebody is back, so a sleep counts as any other again.
+    setSystemTime(Date.now() + 60_000);
+    await until(() => asked === 3, 1_500);
+  } finally {
+    setSystemTime();
+    unmount();
+  }
+});

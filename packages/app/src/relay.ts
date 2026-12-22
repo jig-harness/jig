@@ -541,7 +541,10 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   );
   for (const query of [narrow, ...ownPage.values()])
     query.addEventListener("change", paint, { signal });
+  /** Signed out in another tab, and nobody has come back to this one yet. */
+  let left = false;
   const syncConnection = () => {
+    left = false;
     vault.check();
     viewer.setActive(
       navigator.onLine && document.visibilityState === "visible",
@@ -570,6 +573,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       if (!endedBy(event.key)) return;
       // Nothing of the person stays here. The gateway may take their session a
       // while longer, so the Hub is asked again only once somebody comes back.
+      left = true;
       viewer.setActive(false);
       viewer.reauthenticate();
       void viewer.forgetDevice(true).catch(() => undefined);
@@ -578,6 +582,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   );
   document.addEventListener("visibilitychange", syncConnection, { signal });
   onWake(() => {
+    // A device that wakes is not yet a person who comes back.
+    if (left) return;
     viewer.setActive(false);
     syncConnection();
   }, signal);
