@@ -42,8 +42,8 @@ export interface LiveState {
 /** An answer the Hub made this short a while ago brings the rows up to date. */
 export const LAG_MS = 10_000;
 
-/** Whether an answer that changed something still leaves the rows up to date.
- * A Hub with much to tell has something new in every answer. */
+/** Whether a whole answer brings the rows up to date. That it changed something
+ * does not count: a Hub with much to tell always has something new. */
 export function madeJustNow(
   { serverTimeMs }: CommittedView,
   hubNow: number,
@@ -200,8 +200,9 @@ export async function retryPause(
   nudged: AbortSignal,
 ): Promise<void> {
   const backoff = Math.min(RETRY_MAX_MS, 500 * 2 ** Math.min(failures - 1, 6));
-  const own = backoff * (0.5 + Math.random() / 2) - askedMs;
-  await pause(askedMs, signal);
+  const asked = Math.max(0, askedMs);
+  const own = backoff * (0.5 + Math.random() / 2) - asked;
+  if (asked > 0) await pause(asked, signal);
   if (own > 0) await pause(own, AbortSignal.any([signal, nudged]));
 }
 

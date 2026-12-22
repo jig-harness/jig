@@ -60,6 +60,19 @@ test("time nobody looked at the page is no wait", () => {
   word.dispose();
 });
 
+test("a wait begins when it does, however long the page was live before", () => {
+  const { word, pass } = clocked();
+  word.update(live);
+  pass(30_000);
+  expect(word.update({ ...live, phase: "catching-up" }).text).toBe("Live");
+  word.update(live);
+  pass(30_000);
+  expect(word.update({ ...returning, phase: "offline" }).mark).toBe("quiet");
+  pass(QUIET_MS);
+  expect(word.update({ ...returning, phase: "offline" }).mark).toBe("offline");
+  word.dispose();
+});
+
 test("a wait that lasts says so, with the age of what is shown", () => {
   const { word, pass } = clocked();
   word.update(live);

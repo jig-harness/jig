@@ -246,3 +246,35 @@ test("a wait the Hub asked for is kept, whatever the person does", async () => {
   expect(hellos).toBe(1);
   viewer.dispose();
 });
+
+test("a person who comes back cuts short the wait in the middle of a snapshot", async () => {
+  let refusals = 0;
+  let down = true;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot") {
+        const page = { ...snapshot.page, hasMore: true, nextCursor: "two" };
+        if (message.payload.pageCursor === undefined)
+          return respond(message, "viewer.snapshot", { ...snapshot, page });
+        if (!down)
+          return respond(message, "viewer.snapshot", { ...snapshot, rows: [] });
+        refusals += 1;
+        const busy = { code: "hub-busy", reason: "Busy" };
+        return respond(message, "error", busy, 503);
+      }
+      if (message.kind === "viewer.changes" && message.payload.waitMs)
+        return pending(signal);
+      return respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  viewer.setActive(true);
+  await until(viewer, () => refusals === 3 && viewer.state.phase === "busy");
+  down = false;
+  const at = performance.now();
+  viewer.setActive(true);
+  await until(viewer, (state) => state.phase === "live");
+  expect(performance.now() - at).toBeLessThan(800);
+  viewer.dispose();
+});

@@ -383,11 +383,9 @@ export class LiveViewer {
         }
         this.#recordRefusal(error);
         this.#disconnected(error);
-        // Without a wait named by the Hub, each refusal doubles the pause.
-        const backoff = Math.min(20_000, 500 * 2 ** Math.min(load.waits, 6));
         load.waits += 1;
         const remaining = this.#retryUntilLocal - this.#clock.mark();
-        await pause(Math.max(backoff, remaining), signal);
+        await this.#pauseAfter(load.waits, remaining, signal);
         signal.throwIfAborted();
         this.#phase = "catching-up";
         this.#problem = undefined;
@@ -635,6 +633,12 @@ export class LiveViewer {
     });
   }
 
+  /** The wait after a failure, which a person who comes back cuts short. */
+  #pauseAfter(failures: number, askedMs: number, signal: AbortSignal) {
+    this.#nudge = new AbortController();
+    return retryPause(failures, askedMs, signal, this.#nudge.signal);
+  }
+
   async #follow(signal: AbortSignal, waitMs: number): Promise<void> {
     let failures = 0;
     let restarted = false;
@@ -656,13 +660,8 @@ export class LiveViewer {
         }
         failures += 1;
         this.#disconnected(error);
-        this.#nudge = new AbortController();
-        await retryPause(
-          failures,
-          error instanceof ViewerError ? (error.retryMs ?? 0) : 0,
-          signal,
-          this.#nudge.signal,
-        );
+        const asked = error instanceof ViewerError ? (error.retryMs ?? 0) : 0;
+        await this.#pauseAfter(failures, asked, signal);
       }
     }
   }
@@ -711,7 +710,7 @@ export class LiveViewer {
       const merged = this.#mergeHealth(next, previous);
       const dataChanged = this.#changed(merged);
       const settled = !dataChanged;
-      caughtUp ||= settled || madeJustNow(merged, this.#clock.now());
+      caughtUp ||= madeJustNow(merged, this.#clock.now());
       this.#commit(merged, caughtUp ? "live" : "catching-up", caughtUp);
       // One answer alone does not yet show a Hub that stopped starting over.
       if (settled || this.#clock.mark() - opened >= SESSION_MS) onCommit();

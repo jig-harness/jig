@@ -588,7 +588,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   document.addEventListener("visibilitychange", syncConnection, { signal });
   // A touch asks for the newest now, not after the wait that follows a failure.
   const nudge = () => {
-    if (state.phase === "offline") syncConnection();
+    if (state.phase === "offline" || state.phase === "busy") syncConnection();
   };
   window.addEventListener("pointerdown", nudge, { signal, passive: true });
   window.addEventListener("focus", nudge, { signal });

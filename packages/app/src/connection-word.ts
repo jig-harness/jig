@@ -55,8 +55,9 @@ export class ConnectionWord {
   readonly #due: () => void;
   readonly #mark: () => number;
   readonly #now: () => number;
-  /** When the feed was last live, or the page opened. */
+  /** When the wait began: at the first word after "Live", or at the start. */
   #since: number;
+  #live = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   /** `due` runs when a wait has become worth a word. */
@@ -79,9 +80,11 @@ export class ConnectionWord {
   update({ phase, hasRows, current, confirmedAtMs }: Connection): Said {
     clearTimeout(this.#timer);
     if (phase === "live" || phase === "unavailable") {
-      this.#since = this.#mark();
+      this.#live = true;
       return { text: words[phase], mark: phase };
     }
+    if (this.#live) this.looked();
+    this.#live = false;
     const updating = current && phase === "catching-up";
     const left = (updating ? LAG_MS : QUIET_MS) - (this.#mark() - this.#since);
     const at = hasRows ? confirmedAtMs : undefined;
