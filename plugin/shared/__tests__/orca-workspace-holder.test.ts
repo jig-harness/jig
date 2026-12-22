@@ -6,7 +6,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { OrcaError } from "../../../packages/harness/src/shared/orca-workspace/envelope.ts";
 import {
   BusyHolderError,
@@ -23,6 +24,7 @@ import {
   type OpenPort,
   type OrcaAnswer,
 } from "../../../packages/harness/src/shared/orca-workspace/port.ts";
+import { ORCA_LIST_LIMIT } from "../orca.ts";
 import { ok } from "../outcome.ts";
 import {
   type Context,
@@ -38,12 +40,20 @@ import { BRANCH, ENV, git, heldTree } from "./holder-fixture.ts";
 
 const RID = "rid";
 
-/** A port on this machine whose Orca lists only the worktrees it created. */
+interface Listing {
+  /** Rows of other workspaces Orca lists before the ones created here. */
+  filler?: number;
+  /** Worktrees Orca lists before any it creates. */
+  listed?: { id: string; path: string; branch: string }[];
+}
+
+/** A port on this machine whose Orca lists like the real one: its first 200 rows unless `--limit` asks for more, and a cut page marked `truncated`. */
 function portOf(
   root: string,
   clone: string,
   drivers: TreeDrivers | undefined,
   host: (ctx: Context) => Context = (ctx) => ctx,
+  listing: Listing = {},
 ): { port: OpenPort; lines: string[]; orca: string[][] } {
   const lines: string[] = [];
   const orca: string[][] = [];
@@ -53,8 +63,25 @@ function portOf(
     runHook: boundedHook,
     orcaCall<T>(args: string[]): OrcaAnswer<T> {
       orca.push(args);
-      if (args[0] === "worktree" && args[1] === "list")
-        return ok({ ok: true, result: { worktrees: created } as T });
+      if (args[0] === "worktree" && args[1] === "list") {
+        const rows = [
+          ...Array.from({ length: listing.filler ?? 0 }, (_, index) => ({
+            id: `filler-${index}`,
+            path: join(root, `filler-${index}`),
+          })),
+          ...(listing.listed ?? []),
+          ...created,
+        ];
+        const at = args.indexOf("--limit");
+        const limit = at === -1 ? 200 : Number(args[at + 1]);
+        return ok({
+          ok: true,
+          result: {
+            worktrees: rows.slice(0, limit),
+            truncated: rows.length > limit,
+          } as T,
+        });
+      }
       if (args[0] === "worktree" && args[1] === "create") {
         const base = args[args.indexOf("--base-branch") + 1] ?? "";
         const path = join(root, "orca-ws");
@@ -93,6 +120,63 @@ const symbolic = (path: string): string | null => {
   );
   return r.exitCode === 0 ? r.stdout.toString().trim() : null;
 };
+
+describe.skipIf(
+  skipsOnWindows(
+    "git-bash",
+    "the fixture uses a real clone and Orca lists its worktree paths",
+  ),
+)("openBranch and Orca's worktree list", () => {
+  test("reattaches to a checkout Orca lists past its first 200 rows", () => {
+    const { root, clone, holder } = heldTree();
+    const row = {
+      id: `${RID}::${holder}`,
+      path: holder,
+      branch: `refs/heads/${BRANCH}`,
+    };
+    const { port, orca } = portOf(root, clone, () => [], undefined, {
+      filler: 250,
+      listed: [row],
+    });
+    const opened = open(port, clone);
+    expect(opened.reattached).toBe(true);
+    expect(opened.worktree).toEqual({
+      id: row.id,
+      path: holder,
+      branch: BRANCH,
+    });
+    expect(symbolic(holder)).toBe(BRANCH);
+    expect(orca).toContainEqual([
+      "worktree",
+      "list",
+      "--repo",
+      `id:${RID}`,
+      "--limit",
+      String(ORCA_LIST_LIMIT),
+    ]);
+    expect(orca.some((args) => args[1] === "create")).toBe(false);
+  });
+
+  test("refuses a truncated listing before detaching the hidden checkout", () => {
+    const { root, clone, holder } = heldTree();
+    const head = git(holder, "rev-parse", "HEAD");
+    const { port, orca } = portOf(root, clone, () => [], undefined, {
+      filler: ORCA_LIST_LIMIT + 1,
+    });
+    let thrown: unknown = null;
+    try {
+      open(port, clone);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(OrcaError);
+    expect(String(thrown)).toContain("truncated");
+    expect(symbolic(holder)).toBe(BRANCH);
+    expect(git(holder, "rev-parse", "HEAD")).toBe(head);
+    expect(existsSync(join(root, "orca-ws"))).toBe(false);
+    expect(orca.some((args) => args[1] === "create")).toBe(false);
+  });
+});
 
 describe("openBranch with a checkout Orca does not list holding the branch", () => {
   test("detaches an idle one at its commit and opens a new worktree on the branch", () => {
