@@ -311,8 +311,13 @@ export async function openExecutionHost(
   function configure(
     edit: { manifestDigest?: string; program?: string } = {},
     runners?: { runners: readonly object[]; limit?: number },
-    extra: { installation?: string; memory?: object } = {},
+    extra: {
+      installation?: string;
+      memory?: object;
+      repositories?: Readonly<Record<string, string>>;
+    } = {},
   ) {
+    const { repositories, ...rest } = extra;
     const execution = {
       model: "claude-sonnet-5-5",
       effort: "high",
@@ -328,7 +333,7 @@ export async function openExecutionHost(
         packageDigest: harness.digest,
         ...edit,
       },
-      repositories: { [repo]: at("clone") },
+      repositories: { [repo]: at("clone"), ...repositories },
       ...(runners
         ? {
             ...runners,
@@ -341,7 +346,7 @@ export async function openExecutionHost(
         : { execution }),
       git: suite.git,
       gh,
-      ...extra,
+      ...rest,
     };
     writeFileSync(configFile, JSON.stringify(config));
   }
