@@ -25,6 +25,7 @@ import {
   shouldStoreResponse,
 } from "./sw-policy.ts";
 import {
+  DeviceStorageRefused,
   installShell,
   savedAsset,
   savedShell,
@@ -401,7 +402,7 @@ export function attachServiceWorker(
   worker.addEventListener("install", (event) => {
     event.waitUntil(
       (files
-        ? installShell(worker, cacheName, files)
+        ? installBuild(worker, cacheName, files)
         : precacheStaticIcons(worker, cacheName)
       ).then(() => worker.skipWaiting()),
     );
@@ -456,6 +457,21 @@ export function attachServiceWorker(
   });
 }
 
+/** A device with no room for the new build must not stay on the old one: with
+ * no build kept, the next opening takes the page from the Hub. */
+async function installBuild(
+  worker: WorkerGlobalLike,
+  build: string,
+  files: ShellFiles,
+): Promise<void> {
+  try {
+    await installShell(worker, build, files);
+  } catch (error) {
+    if (error instanceof DeviceStorageRefused) await deleteCaches(worker);
+    throw error;
+  }
+}
+
 function navigate(
   worker: WorkerGlobalLike,
   event: FetchEventLike,
@@ -479,8 +495,10 @@ function isDashboardPage(url: URL): boolean {
   );
 }
 
-/** Recovery needs only the server header, even with no working page script and
- * no successful browser worker update. The cached navigation keeps going. */
+/** Recovery needs only the server's answer, even with no working page script
+ * and no successful browser worker update. A server that has no worker (an
+ * older Hub or front) switches it off too: the browser alone would keep it.
+ * The cached navigation keeps going. */
 async function checkRecovery(
   worker: WorkerGlobalLike,
   id: string,
@@ -496,7 +514,8 @@ async function checkRecovery(
     }),
   );
   const disabled =
-    response.ok && response.headers.get(SERVICE_WORKER_OFF_HEADER) === "off";
+    response.status === 404 ||
+    (response.ok && response.headers.get(SERVICE_WORKER_OFF_HEADER) === "off");
   await response.body?.cancel();
   if (!disabled) return;
   const page = await worker.clients.get?.(id);

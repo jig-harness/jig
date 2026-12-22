@@ -7,6 +7,7 @@ import {
   isRelayBuildCache,
   isRelayCacheName,
 } from "./sw-policy.ts";
+import { deviceNow } from "./wall-time.ts";
 
 interface ServiceWorkerLike {
   readonly scriptURL?: string;
@@ -109,6 +110,45 @@ export async function syncServiceWorker(
     .catch(() => undefined);
 }
 
+/** A home-screen page can stay in memory for days without a new opening. */
+const LONG_ABSENCE_MS = 60 * 60_000;
+const ADOPT_MS = 10_000;
+
+/** Whether a reload would lose what a person is writing or deciding. */
+function busyHere(): boolean {
+  return (
+    document.querySelector("dialog[open]") !== null ||
+    [...document.querySelectorAll("textarea")].some(({ value }) => value !== "")
+  );
+}
+
+/** Reloads a page whose worker was replaced by a newer release, for a short
+ * while after it opened from the device or after a person came back to it.
+ * Otherwise the release waits for the next opening. */
+function adoptReleases(fromDevice: boolean): void {
+  const container = navigator.serviceWorker;
+  let own = container.controller;
+  let adoptUntilMs = fromDevice ? deviceNow() + ADOPT_MS : 0;
+  let hiddenAtMs = deviceNow();
+  const adopt = () => {
+    // A first worker came with the page it takes over.
+    own ??= container.controller;
+    if (container.controller === own || deviceNow() > adoptUntilMs) return;
+    if (!busyHere()) location.reload();
+  };
+  container.addEventListener("controllerchange", adopt);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      hiddenAtMs = deviceNow();
+      return;
+    }
+    if (deviceNow() - hiddenAtMs < LONG_ABSENCE_MS) return;
+    adoptUntilMs = deviceNow() + ADOPT_MS;
+    adopt();
+    void updateDashboardServiceWorker();
+  });
+}
+
 /** Syncs `/sw.js` once when the page runs in a tokenless secure context. */
 export function registerDashboardServiceWorker(): void {
   if (typeof window === "undefined" || typeof navigator === "undefined") return;
@@ -121,22 +161,7 @@ export function registerDashboardServiceWorker(): void {
   ) {
     return;
   }
-  const controller = navigator.serviceWorker.controller;
-  if (
-    controller &&
-    document.documentElement.hasAttribute("data-device-build")
-  ) {
-    // Only a page just opened from the device adopts a worker finishing an
-    // update as it opens. Later releases wait for the next opening.
-    navigator.serviceWorker.addEventListener(
-      "controllerchange",
-      () => {
-        if (navigator.serviceWorker.controller !== controller)
-          location.reload();
-      },
-      { once: true, signal: AbortSignal.timeout(10_000) },
-    );
-  }
+  adoptReleases(document.documentElement.hasAttribute("data-device-build"));
   const run = () => {
     void syncServiceWorker({
       fetch: (url, init) => fetch(url, init),

@@ -9,6 +9,9 @@ export type ShellFiles = Readonly<Record<string, string>>;
 
 class ShellUnavailable extends Error {}
 
+/** The device refused to store a file that the Hub had sent whole. */
+export class DeviceStorageRefused extends Error {}
+
 function shellPath(build: string, path: string): string {
   return `${ROOT}${build}${path}`;
 }
@@ -118,25 +121,34 @@ export async function installShell(
       (match, attr: string, file: string) =>
         files[`/${file}`] ? `${attr}="${shellPath(build, `/${file}`)}"` : match,
     );
-  const cache = await worker.caches.open(build);
+  const refused = (cause: unknown) => {
+    throw new DeviceStorageRefused(`Relay build not stored: ${build}`, {
+      cause,
+    });
+  };
+  const cache = await worker.caches.open(build).catch(refused);
   // Commit the page last. An incomplete install can never start a page.
   await Promise.all(
     Object.entries(files)
       .filter(([path]) => path !== PAGE)
       .map(async ([path, integrity]) => {
         const response = await publicFile(worker, path, integrity);
-        await cache.put(
-          requestFor(worker, shellPath(build, path)),
-          new Response(response.body, {
-            headers: shellHeaders(response),
-          }),
-        );
+        await cache
+          .put(
+            requestFor(worker, shellPath(build, path)),
+            new Response(response.body, {
+              headers: shellHeaders(response),
+            }),
+          )
+          .catch(refused);
       }),
   );
-  await cache.put(
-    requestFor(worker, shellPath(build, PAGE)),
-    new Response(html, {
-      headers: shellHeaders(page),
-    }),
-  );
+  await cache
+    .put(
+      requestFor(worker, shellPath(build, PAGE)),
+      new Response(html, {
+        headers: shellHeaders(page),
+      }),
+    )
+    .catch(refused);
 }

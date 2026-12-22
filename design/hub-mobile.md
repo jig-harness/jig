@@ -109,7 +109,11 @@ worse:
    browser checks for an update and activates it after the complete new
    build is present. A page opened during the update can switch to that
    build. The preceding build's files cover a navigation that was still
-   loading at activation. On `version-incompatible`, Relay purges its
+   loading at activation. A page that a phone kept in memory asks for an
+   update when a person comes back to it after an hour, and reloads unless
+   something is being written or decided there. When the device has no room
+   for a new build, the worker drops the old one, so that the page comes
+   from the Hub again. On `version-incompatible`, Relay purges its
    transient cache and asks the browser to check for an update.
 4. **Server-side permanent kill switch.** Setting `"serviceWorker": false` in
    `hub.json` causes the Hub to answer `GET /sw.js` with
@@ -117,7 +121,8 @@ worse:
    `fetch` handler) that calls `skipWaiting()`, deletes every `jig-relay-`
    Cache Storage bucket and calls `registration.unregister()`. New pages see
    the header and skip registration. The active worker also checks this
-   header when it starts a page from the device. The switch clears Relay's
+   header when it starts a page from the device, and takes a `404` for
+   `/sw.js` (an older Hub or front) as the same answer. The switch clears Relay's
    caches, unregisters the worker and reopens the dashboard even when its
    script cannot run.
 5. **Backward and forward compatibility.** The Hub and `packages/app` ship

@@ -379,6 +379,90 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
     expect(reply?.headers.has("X-Private-Header")).toBe(false);
   });
 
+  test("a full device drops the old build, and a cut connection keeps it", async () => {
+    const old = "jig-relay-111111111111111111111111";
+    const next = "jig-relay-222222222222222222222222";
+    const files = { "/relay.html": "sha256-a", "/relay.js": "sha256-b" };
+    const install = async (full: boolean) => {
+      const harness = fakeWorker(
+        async (request) => {
+          if (!full && request.url.endsWith("/relay.js"))
+            throw new TypeError("Failed to fetch");
+          return new Response("<html lang>", {
+            headers: { "X-Jig-Cacheable": "static" },
+          });
+        },
+        { [old]: new Map() },
+      );
+      const { open } = harness.caches.storage;
+      harness.caches.storage.open = async (name) => ({
+        ...(await open(name)),
+        async put() {
+          throw new DOMException("No room", "QuotaExceededError");
+        },
+      });
+      attachServiceWorker(harness.worker, next, files);
+      await expect(harness.dispatch("install", {})).rejects.toThrow();
+      expect(harness.skipped()).toBe(false);
+      return harness.caches.buckets.has(old);
+    };
+    expect(await install(true)).toBe(false);
+    expect(await install(false)).toBe(true);
+  });
+
+  test("a server without a worker switches off one that opens a saved page", async () => {
+    const build = "jig-relay-111111111111111111111111";
+    for (const [status, gone] of [
+      [404, true],
+      [502, false],
+      [403, false],
+    ] as const) {
+      const harness = fakeWorker(async () => new Response("", { status }), {
+        [build]: new Map(
+          ["/relay.html", "/relay.js", "/styles.css", "/manrope.ttf"].map(
+            (path) => [
+              `${ORIGIN}/relay-build/${build}${path}`,
+              new Response(path),
+            ],
+          ),
+        ),
+      });
+      let unregistered = false;
+      const reopened: string[] = [];
+      attachServiceWorker(
+        {
+          ...harness.worker,
+          registration: {
+            showNotification: async () => {},
+            async unregister() {
+              unregistered = true;
+              return true;
+            },
+          },
+          clients: {
+            ...harness.worker.clients,
+            get: async () => ({
+              url: `${ORIGIN}/`,
+              focus: async () => {},
+              navigate: async (url) => void reopened.push(url),
+            }),
+          },
+        },
+        build,
+        {},
+      );
+      await harness.dispatch("fetch", {
+        request: Object.defineProperty(new Request(`${ORIGIN}/`), "mode", {
+          value: "navigate",
+        }),
+        resultingClientId: "page",
+      });
+      expect(unregistered).toBe(gone);
+      expect(harness.caches.buckets.has(build)).toBe(!gone);
+      expect(reopened).toEqual(gone ? [`${ORIGIN}/`] : []);
+    }
+  });
+
   test("an already installed worker bypasses a token navigation", async () => {
     const harness = fakeWorker(async () => new Response("network"));
     attachServiceWorker(harness.worker, "jig-relay-new");

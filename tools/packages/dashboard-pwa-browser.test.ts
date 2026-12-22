@@ -236,6 +236,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
     using scratch = enrollmentScratch({ realTime: true });
     using scratch2 = enrollmentScratch({ realTime: true });
     using upgrade = enrollmentScratch({ realTime: true });
+    using resume = enrollmentScratch({ realTime: true });
     using broken = enrollmentScratch({ realTime: true });
     const relayDir = join(scratch.directory, "relay");
     const { digest } = await buildPackage(ROOT, "packages/app", relayDir);
@@ -533,6 +534,37 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         styleHref?.split("/").slice(0, -1),
       );
       expect(scriptSrc).toContain("/relay-build/");
+
+      // A page the phone kept in memory takes a release made while it was away.
+      // With a query it comes from the Hub, so no opening window helps it.
+      const kept = await context.newPage();
+      await kept.addInitScript(() => {
+        const real = Date.now;
+        Date.now = () =>
+          real() + Number(document.body?.getAttribute("data-away-ms") ?? 0);
+      });
+      await kept.goto(`${proxy.origin}/?kept=1`);
+      await kept.getByText("Live", { exact: true }).waitFor();
+      await replace(
+        resume,
+        changedRelay(relay, 'document.body.dataset.relayVersion = "resumed";'),
+      );
+      await kept.evaluate(() => {
+        for (const state of ["hidden", "visible"]) {
+          Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            value: state,
+          });
+          document.dispatchEvent(new window.Event("visibilitychange"));
+          document.body.setAttribute("data-away-ms", "7200000");
+        }
+      });
+      await kept.waitForFunction(
+        () => document.body.getAttribute("data-relay-version") === "resumed",
+        undefined,
+        { timeout: 10_000 },
+      );
+      await kept.close();
 
       await page.goto("about:blank");
       await replace(broken, changedRelay(relay, "const = ;"));
