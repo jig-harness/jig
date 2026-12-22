@@ -536,7 +536,7 @@ const pagesAfter = (
 /** The round that a comment was written in, by the head that its review names.
  * Where that leaves it open, the rounds that may miss it. */
 function placeOf(
-  { headSha, createdAtMs }: ThreadComment,
+  { headSha, createdAtMs, identityUnsure }: ThreadComment,
   spans: readonly RoundSpan[],
 ): { readonly round?: RoundSpan; readonly unsure: readonly RoundSpan[] } {
   const during = spans.filter((span) => inSpan(createdAtMs, span));
@@ -546,7 +546,8 @@ function placeOf(
       : spans.filter((span) => span.headSha === headSha);
   // A head that was forced back has several rounds.
   const round = on.length === 1 ? on[0] : on.find((at) => during.includes(at));
-  if (round) return { round, unsure: [] };
+  if (round)
+    return identityUnsure ? { unsure: [round] } : { round, unsure: [] };
   return { unsure: on.length > 0 ? on : during };
 }
 
@@ -572,10 +573,8 @@ export function commentsByRound(
     for (const comment of comments) {
       if (comment.author !== openers.get(threadId)) continue;
       const place = placeOf(comment, spans);
-      if (place.round) {
-        if (comment.identityUnsure) unsure.add(place.round);
-        else found.get(place.round)?.add(canonicalJson([threadId, comment.id]));
-      }
+      if (place.round)
+        found.get(place.round)?.add(canonicalJson([threadId, comment.id]));
       for (const span of place.unsure) unsure.add(span);
     }
   }
