@@ -171,7 +171,7 @@ hourly inventory scans (`SCAN_MS`, `readOpen`, plus PR 1's closure check).
 `jig hub webhooks add <public address>` adds them later: writes intent first,
 makes the secret, enables the loopback webhook listener, restarts the hub,
 lists repo hooks matching `<public address>/webhooks/github` (matching the
-recorded ID, or updating secret/events rather than adopting an unknown hook),
+recorded ID, reconciling only if intent is pending, otherwise stopping),
 subscribes to `issues`, `issue_comment`, `pull_request`,
 `pull_request_review`, `pull_request_review_comment`,
 `pull_request_review_thread`, `check_run`, `check_suite` and `status` with a
@@ -193,7 +193,7 @@ enabling new scope (recover a committed join by ID or revoke before retry).
 | `jig hub install`, again | No-op when unchanged; reconciles changed answers (repository, concurrency, Tailscale) and renews an expiring 90-day grant or host key (within its 14-day window) | Everything |
 | `jig hub open` / `status` | Mints a one-time dashboard sign-in link (`open`); shows services, sockets, quarantine, 90-day expiry warnings and polling cadence (`status`) | |
 | `jig hub repair` | Rechecks modes, owners, units, binding and grant against the record and restarts; sends a lost database to [back up and restore](../packages/hub/README.md#back-up-and-restore) | Key, log, data |
-| `jig hub upgrade --release <folder>` | Verify tested transition and host compatibility; back up, drain, swap (sockets stay held), verify handover and readiness, resume; use recovery when storage prevents return | Old release and backup |
+| `jig hub upgrade --release <folder>` | Verify signed successor, manifest, tested transition and host compatibility; back up, drain, swap (sockets stay held), verify handover and readiness, resume; use recovery when storage prevents return | Old release and backup |
 | `jig hub uninstall` | Revokes the machine, removes services, sockets and release folders | Data, key, log, accounts, unpublished work |
 | `jig hub uninstall --purge` | After repo-name confirmation (and fresh webhook token if hooks exist): confirms remote hook removal before dropping IDs, then removes data and accounts | Nothing; GitHub tokens deleted at GitHub |
 
