@@ -170,15 +170,14 @@ hourly inventory scans (`SCAN_MS`, `readOpen`, plus PR 1's closure check).
 
 `jig hub webhooks add <public address>` adds them later: writes intent first,
 makes the secret, enables the loopback webhook listener, restarts the hub,
-lists repo hooks matching `<public address>/webhooks/github` before creating
-one (matching recorded ID, or updating secret/events rather than blindly
-adopting an unknown hook), subscribes to `issues`, `issue_comment`,
-`pull_request`, `pull_request_review`, `pull_request_review_comment`,
+lists repo hooks matching `<public address>/webhooks/github` (matching the
+recorded ID, or updating secret/events rather than adopting an unknown hook),
+subscribes to `issues`, `issue_comment`, `pull_request`,
+`pull_request_review`, `pull_request_review_comment`,
 `pull_request_review_thread`, `check_run`, `check_suite` and `status` with a
 one-time token (not kept), stores hook IDs and verifies delivery. Reachability
-is the person's (reverse proxy, tunnel or Tailscale Funnel). `jig hub webhooks
-remove` asks for a fresh token, confirms remote deletion before dropping IDs
-(preserving retry), then cleans up.
+is the person's (proxy, tunnel or Tailscale Funnel). `jig hub webhooks remove`
+asks for a fresh token, confirms remote deletion before dropping IDs, cleans up.
 
 ## Run again, upgrade, repair, remove, more machines
 
