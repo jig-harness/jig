@@ -6,8 +6,13 @@ import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   cliRequest,
   HUB_USAGE,
+  parseHubArgs,
 } from "../../packages/harness/src/hub/arguments.ts";
-import { connectHub } from "../../packages/harness/src/hub/client.ts";
+import {
+  connectHub,
+  type HubClient,
+} from "../../packages/harness/src/hub/client.ts";
+import { refuseUnnamed } from "../../packages/harness/src/hub/shown-target.ts";
 import { reconnectDelay } from "../../packages/harness/src/hub/watch.ts";
 import type {
   ViewerBatchReply,
@@ -215,6 +220,15 @@ test("the harness sends a versioned operator request and distinguishes its recei
     expect(unnamed.stderr).toContain("--hold hold:1f  a hold by a person");
     const which = await jig(server.url, args, 2, "an unnamed retry");
     expect(which.stderr).toContain("The newest attempt is 3");
+    // Standard output stays one JSON value for a program.
+    const machine = await jig(
+      server.url,
+      ["work", "release", ...args.slice(2), "--json"],
+      5,
+      "an unnamed release by a program",
+    );
+    expect(JSON.parse(machine.stdout).payload.code).toBe("work-stopped");
+    expect(machine.stderr).toContain("--hold hold:1f");
     const stops = await jig(
       server.url,
       [
@@ -370,6 +384,13 @@ test("watch reloads an expired cursor and withholds an interrupted split batch o
     await server.stop(true);
     await rm(directory, { force: true, recursive: true });
   }
+});
+
+test("a health check has no message, and nothing to name", async () => {
+  const call = parseHubArgs(["health"]);
+  if (call.kind !== "call") throw new Error(`health is ${call.kind}`);
+  expect(call.request).toBeUndefined();
+  expect(await refuseUnnamed(call, {} as HubClient)).toBeUndefined();
 });
 
 test("the usage text says what a stop and a hold do to a running agent", () => {

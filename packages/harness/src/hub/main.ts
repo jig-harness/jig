@@ -44,7 +44,7 @@ async function runCall(
   const unnamed = await refuseUnnamed(call, client);
   if (unnamed) {
     const exit = await report(unnamed.error, machine);
-    if (!machine) for (const line of unnamed.lines) console.error(line);
+    for (const line of unnamed.lines) console.error(line);
     return exit;
   }
   const result =
