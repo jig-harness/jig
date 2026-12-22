@@ -250,29 +250,31 @@ const openPoints = (
     .filter(({ id, revision }) => revision > (answered.get(id) ?? 0))
     .slice(0, MAX_POINTS);
 
-/** The failed checks that a round can repair, leaving out those red on the
- * base and the runs declared outside the change, and why a round waits when
- * none is left. */
-function repairableChecks(
+/** A review response may carry failed checks without deciding whether it
+ * caused them. A repair at its limit still waits if every check is excluded. */
+function roundWithChecks(
   facts: RoundFacts,
+  points: readonly ReviewPoint[],
   failed: readonly PullCheck[],
-  repairOnly: boolean,
-): { readonly checks: DriveRound["checks"]; readonly excluded: RoundWait } {
-  const excluded = (check: PullCheck) =>
-    isRedOnBase(facts, check) || isDeclared(facts, check);
-  return {
-    checks: (repairOnly ? failed.filter((check) => !excluded(check)) : failed)
-      .slice(0, MAX_CHECKS)
-      .map(({ id, name, app, startedAtMs }) => ({
-        id,
-        name,
-        app,
-        startedAtMs,
-      })),
-    excluded: failed.some((check) => isRedOnBase(facts, check))
-      ? "base-red"
-      : "unrelated-check",
-  };
+): RoundDecision {
+  const task = points.length ? "review.respond" : "ci.repair";
+  const limit = limitOf(facts, task);
+  const canRepair = (check: PullCheck) =>
+    !isDeclared(facts, check) && !isRedOnBase(facts, check);
+  if (limit && (points.length || failed.some(canRepair)))
+    return { kind: "person", reason: limit };
+  const eligible = points.length ? failed : failed.filter(canRepair);
+  if (!points.length && !eligible.length)
+    return {
+      kind: "wait",
+      reason: failed.some((check) => isRedOnBase(facts, check))
+        ? "base-red"
+        : "unrelated-check",
+    };
+  const checks = eligible
+    .slice(0, MAX_CHECKS)
+    .map(({ id, name, app, startedAtMs }) => ({ id, name, app, startedAtMs }));
+  return { kind: "round", round: { task, ...facts.pull, points, checks } };
 }
 
 export function nextRound(facts: RoundFacts): RoundDecision {
@@ -292,13 +294,7 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   if (!points.length && !failed.length) return NONE;
   const reason = unfinished(head, facts.isDraft);
   if (reason) return { kind: "wait", reason };
-  const { checks, excluded } = repairableChecks(facts, failed, !points.length);
-  if (!points.length && !checks.length)
-    return { kind: "wait", reason: excluded };
-  const task = points.length ? "review.respond" : "ci.repair";
-  const limit = limitOf(facts, task);
-  if (limit) return { kind: "person", reason: limit };
-  return { kind: "round", round: { task, ...facts.pull, points, checks } };
+  return roundWithChecks(facts, points, failed);
 }
 
 /** Whether more work on the pull request may still come by itself: an attempt
