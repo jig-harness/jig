@@ -388,6 +388,22 @@ describe("the memory settings", () => {
     ).toEqual({ memoryMiB: 24_576 });
   });
 
+  test("accept a fractional processor cap alongside memory and tasks", () => {
+    const agentLimits = { cpuCores: 1.5, memoryMiB: 4096, tasks: 256 };
+    expect(parseHostConfig({ ...base, agentLimits }).agentLimits).toEqual(
+      agentLimits,
+    );
+  });
+
+  test.each([0, 0.009, -1, 1025, Infinity, NaN, "2", null])(
+    "refuse the processor cap %p",
+    (cpuCores) => {
+      expect(() =>
+        parseHostConfig({ ...base, agentLimits: { cpuCores, tasks: 256 } }),
+      ).toThrow(/cpuCores.*number/);
+    },
+  );
+
   test.each([{}, { memoryMiB: 0 }, { tasks: 1.5 }, { swap: 1 }])(
     "refuse the agent limits %p",
     (agentLimits) => {
