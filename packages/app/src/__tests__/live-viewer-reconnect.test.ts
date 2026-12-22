@@ -1,6 +1,6 @@
 // Scope: how Relay follows a Hub that is busy, starts its feed over or refuses
 // its session, and which rows it calls current meanwhile.
-import { expect, setSystemTime, test } from "bun:test";
+import { expect, setSystemTime, spyOn, test } from "bun:test";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
 import { until as settled } from "./dom.ts";
 import { heartbeat, hello, ready, snapshot } from "./fixtures.ts";
@@ -562,7 +562,8 @@ test("consecutive old replies reuse the calibrated grant", async () => {
   }
 });
 
-test("a silent feed stops confirming rows within six seconds and retries", async () => {
+test("a silent feed stops confirming rows at the 18-second deadline and retries", async () => {
+  const deadline = spyOn(AbortSignal, "timeout");
   const { viewer } = followed(({ nth, reply }) =>
     nth === 2
       ? undefined
@@ -571,7 +572,12 @@ test("a silent feed stops confirming rows within six seconds and retries", async
   try {
     viewer.setActive(true);
     const live = await until(viewer, (state) => state.phase === "live");
-    const stale = await until(viewer, (state) => state.phase !== "live", 6_750);
+    const stale = await until(
+      viewer,
+      (state) => state.phase !== "live",
+      18_750,
+    );
+    expect(deadline).toHaveBeenCalledWith(18_000);
     expect(stale.current).toBe(false);
     expect(stale.confirmedAtMs).toBe(live.confirmedAtMs);
     await expect(
@@ -585,32 +591,73 @@ test("a silent feed stops confirming rows within six seconds and retries", async
     expect(recovered.view?.cursor).toBe("fresh-3");
   } finally {
     viewer.dispose();
+    deadline.mockRestore();
   }
-}, 12_000);
+}, 24_000);
 
-test("a Hub taking 2.5 seconds to answer makes and keeps the feed live", async () => {
+test("a Hub taking six seconds to answer makes and keeps the feed live", async () => {
   const phases: string[] = [];
-  const { viewer } = followed(({ nth, waitMs, reply }) => {
-    // When there is no news the Hub holds the poll before answering.
-    if (nth > 2) return undefined;
-    return Bun.sleep(2_500 + Math.min(waitMs, 6_000)).then(() =>
+  const { viewer, hellos } = followed(({ nth, waitMs, reply }) => {
+    if (nth > 3) return undefined;
+    // The third response follows its full hold when there is no news.
+    return Bun.sleep(6_000 + (nth === 3 ? waitMs : 0)).then(() =>
       reply({ cursor: `slow-${nth}`, streamSeq: heartbeat.streamSeq + nth }),
     );
   });
   const unsubscribe = viewer.subscribe(({ phase }) => phases.push(phase));
   try {
     viewer.setActive(true);
-    await until(viewer, ({ phase }) => phase === "live", 3_500);
+    await until(viewer, ({ phase }) => phase === "live", 7_000);
     phases.length = 0;
-    const second = await until(
+    const third = await until(
       viewer,
-      ({ view }) => view?.cursor === "slow-2",
-      6_500,
+      ({ view }) => view?.cursor === "slow-3",
+      23_000,
     );
-    expect(second.current).toBe(true);
-    expect(phases).toEqual(["live"]);
+    expect(third.current).toBe(true);
+    expect(phases).toEqual(["live", "live"]);
+    expect(hellos()).toBe(1);
   } finally {
     unsubscribe();
     viewer.dispose();
   }
-}, 12_000);
+}, 33_000);
+
+test("a quiet Work page makes at most 125 feed requests in 20 minutes", async () => {
+  const duration = 20 * 60_000;
+  const wallStart = Date.now();
+  const mark = performance.now.bind(performance);
+  const started = mark();
+  let elapsed = 0;
+  let polls = 0;
+  const finished = Promise.withResolvers<void>();
+  const phases: string[] = [];
+  const { viewer, hellos } = followed(({ waitMs, reply }) => {
+    if (!waitMs) return reply();
+    if (elapsed >= duration) {
+      finished.resolve();
+      return undefined;
+    }
+    polls += 1;
+    // The quiet Hub advances both clocks by its requested hold before replying.
+    elapsed += waitMs;
+    setSystemTime(wallStart + elapsed + (mark() - started));
+    return reply();
+  });
+  performance.now = () => mark() + elapsed;
+  const unsubscribe = viewer.subscribe(({ phase }) => phases.push(phase));
+  try {
+    viewer.setActive(true);
+    await finished.promise;
+    expect(polls).toBeLessThanOrEqual(125);
+    expect(phases.slice(phases.indexOf("live"))).toEqual(
+      Array(polls + 1).fill("live"),
+    );
+    expect(hellos()).toBe(1);
+  } finally {
+    unsubscribe();
+    viewer.dispose();
+    performance.now = mark;
+    setSystemTime();
+  }
+});
