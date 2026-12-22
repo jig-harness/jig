@@ -25,6 +25,7 @@ import {
 } from "../../../../../plugin/shared/proc.ts";
 import { gcGit as git, gitEnvironment, refStore } from "../git.ts";
 import type { WorktreeRequest } from "./worktree-evidence.ts";
+import { unlessVanished } from "../vanished.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -636,11 +637,18 @@ export function worktreeActivity(
   // Checked per entry: one flat directory can hold enough files to overrun.
   const walk = (dir: string): boolean => {
     if (currentMs() > deadline) return false;
-    newest = Math.max(newest, lstatSync(dir).mtimeMs);
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const opened = unlessVanished(() => ({
+      changed: lstatSync(dir).mtimeMs,
+      entries: readdirSync(dir, { withFileTypes: true }),
+    }));
+    // An entry deleted during the walk is skipped, and is activity now.
+    newest = Math.max(newest, opened?.changed ?? currentMs());
+    for (const entry of opened?.entries ?? []) {
       if (currentMs() > deadline) return false;
       const child = join(dir, entry.name);
-      newest = Math.max(newest, lstatSync(child).mtimeMs);
+      const changed = unlessVanished(() => lstatSync(child).mtimeMs);
+      newest = Math.max(newest, changed ?? currentMs());
+      if (changed === null) continue;
       if (entry.isDirectory() && !walk(child)) return false;
     }
     return true;
