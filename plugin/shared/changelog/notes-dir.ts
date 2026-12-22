@@ -102,7 +102,7 @@ export function readNotes(config: NotesConfig): {
 }
 
 /**
- * The commit on the branch's first-parent line (the merge, or the squashed
+ * The commit on the first-parent line of `revision` (the merge, or the squashed
  * commit) that last added each path; null when none has. The last addition
  * is the note as it is now, so a file name reused after a release counts
  * from its new merge. First-parent history is the order merges landed in,
@@ -112,6 +112,7 @@ export function readNotes(config: NotesConfig): {
 export function landings(
   root: string,
   paths: string[],
+  revision = "HEAD",
 ): Map<string, string | null> {
   return new Map(
     paths.map((path) => [
@@ -122,6 +123,7 @@ export function landings(
         "--diff-filter=A",
         "-1",
         "--format=%H",
+        revision,
         "--",
         path,
       ])?.trim() || null,

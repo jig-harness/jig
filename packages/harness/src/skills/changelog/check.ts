@@ -22,13 +22,16 @@
 // that gives exactly its change (release-pr.ts says how).
 //
 // Usage: bun check.ts [--root <dir>] [--base <ref>] [--head-ref <name>]
+//        [--pr-author <login>]
 // The base is `--base`, else the base of the pull request that started the CI
 // job, else the hosting service's default branch (never `repository.base_branch`
 // of the branch's own tree). The branch the change comes from is `--head-ref`,
 // else the head of the pull request that started the CI job, else the branch
-// checked out. On the base itself only the notes are checked,
-// and the output says so. A base git cannot compare against is a finding: the
-// branch rules must not pass because they did not run.
+// checked out. The author a squash merge would give the notes is `--pr-author`,
+// else the author of the pull request that started the CI job, unless the event
+// says the repository does not allow squash merging. On the base itself only the
+// notes are checked, and the output says so. A base git cannot compare against
+// is a finding: the branch rules must not pass because they did not run.
 // Exit: 0 clean (or not configured), 1 findings (an invalid configuration at
 // the base or the branch included), 2 a usage error or an unreadable file.
 import { resolve } from "node:path";
@@ -51,6 +54,7 @@ import { ok } from "../../../../../plugin/shared/outcome.ts";
 import {
   checkBase,
   releaseRef,
+  squashAuthor,
 } from "../../../../../plugin/shared/changelog/branches.ts";
 import {
   creditRefusals,
@@ -73,6 +77,7 @@ import {
 } from "../../../../../plugin/shared/changelog/markdown-blocks.ts";
 import {
   authorsIn,
+  creditOf,
   isBot,
   originLinks,
 } from "../../shared/changelog/history.ts";
@@ -104,6 +109,8 @@ export interface CheckOptions extends NotesConfig {
   notePaths: string[];
   /** Whether a release credits the people who wrote each note. */
   authors: boolean;
+  /** Who a squash merge makes the author of the branch's notes; null or absent, the branch's commits are merged. */
+  squashAuthor?: string | null;
   /** The branch the change merges into; null checks only the notes. */
   base: string | null;
   /**
@@ -513,6 +520,23 @@ function noticeFinding(
     : null;
 }
 
+/**
+ * Whether a squash merge leaves the note to a bot: its one commit is by the
+ * pull request's author, whoever wrote the branch's, and no person wrote the
+ * note on the base.
+ */
+function squashedToBot(
+  options: CheckOptions,
+  branch: Branch,
+  file: string,
+): boolean {
+  if (!options.squashAuthor || !isBot(options.squashAuthor)) return false;
+  return (
+    branch.atBase(file) === null ||
+    !creditOf(options.root, file, branch.mergeBase).authors.length
+  );
+}
+
 /** A note written only by bots needs people named, since a release credits people only. */
 function botFinding(
   options: CheckOptions,
@@ -522,7 +546,8 @@ function botFinding(
 ): string | null {
   if (!options.authors || note.authors !== null) return null;
   const names = authorsIn(options.root, `${branch.mergeBase}..HEAD`, file);
-  return names.length && names.every(isBot)
+  return (names.length && names.every(isBot)) ||
+    squashedToBot(options, branch, file)
     ? `${file}: every commit that wrote it is by a bot, and a release credits people only: name them with \`authors:\` in the note's front matter`
     : null;
 }
@@ -720,7 +745,8 @@ function proposalFindings(
  * proposal. A repository whose base has no `changelog.file` is not
  * configured, whatever the branch adds. The release pull request of
  * `pull-request` mode is reproduced instead; `explicitHead` names the branch
- * the change comes from where the CI event or the checkout does not.
+ * the change comes from where the CI event or the checkout does not, and
+ * `explicitAuthor` who opened its pull request where the event does not.
  */
 export function checkBranch(
   root: string,
@@ -728,6 +754,7 @@ export function checkBranch(
   env: Record<string, string | undefined> = process.env,
   explicitBase = true,
   explicitHead: string | null = null,
+  explicitAuthor: string | null = null,
 ): BranchCheck {
   let proposed: ChangelogConfig | null;
   try {
@@ -787,6 +814,7 @@ export function checkBranch(
       releasePaths: atBase.releasePaths,
       notePaths: atBase.notePaths,
       authors: atBase.authors,
+      squashAuthor: squashAuthor(explicitAuthor, env),
       base,
       releases: releaseRef(root, env),
       consumerActions: atBase.consumerActions,
@@ -817,6 +845,7 @@ function runCheck(
   explicitBase: string | null,
   env: Record<string, string | undefined> = process.env,
   explicitHead: string | null = null,
+  explicitAuthor: string | null = null,
 ): number {
   console.log(banner("check"));
   const base = checkBase(root, explicitBase, env);
@@ -826,6 +855,7 @@ function runCheck(
     env,
     explicitBase !== null,
     explicitHead,
+    explicitAuthor,
   );
   for (const n of notices) console.log(`note: ${n}`);
   for (const f of findings) console.error(f);
@@ -849,6 +879,7 @@ export async function main(): Promise<number> {
         root: { type: "string" },
         base: { type: "string" },
         "head-ref": { type: "string" },
+        "pr-author": { type: "string" },
       },
     });
     return runCheck(
@@ -856,6 +887,7 @@ export async function main(): Promise<number> {
       values.base ?? null,
       process.env,
       values["head-ref"] ?? null,
+      values["pr-author"] ?? null,
     );
   } catch (error) {
     fail(2, error instanceof Error ? error.message : String(error));
