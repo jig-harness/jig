@@ -12,17 +12,18 @@
 // A lock has SLOTS. Slot 0 is the lock's own name (`jig-lock.<name>`), so an
 // earlier version of this script, which knows only that name, still excludes
 // and queues with it; slots 1 and up are `<name>-slot-<n>`. A free slot 0 is
-// taken at once. Any other slot is taken only when the machine has room for
-// one more run (`host-load.ts`: the predicted load under the cores times a
-// target, the available memory above a floor; the first run always fits), and
-// only while no exclusive holder is announced. A waiter sweeps the slots
-// without blocking, with a jittered pause between sweeps; a slot whose pid
+// taken whatever the load. Any other slot is taken only when the machine has
+// room for one more run (`host-load.ts`: the predicted load at most the cores
+// times a target, the available memory at least a floor; the first run always
+// fits), and only while no exclusive holder is announced. A waiter sweeps the
+// slots without blocking, with a jittered pause between sweeps; a slot whose pid
 // answers is skipped cheaply, and every tenth sweep judges each holder fully.
-// The check and the sweep run under a short admission lock
-// (`jig-lock.<name>.admission`), so each new holder is counted before the
-// next waiter decides. Only the check's explicit denial keeps a waiter
+// The check and the sweep, slot 0 included, run under a short admission lock
+// (`jig-lock.<name>.admission`), so each new holder is counted at its own cost
+// before the next waiter decides. Only the check's explicit denial keeps a waiter
 // waiting: a reading that fails admits, and the slot ceiling decides. With a
-// ceiling of one slot the lock is the single mutex it has always been.
+// ceiling of one slot the lock is the single mutex it has always been, taken
+// under the same admission lock because runs with more slots may share its name.
 //
 // An EXCLUSIVE holder (--exclusive; `jig gc --collect` is one) announces
 // itself (`jig-lock.<name>.exclusive`), which stops new runs from taking any
@@ -86,7 +87,7 @@
 //     LOCK_SLOTS         the most runs that may hold the lock at once, 1 to 64
 //                        (default 64, so load decides; 8 with LOCK_STATIC_SLOTS)
 //     LOCK_STATIC_SLOTS  1 admits up to LOCK_SLOTS runs whatever the load
-//     LOCK_TARGET_UTIL   the share of the cores predicted load stays under (0.85)
+//     LOCK_TARGET_UTIL   the share of the cores predicted load may reach (0.85)
 //     LOCK_RUN_COST      the load one run adds (default 4)
 //     LOCK_MIN_MEM_GB    the available memory, in GiB, that must remain (8)
 //
@@ -131,6 +132,7 @@ import {
 import {
   MAX_RUN_COST,
   MAX_SLOTS,
+  discardFile,
   encodeLockWait,
   holderFile,
   lockPlace,
@@ -565,13 +567,14 @@ function publisher(
     try {
       linkSync(source, path);
     } finally {
-      rmSync(source, { force: true });
+      discardFile(source);
     }
   };
   const release = (path: string) => {
     if (holder(path, fileOwners) === owner) {
+      // A record that outlives its lock is older than the next one, so ignored.
+      discardFile(holderFile(path));
       try {
-        rmSync(holderFile(path), { force: true });
         rmSync(path);
       } catch {}
     }
@@ -664,6 +667,23 @@ async function pause(a: Acquisition, ms: number): Promise<boolean> {
   await Bun.sleep(Math.min(ms, a.remaining()));
   return true;
 }
+// Run `step` under the admission lock, or "busy" while another run holds it.
+// A slot taken in `step` is published and its cost recorded as one step to
+// every other admission decision.
+function underAdmission<T>(
+  a: Acquisition,
+  full: boolean,
+  step: () => T,
+): T | "busy" {
+  const admission = `${a.slot(0)}.admission`;
+  if (!a.locks.attempt(admission, full)) return "busy";
+  try {
+    recordHolder(admission);
+    return step();
+  } finally {
+    a.locks.release(admission);
+  }
+}
 // One mutex, as the lock has always been: poll the one name.
 async function takeSingle(a: Acquisition): Promise<void> {
   const lock = a.slot(0);
@@ -682,9 +702,20 @@ async function takeSingle(a: Acquisition): Promise<void> {
       continue;
     }
     a.blocker = lock;
-    if (a.locks.take(lock)) {
-      hold(a, lock);
-      return;
+    // A lock seen held is not worth the admission lock other runs contend on.
+    if (a.locks.holders([lock]).length === 0) {
+      const got = underAdmission(a, true, () => {
+        if (!a.locks.take(lock)) return false;
+        hold(a, lock);
+        return true;
+      });
+      if (got === true) return;
+      if (got === "busy") {
+        a.blocker = `${lock}.admission`;
+        a.say("admission", "another run is being admitted");
+        if (!(await pause(a, a.pollMs))) return;
+        continue;
+      }
     }
     a.locks.reclaim(lock);
     const holders = a.locks.holders([lock]);
@@ -722,11 +753,16 @@ function admitOneMore(
   if (!a.settings.adaptive)
     return { admit: true, reason: "the slot count is static" };
   try {
-    const freshCosts = holders
-      .filter((h) => h.ageSeconds < FRESH_SECONDS)
-      .map((h) => recordedHolder(h.path, String(h.pid)).runCost);
+    const host = a.probe();
+    // With no load average the costs decide nothing, so none is read.
+    const freshCosts =
+      host.load1 === null
+        ? []
+        : holders
+            .filter((h) => h.ageSeconds < FRESH_SECONDS)
+            .map((h) => recordedHolder(h.path, String(h.pid)).runCost);
     return roomForOneMore(
-      a.probe(),
+      host,
       { count: holders.length, freshCosts },
       a.settings.policy,
     );
@@ -773,20 +809,13 @@ function sweepOnce(a: Acquisition, full: boolean): string | "busy" | undefined {
     );
     return undefined;
   }
-  if (a.locks.attempt(a.slot(0), full)) {
+  return underAdmission(a, full, () => {
+    if (!a.locks.attempt(a.slot(0), full)) return admittedSlot(a, full);
     hold(a, a.slot(0));
     return a.slot(0);
-  }
-  const admission = `${a.slot(0)}.admission`;
-  if (!a.locks.attempt(admission, full)) return "busy";
-  recordHolder(admission);
-  try {
-    return admittedSlot(a, full);
-  } finally {
-    a.locks.release(admission);
-  }
+  });
 }
-// Sweep the slots: a free slot 0 at once, any other one when admitted.
+// Sweep the slots: a free slot 0 whatever the load, any other one when admitted.
 async function takeSlot(a: Acquisition): Promise<void> {
   // Every retry counts, busy ones too: the identity check on the admission
   // lock must come round even while a crashed holder keeps it busy.

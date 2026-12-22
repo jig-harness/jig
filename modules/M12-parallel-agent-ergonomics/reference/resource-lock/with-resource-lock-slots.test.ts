@@ -180,167 +180,299 @@ test("with the predicted load above the target a run waits beside free slots, na
   expect(first.stdout.trim()).toBe("ran");
 });
 
-test("mixed-cost runs sum each fresh holder's own cost and fall back conservatively for older holders", async () => {
-  const fourCoreIdle = JSON.stringify({
-    load1: 0,
-    cores: 4,
-    availableBytes: 2 ** 40,
-  });
-  const eightCoreIdle = JSON.stringify({
-    load1: 0,
-    cores: 8,
-    availableBytes: 2 ** 40,
-  });
-  const sixteenCoreIdle = JSON.stringify({
-    load1: 0,
-    cores: 16,
-    availableBytes: 2 ** 40,
-  });
+// Each admission test bounds its children by LOCK_TIMEOUT and `until`; this
+// covers those deadlines and the cleanup after them on a slow machine.
+const ADMISSION_TEST_MS = 60_000;
+const idleCores = (cores: number) =>
+  JSON.stringify({ load1: 0, cores, availableBytes: 2 ** 40 });
 
-  // 1. A just-started full run (cost 4) blocks a discounted one-file run (0.25)
-  // on an idle 4-core host (limit 3.4): 0 + 4 + 0.25 > 3.4.
-  const fullLog = join(scratch, "mixed-full.log"),
-    fullGate = join(scratch, "mixed-full.gate");
-  appendFileSync(fullLog, "");
-  const fullHolder = spawn([process.execPath, "-e", barrier, "full"], {
-    LOCK_NAME: "mixed-full",
-    LOCK_SLOTS: "4",
-    LOCK_RUN_COST: "4",
-    PROBE: fourCoreIdle,
-    LOG: fullLog,
-    GATE: fullGate,
-  });
-  try {
-    await until(
-      () => readFileSync(fullLog, "utf8").includes("ENTER full"),
-      "full holder to enter",
-    );
-    const small = await run([process.execPath, "-e", "console.log('ran')"], {
+test(
+  "a fresh heavy run counts at its own recorded cost against a discounted run",
+  async () => {
+    const log = join(scratch, "mixed-full.log"),
+      gateFile = join(scratch, "mixed-full.gate");
+    appendFileSync(log, "");
+    // A cost of 8 is not the fallback (4), under which 4 + 0.25 would fit 6.8.
+    const holder = spawn([process.execPath, "-e", barrier, "full"], {
       LOCK_NAME: "mixed-full",
       LOCK_SLOTS: "4",
-      LOCK_RUN_COST: "0.25",
-      LOCK_TIMEOUT: "1",
-      PROBE: fourCoreIdle,
-    });
-    expectSpawnExit(small, 3);
-    expect(small.stderr).toContain(
-      "predicted load 4.0 + 0.25 for one more run exceeds 3.4",
-    );
-  } finally {
-    appendFileSync(fullGate, "");
-    await expectSpawnExited(fullHolder, 0, "full holder");
-  }
-  expect(leftovers("mixed-full")).toEqual([]);
-
-  // 2. Inverse: two fresh small holders (0.25 each) do not block a full run (4)
-  // on an idle 8-core host (limit 6.8): 0 + 0.5 + 4 <= 6.8.
-  const smallLog = join(scratch, "mixed-small.log"),
-    smallGate = join(scratch, "mixed-small.gate");
-  appendFileSync(smallLog, "");
-  const smallHolders = ["S1", "S2"].map((id) =>
-    spawn([process.execPath, "-e", barrier, id], {
-      LOCK_NAME: "mixed-small",
-      LOCK_SLOTS: "4",
-      LOCK_RUN_COST: "0.25",
-      PROBE: eightCoreIdle,
-      LOG: smallLog,
-      GATE: smallGate,
-    }),
-  );
-  try {
-    await until(
-      () => (readFileSync(smallLog, "utf8").match(/ENTER/g)?.length ?? 0) === 2,
-      "two small holders to enter",
-    );
-    const full = await run([process.execPath, "-e", "console.log('ran')"], {
-      LOCK_NAME: "mixed-small",
-      LOCK_SLOTS: "4",
-      LOCK_RUN_COST: "4",
-      LOCK_TIMEOUT: "2",
-      PROBE: eightCoreIdle,
-    });
-    expectSpawnExit(full, 0);
-    expect(full.stdout.trim()).toBe("ran");
-  } finally {
-    appendFileSync(smallGate, "");
-    await Promise.all(
-      smallHolders.map((c, i) => expectSpawnExited(c, 0, `small holder ${i}`)),
-    );
-  }
-  expect(leftovers("mixed-small")).toEqual([]);
-
-  // 3. An older holder without a recorded cost falls back conservatively to at
-  // least the default cost (4) for a discounted caller, and to the caller's
-  // own cost when higher (8).
-  hold(lockFile("older-cost"));
-  try {
-    writeFileSync(
-      `${lockFile("older-cost")}.holder`,
-      JSON.stringify({
-        hostId: "",
-        host: "",
-        bootId: "",
-        pid: process.pid,
-        start: "",
-        workspace: scratch,
-      }),
-    );
-    const small = await run([process.execPath, "-e", ""], {
-      LOCK_NAME: "older-cost",
-      LOCK_SLOTS: "4",
-      LOCK_RUN_COST: "0.25",
-      LOCK_TIMEOUT: "1",
-      PROBE: fourCoreIdle,
-    });
-    expectSpawnExit(small, 3);
-    expect(small.stderr).toContain(
-      "predicted load 4.0 + 0.25 for one more run exceeds 3.4",
-    );
-
-    const heavy = await run([process.execPath, "-e", ""], {
-      LOCK_NAME: "older-cost",
-      LOCK_SLOTS: "4",
       LOCK_RUN_COST: "8",
-      LOCK_TIMEOUT: "1",
-      PROBE: sixteenCoreIdle,
+      PROBE: idleCores(8),
+      LOG: log,
+      GATE: gateFile,
     });
-    expectSpawnExit(heavy, 3);
-    expect(heavy.stderr).toContain(
-      "predicted load 8.0 + 8 for one more run exceeds 13.6",
-    );
+    try {
+      await until(
+        () => readFileSync(log, "utf8").includes("ENTER full"),
+        "full holder to enter",
+      );
+      const small = await run([process.execPath, "-e", ""], {
+        LOCK_NAME: "mixed-full",
+        LOCK_SLOTS: "4",
+        LOCK_RUN_COST: "0.25",
+        LOCK_TIMEOUT: "1",
+        PROBE: idleCores(8),
+      });
+      expectSpawnExit(small, 3);
+      expect(small.stderr).toContain(
+        "predicted load 8.0 + 0.25 for one more run exceeds 6.8",
+      );
+    } finally {
+      appendFileSync(gateFile, "");
+      await expectSpawnExited(holder, 0, "full holder");
+    }
+    expect(leftovers("mixed-full")).toEqual([]);
+  },
+  ADMISSION_TEST_MS,
+);
 
-    // A stale `.holder` written before the lock symlink is ignored even if it
-    // carries a small cost, so it still falls back conservatively to 4.
-    writeFileSync(
-      `${lockFile("older-cost")}.holder`,
-      JSON.stringify({
-        hostId: "",
-        host: "",
-        bootId: "",
-        pid: process.pid,
-        start: "",
-        workspace: scratch,
-        runCost: 0.25,
+test(
+  "two fresh small runs both count, each at its own recorded cost, against a full run",
+  async () => {
+    const log = join(scratch, "mixed-small.log"),
+      gateFile = join(scratch, "mixed-small.gate");
+    appendFileSync(log, "");
+    const holders = ["S1", "S2"].map((id) =>
+      spawn([process.execPath, "-e", barrier, id], {
+        LOCK_NAME: "mixed-small",
+        LOCK_SLOTS: "4",
+        LOCK_RUN_COST: "0.25",
+        PROBE: idleCores(8),
+        LOG: log,
+        GATE: gateFile,
       }),
     );
-    const earlier = new Date(Date.now() - 60_000);
-    utimesSync(`${lockFile("older-cost")}.holder`, earlier, earlier);
-    const afterStale = await run([process.execPath, "-e", ""], {
-      LOCK_NAME: "older-cost",
-      LOCK_SLOTS: "4",
-      LOCK_RUN_COST: "0.25",
-      LOCK_TIMEOUT: "1",
-      PROBE: fourCoreIdle,
-    });
-    expectSpawnExit(afterStale, 3);
-    expect(afterStale.stderr).toContain(
-      "predicted load 4.0 + 0.25 for one more run exceeds 3.4",
+    const full = (extra: Record<string, string>) =>
+      run([process.execPath, "-e", "console.log('ran')"], {
+        LOCK_NAME: "mixed-small",
+        LOCK_SLOTS: "4",
+        LOCK_RUN_COST: "4",
+        PROBE: idleCores(8),
+        ...extra,
+      });
+    try {
+      await until(
+        () => (readFileSync(log, "utf8").match(/ENTER/g)?.length ?? 0) === 2,
+        "two small holders to enter",
+      );
+      // 0.25 + 0.25 + 4 = 4.5 is over 8 × 0.55 = 4.4; with either cost
+      // dropped, 4.25 would fit.
+      const over = await full({ LOCK_TARGET_UTIL: "0.55", LOCK_TIMEOUT: "1" });
+      expectSpawnExit(over, 3);
+      expect(over.stderr).toContain(
+        "predicted load 0.5 + 4 for one more run exceeds 4.4",
+      );
+      // The same 4.5 fits 8 × 0.85 = 6.8; the fallback for both would not.
+      const fits = await full({});
+      expectSpawnExit(fits, 0);
+      expect(fits.stdout.trim()).toBe("ran");
+    } finally {
+      appendFileSync(gateFile, "");
+      await Promise.all(
+        holders.map((c, i) => expectSpawnExited(c, 0, `small holder ${i}`)),
+      );
+    }
+    expect(leftovers("mixed-small")).toEqual([]);
+  },
+  ADMISSION_TEST_MS,
+);
+
+test(
+  "a holder with no current recorded cost counts at the default or the caller's cost, whichever is greater",
+  async () => {
+    const record = `${lockFile("older-cost")}.holder`;
+    const older = {
+      hostId: "",
+      host: "",
+      bootId: "",
+      pid: process.pid,
+      start: "",
+      workspace: scratch,
+    };
+    const denied = async (cost: string, cores: number) => {
+      const r = await run([process.execPath, "-e", ""], {
+        LOCK_NAME: "older-cost",
+        LOCK_SLOTS: "4",
+        LOCK_RUN_COST: cost,
+        LOCK_TIMEOUT: "1",
+        PROBE: idleCores(cores),
+      });
+      expectSpawnExit(r, 3);
+      return r.stderr;
+    };
+    hold(lockFile("older-cost"));
+    try {
+      writeFileSync(record, JSON.stringify(older));
+      expect(await denied("0.25", 4)).toContain(
+        "predicted load 4.0 + 0.25 for one more run exceeds 3.4",
+      );
+      expect(await denied("8", 16)).toContain(
+        "predicted load 8.0 + 8 for one more run exceeds 13.6",
+      );
+      // A record written before the lock is another holder's, whatever its cost.
+      writeFileSync(record, JSON.stringify({ ...older, runCost: 0.25 }));
+      const earlier = new Date(Date.now() - 60_000);
+      utimesSync(record, earlier, earlier);
+      expect(await denied("0.25", 4)).toContain(
+        "predicted load 4.0 + 0.25 for one more run exceeds 3.4",
+      );
+    } finally {
+      rmSync(record, { force: true });
+      rmSync(lockFile("older-cost"), { force: true });
+    }
+  },
+  ADMISSION_TEST_MS,
+);
+
+// The probed lock with `node:fs` patched by `patch` before the lock loads it.
+const patched = (file: string, patch: string) => {
+  const path = join(scratch, file);
+  writeFileSync(
+    path,
+    `const fs = require("node:fs");\n${patch}\n${probed.replace(/^import \{main\} from (.*);$/m, "const {main} = await import($1);")}`,
+  );
+  return path;
+};
+const runWrapper = (path: string, env: Record<string, string>) =>
+  Bun.spawnSync([process.execPath, path, process.execPath, "-e", ""], {
+    env: environment(env),
+  });
+
+// Another run tries for a slot at the two instants the holder's cost could be
+// missed: right after its slot appears, and right after it lets the admission
+// lock go. The holder is stopped meanwhile, so neither attempt is a race.
+const boundary = patched(
+  "boundary-lock.ts",
+  `const slot = process.env.WATCHED;
+const attempt = (when) => {
+  const r = Bun.spawnSync([process.execPath, ${JSON.stringify(wrapper)}, process.execPath, "-e", ""], { env: { ...process.env, LOCK_SLOTS: "4", LOCK_RUN_COST: "0.25", LOCK_TIMEOUT: "0", PROBE: ${JSON.stringify(idleCores(8))} } });
+  fs.appendFileSync(process.env.LOG, JSON.stringify({ when, code: r.exitCode, said: r.stderr.toString() }) + "\\n");
+};
+for (const name of ["symlinkSync", "linkSync"]) {
+  const publish = fs[name];
+  fs[name] = (from, to) => { publish(from, to); if (to === slot) attempt("published"); };
+}
+const remove = fs.rmSync;
+let released = false;
+fs.rmSync = (path, options) => {
+  remove(path, options);
+  if (!released && path === process.env.ADMISSION) { released = true; attempt("released"); }
+};`,
+);
+for (const { title, name, slots, taken } of [
+  { title: "slot 0", name: "edge-first", slots: "4", taken: "" },
+  { title: "the single slot", name: "edge-single", slots: "1", taken: "" },
+  { title: "slot 1", name: "edge-next", slots: "4", taken: "-slot-1" },
+])
+  test(
+    `a run arriving as a heavy run takes ${title} never misses its cost`,
+    () => {
+      const log = join(scratch, `${name}.log`);
+      // Slot 1 is only tried while another run holds slot 0.
+      if (taken) {
+        hold(lockFile(name));
+        writeFileSync(
+          `${lockFile(name)}.holder`,
+          JSON.stringify({
+            host: "",
+            start: "",
+            pid: process.pid,
+            runCost: 0.25,
+          }),
+        );
+      }
+      try {
+        const heavy = runWrapper(boundary, {
+          LOCK_NAME: name,
+          LOCK_SLOTS: slots,
+          LOCK_RUN_COST: "8",
+          WATCHED: `${lockFile(name)}${taken}`,
+          ADMISSION: `${lockFile(name)}.admission`,
+          LOG: log,
+        });
+        expectSpawnExit(heavy, 0);
+      } finally {
+        if (taken) {
+          rmSync(`${lockFile(name)}.holder`);
+          rmSync(lockFile(name));
+        }
+      }
+      const attempts = readFileSync(log, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      // Counted at the fallback cost instead, the heavy run would leave room.
+      expect(attempts).toMatchObject([
+        { when: "published", code: 3 },
+        {
+          when: "released",
+          code: 3,
+          said: expect.stringContaining(
+            `predicted load ${taken ? "8.3" : "8.0"} + 0.25 for one more run exceeds 6.8`,
+          ),
+        },
+      ]);
+      expect(leftovers(name)).toEqual([]);
+    },
+    ADMISSION_TEST_MS,
+  );
+
+test(
+  "a holder record that can be neither written nor cleaned up leaves the admission lock free",
+  () => {
+    const broken = patched(
+      "broken-record-lock.ts",
+      `const fail = (path) => { if (path.includes(".admission.holder")) throw Object.assign(new Error("EIO"), { code: "EIO" }); };
+const write = fs.writeFileSync, remove = fs.rmSync;
+fs.writeFileSync = (path, ...rest) => { fail(String(path)); write(path, ...rest); };
+fs.rmSync = (path, options) => { fail(String(path)); remove(path, options); };`,
     );
-  } finally {
-    rmSync(`${lockFile("older-cost")}.holder`, { force: true });
-    rmSync(lockFile("older-cost"), { force: true });
-  }
-});
+    hold(lockFile("unrecorded"));
+    try {
+      const r = runWrapper(broken, {
+        LOCK_NAME: "unrecorded",
+        LOCK_SLOTS: "4",
+      });
+      expectSpawnExit(r, 0);
+      expect(leftovers("unrecorded")).toEqual(["jig-lock.unrecorded"]);
+    } finally {
+      for (const file of leftovers("unrecorded")) rmSync(join(scratch, file));
+    }
+  },
+  ADMISSION_TEST_MS,
+);
+
+test(
+  "with no load average no holder's cost is read",
+  () => {
+    const log = join(scratch, "no-load.log");
+    const watched = patched(
+      "watched-lock.ts",
+      `const open = fs.openSync;
+fs.openSync = (path, ...rest) => { if (path === process.env.WATCHED) fs.appendFileSync(process.env.LOG, "read\\n"); return open(path, ...rest); };`,
+    );
+    // The first sweep also judges slot 0 by its record, so count the reads.
+    const reads = (load1: number | null) => {
+      writeFileSync(log, "");
+      hold(lockFile("no-load"));
+      try {
+        const r = runWrapper(watched, {
+          LOCK_NAME: "no-load",
+          LOCK_SLOTS: "4",
+          WATCHED: `${lockFile("no-load")}.holder`,
+          LOG: log,
+          PROBE: JSON.stringify({ load1, cores: 64, availableBytes: 2 ** 40 }),
+        });
+        expectSpawnExit(r, 0);
+      } finally {
+        rmSync(lockFile("no-load"));
+      }
+      return readFileSync(log, "utf8").match(/read/g)?.length ?? 0;
+    };
+    expect(reads(0) - reads(null)).toBe(1);
+  },
+  ADMISSION_TEST_MS,
+);
 
 test("a load reading that fails admits, so the slot ceiling decides", async () => {
   hold(lockFile("broken"));

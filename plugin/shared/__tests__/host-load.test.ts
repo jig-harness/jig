@@ -33,7 +33,7 @@ test("the first run is admitted under any load and any memory", () => {
   ).toBe(true);
 });
 
-test("one more run fits while the predicted load plus its cost stays under the cores times the target", () => {
+test("one more run fits while the predicted load plus its cost is at most the cores times the target", () => {
   // 32 × 0.85 = 27.2; 10 + 4 + 4 = 18, and 18 + 4 = 22 fits.
   expect(
     roomForOneMore(host(), { count: 3, freshCosts: [4, 4] }, policy),
@@ -48,6 +48,20 @@ test("one more run fits while the predicted load plus its cost stays under the c
     binds: "load",
     reason: expect.stringContaining("predicted load 26.0 + 4"),
   });
+});
+
+test("a load exactly at the limit and memory exactly at the floor are admitted", () => {
+  // 4 cores × 1 = 4, and 1 + 3 = 4.
+  const at = { count: 1, freshCosts: [] };
+  const exact = { ...policy, targetUtilization: 1, runCost: 3 };
+  const edge = { load1: 1, cores: 4, availableBytes: 8 * GIB };
+  expect(roomForOneMore(host(edge), at, exact).admit).toBe(true);
+  expect(
+    roomForOneMore(host({ ...edge, load1: 1.01 }), at, exact),
+  ).toMatchObject({ admit: false, binds: "load" });
+  expect(
+    roomForOneMore(host({ ...edge, availableBytes: 8 * GIB - 1 }), at, exact),
+  ).toMatchObject({ admit: false, binds: "memory" });
 });
 
 test("mixed-cost runs sum each fresh holder's own cost rather than multiplying by the caller's cost", () => {

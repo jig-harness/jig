@@ -50,7 +50,7 @@ LOCK_SLOTS=1 bun with-resource-lock.ts --lock e2e -- ./run-e2e.sh   # one at a t
 | `LOCK_ROOT`         | env                          | `${TMPDIR:-/tmp}`                       | where the lock lives; a machine-global path is what makes it cross-worktree                                                                                                                                                                               |
 | `LOCK_SLOTS`        | env                          | `64`, or `8` with `LOCK_STATIC_SLOTS=1` | the most runs that may hold the lock at once (1 to 64). `1` makes it a plain mutex, as it was before slots                                                                                                                                                |
 | `LOCK_STATIC_SLOTS` | env                          | `0`                                     | `1` admits up to `LOCK_SLOTS` runs whatever the load                                                                                                                                                                                                      |
-| `LOCK_TARGET_UTIL`  | env                          | `0.85`                                  | the share of the cores the predicted load must stay under (above 0, at most 4)                                                                                                                                                                            |
+| `LOCK_TARGET_UTIL`  | env                          | `0.85`                                  | the share of the cores the predicted load may reach (above 0, at most 4)                                                                                                                                                                                  |
 | `LOCK_RUN_COST`     | env                          | `4`                                     | the load one run adds; set it to the command's parallelism (above 0)                                                                                                                                                                                      |
 | `LOCK_MIN_MEM_GB`   | env                          | `8`                                     | the available memory, in gigabytes (1024³ bytes), that must remain for one more run to start                                                                                                                                                              |
 | exclusive           | `--exclusive`                | off                                     | wait for every slot, hold them all, and hold back new runs meanwhile                                                                                                                                                                                      |
@@ -68,22 +68,26 @@ the lock couldn't be acquired in time.
 Slot 0 is the lock's own name, `jig-lock.<name>`: an earlier version of this
 script knows only that name, so it still excludes and queues with this one.
 Slots 1 and up are `jig-lock.<name>-slot-<n>`, each the same atomic
-process-id lock. A waiter takes a free slot 0 at once. For any other slot it
+process-id lock. A waiter takes a free slot 0 whatever the load. For any other slot it
 first asks whether the machine has room for one more run:
 
 - the **predicted load**, the one-minute load average plus the recorded
   `LOCK_RUN_COST` of each run that took its slot in the last minute (the
-  average has not caught up with those yet; a holder from an earlier version
-  that recorded no cost falls back conservatively to the greater of the
-  default `4` and the arriving run's `LOCK_RUN_COST`), plus the arriving
-  run's own `LOCK_RUN_COST`, must stay under the cores times
+  average has not caught up with those yet; a holder without a valid current
+  cost, such as one an earlier version started, counts conservatively as the
+  greater of the default `4` and the arriving run's `LOCK_RUN_COST`), plus
+  the arriving run's own `LOCK_RUN_COST`, must be at or below the cores times
   `LOCK_TARGET_UTIL`;
-- the **available memory** must stay above `LOCK_MIN_MEM_GB`;
+- the **available memory** must be at or above `LOCK_MIN_MEM_GB`;
 - the **first run** is always admitted, so the queue always moves.
 
-The check and the sweep that follows it run under a short admission lock
-(`jig-lock.<name>.admission`), so each new holder is counted before the next
-waiter decides. A waiter sweeps the slots without blocking and takes the first
+The check and the sweep, slot 0 included, run under a short admission lock
+(`jig-lock.<name>.admission`), and a holder records its cost before it lets
+that lock go, so each new holder is counted at its own cost before the next
+waiter decides. A run with `LOCK_SLOTS=1` takes slot 0 under the same admission
+lock, since runs with more slots may share its name. A run whose
+`LOCK_TIMEOUT` ends while another run is being admitted gives up, even if a
+slot is free. A waiter sweeps the slots without blocking and takes the first
 free one, with a jittered pause of 2 to 5 seconds between sweeps so waiters do
 not move in step. A slot whose holder's process id answers is skipped without
 the identity check, and a slot whose holder's process id is gone is reclaimed

@@ -70,7 +70,7 @@ export const DEFAULT_RUN_COST = 4;
 
 /** How much of the host one more run may take. */
 export interface AdmissionPolicy {
-  /** The share of the cores the predicted load must stay under. */
+  /** The share of the cores the predicted load may reach. */
   targetUtilization: number;
   /** The load one run adds once it is running. */
   runCost: number;
@@ -97,8 +97,8 @@ export type Admission =
  * moves. Otherwise the predicted load (the one-minute average, plus each
  * recently started run's own cost, falling back conservatively to at least
  * `DEFAULT_RUN_COST` and `policy.runCost` when a holder recorded none) with
- * one more run's cost on top must stay under the cores times the target, and
- * the available memory must stay above the floor.
+ * one more run's cost on top must be at most the cores times the target, and
+ * the available memory must be at least the floor.
  */
 export function roomForOneMore(
   host: HostLoad,
