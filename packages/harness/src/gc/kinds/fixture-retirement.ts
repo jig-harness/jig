@@ -1,6 +1,9 @@
 /** Registrations whose every root is gone, retired in bounded batches that name what they retired. */
+import { rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fixtureCapacityFailure } from "../../shared/fixture-health.ts";
+import { retiredFixtureRemainders } from "../../shared/fixture-registry-index.ts";
+import { attempt } from "../../../../../plugin/shared/outcome.ts";
 import { processTable } from "../../../../../plugin/shared/process-table.ts";
 import {
   cachedFixtureEnclosure,
@@ -12,7 +15,6 @@ import {
   type FixtureRegistryPage,
   type FixtureScope,
 } from "../../shared/test-fixture-registry.ts";
-import { retirementMarker } from "../../shared/fixture-retirement-files.ts";
 import type { KindFailure, Proof, Receipt, Resource } from "../types.ts";
 import { recordFixtureFailure } from "./fixture-scratch.ts";
 
@@ -26,6 +28,7 @@ const BATCH = 500;
 const KEPT_NAMED = 20;
 const BATCH_PREFIX = "fixture-registrations:";
 const MALFORMED_PREFIX = "fixture-registration:";
+const REMAINDER_PREFIX = "fixture-retired-remainder:";
 
 /**
  * What a scheduled run owes the fixture registry, which only the scratch kind
@@ -79,10 +82,7 @@ function split(page: FixtureRegistryPage): {
   const present: FixtureScope[] = [];
   const gone: string[] = [];
   for (const { registry, scopes } of page.registrations)
-    if (
-      retirementMarker(registry) !== "absent" ||
-      scopes.every((scope) => fixtureRootGone(scope.root))
-    )
+    if (scopes.every((scope) => fixtureRootGone(scope.root)))
       gone.push(registry);
     else present.push(...scopes);
   return { present, gone };
@@ -106,6 +106,7 @@ export function fixtureRetirement(store: string, batchSize = BATCH) {
   const batches = new Map<string, string[]>();
   const malformed = new Map<string, string>();
   const proved = new Map<string, string[]>();
+  const remainders = new Map<string, string>();
   let cached: ReturnType<typeof cachedFixtureEnclosure> | undefined;
   return {
     /** List a page: its root-keeping scopes for the scratch proof, and a resource per batch and per malformed folder. */
@@ -116,6 +117,7 @@ export function fixtureRetirement(store: string, batchSize = BATCH) {
       batches.clear();
       malformed.clear();
       proved.clear();
+      remainders.clear();
       cached = undefined;
       const { present, gone } = split(page);
       const resources: Resource[] = [];
@@ -137,9 +139,21 @@ export function fixtureRetirement(store: string, batchSize = BATCH) {
         malformed.set(id, reason);
         resources.push({ id });
       }
+      const left = attempt(
+        "fixture-retirement",
+        "Cannot list retired fixture registrations",
+        () => retiredFixtureRemainders(store, batchSize),
+      );
+      if (!left.ok) recordFixtureFailure(left.failure);
+      for (const path of left.ok ? left.value : []) {
+        const id = `${REMAINDER_PREFIX}${path}`;
+        remainders.set(id, path);
+        resources.push({ id });
+      }
       return { present, resources };
     },
-    owns: (id: string) => batches.has(id) || malformed.has(id),
+    owns: (id: string) =>
+      batches.has(id) || malformed.has(id) || remainders.has(id),
     /** Run again under the exclusive lock before `collect`, which retires only what this proof found. */
     async prove(resource: Resource): Promise<Proof> {
       const reason = malformed.get(resource.id);
@@ -147,6 +161,12 @@ export function fixtureRetirement(store: string, batchSize = BATCH) {
         return {
           state: "unverified",
           reason: `malformed registration: ${reason}`,
+        };
+      if (remainders.has(resource.id))
+        return {
+          state: "dead",
+          reason:
+            "registration left the store after its retirement proof; its removal was interrupted",
         };
       const rows = await processTable();
       const retirable: string[] = [];
@@ -179,6 +199,25 @@ export function fixtureRetirement(store: string, batchSize = BATCH) {
       };
     },
     collect(resource: Resource): Collected {
+      const remainder = remainders.get(resource.id);
+      if (remainder !== undefined) {
+        const removed = attempt(
+          "fixture-retirement",
+          "Cannot remove a retired fixture registration",
+          () => rmSync(remainder, { recursive: true, force: true }),
+        );
+        return removed.ok
+          ? {
+              outcome: "collected",
+              reason: "removed a retired registration's remainder",
+              details: { store },
+            }
+          : {
+              outcome: "failed",
+              reason: recordFixtureFailure(removed.failure),
+              details: { store },
+            };
+      }
       const retired: string[] = [];
       const failures: { registration: string; reason: string }[] = [];
       const retirable = proved.get(resource.id) ?? [];
@@ -220,6 +259,9 @@ export function fixtureRetirement(store: string, batchSize = BATCH) {
     },
     describe(resource: Resource): string {
       const registries = batches.get(resource.id);
+      const remainder = remainders.get(resource.id);
+      if (remainder !== undefined)
+        return `remainder of retired fixture registration ${remainder}`;
       return registries
         ? `${registries.length} fixture registration(s) whose roots are gone, in ${store}`
         : `malformed fixture registration ${resource.id.slice(MALFORMED_PREFIX.length)}`;

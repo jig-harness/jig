@@ -5,8 +5,8 @@ release: patch
 ### Fixed
 
 - `jig gc` finishes retiring a fixture registration whose removal was
-  interrupted by a killed collector. Removal writes a marker before it
-  removes node records first, other entries, scope files and finally the
-  folder, so the next run retires the marked registration instead of
-  keeping it unverified forever. A registration without that marker whose
-  membership cannot be read is still kept and reported.
+  interrupted by a killed collector. Removal first moves the registration
+  out of the store into a `.retired` folder beside it, so the interrupted
+  remainder no longer counts against the store's limit, and the next run
+  deletes it. A registration in the store whose membership cannot be read
+  is still kept and reported.

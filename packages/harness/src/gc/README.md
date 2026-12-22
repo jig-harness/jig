@@ -322,14 +322,16 @@ whose own proof still counts that launch. Retirement runs under the same
 exclusive scratch admission, at most 500 registrations per receipt line,
 and the line names each registration it retired.
 
-Retirement writes a `retiring` marker into the registration folder before
-it removes anything: node records go first, then other entries, then the
-scope files, and the marker is removed with the folder last. A collector
-killed mid-removal leaves that marker, possibly with the `nodes` folder
-gone or emptied and the scope file still present, and the next run retires
-the marked registration without reading its membership. A registration
-without that marker whose membership cannot be read is still kept and
-reported as unverified.
+Every removal of a registration, whether the retirement batch or the scratch
+kind retiring a registration's last scope, first renames the folder out of
+the store into `<store>.retired` under a unique name, and only then deletes
+its contents. The rename is atomic: a collector killed at any later point
+leaves a remainder outside the store, which no longer counts against the
+limit, and the next run lists up to 500 remainders, each as its own line, and
+deletes them.
+Retiring a scope that shares its registration with other scopes removes only
+that scope's file. A registration inside the store whose membership cannot be
+read is still kept and reported as unverified.
 
 A scheduled run exits nonzero when the store remains over its limit and the
 run retires no registrations, and the failure is the scratch kind's alone:
