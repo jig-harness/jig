@@ -139,7 +139,13 @@ test("Relay follows a whole Hub and asks it only for what it answers", async () 
   assert(evidenceRevision);
   await viewer.change(
     "work.stop",
-    { scope: "attempt", workId: WORK, idempotencyKey: "stop", reason: "Test" },
+    {
+      scope: "attempt",
+      attempt: 1,
+      workId: WORK,
+      idempotencyKey: "stop",
+      reason: "Test",
+    },
     signal,
   );
   await until(

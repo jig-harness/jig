@@ -1428,10 +1428,10 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "9fa30b137bf031711b54b6cbeef7716fc854b3a948e7bd0bed1d296ae6c4ba9f",
+      "specSha256": "127fba1708036bde7b5871472cd7641589bd31245ae2bc845fe30b777b1e5aaf",
       "disposition": "modeled",
       "rules": ["decisions"],
-      "unchangedReason": "Scope moved from cutover to later; decision reception transitions in the decisions model are unchanged."
+      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
     },
     {
       "id": "OP-EXT-03",
@@ -1688,9 +1688,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "08201e5780d9af769d385152660b60f672b5affb53ccbf4b0d8d313e63b7a09b",
+      "specSha256": "a9502a8a887fc80b40ca5097188756b235691fdcbcfff20d83d49c7e4212b03d",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication"],
+      "unchangedReason": "A new release reason only decides whether the pickup gets its try back. The publication model has no count of tries, and the release still closes the lease and frees the targets in the same way."
     },
     {
       "id": "OP-HOST-07",
@@ -1964,12 +1965,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "2b947b176ae74efacab98c157c515455046b6d8e7201e83303e6942cb070d3bc",
+      "specSha256": "a7a98607add580a29ec0504fb14fc6aa0408c3b8fa96200762506ab8b38d7e8c",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "Splits the mode.verify deadline into 5s per read and 15s per pass; the formal model does not model wall-clock timeouts."
+      "unchangedReason": "The section now says that a repository being given back to another dispatcher keeps its binding, gets nothing new and loses the binding once nothing is open. No model covers mode.verify or source bindings, so there is no transition to update."
     },
     {
       "id": "OP-ID-12",
@@ -2088,10 +2089,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e3b82422c0c50a0051860a8c36eaa91d874edd49c2d8de14006b8a73c399afc3",
+      "specSha256": "670ad30c431ecf67074cae87f24afa31a57a6945a702a0d9ee17094b76b43b11",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Viewer row timing, model, repair rounds, review rounds and named holds are optional and their HTTP opt-ins leave source-binding models unchanged"
+      "unchangedReason": "Viewer row timing, model, repair rounds, review rounds, newest attempt and named holds are optional and their HTTP opt-ins leave source-binding models unchanged"
     },
     {
       "id": "OP-VIEW-01",
@@ -2183,9 +2184,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "bd725d3652ad58dc48d1ef3ce410603fa7405b0cc14ca6d95c8af42406bc2223",
+      "specSha256": "b6d8c9a4cb14d2e1727411ea01992d98b0a6ebdee1507cb471c721cc105518d8",
       "disposition": "modeled",
-      "rules": ["scheduling"]
+      "rules": ["scheduling"],
+      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
     },
     {
       "id": "OP-VIEW-10",
@@ -2203,10 +2205,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "c4eef5b26a679941cbb55813378436314ace37b79075891a50044906f738fa28",
+      "specSha256": "fef8ed8e6ad489845bd9075a32b1744dc153551d4a6035e0dfcc85787cc5eed7",
       "disposition": "modeled",
       "rules": ["scheduling"],
-      "unchangedReason": "The scheduling model takes a release as one request change that moves the generation. It has no set of controls, so which control a release lifts is outside its state."
+      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
     },
     {
       "id": "OP-VIEW-12",
@@ -2214,11 +2216,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "631dba1eda0f08a3c308d2a217a72f948ea419ef92a6ae08ae8badb043b665b2",
+      "specSha256": "f5d296f32cfab9382b1de49b2a4ba08722ba1857436166410205696767e2b3aa",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3690"
+      "issue": "#3690",
+      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
     },
     {
       "id": "OP-VIEW-13",
@@ -2259,11 +2262,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "9b897eaf832507267d7f9a930bec4c5b0fc6d07acca99e0e8ade65c482d83ebd",
+      "specSha256": "8e7158c33c0fcb2fce27dab8077035785ddf47c9585de95e45567da084c43127",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "The optional Inbox item name only adds a refusal for a head that the expected head and evidence already refuse; the wish decision has the same modeled inputs."
+      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
     },
     {
       "id": "OP-VIEW-17",
@@ -2295,12 +2298,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "561cc667ba2c5111903e3937178dafda8776c563121513b787349902651ba143",
+      "specSha256": "2163f1205609ed7603a37941b0736dbf33c8cb96aa5bc27bc50aca1cc650cd2e",
       "disposition": "deferred",
       "rules": [],
       "reason": "The publisher model covers push effects. The new proposal decision and withdrawal guard are exercised at the actual coordinator and still owe a formal transition.",
       "issue": "#4017",
-      "unchangedReason": "The deferred decision model has no Inbox item. The optional name only adds a refusal beside the existing grant, attempt, digest and effect admission obligations."
+      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
     },
     {
       "id": "OP-VIEW-20",
@@ -2308,12 +2311,12 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "111d546794c94e67ef7b3b90bccdf8b56cd49d0d47c5420d0b74e1abf9c8af30",
+      "specSha256": "607cce890ea60a17387a8d1e537def41e94bdc2d5a1e2cd24bc62704cca2c230",
       "disposition": "deferred",
       "rules": [],
       "reason": "The scoped preview is exercised through the real viewer route and still owes formal scope coverage.",
       "issue": "#4017",
-      "unchangedReason": "The deferred preview model has no display state or Inbox item. The same human grant and repository scope still govern access to the preview."
+      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
     },
     {
       "id": "OP-VIEW-21",
@@ -2345,9 +2348,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "279fe8debdef2ae34e431d5abc4776d72e71d3433ab88bba1d72c3fbf9b04277",
+      "specSha256": "ac92b05bc888e64af58f247b0f34404a3ed8612d7eae638fcf5b4fba0b0aed1c",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication"],
+      "unchangedReason": "A refusal can now name the reset time of the account. The publication model has no account limits, and a refusal still ends the attempt without a proposal."
     },
     {
       "id": "OP-WORK-03",

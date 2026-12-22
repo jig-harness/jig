@@ -13,6 +13,8 @@ export type ViewerFailure = {
   reason: string;
   retryMs?: number;
   traceId?: string;
+  /** What a request that named nothing could have named, one line for each. */
+  choices?: readonly string[];
 };
 
 export type ViewerResult<T> = { ok: true; value: T } | ViewerFailure;

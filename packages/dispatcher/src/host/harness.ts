@@ -96,12 +96,26 @@ export type Answer =
 function refusalOf({ payload, meta }: WorkerRefusedReply | ErrorEnvelope) {
   const { code, reason } = payload;
   const { serverTimeMs = 0, retryMs = null } = meta ?? {};
+  const retryAtMs =
+    ("resetsAtMs" in payload ? payload.resetsAtMs : undefined) ??
+    (retryMs === null ? undefined : serverTimeMs + retryMs);
   return {
     kind: "refused" as const,
     code,
     reason,
-    ...(retryMs === null ? {} : { retryAtMs: serverTimeMs + retryMs }),
+    ...(retryAtMs === undefined ? {} : { retryAtMs }),
   };
+}
+
+function refusesOrder(
+  frame: unknown,
+  { workId, attempt }: Attempted,
+): frame is WorkerRefusedReply {
+  return (
+    isWorkerRefusedReply(frame) &&
+    frame.payload.workId === workId &&
+    frame.payload.attempt === attempt
+  );
 }
 
 /** The frames of a program's output, one at a time. */
@@ -264,7 +278,7 @@ export async function startHarness(
         const { payload } = frame as { payload: Proposal };
         if (payload.workId === workId && payload.attempt === attempt)
           return { kind: "proposed", proposal: payload };
-      } else if (isWorkerRefusedReply(frame) || isErrorEnvelope(frame)) {
+      } else if (refusesOrder(frame, order.payload) || isErrorEnvelope(frame)) {
         return refusalOf(frame);
       }
     }

@@ -23,6 +23,10 @@ export type Publication =
   | {
       readonly state: "waiting";
       readonly approvalId: string;
+      /** Absent when the host sent no preview that the Hub could check. */
+      readonly previewDigest?: string;
+      /** The last approval or withdrawal of this preview. */
+      readonly decisionId?: string;
       readonly askedAtMs?: number;
     }
   | { readonly state: "publishing" }
@@ -215,6 +219,10 @@ export function publicationOf(
     ? {
         state: "waiting",
         approvalId,
+        ...(stored?.publicationPreview
+          ? { previewDigest: stored.publicationPreview.digest }
+          : {}),
+        ...(decision ? { decisionId: decision.id } : {}),
         ...(stored?.recordedAtMs === undefined
           ? {}
           : { askedAtMs: stored.recordedAtMs }),

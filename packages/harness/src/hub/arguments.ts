@@ -17,9 +17,9 @@ export const HUB_USAGE = `Usage: jig hub <command> [options]
   watch [--repo <repo>] [--cursor-file <path>] [--start-cursor <cursor>] --jsonl
   work list [--repo <repo>]
   work show <workId>
-  work retry <workId> --expected-revision <revision> --key <key> [--reason <reason>]
+  work retry <workId> --attempt <number> --expected-revision <revision> --key <key> [--reason <reason>]
   work hold <workId> --expected-revision <revision> --key <key> --reason <reason>
-  work release <workId> --expected-revision <revision> --key <key> [--hold <holdId>] [--reason <reason>]
+  work release <workId> --hold <holdId> --expected-revision <revision> --key <key> [--reason <reason>]
   work stop <workId> --scope <attempt|drive|stage> --key <key> --reason <reason>
       [--attempt <number>] [--stage <pickup|drive|followup|steward>]
   receipt get <workId> <receiptId>
@@ -30,8 +30,9 @@ export const HUB_USAGE = `Usage: jig hub <command> [options]
 
 A hold or stop blocks new work. A stop also ends an agent that is already running, within
 about a minute. A hold lets it finish, and nothing is published until the hold is released.
-A release lifts one hold or stop. work show lists them under holds, and --hold names one.
-It is needed only while several are in force.
+A release lifts the one hold or stop that --hold names. Without --hold it lifts nothing and
+lists what is in force, as work show does under holds. A retry, and a stop with --scope
+attempt, name the attempt you mean with --attempt. work show has the newest under attempt.
 The Hub keeps the reason to explain this request later. Its administrator can remove the text.
 Leave out passwords and personal details. A reason has at most 256 characters for retry
 and stop, and 512 for hold and release.
@@ -103,7 +104,11 @@ const commands: Readonly<Record<string, Command>> = {
   },
   "work list": { route: "work.list", flags: { ...page, repo: "repoIds" } },
   "work show": { route: "work.show", positionals: ["workId"] },
-  "work retry": { route: "work.retry", positionals: ["workId"], flags: revise },
+  "work retry": {
+    route: "work.retry",
+    positionals: ["workId"],
+    flags: { ...revise, attempt: "attempt" },
+  },
   "work hold": {
     route: "work.hold",
     positionals: ["workId"],

@@ -187,7 +187,7 @@ export function withoutShownOccurrence(reply: HubReply): HubReply {
   const field = viewerRows.get(message.kind);
   if (field && field in payload) {
     const rows = payload[field];
-    const strip = without("holds");
+    const strip = (row: unknown) => without("holds")(without("attempt")(row));
     return {
       ...reply,
       message: {

@@ -2,7 +2,11 @@
 // OP-EXT-02 (`chat.slack.action`). Strictly separate from OP-EXT-01
 // notifications.
 import { compareStrings } from "../viewer/authority.ts";
-import type { LiveViewerGrant, ViewerAccess } from "../viewer/ports.ts";
+import type {
+  LiveViewerGrant,
+  ViewerAccess,
+  ViewerFailure,
+} from "../viewer/ports.ts";
 import type { WorkRequest } from "../viewer/work-requests.ts";
 import type {
   BridgeFailureCode,
@@ -78,6 +82,9 @@ export function recordedReply(
 function validToken(value: unknown): value is string {
   return typeof value === "string" && value.isWellFormed() && TOKEN.test(value);
 }
+
+const optionalToken = (value: unknown): boolean =>
+  value === undefined || validToken(value);
 
 function validRevision(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
@@ -295,6 +302,23 @@ export function validateActionShape(
   if (action.kind === "work.stop") return validateStopAction(action);
   if (action.kind === "work.hold") return validateHoldAction(action);
   if (action.kind === "decision.answer") return validateDecisionAction(action);
+  if (action.kind === "work.release" && !optionalToken(action.holdId)) {
+    return {
+      ok: false,
+      code: "invalid-request",
+      reason: "A release must name its hold as the Hub lists it.",
+    };
+  }
+  if (
+    action.kind === "work.retry" &&
+    !optionalPositiveSafeInt(action.attempt)
+  ) {
+    return {
+      ok: false,
+      code: "invalid-request",
+      reason: "A retry attempt number must be a positive integer.",
+    };
+  }
   if (!optionalWellFormedString(action.reason)) {
     return {
       ok: false,
@@ -368,6 +392,12 @@ export function toViewerAccess(
   };
 }
 
+const given = <K extends string, V>(
+  key: K,
+  value: V | undefined,
+): Partial<Record<K, V>> =>
+  value === undefined ? {} : ({ [key]: value } as Record<K, V>);
+
 export function toWorkRequest(
   action: SlackWorkAction,
   idempotencyKey: string,
@@ -383,7 +413,8 @@ export function toWorkRequest(
           workId: action.workId,
           expectedEvidenceRevision: action.expectedEvidenceRevision,
           idempotencyKey,
-          ...(action.reason === undefined ? {} : { reason: action.reason }),
+          ...given("attempt", action.attempt),
+          ...given("reason", action.reason),
         },
       };
     case "work.hold":
@@ -396,9 +427,7 @@ export function toWorkRequest(
           expectedEvidenceRevision: action.expectedEvidenceRevision,
           idempotencyKey,
           reason: action.reason,
-          ...(action.holdUntilAtMs === undefined
-            ? {}
-            : { holdUntilAtMs: action.holdUntilAtMs }),
+          ...given("holdUntilAtMs", action.holdUntilAtMs),
         },
       };
     case "work.release":
@@ -410,7 +439,8 @@ export function toWorkRequest(
           workId: action.workId,
           expectedEvidenceRevision: action.expectedEvidenceRevision,
           idempotencyKey,
-          ...(action.reason === undefined ? {} : { reason: action.reason }),
+          ...given("holdId", action.holdId),
+          ...given("reason", action.reason),
         },
       };
     case "work.stop":
@@ -423,9 +453,7 @@ export function toWorkRequest(
             scope: "stage",
             stage: action.stage ?? "drive",
             workId: action.workId,
-            ...(action.attempt === undefined
-              ? {}
-              : { attempt: action.attempt }),
+            ...given("attempt", action.attempt),
             idempotencyKey,
             reason: action.reason,
           },
@@ -438,12 +466,40 @@ export function toWorkRequest(
         payload: {
           scope: action.scope,
           workId: action.workId,
-          ...(action.attempt === undefined ? {} : { attempt: action.attempt }),
+          ...given("attempt", action.attempt),
           idempotencyKey,
           reason: action.reason,
         },
       };
   }
+}
+
+/** How the slash command names what the refused request left open. */
+const NAMING: Partial<
+  Record<SlackActionPayload["kind"], (action: string) => string>
+> = {
+  "work.release": (target) => `/jig release ${target} <name>`,
+  "work.retry": (target) => `/jig retry ${target} attempt:<number>`,
+  "work.stop": (target) => `/jig stop ${target} attempt:<number> <reason>`,
+};
+
+/** A refusal that lists what the request could have named, and how. */
+export function refusedReply(
+  { reason, choices = [] }: Pick<ViewerFailure, "reason" | "choices">,
+  action: SlackActionPayload,
+): string {
+  const naming = NAMING[action.kind];
+  if (!choices.length || !naming) return reason;
+  const revision =
+    "expectedEvidenceRevision" in action
+      ? ` ${action.expectedEvidenceRevision}`
+      : "";
+  const target = `${action.repoId} ${action.workId}${revision}`;
+  return [
+    reason,
+    ...choices.map((choice) => `• ${choice}`),
+    `In chat: ${naming(target)}`,
+  ].join("\n");
 }
 
 export function mapViewerFailure(code: string): BridgeFailureCode {

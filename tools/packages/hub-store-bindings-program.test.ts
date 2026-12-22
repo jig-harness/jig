@@ -12,11 +12,12 @@ import {
   TEAM_ENG_ID,
   TEAM_ENG_KEY,
 } from "./hub-linear-bind-source-fixture.ts";
-import { type Program, withProgram } from "./hub-program-install.ts";
+import { withProgram } from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import {
   CREDENTIALS,
   LINEAR_PARTITION,
+  logIn,
   openSources,
   pullDelivery,
   readHub,
@@ -25,6 +26,7 @@ import {
   teamDelivery,
   until,
   runningList,
+  withoutRegistry,
 } from "./hub-sources-fixture.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
 
@@ -38,23 +40,6 @@ const absent = (path: string) =>
   path === `repos/${REGISTRY}`
     ? Response.json({ message: "Not Found" }, { status: 404 })
     : undefined;
-
-/** The sources of an operator who names no registry and no token for one. */
-function withoutRegistry(cwd: string) {
-  const {
-    registries: _registries,
-    registryTokenFile: _token,
-    ...sources
-  } = sourcesConfig(cwd);
-  return sources;
-}
-
-/** A log in a file, so that no database server is needed. */
-const logIn = ({ databasePath }: Program["config"]) => ({
-  recoveryLogPath: join(dirname(databasePath), "recovery-log.sqlite"),
-  recoveryUrlFile: undefined,
-  recoveryOperatorUrlFile: undefined,
-});
 
 const partitions = (databasePath: string) =>
   readHub(databasePath, (db) =>

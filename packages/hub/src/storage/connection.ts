@@ -60,8 +60,10 @@ export type StorageRefusal =
   | "work-held"
   /** The hold or stop that a release names is not in force any more. */
   | "hold-ended"
-  /** A release names no hold while several are in force. */
-  | "several-holds"
+  /** A release names no hold, so it lifts none. */
+  | "hold-unnamed"
+  /** A retry names no attempt, so it grants none. */
+  | "attempt-unnamed"
   | "already-offered"
   | "already-published"
   /** A pull request that its forge says closes the issue may still land. */

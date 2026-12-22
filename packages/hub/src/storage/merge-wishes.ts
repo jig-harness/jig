@@ -32,7 +32,7 @@ import type { WorkItem } from "./work-items.ts";
 import { decidedNow, quarantined } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
-import { mergeReadyInboxId } from "./work-id.ts";
+import { mergeReadyOccurrence } from "./work-id.ts";
 import { repositoryPaused } from "./source-bindings.ts";
 
 export type MergeCommand = MergeWishRequest | MergeWithdrawRequest;
@@ -106,7 +106,7 @@ function movedOn(
     item.approval?.baseRef !== payload.expectedBaseRef ||
     item.evidenceRevision !== payload.expectedEvidenceRevision ||
     (expectedOccurrenceId !== undefined &&
-      expectedOccurrenceId !== mergeReadyInboxId(workId, item))
+      expectedOccurrenceId !== mergeReadyOccurrence(workId, item))
   );
 }
 

@@ -30,6 +30,7 @@ import {
   escapeSlackReply,
   mapViewerFailure,
   recordedReply,
+  refusedReply,
   toViewerAccess,
   toWorkRequest,
   validateActionShape,
@@ -334,7 +335,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       return {
         ok: false,
         code: mapViewerFailure(recorded.code),
-        reason: recorded.reason,
+        reason: refusedReply(recorded, envelope.action),
       };
     }
     return {

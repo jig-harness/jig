@@ -741,6 +741,9 @@
           },
           "maxItems": 20
         },
+        "attempt": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
         "priority": {
           "oneOf": [
             {
@@ -2989,6 +2992,9 @@
             },
             "expectedInboxId": {
               "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
             },
             "reason": {
               "type": "string",

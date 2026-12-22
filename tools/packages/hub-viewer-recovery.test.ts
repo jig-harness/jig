@@ -29,6 +29,7 @@ type Fixture = Awaited<ReturnType<typeof openFixture>>;
 const retry = {
   workId: "work-7",
   expectedEvidenceRevision: 42,
+  attempt: 1,
   idempotencyKey: "retry-1",
 };
 const stop = {
@@ -137,7 +138,13 @@ test("records retry, hold, release and stop on a coordinator-opened database and
     ] as const;
     const receipts = [];
     for (const [route, payload, verb] of requests) {
-      const recorded = await send(fetch, route, payload);
+      const recorded = await send(
+        fetch,
+        route,
+        route === "release"
+          ? { ...payload, holdId: holdNamed(receipts[1]?.requestId ?? "") }
+          : payload,
+      );
       expect(recorded.status).toBe(200);
       expect(recorded.body.payload).toMatchObject({
         state: "recorded",
@@ -202,6 +209,7 @@ test("a hold or stop refuses the earlier offer and a release lets the work be of
       workId: "work-order",
       expectedEvidenceRevision: 1,
       idempotencyKey: "release-1",
+      holdId: holdNamed(held.body.payload.requestId),
     });
     expect(released.status).toBe(200);
     const second = await reoffer(fx, "offer-2");
@@ -243,6 +251,7 @@ test("only a person releases a stop and a release clears no wider control", asyn
         workId: "work-order",
         expectedEvidenceRevision: 1,
         idempotencyKey: "release-service",
+        holdId: holdNamed(stopped.body.payload.requestId),
       },
     } as const;
     // Through the feed-facing request logic.
@@ -728,13 +737,14 @@ test("a hold with a deadline blocks until it and a refused request appends nothi
       state: "expired",
       updatedAtMs: 300,
     });
-    // A later release leaves the request that had already expired as it was.
+    // A later release finds nothing in force and leaves the expired request.
     const released = await send(fetch, "release", {
       workId: "work-order",
       expectedEvidenceRevision: 1,
       idempotencyKey: "release-1",
+      holdId: holdNamed(held.body.payload.requestId),
     });
-    expect(released.status).toBe(200);
+    expect(released.body.payload.code).toBe("stale-revision");
     expect(
       (await send(fetch, "show", { requestId: held.body.payload.requestId }))
         .body.payload,
@@ -887,6 +897,7 @@ test("an administrator's control is no viewer request, also after a release", as
       workId: "work-7",
       expectedEvidenceRevision: 42,
       idempotencyKey: "release-1",
+      holdId: holdNamed("admin"),
     });
     expect(released.status).toBe(200);
     expect(control(fx)).toContainEqual({

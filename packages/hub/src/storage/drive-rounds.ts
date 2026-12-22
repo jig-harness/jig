@@ -1,7 +1,11 @@
 // Scope: what the database knows of the repair rounds of one pull request that
 // the Hub's own work opened or that an owner handed over. A round is an attempt
 // on the pull request itself, so its attempt number is the number of the round.
-import type { ReviewPoint } from "../core/pull-readiness.ts";
+import { matchedHoldLabel } from "@jig/protocol/hold-labels";
+import type {
+  PullReadinessFacts,
+  ReviewPoint,
+} from "../core/pull-readiness.ts";
 import {
   type DriveRound,
   inRepair,
@@ -121,6 +125,27 @@ function isHeld(db: Queries, workId: string, nowMs: number) {
   return blockingControls(db, workId, target, nowMs).length > 0;
 }
 
+const hasHoldLabel = (
+  policy: PullReadinessFacts["policy"] | undefined,
+  labels: readonly string[],
+): boolean =>
+  policy != null && matchedHoldLabel(labels, policy.holdLabels) !== undefined;
+
+function isRoundHeld(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+  judgment: ReturnType<typeof pullJudgment>,
+  policy: PullReadinessFacts["policy"] | undefined,
+  labels: readonly string[],
+): boolean {
+  return (
+    isHeld(db, workId, nowMs) ||
+    (judgment?.reasons.includes("hold") ?? false) ||
+    hasHoldLabel(policy, labels)
+  );
+}
+
 /** Whether a round of this pull request began or acted after the last read of
  * it. What was read may then be what the round changed: the next one would
  * start from a head that Jig itself moved, or one that a push was just refused
@@ -208,9 +233,14 @@ export function roundState(
     pull,
     isOpen: item.state === "open",
     isDraft: item.isDraft === true,
-    held:
-      isHeld(db, workId, nowMs) ||
-      (judgment?.reasons.includes("hold") ?? false),
+    held: isRoundHeld(
+      db,
+      workId,
+      nowMs,
+      judgment,
+      readiness?.policy,
+      item.labels,
+    ),
     elsewhere: heldElsewhere(db, workId, item, nowMs, false),
     working: !!first(
       db,
@@ -348,7 +378,7 @@ export function roundHeld(
   if (!item) return false;
   const policy = readinessFacts(db, item, 0, true)?.policy;
   return (
-    !!policy?.holdLabels.some((label) => item.labels.includes(label)) ||
+    hasHoldLabel(policy, item.labels) ||
     heldElsewhere(db, workId, item, nowMs ?? 0, true)
   );
 }

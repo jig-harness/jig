@@ -20,10 +20,10 @@ const descriptions: Readonly<Record<string, string>> = {
   "viewer.snapshot": "Read a scoped snapshot of Work, Merge, Inbox or Health.",
   "work.hold": `Record a hold that blocks new work on a work item. An agent that is already running finishes, and nothing is published until the hold is released. ${reasonUse}`,
   "work.list": "List visible work with typed filters and paging.",
-  "work.release": `Record a release of one hold or stop of a work item. Name it with holdId, from the item's holds, when several are in force. ${reasonUse}`,
-  "work.retry": `Record a request to re-evaluate a work item. ${reasonUse}`,
+  "work.release": `Record a release of one hold or stop of a work item. Name it with holdId, from the holds of work.show. A release without holdId lifts nothing. ${reasonUse}`,
+  "work.retry": `Record a request to re-evaluate a work item. Name the ended attempt with attempt, from the row of work.show. ${reasonUse}`,
   "work.show": "Read the evidence and related records for a work item.",
-  "work.stop": `Record a stop that blocks new work on a work item until a person releases it. An agent that is already running is ended within about a minute. ${reasonUse}`,
+  "work.stop": `Record a stop that blocks new work on a work item until a person releases it. An agent that is already running is ended within about a minute. The scope attempt needs the attempt's number as attempt. ${reasonUse}`,
 };
 
 type Id = string | number | null;

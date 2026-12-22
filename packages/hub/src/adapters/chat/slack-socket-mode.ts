@@ -145,8 +145,16 @@ function parsePositiveRevision(raw: string | undefined): number | null {
   return Number.isSafeInteger(rev) && rev >= 1 ? rev : null;
 }
 
-function parseRevisionVerb(
-  kind: "work.retry" | "work.release",
+/** The word that names a hold or an attempt. No reason starts like this. */
+const HOLD_NAME = /^(?:hold|refused):\S+$/;
+const ATTEMPT_NAME = /^attempt:([1-9]\d{0,14})$/;
+
+const attemptNamed = (word: string | undefined): number | undefined => {
+  const number = ATTEMPT_NAME.exec(word ?? "")?.[1];
+  return number === undefined ? undefined : Number(number);
+};
+
+function parseRetryVerb(
   repoId: string,
   workId: string,
   rawRev: string | undefined,
@@ -154,12 +162,35 @@ function parseRevisionVerb(
 ): SlackActionPayload | null {
   const expectedEvidenceRevision = parsePositiveRevision(rawRev);
   if (expectedEvidenceRevision === null) return null;
-  const reason = rest.join(" ").trim();
+  const attempt = attemptNamed(rest[0]);
+  const reason = rest.slice(attempt === undefined ? 0 : 1).join(" ");
   return {
-    kind,
+    kind: "work.retry",
     repoId,
     workId,
     expectedEvidenceRevision,
+    ...(attempt === undefined ? {} : { attempt }),
+    ...(reason === "" ? {} : { reason }),
+  };
+}
+
+function parseReleaseVerb(
+  repoId: string,
+  workId: string,
+  rawRev: string | undefined,
+  rest: readonly string[],
+): SlackActionPayload | null {
+  const expectedEvidenceRevision = parsePositiveRevision(rawRev);
+  if (expectedEvidenceRevision === null) return null;
+  const [first] = rest;
+  const holdId = first && HOLD_NAME.test(first) ? first : undefined;
+  const reason = rest.slice(holdId === undefined ? 0 : 1).join(" ");
+  return {
+    kind: "work.release",
+    repoId,
+    workId,
+    expectedEvidenceRevision,
+    ...(holdId === undefined ? {} : { holdId }),
     ...(reason === "" ? {} : { reason }),
   };
 }
@@ -188,11 +219,19 @@ function parseStopVerb(
   scope: string | undefined,
   rest: readonly string[],
 ): SlackActionPayload | null {
-  if (scope === "attempt" || scope === "drive") {
+  const attempt = attemptNamed(scope);
+  if (scope === "attempt" || scope === "drive" || attempt !== undefined) {
     const reason = rest.join(" ").trim();
     return reason === ""
       ? null
-      : { kind: "work.stop", repoId, workId, scope, reason };
+      : {
+          kind: "work.stop",
+          repoId,
+          workId,
+          scope: scope === "drive" ? "drive" : "attempt",
+          ...(attempt === undefined ? {} : { attempt }),
+          reason,
+        };
   }
   if (scope !== "stage") return null;
   const [stage, ...reasonParts] = rest;
@@ -213,6 +252,13 @@ function parseStopVerb(
 /**
  * Parse a `/jig <verb> <repoId> <workId> <revision> [reason...]` slash command.
  * Example: `/jig hold sample/widgets work-42 7 freeze`
+ *
+ * A release names one hold and a retry one attempt before the reason, and the
+ * stop of an attempt names it in the place of the revision:
+ * `/jig release sample/widgets work-42 7 hold:3f9a1c0b77de`,
+ * `/jig retry sample/widgets work-42 7 attempt:3`,
+ * `/jig stop sample/widgets work-42 attempt:3 wrong branch`.
+ * Without the name the Hub changes nothing and lists what there is to name.
  */
 export function parseSlashCommandAction(
   text: string,
@@ -225,10 +271,10 @@ export function parseSlashCommandAction(
     return null;
   }
   if (verb === "retry") {
-    return parseRevisionVerb("work.retry", repoId, workId, fourth, rest);
+    return parseRetryVerb(repoId, workId, fourth, rest);
   }
   if (verb === "release") {
-    return parseRevisionVerb("work.release", repoId, workId, fourth, rest);
+    return parseReleaseVerb(repoId, workId, fourth, rest);
   }
   if (verb === "hold") return parseHoldVerb(repoId, workId, fourth, rest);
   if (verb === "stop") return parseStopVerb(repoId, workId, fourth, rest);
