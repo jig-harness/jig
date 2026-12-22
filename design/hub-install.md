@@ -83,9 +83,9 @@ Jig is running.
   Dashboard     http://localhost:8450 on this machine
                 from another computer: ssh -L 8450:localhost:8450 <this machine>
   Start work    open an issue in the dashboard and choose Start
-  Changes       Jig looks for them itself: new and changed issues within 5
-                minutes, its pull requests within 90 seconds (5 minutes while
-                they wait for a review), any other pull request within an hour.
+  Changes       Jig polls on its own schedule: normally every 5 minutes for
+                issues, every 90 seconds for its pull requests (5 minutes
+                while waiting on review), and hourly for other pull requests.
                 To hear of them within seconds: jig hub webhooks add <address>
   Check         jig hub status
 ```
@@ -156,12 +156,12 @@ lease (`storage/lease.ts:38`).
 ## Without webhooks
 
 The hub always polls, and a webhook only makes a read come sooner
-(`intake/schedule.ts`). The person is told, at the end and by `jig hub status`:
-new and changed issues within 5 minutes (`LIST_MS`, up to 1,000 open issues,
-newest change first); pull requests the hub looks after within 90 seconds
+(`intake/schedule.ts`). The person is told, at the end and by `jig hub status`,
+the normal polling cadence (API holds, failures, or a long scan can delay a
+pass): issues every 5 minutes (`LIST_MS`, newest 1,000 open issues; older ones
+stay unknown until they change); managed pull requests every 90 seconds
 (`PULL_MS`), or 5 minutes while waiting on review or a hold (`QUIET_POLL_MS`);
-any other open pull request within an hour, at the hourly scan (`SCAN_MS`,
-`readOpen`). An issue beyond the newest 1,000 stays unknown until it changes.
+other open pull requests hourly (`SCAN_MS`, `readOpen`).
 
 `jig hub webhooks add <public address>` adds them later, without a new
 install: it makes the secret file, adds a loopback webhook listener to
@@ -173,17 +173,17 @@ person's: a reverse proxy, a tunnel of their choice, or Tailscale Funnel.
 
 ## Run again, upgrade, repair, remove, more machines
 
-Every step looks at the machine first: done and the same, it is skipped;
-missing, it is made; present and different, the command stops and names it,
-never overwriting. The signing key and recovery log are made once, so a run
-stopped half-way is repeated as is; a join that died expires in ten minutes and
-the run starts another. `/etc/jig-hub/install.json` keeps answers, versions and
-paths, no secret.
+Each step checks `/etc/jig-hub/install.json` (answers, versions, paths; no
+secret): matching state is skipped, missing state is made, and unexpected drift
+(unmanaged files, accounts, or hand-edited config) stops and names it without
+overwriting. Changed answers reconcile only the derived entries they own (clone,
+config fields, binding, grant, origin) and update the record. Key and recovery
+log are made once, so a half-way run repeats safely; dead joins expire in 10m.
 
 | Command | What it does | What it keeps |
 | --- | --- | --- |
-| `jig hub install`, again | Nothing when nothing changed; with another answer (a repository, agents at a time, Tailscale) it changes only that: clone, binding and grant | Everything |
-| `jig hub status` | Services, readiness, quarantine, the machine's grant, token and grant end dates, the delays above | |
+| `jig hub install`, again | No-op when nothing changed; reconciles changed answers (repository, concurrency, Tailscale) and renews an expiring 90-day grant or host key (within its 14-day rotation window) | Everything |
+| `jig hub status` | Services, readiness, quarantine, machine grant, token and 90-day grant/key expiry (warns in the last 14 days), polling cadence | |
 | `jig hub repair` | The checks of a run again against the record: modes, owners, units, the binding, the grant, then a restart. A lost database is sent to [back up and restore](../packages/hub/README.md#back-up-and-restore), never rebuilt silently | Key, log, data |
 | `jig hub upgrade --release <folder>` | Checks the signed successor, takes a backup, holds new offers, waits for running agents up to a limit, stops the services, installs the new folder beside the old, updates the digests, starts, resumes | The old release folder, for a return through the same command |
 | `jig hub uninstall` | Revokes the machine, removes services and release folders | Data, key, log, the accounts and the agents' unpublished work |
@@ -214,8 +214,8 @@ which GitHub Enterprise Server needs too). It checks that the dashboard
 answers the runner's account at `localhost:8450` and refuses a second
 account; that an issue started there becomes one draft pull request; and
 that no secret's value appears in the output, the journal or any process's
-arguments. It runs the install again, kills the setup at each step and
-reruns it, then, as their pull requests land, upgrades and uninstalls.
+arguments. It runs the install again (including 90-day grant/key renewal),
+kills setup at each step and reruns it, then later upgrades and uninstalls.
 
 ## Build order
 
@@ -239,8 +239,8 @@ The smallest set that gives a working install, each one pull request:
    Bun it was tested with, built by a release tool beside the harness's.
    It publishes nothing. Done when the test job verifies one.
 7. **`jig hub install` and `status`** (L; after 1 to 6), with the
-   clean-machine job. Done when that job passes its install, run-again and
-   killed-run checks.
+   clean-machine job. Done when that job passes install, rerun, killed-run
+   and manual 90-day grant/key renewal checks.
 
 Later, one line each:
 
@@ -248,7 +248,7 @@ Later, one line each:
 - Upgrade: the manifest move in the hub (M), then `jig hub upgrade` (M).
 - Several dashboard origins and the Tailscale answer (M).
 - `jig hub webhooks add` and `remove` (M).
-- A daily renewal of the person's grant and the machine's 90-day key (S).
+- Unattended daily timer to renew the person's grant and 90-day host key (S).
 - `jig machine install` for a second machine (M).
 - A Linear source among the answers (S).
 - macOS (L, after the agents' isolation there).
