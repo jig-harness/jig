@@ -163,6 +163,25 @@ test("collection intent and proof exist on disk before removal", async () => {
   expect(receipt.resources[0]?.outcome).toBe("collected");
 });
 
+test("a throw after the run started leaves its receipt, incomplete, rather than none", async () => {
+  const root = mkdtempSync(join(tmpdir(), "gc-throw-"));
+  const kind = fixture([dead]);
+  kind.describe = () => {
+    throw new Error("defective description");
+  };
+  await expect(
+    runCollection([kind], { collect: false, receiptRoot: root }),
+  ).rejects.toThrow("defective description");
+  const day = readdirSync(root)[0] as string;
+  const [name] = readdirSync(join(root, day));
+  const receipt = JSON.parse(
+    readFileSync(join(root, day, name as string), "utf8"),
+  );
+  // The last-run check reads this run, not an older successful one.
+  expect(receipt).toMatchObject({ completed: false, exitStatus: 0 });
+  expect(receipt.resources).toEqual([]);
+});
+
 test("a receipt failure prevents every collection action", async () => {
   const root = mkdtempSync(join(tmpdir(), "gc-no-receipt-"));
   const file = join(root, "not-a-directory");
