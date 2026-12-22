@@ -27,6 +27,8 @@ export interface WorktreeEvidence {
   held: boolean | null;
   /** Why `held` is null: what made the holder reading unknown. */
   heldUnknown?: string;
+  /** Idle Orca terminals the holder check excused, named for a person. */
+  idleTerminals?: string[];
   idleMs: number | null;
   emptyHeadReflog?: boolean;
   /**
@@ -180,10 +182,18 @@ export function classifyWorktree(
   if (facts.requests.some((request) => request.state === "OPEN"))
     return live("branch has an open pull request");
   const proof = holderGuard(facts, guardMs) ?? lifecycle(facts);
+  const idleTerminals = facts.held === false ? facts.idleTerminals : undefined;
+  const one = idleTerminals?.length === 1;
+  const idle =
+    idleTerminals === undefined || idleTerminals.length === 0
+      ? ""
+      : `; the holder check excused idle Orca ${idleTerminals.join(", ")}, which ${one ? "runs" : "run"} no command and ${one ? "does" : "do"} not hold the worktree; close ${one ? "it" : "them"} to clear ${one ? "it" : "them"} from Orca`;
+  const settled =
+    idle === "" ? proof : { ...proof, reason: `${proof.reason}${idle}` };
   return facts.emptyHeadReflog
     ? {
-        ...proof,
-        reason: `${proof.reason}; HEAD reflog has no entries, so its observed write time and the worktree’s own times guard idleness`,
+        ...settled,
+        reason: `${settled.reason}; HEAD reflog has no entries, so its observed write time and the worktree’s own times guard idleness`,
       }
-    : proof;
+    : settled;
 }

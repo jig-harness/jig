@@ -391,7 +391,15 @@ export async function runtimeWorktreeProof(
   const registry = await orcaLiveness(runtime.orca, path);
   const proved =
     registry === null
-      ? await worktreeProof(path, policy, idleDays, true)
+      ? await worktreeProof(
+          path,
+          policy,
+          idleDays,
+          true,
+          false,
+          false,
+          runtime.orca,
+        )
       : ok(registry);
   if (!proved.ok) return proved;
   const proof = proved.value;
@@ -585,6 +593,7 @@ async function historyEvidence(
   policy: WorktreePolicy,
   identity: WorktreeIdentity,
   facts: WorktreeEvidence & { requests: WorktreeRequest[] },
+  orca?: string,
 ): Promise<Outcome<void>> {
   const localOnly = await localOnlyCommits(path, identity.head);
   if (!localOnly.ok) return localOnly;
@@ -600,9 +609,11 @@ async function historyEvidence(
     if (!ahead.ok) return ahead;
     facts.aheadOfBase = ahead.value;
   }
-  const holders = await holderOf(path);
+  const holders = await holderOf(path, undefined, orca);
   facts.held = holders.held;
   if (holders.held === null) facts.heldUnknown = holders.unknown;
+  if (holders.held === false && holders.idleTerminals !== undefined)
+    facts.idleTerminals = holders.idleTerminals;
   const idle = await verifiedWorktreeActivity(path, identity.admin);
   if (!idle.ok) return idle;
   facts.idleMs = idle.value.idleMs;
@@ -778,6 +789,7 @@ export async function worktreeProof(
   coordinated = false,
   agentTool = false,
   processOwned = false,
+  orca?: string,
 ): Promise<Outcome<Proof>> {
   if (!lstatSync(path).isDirectory())
     return ok({ state: "finding", reason: "worktree root is not a directory" });
@@ -820,7 +832,13 @@ export async function worktreeProof(
   const proved = { ...facts, requests: found.value.found };
   if (proved.requests.some((pr) => pr.state === "OPEN"))
     return receipt(classifyWorktree(proved, idleDays * 86_400_000), source);
-  const history = await historyEvidence(path, policy, identity.value, proved);
+  const history = await historyEvidence(
+    path,
+    policy,
+    identity.value,
+    proved,
+    orca,
+  );
   if (!history.ok) return history;
   const unchanged = await identityUnchanged(path, identity.value);
   if (!unchanged.ok) return unchanged;

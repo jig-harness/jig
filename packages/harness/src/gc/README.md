@@ -98,6 +98,15 @@ it, anything else `lsof` reports as an error, a run that was killed, timed
 out or cut off, or an exit status that is no listing leaves the holders
 unknown and the worktree `unverified`; the reason names which.
 
+An idle login shell an Orca terminal host started does not hold its worktree:
+when every listed process is a login shell the terminal host accounts for, has
+no child process and Orca's own worktree report (`orca worktree ps --json`)
+shows no agent at work and no live or unreportable terminal, the worktree is
+not held for a process holder. The proof names the idle terminal, so a person
+can close it, and gc never closes it itself (`orca.terminal_idle_hours` guards
+closing run tabs). Without Orca, a readable process table or a usable report,
+every listed process stays a holder.
+
 ### Ignored content
 
 Ignored content is the one part of a worktree git cannot give back: an

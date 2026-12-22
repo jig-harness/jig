@@ -368,7 +368,7 @@ async function collectThroughOrca(
               const launch = launched();
               if (launch !== null)
                 return failed(LAUNCH_VETO, `kept after the hook: ${launch}`);
-              const held = await unheld(worktree);
+              const held = await unheld(worktree, command);
               if (!held.ok) return held;
               // Last, as on an agent tool's tree: nothing slow follows it.
               return unchangedAndHeld(
@@ -468,8 +468,11 @@ async function checkProcessOwner(
   );
 }
 /** Kept when a process holds the worktree, or holders could not be read. */
-async function unheld(worktree: string): Promise<Outcome<undefined, string>> {
-  const holders = await holderOf(worktree);
+async function unheld(
+  worktree: string,
+  orca?: string,
+): Promise<Outcome<undefined, string>> {
+  const holders = await holderOf(worktree, undefined, orca);
   if (holders.held === false) return ok(undefined);
   return failed(
     "held",
@@ -492,6 +495,7 @@ async function collectAgentWorktree(
   identity: WorktreeIdentity | undefined,
   content: WorktreeContentPolicy,
   checkOwner?: () => Promise<Outcome<void>>,
+  orca?: string,
 ): Promise<Collected> {
   let archived: Archived | null = null;
   const log = (line: string): void => {
@@ -530,7 +534,7 @@ async function collectAgentWorktree(
             async (final) => {
               const owner = await checkOwner?.();
               if (owner !== undefined && !owner.ok) return owner;
-              const held = await unheld(worktree);
+              const held = await unheld(worktree, orca);
               if (!held.ok) return held;
               return unchangedAndHeld(
                 worktree,
@@ -875,6 +879,7 @@ export function worktreesKind(
               isAgentTool(resource),
               isMapping(resource.details) &&
                 resource.details.runtime === "process",
+              orca,
             );
       if (!result.ok)
         return { state: "unverified", reason: result.failure.reason };
@@ -910,6 +915,7 @@ export function worktreesKind(
           processOwned && final !== undefined
             ? () => checkProcessOwner(resource, repository, final, orca)
             : undefined,
+          orca,
         );
       }
       const id = orcaId(resource);

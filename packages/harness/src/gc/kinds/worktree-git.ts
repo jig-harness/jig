@@ -10,7 +10,7 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import { isMapping } from "../../../../../plugin/shared/config-layers.ts";
 import {
   attempt,
@@ -18,6 +18,16 @@ import {
   ok,
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
+import {
+  ORCA_LIST_LIMIT,
+  orcaCommandOrInstalled,
+  orcaResult,
+  runOrca,
+} from "../../../../../plugin/shared/orca.ts";
+import {
+  processTable,
+  type ProcessRow,
+} from "../../../../../plugin/shared/process-table.ts";
 import {
   readTimeoutEnv,
   run,
@@ -390,8 +400,33 @@ export async function requestsForCommit(
   return ok(matched);
 }
 
-/** What the holder check made of one `lsof` run: a finding, or why it cannot say. */
-export type HolderReading = { held: boolean } | { held: null; unknown: string };
+/** An idle terminal the holder check excused, as the proof names it. */
+export interface IdleTerminals {
+  pids: ReadonlySet<number>;
+  terminals: string[];
+}
+
+/**
+ * What the holder check made of one `lsof` run: a finding, or why it cannot say.
+ * `idle` names terminals a terminal host reports idle; a listing of only those
+ * is not held.
+ */
+export type HolderReading =
+  | { held: boolean; idleTerminals?: string[] }
+  | { held: null; unknown: string };
+
+/** The process ids an `lsof -F pfn` listing names; null when it names none. */
+function listedPids(stdout: string): number[] | null {
+  const pids = new Set<number>();
+  for (const line of stdout.split("\n")) {
+    const match = /^p(\d+)$/.exec(line.trim());
+    if (match === null) continue;
+    const pid = Number(match[1]);
+    if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+    pids.add(pid);
+  }
+  return pids.size === 0 ? null : [...pids];
+}
 
 /**
  * Reads one `lsof +D` run over the worktree. `lsof` exits 1 whenever it
@@ -399,9 +434,9 @@ export type HolderReading = { held: boolean } | { held: null; unknown: string };
  * processes, so the exit status says nothing about holders by itself: a
  * listed process is a holder, and an empty listing is "not held" only when
  * every complaint on standard error is about a mount unrelated to the
- * worktree. A run that was killed or cut off, a complaint that could hide a
- * holder, or an exit status that is no listing at all leaves the reading
- * unknown, with what made it so.
+ * worktree. A listing of only `idle` processes is not held. A run that was
+ * killed or cut off, a complaint that could hide a holder, or an exit status
+ * that is no listing at all leaves the reading unknown, with what made it so.
  */
 export function holderReading(
   result: Pick<
@@ -410,6 +445,7 @@ export function holderReading(
   >,
   resolve: () => string | null,
   path: string,
+  idle?: IdleTerminals,
 ): HolderReading {
   const unknown = (why: string): HolderReading => ({
     held: null,
@@ -422,7 +458,16 @@ export function holderReading(
   if (result.bufferExceeded) return unknown("lsof's output was cut off");
   // A listing from a run that finished: a process is in the worktree,
   // whatever lsof also complained of or exited with.
-  if (result.stdout.trim()) return { held: true };
+  if (result.stdout.trim()) {
+    if (idle !== undefined) {
+      const pids = listedPids(result.stdout);
+      if (pids?.every((pid) => idle.pids.has(pid)) === true)
+        return idle.terminals.length === 0
+          ? { held: false }
+          : { held: false, idleTerminals: idle.terminals };
+    }
+    return { held: true };
+  }
   if (result.stderr.trim()) {
     const resolved = resolve();
     if (resolved === null)
@@ -440,26 +485,260 @@ export function holderReading(
   );
 }
 
+/** The programs that run a script named among their arguments. */
+const ORCA_INTERPRETERS = new Set(["node", "bun", "sh", "bash", "dash", "zsh"]);
+
+/**
+ * Whether a command line is one of Orca's terminal hosts: its program, or, for
+ * an interpreter, the script it runs (the first argument that is not an
+ * option), is a file inside an `orcad-artifacts` directory, or is Orca's
+ * `orca-provider-exec`. Later arguments never decide, and a program that is
+ * not an interpreter never has a script.
+ */
+function isOrcaHost(args: string): boolean {
+  const [program, ...rest] = args.trim().split(/\s+/);
+  const script = ORCA_INTERPRETERS.has(program?.split("/").at(-1) ?? "")
+    ? rest.find((word) => !word.startsWith("-"))
+    : undefined;
+  return [program, script].some(
+    (word) =>
+      word !== undefined &&
+      (word.includes("/orcad-artifacts/") ||
+        word.split("/").at(-1) === "orca-provider-exec"),
+  );
+}
+
+/** The process just below the first Orca host above `start`; undefined when none. */
+function orcaPaneRoot(
+  byPid: ReadonlyMap<number, ProcessRow>,
+  start: ProcessRow | undefined,
+  isHost: (row: ProcessRow) => boolean,
+): number | undefined {
+  const seen = new Set<number>();
+  let below: number | undefined;
+  let at = start;
+  while (at !== undefined && at.pid > 1 && !seen.has(at.pid)) {
+    seen.add(at.pid);
+    if (isHost(at)) return below ?? at.pid;
+    below = at.pid;
+    at = byPid.get(at.ppid);
+  }
+  return undefined;
+}
+
+/**
+ * The members of `pids` that are an Orca terminal host or descend from one
+ * through a shell working in the worktree (`inTree`).
+ */
+function orcaOwnedPids(
+  rows: ProcessRow[],
+  pids: readonly number[],
+  inTree: ReadonlySet<number>,
+): Set<number> {
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  const hosts = new Map<number, boolean>();
+  const isHost = (row: ProcessRow): boolean => {
+    let host = hosts.get(row.pid);
+    if (host === undefined) {
+      host = isOrcaHost(row.args);
+      hosts.set(row.pid, host);
+    }
+    return host;
+  };
+  const owned = new Set<number>();
+  for (const pid of pids) {
+    const root = orcaPaneRoot(byPid, byPid.get(pid), isHost);
+    if (root !== undefined && (root === pid || inTree.has(root)))
+      owned.add(pid);
+  }
+  return owned;
+}
+
+const LOGIN_SHELLS = new Set([
+  "sh",
+  "bash",
+  "dash",
+  "zsh",
+  "fish",
+  "ksh",
+  "tcsh",
+  "csh",
+]);
+
+/** Whether `row` is a login shell, as Orca's terminal host starts one. */
+function isLoginShell(row: ProcessRow): boolean {
+  const words = row.args.trim().split(/\s+/);
+  const program = words[0] ?? "";
+  const name = program.split("/").at(-1) ?? "";
+  const shell = name.startsWith("-") ? name.slice(1) : name;
+  if (!LOGIN_SHELLS.has(shell)) return false;
+  return (
+    name.startsWith("-") ||
+    program.startsWith("-") ||
+    words.slice(1).some((word) => word === "-l" || word === "--login")
+  );
+}
+
+/** Whether `pid` has a child process that is not a zombie. */
+function hasChild(pid: number, rows: readonly ProcessRow[]): boolean {
+  return rows.some((row) => row.ppid === pid && !row.stat.startsWith("Z"));
+}
+
+/** A path as Orca and the disk spell the worktree. */
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return normalize(path);
+  }
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * Whether Orca's own worktree report (`orca worktree ps --json`) says the
+ * worktree has no terminal with a running command: it lists the worktree once,
+ * every agent in it is done, and it counts no live or unreportable terminal.
+ * An unreadable, incomplete or missing report says it cannot tell, so the
+ * caller keeps the process as a holder.
+ */
+async function orcaWorktreeIdle(
+  command: string,
+  path: string,
+  timeoutSec: number,
+): Promise<boolean> {
+  const done = await runOrca(
+    command,
+    ["worktree", "ps", "--limit", String(ORCA_LIST_LIMIT), "--json"],
+    timeoutSec,
+  );
+  const result = orcaResult(done);
+  if (result === null) return false;
+  if (result.truncated !== false || !Array.isArray(result.worktrees))
+    return false;
+  const own = canonicalPath(path);
+  const rows = result.worktrees.filter(
+    (entry: unknown) =>
+      isMapping(entry) &&
+      entry.isArchived !== true &&
+      typeof entry.path === "string" &&
+      canonicalPath(entry.path) === own,
+  );
+  if (rows.length !== 1) return false;
+  const row = rows[0] as Record<string, unknown>;
+  if (!Array.isArray(row.agents)) return false;
+  for (const agent of row.agents) {
+    if (!isMapping(agent) || typeof agent.state !== "string") return false;
+    if (agent.state !== "done") return false;
+  }
+  const live = row.liveTerminalCount;
+  const unreadable = row.unverifiableTerminalCount;
+  if (!isCount(live) || !isCount(unreadable)) return false;
+  return live === 0 && unreadable === 0;
+}
+
+/**
+ * The terminals Orca's terminal list names for `path` or `pids`, best effort:
+ * empty when the list cannot be read, so the caller still names the process by
+ * its pid.
+ */
+async function orcaTerminalNames(
+  command: string,
+  path: string,
+  pids: readonly number[],
+  timeoutSec: number,
+): Promise<string[]> {
+  const done = await runOrca(
+    command,
+    ["terminal", "list", "--limit", String(ORCA_LIST_LIMIT), "--json"],
+    timeoutSec,
+  );
+  const result = orcaResult(done);
+  if (result === null) return [];
+  if (result.truncated !== false || !Array.isArray(result.terminals)) return [];
+  const own = canonicalPath(path);
+  const named: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of result.terminals) {
+    if (!isMapping(entry) || typeof entry.handle !== "string") continue;
+    if (entry.handle === "" || seen.has(entry.handle)) continue;
+    const byPid =
+      typeof entry.processId === "number"
+        ? pids.includes(entry.processId)
+        : null;
+    const byPath =
+      byPid === null &&
+      typeof entry.worktreePath === "string" &&
+      canonicalPath(entry.worktreePath) === own;
+    if (byPid !== true && !byPath) continue;
+    seen.add(entry.handle);
+    named.push(
+      typeof entry.processId === "number"
+        ? `terminal ${entry.handle} (PID ${entry.processId})`
+        : `terminal ${entry.handle}`,
+    );
+  }
+  return named;
+}
+
+/**
+ * The processes holding `path`: `lsof +D` lists them, and a process an Orca
+ * terminal host accounts for whose terminal has no running command holds
+ * nothing for gc once Orca's own worktree report says the worktree is idle.
+ * With no Orca, no readable process table or no usable report, every listed
+ * process stays a holder.
+ */
 export async function holderOf(
   path: string,
   timeoutSec = 30,
+  orca?: string,
 ): Promise<HolderReading> {
   const result = await run(["lsof", "-nP", "-F", "pfn", "+D", path], {
     timeoutSec: Math.min(30, timeoutSec),
     env: gitEnvironment(),
   });
-  return holderReading(
-    result,
-    () => {
-      const resolved = attempt(
-        "unreadable",
-        "Cannot resolve the worktree",
-        () => realpathSync.native(path),
-      );
-      return resolved.ok ? resolved.value : null;
-    },
-    path,
-  );
+  const resolve = () => {
+    const resolved = attempt("unreadable", "Cannot resolve the worktree", () =>
+      realpathSync.native(path),
+    );
+    return resolved.ok ? resolved.value : null;
+  };
+  const reading = holderReading(result, resolve, path);
+  if (reading.held !== true) return reading;
+  const pids = listedPids(result.stdout);
+  if (pids === null) return reading;
+  const command = orca?.trim() || orcaCommandOrInstalled(process.env);
+  const rows = await processTable(Math.min(5, timeoutSec));
+  if (rows === null) return reading;
+  const listed = new Set(pids);
+  const owned = orcaOwnedPids(rows, pids, listed);
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  for (const pid of pids) {
+    const row = byPid.get(pid);
+    if (
+      !owned.has(pid) ||
+      row === undefined ||
+      !isLoginShell(row) ||
+      hasChild(pid, rows)
+    )
+      return reading;
+  }
+  const callBudget = Math.min(10, timeoutSec);
+  if (!(await orcaWorktreeIdle(command, path, callBudget))) return reading;
+  const names = await orcaTerminalNames(command, path, pids, callBudget);
+  const named =
+    names.length > 0
+      ? names
+      : pids.map((pid) => {
+          const args = byPid.get(pid)?.args.trim();
+          return args ? `process ${pid} (${args})` : `process ${pid}`;
+        });
+  return holderReading(result, resolve, path, {
+    pids: listed,
+    terminals: named,
+  });
 }
 
 /**
