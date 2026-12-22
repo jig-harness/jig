@@ -3395,6 +3395,23 @@ make, use the entry's term instead.
   account*, the *dispatcher* reads how much of each is used, and parks the
   account until the reset of any that is spent
   ([design/provider-accounts.md](design/provider-accounts.md#usage-windows)).
+- <a id="outside-consumer"></a>**Outside consumer** — a service outside the
+  *dispatcher* that runs on the same subscription login as one of its
+  accounts, such as an automated pull-request reviewer. It spends the
+  account's *usage windows* but holds none of the dispatcher's *slots*, and a
+  host names it in `accounts[].outside_consumers` so admission keeps a
+  [shared-account reserve](#shared-account-reserve) free for it and accepts
+  its report of a reached quota limit. Not a *consumer repository*, which is
+  a repository that uses Jig.
+- <a id="shared-account-reserve"></a>**Shared-account reserve** — the share
+  of each *usage window* a subscription account keeps free for work outside
+  the dispatcher, such as an *outside consumer*, declared per window as
+  `accounts[].reserve`. Admission admits no new launch on the account once a
+  reserved window reaches `100% - reserve`, leaves passes already running to
+  finish, and resumes once the window resets; crossing the reserve raises an
+  urgent `shared-account-quota` need per account and window
+  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file),
+  [design/hub-slot-pools.md](design/hub-slot-pools.md)).
 - **Harness profile** — the configuration a stage's *agent harness* runs
   with, kept apart from the host's own configuration of that harness: its
   instructions, system-prompt text, skills and the extensions it may load.

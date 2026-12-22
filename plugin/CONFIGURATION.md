@@ -2239,8 +2239,8 @@ line acts on the value: `main`'s dispatcher does.
 | `tiers` | both | list of `simple`, `standard`, `complex` | every tier | validated only | The pickup complexity tiers it takes |
 | `pass_timeout` | both | duration | none: the drive's own pass deadline | validated only | The deadline of the passes the dispatcher starts on it |
 | `escalate_repairs` | both | boolean | `true` on a provider account, `false` on a subscription | validated only | Whether it hands repair drives to another account |
-| `outside_consumers` | subscription | list of distinct names | none | validated only | Other services that share the login |
-| `reserve` | subscription | map from `short`, `weekly`, `rolling` or `monthly` to a percentage above 0, up to 100 | none | validated only | The share of each usage window kept free |
+| `outside_consumers` | subscription | list of distinct names | none | validated only | Other [outside consumers](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#outside-consumer) that share the login |
+| `reserve` | subscription | map from `short`, `weekly`, `rolling` or `monthly` to a percentage above 0, up to 100 | none | validated only | The [shared-account reserve](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#shared-account-reserve): the share of each usage window kept free |
 
 The `workers` section is validated whole. Only the audit acts on it, by
 checking that each role's brief profile can be read:
