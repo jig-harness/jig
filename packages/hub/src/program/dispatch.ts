@@ -73,7 +73,8 @@ const REASONS = {
     "an open pull request, or one not read since it changed, says it closes this issue",
   "attempts-exhausted": "the issue has no attempts remaining",
   "stale-evidence": "the issue keeps changing; try again",
-  "recovery-paused": "the repository's binding ended meanwhile",
+  "recovery-paused":
+    "the repository's binding ended meanwhile, or is being given back",
 } as const;
 
 function refused(code: string): RefusedCommand {

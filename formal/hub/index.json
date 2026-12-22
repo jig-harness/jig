@@ -1965,12 +1965,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "2b947b176ae74efacab98c157c515455046b6d8e7201e83303e6942cb070d3bc",
+      "specSha256": "a7a98607add580a29ec0504fb14fc6aa0408c3b8fa96200762506ab8b38d7e8c",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "Splits the mode.verify deadline into 5s per read and 15s per pass; the formal model does not model wall-clock timeouts."
+      "unchangedReason": "The section now says that a repository being given back to another dispatcher keeps its binding, gets nothing new and loses the binding once nothing is open. No model covers mode.verify or source bindings, so there is no transition to update."
     },
     {
       "id": "OP-ID-12",
