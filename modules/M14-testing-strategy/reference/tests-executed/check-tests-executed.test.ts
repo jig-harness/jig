@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -7,9 +8,11 @@ import {
   parseJunitReport,
 } from "../../../../plugin/shared/junit-report.ts";
 import {
+  checkReports,
   namedSuiteFindings,
   parseOptions,
   parseReport,
+  readReportInput,
   reportFindingsOf,
 } from "./check-tests-executed.ts";
 
@@ -619,5 +622,37 @@ describe("findings", () => {
       "suite outbox.integration.test.ts: 0 of 2 test case(s) executed (2 skipped)",
     ]);
     expect(reportFindingsOf("r.xml", report, false)).toHaveLength(1);
+  });
+});
+
+describe("checkReports", () => {
+  test("a report already read and parsed is checked without reading it again", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-tests-executed-"));
+    try {
+      const path = join(dir, "report.xml");
+      writeFileSync(path, text("bun-healthy.xml"));
+      const input = readReportInput(path);
+      rmSync(path);
+      expect(
+        checkReports(
+          [input],
+          { eachSuite: false, suites: [] },
+          { GITHUB_ACTIONS: "false" },
+        ),
+      ).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a report input that could not be read is could not check", () => {
+    const input = readReportInput(join(fix, "does-not-exist.xml"));
+    expect(
+      checkReports(
+        [input],
+        { eachSuite: false, suites: [] },
+        { GITHUB_ACTIONS: "false" },
+      ),
+    ).toBe(2);
   });
 });

@@ -86,6 +86,11 @@ export interface Report {
   skipped: number;
 }
 
+/** One report read and parsed for checking, or why it could not be read. */
+export type ReportInput =
+  | { path: string; report: Report }
+  | { path: string; problem: string };
+
 type Counted = { executed: number; skipped: number };
 
 /** A refusal the command line prints as one message and exit code 2. */
@@ -251,30 +256,42 @@ function readReport(path: string): { text: string } | { problem: string } {
   return { text: readFileSync(path, "utf8") };
 }
 
-export function checkTestsExecuted(
-  argv: string[],
+/**
+ * Read and parse one report for checkReports, so a caller that also decides
+ * something else from its contents shares the one read and parse.
+ */
+export function readReportInput(path: string): ReportInput {
+  try {
+    const read = readReport(path);
+    if ("problem" in read) return { path, problem: read.problem };
+    return { path, report: parseReport(read.text, path) };
+  } catch (error) {
+    return {
+      path,
+      problem: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+/** Check reports already read and parsed, printing results as the command does. */
+export function checkReports(
+  inputs: readonly ReportInput[],
+  { eachSuite, suites }: { eachSuite: boolean; suites: readonly string[] } = {
+    eachSuite: false,
+    suites: [],
+  },
   env: Record<string, string | undefined> = process.env,
 ): number {
-  const o = parseOptions(argv);
   const reports: { path: string; report: Report }[] = [];
-  for (const path of o.reports) {
-    try {
-      const read = readReport(path);
-      if ("problem" in read) return couldNotCheck(RULE, read.problem, env);
-      reports.push({ path, report: parseReport(read.text, path) });
-    } catch (error) {
-      return couldNotCheck(
-        RULE,
-        error instanceof Error ? error.message : String(error),
-        env,
-      );
-    }
+  for (const input of inputs) {
+    if ("problem" in input) return couldNotCheck(RULE, input.problem, env);
+    reports.push(input);
   }
   const findings = [
     ...reports.flatMap(({ path, report }) =>
-      reportFindingsOf(path, report, o.eachSuite),
+      reportFindingsOf(path, report, eachSuite),
     ),
-    ...namedSuiteFindings(reports, o.suites),
+    ...namedSuiteFindings(reports, [...suites]),
   ];
   if (findings.length) {
     reportFindings(findings, env);
@@ -291,6 +308,18 @@ export function checkTestsExecuted(
     `${RULE}: every report executed at least one test. Counts the test cases the runner recorded; whether a case asserted anything is the suite's own business.`,
   );
   return 0;
+}
+
+export function checkTestsExecuted(
+  argv: string[],
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const o = parseOptions(argv);
+  return checkReports(
+    o.reports.map(readReportInput),
+    { eachSuite: o.eachSuite, suites: o.suites },
+    env,
+  );
 }
 
 if (import.meta.main) cli(() => checkTestsExecuted(process.argv.slice(2)));

@@ -117,7 +117,8 @@ test("every CI suite uses the reporting runner and its executed-test check", () 
   const runner = readFileSync(join(root, "scripts/test.ts"), "utf8");
   expect(runner).toContain('"--reporter=junit"');
   expect(runner).toContain("`--reporter-outfile=$" + "{report}`");
-  expect(runner).toContain("checkTestsExecuted([report])");
+  expect(runner).toContain("readReportInput(report)");
+  expect(runner).toContain("checkReports([input])");
   for (const file of ["gates.yml", "nightly.yml"]) {
     const workflow = loadYaml(
       readFileSync(join(root, ".github/workflows", file), "utf8"),
