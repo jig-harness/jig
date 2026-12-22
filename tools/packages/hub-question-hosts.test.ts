@@ -23,6 +23,44 @@ test("a verified host that carries questions is told that its agent may ask", as
   expect(await offered(on)).toMatchObject([{ workId: WORK_ID, mayAsk: true }]);
 });
 
+test("the verified list alone does not let a host ask", async () => {
+  await using on = await openQuestions({}, { agentQuestions: undefined });
+  const { offer } = await on.start();
+  expect(offer).not.toHaveProperty("mayAsk");
+});
+
+test("with questions off, an asked result fails with its words and no question in Inbox", async () => {
+  await using on = await openQuestions({}, { agentQuestions: () => false });
+  expect(await on.report(await on.start())).toMatchObject({ status: 200 });
+  expect(on.work()).toMatchObject({
+    attempt: {
+      terminal: "failed",
+      refusal: expect.stringContaining(questionOf().call.question),
+    },
+    controls: [],
+  });
+  expect((await on.inbox()).map(({ category }) => category)).toEqual([
+    "budget-exhausted",
+  ]);
+});
+
+test("a waiting question can be answered after disabling questions at restart", async () => {
+  let enabled = true;
+  await using on = await openQuestions({}, { agentQuestions: () => enabled });
+  expect(await on.report(await on.start())).toMatchObject({ status: 200 });
+  const intent = await on.intent({ note: "Typed rows, please." });
+  enabled = false;
+  await on.hub.restart();
+  expect(await on.send(intent)).toMatchObject({ status: 200 });
+  await on.next();
+  await on.settle();
+  const [offer] = await offered(on);
+  expect(offer).toMatchObject({
+    answers: [{ option: "B", note: "Typed rows, please." }],
+  });
+  expect(offer).not.toHaveProperty("mayAsk");
+});
+
 test("a host that does not carry questions is told nothing of them", async () => {
   await using on = await openQuestions();
   await on.dispatch(ISSUE);

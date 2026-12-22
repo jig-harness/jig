@@ -74,6 +74,13 @@ function dashboardHosts(value: unknown): readonly string[] {
   return value;
 }
 
+function agentQuestionsOption(value: unknown): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== "boolean")
+    throw new ConfigurationError("Invalid agentQuestions");
+  return value;
+}
+
 function serviceWorkerOption(value: unknown): boolean {
   if (value === undefined) return true;
   if (typeof value !== "boolean")
@@ -123,6 +130,7 @@ function splitFields(value: unknown) {
     sources: sourceFields,
     connectors,
     dashboardApprovalHosts,
+    agentQuestions,
     serviceWorker,
     pushFrontTermDays,
     rollout,
@@ -144,6 +152,7 @@ function splitFields(value: unknown) {
     input,
     recoveryFields,
     dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
+    agentQuestions: agentQuestionsOption(agentQuestions),
     serviceWorker: serviceWorkerOption(serviceWorker),
     pushFrontTermDays: pushTerm(pushFrontTermDays, trustsFront),
     rollout: readRollout(rollout),
@@ -159,6 +168,7 @@ function readBase(value: unknown) {
     recoveryFields,
     trustsFront,
     dashboardApprovalHosts,
+    agentQuestions,
     serviceWorker,
     pushFrontTermDays,
     rollout,
@@ -235,6 +245,7 @@ function readBase(value: unknown) {
     shutdownMs,
     sources,
     dashboardApprovalHosts,
+    agentQuestions,
     pushFrontTermDays,
     rollout,
     connectors,

@@ -64,6 +64,7 @@ export async function openQuestions(
 ) {
   const offers = await openOffers({
     dashboardApprovalHosts: verified,
+    agentQuestions: () => true,
     ...more,
   });
   const { hub, host, scratch, feed, reads, source, inTurn } = offers;

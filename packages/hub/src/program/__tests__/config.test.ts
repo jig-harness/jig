@@ -122,6 +122,19 @@ test("start keeps the operator connection out of the configuration", () => {
     expect(
       readConfig(join(dir, "sw-off.json"), "start").server.serviceWorker,
     ).toBe(false);
+    const questions = (agentQuestions: unknown) => {
+      const file = join(dir, "questions.json");
+      writeFileSync(
+        file,
+        JSON.stringify({ ...JSON.parse(text), agentQuestions }),
+      );
+      return readConfig(file, "start").agentQuestions;
+    };
+    for (const invalid of ["true", 1, null, [], {}])
+      expect(() => questions(invalid)).toThrow("Invalid agentQuestions");
+    expect(config.agentQuestions).toBe(false);
+    expect(questions(false)).toBe(false);
+    expect(questions(true)).toBe(true);
     const term = (fields: object) => {
       writeFileSync(
         join(dir, "term.json"),
