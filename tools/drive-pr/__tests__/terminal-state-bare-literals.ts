@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
-import { relative } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import * as ts from "typescript/unstable/ast";
 
-/** Canonical relative specifier used by `lib/state/*.ts` modules importing `fail`. */
-export const FAIL_MODULE_SPECIFIER =
-  "../../../../../../../plugin/shared/drive/cli.ts";
+/** Absolute path of the module whose `fail` export lease modules call. */
+export const FAIL_MODULE_PATH = resolve(
+  import.meta.dir,
+  "../../../plugin/shared/drive/cli.ts",
+);
 
 export const DRIVER_BARE_LITERAL_HINTS = [
   "Use the matching exported constant instead (MAX_ROUNDS_EXIT /",
@@ -51,23 +53,109 @@ export function describeBareLiteralExit({
   }
 }
 
-/** Does an import binding name the real `fail` export of `failModuleSpecifier`? */
+/** Does `declaration` import the module at `failModulePath`, with its
+ * relative or absolute specifier resolved against `importerPath`? Comparing
+ * the resolved file rather than the specifier text keeps an equivalent
+ * spelling (`./a/../cli.ts`) or a module in a subdirectory in scope. */
+function importsFailModule(
+  declaration: ts.Node,
+  importerPath: string,
+  failModulePath: string,
+): boolean {
+  if (
+    !ts.isImportDeclaration(declaration) ||
+    !ts.isStringLiteral(declaration.moduleSpecifier)
+  ) {
+    return false;
+  }
+  const specifier = declaration.moduleSpecifier.text;
+  if (!specifier.startsWith(".") && !isAbsolute(specifier)) {
+    return false;
+  }
+  return (
+    resolve(dirname(resolve(importerPath)), specifier) ===
+    resolve(failModulePath)
+  );
+}
+
+/** Does an import binding name the real `fail` export of `failModulePath`? */
 export function isFailImportBinding(
   binding: ts.ImportSpecifier | ts.NamespaceImport | undefined,
-  failModuleSpecifier: string,
+  importerPath: string,
+  failModulePath: string,
 ): boolean {
   if (binding === undefined || !ts.isImportSpecifier(binding)) {
     return false;
   }
   const importedName = (binding.propertyName ?? binding.name).text;
-  if (importedName !== "fail") {
-    return false;
-  }
-  const importDeclaration = binding.parent.parent.parent;
   return (
-    ts.isImportDeclaration(importDeclaration) &&
-    ts.isStringLiteral(importDeclaration.moduleSpecifier) &&
-    importDeclaration.moduleSpecifier.text === failModuleSpecifier
+    importedName === "fail" &&
+    importsFailModule(
+      binding.parent.parent.parent,
+      importerPath,
+      failModulePath,
+    )
+  );
+}
+
+/** Does an import binding name a namespace import of `failModulePath`
+ * (`import * as cli from ".../cli.ts"`, called as `cli.fail(...)`)? */
+export function isFailNamespaceBinding(
+  binding: ts.ImportSpecifier | ts.NamespaceImport | undefined,
+  importerPath: string,
+  failModulePath: string,
+): boolean {
+  return (
+    binding !== undefined &&
+    ts.isNamespaceImport(binding) &&
+    importsFailModule(binding.parent.parent, importerPath, failModulePath)
+  );
+}
+
+/** Callee-resolution helpers the scanner owns, passed in by it. */
+export interface CalleeResolvers {
+  readonly unwrap: (expr: ts.Expression) => ts.Expression;
+  readonly importBinding: (
+    identifier: ts.Identifier,
+  ) => ts.ImportSpecifier | ts.NamespaceImport | undefined;
+}
+
+/**
+ * Does `callee` reach the real `fail` export of `failModulePath`: a named
+ * import (renamed or through a same-scope CONST alias chain), or a member
+ * `ns.fail` / `ns["fail"]` of a namespace import of that module?
+ */
+export function resolvesToFailCall(
+  callee: ts.Expression,
+  importerPath: string,
+  failModulePath: string,
+  { unwrap, importBinding }: CalleeResolvers,
+): boolean {
+  const unwrapped = unwrap(callee);
+  if (ts.isIdentifier(unwrapped)) {
+    return isFailImportBinding(
+      importBinding(unwrapped),
+      importerPath,
+      failModulePath,
+    );
+  }
+  let member: { name: string; object: ts.Expression } | undefined;
+  if (ts.isPropertyAccessExpression(unwrapped)) {
+    member = { name: unwrapped.name.text, object: unwrapped.expression };
+  } else if (
+    ts.isElementAccessExpression(unwrapped) &&
+    ts.isStringLiteralLikeNode(unwrapped.argumentExpression)
+  ) {
+    member = {
+      name: unwrapped.argumentExpression.text,
+      object: unwrapped.expression,
+    };
+  }
+  if (member?.name !== "fail") return false;
+  const object = unwrap(member.object);
+  return (
+    ts.isIdentifier(object) &&
+    isFailNamespaceBinding(importBinding(object), importerPath, failModulePath)
   );
 }
 

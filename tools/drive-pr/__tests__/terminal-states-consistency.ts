@@ -52,10 +52,10 @@ import {
   checkBareLiteralFiles,
   DRIVE_STATUS_BARE_LITERAL_HINTS,
   DRIVER_BARE_LITERAL_HINTS,
-  FAIL_MODULE_SPECIFIER,
-  isFailImportBinding,
+  FAIL_MODULE_PATH,
   LEASE_BARE_LITERAL_HINTS,
   reportBareLiteralExits,
+  resolvesToFailCall,
 } from "./terminal-state-bare-literals.ts";
 import {
   driverSourceFiles,
@@ -1409,6 +1409,8 @@ function resolvesToCodePropertyAccess(
  *     `return`-only scan alone.
  *   - `emit(<expr>)` (`kind: 'call'`) — the out-of-band exit is reported via
  *     `emit(...)` before the matching `return`; the same bypass applies.
+ *   - Given `failModulePath`, only `fail(<expr>, ...)` calls into that module
+ *     (`kind: 'fail'`) instead, so a lease helper may still return any number.
  *
  * "Bare" covers the direct literal, a transparent wrapper around it
  * (`unwrapLiteral`), and a same-scope local identifier whose own declaration
@@ -1421,7 +1423,7 @@ export async function findBareLiteralExits(
   sourceText: string,
   fileName = "drive.ts",
   exitCodes: ReadonlySet<number> = BARE_LITERAL_EXIT_CODES,
-  failModuleSpecifier?: string,
+  failModulePath?: string,
 ): Promise<BareLiteralExit[]> {
   const { checker, sourceFile } = await createSingleFileProgram(
     fileName,
@@ -1439,7 +1441,21 @@ export async function findBareLiteralExits(
     found.push({ line: line + 1, value: Number(literal.text), kind });
   };
   const visit = (node: ts.Node): void => {
-    if (ts.isReturnStatement(node) && node.expression !== undefined) {
+    if (failModulePath !== undefined) {
+      if (
+        ts.isCallExpression(node) &&
+        node.arguments[0] !== undefined &&
+        resolvesToFailCall(node.expression, fileName, failModulePath, {
+          unwrap: unwrapTransparentExpression,
+          importBinding: (id) => resolveIdentifierImportBinding(id, checker),
+        })
+      ) {
+        const literal = resolveLiteral(node.arguments[0], checker);
+        if (literal !== undefined && exitCodes.has(Number(literal.text))) {
+          record(node.arguments[0], literal, "fail");
+        }
+      }
+    } else if (ts.isReturnStatement(node) && node.expression !== undefined) {
       const expr = node.expression;
       const literal = resolveLiteral(expr, checker);
       if (literal !== undefined && exitCodes.has(Number(literal.text))) {
@@ -1467,30 +1483,14 @@ export async function findBareLiteralExits(
           record(literalSide, literal, "comparison");
         }
       }
-    } else if (ts.isCallExpression(node)) {
-      if (resolvesToLocalReporter(node.expression, checker, sourceFile)) {
-        for (const arg of node.arguments) {
-          const literal = resolveLiteral(arg, checker);
-          if (literal !== undefined && exitCodes.has(Number(literal.text))) {
-            record(arg, literal, "call");
-          }
-        }
-      } else if (
-        failModuleSpecifier !== undefined &&
-        node.arguments[0] !== undefined
-      ) {
-        const callee = unwrapTransparentExpression(node.expression);
-        if (
-          ts.isIdentifier(callee) &&
-          isFailImportBinding(
-            resolveIdentifierImportBinding(callee, checker),
-            failModuleSpecifier,
-          )
-        ) {
-          const literal = resolveLiteral(node.arguments[0], checker);
-          if (literal !== undefined && exitCodes.has(Number(literal.text))) {
-            record(node.arguments[0], literal, "fail");
-          }
+    } else if (
+      ts.isCallExpression(node) &&
+      resolvesToLocalReporter(node.expression, checker, sourceFile)
+    ) {
+      for (const arg of node.arguments) {
+        const literal = resolveLiteral(arg, checker);
+        if (literal !== undefined && exitCodes.has(Number(literal.text))) {
+          record(arg, literal, "call");
         }
       }
     }
@@ -3831,7 +3831,7 @@ async function checkLeaseBindings(): Promise<
         source,
         path,
         OUT_OF_BAND_BARE_LITERAL_EXIT_CODES,
-        FAIL_MODULE_SPECIFIER,
+        FAIL_MODULE_PATH,
       ),
   );
   if (!leaseClean) return 1;

@@ -55,7 +55,7 @@ test("the terminal-state scan discovers a newly extracted phase and its nested h
   }
 });
 
-test("the lease scan discovers lease.ts and every lease-*.ts module in lib/state without unrelated files", () => {
+test("the lease scan discovers lease.ts, every lease-*.ts module, and lease helpers in subdirectories of lib/state without unrelated files", () => {
   const scripts = mkdtempSync(join(tmpdir(), "drive-lease-source-layout-"));
   try {
     const state = join(scripts, "lib", "state");
@@ -65,10 +65,30 @@ test("the lease scan discovers lease.ts and every lease-*.ts module in lib/state
     const extra = join(state, "lease-extra.ts");
     const unrelated = join(state, "lock.ts");
     const nonTs = join(state, "lease-notes.md");
-    for (const file of [lease, admission, extra, unrelated, nonTs]) {
+    mkdirSync(join(state, "lease", "deep"), { recursive: true });
+    mkdirSync(join(state, "ledger"), { recursive: true });
+    const nested = join(state, "lease", "deep", "helper.ts");
+    const nestedLease = join(state, "ledger", "lease-records.ts");
+    const nestedUnrelated = join(state, "ledger", "rows.ts");
+    for (const file of [
+      lease,
+      admission,
+      extra,
+      unrelated,
+      nonTs,
+      nested,
+      nestedLease,
+      nestedUnrelated,
+    ]) {
       writeFileSync(file, "export {};\n");
     }
-    expect(leaseSourceFiles(scripts)).toEqual([admission, extra, lease]);
+    expect(leaseSourceFiles(scripts)).toEqual([
+      admission,
+      extra,
+      lease,
+      nested,
+      nestedLease,
+    ]);
   } finally {
     rmSync(scripts, { recursive: true, force: true });
   }

@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 
 import { join } from "node:path";
 
+import { FAIL_MODULE_PATH } from "./terminal-state-bare-literals.ts";
 import { closeTypeScriptService } from "./terminal-states-consistency.ts";
 import { runChapterCheck as runCheck } from "./protocol-test.ts";
 
@@ -241,8 +242,8 @@ describe("runCheck — the lease.ts + drive-status.ts out-of-band checks reach t
   });
 
   test("a lease module fail(11, ...) literal fails runCheck(), while fail(SESSION_LEASE_HELD_EXIT, ...) passes", async () => {
-    const cliImport =
-      'import { fail } from "../../../../../../../plugin/shared/drive/cli.ts";';
+    // A fixture lives outside lib/state, so it names the fail module by path.
+    const cliImport = `import { fail } from "${FAIL_MODULE_PATH}";`;
     const clean = healthyPaths();
     clean.leaseTsSource = fixture(
       "clean-fail-lease-source.ts",
