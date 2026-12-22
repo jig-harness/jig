@@ -5,6 +5,23 @@
  */
 import type { Migration } from "../../../plugin/shared/records/db.ts";
 
+/**
+ * Conservative availability instant for a v2 bundle row whose content is
+ * present. When expiry never ran or the bundle was first recorded after the
+ * cutoff, its bytes have been live since `first_at`. When `first_at` is at or
+ * before `expired_through`, v2 did not distinguish a row retained across
+ * expiry from one expired and later restored, so use `at` (if post-cutoff) to
+ * avoid exposing restored bytes in earlier views, or `NULL` otherwise.
+ */
+export const V2_CONTENT_FIRST_AT_SQL = `CASE
+  WHEN (SELECT expired_through FROM store_meta WHERE id = 1) IS NULL
+    OR first_at > (SELECT expired_through FROM store_meta WHERE id = 1)
+  THEN first_at
+  WHEN at > (SELECT expired_through FROM store_meta WHERE id = 1)
+  THEN at
+  ELSE NULL
+END`;
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     additive: false,
@@ -77,9 +94,11 @@ CREATE TABLE study_tokens (
 );`,
   },
   {
-    additive: true,
+    additive: false,
     sql: `
 ALTER TABLE bundles ADD COLUMN content_first_at TEXT;
-UPDATE bundles SET content_first_at = first_at WHERE content IS NOT NULL;`,
+UPDATE bundles
+SET content_first_at = ${V2_CONTENT_FIRST_AT_SQL}
+WHERE content IS NOT NULL;`,
   },
 ];

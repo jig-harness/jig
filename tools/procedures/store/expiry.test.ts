@@ -6,11 +6,16 @@ import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import {
   closeDatabase,
   openDatabase,
+  openReader,
+  openReadOnly,
+  schemaVersion,
 } from "../../../plugin/shared/records/db.ts";
 import { parseMs } from "../../../plugin/shared/time.ts";
+import { loadFacts } from "./facts.ts";
 import { MIGRATIONS } from "./schema.ts";
 import {
   AS_OF,
@@ -188,79 +193,248 @@ describe("expired text recorded again later", () => {
     });
     store.close();
   });
+});
 
-  it("migrates an existing v2 store cleanly without losing live or expired bundle states", () => {
-    const home = scratch();
-    const initial = openExample(home);
-    const dbPath = join(initial.directory, "state.sqlite");
-    const { id } = put(initial, study());
-    initial.close();
-    // Recreate the database at schema version 2 with one live and one expired row.
-    for (const suffix of ["", "-wal", "-shm"])
-      rmSync(`${dbPath}${suffix}`, { force: true });
-    const v2 = openDatabase({
-      path: dbPath,
-      migrations: MIGRATIONS.slice(0, 2),
-    });
-    expect(v2.ok).toBe(true);
-    if (!v2.ok) return;
+interface SeedBundle {
+  text: string;
+  at: string;
+  firstAt: string;
+  expired?: boolean;
+}
+
+function seedV2Store(
+  expiredThrough: string | null,
+  rows: readonly SeedBundle[],
+): { home: string; dbPath: string; studyId: string } {
+  const home = scratch();
+  const initial = openExample(home);
+  const dbPath = join(initial.directory, "state.sqlite");
+  const { id: studyId } = put(initial, study());
+  initial.close();
+  for (const suffix of ["", "-wal", "-shm"])
+    rmSync(`${dbPath}${suffix}`, { force: true });
+  const v2 = openDatabase({
+    path: dbPath,
+    migrations: MIGRATIONS.slice(0, 2),
+  });
+  expect(v2.ok).toBe(true);
+  if (!v2.ok) throw new Defect(v2.failure.reason);
+  v2.value
+    .query(
+      "INSERT INTO store_meta (id, repository, revision, expired_through, expired_at) VALUES (1, ?, 2, ?, ?)",
+    )
+    .run("example/app", expiredThrough, expiredThrough);
+  v2.value
+    .query("INSERT INTO studies (id, sealed_at, body) VALUES (?, ?, ?)")
+    .run(studyId, "2026-12-16T00:00:00.000Z", JSON.stringify(study()));
+  for (const row of rows) {
     v2.value
       .query(
-        "INSERT INTO store_meta (id, repository, revision, expired_through, expired_at) VALUES (1, ?, 2, ?, ?)",
+        "INSERT INTO bundles (study, digest, at, first_at, size, content, expired_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
-        "example/app",
-        "2026-12-20T00:00:00.000Z",
-        "2026-12-20T00:00:00.000Z",
+        studyId,
+        sha(row.text),
+        row.at,
+        row.firstAt,
+        Buffer.byteLength(row.text),
+        row.expired === true ? null : row.text,
+        row.expired === true ? (expiredThrough ?? row.at) : null,
       );
-    v2.value
-      .query("INSERT INTO studies (id, sealed_at, body) VALUES (?, ?, ?)")
-      .run(id, "2026-12-16T00:00:00.000Z", JSON.stringify(study()));
-    const liveText = "live before migration";
+  }
+  closeDatabase(dbPath);
+  return { home, dbPath, studyId };
+}
+
+function dbBundleState(
+  db: Database,
+  studyId: string,
+  digest: string,
+  asOf: string,
+) {
+  const facts = loadFacts(db, parseMs(asOf));
+  return {
+    state: facts.bundles.find((item) => item.digest === digest)?.state ?? null,
+    text: facts.text(studyId, digest),
+  };
+}
+
+describe("v2 to v3 migration and mixed-version access", () => {
+  it("conservatively backfills v2 rows whose first_at precedes expiry and keeps unambiguous live rows", () => {
+    const restoredText = "expired then restored before migration";
+    const postCutoffText = "first recorded after expiry before migration";
     const expiredText = "expired before migration";
-    v2.value
-      .query(
-        "INSERT INTO bundles (study, digest, at, first_at, size, content, expired_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(
-        id,
-        sha(liveText),
-        "2026-12-25T00:00:00.000Z",
-        "2026-12-16T00:30:00.000Z",
-        Buffer.byteLength(liveText),
-        liveText,
-        null,
-      );
-    v2.value
-      .query(
-        "INSERT INTO bundles (study, digest, at, first_at, size, content, expired_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(
-        id,
-        sha(expiredText),
-        "2026-12-16T00:30:00.000Z",
-        "2026-12-16T00:30:00.000Z",
-        Buffer.byteLength(expiredText),
-        null,
-        "2026-12-20T00:00:00.000Z",
-      );
-    closeDatabase(dbPath);
+    const staleContentText = "stale content at cutoff";
+    const { home, studyId } = seedV2Store("2026-12-20T00:00:00.000Z", [
+      {
+        text: restoredText,
+        firstAt: "2026-12-16T00:30:00.000Z",
+        at: "2026-12-25T00:00:00.000Z",
+      },
+      {
+        text: postCutoffText,
+        firstAt: "2026-12-21T00:00:00.000Z",
+        at: "2026-12-28T00:00:00.000Z",
+      },
+      {
+        text: expiredText,
+        firstAt: "2026-12-16T00:30:00.000Z",
+        at: "2026-12-16T00:30:00.000Z",
+        expired: true,
+      },
+      {
+        text: staleContentText,
+        firstAt: "2026-12-16T00:30:00.000Z",
+        at: "2026-12-19T00:00:00.000Z",
+      },
+    ]);
 
     const migrated = openExample(home);
+    // Ambiguous/restored row (first_at <= expired_through < at): expired before `at`, present from `at`.
+    for (const earlier of [
+      "2026-12-18T00:00:00.000Z",
+      "2026-12-20T00:00:00.000Z",
+      "2026-12-24T23:59:59.999Z",
+    ])
+      expect(bundleState(migrated, sha(restoredText), earlier)).toEqual({
+        state: "expired",
+        text: null,
+      });
     expect(
-      bundleState(migrated, sha(liveText), "2026-12-18T00:00:00.000Z"),
-    ).toEqual({ state: "present", text: liveText });
+      bundleState(migrated, sha(restoredText), "2026-12-25T00:00:00.000Z"),
+    ).toEqual({ state: "present", text: restoredText });
+
+    // Unambiguous post-cutoff row (first_at > expired_through): present from `first_at`.
+    expect(
+      bundleState(migrated, sha(postCutoffText), "2026-12-22T00:00:00.000Z"),
+    ).toEqual({ state: "present", text: postCutoffText });
+
+    // Expired row remains expired until a post-cutoff recording arrives.
     expect(
       bundleState(migrated, sha(expiredText), "2026-12-18T00:00:00.000Z"),
     ).toEqual({ state: "expired", text: null });
-    put(migrated, bundle(id, expiredText, { at: "2027-01-05T00:00:00.000Z" }));
+    put(
+      migrated,
+      bundle(studyId, expiredText, { at: "2027-01-05T00:00:00.000Z" }),
+    );
     expect(
       bundleState(migrated, sha(expiredText), "2026-12-31T00:00:00.000Z"),
     ).toEqual({ state: "expired", text: null });
     expect(
       bundleState(migrated, sha(expiredText), "2027-01-05T00:00:00.000Z"),
     ).toEqual({ state: "present", text: expiredText });
+
+    // Degenerate row with non-null content at or before expired_through fails closed as expired.
+    expect(
+      bundleState(migrated, sha(staleContentText), "2026-12-25T00:00:00.000Z"),
+    ).toEqual({ state: "expired", text: null });
     migrated.close();
+  });
+
+  it("keeps live v2 rows present from first_at when expiry never ran", () => {
+    const liveText = "never expired before migration";
+    const { home } = seedV2Store(null, [
+      {
+        text: liveText,
+        firstAt: "2026-12-16T00:30:00.000Z",
+        at: "2026-12-25T00:00:00.000Z",
+      },
+    ]);
+    const migrated = openExample(home);
+    expect(
+      bundleState(migrated, sha(liveText), "2026-12-18T00:00:00.000Z"),
+    ).toEqual({ state: "present", text: liveText });
+    migrated.close();
+  });
+
+  it("refuses v2 readers and writers once a store migrates to v3", () => {
+    const { home, dbPath } = seedV2Store(null, []);
+    const migrated = openExample(home);
+    migrated.close();
+
+    const v2Spec = { path: dbPath, migrations: MIGRATIONS.slice(0, 2) };
+    for (const opened of [
+      openDatabase(v2Spec),
+      openReader(v2Spec),
+      openReadOnly(v2Spec),
+    ]) {
+      expect(opened.ok).toBe(false);
+      if (!opened.ok) {
+        expect(opened.failure.code).toBe("newer-schema");
+        expect(opened.failure.reason).toContain("reader of version 3 or later");
+      }
+    }
+    closeDatabase(dbPath);
+  });
+
+  it("reads an unmigrated v2 store through openReader without migrating it and applies the conservative policy", () => {
+    const restoredText = "restored before v3 reader";
+    const postCutoffText = "post-cutoff before v3 reader";
+    const { dbPath, studyId } = seedV2Store("2026-12-20T00:00:00.000Z", [
+      {
+        text: restoredText,
+        firstAt: "2026-12-16T00:30:00.000Z",
+        at: "2026-12-25T00:00:00.000Z",
+      },
+      {
+        text: postCutoffText,
+        firstAt: "2026-12-21T00:00:00.000Z",
+        at: "2026-12-28T00:00:00.000Z",
+      },
+    ]);
+
+    const reader = openReader({ path: dbPath, migrations: MIGRATIONS });
+    expect(reader.ok).toBe(true);
+    if (!reader.ok) return;
+    expect(schemaVersion(dbPath)).toBe(2);
+    expect(
+      dbBundleState(
+        reader.value,
+        studyId,
+        sha(restoredText),
+        "2026-12-18T00:00:00.000Z",
+      ),
+    ).toEqual({ state: "expired", text: null });
+    expect(
+      dbBundleState(
+        reader.value,
+        studyId,
+        sha(restoredText),
+        "2026-12-25T00:00:00.000Z",
+      ),
+    ).toEqual({ state: "present", text: restoredText });
+    expect(
+      dbBundleState(
+        reader.value,
+        studyId,
+        sha(postCutoffText),
+        "2026-12-22T00:00:00.000Z",
+      ),
+    ).toEqual({ state: "present", text: postCutoffText });
+    closeDatabase(dbPath);
+
+    // The v2 owner can still open the unmigrated database.
+    const v2Owner = openDatabase({
+      path: dbPath,
+      migrations: MIGRATIONS.slice(0, 2),
+    });
+    expect(v2Owner.ok).toBe(true);
+    closeDatabase(dbPath);
+  });
+
+  it("treats a v3 bundle with null content_first_at as expired rather than falling back to first_at", () => {
+    const { store, studyId } = seeded();
+    const text = "missing availability timestamp";
+    const digest = sha(text);
+    put(store, bundle(studyId, text, { at: "2026-12-16T00:30:00.000Z" }));
+    const db = new Database(join(store.directory, "state.sqlite"));
+    db.run("UPDATE bundles SET content_first_at = NULL");
+    db.close();
+    expect(bundleState(store, digest, "2026-12-25T00:00:00.000Z")).toEqual({
+      state: "expired",
+      text: null,
+    });
+    store.close();
   });
 });
 

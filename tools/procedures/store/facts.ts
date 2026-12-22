@@ -8,6 +8,7 @@ import { isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
 import type { Goal, Intervention } from "../../outcome-check/handoff.ts";
 import { parseHandoff } from "../../outcome-check/record.ts";
 import { sha256Hex } from "./identity.ts";
+import { V2_CONTENT_FIRST_AT_SQL } from "./schema.ts";
 import type {
   DispositionRecord,
   InterventionRecord,
@@ -142,7 +143,23 @@ interface BundleRow {
   study: string;
   digest: string;
   content: string | null;
-  content_first_at: string;
+  content_first_at: string | null;
+}
+
+/**
+ * The SQL expression for when a bundle's current bytes count as live. A v3
+ * database stores `content_first_at` (with NULL failing closed as expired). An
+ * unmigrated v2 database opened through `openReader` or `openReadOnly` lacks
+ * that column and applies the same conservative policy on read.
+ */
+function bundleAvailabilityExpr(db: Database): string {
+  const hasColumn =
+    db
+      .query(
+        "SELECT 1 FROM pragma_table_info('bundles') WHERE name = 'content_first_at'",
+      )
+      .get() !== null;
+  return hasColumn ? "content_first_at" : V2_CONTENT_FIRST_AT_SQL;
 }
 
 /**
@@ -152,11 +169,15 @@ interface BundleRow {
  * cannot come back to an earlier view, so no view before it shows them as
  * evidence.
  */
-function bundleFacts(db: Database, asOf: string): BundleFact[] {
+function bundleFacts(
+  db: Database,
+  asOf: string,
+  availabilityExpr: string,
+): BundleFact[] {
   const facts: BundleFact[] = [];
   const rows = db
     .query(
-      `SELECT study, digest, content, COALESCE(content_first_at, first_at) AS content_first_at
+      `SELECT study, digest, content, (${availabilityExpr}) AS content_first_at
        FROM bundles
        WHERE first_at <= ?
        ORDER BY study, digest`,
@@ -167,7 +188,7 @@ function bundleFacts(db: Database, asOf: string): BundleFact[] {
       study,
       digest,
       state:
-        content === null || content_first_at > asOf
+        content === null || content_first_at === null || content_first_at > asOf
           ? "expired"
           : sha256Hex(content) === digest
             ? "present"
@@ -182,13 +203,15 @@ function bundleText(
   study: string,
   digest: string,
   asOf: string,
+  availabilityExpr: string,
 ): string | null {
   const row = db
     .query(
       `SELECT content FROM bundles
        WHERE study = ? AND digest = ?
          AND first_at <= ?
-         AND COALESCE(content_first_at, first_at) <= ?`,
+         AND (${availabilityExpr}) IS NOT NULL
+         AND (${availabilityExpr}) <= ?`,
     )
     .get(study, digest, asOf, asOf) as { content: string | null } | null;
   const content = row?.content ?? null;
@@ -197,6 +220,8 @@ function bundleText(
 
 /** Read every fact that had happened by `asOfMs`. */
 export function loadFacts(db: Database, asOfMs: number): Facts {
+  const asOf = isoFromMs(asOfMs);
+  const availabilityExpr = bundleAvailabilityExpr(db);
   const meta = db
     .query("SELECT repository, revision FROM store_meta")
     .get() as {
@@ -242,7 +267,8 @@ export function loadFacts(db: Database, asOfMs: number): Facts {
     rechecks: eventsOf<RecheckRecord>(db, "recheck").filter((item) =>
       before(item.at),
     ),
-    bundles: bundleFacts(db, isoFromMs(asOfMs)),
-    text: (study, digest) => bundleText(db, study, digest, isoFromMs(asOfMs)),
+    bundles: bundleFacts(db, asOf, availabilityExpr),
+    text: (study, digest) =>
+      bundleText(db, study, digest, asOf, availabilityExpr),
   };
 }
