@@ -55,6 +55,7 @@ import {
 } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
 import { measurementOperations } from "./measurement/index.ts";
+import { unreadReviewOperations } from "./measurement/unread-reviews.ts";
 import { modelPerformanceOperations } from "./measurement/model-performance.ts";
 import { purgedThrough } from "./purged.ts";
 import { hostCapacityStorage } from "./host-capacity.ts";
@@ -505,7 +506,11 @@ export async function recoverHubStorage(
         sourceListingOperations(read),
         linearListingOperations(read, mutate),
       ),
-      Object.assign(sourceGapOperations(read), pullReadinessOperations(read)),
+      Object.assign(
+        sourceGapOperations(read),
+        pullReadinessOperations(read),
+        unreadReviewOperations(read),
+      ),
     ),
     Object.assign(
       inventoryOperations(read, mutate),

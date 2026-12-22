@@ -77,6 +77,12 @@ async function open(
         return parts.list?.(clock) ?? { read: 0, holdUntilAtMs: null };
       },
     },
+    reviews: {
+      async list(repositoryId: string) {
+        note(`review ${repositoryId}`);
+        return { read: 0, holdUntilAtMs: null };
+      },
+    },
     recover: () => Promise.resolve(),
     onDefect: ({ cause }: { cause: string }) => note(`defect ${cause}`),
   } as unknown as ScheduleOptions);
@@ -235,12 +241,14 @@ test("a scan that stopped waits for the hold its source named", async () => {
   await stopped;
 });
 
-test("the open issues of each repository are listed every five minutes", async () => {
+test("the open issues and unread reviews of each repository are listed every five minutes", async () => {
   const { clock, schedule, times } = await open();
   await clock.advance(10 * MINUTE_MS);
   const at = [0, 5 * MINUTE_MS, 10 * MINUTE_MS];
   expect(times("list busy")).toEqual(at);
   expect(times("list quiet")).toEqual(at);
+  expect(times("review busy")).toEqual(at);
+  expect(times("review quiet")).toEqual(at);
   await schedule[Symbol.asyncDispose]();
 });
 

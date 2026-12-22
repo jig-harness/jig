@@ -39,7 +39,6 @@ import {
 } from "./reads.ts";
 import { readWorkRounds } from "./rounds.ts";
 import { expireTotals, trimEvidence } from "./retention.ts";
-import { readUnreadReviews } from "./unread-reviews.ts";
 import {
   foldReviewPage,
   foldReviewResponse,
@@ -187,10 +186,6 @@ function reading(read: Queries, clock: () => number) {
       readQuery(() => readHostMetrics(read, reader, hostId, clock())),
     workRounds: (reader: MeasurementReader, workId: string) =>
       readQuery(() => readWorkRounds(read, reader, workId, clock())),
-    unreadReviews: (partition: string, mergedSinceMs: number) =>
-      readQuery(() =>
-        readUnreadReviews(read, partition, mergedSinceMs, clock()),
-      ),
     deliveredUsage: (reader: MeasurementReader, days: 7 | 14) =>
       readQuery(() => readDeliveredUsage(read, reader, days, clock())),
   };

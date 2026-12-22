@@ -423,22 +423,21 @@ const pagesAfter = (
     ? []
     : pages.filter(({ observedAtMs }) => observedAtMs >= endedAtMs);
 
-/** The comments of a round in these reads of its threads, each counted once. A
- * reply by somebody other than who opened the thread is an answer and no new
- * comment. */
+/** The comments of a round that any read showed, each counted once, also when it
+ * is gone since. A reply by somebody other than who opened the thread is an
+ * answer and no new comment. */
 function newCommentsIn(
-  shown: readonly ThreadFact[],
-  all: readonly ThreadFact[],
+  threads: readonly ThreadFact[],
   span: RoundSpan,
 ): number {
   const openers = new Map<string, string | undefined>();
-  for (const { threadId, comments } of all)
-    if (!openers.has(threadId)) openers.set(threadId, comments[0]?.author);
   const found = new Set<string>();
-  for (const { threadId, comments } of shown)
+  for (const { threadId, comments } of threads) {
+    if (!openers.has(threadId)) openers.set(threadId, comments[0]?.author);
     for (const { id, author, createdAtMs } of comments)
       if (inSpan(createdAtMs, span) && author === openers.get(threadId))
         found.add(canonicalJson([threadId, id]));
+  }
   return found.size;
 }
 
@@ -463,12 +462,7 @@ function reviewMeasures(
       openThreads: ABSENT,
     };
   const active = page ? latestThreadsInSpan(threads, span, page) : [];
-  const after = isReadLater
-    ? threads.filter(
-        ({ observedAtMs }) => observedAtMs >= (span.endedAtMs ?? 0),
-      )
-    : [];
-  const commentCount = newCommentsIn([...active, ...after], threads, span);
+  const commentCount = newCommentsIn(threads, span);
   const findingCount = findingTimes.filter((ms) => inSpan(ms, span)).length;
   return {
     newComments: { kind: "measured", count: commentCount + findingCount },

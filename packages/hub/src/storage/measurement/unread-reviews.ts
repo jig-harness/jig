@@ -1,6 +1,6 @@
 // Scope: which pull requests have no recorded review yet.
 import { sql } from "drizzle-orm/sql";
-import { type Queries, storedIdentifier } from "../connection.ts";
+import { type Queries, readQuery, storedIdentifier } from "../connection.ts";
 import type { SourceTarget } from "../source-model.ts";
 import { latestGap } from "../source-reads.ts";
 
@@ -8,7 +8,7 @@ import { latestGap } from "../source-reads.ts";
  * recorded the review. The newest merge comes first and the open ones last,
  * because their next ordinary read records it. One whose last read failed is
  * left out while its hold lasts. */
-export function readUnreadReviews(
+function readUnreadReviews(
   tx: Queries,
   partition: string,
   mergedSinceMs: number,
@@ -27,4 +27,11 @@ export function readUnreadReviews(
       const gap = latestGap(tx, target);
       return !gap?.open || (gap.holdUntilAtMs ?? 0) <= nowMs;
     });
+}
+
+export function unreadReviewOperations(db: Queries) {
+  return {
+    unreadReviews: (partition: string, mergedSinceMs: number, nowMs: number) =>
+      readQuery(() => readUnreadReviews(db, partition, mergedSinceMs, nowMs)),
+  };
 }

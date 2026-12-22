@@ -716,6 +716,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       storage.unreadReviews(
         repoPartition(GITHUB_FORGE, repositoryId),
         nowMs() - REVIEW_FILL_MS,
+        nowMs(),
       ),
   });
 

@@ -297,9 +297,9 @@ test("a comment counts in its round after it is deleted or edited", async () => 
   const at = on.now() + 1_000;
   const review = [thread("one", at), thread("two", at), thread("three", at)];
   await on.at(A, review);
-  // Deleted in the same round, before it ends: it is taken back.
+  // Deleted in the same round: its thread is gone, and the comment was made.
   await on.at(A, review.slice(0, 2));
-  expect(await on.bars()).toEqual([[2, 2]]);
+  expect(await on.bars()).toEqual([[3, 2]]);
   await on.at(B, review.slice(0, 2));
   // Deleted and edited in the next one: the first round keeps what it saw.
   const edited = thread("two", at, {
@@ -307,7 +307,7 @@ test("a comment counts in its round after it is deleted or edited", async () => 
   });
   await on.at(B, [edited]);
   expect(await on.bars()).toEqual([
-    [2, 2],
+    [3, 2],
     [0, 1],
   ]);
 });
@@ -461,7 +461,11 @@ describe("a pull request known before its reviews were recorded", () => {
         throw new Error(cause);
       },
       targets: () =>
-        on.hub.hub.unreadReviews(PULL.partition, on.now() - REVIEW_FILL_MS),
+        on.hub.hub.unreadReviews(
+          PULL.partition,
+          on.now() - REVIEW_FILL_MS,
+          on.now(),
+        ),
     }).list(String(REPO_ID), new AbortController().signal);
 
   async function mergedEarlier(on: Reviews) {

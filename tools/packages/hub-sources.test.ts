@@ -312,6 +312,42 @@ test("the conventional registry is looked for again after a while", async () => 
   }
 });
 
+test("a merged pull request whose review the Hub never read is read by itself", async () => {
+  await using hub = await open((sources) => ({
+    ...sources,
+    linear: undefined,
+  }));
+  const mergedAt = Temporal.Now.instant().subtract({ hours: 48 }).toString();
+  hub.state.pull = {
+    state: "MERGED",
+    mergedAt,
+    closedAt: mergedAt,
+    mergeCommit: {
+      oid: "c".repeat(40),
+      parents: { nodes: [{ oid: "d".repeat(40) }] },
+    },
+  };
+  // No listing names it any more.
+  hub.openPulls([]);
+  hub.showPulls(
+    () => undefined,
+    () => [],
+  );
+  const pages = () =>
+    hub.db
+      .query("SELECT 1 FROM observation WHERE source='forge-review-page'")
+      .all().length;
+  hub.trackScopeChecks();
+  await using _running = hub.intake.start();
+  await until("the source binding", () => hub.added.length >= 2);
+  await hub.deliver();
+  await hub.pass(() => pages() === 1, 60_000);
+  // As an earlier release left it: the pull request without its review.
+  hub.db.run("DELETE FROM observation WHERE source='forge-review-page'");
+  await hub.pass(() => pages() === 1, 360_000);
+  expect(hub.defects).toEqual([]);
+});
+
 /** GitHub's answer when the owner has no registry by the convention. */
 const absentRegistry = ({ url }: Request) =>
   url.endsWith("/repos/example-owner/.jig-hub-authority")
