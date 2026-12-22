@@ -15,6 +15,8 @@ export interface AgentLaunch {
   readonly env: Readonly<Record<string, string>>;
   /** Carried by everything the program starts, so that it can be found again. */
   readonly mark: Mark;
+  /** On a managed Linux host, the launch gate moves itself here before exec. */
+  readonly controlGroup?: string | undefined;
   /** Receives the process-group leader before the configured program may run. */
   readonly started?: (
     pid: number,
@@ -181,6 +183,13 @@ const ownEnd = (child: ChildProcess): Promise<Omit<AgentEnd, "stdout">> =>
     child.once("exit", (code, signal) => resolve({ code, signal }));
   });
 
+const LAUNCH_GATE = `
+read -r release <&3 && [ "$release" = release ] || exit 125
+[ -z "$1" ] || echo $$ > "$1/cgroup.procs" || exit 125
+shift
+exec "$@"
+`;
+
 export function startAgent(launch: AgentLaunch): Agent {
   const { mark, started } = launch;
   // The guard must know this process group before the configured program can
@@ -191,8 +200,9 @@ export function startAgent(launch: AgentLaunch): Agent {
     gate
       ? [
           "-c",
-          'read -r release <&3 && [ "$release" = release ] || exit 125; exec "$@"',
+          LAUNCH_GATE,
           "jig-agent-gate",
+          launch.controlGroup ?? "",
           launch.program,
           ...launch.args,
         ]

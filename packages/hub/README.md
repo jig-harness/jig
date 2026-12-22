@@ -972,6 +972,33 @@ after three minutes of room. Running agents are never ended for it. While a
 figure cannot be read the host keeps its last number, and the journal says
 `memory-unreadable`. Without `memory` the host's memory limits nothing.
 
+**To limit a single agent**, add `agentLimits` with one or both of these:
+
+```json
+"agentLimits": { "memoryMiB": 24576, "tasks": 4096 }
+```
+
+Without it nothing limits one agent but the service's own `MemoryMax` and
+`TasksMax`. `memory` above is what an agent usually needs, and never ends one.
+The limits hold for the agent with everything it starts, and the agent gets no
+swap once `memoryMiB` is set. File cache counts toward the memory, but the kernel
+drops it first. When that is not enough, the kernel kills one process of that
+agent, most often the largest. That is usually a test run, and the agent works
+on; if it is the agent itself, the attempt ends. Beyond `tasks`, a new
+process or thread is refused. An attempt that then ends without a result says
+`agent-memory-limit` or `agent-tasks-limit`, and like any failed attempt it is
+not started again by itself.
+
+Choose a memory limit well above what your heaviest test suite uses: on one host,
+sessions that ran large suites peaked at 10 to 22 GiB with their file cache, and
+at more than 1,000 processes and threads.
+
+The limits need Linux with systemd and control groups v2, and the unit that
+`unit` prints. A host that cannot set them works on without them, and its journal
+says `agent-limits-unavailable`; otherwise it says `agent-limits`. Work that you
+start with the harness alone has no such limits. A dispatcher older than this
+setting does not start with it, so remove it before you go back.
+
 ### The workspace of an attempt
 
 Each attempt works in a new worktree, and its agent has no network. So the
