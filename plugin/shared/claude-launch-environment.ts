@@ -3,14 +3,16 @@
  * the launching process's environment with the `env` block of each settings
  * layer Claude Code loads applied over it, lowest first: the user's
  * `settings.json` (under `CLAUDE_CONFIG_DIR`, else `~/.claude`), the
- * project's `.claude/settings.json`, its `.claude/settings.local.json`, and
- * the machine's managed settings. A provider switch or a family's model
- * override set in any of them reaches the launched program, so the model
- * Jig names for an alias has to read them too.
+ * project's `.claude/settings.json`, the `.claude/settings.local.json` of its
+ * main checkout (of the worktree itself on Windows), and the machine's
+ * managed settings, `managed-settings.json` then the drop-ins of
+ * `managed-settings.d`. A provider switch or a family's model override set in
+ * any of them reaches the launched program, so the model Jig names for an
+ * alias has to read them too.
  */
-import { readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { isMapping } from "./config-layers.ts";
 import { attempt } from "./outcome.ts";
 
@@ -20,26 +22,103 @@ export type ModelEnvironment = Readonly<Record<string, string | undefined>>;
 /** Larger than any settings file Claude Code writes; a bigger one is not read. */
 const SETTINGS_LIMIT = 1024 * 1024;
 
-const MANAGED_SETTINGS: Readonly<Record<string, string>> = {
-  darwin: "/Library/Application Support/ClaudeCode/managed-settings.json",
-  linux: "/etc/claude-code/managed-settings.json",
-  win32: "C:\\Program Files\\ClaudeCode\\managed-settings.json",
-};
+/** Where an organization's managed settings live, per platform. */
+export function managedSettingsDir(
+  platform: string = process.platform,
+): string {
+  if (platform === "darwin") return "/Library/Application Support/ClaudeCode";
+  if (platform === "win32") return "C:\\Program Files\\ClaudeCode";
+  return "/etc/claude-code";
+}
 
-/** The settings files a launch from `dir` loads, lowest precedence first. */
+/**
+ * The managed settings files under `dir`, in the order Claude Code applies
+ * them: `managed-settings.json`, then the `.json` files of
+ * `managed-settings.d` in alphabetical order, hidden ones left out. `null`
+ * when that directory exists but cannot be listed.
+ */
+export function managedSettingsFiles(dir: string): string[] | null {
+  const dropInDir = join(dir, "managed-settings.d");
+  const listed = attempt("managed-dropins-unlisted", dropInDir, () =>
+    readdirSync(dropInDir),
+  );
+  if (!listed.ok && !missing(listed.failure.cause)) return null;
+  const dropIns = (listed.ok ? listed.value : [])
+    .filter((f) => !f.startsWith(".") && f.endsWith(".json"))
+    .sort((a, b) => a.localeCompare(b))
+    .map((f) => join(dropInDir, f));
+  return [join(dir, "managed-settings.json"), ...dropIns];
+}
+
+const missing = (cause: unknown): boolean =>
+  ["ENOENT", "ENOTDIR"].includes(
+    (cause as NodeJS.ErrnoException | undefined)?.code ?? "",
+  );
+
+/**
+ * The main checkout of the repository holding `root`, where Claude Code keeps
+ * `settings.local.json` for each of its linked worktrees; `root` itself when
+ * it is no linked worktree or the link cannot be read.
+ */
+export function mainCheckout(root: string): string {
+  const dotGit = join(root, ".git");
+  const link = attempt("no-worktree-link", dotGit, () =>
+    readFileSync(dotGit, "utf8"),
+  );
+  if (!link.ok) return root;
+  const line = link.value.split(/\r?\n/).find((l) => l.startsWith("gitdir:"));
+  const gitdir = line?.slice("gitdir:".length).trim();
+  if (!gitdir) return root;
+  // A linked worktree's gitdir is `<main>/.git/worktrees/<name>`: take the
+  // pair from the end, since `<name>` may itself be `worktrees`.
+  const parts = resolve(root, gitdir).split(sep);
+  if (parts.at(-2) !== "worktrees" || parts.at(-3) !== ".git") return root;
+  return parts.slice(0, -3).join(sep) || root;
+}
+
+/** Where `settings.local.json` lives for `root`: its main checkout, except on Windows, which keeps it in the worktree. */
+export const localSettingsRoot = (
+  root: string,
+  platform: string = process.platform,
+): string => (platform === "win32" ? root : mainCheckout(root));
+
+/**
+ * The settings files a launch from `dir` loads, lowest precedence first, or
+ * `null` when the managed drop-in directory cannot be listed.
+ */
 export function claudeSettingsFiles(
   dir: string,
   env: ModelEnvironment,
   platform: string = process.platform,
-): string[] {
+  managedDir: string = managedSettingsDir(platform),
+): string[] | null {
   const configDir = env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
-  const managed = MANAGED_SETTINGS[platform];
+  const managed = managedSettingsFiles(managedDir);
+  if (managed === null) return null;
   return [
     join(configDir, "settings.json"),
     join(dir, ".claude", "settings.json"),
-    join(dir, ".claude", "settings.local.json"),
-    ...(managed === undefined ? [] : [managed]),
+    join(localSettingsRoot(dir, platform), ".claude", "settings.local.json"),
+    ...managed,
   ];
+}
+
+/**
+ * What the settings files' contents are now, as far as their size and
+ * modification time show: equal for two reads with no file written between.
+ */
+export function settingsState(files: readonly string[]): string {
+  return files
+    .map((file) => {
+      const st = attempt("settings-unstatable", file, () =>
+        statSync(file, { throwIfNoEntry: false }),
+      );
+      if (!st.ok) return "?";
+      return st.value === undefined
+        ? "-"
+        : `${st.value.ino}:${st.value.size}:${st.value.mtimeMs}`;
+    })
+    .join("|");
 }
 
 /** A settings file's text: `""` when it does not exist, `null` when it cannot be read. */
@@ -86,8 +165,9 @@ function settingsEnvironment(file: string): Record<string, string> | null {
 export function claudeLaunchEnvironment(
   dir: string = process.cwd(),
   env: ModelEnvironment = process.env,
-  files: readonly string[] = claudeSettingsFiles(dir, env),
+  files: readonly string[] | null = claudeSettingsFiles(dir, env),
 ): ModelEnvironment | null {
+  if (files === null) return null;
   const merged: Record<string, string | undefined> = { ...env };
   for (const file of files) {
     const layer = settingsEnvironment(file);

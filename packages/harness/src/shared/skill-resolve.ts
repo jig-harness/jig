@@ -12,6 +12,12 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  localSettingsRoot,
+  mainCheckout,
+  managedSettingsDir,
+  managedSettingsFiles,
+} from "../../../../plugin/shared/claude-launch-environment.ts";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 
 /** This plugin's name, the prefix its skills are invoked by. */
@@ -111,55 +117,25 @@ function readJson(path: string): JsonRead {
   }
 }
 
-/**
- * The main checkout of the repository holding `root`: Claude Code keeps
- * `settings.local.json` there, not in a linked worktree. `root` itself when it
- * is no linked worktree or the link cannot be read.
- */
-function mainCheckout(root: string): string {
-  const dotGit = join(root, ".git");
-  let text: string;
-  try {
-    text = readFileSync(dotGit, "utf8");
-  } catch (e) {
-    swallow(e, `${dotGit} is no worktree link, so ${root} is its own checkout`);
-    return root;
-  }
-  const line = text.split(/\r?\n/).find((l) => l.startsWith("gitdir:"));
-  const gitdir = line?.slice("gitdir:".length).trim();
-  if (!gitdir) return root;
-  // A linked worktree's gitdir is `<main>/.git/worktrees/<name>`: take the
-  // pair from the end, since `<name>` may itself be `worktrees`.
-  const parts = resolve(root, gitdir).split(sep);
-  if (parts.at(-2) !== "worktrees" || parts.at(-3) !== ".git") return root;
-  return parts.slice(0, -3).join(sep) || root;
-}
-
 /** Where an organization's managed settings are read from, per platform. */
-function managedSettingsDir(search: SkillSearch): string {
-  if (search.managedDir !== undefined) return search.managedDir;
-  const platform = search.platform ?? process.platform;
-  if (platform === "darwin") return "/Library/Application Support/ClaudeCode";
-  if (platform === "win32") return "C:\\Program Files\\ClaudeCode";
-  return "/etc/claude-code";
-}
+const managedDir = (search: SkillSearch): string =>
+  search.managedDir ?? managedSettingsDir(search.platform ?? process.platform);
 
 /**
  * Managed enablement of `id`: `managed-settings.json`, then the files of
  * `managed-settings.d` in alphabetical order, the last that names it winning.
+ * A drop-in directory that cannot be listed adds nothing.
  */
 function managedEnablement(
   search: SkillSearch,
   id: string,
 ): boolean | undefined {
-  const dir = managedSettingsDir(search);
-  const dropIns = entries(join(dir, "managed-settings.d"))
-    .filter((f) => !f.startsWith(".") && f.endsWith(".json"))
-    .sort((a, b) => a.localeCompare(b))
-    .map((f) => join(dir, "managed-settings.d", f));
+  const dir = managedDir(search);
+  const files = managedSettingsFiles(dir) ?? [
+    join(dir, "managed-settings.json"),
+  ];
   let result: boolean | undefined;
-  for (const file of [join(dir, "managed-settings.json"), ...dropIns])
-    result = enablement(file, id) ?? result;
+  for (const file of files) result = enablement(file, id) ?? result;
   return result;
 }
 
@@ -172,12 +148,6 @@ function enablement(file: string, id: string): boolean | undefined {
   const setting = (enabled as Record<string, unknown>)[id];
   return typeof setting === "boolean" ? setting : undefined;
 }
-
-/** Where `settings.local.json` lives: the main checkout, except on Windows, which keeps it in the worktree. */
-const localSettingsRoot = (search: SkillSearch): string =>
-  (search.platform ?? process.platform) === "win32"
-    ? search.root
-    : mainCheckout(search.root);
 
 /**
  * Whether plugin `id` is turned off for `search.root`. Managed settings
@@ -193,7 +163,11 @@ function disabled(search: SkillSearch, id: string): boolean {
   for (const file of [
     join(search.claudeDir, "settings.json"),
     join(search.root, ".claude", "settings.json"),
-    join(localSettingsRoot(search), ".claude", "settings.local.json"),
+    join(
+      localSettingsRoot(search.root, search.platform ?? process.platform),
+      ".claude",
+      "settings.local.json",
+    ),
   ]) {
     const setting = enablement(file, id);
     if (setting !== undefined) off = !setting;

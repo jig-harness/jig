@@ -18,7 +18,9 @@
 
 import {
   claudeLaunchEnvironment,
+  claudeSettingsFiles,
   type ModelEnvironment,
+  settingsState,
 } from "./claude-launch-environment.ts";
 
 /** M0's model tiers, cheapest first. */
@@ -147,12 +149,31 @@ export const CLAUDE_PROVIDER_SWITCHES: ReadonlySet<string> = new Set([
   "CLAUDE_CODE_USE_VERTEX",
 ]);
 
-/** The launch environment this process sees, read once per working directory. */
-let launch: { dir: string; env: ModelEnvironment | null } | undefined;
+/**
+ * The launch environment this process sees, read again whenever the working
+ * directory, the environment variables that pick the settings or the model,
+ * or any settings file changes (a drive checks out a pull request between
+ * deciding a pass and repairing its CI).
+ */
+let launch: { key: string; env: ModelEnvironment | null } | undefined;
+
+const MODEL_VARIABLE =
+  /^(CLAUDE_CONFIG_DIR$|CLAUDE_CODE_USE_|ANTHROPIC_DEFAULT_)/;
 
 function defaultEnvironment(): ModelEnvironment | null {
   const dir = process.cwd();
-  if (launch?.dir !== dir) launch = { dir, env: claudeLaunchEnvironment(dir) };
+  const files = claudeSettingsFiles(dir, process.env);
+  const variables = Object.entries(process.env)
+    .filter(([name]) => MODEL_VARIABLE.test(name))
+    .sort(([a], [b]) => a.localeCompare(b));
+  const key = JSON.stringify([
+    dir,
+    variables,
+    files,
+    files === null ? null : settingsState(files),
+  ]);
+  if (launch?.key !== key)
+    launch = { key, env: claudeLaunchEnvironment(dir, process.env, files) };
   return launch.env;
 }
 
