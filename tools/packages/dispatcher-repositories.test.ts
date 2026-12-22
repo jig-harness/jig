@@ -9,6 +9,9 @@ import {
   test,
 } from "bun:test";
 import { eventually, openExecutionHost } from "./dispatcher-host-fixture.ts";
+import { openPullWorld, ROUND } from "./hub-hold-rounds-fixture.ts";
+import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
+import { list } from "./hub-read-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
 import { planAgent, USAGE_LINE } from "./harness/session.ts";
 import { startSuite, type Suite } from "./harness/suite.ts";
@@ -76,3 +79,48 @@ describe.skipIf(skipsIsolation("runner repositories"))(
     );
   },
 );
+
+test("a runner limited to another repository takes no review round or follow-up", async () => {
+  await using world = await openPullWorld({
+    runner: {
+      name: "only",
+      kind: "claude",
+      repositories: ["example-owner/other"],
+    },
+  });
+  const reason = (stage: string) =>
+    `No runner is available for ${stage} because only does not serve example-owner/sample.`;
+  const thread = {
+    id: "thread-1",
+    isResolved: false,
+    comments: {
+      totalCount: 1,
+      nodes: [{ authorAssociation: "MEMBER", author: { __typename: "User" } }],
+    },
+  };
+  await world.readPull({ reviewThreads: { ...list([thread]), totalCount: 1 } });
+  const offered = [
+    await world.store.offerRound({ workId: ROUND, ...world.hostTerm() }),
+  ];
+  expect(await world.attempts.take(await world.nextOffer())).toMatchObject({
+    reason: "policy-refused",
+  });
+  await world.readIssueOnHub([]);
+  await world.readPull({
+    state: "MERGED",
+    mergeCommit: { oid: world.repo.mergeSha },
+  });
+  expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([ROUND]);
+  offered.push(
+    await world.store.offerFollowup({ workId: ROUND, ...world.hostTerm() }),
+  );
+  expect(await world.attempts.take(await world.nextOffer())).toMatchObject({
+    reason: "policy-refused",
+  });
+  expect(offered).toMatchObject([{ ok: true }, { ok: true }]);
+  expect(world.launches()).toBe(0);
+  expect(world.events).toMatchObject([
+    { event: "runner-unavailable", details: { reason: reason("review") } },
+    { event: "runner-unavailable", details: { reason: reason("followup") } },
+  ]);
+});

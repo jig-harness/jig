@@ -250,8 +250,16 @@ function makeHostConfig(
   clone: string,
   gh: string,
   harness: string,
+  /** The host's one runner, in place of `execution`; the repositories it
+   * names join the host's. */
+  runner?: Runner,
 ) {
   const state = join(dir, "state");
+  const execution = {
+    model: "claude-sonnet-5-5",
+    procedure: "do-item",
+    minutes: 5,
+  };
   mkdirSync(state, { recursive: true, mode: 0o700 });
   return parseHostConfig({
     instance: "hub-test",
@@ -261,19 +269,21 @@ function makeHostConfig(
       manifestDigest: `sha256:${"a".repeat(64)}`,
       packageDigest: `sha256:${"a".repeat(64)}`,
     },
-    repositories: { [REPO]: clone },
-    execution: {
-      model: "claude-sonnet-5-5",
-      procedure: "do-item",
-      minutes: 5,
-    },
+    repositories: Object.fromEntries(
+      [REPO, ...(runner?.repositories ?? [])].map((name) => [name, clone]),
+    ),
+    ...(runner
+      ? { runners: [{ slots: 1, ...execution, ...runner }] }
+      : { execution }),
     git: unshimmedGit(),
     gh,
   });
 }
 
+type Runner = { name: string; kind: string; repositories?: string[] };
+
 export async function openPullWorld(
-  options: { jigYaml?: string; requestRefresh?: boolean } = {},
+  options: { jigYaml?: string; requestRefresh?: boolean; runner?: Runner } = {},
 ) {
   const repo = makeRepo(options.jigYaml ?? JIG_YAML);
   const workDir = mkdtempSync(join(tmpdir(), "jig-hold-rounds-host-"));
@@ -401,7 +411,13 @@ export async function openPullWorld(
   const events: { event: string; details?: object }[] = [];
   let launches = 0;
   let finished = 0;
-  const config = makeHostConfig(workDir, repo.clone, gh.gh, harness.script);
+  const config = makeHostConfig(
+    workDir,
+    repo.clone,
+    gh.gh,
+    harness.script,
+    options.runner,
+  );
   const clock = { now: () => scratch.clock.now(), sleep };
   const hubClient = hostHub(on.host.state, clock);
   const runners = openRunners({
