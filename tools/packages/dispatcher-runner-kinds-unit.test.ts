@@ -241,7 +241,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     });
     expect(revoked.isUsable(antigravity)).toBe(false);
     utimesSync(tokenFile, 3, 3);
-    expect(revoked.isUsable(antigravity)).toBe(false);
+    expect(revoked.isUsable(antigravity)).toBe(true);
   });
 
   test("isolates OpenCode key file and baseUrl, skips on limit or revoked key, and recovers when key changes", async () => {
@@ -420,7 +420,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     });
     expect(runners.isUsable(custom)).toBe(false);
     utimesSync(keyFile, 3, 3);
-    expect(runners.isUsable(custom)).toBe(false);
+    expect(runners.isUsable(custom)).toBe(true);
   });
 });
 

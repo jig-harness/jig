@@ -474,6 +474,38 @@ test("a hold of the issue or of the pull request keeps its rounds", async () => 
   expect(on.rounds()).toEqual([PULL_WORK]);
 });
 
+test("a held pull request handed over by a person stays held even when its recorded verdict is not current", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  show(on.reads, { check: "FAILURE", labels: ["jig:hold"], more: CLOSES });
+  await on.takeOver();
+  expect(on.rounds()).toEqual([]);
+  expect(await on.offer("offerRound")).toMatchObject({
+    ok: false,
+    code: "stale-evidence",
+  });
+
+  on.scratch.advance(1_000);
+  expect(
+    await on.store().recordWebhookDelivery({
+      partition: PULL.partition,
+      target: PULL.target,
+      authenticatedIdentity: "webhook-retire-takeover",
+      bodyDigest: `sha256:${"d".repeat(64)}`,
+      receivedAtMs: on.scratch.clock.now(),
+    }),
+  ).toMatchObject({ ok: true });
+  expect(on.rounds()).toEqual([]);
+  expect(await on.offer("offerRound")).toMatchObject({
+    ok: false,
+    code: "stale-evidence",
+  });
+
+  await on.read({ check: "FAILURE", more: CLOSES });
+  expect(on.rounds()).toEqual([PULL_WORK]);
+  expect(await on.offer("offerRound")).toMatchObject({ ok: true });
+});
+
 test("the earlier line that comes back stops the next round and pauses a running one", async () => {
   await using on = await openTakeover();
   show(on.reads, { check: "FAILURE" });

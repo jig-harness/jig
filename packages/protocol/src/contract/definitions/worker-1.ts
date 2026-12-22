@@ -617,6 +617,9 @@ export const workerPart1 = {
           attempt: Type.Ref("common.schema.json#/$defs/posSeq"),
           code: Type.Ref("common.schema.json#/$defs/errorCode"),
           reason: Type.String({ minLength: 1, maxLength: 512 }),
+          resetsAtMs: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/epochMs"),
+          ),
         },
         { additionalProperties: false },
       ),

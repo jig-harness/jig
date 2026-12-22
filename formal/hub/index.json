@@ -1688,9 +1688,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "08201e5780d9af769d385152660b60f672b5affb53ccbf4b0d8d313e63b7a09b",
+      "specSha256": "a9502a8a887fc80b40ca5097188756b235691fdcbcfff20d83d49c7e4212b03d",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication"],
+      "unchangedReason": "A new release reason only decides whether the pickup gets its try back. The publication model has no count of tries, and the release still closes the lease and frees the targets in the same way."
     },
     {
       "id": "OP-HOST-07",
@@ -1964,12 +1965,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "2b947b176ae74efacab98c157c515455046b6d8e7201e83303e6942cb070d3bc",
+      "specSha256": "a7a98607add580a29ec0504fb14fc6aa0408c3b8fa96200762506ab8b38d7e8c",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "Splits the mode.verify deadline into 5s per read and 15s per pass; the formal model does not model wall-clock timeouts."
+      "unchangedReason": "The section now says that a repository being given back to another dispatcher keeps its binding, gets nothing new and loses the binding once nothing is open. No model covers mode.verify or source bindings, so there is no transition to update."
     },
     {
       "id": "OP-ID-12",
@@ -2297,7 +2298,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "7aa067b382ea8580be24023cec4b44d34a1f865783c89de4f711d212e820e73a",
+      "specSha256": "2163f1205609ed7603a37941b0736dbf33c8cb96aa5bc27bc50aca1cc650cd2e",
       "disposition": "deferred",
       "rules": [],
       "reason": "The publisher model covers push effects. The new proposal decision and withdrawal guard are exercised at the actual coordinator and still owe a formal transition.",
@@ -2310,7 +2311,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "bdfc366e98a7d442a865219729c1a6810fc407821ed82e92551d240a5d1aebcc",
+      "specSha256": "607cce890ea60a17387a8d1e537def41e94bdc2d5a1e2cd24bc62704cca2c230",
       "disposition": "deferred",
       "rules": [],
       "reason": "The scoped preview is exercised through the real viewer route and still owes formal scope coverage.",
@@ -2347,9 +2348,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "279fe8debdef2ae34e431d5abc4776d72e71d3433ab88bba1d72c3fbf9b04277",
+      "specSha256": "ac92b05bc888e64af58f247b0f34404a3ed8612d7eae638fcf5b4fba0b0aed1c",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication"],
+      "unchangedReason": "A refusal can now name the reset time of the account. The publication model has no account limits, and a refusal still ends the attempt without a proposal."
     },
     {
       "id": "OP-WORK-03",
