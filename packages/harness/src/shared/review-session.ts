@@ -10,8 +10,10 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
+import { withFileLock } from "../../../../plugin/shared/file-lock.ts";
 import { isRecord, isString } from "../../../../plugin/shared/guards.ts";
 import { SESSION_LEASE_MIN } from "../../../../plugin/shared/liveness.ts";
 import { currentMs } from "../../../../plugin/shared/time.ts";
@@ -28,6 +30,45 @@ const OWNER_FILE = "owner.json";
 /** The session file's modification time records its most recent lease renewal. */
 export function reviewLeaseExpired(renewedMs: number): boolean {
   return currentMs() - renewedMs >= SESSION_LEASE_MIN * 60_000;
+}
+
+/** The lock reason Git records while a setup is still registering its base worktree. */
+export const SETUP_WORKTREE_LOCK = "initializing";
+
+/** Whether a worktree lock is the setup's own initialization evidence, not a person's lock. */
+export function isSetupWorktreeLock(reason: string | null): boolean {
+  return reason === SETUP_WORKTREE_LOCK;
+}
+
+/** Why a locked base worktree must be kept, or null when its lock is the setup's own. */
+export function personLockReason(reason: string | null): string | null {
+  if (reason === null || isSetupWorktreeLock(reason)) return null;
+  return reason === ""
+    ? "the base worktree is locked"
+    : `the base worktree is locked: ${reason}`;
+}
+
+/** How long a non-blocking fence still waits, so a dead holder's lock is reclaimed. */
+const FENCE_RECLAIM_MS = 1000;
+
+/**
+ * Run `body` while no collection may remove the session in `directory`, and
+ * no other review command may open it: a collector holds this fence across
+ * its proof and removal, a command across its lease check and renewal, so
+ * neither acts on a reading the other has already invalidated. Waits at least
+ * long enough to reclaim a lock whose holder has ended, and returns null when
+ * a live holder keeps it past `waitMs`.
+ */
+export async function withReviewSessionFence<T>(
+  directory: string,
+  body: () => T | Promise<T>,
+  waitMs = 0,
+): Promise<{ value: T } | null> {
+  return withFileLock(canonicalPath(directory), async () => body(), {
+    root: tmpdir(),
+    name: "jig-review-fence",
+    waitMs: Math.max(waitMs, FENCE_RECLAIM_MS),
+  });
 }
 
 export interface ReviewSession {

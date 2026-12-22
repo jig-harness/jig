@@ -22,12 +22,55 @@ const kind = resolve(
 afterAll(cleanupFixtures);
 
 test.skipIf(process.platform === "win32").each([
-  { lease: "current", holder: "none", proof: "live", result: "refused" },
-  { lease: "expired", holder: "session", proof: "live", result: "refused" },
-  { lease: "expired", holder: "late", proof: "dead", result: "refused" },
-  { lease: "expired", holder: "none", proof: "dead", result: "collected" },
-  { lease: "removed", holder: "none", proof: "dead", result: "collected" },
-  { lease: "interrupted", holder: "none", proof: "dead", result: "collected" },
+  {
+    lease: "current",
+    holder: "none",
+    proof: "live",
+    result: "refused",
+    lock: "none",
+  },
+  {
+    lease: "expired",
+    holder: "session",
+    proof: "live",
+    result: "refused",
+    lock: "none",
+  },
+  {
+    lease: "expired",
+    holder: "late",
+    proof: "dead",
+    result: "refused",
+    lock: "none",
+  },
+  {
+    lease: "expired",
+    holder: "none",
+    proof: "dead",
+    result: "collected",
+    lock: "none",
+  },
+  {
+    lease: "expired",
+    holder: "none",
+    proof: "live",
+    result: "refused",
+    lock: "person",
+  },
+  {
+    lease: "removed",
+    holder: "none",
+    proof: "dead",
+    result: "collected",
+    lock: "none",
+  },
+  {
+    lease: "interrupted",
+    holder: "none",
+    proof: "dead",
+    result: "collected",
+    lock: "none",
+  },
 ])("gc checks the review lease and session holders (%j)", (scenario) => {
   const root = fixture();
   const state =
@@ -36,6 +79,15 @@ test.skipIf(process.platform === "win32").each([
       : setup(root, "kept.ts");
   if (scenario.lease === "interrupted") interruptSetup(state);
   else if (scenario.lease !== "current") expireSession(state);
+  if (scenario.lock === "person")
+    git(
+      root,
+      "worktree",
+      "lock",
+      "--reason",
+      "hold for inspection",
+      state.baseTree,
+    );
   const bin = join(root, "bin");
   const marker = join(root, "holder-started");
   mkdirSync(bin);

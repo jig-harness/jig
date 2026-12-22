@@ -85,7 +85,8 @@ test.each(["during the first listing", "between listing passes"])(
       },
     ]);
   },
-  60_000,
+  // The inner wait allows 2 * PASS_MS once the first listing starts.
+  PASS_MS,
 );
 
 test("polling-only background reads leave room for marked issues and changes", async () => {

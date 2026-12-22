@@ -637,6 +637,179 @@ exec "${Bun.which("git")}" "$@"
   },
 );
 
+test.skipIf(process.platform === "win32")(
+  "setup keeps a review base a person locked, and collects it once unlocked",
+  () => {
+    for (const reason of ["hold for inspection", "initializing soon"])
+      withPersonLockedBase(reason);
+  },
+);
+
+/** A locked, expired session survives the next setup; unlocking it lets a later one collect it. */
+function withPersonLockedBase(reason: string): void {
+  const root = fixture();
+  const first = setup(root, "kept.ts");
+  expireSession(first);
+  git(root, "worktree", "lock", "--reason", reason, first.baseTree);
+  setup(root, "kept.ts");
+  expect(existsSync(first.baseTree)).toBe(true);
+  expect(existsSync(first.session)).toBe(true);
+  expect(git(root, "worktree", "list")).toContain(first.baseTree);
+
+  git(root, "worktree", "unlock", first.baseTree);
+  setup(root, "kept.ts");
+  expect(existsSync(first.baseTree)).toBe(false);
+  expect(existsSync(dirname(first.session))).toBe(false);
+}
+
+test.skipIf(process.platform === "win32")(
+  "cleanup reports a person-locked review base instead of removing it",
+  () => {
+    const root = fixture();
+    const state = setup(root, "kept.ts");
+    git(
+      root,
+      "worktree",
+      "lock",
+      "--reason",
+      "hold for inspection",
+      state.baseTree,
+    );
+    const refused = run(root, process.execPath, [
+      ...launch,
+      "cleanup",
+      state.session,
+    ]);
+    expectSpawnExit(refused, 1);
+    expect(refused.stderr).toContain("locked: hold for inspection");
+    expect(existsSync(state.baseTree)).toBe(true);
+    expect(existsSync(state.session)).toBe(true);
+
+    git(root, "worktree", "unlock", state.baseTree);
+    const cleaned = run(root, process.execPath, [
+      ...launch,
+      "cleanup",
+      state.session,
+    ]);
+    expectSpawnExit(cleaned, 0);
+    expect(existsSync(state.baseTree)).toBe(false);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup keeps an expired session while a command holds its fence",
+  async () => {
+    const root = fixture();
+    const first = setup(root, "kept.ts");
+    expireSession(first);
+    const directory = dirname(first.session);
+    const holder = holdFence(root, directory);
+    try {
+      await holder.ready;
+      setup(root, "kept.ts");
+      expect(existsSync(first.baseTree)).toBe(true);
+      expect(existsSync(first.session)).toBe(true);
+      expect(git(root, "worktree", "list")).toContain(first.baseTree);
+    } finally {
+      await holder.stop();
+    }
+
+    const again = run(root, process.execPath, [
+      ...launch,
+      "setup",
+      "--files",
+      "kept.ts",
+    ]);
+    sessions.push(JSON.parse(again.stdout).session);
+    expect(existsSync(first.baseTree)).toBe(false);
+    expect(existsSync(directory)).toBe(false);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a review command neither reads nor renews a session a collection holds",
+  async () => {
+    const root = fixture();
+    const state = setup(root, "kept.ts");
+    const earlier = (currentMs() - 60_000) / 1000;
+    utimesSync(state.session, earlier, earlier);
+    const previous = statSync(state.session).mtimeMs;
+    const holder = holdFence(root, dirname(state.session));
+    try {
+      await holder.ready;
+      const files = run(root, process.execPath, [
+        ...launch,
+        "files",
+        state.session,
+      ]);
+      expectSpawnExit(files, 1);
+      expect(files.stderr).toContain("holds the review session");
+      expect(statSync(state.session).mtimeMs).toBe(previous);
+    } finally {
+      await holder.stop();
+    }
+
+    const files = run(root, process.execPath, [
+      ...launch,
+      "files",
+      state.session,
+    ]);
+    expectSpawnExit(files, 0);
+    expect(statSync(state.session).mtimeMs).toBeGreaterThan(previous);
+  },
+);
+
+/** A child that holds the session's collection fence until `stop`. */
+function holdFence(
+  root: string,
+  directory: string,
+): { ready: Promise<void>; stop: () => Promise<void> } {
+  const marker = join(root, `fence-held-${process.pid}-${directory.length}`);
+  const module = resolve(
+    import.meta.dir,
+    "../../../../packages/harness/src/shared/review-session.ts",
+  );
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "-e",
+      `
+import { writeFileSync } from "node:fs";
+import { withReviewSessionFence } from ${JSON.stringify(module)};
+const held = await withReviewSessionFence(${JSON.stringify(directory)}, async () => {
+  writeFileSync(${JSON.stringify(marker)}, "");
+  await new Promise((done) => setTimeout(done, 60000));
+});
+if (held === null) process.exit(3);
+`,
+    ],
+    // The reviewer's commands receive the test's scoped tmpdir explicitly, so
+    // the holder must share it; Bun snapshots an omitted env before the scope.
+    {
+      cwd: root,
+      env: process.env,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    },
+  );
+  return {
+    ready: (async () => {
+      const deadline = Date.now() + 10_000;
+      while (!existsSync(marker)) {
+        if (Date.now() >= deadline)
+          throw new Error("the fence holder did not start");
+        await Bun.sleep(10);
+      }
+    })(),
+    stop: () => {
+      child.kill("SIGKILL");
+      return child.exited.then(() => undefined);
+    },
+  };
+}
+
 test("policy checks do not run when all selected files have been deleted", () => {
   const root = fixture();
   const state = setup(root, "deleted.ts");

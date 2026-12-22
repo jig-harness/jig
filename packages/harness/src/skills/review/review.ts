@@ -63,6 +63,7 @@ import {
   reviewLeaseExpired,
   REVIEW_SESSION_PREFIX,
   SESSION_FILE,
+  withReviewSessionFence,
 } from "../../shared/review-session.ts";
 import { removeReviewSession, sweepStaleSessions } from "./stale-sessions.ts";
 
@@ -676,7 +677,14 @@ async function setup(args: string[]): Promise<void> {
     }
   } catch (error) {
     try {
-      await removeReviewSession(git, root, files.directory, files.baseTree);
+      const removal = await removeReviewSession(
+        git,
+        root,
+        files.directory,
+        files.baseTree,
+      );
+      if (!removal.removed)
+        swallow(new Error(removal.reason), "a failed setup kept its base");
     } catch (cleanupError) {
       throw new ReviewError(
         `${error}; cleanup of ${files.baseTree} failed: ${cleanupError}`,
@@ -686,12 +694,15 @@ async function setup(args: string[]): Promise<void> {
   }
 }
 async function cleanup(state: Session): Promise<void> {
-  await removeReviewSession(
-    git,
-    state.root,
-    dirname(state.files),
-    state.baseTree,
+  const directory = dirname(state.files);
+  const fenced = await withReviewSessionFence(directory, () =>
+    removeReviewSession(git, state.root, directory, state.baseTree),
   );
+  if (fenced === null)
+    throw new ReviewError(
+      "a review command is using this session; its cleanup waits for it to end",
+    );
+  if (!fenced.value.removed) throw new ReviewError(fenced.value.reason);
 }
 function printFiles(state: Session): void {
   console.log(JSON.stringify(fileList(state)));
@@ -878,6 +889,8 @@ function writeBrief(state: Session, args: string[]): void {
 }
 /** How long one lens's agent run may take before it is cancelled. */
 const AGENT_DEADLINE_SECONDS = 1800;
+/** How long a command waits for a collection fence before it reports the session held. */
+const ADMISSION_WAIT_MS = 2000;
 /**
  * Run one brief through the harness's agent command, started inside the
  * base snapshot with the enumerated environment, the brief on its stdin.
@@ -924,6 +937,28 @@ async function operate(): Promise<void> {
       "expected setup, files, locate, config, role, check, run, catalog, patterns, trailers, lenses, brief, agent or cleanup",
     );
 
+  // The admission and lease renewal happen under the collection fence, so a
+  // collector cannot read this session as dead before the renewal or remove
+  // its files after one.
+  const admitted = await withReviewSessionFence(
+    dirname(file),
+    () => admitSession(file),
+    ADMISSION_WAIT_MS,
+  );
+  if (admitted === null)
+    throw new ReviewError(
+      "another command or a collection holds the review session; run review setup again",
+    );
+  try {
+    await operation(admitted.value.state, operationArgs);
+  } finally {
+    closeSync(admitted.value.descriptor);
+  }
+}
+/** Open the session, check its lease and renew it; the descriptor stays open for the operation. */
+function admitSession(file: string): { descriptor: number; state: Session } {
+  if (!existsSync(file))
+    throw new ReviewError("the review session is gone; run review setup again");
   // Keep the session file open throughout the operation, so a holder scan
   // can see work that continues past a lease deadline.
   const descriptor = openSync(file, "r+");
@@ -935,9 +970,10 @@ async function operate(): Promise<void> {
       );
     const state = readState(file, descriptor);
     futimesSync(descriptor, stat.atime, currentMs() / 1000);
-    await operation(state, operationArgs);
-  } finally {
+    return { descriptor, state };
+  } catch (error) {
     closeSync(descriptor);
+    throw error;
   }
 }
 export async function main(): Promise<number> {

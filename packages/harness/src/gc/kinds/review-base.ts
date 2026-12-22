@@ -6,16 +6,18 @@
  * usual worktree idle period.
  */
 import { rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, normalize } from "node:path";
 import { isMapping } from "../../../../../plugin/shared/config-layers.ts";
 import { ok, type Outcome } from "../../../../../plugin/shared/outcome.ts";
 import {
   commonDirectory,
   isReviewBasePath,
+  personLockReason,
   readReviewSession,
   reviewLeaseExpired,
   reviewLeaseRenewedMs,
   samePath,
+  withReviewSessionFence,
   type ReviewSession,
 } from "../../shared/review-session.ts";
 import { gcGit, type GitOutcome } from "../git.ts";
@@ -39,6 +41,34 @@ function sessionFor(path: string, clone: string): ReviewSession | null {
 async function cloneOf(repository: string): Promise<GitOutcome<string>> {
   const printed = await gcGit(repository, ["rev-parse", "--git-common-dir"]);
   return printed.ok ? ok(commonDirectory(repository, printed.value)) : printed;
+}
+
+/** The lock reason Git records for the worktree at `path`; null when Git lists it unlocked or not at all. */
+export async function worktreeLock(
+  repository: string,
+  path: string,
+): Promise<string | null> {
+  const listing = await gcGit(repository, [
+    "worktree",
+    "list",
+    "--porcelain",
+    "-z",
+  ]);
+  if (!listing.ok) return null;
+  for (const block of listing.value.split("\0\0").filter(Boolean)) {
+    const fields = block.split("\0");
+    const field = fields.find((entry) => entry.startsWith("worktree "));
+    if (
+      field === undefined ||
+      !samePath(normalize(field.slice("worktree ".length)), path)
+    )
+      continue;
+    const lock = fields.find(
+      (entry) => entry === "locked" || entry.startsWith("locked "),
+    );
+    return lock === undefined ? null : lock.slice("locked".length).trim();
+  }
+  return null;
 }
 
 /** Those of `worktrees`, registered in the clone of `repository`, that are base worktrees of its review sessions. */
@@ -77,7 +107,11 @@ function readLease(session: ReviewSession): Proof | undefined {
 /** Why a session must be kept, or the evidence that it can be collected. */
 export async function reviewSessionProof(
   session: ReviewSession,
+  lock: string | null = null,
 ): Promise<Proof> {
+  const locked = personLockReason(lock);
+  if (locked !== null) return { state: "live", reason: locked };
+
   const lease = readLease(session);
   if (lease !== undefined) return lease;
 
@@ -112,9 +146,11 @@ export async function reviewBaseProof(
   const clone = await cloneOf(repository);
   if (!clone.ok) return { state: "unverified", reason: clone.failure.reason };
   const session = sessionFor(resource.id, clone.value);
-  return session === null
-    ? { state: "unverified", reason: MISSING_SESSION }
-    : reviewSessionProof(session);
+  if (session === null) return { state: "unverified", reason: MISSING_SESSION };
+  return reviewSessionProof(
+    session,
+    await worktreeLock(repository, resource.id),
+  );
 }
 
 /** Remove a review session's base worktree and its session directory. */
@@ -127,20 +163,33 @@ export async function collectReviewBase(
   if (!clone.ok) return { outcome: "refused", reason: clone.failure.reason };
   const session = sessionFor(resource.id, clone.value);
   if (session === null) return { outcome: "refused", reason: MISSING_SESSION };
-  const proof = await reviewSessionProof(session);
-  if (proof.state !== "dead")
-    return { outcome: "refused", reason: proof.reason };
+  const lock = await worktreeLock(repository, resource.id);
 
-  const removed = await remove(repository, resource.id);
-  if (!removed.ok) return { outcome: "failed", reason: removed.failure.reason };
-  rmSync(session.directory, { recursive: true, force: true });
-  return {
-    outcome: "collected",
-    reason:
-      "removed the review session's base worktree and its session directory",
-    details: {
-      ...(isMapping(resource.details) ? resource.details : {}),
-      sessionDirectory: session.directory,
-    },
-  };
+  // A command admits itself and renews the lease under this fence, so a proof
+  // read under it cannot be overtaken by one that starts before the removal.
+  const fenced = await withReviewSessionFence(session.directory, async () => {
+    const proof = await reviewSessionProof(session, lock);
+    if (proof.state !== "dead")
+      return { outcome: "refused" as const, reason: proof.reason };
+
+    const removed = await remove(repository, resource.id);
+    if (!removed.ok)
+      return { outcome: "failed" as const, reason: removed.failure.reason };
+    rmSync(session.directory, { recursive: true, force: true });
+    return {
+      outcome: "collected" as const,
+      reason:
+        "removed the review session's base worktree and its session directory",
+      details: {
+        ...(isMapping(resource.details) ? resource.details : {}),
+        sessionDirectory: session.directory,
+      },
+    };
+  });
+  return (
+    fenced?.value ?? {
+      outcome: "refused",
+      reason: "a review command is using the session",
+    }
+  );
 }
