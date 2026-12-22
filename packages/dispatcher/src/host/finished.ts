@@ -102,6 +102,7 @@ export function keepAnswer(
   { offer, grant }: Pick<Finished, "offer" | "grant">,
   answer: Answer,
   claim: ClaimRecord | undefined,
+  runner: { readonly name: string } | undefined,
 ) {
   if (answer.kind === "asked") ports.asked?.({ offer, grant }, answer);
   if (answer.kind !== "refused") return;
@@ -112,8 +113,17 @@ export function keepAnswer(
     return;
   const held = slot.read();
   if (held?.phase !== "launched") return;
-  const { code, reason } = answer;
-  slot.write({ ...held, ...(claim && { claim }), refused: { code, reason } });
+  const { code, reason, retryAtMs } = answer;
+  slot.write({
+    ...held,
+    ...(claim && { claim }),
+    refused: {
+      code,
+      reason,
+      ...(runner === undefined ? {} : { runner: runner.name }),
+      ...(retryAtMs === undefined ? {} : { retryAtMs }),
+    },
+  });
 }
 
 /** Whether the work was refused because the runner had no budget left. */

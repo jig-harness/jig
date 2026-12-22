@@ -27,6 +27,7 @@ import {
   storedLimits,
 } from "./quotas.ts";
 import { runnerModelTier, scoutPickupRefusal } from "./runner-model.ts";
+import type { Refused } from "./slot.ts";
 
 /** How long a runner is passed over when nobody said until when. */
 const UNKNOWN_MS = DEFAULT_LIMIT_MS;
@@ -546,6 +547,28 @@ export function openRunners(options: RunnersOptions) {
       : null;
   }
 
+  /** Keep from an attempt's answer what it says about the account. */
+  function learn(runner: Runner, answer: Answer) {
+    if (answer.kind !== "refused") return;
+    const why = WHY[answer.code];
+    if (!why) return;
+    if (why === "limit") learnLimit(runner, answer.reason, answer.retryAtMs);
+    else skip(runner, why, answer.reason, answer.retryAtMs);
+  }
+
+  /** Restore what a saved refusal said, before a restarted host releases it. */
+  function learnSaved({ runner: name, code, reason, retryAtMs }: Refused) {
+    const runner = config.runners.find((each) => each.name === name);
+    if (!runner) return;
+    if (retryAtMs !== undefined && retryAtMs <= clock.now()) return;
+    learn(runner, {
+      kind: "refused",
+      code,
+      reason,
+      ...(retryAtMs === undefined ? {} : { retryAtMs }),
+    });
+  }
+
   return {
     accountBudgets: () => budgets.report(limitedUntil, whyUnread, clock.now()),
 
@@ -605,13 +628,8 @@ export function openRunners(options: RunnersOptions) {
     },
 
     /** Keep from an attempt's answer what it says about the account. */
-    learn(runner: Runner, answer: Answer) {
-      if (answer.kind !== "refused") return;
-      const why = WHY[answer.code];
-      if (!why) return;
-      if (why === "limit") learnLimit(runner, answer.reason, answer.retryAtMs);
-      else skip(runner, why, answer.reason, answer.retryAtMs);
-    },
+    learn,
+    learnSaved,
   };
 }
 

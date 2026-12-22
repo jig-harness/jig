@@ -17,6 +17,10 @@ export type Offer = WorkOfferedEvent["payload"];
 export interface Refused {
   readonly code: string;
   readonly reason: string;
+  /** The runner that refused it, so the next process can learn it too. */
+  readonly runner?: string;
+  /** When the runner may work again, if the harness said so. */
+  readonly retryAtMs?: number;
 }
 
 export type Held =
