@@ -15,8 +15,17 @@ import { readStdinAll, runMain } from "../../../../../plugin/shared/cli.ts";
  *
  * The command boundary in lib/defer-batch-command.ts validates inputs and
  * delegates to the configured tracker adapter through the Tracker interface.
- * Its JSON result names the issue, whether it was created and whether the
- * finding was already present.
+ *
+ * Exit 0 prints one JSON object on stdout, in one of two shapes:
+ *   { identifier, url, created, alreadyPresent }
+ *     The tracker holds the finding: the batch issue, whether this run
+ *     created it, and whether the finding was already there. --dry-run adds
+ *     `dryRun: true`.
+ *   { link, added, why }
+ *     Only while a drive runs on this pull request (DRIVE_PR_TARGET), when
+ *     the tracker filing was refused or failed: the link of the pull
+ *     request's Deferred section that holds the finding instead, whether
+ *     this run added it, and the tracker's error.
  */
 export async function main(): Promise<number> {
   return deferBatchCommand(process.argv.slice(2), await readStdinAll());

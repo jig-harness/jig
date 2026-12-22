@@ -15,7 +15,7 @@ export type RetryOptions = {
 };
 
 /** Equal jitter: half to all of the capped exponential delay. Attempt is one-based. */
-export function retryDelay(
+function retryDelay(
   attempt: number,
   baseMs: number,
   maxMs: number,

@@ -3,7 +3,8 @@
  *
  * The command boundary is lib/defer-batch-command.ts; these spawn the entry
  * script and assert its refusal paths — usage (exit 2) and missing credential
- * (exit 1) — neither of which may reach the network.
+ * (exit 1) — neither of which may reach the network. Successful runs of the
+ * same script, against a fake tracker, are in drive-deferral.test.ts.
  */
 
 import { describe, expect, it } from "bun:test";
