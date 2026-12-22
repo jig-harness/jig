@@ -481,6 +481,34 @@ describe("a malformed check response", () => {
         "$.findings[0].recommendation",
         { recommendation: "Follow the model's recommendation." },
       ],
+      [
+        "$.findings[0].claim",
+        { claim: 'The issue was "the model identified this".' },
+      ],
+      [
+        "$.findings[0].claim",
+        { claim: "The issue was `the model identified this`." },
+      ],
+      [
+        "$.findings[0].claim",
+        { claim: 'The note says "I found the default is off".' },
+      ],
+      [
+        "$.findings[0].claim",
+        { claim: 'The note says "baseline report omitted this".' },
+      ],
+      [
+        "$.findings[0].recommendation",
+        { recommendation: 'Follow "model\'s" recommendation.' },
+      ],
+      [
+        "$.findings[0].recommendation",
+        { recommendation: 'Follow "model\'s." recommendation.' },
+      ],
+      [
+        "$.findings[0].recommendation",
+        { recommendation: "Follow `judge's` advice." },
+      ],
     ] as const)
       expect(
         parseCheckResponse(
@@ -522,7 +550,7 @@ describe("a malformed check response", () => {
       },
       {
         claim:
-          "CONFIGURATION.md says that baseline has no default. Limit is US$20 in us-east-1 (i.e. I/O bound).",
+          'CONFIGURATION.md says that baseline has "no default". Limit is US$20 in us-east-1 (i.e. I/O bound).',
         recommendation:
           'Set `assisted` and `us` in `src/my/config.ts` instead of "I".',
       },

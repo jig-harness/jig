@@ -373,6 +373,25 @@ describe("a study's report", () => {
       due: "2026-12-24T06:00:00.000Z",
       in_time: true,
     });
+    // A no-op re-run of a completed study does not move the due date forward.
+    ran(store, id, "F");
+    const completedRerun: RunLog = {
+      instance: INSTANCE,
+      started_at: "2026-12-30T01:00:00.000Z",
+      finished_at: "2026-12-30T01:01:00.000Z",
+      reasons: [],
+      unclosed: 0,
+    };
+    expect(
+      report({
+        logs: [completedRerun],
+        nowMs: LAST + WEEK + 1,
+      }).grading,
+    ).toMatchObject({
+      state: "waiting",
+      due,
+      in_time: false,
+    });
   });
 
   test("holds the grader to that week by when they finished, however late it is made", () => {

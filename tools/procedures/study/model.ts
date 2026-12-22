@@ -341,8 +341,15 @@ function gradingOf({
   const settled = facts.settlements
     .filter(({ study, number }) => study === sealed.id && number === 1)
     .map(({ finishedAt }) => parseMs(finishedAt));
-  const logged = logs.map(({ finished_at }) => parseMs(finished_at));
-  const ended = [...settled, ...logged].filter(Number.isFinite);
+  const stopped = logs.flatMap((log) => {
+    const run = sealed.runs.find((one) => one.instance === log.instance);
+    if (run === undefined) return [];
+    const attempts = attemptsIn(facts, sealed.id, log.instance);
+    return stopOf(run, attempts, log) === null
+      ? []
+      : [parseMs(log.finished_at)];
+  });
+  const ended = [...settled, ...stopped].filter(Number.isFinite);
   const due = ended.length === 0 ? null : Math.max(...ended) + WEEK_MS;
   const items =
     (key?.observations.length ?? 0) + (key?.recommendations.length ?? 0);

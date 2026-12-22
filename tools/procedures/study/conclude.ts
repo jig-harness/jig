@@ -23,7 +23,7 @@ import {
 import type { StudyHost } from "./host.ts";
 import { renderStudyReport } from "./markdown.ts";
 import { type StudyReport, studyReport } from "./model.ts";
-import type { PacketKey } from "./packet.ts";
+import type { Packet, PacketKey } from "./packet.ts";
 import { completeCases } from "./pairs.ts";
 import { policyOf } from "./prepare.ts";
 import { notRunning } from "./running.ts";
@@ -84,6 +84,13 @@ function packetCreatedAt(
     );
   const path = join(directory, PACKET_FILE);
   if (existsSync(path)) {
+    const onDisk = readOwn<Packet>(directory, PACKET_FILE);
+    if (!onDisk.ok) return onDisk;
+    if (onDisk.value?.digest !== key.packet)
+      return failed(
+        "damaged",
+        `${path} does not match ${join(directory, KEY_FILE)}; run \`report\` to finish writing the packet`,
+      );
     const stat = attempt(
       "damaged",
       `${path} is not a packet that can be read`,

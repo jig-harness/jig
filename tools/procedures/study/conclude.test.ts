@@ -2,7 +2,13 @@
  * Grading and reporting a study after its local packet has been removed by expiry.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
 import { settled } from "../pilot/test-pilot.ts";
@@ -26,7 +32,8 @@ import { type TestHost, testHost } from "../test-host.ts";
 import { gradeStudy, reportStudy } from "./conclude.ts";
 import { writeStudyPacket } from "./execute.ts";
 import type { StudyHost } from "./host.ts";
-import type { Packet } from "./packet.ts";
+import type { Packet, PacketKey } from "./packet.ts";
+import { KEY_FILE } from "./files.ts";
 import type { Sealed, SealedStudy } from "./seal.ts";
 import { privateCopy } from "./test-study.ts";
 
@@ -213,5 +220,127 @@ describe("grading a saved copy of a packet after expiry", () => {
       ok: true,
       value: { study: sealedStudy.sealed.id, created: true },
     });
+  });
+
+  test("refuses grading when an interrupted replacement leaves a newer key beside an older packet", () => {
+    const written = settled(writeStudyPacket(sealedStudy, PACKET_TIME));
+    const oldPacket = JSON.parse(readFileSync(written.path, "utf8")) as Packet;
+    const oldAt = new Date(PACKET_TIME);
+    utimesSync(written.path, oldAt, oldAt);
+
+    // Simulate a replacement whose new key landed before packet.json was updated.
+    const newerDigest = "f".repeat(64);
+    const newerTime = PACKET_TIME + 3_600_000;
+    const newerKey: PacketKey = {
+      ...written.key,
+      packet: newerDigest,
+      created_at: isoFromMs(newerTime),
+    };
+    writeFileSync(
+      join(sealedStudy.directory, KEY_FILE),
+      `${JSON.stringify(newerKey, null, 2)}\n`,
+    );
+    const newerCopy: Packet = { ...oldPacket, digest: newerDigest };
+    nowMs = newerTime + 60_000;
+
+    expect(
+      gradeStudy(
+        sealedStudy,
+        gradesForPacket(newerCopy, PACKET_TIME + 60_000, nowMs),
+        studyHost(),
+      ),
+    ).toMatchObject({
+      ok: false,
+      failure: {
+        code: "damaged",
+        reason: expect.stringContaining("does not match"),
+      },
+    });
+  });
+
+  test("migrates an unstamped legacy key before rewriting its packet and keeps the cutoff across expiry", () => {
+    const written = settled(writeStudyPacket(sealedStudy, PACKET_TIME));
+    const packet = JSON.parse(readFileSync(written.path, "utf8")) as Packet;
+    const legacyAt = PACKET_TIME - 3_600_000;
+    const legacyDate = new Date(legacyAt);
+
+    // Strip created_at to simulate a key written before timestamps were recorded.
+    const { created_at: _drop, ...unstamped } = written.key;
+    const keyPath = join(sealedStudy.directory, KEY_FILE);
+    writeFileSync(keyPath, `${JSON.stringify(unstamped, null, 2)}\n`);
+    // Make packet.json differ in formatting so store.writePacket rewrites it.
+    writeFileSync(written.path, JSON.stringify(packet));
+    utimesSync(keyPath, legacyDate, legacyDate);
+    utimesSync(written.path, legacyDate, legacyDate);
+
+    // Rewriting at a much later time must stamp the original legacy timestamp first.
+    const rewriteAt = PACKET_TIME + 7_200_000;
+    const rewritten = settled(writeStudyPacket(sealedStudy, rewriteAt));
+    expect(rewritten.key.created_at).toBe(isoFromMs(legacyAt));
+
+    // Grades begun after legacy creation and before the rewrite pass before expiry.
+    nowMs = rewriteAt + 60_000;
+    const startedBetween = legacyAt + 60_000;
+    expect(
+      gradeStudy(
+        sealedStudy,
+        gradesForPacket(packet, legacyAt - 60_000, nowMs),
+        studyHost(),
+      ),
+    ).toMatchObject({
+      ok: false,
+      failure: {
+        code: "invalid-grades",
+        reason: expect.stringContaining("started before the packet"),
+      },
+    });
+    expect(
+      gradeStudy(
+        sealedStudy,
+        gradesForPacket(packet, startedBetween, nowMs),
+        studyHost(),
+      ),
+    ).toEqual({
+      ok: true,
+      value: { study: sealedStudy.sealed.id, created: true },
+    });
+
+    // After expiry removes packet.json, the same cutoff still applies.
+    settled(store.expire(rewriteAt + 120_000, 0));
+    expect(existsSync(written.path)).toBe(false);
+    expect(
+      gradeStudy(
+        sealedStudy,
+        gradesForPacket(packet, startedBetween, nowMs),
+        studyHost(),
+      ),
+    ).toEqual({
+      ok: true,
+      value: { study: sealedStudy.sealed.id, created: false },
+    });
+  });
+
+  test("does not borrow an older mismatched packet mtime when migrating an unstamped legacy key", () => {
+    const written = settled(writeStudyPacket(sealedStudy, PACKET_TIME));
+    const packet = JSON.parse(readFileSync(written.path, "utf8")) as Packet;
+    const oldPacketAt = new Date(PACKET_TIME - 7_200_000);
+    const keyAt = PACKET_TIME - 3_600_000;
+    const keyDate = new Date(keyAt);
+
+    // Older mismatched packet on disk beside an unstamped key for the current digest.
+    const { created_at: _drop, ...unstamped } = written.key;
+    const keyPath = join(sealedStudy.directory, KEY_FILE);
+    writeFileSync(keyPath, `${JSON.stringify(unstamped, null, 2)}\n`);
+    writeFileSync(
+      written.path,
+      JSON.stringify({ ...packet, digest: "0".repeat(64) }),
+    );
+    utimesSync(written.path, oldPacketAt, oldPacketAt);
+    utimesSync(keyPath, keyDate, keyDate);
+
+    const rewritten = settled(
+      writeStudyPacket(sealedStudy, PACKET_TIME + 3_600_000),
+    );
+    expect(rewritten.key.created_at).toBe(isoFromMs(keyAt));
   });
 });

@@ -109,9 +109,9 @@ const ARM_VERB =
  * first-person pronouns, and references to the check, the judge, the model,
  * their reports, their findings or their arms
  * ([pilot protocol](../../../docs/procedure-pilot.md) § Grade once, then compare).
- * Checked on prose outside code spans, double-quoted values, paths and compound
- * identifiers so ordinary repository content passes alongside the judge prompt's
- * blinding instructions.
+ * Checked on prose outside single-token code spans and double-quoted literals
+ * (excluding possessives), paths and compound identifiers so ordinary
+ * repository content passes alongside the judge prompt's blinding instructions.
  */
 const AUTHORSHIP: readonly RegExp[] = [
   // First-person pronouns: `I` stays uppercase and `US` (country/currency) is left alone.
@@ -137,9 +137,14 @@ const AUTHORSHIP: readonly RegExp[] = [
   ),
 ];
 
-/** Remove backtick code spans and double-quoted literals so quoted repository values do not trip prose rules. */
+const stripLiteral = (match: string, inner: string): string =>
+  /\s/.test(inner) || /['’]s(?![A-Za-z0-9_])/i.test(inner) ? match : " ";
+
+/** Remove single-token backtick code spans and double-quoted literals so quoted repository values do not trip prose rules, while keeping quoted prose and possessives checked. */
 const stripQuoted = (text: string): string =>
-  text.replace(/`[^`]*`/g, " ").replace(/"(?:[^"\\]|\\.)*"/g, " ");
+  text
+    .replace(/`([^`]*)`/g, stripLiteral)
+    .replace(/"((?:[^"\\]|\\.)*)"/g, stripLiteral);
 
 /** Whether prose in `text` appears to name the check, judge, model, report, arm or an author. */
 const revealsAuthor = (text: string): boolean => {

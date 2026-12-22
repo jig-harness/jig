@@ -8,12 +8,18 @@
  * same facts. `verifyStudy` runs the completed checks again and compares,
  * and records nothing.
  */
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { jigHome } from "../../../plugin/shared/config-layers.ts";
-import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import {
+  attempt,
+  failed,
+  ok,
+  type Outcome,
+} from "../../../plugin/shared/outcome.ts";
 import { closeDatabase } from "../../../plugin/shared/records/db.ts";
 import { isoFromMs } from "../../../plugin/shared/time.ts";
+import { digestOf } from "../canonical.ts";
 import {
   type CaseResult,
   authorityStill,
@@ -31,10 +37,11 @@ import {
   recover,
 } from "../spend.ts";
 import { digestOf as storedDigest } from "../store/identity.ts";
+import { PACKET_FILE } from "../store/location.ts";
 import type { StoreCode } from "../store/store.ts";
 import type { StudyHost } from "./host.ts";
 import { GRADES_FILE, KEY_FILE, RUN_FILE } from "./files.ts";
-import { buildPacket, type PacketKey } from "./packet.ts";
+import { buildPacket, type Packet, type PacketKey } from "./packet.ts";
 import {
   attemptsIn,
   completePairs,
@@ -272,7 +279,57 @@ function logOf(
   };
 }
 
-/** Make the packet from the store again and write it, with the key that stays. The key is written first and under the same lock, so a packet never lies beside an older key, and left untouched while the packet digest is unchanged. */
+/** Recover the creation time of an unstamped key before its packet is rewritten, ignoring any packet on disk with another digest. */
+function legacyCreatedAt(
+  directory: string,
+  packet: string,
+): Outcome<string, "write-failed"> {
+  const keyPath = join(directory, KEY_FILE);
+  const keyAt = attempt("write-failed", `cannot read ${keyPath}`, () =>
+    Math.floor(statSync(keyPath).mtimeMs),
+  );
+  if (!keyAt.ok) return keyAt;
+  const packetPath = join(directory, PACKET_FILE);
+  if (!existsSync(packetPath)) return ok(isoFromMs(keyAt.value));
+  const onDisk = readOwn<Packet>(directory, PACKET_FILE);
+  if (!onDisk.ok) return failed("write-failed", onDisk.failure.reason);
+  if (onDisk.value?.digest !== packet) return ok(isoFromMs(keyAt.value));
+  const packetAt = attempt("write-failed", `cannot read ${packetPath}`, () =>
+    Math.floor(statSync(packetPath).mtimeMs),
+  );
+  if (!packetAt.ok) return packetAt;
+  return ok(isoFromMs(Math.min(keyAt.value, packetAt.value)));
+}
+
+/** Snapshot the attempts of `run` so a no-op re-run preserves the earlier completion or stop time. */
+function attemptMark({ input }: PreparedRun, attempts: Attempts): string {
+  const { study, instance, cases } = input;
+  const pick = digestOf(instance.selection ?? null);
+  return digestOf(
+    cases.flatMap(({ manifest }) =>
+      (["check", "judge"] as const).map((arm) => {
+        const found = findAttempt(
+          attempts,
+          { study, instance: instance.id, case: manifest.case },
+          arm,
+          pick,
+        );
+        return found === null
+          ? null
+          : [
+              manifest.case,
+              arm,
+              found.launch,
+              found.state,
+              found.endedMs,
+              found.reason,
+            ];
+      }),
+    ),
+  );
+}
+
+/** Make the packet from the store again and write it, with the key that stays. The key is written first and under the same lock, so a packet never lies beside an older key; an unchanged stamped key is kept as is, and an unstamped legacy key is migrated before its packet can be rewritten. */
 export function writeStudyPacket(
   { store, sealed, record, directory }: SealedStudy,
   nowMs: number,
@@ -288,7 +345,19 @@ export function writeStudyPacket(
     const existing = readOwn<PacketKey>(directory, KEY_FILE);
     if (!existing.ok) return failed("write-failed", existing.failure.reason);
     if (existing.value?.packet === made.key.packet) {
-      key = existing.value;
+      if (existing.value.created_at !== undefined) {
+        key = existing.value;
+      } else {
+        const createdAt = legacyCreatedAt(directory, made.key.packet);
+        if (!createdAt.ok) return createdAt;
+        const stamped: PacketKey = {
+          ...existing.value,
+          created_at: createdAt.value,
+        };
+        const kept = writeOwn(directory, KEY_FILE, stamped);
+        if (!kept.ok) return kept;
+        key = stamped;
+      }
     } else {
       const stamped: PacketKey = { ...made.key, created_at: isoFromMs(nowMs) };
       const kept = writeOwn(directory, KEY_FILE, stamped);
@@ -357,15 +426,33 @@ async function makeAttempts(
   host: StudyHost,
   signal?: AbortSignal,
 ): Promise<Outcome<Made[], StepCode>> {
+  const previous = readOwn<RunLog[]>(study.directory, RUN_FILE);
+  if (!previous.ok) return previous;
   const made: Made[] = [];
   for (const run of runs) {
+    const before = attemptMark(run, attempts);
     const started = host.now();
     const report = await runPrepared(run, {
       attempts,
       runner,
       ...(signal === undefined ? {} : { signal }),
     });
-    const log = logOf(run, attempts, started, host.now(), report);
+    const after = attemptMark(run, attempts);
+    const freshLog = logOf(run, attempts, started, host.now(), report);
+    const prior = previous.value?.find(
+      (one) => one.instance === run.input.instance.id,
+    );
+    const unchanged =
+      prior !== undefined &&
+      before === after &&
+      digestOf(prior.reasons) === digestOf(freshLog.reasons);
+    const log = unchanged
+      ? {
+          ...freshLog,
+          started_at: prior.started_at,
+          finished_at: prior.finished_at,
+        }
+      : freshLog;
     made.push({ log, report });
     const written = writeOwn(
       study.directory,
