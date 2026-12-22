@@ -165,7 +165,7 @@ export function resolvePushClickUrl(
 ): string {
   const fallback = new URL("/", sameOrigin).href;
   if (!isSafePushTargetPath(rawPath)) return fallback;
-  if (!/^\/#(?:inbox|merge|work)(?:\/[A-Za-z0-9._%:-]+)?$/.test(rawPath))
+  if (!/^\/#(?:health|inbox|merge|work)(?:\/[A-Za-z0-9._%:-]+)?$/.test(rawPath))
     return fallback;
   return new URL(rawPath, fallback).href;
 }

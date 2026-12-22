@@ -2444,14 +2444,41 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    file; with `github.owners` each owner's file is both. Keep the personal tokens until this has run for a day: naming their
    files again is the way back.
 
-A renewal that fails prints `github-token-renewal-failed` with the
-installation, the file, the reason and `currentTokenEndsAt`, and the unit
-counts as failed. The other files are renewed all the same, those of other
-installations too. Watch
-`systemctl --failed`, or name a unit that tells you in `OnFailure=`.
-`GitHub answered 401` means a wrong App ID or key, 404 a wrong installation,
-and 422 a repository or permission that the installation does not have. To see
-it once, suspend the installation on GitHub, start the service, and resume it.
+A renewal run writes a non-secret status file beside each token,
+`<file>.status.json` (mode `0600`, same owner as the directory), holding `ok`,
+`checkedAt`, `endsAt` and, on failure, `reason`. A renewal that fails also
+prints `github-token-renewal-failed` with the installation, the file, the
+reason and `currentTokenEndsAt`, and the unit counts as failed. The other files
+are renewed all the same, those of other installations too. A status file that
+cannot be written prints `github-token-status-not-written` and fails the unit,
+but the token is renewed.
+
+The Hub reads each configured GitHub owner's token expiry and `<file>.status.json`
+and reports them per owner on Relay's Health page (`tokenRenewals`, requested
+with `X-Jig-Token-Renewals: 1`). Health shows a failed renewal at once. The
+alarm follows when the token has 35 minutes or less left: with a run every ten
+minutes, one failed run sends nothing, and an alarm comes about 25 minutes after
+the last good run. The Hub watches the files that it reads itself; a publisher's
+own token file shows only in `systemctl --failed` and the journal. An
+unreadable token or status file raises it immediately, and so does a renewed
+token that reaches 25 minutes before its end without a fresh renewal (so a stopped timer
+raises the alarm at least 20 minutes before the token ends). When Web Push is
+enabled on the Hub, viewers with `health.read` for that owner receive one
+lock-screen-safe alarm notice; repeated failures send no duplicate. Once
+renewals succeed again (without restarting the Hub), Health clears and one
+all-clear notice is sent. New Web Push subscriptions include token renewal
+alarms by default; devices enrolled before this release enable "A GitHub token
+renewal fails or recovers" on the Account page.
+
+To update an existing renewal timer after upgrading the Hub, replace
+`/usr/local/lib/jig-renew-tokens` with the new Hub build owned by `root`, run
+`systemctl start jig-renew-tokens.service` once, and confirm `<file>.status.json`
+appears beside each token file. The timer unit itself does not change.
+`GitHub answered 401` means a wrong App ID or key, `404` a wrong installation,
+and `422` a repository or permission that the installation does not have. To
+drill the alarm once, suspend the installation on GitHub, start the service and
+confirm Health; the push notice follows once 35 minutes are left. Then resume the installation and start the
+service again to confirm recovery and the all-clear.
 
 The host's own `gh`, which reads an offered issue, keeps its sign-in. No timer
 renews that.

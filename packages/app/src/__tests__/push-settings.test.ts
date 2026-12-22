@@ -149,6 +149,7 @@ describe("PushSettings", () => {
       "Ready to merge",
       "A follow-up failed",
       "A result waits for approval",
+      "A GitHub token renewal fails or recovers",
     ]);
 
     const toggle = settings.root.querySelector<HTMLInputElement>(
@@ -180,6 +181,7 @@ describe("PushSettings", () => {
       "pr-ready",
       "followup-failed",
       "publication-waiting",
+      "token-renewal",
     ]);
     expect(toggle.checked).toBe(true);
 
@@ -197,6 +199,7 @@ describe("PushSettings", () => {
       "need-parked",
       "followup-failed",
       "publication-waiting",
+      "token-renewal",
     ]);
 
     // Turn notifications OFF -> calls push.unsubscribe and unsubscribes browser
