@@ -211,7 +211,7 @@ describe("ADR-0037 stored state and contract compatibility", () => {
   });
 
   test("legacy host and Hub publication refusals still map to their contract codes", () => {
-    const cases: readonly (readonly [string, string])[] = [
+    const cases = [
       ["The Hub did not admit a publication write.", "hub-unadmitted"],
       [
         "This host's publisher settings do not name the repository.",
@@ -242,7 +242,7 @@ describe("ADR-0037 stored state and contract compatibility", () => {
         "This host does not serve the issue's Linear team. team-1",
         "linear-team-unserved",
       ],
-    ];
+    ] as const;
     for (const [summary, code] of cases) {
       expect(publicationRefusalCode(summary)).toBe(code);
     }
