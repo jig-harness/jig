@@ -23,7 +23,10 @@ import {
   type BudgetWait,
   createWindowBudget,
 } from "../adapters/window-budget.ts";
-import { createRegistry } from "../core/breaker-registry.ts";
+import {
+  type BreakerRegistry,
+  createRegistry,
+} from "../core/breaker-registry.ts";
 import {
   createTimeTrust,
   type Deadline,
@@ -203,17 +206,10 @@ const PROBE_LEASE_MS = 15_000;
 const BACKOFF = { baseMs: 30_000, capMs: 900_000 } as const;
 const TIME_TRUST = { acceptedSkewMs: 5_000, settleMs: 60_000 } as const;
 
-/** The breaker and the budget of every source. A running Hub keeps both in its
- * storage. The checks before a restore have no storage yet, so theirs end with
- * the process. */
-export function governance({
-  config,
-  clock,
-  kept,
-  onBudgetExhausted,
-}: Pick<SourceIntakeOptions, "config" | "clock" | "onBudgetExhausted"> & {
-  readonly kept?: Pick<RecoveredOutboundOptions, "storage" | "onFault">;
-}): GovernedDependencies {
+/** The breaker keys of the configured sources, each with the safe check the
+ * operator declares. Refused here, a wrong entry stops a start before it fences
+ * the running Hub: `readConfig` asks this first. */
+export function breakerRegistry(config: SourcesConfig): BreakerRegistry {
   const declared = new Map(
     (config.breakers ?? []).map(({ key, safeCheck }) => [key, safeCheck]),
   );
@@ -241,8 +237,23 @@ export function governance({
         undefined,
         "sources.breakers names a key this Hub does not register",
       );
+  return registry.value;
+}
+
+/** The breaker and the budget of every source. A running Hub keeps both in its
+ * storage. The checks before a restore have no storage yet, so theirs end with
+ * the process. */
+export function governance({
+  config,
+  clock,
+  kept,
+  onBudgetExhausted,
+}: Pick<SourceIntakeOptions, "config" | "clock" | "onBudgetExhausted"> & {
+  readonly kept?: Pick<RecoveredOutboundOptions, "storage" | "onFault">;
+}): GovernedDependencies {
+  const registry = breakerRegistry(config);
   const trust = createTimeTrust(clock, TIME_TRUST);
-  const outbound = kept && { ...kept, clock, registry: registry.value };
+  const outbound = kept && { ...kept, clock, registry };
   const github = githubBudgetLimits(config);
   const { limit, background, delivery, polling, offers } = linearShares(
     config.linear,
@@ -259,7 +270,7 @@ export function governance({
   return {
     clock,
     trust,
-    registry: registry.value,
+    registry,
     store: outbound
       ? createRecoveredBreakerStore(outbound)
       : createMemoryBreakerStore({ recoveryEpoch: 0 }),
