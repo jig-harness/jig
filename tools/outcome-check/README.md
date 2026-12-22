@@ -161,13 +161,13 @@ incomparable window, prevents a verdict.
   with no fix triggered.
 - **The reviewer's recommendation**: the retain, revisit or revert that a
   reviewer recorded in `recommendation` with evidence (free text, at least
-  one). Normalized identities (ignoring case and a leading `@`) are
-  checked between `reviewer`, any optional `teams` on `review`, and
-  `goal.owner`, refusing a match as not independent. Because this local
-  tool consults no directory to verify team membership or aliases,
-  independence is reported as unverified when no conflict is found. The
-  action the verdict alone suggests is shown apart from it; no automatic
-  reversal follows.
+  one). It compares `reviewer`, optional `review.teams`, and `goal.owner`
+  after ignoring case, leading at signs, and surrounding whitespace. A
+  match refutes independence. A team entry must still have a name after
+  normalization. Because this local tool consults no directory to verify
+  team membership or aliases, independence is reported as unverified when
+  no conflict is found. The action the verdict alone suggests is shown
+  separately. The study never reverses a change automatically.
 
 ## Layout
 

@@ -31,8 +31,11 @@ export interface ReviewRecommendation {
   problems: string[];
 }
 
-function normalizeIdentity(name: string): string {
-  return name.trim().replace(/^@+/, "").toLowerCase();
+export function normalizeIdentity(name: string): string {
+  return name
+    .replace(/^[@\s]+/, "")
+    .trimEnd()
+    .toLowerCase();
 }
 
 function parseTeams(

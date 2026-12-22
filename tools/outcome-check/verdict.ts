@@ -90,9 +90,6 @@ export interface Comparison {
   reason: string;
 }
 
-/** Absorbs floating-point representation error at the edge of a non-zero tolerance. */
-const EPSILON = 1e-12;
-
 /**
  * One outcome value against the goal's baseline: movement in the expected
  * direction beyond the tolerance is improved, movement the wrong way beyond
@@ -106,22 +103,17 @@ export function compareOutcome(
 ): Comparison {
   const baseline = goal.baseline.value;
   const unit = goal.baseline.unit;
-  const movement =
-    goal.direction === "increase"
-      ? outcomeValue - baseline
-      : baseline - outcomeValue;
-  const tolerance = Math.abs(baseline) * goal.regressionTolerance;
-  const edge =
-    tolerance > 0
-      ? tolerance +
-        Math.max(Math.abs(baseline), Math.abs(outcomeValue)) * EPSILON
-      : 0;
-  if (movement > edge)
+  const tolerance = Math.abs(baseline) * Math.max(0, goal.regressionTolerance);
+  // Round each boundary in the same representation as the observed value.
+  const above = outcomeValue > baseline + tolerance;
+  const below = outcomeValue < baseline - tolerance;
+  const increase = goal.direction === "increase";
+  if (increase ? above : below)
     return {
       status: "improved",
       reason: `outcome ${shown(outcomeValue)} ${unit} improved on baseline ${shown(baseline)} ${unit} beyond tolerance ${shown(tolerance)} ${unit}`,
     };
-  if (-movement > edge)
+  if (increase ? below : above)
     return {
       status: "regressed",
       reason: `outcome ${shown(outcomeValue)} ${unit} regressed beyond tolerance ${shown(tolerance)} ${unit} from baseline ${shown(baseline)} ${unit}`,

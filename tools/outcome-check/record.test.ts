@@ -131,6 +131,18 @@ describe("parseHandoff refusals", () => {
     ).toThrow("review.teams[0] must be a string");
   });
 
+  it.each(["", "  ", "@@", " @@  "])(
+    "rejects a team without a name (%j) at its indexed path",
+    (team) => {
+      expect(() =>
+        parseHandoff({
+          ...raw,
+          review: { ...raw.review, teams: [...raw.review.teams, team] },
+        }),
+      ).toThrow("review.teams[1] must name a team");
+    },
+  );
+
   it("refuses a numeric instant that no date can render", () => {
     expect(() =>
       parseHandoff({

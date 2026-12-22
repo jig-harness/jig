@@ -17,6 +17,7 @@ import type {
   Observation,
   ReviewRecord,
 } from "./handoff.ts";
+import { normalizeIdentity } from "./review.ts";
 
 /** A handoff record that cannot be read as the schema defines it. */
 export class HandoffRecordError extends Error {
@@ -78,6 +79,16 @@ function strings(value: unknown, path: string): string[] {
   return list(value, path).map((item, index) =>
     text(item, `${path}[${index}]`),
   );
+}
+
+function parseTeams(value: unknown, path: string): string[] {
+  return list(value, path).map((item, index) => {
+    const itemPath = `${path}[${index}]`;
+    const team = text(item, itemPath);
+    if (normalizeIdentity(team) === "")
+      throw new HandoffRecordError(`${itemPath} must name a team`);
+    return team;
+  });
 }
 
 function optional<T>(
@@ -221,7 +232,7 @@ function parseReview(value: unknown, path: string): ReviewRecord {
     evidence: strings(raw.evidence, `${path}.evidence`),
   };
   if (raw.teams !== undefined)
-    review.teams = strings(raw.teams, `${path}.teams`);
+    review.teams = parseTeams(raw.teams, `${path}.teams`);
   if (raw.recommendation !== undefined)
     review.recommendation = pick(
       raw.recommendation,

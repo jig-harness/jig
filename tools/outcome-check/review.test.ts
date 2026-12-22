@@ -98,6 +98,7 @@ describe("reviewChange", () => {
     for (const reviewer of [
       "Example/Checkout-Team",
       "@example/checkout-team",
+      " @@  Example/Checkout-Team ",
       "  @Example/Checkout-Team ",
     ]) {
       const result = reviewChange(
@@ -121,7 +122,7 @@ describe("reviewChange", () => {
       goal,
       {
         reviewer: "alice",
-        teams: ["example/other-team", "@Example/Checkout-Team"],
+        teams: ["example/other-team", "@  Example/Checkout-Team"],
         evidence: ["outcome record"],
         recommendation: "retain",
       },

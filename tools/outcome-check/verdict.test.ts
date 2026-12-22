@@ -228,6 +228,18 @@ describe("reopenFindings", () => {
 });
 
 describe("compareOutcome", () => {
+  it("distinguishes tiny tolerances from movement outside their rounded bounds", () => {
+    const tiny: Goal = {
+      ...goal,
+      baseline: { ...goal.baseline, value: 1 },
+      regressionTolerance: 1e-14,
+    };
+    expect(compareOutcome(tiny, 1.00000000000001).status).toBe("inconclusive");
+    expect(compareOutcome(tiny, 0.99999999999999).status).toBe("inconclusive");
+    expect(compareOutcome(tiny, 1.0000000000000102).status).toBe("improved");
+    expect(compareOutcome(tiny, 0.9999999999999899).status).toBe("regressed");
+  });
+
   it("is the rule the verdict applies to one outcome value", () => {
     expect(compareOutcome(goal, 0.7).status).toBe("improved");
     expect(compareOutcome(goal, 0.4).status).toBe("regressed");
