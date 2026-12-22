@@ -238,6 +238,7 @@ export function adoptDashboardReleases(env: AdoptReleasesEnv): void {
   let own = container.controller;
   let adoptUntilMs = fromDevice ? deviceNow() + ADOPT_MS : 0;
   let hiddenAtMs = deviceNow();
+  let staleBuild = false;
   let reloading = false;
   const triggerReload = () => {
     if (reloading || deviceNow() > adoptUntilMs || busyHere(page)) return;
@@ -247,7 +248,7 @@ export function adoptDashboardReleases(env: AdoptReleasesEnv): void {
   const adopt = () => {
     // A first worker came with the page it takes over.
     own ??= container.controller;
-    if (container.controller === own) return;
+    if (!staleBuild && container.controller === own) return;
     triggerReload();
   };
   container.addEventListener?.("controllerchange", adopt);
@@ -268,6 +269,7 @@ export function adoptDashboardReleases(env: AdoptReleasesEnv): void {
         isRelayBuildCache(activeBuild) &&
         activeBuild !== pageBuild
       ) {
+        staleBuild = true;
         triggerReload();
       }
     };

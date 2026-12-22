@@ -414,13 +414,50 @@ async function handleNotificationClick(
   }
 }
 
+const SKIP_RETRY_MS = 250;
+const MAX_SKIP_RETRIES = 20;
+const RECOVERY_CLIENT_POLL_MS = 25;
+const RECOVERY_CLIENT_ATTEMPTS = 80;
+const RECOVERY_NAVIGATE_ATTEMPTS = 5;
+
+function unrefTimer(timer: ReturnType<typeof setInterval>): void {
+  if (typeof timer === "object" && timer !== null && "unref" in timer) {
+    (timer as { unref(): void }).unref();
+  }
+}
+
 /** Binds lifecycle, allowlisted static caching, offline fallback and purge handlers. */
 export function attachServiceWorker(
   worker: WorkerGlobalLike,
   cacheName: string,
   files?: ShellFiles,
+  skipRetryMs = SKIP_RETRY_MS,
 ): void {
+  let activated = false;
+  let retryTimer: ReturnType<typeof setInterval> | undefined;
+  const stopSkipRetries = () => {
+    if (retryTimer !== undefined) {
+      clearInterval(retryTimer);
+      retryTimer = undefined;
+    }
+  };
+  const scheduleSkipRetries = () => {
+    if (activated || retryTimer !== undefined || skipRetryMs <= 0) return;
+    let remaining = MAX_SKIP_RETRIES;
+    retryTimer = setInterval(() => {
+      if (activated || remaining <= 0) {
+        stopSkipRetries();
+        return;
+      }
+      remaining -= 1;
+      void worker.skipWaiting().catch(() => undefined);
+    }, skipRetryMs);
+    unrefTimer(retryTimer);
+  };
+
   worker.addEventListener("install", (event) => {
+    // Best-effort progressive enhancement: browsers without Static Routing or
+    // that reject the rule still activate via the self-nudge and page watchers.
     const bypassPosts =
       files && typeof event.addRoutes === "function"
         ? Promise.resolve(
@@ -435,11 +472,16 @@ export function attachServiceWorker(
         files
           ? installBuild(worker, cacheName, files)
           : precacheStaticIcons(worker, cacheName),
-      ]).then(() => worker.skipWaiting()),
+      ]).then(async () => {
+        await worker.skipWaiting();
+        scheduleSkipRetries();
+      }),
     );
   });
 
   worker.addEventListener("activate", (event) => {
+    activated = true;
+    stopSkipRetries();
     event.waitUntil(activate(worker, cacheName, files !== undefined));
   });
 
@@ -534,41 +576,61 @@ function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function sameClient(
+  landed: unknown,
+  id: string | undefined,
+): WindowClientLike | undefined {
+  if (
+    id === undefined ||
+    typeof landed !== "object" ||
+    landed === null ||
+    !("id" in landed)
+  ) {
+    return undefined;
+  }
+  const client = landed as WindowClientLike;
+  return client.id === id ? client : undefined;
+}
+
 async function resolveClient(
   worker: WorkerGlobalLike,
   id: string | undefined,
 ): Promise<WindowClientLike | undefined> {
   if (!id || !worker.clients.get) return undefined;
-  for (let attempt = 0; attempt < 10; attempt++) {
+  for (let attempt = 0; attempt < RECOVERY_CLIENT_ATTEMPTS; attempt++) {
     const page = await worker.clients.get(id);
     if (page) return page;
-    await pause(25);
+    await pause(RECOVERY_CLIENT_POLL_MS);
   }
   return undefined;
 }
 
 async function reopenFromNetwork(
   page: WindowClientLike,
+  origin: string,
   id: string | undefined,
 ): Promise<void> {
   let current: WindowClientLike | undefined = page;
-  for (let attempt = 0; attempt < 3 && current?.navigate; attempt++) {
-    if (!isDashboardPage(new URL(current.url))) return;
+  for (let attempt = 0; attempt < RECOVERY_NAVIGATE_ATTEMPTS; attempt++) {
+    if (
+      !current?.navigate ||
+      !sameOriginClient(current, origin) ||
+      !isDashboardPage(new URL(current.url))
+    ) {
+      return;
+    }
     let landed: unknown;
     try {
       landed = await current.navigate(current.url);
     } catch {
-      await pause(50);
+      await pause(50 * (attempt + 1));
       continue;
     }
-    const same =
-      id !== undefined &&
-      typeof landed === "object" &&
-      landed !== null &&
-      "id" in landed &&
-      (landed as WindowClientLike).id === id;
-    if (!same) return;
-    current = landed as WindowClientLike;
+    const repeated = sameClient(landed, id);
+    if (!repeated) return;
+    current = repeated;
+    // Wait for the initial cached navigation to finish committing before retrying.
+    await pause(50 * (attempt + 1));
   }
 }
 
@@ -600,8 +662,8 @@ async function checkRecovery(
   await deleteCaches(worker);
   await registration.unregister();
   const target = page ?? (await resolveClient(worker, id));
-  if (!target || !sameOriginClient(target, worker.location.origin)) return;
-  await reopenFromNetwork(target, id);
+  if (!target) return;
+  await reopenFromNetwork(target, worker.location.origin, id);
 }
 
 async function activate(

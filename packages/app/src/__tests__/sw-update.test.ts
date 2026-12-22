@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
   BUILD_QUERY_MESSAGE,
@@ -101,7 +101,7 @@ function workerHarness(
 describe("service worker update and recovery races", () => {
   test("a waiting worker skips waiting when nudged by message and answers build queries", async () => {
     const harness = workerHarness(async () => new Response("ok"));
-    attachServiceWorker(harness.worker, BUILD_NEW, {});
+    attachServiceWorker(harness.worker, BUILD_NEW, {}, 0);
 
     await harness.dispatch("message", {
       data: { type: SKIP_WAITING_MESSAGE },
@@ -116,8 +116,7 @@ describe("service worker update and recovery races", () => {
     expect(replies).toEqual([{ build: BUILD_NEW }]);
   });
 
-  test("install bypasses POST requests via static routing when the browser supports addRoutes", async () => {
-    const routes: unknown[] = [];
+  test("an installed worker retries skipWaiting on its own until activate runs", async () => {
     const harness = workerHarness(
       async (req) =>
         new Response(
@@ -131,10 +130,46 @@ describe("service worker update and recovery races", () => {
           },
         ),
     );
-    attachServiceWorker(harness.worker, BUILD_NEW, {
-      "/relay.html": "sha256-a",
-    });
-    await harness.dispatch("install", {
+    attachServiceWorker(
+      harness.worker,
+      BUILD_NEW,
+      { "/relay.html": "sha256-a" },
+      10,
+    );
+    await harness.dispatch("install", {});
+    expect(harness.skipCount()).toBe(1);
+    const deadline = Date.now() + 2_000;
+    while (harness.skipCount() < 3 && Date.now() < deadline) {
+      await Bun.sleep(5);
+    }
+    expect(harness.skipCount()).toBeGreaterThanOrEqual(3);
+    await harness.dispatch("activate", {});
+    const afterActivate = harness.skipCount();
+    await Bun.sleep(30);
+    expect(harness.skipCount()).toBe(afterActivate);
+  });
+
+  test("install bypasses POST requests via static routing and still succeeds if addRoutes rejects", async () => {
+    const routes: unknown[] = [];
+    const shellFetch = async (req: Request) =>
+      new Response(
+        req.url.endsWith("/relay.html") ? '<html lang="en"></html>' : "ok",
+        {
+          status: 200,
+          headers: {
+            "Cache-Control": "private, no-cache",
+            "X-Jig-Cacheable": "static",
+          },
+        },
+      );
+    const okHarness = workerHarness(shellFetch);
+    attachServiceWorker(
+      okHarness.worker,
+      BUILD_NEW,
+      { "/relay.html": "sha256-a" },
+      0,
+    );
+    await okHarness.dispatch("install", {
       addRoutes: async (rules: unknown[]) => {
         routes.push(...rules);
       },
@@ -142,6 +177,20 @@ describe("service worker update and recovery races", () => {
     expect(routes).toEqual([
       { condition: { requestMethod: "POST" }, source: "network" },
     ]);
+
+    const rejectedHarness = workerHarness(shellFetch);
+    attachServiceWorker(
+      rejectedHarness.worker,
+      BUILD_NEW,
+      { "/relay.html": "sha256-a" },
+      0,
+    );
+    await rejectedHarness.dispatch("install", {
+      addRoutes: async () => {
+        throw new TypeError("unsupported router rule");
+      },
+    });
+    expect(rejectedHarness.skipCount()).toBe(1);
   });
 
   test("installShell stamps the build identifier on data-device-build", async () => {
@@ -226,7 +275,7 @@ describe("service worker update and recovery races", () => {
     expect(stateListeners).toEqual([]);
   });
 
-  test("checkRecovery navigates again when the first navigate catches the committing cached page", async () => {
+  test("checkRecovery backs off and navigates again across repeated same-client results", async () => {
     const clientId = "client-cached-1";
     const navigatedIds: string[] = [];
     let calls = 0;
@@ -238,7 +287,7 @@ describe("service worker update and recovery races", () => {
       navigate: async (url: string) => {
         calls += 1;
         navigatedIds.push(`${calls}:${url}`);
-        if (calls === 1) return client;
+        if (calls < 3) return client;
         return {
           id: "client-network-2",
           url,
@@ -283,6 +332,7 @@ describe("service worker update and recovery races", () => {
       },
       BUILD_OLD,
       {},
+      0,
     );
     await harness.dispatch("fetch", {
       request: Object.defineProperty(new Request(`${ORIGIN}/`), "mode", {
@@ -290,11 +340,15 @@ describe("service worker update and recovery races", () => {
       }),
       resultingClientId: clientId,
     });
-    expect(navigatedIds).toEqual([`1:${ORIGIN}/`, `2:${ORIGIN}/`]);
+    expect(navigatedIds).toEqual([
+      `1:${ORIGIN}/`,
+      `2:${ORIGIN}/`,
+      `3:${ORIGIN}/`,
+    ]);
   });
 
-  test("a device-built page whose controller already moved to a newer build reloads once unless busy", async () => {
-    const runCase = async (busy: boolean) => {
+  test("a device-built page whose controller already moved reloads once, or waits while busy until a later return", async () => {
+    const startPage = (busy: boolean) => {
       const win = new Window({ url: `${ORIGIN}/` });
       const page = win.document as unknown as Document;
       page.documentElement.setAttribute("data-device-build", BUILD_OLD);
@@ -308,8 +362,9 @@ describe("service worker update and recovery races", () => {
         postMessage(message: unknown, transfer?: Transferable[]) {
           queries.push(message);
           const port = transfer?.[0];
-          if (port instanceof MessagePort)
+          if (port instanceof MessagePort) {
             port.postMessage({ build: BUILD_NEW });
+          }
           queueMicrotask(() => done.resolve());
         },
       };
@@ -329,22 +384,46 @@ describe("service worker update and recovery races", () => {
         },
         update: () => Promise.resolve(),
       });
-      await done.promise;
-      // Wait for MessageChannel port1 delivery with a deadline rather than a fixed sleep.
-      const deadline = Date.now() + 2_000;
-      while (!busy && reloads === 0 && Date.now() < deadline) {
-        await Bun.sleep(5);
-      }
-      if (busy) await Bun.sleep(20);
-      return { queries, reloads };
+      return { win, page, queries, done, reloads: () => reloads };
     };
 
-    const idle = await runCase(false);
+    const idle = startPage(false);
+    await idle.done.promise;
+    const deadline = Date.now() + 2_000;
+    while (idle.reloads() === 0 && Date.now() < deadline) {
+      await Bun.sleep(5);
+    }
     expect(idle.queries).toContainEqual({ type: BUILD_QUERY_MESSAGE });
-    expect(idle.reloads).toBe(1);
+    expect(idle.reloads()).toBe(1);
 
-    const editing = await runCase(true);
-    expect(editing.queries).toContainEqual({ type: BUILD_QUERY_MESSAGE });
-    expect(editing.reloads).toBe(0);
+    const editing = startPage(true);
+    try {
+      await editing.done.promise;
+      await Bun.sleep(20);
+      expect(editing.queries).toContainEqual({ type: BUILD_QUERY_MESSAGE });
+      expect(editing.reloads()).toBe(0);
+
+      // Once editing finishes and the person returns after a long absence, the retained mismatch reloads.
+      editing.page.querySelector("dialog")?.removeAttribute("open");
+      const now = Date.now();
+      Object.defineProperty(editing.page, "visibilityState", {
+        configurable: true,
+        value: "hidden",
+      });
+      editing.win.document.dispatchEvent(
+        new editing.win.Event("visibilitychange"),
+      );
+      setSystemTime(new Date(now + 2 * 60 * 60_000));
+      Object.defineProperty(editing.page, "visibilityState", {
+        configurable: true,
+        value: "visible",
+      });
+      editing.win.document.dispatchEvent(
+        new editing.win.Event("visibilitychange"),
+      );
+      expect(editing.reloads()).toBe(1);
+    } finally {
+      setSystemTime();
+    }
   });
 });
