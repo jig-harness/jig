@@ -205,7 +205,7 @@ export async function openE2eWorld(approval: boolean) {
       partition,
       repositoryIds: [TEAM_A],
       label: "ready-for-hub",
-      workIdOf: () => workId,
+      workIdOf: (item) => `issue:${ORG_A}:${TEAM_A}:${JSON.parse(item)[1]}`,
       host,
     });
     const found = watermarks.issues.find((i) => i.workId === workId);
