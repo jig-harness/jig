@@ -950,7 +950,7 @@ test("status drops quotaWaits as soon as an eligible account recovers", async ()
   expect(statuses.at(-1)?.quotaWaits).toBeUndefined();
 });
 
-test("Antigravity limits cache unexpected probe output so back-to-back claims do not re-run it", async () => {
+test("Antigravity limits cache unexpected probe output when configured as an account and never stop a claim", async () => {
   const dir = join(scratch, "agy-cache");
   const profile = join(dir, "agy-home");
   mkdirSync(profile, { recursive: true, mode: 0o700 });
@@ -965,6 +965,7 @@ test("Antigravity limits cache unexpected probe output so back-to-back claims do
     kind: "antigravity",
     model: "gemini-flash",
     signIn: profile,
+    account: { name: "Antigravity", provider: "google", shared: false },
   });
   const runners = openRunners({
     config: makeConfig(dir, "agy-cache", harness, [runner]),

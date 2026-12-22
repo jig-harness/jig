@@ -438,7 +438,7 @@ export function openRunners(options: RunnersOptions) {
         );
       });
     }
-    return runner.reserve || runner.account || runner.kind === "antigravity"
+    return runner.reserve || runner.account
       ? shared(runner, () => look(runner, env, signal))
       : look(runner, env, signal);
   }

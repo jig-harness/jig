@@ -292,6 +292,21 @@ test("capacityWait names what waits and which limited account blocks it, scoped 
             },
           ],
         },
+        {
+          name: "Other Spent",
+          provider: "anthropic",
+          shared: false,
+          readAtMs: nowMs,
+          limitUntilMs: untilMs + 3_600_000,
+          windows: [
+            {
+              name: "weekly",
+              usedPercent: 100,
+              resetsAtMs: untilMs + 3_600_000,
+              reservePercent: null,
+            },
+          ],
+        },
       ],
     }),
   );

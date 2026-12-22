@@ -123,18 +123,23 @@ function waitsByWork(reports: Reports, nowMs: number) {
 
 function blockedAccounts(
   reports: Reports,
-  hostTimes: ReadonlyMap<string, number>,
+  hostTimes: ReadonlyMap<
+    string,
+    { readonly until: number; readonly exact: boolean }
+  >,
   nowMs: number,
   into: Set<string>,
 ) {
   for (const { hostId, accounts } of reports) {
-    const until = hostTimes.get(hostId);
-    if (until === undefined) continue;
+    const entry = hostTimes.get(hostId);
+    if (entry === undefined) continue;
     for (const { name, limitUntilMs } of accounts)
       if (
         limitUntilMs !== null &&
         limitUntilMs > nowMs &&
-        limitUntilMs >= until
+        (entry.exact
+          ? limitUntilMs === entry.until
+          : limitUntilMs >= entry.until)
       )
         into.add(name);
   }
@@ -180,13 +185,21 @@ function workWait(
       .map(({ hostId }) => hostId),
   ]);
   if (!hosts.size) return undefined;
-  const hostTimes = new Map<string, number>();
+  const hostTimes = new Map<
+    string,
+    { readonly until: number; readonly exact: boolean }
+  >();
   for (const host of hosts) {
-    const until = waits.get(workId)?.get(host) ?? blocked.get(host);
+    const perWork = waits.get(workId)?.get(host);
+    const until = perWork ?? blocked.get(host);
     if (until === undefined) return undefined;
-    hostTimes.set(host, until);
+    hostTimes.set(host, { until, exact: perWork !== undefined });
   }
-  return { until: Math.min(...hostTimes.values()), repo, hostTimes };
+  return {
+    until: Math.min(...[...hostTimes.values()].map(({ until }) => until)),
+    repo,
+    hostTimes,
+  };
 }
 
 function visibleWait(
