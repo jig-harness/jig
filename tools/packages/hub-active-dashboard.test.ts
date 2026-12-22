@@ -3,9 +3,9 @@ import type {
   ViewerBatchReply,
   ViewerRowUpdate,
   ViewerSnapshotReply,
-} from "@jig/protocol/contract";
+} from "../../packages/protocol/src/contract/entry.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
-import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
+import { asAlice, ask, frame, hello, terms } from "./hub-viewer-requests.ts";
 import {
   FORGE,
   ISSUE,
@@ -41,6 +41,38 @@ const askChanges = (
 
 const ids = (rows: readonly ViewerRowUpdate[]) =>
   rows.map(({ workId }) => workId);
+
+test("the browser can ask for repository choices even without active rows", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const repositories = [...terms.repositories, "sample/backlog"];
+  await hub.admin.allowViewer({ ...terms, repositories });
+  const legacy = await hello(hub, asAlice);
+  expect(legacy.status).toBe(200);
+  expect(legacy.payload).not.toHaveProperty("repositories");
+  const active = await hello(hub, { ...asAlice, "x-jig-active-work": "1" });
+  expect(active.status).toBe(200);
+  expect(active.payload).toMatchObject({
+    repositories: expect.arrayContaining(repositories),
+  });
+});
+
+test("a full grant identity list still produces a valid hello", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const workIdentities = Array.from({ length: 32 }, (_, i) => ({
+    source: "linear.com",
+    id: `person-${i}`,
+  }));
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities,
+    forgeLogin: "alice",
+  });
+  const identity = await hello(hub, { ...asAlice, "x-jig-work-identity": "1" });
+  expect(identity.status).toBe(200);
+  expect(identity.payload).toMatchObject({ workIdentities });
+});
 
 test("the active dashboard skips backlog and follows work entering and leaving the roster", async () => {
   using scratch = enrollmentScratch();
@@ -139,5 +171,40 @@ test("the roster uses the viewer's configured forge login for its repository own
   );
   expect(ids((result.payload as unknown as Snapshot).rows)).not.toContain(
     ISSUE,
+  );
+});
+
+test("the active snapshot keeps decisions about work outside the viewer's Work groups", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: FORGE, id: "alice" }],
+  });
+  await keepIssue(hub, ISSUE, now, {
+    assignee: "bob",
+    workflowState: "backlogged",
+  });
+  storeWork(hub, (db) => {
+    db.run(
+      "INSERT INTO work_order VALUES ('work',?,'refs/heads/main',1,1,NULL,0,'{}')",
+      [ISSUE],
+    );
+    db.run(
+      "INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'ended',?,NULL,NULL,'failed',?)",
+      [ISSUE, "a".repeat(32), now + 60_000, now - 60_000],
+    );
+  });
+  const active = { ...asAlice, "x-jig-active-work": "1" };
+  const withoutInbox = await askSnapshot(hub, { views: ["work"] }, active);
+  expect(ids((withoutInbox.payload as unknown as Snapshot).rows)).not.toContain(
+    ISSUE,
+  );
+  const withInbox = await askSnapshot(hub, {}, active);
+  const snapshot = withInbox.payload as unknown as Snapshot;
+  expect(ids(snapshot.rows)).toContain(ISSUE);
+  expect(snapshot.inbox).toContainEqual(
+    expect.objectContaining({ workId: ISSUE, category: "budget-exhausted" }),
   );
 });

@@ -37,6 +37,7 @@ import {
   noHealth,
   hasHealth,
   snapshotViews,
+  withActiveWork,
   scopeMatches,
   checkPage,
   pause,
@@ -309,15 +310,12 @@ export class LiveViewer {
       const result = pages.add(reply.payload, made);
       if (typeof result !== "string") {
         if (resumable) this.#staged = undefined;
-        return resumable && this.#protocol.activeWork
-          ? {
-              ...result,
-              activeWork: true,
-              ...(current && cursor === undefined
-                ? { currentActiveWork: true }
-                : {}),
-            }
-          : result;
+        return withActiveWork(result, {
+          active: this.#protocol.activeWork,
+          resumable,
+          current,
+          cursor,
+        });
       }
       cursor = result;
       if (resumable) {

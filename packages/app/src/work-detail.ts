@@ -658,25 +658,27 @@ export class WorkDetail {
     );
   }
 
+  #paintActions(): void {
+    const { view, current } = this.#state;
+    const fromFeed = this.#id ? view?.rows.get(this.#id) : undefined;
+    const onDemand = current && view?.activeWork ? this.#show?.row : undefined;
+    const shown =
+      this.#route.section !== "merge" ? (fromFeed ?? onDemand) : undefined;
+    this.#actions.update(this.#state, shown);
+  }
+
   #render(): void {
     const id = this.#id;
     this.root.hidden = !id;
-    const state = this.#state;
-    const fromFeed = id ? state.view?.rows.get(id) : undefined;
-    const onDemand =
-      id && state.current && state.view?.activeWork
-        ? this.#show?.row
-        : undefined;
-    this.#actions.update(
-      state,
-      this.#route.section !== "merge" ? (fromFeed ?? onDemand) : undefined,
-    );
+    this.#paintActions();
     if (!id) {
       this.#syncPanels(this.#state, undefined);
       this.#body.replaceChildren();
       this.#key = "";
       return;
     }
+    const state = this.#state;
+    const fromFeed = state.view?.rows.get(id);
     const row = fromFeed ?? (state.view ? this.#show?.row : undefined);
     const status = row ? mergeStatus(row, state.now) : undefined;
     this.#syncPanels(state, row);

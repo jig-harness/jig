@@ -134,7 +134,7 @@ export function issuePlace(ref: IssueDependencyRef): Place | undefined {
 
 /** Labels move without a new evidence revision, so what is sent must come from
  * the row the Hub has just shown. */
-export function dispatchPlace(
+function dispatchPlace(
   row: ViewerRowUpdate,
   label?: string,
 ): Place | undefined {
@@ -161,10 +161,7 @@ export function dispatchPlace(
   };
 }
 
-export function sameIssue(
-  a: IssueDependencyRef,
-  b: IssueDependencyRef,
-): boolean {
+function sameIssue(a: IssueDependencyRef, b: IssueDependencyRef): boolean {
   return (
     a.trackerInstanceId === b.trackerInstanceId &&
     a.namespace === b.namespace &&

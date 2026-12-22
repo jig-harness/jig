@@ -675,6 +675,11 @@ export const viewerPart1 = {
             Type.Ref("common.schema.json#/$defs/base64UrlToken"),
           ),
           workIdentities: Type.Optional(Type.Ref("#/$defs/workIdentities")),
+          repositories: Type.Optional(
+            Type.Array(Type.Ref("common.schema.json#/$defs/repoSlug"), {
+              maxItems: 500,
+            }),
+          ),
           githubPickupLabel: Type.Optional(
             Type.String({ minLength: 1, maxLength: 64 }),
           ),

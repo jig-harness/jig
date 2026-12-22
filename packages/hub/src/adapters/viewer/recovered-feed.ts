@@ -673,6 +673,7 @@ export function createRecoveredFeed({
     since: FeedPosition,
     access: FeedAccess,
   ): FeedRead | undefined {
+    if (query.activeWork) return undefined;
     const nowMs = now();
     const repoIds = visible(access);
     const changes = storage.feedChanges(
@@ -754,9 +755,7 @@ export function createRecoveredFeed({
     const nextIconDigest = iconsDigest(icons);
     const repoIconsDelta =
       cursor.iconDigest === nextIconDigest ? undefined : (icons ?? {});
-    const roster = found.roster
-      ? rosters.remember(found.roster)
-      : cursor.roster;
+    const roster = rosters.advance(found.roster, cursor.roster);
     const cursorAt = (seq: number) =>
       feedCursor({
         owner,

@@ -131,6 +131,25 @@ export const noHealth: CommittedView["health"] = {
   escalatedEffects: 0,
 };
 
+export function withActiveWork(
+  view: CommittedView,
+  snapshot: {
+    readonly active: boolean;
+    readonly resumable: boolean;
+    readonly current: boolean;
+    readonly cursor: string | undefined;
+  },
+): CommittedView {
+  if (!snapshot.active || !snapshot.resumable) return view;
+  return {
+    ...view,
+    activeWork: true,
+    ...(snapshot.current && snapshot.cursor === undefined
+      ? { currentActiveWork: true }
+      : {}),
+  };
+}
+
 export function snapshotViews(
   capabilities: readonly string[],
 ): ViewerSnapshotRequest["payload"]["views"] {

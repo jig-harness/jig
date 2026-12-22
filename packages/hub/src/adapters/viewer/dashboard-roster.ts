@@ -3,6 +3,7 @@ import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage } from "../../storage/index.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
+import type { Delta } from "./feed-batch.ts";
 import type { InboxSnapshot } from "./inbox-items.ts";
 import { inConflict } from "./merge-facts.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
@@ -83,6 +84,20 @@ export function dashboardRoster(
   };
 }
 
+export function diffDashboardRoster(
+  previous: ReadonlySet<string>,
+  next: Awaited<ReturnType<DashboardReader>>,
+) {
+  const deltas: Delta[] = [];
+  for (const id of previous)
+    if (!next.members.has(id)) deltas.push({ gone: id });
+  for (const row of next.rows.values()) deltas.push({ row });
+  const changed =
+    next.members.size !== previous.size ||
+    deltas.some((delta) => "gone" in delta);
+  return { deltas, ...(changed ? { roster: next.members } : {}) };
+}
+
 /** A signed cursor names its small roster. If the hub no longer has the
  * roster, it asks the browser for a fresh snapshot. */
 export function dashboardRosters() {
@@ -98,6 +113,12 @@ export function dashboardRosters() {
         saved.set(stamp, current);
       }
       return current;
+    },
+    advance(
+      ids: ReadonlySet<string> | undefined,
+      previous: string | undefined,
+    ) {
+      return ids ? this.remember(ids) : previous;
     },
     remember(ids: Iterable<string>): string {
       const keys = [...ids].sort();

@@ -63,7 +63,9 @@ function workAccounts(access: ViewerAccess, requested: boolean | undefined) {
       workIdentities.push({ source: "github.com", id });
     }
   }
-  return workIdentities.length ? { workIdentities } : {};
+  return workIdentities.length
+    ? { workIdentities: workIdentities.slice(0, 32) }
+    : {};
 }
 
 export function viewerHandlers(
@@ -85,6 +87,9 @@ export function viewerHandlers(
       serverTimeMs: now(),
       ...(csrfToken ? { csrfToken } : {}),
       ...workAccounts(access, request.workIdentity),
+      ...(request.activeWork && access.audience === "browser"
+        ? { repositories: access.repositories }
+        : {}),
       ...(githubPickupLabel &&
       access.audience === "browser" &&
       access.principalKind === "human" &&

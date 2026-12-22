@@ -136,7 +136,7 @@ const limits: Record<
   Route,
   readonly [timeoutMs: number, responseBytes: number]
 > = {
-  "viewer.hello": [5_000, 16_384],
+  "viewer.hello": [5_000, 128 * 1024],
   "viewer.snapshot": [5_000, 4_194_304],
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],
@@ -339,6 +339,19 @@ export class ViewerProtocol {
     return { reply, current };
   }
 
+  #requestProfile(kind: Route): Record<string, string> {
+    return kind === "viewer.hello" ||
+      (this.#activeWork &&
+        (kind === "viewer.snapshot" || kind === "viewer.changes"))
+      ? { [ACTIVE_WORK_HEADER]: "1" }
+      : {};
+  }
+
+  #receiveProfile(kind: Route, headers: Headers): void {
+    if (kind === "viewer.hello")
+      this.#activeWork = headers.get(ACTIVE_WORK_HEADER) === "1";
+  }
+
   async read<N extends Route>(
     kind: N,
     payload: ViewerCalls[N]["request"]["payload"],
@@ -351,6 +364,7 @@ export class ViewerProtocol {
     const id = `r-${randomHex(16)}`;
     const headers = new Headers({
       accept: acceptOf(kind),
+      ...this.#requestProfile(kind),
       "x-jig-account-reasons": "1",
       "x-jig-account-details": "1",
       "x-jig-host-capacity-reason": "1",
@@ -368,11 +382,6 @@ export class ViewerProtocol {
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });
-    if (
-      this.#activeWork &&
-      (kind === "viewer.snapshot" || kind === "viewer.changes")
-    )
-      headers.set(ACTIVE_WORK_HEADER, "1");
     if (csrfToken !== undefined) headers.set("x-jig-csrf", csrfToken);
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     let status: number | undefined;
@@ -405,9 +414,10 @@ export class ViewerProtocol {
       throw refusalOf(answer, unauthorized && csrfToken === undefined);
     if (status === undefined || status < 200 || status >= 300)
       throw new ViewerError(unauthorized ? "unauthorized" : "invalid-reply");
-    if (kind === "viewer.hello")
-      this.#activeWork = answerHeaders?.get(ACTIVE_WORK_HEADER) === "1";
-    if (answerHeaders) onHeaders?.(answerHeaders);
+    if (answerHeaders) {
+      this.#receiveProfile(kind, answerHeaders);
+      onHeaders?.(answerHeaders);
+    }
     return answer as Reply<N>;
   }
 }

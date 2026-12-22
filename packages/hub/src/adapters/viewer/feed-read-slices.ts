@@ -1,12 +1,28 @@
 import type { ViewerSnapshotRequest } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
-import type { FeedPosition, RecoveredHubStorage } from "../../storage/index.ts";
+import type {
+  FeedChanges,
+  FeedPosition,
+  RecoveredHubStorage,
+} from "../../storage/index.ts";
+import type { ReadTurn } from "../../storage/viewer-read.ts";
 import { type CursorOwner, sameGrant, sameViewer } from "./cursor.ts";
-import type { DashboardReader } from "./dashboard-roster.ts";
+import {
+  type DashboardReader,
+  diffDashboardRoster,
+} from "./dashboard-roster.ts";
 import type { Delta } from "./feed-batch.ts";
 import { createInboxItems, type InboxSnapshot } from "./inbox-items.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 import { shownIn } from "./work-snapshot.ts";
+
+type ReadStore = Parameters<
+  Parameters<RecoveredHubStorage["readViewer"]>[1]
+>[0];
+interface DashboardRead {
+  readonly read: DashboardReader;
+  readonly previous: ReadonlySet<string>;
+}
 
 export type FeedAccess = ViewerAccess & {
   readonly workRounds?: boolean | undefined;
@@ -79,6 +95,50 @@ function inboxAt(
   );
 }
 
+async function readDashboardChanges(
+  dashboard: DashboardRead,
+  {
+    view,
+    turn,
+    access,
+    scoped,
+    repositoryIds,
+    query,
+    changed,
+    moment,
+    empty,
+    readInbox,
+  }: {
+    readonly view: ReadStore;
+    readonly turn: ReadTurn;
+    readonly access: FeedAccess;
+    readonly scoped: readonly string[];
+    readonly repositoryIds: readonly string[];
+    readonly query: FeedQuery;
+    readonly changed: FeedChanges;
+    readonly moment: number;
+    readonly empty: PreparedChanges;
+    readonly readInbox: () => Promise<InboxSnapshot>;
+  },
+): Promise<PreparedChanges> {
+  const inbox = query.views.includes("inbox") ? await readInbox() : undefined;
+  const next = await dashboard.read(
+    view,
+    turn,
+    access,
+    scoped,
+    repositoryIds,
+    inbox,
+    query.views.includes("merge"),
+    query.views.includes("health"),
+    moment,
+    { ids: dashboard.previous, changed: changed.work },
+  );
+  const delta = diffDashboardRoster(dashboard.previous, next);
+  if (delta.deltas.length > MAX_CHANGES) return empty;
+  return { ...empty, found: { ...changed, nowMs: moment, ...delta }, inbox };
+}
+
 export function readChangesInSlices({
   storage,
   now,
@@ -99,10 +159,7 @@ export function readChangesInSlices({
   readonly repositoryIds: readonly string[];
   readonly scoped: readonly string[];
   readonly query: FeedQuery;
-  readonly dashboard?: {
-    readonly read: DashboardReader;
-    readonly previous: ReadonlySet<string>;
-  };
+  readonly dashboard?: DashboardRead;
   readonly access: FeedAccess;
   readonly owner: CursorOwner;
   readonly cursorPosition: FeedPosition;
@@ -146,37 +203,19 @@ export function readChangesInSlices({
           moment,
           dashboard !== undefined,
         ));
-      if (dashboard) {
-        const inbox = query.views.includes("inbox")
-          ? await readInbox()
-          : undefined;
-        const next = await dashboard.read(
+      if (dashboard)
+        return readDashboardChanges(dashboard, {
           view,
           turn,
           access,
           scoped,
           repositoryIds,
-          inbox,
-          query.views.includes("merge"),
-          query.views.includes("health"),
+          query,
+          changed,
           moment,
-          { ids: dashboard.previous, changed: changed.work },
-        );
-        for (const id of dashboard.previous)
-          if (!next.members.has(id)) deltas.push({ gone: id });
-        for (const row of next.rows.values()) deltas.push({ row });
-        if (deltas.length > MAX_CHANGES) return empty;
-        const rosterChanged =
-          next.members.size !== dashboard.previous.size ||
-          deltas.some((delta) => "gone" in delta);
-        const found = {
-          ...changed,
-          nowMs: moment,
-          deltas,
-          ...(rosterChanged ? { roster: next.members } : {}),
-        };
-        return { found, position, inbox, owner };
-      }
+          empty,
+          readInbox,
+        });
       const project = workRows({ storage: view, repositories }).rowOf;
       for (const entry of changed.work) {
         await turn();
