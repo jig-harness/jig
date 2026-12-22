@@ -74,6 +74,10 @@ for (const bad of ['__proto__: x','x: {constructor: {polluted: true}}','x: .nan'
   assert.throws(()=>E.load('repo',bad),bad);
   assert.equal(E.yaml('repo'),baseline);
 }
+const repeated='value: &long '+'x'.repeat(100000)+'\nlist: ['+Array(10).fill('*long').join(', ')+']\n';
+assert.throws(()=>E.load('repo',repeated),/fewer repeated or nested values/);
+assert.equal(E.yaml('repo'),baseline);
+assert.equal(E.parse('value: &short example\nlist: [*short, *short]\n').list.length,2);
 assert.throws(()=>E.load('local','ci:\n  rerun_failed_once: true'));
 E.reset();
 E.set('local','reflection.classes',[{slug:'one',shape:'personal'},{slug:'two',shape:'second'}]);

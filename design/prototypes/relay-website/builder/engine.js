@@ -58,15 +58,20 @@
     return false;
   }
   function inspect(value) {
-    let count = 0;
+    let count = 0, size = 0;
     const seen = new WeakSet();
+    function spend(chars) {
+      if ((size += chars) > 512000) throw Error('Use a smaller document with fewer repeated or nested values.');
+    }
     function visit(v,d=0) {
       if (++count > 10000 || d>40) throw Error('Use a smaller document with fewer nested values.');
+      if (typeof v === 'string') spend(v.length);
       if (inspectScalar(v)) return;
       if (seen.has(v)) throw Error('Expand YAML aliases that repeat a collection before importing.');
       seen.add(v);
       for (const [k,item] of Object.entries(v)) {
         inspectEntry(k,item);
+        spend(k.length);
         visit(item,d+1);
       }
     }
