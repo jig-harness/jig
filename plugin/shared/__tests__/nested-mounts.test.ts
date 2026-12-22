@@ -349,12 +349,15 @@ test("only a host with /proc is asked about processes set aside", async () => {
   expect(await setAsideHolder(never, [TOP], {}, "darwin")).toBeNull();
 });
 
-test.skipIf(process.platform !== "linux")(
-  "the mount probe reads real mounts, and passes over a process that vanished",
-  () => {
+test
+  .skipIf(process.platform !== "linux")
+  .each(Bun.which("bash") === null ? ["sh"] : ["sh", "bash"])(
+  "the mount probe in %s reads real mounts and passes over a process that vanished",
+  (shell) => {
     const own = String(process.pid);
     const pids = [own, "999999999"];
-    const read = Bun.spawnSync(mountsArgv(pids), { cwd: "/" });
+    const [, ...args] = mountsArgv(pids);
+    const read = Bun.spawnSync([shell, ...args], { cwd: "/" });
     const nested = readNestedMounts(
       pids,
       result(

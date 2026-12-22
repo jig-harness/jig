@@ -59,7 +59,7 @@ exited() {
   [ "$state" = Z ] && [ "$threads" = 1 ] && return 0
   # An unreadable /proc entry alone does not establish that the PID is gone.
   case "$(LC_ALL=C kill -0 "$1" 2>&1)" in
-    *": No such process") return 0 ;;
+    *" No such process") return 0 ;;
     *) return 1 ;;
   esac
 }
