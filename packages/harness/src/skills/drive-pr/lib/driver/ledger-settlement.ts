@@ -71,6 +71,7 @@ import { readDriveState, recordDriveEvent } from "./rearm.ts";
 import { driverRuntime, noSettlement } from "./runtime.ts";
 import { CHECK_RUNS_UNREADABLE_EXIT, TAKEN_OVER_EXIT } from "./settings.ts";
 import { type DriveLabelWrite, labelDrive } from "./state-labels.ts";
+import { settleStopCiHold } from "./stop-ci-hold.ts";
 
 /** How many times to attempt the final stop after the converged CI watch. */
 const CONVERGED_STOP_ATTEMPTS = 3;
@@ -330,6 +331,9 @@ export function ledgerSettlement(
     await unlessSignalled();
     if (code === TAKEN_OVER_EXIT || driverRuntime.displaced)
       return await standDown();
+    const locksRetained = driverRuntime.retainedPassStop || held.length === 0;
+    await settleStopCiHold(pr, code, { dryRun, locksRetained, signal: false });
+    await unlessSignalled();
     if (driverRuntime.retainedPassStop) return await settleScanStop(code);
     const driver = ledgerDriverFromEnv();
     if (driver !== null && held.length === 0) {
@@ -379,6 +383,7 @@ export function ledgerSettlement(
         ? probeStopOf(driverRuntime.stopProbe)
         : null,
       ...stallStopDetails(code),
+      driverRuntime.stopCiHold,
     );
 
   const recordProjectionLimit = async (
@@ -480,6 +485,11 @@ export function ledgerSettlement(
       return await leaveRunning(pr, driver);
     const { personStop } = personStopFor(await resolveStateDir(), pr, started);
     if (personStop !== undefined) return;
+    await settleStopCiHold(pr, null, {
+      dryRun,
+      locksRetained: false,
+      signal: true,
+    });
     let recorded = await recordStop(null);
     for (let n = 1; n < SIGNAL_STOP_ATTEMPTS && !recorded; n++)
       recorded = await recordStop(null);

@@ -35,7 +35,7 @@
  */
 import { scriptCommand } from "../scripts.ts";
 import type { ProbeStop } from "../status/probe-stop.ts";
-import type { StallReasons, StopFinish } from "../state/events.ts";
+import type { StallReasons, StopCiHold, StopFinish } from "../state/events.ts";
 import {
   fail,
   shellQuote,
@@ -517,6 +517,7 @@ export async function recordDriveEvent(
   probe: ProbeStop | null = null,
   finish: StopFinish | null = null,
   reasons: StallReasons | null = null,
+  ciHold: StopCiHold | null = null,
 ): Promise<boolean> {
   const res = await runDriveState(["record-event", pr], {
     stdin: JSON.stringify({
@@ -528,6 +529,7 @@ export async function recordDriveEvent(
       ...(probe === null ? {} : { probe }),
       ...(finish === null ? {} : { finish }),
       ...(reasons === null ? {} : { reasons }),
+      ...(ciHold === null ? {} : { ciHold }),
     }),
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),

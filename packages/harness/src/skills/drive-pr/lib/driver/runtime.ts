@@ -46,6 +46,11 @@ interface DriverRuntime {
    */
   stopLimitedUntil: string | null;
   /**
+   * Why this stop kept an active CI hold, and the one command that releases
+   * it (`stop-ci-hold.ts`); `null` when no hold was kept.
+   */
+  stopCiHold: import("../state/events.ts").StopCiHold | null;
+  /**
    * The vendors whose usage-limit scan of the last failed pass was cut short
    * before it found a wall (`DetectOpts.onScanTruncated`); empty when every
    * scan finished, or before a pass failed. A stop on that failure says so
@@ -170,6 +175,7 @@ export const driverRuntime: DriverRuntime = {
   stallFinish: null,
   stallReasons: null,
   stopLimitedUntil: null,
+  stopCiHold: null,
   forgeLimitWaits: 0,
   quotaScanTruncated: [],
   passRound: null,

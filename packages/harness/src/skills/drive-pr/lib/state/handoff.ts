@@ -23,6 +23,7 @@
  */
 
 import { driveScript, scriptCommand } from "../scripts.ts";
+import { stopCiHold } from "./events.ts";
 import { framedDecisionLines } from "./park-frame.ts";
 import { decisionsSection } from "./decisions.ts";
 import {
@@ -561,6 +562,14 @@ export async function renderHandoff(
     }
   })();
   lines.push(`- **CI hold**: ${ciHoldSummary}`);
+  const keptCiHold =
+    s.ciHold !== null && s.ciHold.phase !== "released"
+      ? stopCiHold(s.events)
+      : null;
+  if (keptCiHold !== null)
+    lines.push(
+      `- **CI hold kept**: ${keptCiHold.reason} — release with \`${keptCiHold.command}\``,
+    );
   lines.push(...drivenFromLine(s));
   lines.push(
     ...(await intentChainSection(

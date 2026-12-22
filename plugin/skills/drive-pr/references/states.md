@@ -282,6 +282,51 @@ run ids exceed the pre-unlabel watermark. It then requires the overall
 non-reviewer CI verdict to be green before it writes the PR-global
 `verifiedSha` or certifies convergence.
 
+**When a drive stops or parks before convergence**, one rule governs every
+active hold while the driver still owns the pull request:
+
+- **Released on stop** through `ci-hold.ts`'s guarded `release` against the live
+  pull request head (and its recorded transition when the label is still live):
+  parks ([`HITL_PARKED`](../../../protocol/drive-exits.md),
+  [`QUOTA_PARKED`](../../../protocol/drive-exits.md)), error stops
+  ([`INDETERMINATE`](../../../protocol/drive-exits.md),
+  [`UNSUPPORTED_CLI`](../../../protocol/drive-exits.md), uncaught driver errors
+  and thrown refusals), and person-facing stops
+  ([`MAX_ROUNDS`](../../../protocol/drive-exits.md),
+  [`REVIEWER_FAILED`](../../../protocol/drive-exits.md),
+  [`STALLED`](../../../protocol/drive-exits.md),
+  [`PASS_DEADLINE`](../../../protocol/drive-exits.md) when locks are not
+  retained, [`MAILBOX_STOPPED`](../../../protocol/drive-exits.md),
+  [`MAILBOX_PAUSE_TIMEOUT`](../../../protocol/drive-exits.md),
+  [`REVIEW_SKIPPED`](../../../protocol/drive-exits.md),
+  [`CI_REPAIR_SPENT`](../../../protocol/drive-exits.md), and
+  [`CI_INFRA_PERSISTED`](../../../protocol/drive-exits.md)). If the live head
+  cannot be read or the guarded release is not confirmed, the stop falls back
+  to the kept-hold record below without changing the drive's exit code.
+- **Kept with reason and release command** in the drive's stop record — and
+  shown in the drive ledger, the handoff file, `drives --doctor`, and
+  `drive-status.ts` (`ciHoldKept` in `--json`, and standard error in plain
+  mode): when locks are retained over an unwitnessed pass, on signal shutdown,
+  when the forge rate limit is spent
+  ([`FORGE_RATE_LIMITED`](../../../protocol/drive-exits.md) or a fenced forge
+  limit), when the check-runs listing could not be read whole
+  ([`CHECK_RUNS_UNREADABLE`](../../../protocol/drive-exits.md)), when the pull
+  request conflicts with its base
+  ([`PR_CONFLICTING`](../../../protocol/drive-exits.md)), on short-horizon
+  automatic re-arm stops ([`NOT_SETTLED`](../../../protocol/drive-exits.md),
+  [`WORKTREE_UNCLEAN`](../../../protocol/drive-exits.md),
+  [`PASS_PERMISSION_REQUIRED`](../../../protocol/drive-exits.md)), when the
+  hold is an interrupted acquisition (`acquiring`) or an adopted hold
+  (`adopted: true`), or when the stop already failed a CI-hold release.
+- **Left untouched** (no label mutation and no kept-hold record): dry runs,
+  closed or merged pull requests
+  ([`PR_NOT_OPEN`](../../../protocol/drive-exits.md)), convergence
+  ([`CONVERGED`](../../../protocol/drive-exits.md)), and ownership-loss or
+  lock-refusal stops ([`TAKEN_OVER`](../../../protocol/drive-exits.md),
+  [`SINGLE_INSTANCE_LOCK`](../../../protocol/drive-exits.md),
+  [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../../protocol/drive-exits.md), or a
+  compromised or displaced driver).
+
 **A red verdict there is a repair round, not a stop**. Up to
 `drive.ci_repair_rounds` times per head and failing check (default 2;
 `DRIVE_PR_CI_REPAIR_ROUNDS` sets it for one run and wins), the driver dispatches a

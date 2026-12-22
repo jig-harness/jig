@@ -329,6 +329,11 @@ import {
   reviewerPayload,
   roundObservationOf,
 } from "./lib/status/status-report.ts";
+import {
+  optionalVerdictFields,
+  readKeptCiHoldStatus,
+  unreadAdvisory,
+} from "./lib/status/kept-ci-hold.ts";
 import { systemClock } from "../../../../../plugin/shared/clock.ts";
 import { forgeLimitHeld, limitLine, reportLimit } from "./lib/forge-limit.ts";
 import {
@@ -353,28 +358,6 @@ const MAX_QUERY_ERRORS = 3;
  * it is absent.
  */
 const UNRECONCILED_STOPPERS = new Set([7, 8, 9, 10, 22]);
-
-/** The verdict's optional fields: present only when the read produced them. */
-function optionalVerdictFields(
-  report: StatusReport,
-  rateLimit: { until: string; reason: string } | null,
-) {
-  return {
-    ...(report.failure === undefined ? {} : { failure: report.failure }),
-    ...(rateLimit === null ? {} : { rateLimit }),
-  };
-}
-
-/** The advisory fields of a report that reads none of them. */
-function unreadAdvisory<Drift>(drift: Drift | null) {
-  return {
-    drift,
-    reflectionDue: null,
-    escalationDue: null,
-    escalationInvariant: null,
-    fleetHealth: null,
-  };
-}
 
 export function executeDriveStatus(
   inputArgv: readonly string[] = process.argv.slice(2),
@@ -1018,6 +1001,7 @@ async function main(
 
   async function emit(code: number, full = true): Promise<void> {
     const advisory = await readAdvisory(full);
+    const ciHoldKept = await readKeptCiHoldStatus(pr, report.state);
     const { drift } = advisory;
     const backlogVerification =
       backlogVerify && !backlogVerifyAfter.has(report.apiHead)
@@ -1030,7 +1014,7 @@ async function main(
           exit: code,
           pr: Number.parseInt(pr, 10),
           reason: report.reason,
-          ...optionalVerdictFields(report, rateLimit),
+          ...optionalVerdictFields(report, rateLimit, ciHoldKept),
           reflectDue: advisory.reflectionDue,
           structuralEscalationDue: advisory.escalationDue,
           // The claim the last acknowledgment recorded via
@@ -1090,6 +1074,11 @@ async function main(
       ? null
       : fleetHealthLine(Number.parseInt(pr, 10), advisory.fleetHealth);
     if (fh !== null) printCliErr(fh);
+    if (!json && ciHoldKept !== null) {
+      printCliErr(
+        `CI hold kept: ${ciHoldKept.reason}; release: ${ciHoldKept.command}`,
+      );
+    }
     // Plain output reserves stdout for the state name.
     if (drift !== null) {
       const line = driftLine(
