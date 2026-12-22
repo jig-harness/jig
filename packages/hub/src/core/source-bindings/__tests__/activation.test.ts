@@ -86,7 +86,10 @@ describe("concurrent first activation yields exactly one conditional winner", ()
   });
 
   test("two contenders for one tracker namespace: one wins, the loser observes the winner", async () => {
-    const store = await seededTrackerStore();
+    const store = await seededStore();
+    expect(await service(store).verify(TRACKER)).toMatchObject(
+      refused("tracker-unproven"),
+    );
     await expectOneWinner(
       await race(store, [TRACKER, TRACKER]),
       TRACKER,

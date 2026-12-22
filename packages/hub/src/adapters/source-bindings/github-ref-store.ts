@@ -194,16 +194,17 @@ export class GitHubRefStore implements GitRefStore {
   async repositoryTransferred(
     subject: RepositorySubject,
     bounds?: CallBounds,
-  ): Promise<boolean> {
+  ): Promise<null> {
     if (subject.forgeId !== this.#connection.registry.location.forgeId)
       throw new RegistryOperationError(
         `repository ${subject.repoId} is on forge ${subject.forgeId}, not ${this.#connection.registry.location.forgeId}`,
       );
-    const transfers = await new RegistryCalls(
-      this.#connection,
-      bounds,
-    ).transfers(subject.repoId);
-    return transfers.length > 0;
+    await new RegistryCalls(this.#connection, bounds).requireRepositoryOwner(
+      subject.repoId,
+      subject.ownerId,
+    );
+    // GitHub shows the current owner, but exposes no complete transfer history.
+    return null;
   }
 
   async #head(calls: RegistryCalls, branch: string): Promise<string | null> {

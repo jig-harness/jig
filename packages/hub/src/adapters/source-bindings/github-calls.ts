@@ -180,46 +180,25 @@ export class RegistryCalls {
     return this.#rest(this.#path(route), route);
   }
 
-  /**
-   * The repository's transfer history, asked by its stable ID: GitHub names
-   * a transfer to another namespace, or none when the repository never moved.
-   */
-  async transfers(repositoryId: string): Promise<unknown[]> {
-    const repoRoute = `repositories/${encodeURIComponent(repositoryId)}`;
-    const repository = await this.#rest(repoRoute, repoRoute);
-    if (String(repository.id) !== repositoryId)
+  /** Confirms the forge still lists this repository under the supplied owner. */
+  async requireRepositoryOwner(
+    repositoryId: string,
+    ownerId: string,
+  ): Promise<void> {
+    const route = `repositories/${encodeURIComponent(repositoryId)}`;
+    const repository = await this.#rest(route, route);
+    const actualOwnerId = fieldsOf(repository.owner)?.id;
+    if (
+      typeof repository.id !== "number" ||
+      String(repository.id) !== repositoryId
+    )
       throw new RegistryOperationError(
         `repository ${repositoryId} is not the repository GitHub named: it is ${String(repository.id)}`,
       );
-    const fullName = repository.full_name;
-    const [owner, name] =
-      typeof fullName === "string" ? fullName.split("/") : [];
-    if (
-      typeof owner !== "string" ||
-      typeof name !== "string" ||
-      !owner ||
-      !name
-    )
+    if (typeof actualOwnerId !== "number" || String(actualOwnerId) !== ownerId)
       throw new RegistryOperationError(
-        `repository ${repositoryId} has no GitHub full name to ask for its transfers`,
+        `repository ${repositoryId} has owner ${String(actualOwnerId)}, expected ${ownerId}`,
       );
-    const route = `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/transfers`;
-    const called = await this.#api.rest({ ...this.#bounds, path: route });
-    if (!called.ok) throw registryError(called.failure, `reading ${route}`);
-    let value: unknown;
-    try {
-      value = JSON.parse(called.value.body);
-    } catch (error) {
-      throw new RegistryOperationError(
-        `reading ${route}: the answer is not JSON`,
-        { cause: error },
-      );
-    }
-    if (!Array.isArray(value))
-      throw new RegistryOperationError(
-        `reading ${route}: the answer is not a list`,
-      );
-    return value;
   }
 
   async #rest(path: string, what: string): Promise<Fields> {

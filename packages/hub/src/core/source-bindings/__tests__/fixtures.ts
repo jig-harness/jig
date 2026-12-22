@@ -109,7 +109,7 @@ export async function seededStore(
   return store;
 }
 
-/** The explicit unmanaged record a tracker namespace needs before it can be activated. */
+/** An explicit unmanaged record at generation zero, before its first activation. */
 export function unmanagedRecordText(
   overrides: Partial<ModeRecord> = {},
 ): string {

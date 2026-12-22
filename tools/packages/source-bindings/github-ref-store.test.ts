@@ -4,6 +4,13 @@
 // comes while others write.
 import { describe, expect, test } from "bun:test";
 import {
+  recordText,
+  refused,
+  service,
+  unmanagedRecordText,
+} from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
+import { gitRefStoreContract } from "../../../packages/hub/src/core/source-bindings/__tests__/ref-store-contract.ts";
+import {
   type GitRefStore,
   RegistryDeniedError,
   RegistryOperationError,
@@ -13,15 +20,9 @@ import { createSourceBindings } from "../../../packages/hub/src/core/source-bind
 import { generateCheckpointKeyPair } from "../../../packages/hub/src/core/source-bindings/signing.ts";
 import type { RepositorySubject } from "../../../packages/hub/src/core/source-bindings/subjects.ts";
 import {
-  recordText,
-  refused,
-  service,
-} from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
-import { gitRefStoreContract } from "../../../packages/hub/src/core/source-bindings/__tests__/ref-store-contract.ts";
-import {
   attested,
-  githubRegistry,
   type GitHubRegistry,
+  githubRegistry,
   LOCATION,
   refuseUnknownRequests,
   seed,
@@ -274,7 +275,9 @@ describe("a registry with checkpoints", () => {
         nowMs: registry.clock.nowMs,
         checkpointKeys: [publicKey],
       });
-    seed(registry.repository, [README]);
+    seed(registry.repository, [
+      { ...README, "repos/1001.json": unmanagedRecordText() },
+    ]);
     expect(await open().activate(SUBJECT, ACTIVATION)).toMatchObject({
       mode: "managed",
     });
@@ -314,34 +317,48 @@ describe("a registry with checkpoints", () => {
   });
 });
 
-test("a repository with transfer history refuses verified absence, and one without proves absence", async () => {
+test("GitHub cannot prove verified absence without complete transfer history", async () => {
   const registry = githubRegistry();
   seed(registry.repository, [README]);
-  const subject: RepositorySubject = {
-    kind: "repository",
-    forgeId: LOCATION.forgeId,
-    ownerId: LOCATION.ownerId,
-    repoId: "4004",
-  };
-  const reader = bindings(registry, registry.store());
-  expect(await reader.verify(subject)).toMatchObject({
-    mode: "unmanaged",
-    proof: "verified-absence",
+  expect(
+    await bindings(registry, registry.store()).verify(SUBJECT),
+  ).toMatchObject(refused("transfer-history-unverified"));
+  expect(registry.fake.operations()).toContain("GET repositories/1001");
+  expect(
+    registry.fake
+      .operations()
+      .some((operation) => operation.endsWith("/transfers")),
+  ).toBe(false);
+});
+
+test("a repository ID lookup with a different owner refuses", async () => {
+  const registry = githubRegistry();
+  seed(registry.repository, [README]);
+  registry.fake.hook = (request, serve) =>
+    request.route === "repositories/1001"
+      ? Response.json({
+          id: 1001,
+          owner: { id: 8000 },
+          full_name: "example-owner/subject-1001",
+        })
+      : serve();
+  expect(
+    await bindings(registry, registry.store()).verify(SUBJECT),
+  ).toMatchObject({
+    ...refused("history-unreadable"),
+    reason: expect.stringMatching(
+      /^history-unreadable: .* has owner 8000, expected 9001/,
+    ),
   });
-  registry.repository.transfers.push({
-    id: 1,
-    date: "2026-01-01T00:00:00Z",
-  });
-  expect(await reader.verify(subject)).toMatchObject(
-    refused("transfer-history-unverified"),
-  );
 });
 
 describe("the conditional update", () => {
   /** A registry with one commit, and the next one written but not yet on the branch. */
   async function ready() {
     const registry = githubRegistry();
-    const [head] = seed(registry.repository, [README]) as [string];
+    const [head] = seed(registry.repository, [
+      { ...README, "repos/2002.json": unmanagedRecordText() },
+    ]) as [string];
     const store = registry.store();
     const write = (parent: string, text: string) =>
       store.writeCommit({

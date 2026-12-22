@@ -17,13 +17,13 @@ import {
   delegate,
   FORK,
   manualClock,
-  refused,
   REPO,
   REPO_PATH,
+  refused,
+  START_MS,
   seededStore,
   seededTrackerStore,
   service,
-  START_MS,
   TRACKER,
 } from "./fixtures.ts";
 
@@ -82,7 +82,7 @@ const versionsAt = async (store: GitRefStore, path: string) => {
 };
 
 test("every version of every source lands with one branch update", async () => {
-  const store = await seededTrackerStore();
+  const store = await seededStore();
   let updates = 0;
   const counted = delegate(store, {
     updateRef: (branch, next, expected) => {
@@ -93,7 +93,7 @@ test("every version of every source lands with one branch update", async () => {
   const histories = [await kept(REPO), await kept(TRACKER)];
   const bindings = service(counted, manualClock(START_MS + 1_000));
 
-  expect(await bindings.extend(histories)).toEqual({ added: 6 });
+  expect(await bindings.extend(histories)).toEqual({ added: 7 });
   expect(updates).toBe(1);
   for (const { subject } of histories)
     expect(await bindings.verify(subject)).toMatchObject({

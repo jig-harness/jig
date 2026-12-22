@@ -61,13 +61,13 @@ export interface GitRefStore {
   ): Promise<"updated" | "conflict">;
   /**
    * Whether the forge records that `subject` moved from a namespace other
-   * than the registry's own. A forge that cannot tell answers with an error,
-   * never false.
+   * than the registry's own. Null means the forge confirms the repository and
+   * current owner but cannot supply complete transfer history.
    */
   repositoryTransferred(
     subject: RepositorySubject,
     bounds?: CallBounds,
-  ): Promise<boolean>;
+  ): Promise<boolean | null>;
 }
 
 /** A failure the adapter expects to pass: the core retries a read once and never retries a write blindly. */

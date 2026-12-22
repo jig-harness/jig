@@ -9,8 +9,8 @@ import { Defect } from "../../../plugin/shared/outcome.ts";
 import {
   blobOid,
   type FakeCommit,
-  FakeRepository,
   type FakeFile,
+  type FakeRepository,
   type FakeRuleset,
   NO_OBJECT,
   type RefRefusal,
@@ -299,7 +299,6 @@ const refOf = (match: RegExpExecArray) =>
 
 const ROUTES: readonly (readonly [string, RegExp, Handler])[] = [
   ["GET", /^$/, repositoryRoute],
-  ["GET", /^transfers$/, transfersRoute],
   ["GET", /^rules\/branches\/([^/]+)$/, branchRulesRoute],
   ["POST", /^rulesets$/, createRulesetRoute],
   ["GET", /^rulesets\/(\d+)$/, rulesetRoute],
@@ -326,10 +325,6 @@ function repositoryRoute({ repository, caller }: Route): Response {
       pull: true,
     },
   });
-}
-
-function transfersRoute({ repository }: Route): Response {
-  return json(200, repository.transfers);
 }
 
 function branchRulesRoute(route: Route, match: RegExpExecArray): Response {
@@ -542,7 +537,7 @@ function refUpdate(input: unknown): {
 }
 
 export class FakeGitHub {
-  readonly #repositories: FakeRepository[];
+  readonly #repositories: readonly FakeRepository[];
   readonly #callers: Readonly<Record<string, FakeCaller>>;
   readonly requests: FakeRequest[] = [];
   /** Requests no GitHub route or document answers, and other misuse. */
@@ -559,7 +554,7 @@ export class FakeGitHub {
     repositories: readonly FakeRepository[],
     callers: Readonly<Record<string, FakeCaller>>,
   ) {
-    this.#repositories = [...repositories];
+    this.#repositories = repositories;
     this.#callers = callers;
   }
 
@@ -643,7 +638,7 @@ export class FakeGitHub {
     if (caller.role === "none") return undefined;
     const named = (repository: FakeRepository, name: string) =>
       `${repository.owner.login}/${name}`.toLowerCase() === slug?.toLowerCase();
-    const found =
+    return (
       this.#repositories.find(
         (repository) =>
           String(repository.id) === id || named(repository, repository.name),
@@ -652,18 +647,8 @@ export class FakeGitHub {
         (repository) =>
           renamed &&
           repository.formerNames.some((name) => named(repository, name)),
-      );
-    if (found !== undefined || id === undefined) return found;
-    // GitHub knows every repository of the namespace, though a test seeds
-    // only the ones it reads. A repository asked by its ID exists with no
-    // transfer history unless the test gave it one.
-    const made = new FakeRepository({
-      id: Number(id),
-      name: `repository-${id}`,
-      owner: { login: "example-owner", id: 9001 },
-    });
-    this.#repositories.push(made);
-    return made;
+      )
+    );
   }
 
   #graphql(request: FakeRequest, caller: FakeCaller): Response {

@@ -81,8 +81,7 @@ export function githubRegistry(
     owner: { login: location.owner, id: Number(location.ownerId), type },
   });
   if (options.protected !== false) repository.addRuleset();
-  // Other repositories of the same namespace that subjects name, so GitHub
-  // can say that they never transferred.
+  // Other repositories of the namespace, for lookups by stable ID.
   const subjects = ["1001", "2002"].map(
     (id) =>
       new FakeRepository({

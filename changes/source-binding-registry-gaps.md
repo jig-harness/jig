@@ -1,3 +1,5 @@
 ### Fixed
 
-- Source-binding registries now require an explicit record before a tracker namespace proves unmanaged, refuse verified absence for a repository with forge transfer history, propagate each pass's stop signal and remaining deadline into adapter calls (stopping requests and child processes, with readback after an interrupted write), and the local Git adapter reports no protection because `receive.*` settings do not govern direct ref writes.
+- A tracker namespace needs an explicit record to prove it is unmanaged. Registry writers can enroll a tracker or carry over existing history into an empty registry.
+- GitHub registries require a repository record when GitHub cannot prove its transfer history. The repository lookup checks both the repository and current owner.
+- Source-binding mutations accept a stop signal and read back an interrupted branch update before reporting the result. The local Git adapter reports no branch protection because `receive.*` settings do not govern direct ref writes.

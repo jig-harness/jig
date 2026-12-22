@@ -4,9 +4,8 @@
 // atomicity, and safe errors that name settings and never leak credentials.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
 import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
-import { attested, LOCATION } from "./source-bindings/github-registry.ts";
+import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
 import {
   buildInstalledHub,
   DEFAULT_TEAM_STATES,
@@ -21,8 +20,8 @@ import {
   REPO_ID,
   REPO_NAME,
   runBindSourceCli,
-  spawnBindSourceCli,
   type StandInWorld,
+  spawnBindSourceCli,
   startStandInWorld,
   TEAM_ENG_ID,
   TEAM_ENG_KEY,
@@ -31,6 +30,7 @@ import {
   VIEWER,
   writeTestWorkspace,
 } from "./hub-linear-bind-source-fixture.ts";
+import { attested, LOCATION } from "./source-bindings/github-registry.ts";
 
 const SECRETS = [LINEAR_READ_KEY, LINEAR_OAUTH_KEY, LINEAR_WRITE_KEY];
 
@@ -86,7 +86,7 @@ async function readTrackerBinding(w: StandInWorld, teamId: string) {
 }
 
 test("bind by team key and UUID, dry-run writes nothing, list, idempotent bind and remove", async () => {
-  world = startStandInWorld();
+  world = startStandInWorld({ emptyTracker: true });
   files = writeTestWorkspace(world);
   const initialHead = headOf(world);
 
@@ -109,6 +109,7 @@ test("bind by team key and UUID, dry-run writes nothing, list, idempotent bind a
   const dryJson = JSON.parse(dry.stdout);
   expect(dryJson.dryRun).toBe(true);
   expect(dryJson.action).toBe("activate");
+  expect(dryJson.before.mode).toBe("unrecorded");
   expect(dryJson.team.id).toBe(TEAM_ENG_ID);
   expect(dryJson.team.key).toBe(TEAM_ENG_KEY);
   expect(dryJson.repository.name).toBe(REPO_NAME);

@@ -102,7 +102,7 @@ function boundedStore(store: GitRefStore, pass: Pass): GitRefStore {
   };
 }
 
-function checkStopped(signal: AbortSignal | undefined): void {
+export function checkStopped(signal: AbortSignal | undefined): void {
   if (signal?.aborted)
     throw new Refused(
       authorityUnverified("stopped: the verification was stopped"),
