@@ -155,8 +155,12 @@ describe("a drive that keeps its locks while it holds CI", () => {
       const comment = s.forge.comments()[0]?.body ?? "";
       expect(comment).toContain("CI hold kept: a pass whose termination");
       expect(comment).toContain(
-        `jig skill drive-pr ci-hold release 999 --expect-head ${HELD_CI.head} --expect-transition LE_1`,
+        `\`jig skill drive-pr ci-hold release 999 --expect-head ${HELD_CI.head} --expect-transition LE_1\``,
       );
+      expect(comment).toContain(
+        '(or replace `jig` with `bun --no-env-file --config="PLUGIN_DIR/runtime/bunfig.toml" "PLUGIN_DIR/runtime/standalone-harness.ts" --`)',
+      );
+      expect(comment).not.toContain("&lt;");
       expect(comment).not.toContain(SCRIPTS);
       expect(ledgerOf(s)?.events?.at(-1)?.ciHold).not.toHaveProperty("command");
     }, 60_000);

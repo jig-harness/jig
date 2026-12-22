@@ -190,10 +190,14 @@ for (const mode of [
         expect(probe?.reason).toContain("fixture hold transition changed");
       }
       expect(probe?.reason).toContain(
-        `jig skill drive-pr ci-hold release 999 --expect-head ${scratchClean.head} --expect-transition LE_1`,
+        `\`jig skill drive-pr ci-hold release 999 --expect-head ${scratchClean.head} --expect-transition LE_1\``,
+      );
+      expect(probe?.reason).toContain(
+        '(or replace `jig` with `bun --no-env-file --config="PLUGIN_DIR/runtime/bunfig.toml" "PLUGIN_DIR/runtime/standalone-harness.ts" --`)',
       );
       expect(probe?.reason).not.toContain("ci-hold.ts");
       expect(probe?.reason).not.toContain("packages/harness");
+      expect(probe?.reason).not.toContain(scratchClean.dir);
     }
   }, 30_000);
 }

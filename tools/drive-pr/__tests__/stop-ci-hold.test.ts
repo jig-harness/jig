@@ -16,6 +16,8 @@ import {
 import {
   holdFallbackHead,
   holdTransitionId,
+  PUBLIC_STANDALONE_LAUNCHER,
+  publicReleaseHoldInstruction,
   releaseHoldCommand,
   STOP_CI_HOLD_REASON_MAX,
   stopCiHoldOf,
@@ -445,6 +447,19 @@ describe("hold command and metadata helpers", () => {
       `bun '${script}' release 42 --expect-head ${SHA} --expect-transition LE_1`,
     );
   });
+
+  it("formats an installation-independent guarded release instruction without host paths", () => {
+    expect(
+      publicReleaseHoldInstruction("42", { head: SHA, transition: "LE_1" }),
+    ).toBe(
+      `\`jig skill drive-pr ci-hold release 42 --expect-head ${SHA} --expect-transition LE_1\` (or replace \`jig\` with \`${PUBLIC_STANDALONE_LAUNCHER}\`)`,
+    );
+    expect(
+      publicReleaseHoldInstruction("42", { head: SHA, transition: null }),
+    ).toBe(
+      `\`jig skill drive-pr ci-hold release 42 --expect-head ${SHA}\` (or replace \`jig\` with \`${PUBLIC_STANDALONE_LAUNCHER}\`)`,
+    );
+  });
 });
 
 describe("stop event ciHold records", () => {
@@ -514,7 +529,10 @@ describe("stop event ciHold records", () => {
     expect(lines[0]).toContain("CI hold kept:");
     expect(lines[0]).toContain("@\u200Balice");
     expect(lines[0]).toContain(
-      `jig skill drive-pr ci-hold release 42 --expect-head ${SHA} --expect-transition LE_1`,
+      `\`jig skill drive-pr ci-hold release 42 --expect-head ${SHA} --expect-transition LE_1\``,
+    );
+    expect(lines[0]).toContain(
+      '(or replace `jig` with `bun --no-env-file --config="PLUGIN_DIR/runtime/bunfig.toml" "PLUGIN_DIR/runtime/standalone-harness.ts" --`)',
     );
     expect(lines[0]).not.toContain("packages/harness");
 
