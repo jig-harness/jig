@@ -90,7 +90,7 @@ const live: Omit<RecoveryDeps, "rerunnable" | "labelWrites" | "park"> & {
 };
 
 /**
- * The timeline read once for a recovery poll: the label history and the CI
+ * The timeline read once for a recovery poll: write attribution and the CI
  * hold's replay check both need it, and it is paginated.
  */
 function timelineDeps(
@@ -108,7 +108,7 @@ function timelineDeps(
       const events = await timeline();
       if (!events.ok) {
         console.error(
-          `cancelled CI recovery: the label history is unreadable (${events.failure.code}: ${events.failure.reason}); every cancellation counts against the head's re-run`,
+          `cancelled CI recovery: the pull request timeline is unreadable (${events.failure.code}: ${events.failure.reason}); every cancellation counts against the head's re-run`,
         );
         return [];
       }
@@ -121,7 +121,7 @@ function timelineDeps(
         );
         return [];
       }
-      return labelWriteTimes(events.value, holdLabel);
+      return labelWriteTimes(events.value, holdLabel, { includeReady: true });
     },
   };
 }
