@@ -229,3 +229,118 @@ process.exit(result.code);
     rmSync(fixture.dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test.skipIf(process.platform === "win32")(
+  "escalation ends a detached group started during the SIGTERM grace window",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-proc-late-"));
+    const readyFile = join(dir, "ready");
+    const latePidFile = join(dir, "late.pid");
+    const marker = join(dir, "completed");
+    const script = join(dir, "late-spawner.ts");
+    writeFileSync(
+      script,
+      `import { writeFileSync } from "node:fs";
+import { run } from ${JSON.stringify(join(shared, "proc.ts"))};
+process.on("SIGTERM", () => {
+  void run(
+    ["sh", "-c", 'echo $$ > "$1"; trap "" TERM; sleep 30; echo completed > "$2"', "sh", ${JSON.stringify(latePidFile)}, ${JSON.stringify(marker)}],
+    { timeoutSec: 60 },
+  );
+});
+writeFileSync(${JSON.stringify(readyFile)}, "ready");
+setInterval(() => {}, 1000);
+`,
+    );
+    const controller = new AbortController();
+    const pending = run([process.execPath, script], {
+      timeoutSec: 60,
+      signal: controller.signal,
+      env: { ...hostEnv, RRC_DEADLINE_GRACE_MS: "500" },
+    });
+    let latePid: number | undefined;
+    try {
+      const deadline = Date.now() + 15_000;
+      while (!existsSync(readyFile)) {
+        if (Date.now() >= deadline)
+          throw new Error("timed out waiting for late-spawner readiness");
+        await Bun.sleep(25);
+      }
+      controller.abort();
+      latePid = await waitForPid(latePidFile, 10_000);
+      await pending;
+      expect(await goneWithin(latePid, 1500)).toBe(true);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      controller.abort();
+      await pending;
+      if (latePid !== undefined) killLeftover(latePid);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "cancelling after the group leader exits still ends nested detached groups of surviving members",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-proc-leader-exit-"));
+    const memberPidFile = join(dir, "member.pid");
+    const nestedPidFile = join(dir, "nested.pid");
+    const leaderDoneFile = join(dir, "leader.done");
+    const marker = join(dir, "completed");
+    const memberScript = join(dir, "member.ts");
+    const leaderScript = join(dir, "leader.ts");
+    writeFileSync(
+      memberScript,
+      `import { writeFileSync } from "node:fs";
+import { run } from ${JSON.stringify(join(shared, "proc.ts"))};
+writeFileSync(${JSON.stringify(memberPidFile)}, String(process.pid));
+process.on("SIGTERM", () => {});
+const result = await run(
+  ["sh", "-c", 'echo $$ > "$1"; trap "" TERM; sleep 30; echo completed > "$2"', "sh", ${JSON.stringify(nestedPidFile)}, ${JSON.stringify(marker)}],
+  { timeoutSec: 60 },
+);
+process.exit(result.code);
+`,
+    );
+    writeFileSync(
+      leaderScript,
+      `import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+const member = spawn(process.execPath, [${JSON.stringify(memberScript)}], {
+  stdio: ["ignore", "inherit", "inherit"],
+});
+member.unref();
+writeFileSync(${JSON.stringify(leaderDoneFile)}, String(process.pid));
+process.exit(0);
+`,
+    );
+    const controller = new AbortController();
+    const pending = run([process.execPath, leaderScript], {
+      timeoutSec: 60,
+      signal: controller.signal,
+    });
+    let leaderPid: number | undefined;
+    let memberPid: number | undefined;
+    let nestedPid: number | undefined;
+    try {
+      leaderPid = await waitForPid(leaderDoneFile, 15_000);
+      memberPid = await waitForPid(memberPidFile, 15_000);
+      nestedPid = await waitForPid(nestedPidFile, 15_000);
+      expect(await goneWithin(leaderPid, 5_000)).toBe(true);
+      controller.abort();
+      await pending;
+      expect(await goneWithin(memberPid, 1500)).toBe(true);
+      expect(await goneWithin(nestedPid, 1500)).toBe(true);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      controller.abort();
+      await pending;
+      if (memberPid !== undefined) killLeftover(memberPid);
+      if (nestedPid !== undefined) killLeftover(nestedPid);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);

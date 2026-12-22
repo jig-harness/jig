@@ -748,7 +748,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     }
     const child = spawned.child;
 
-    windows.bind(child);
+    windows.bind(child, detached);
 
     // Tracked for the whole time it is live, so a signal to this process is
     // forwarded into the group `detached` just put it beyond reach of. Only a

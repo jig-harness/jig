@@ -1,6 +1,6 @@
 /** One bounded, platform-native snapshot for identity and descendant checks. */
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { swallow } from "./errors.ts";
 import { parseMs } from "./time.ts";
 import { fixtureObserver } from "./fixture-observer.ts";
@@ -214,20 +214,38 @@ export function parseWindowsProcessTable(output: string): ProcessRow[] | null {
 const WINDOWS_SNAPSHOT =
   "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, @{Name='CreationDate';Expression={if ($null -ne $_.CreationDate) {$_.CreationDate.ToUniversalTime().ToString('o')} else {$null}}}, CommandLine) | ConvertTo-Json -Compress";
 
+const POSIX_PS_PATHS = ["/bin/ps", "/usr/bin/ps"] as const;
+const POSIX_SYSTEM_PATH = "/usr/bin:/bin";
+
+function posixPsPath(): string | null {
+  for (const candidate of POSIX_PS_PATHS) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 /**
  * A synchronous POSIX snapshot for a cancellation path that must complete
- * before the signal listeners registered after it can exit the process. An
- * unavailable, failed or malformed probe is unknown, never an empty tree.
+ * before the signal listeners registered after it can exit the process.
+ * Invokes `ps` from a fixed system path and kills a stuck probe with SIGKILL
+ * so it cannot outlive its timeout. An unavailable, failed or malformed probe
+ * is unknown, never an empty tree.
  */
-export function processTableSync(timeoutSec = 1): ProcessRow[] | null {
+export function processTableSync(
+  timeoutSec = 1,
+  probePath?: string,
+): ProcessRow[] | null {
   if (process.platform === "win32") return null;
+  const ps = probePath ?? posixPsPath();
+  if (ps === null || !ps.startsWith("/")) return null;
   const result = spawnSync(
-    "ps",
+    ps,
     ["-A", "-o", "pid=,ppid=,pgid=,lstart=,stat=,args="],
     {
       encoding: "utf8",
-      env: { ...process.env, LC_ALL: "C" },
+      env: { ...process.env, LC_ALL: "C", PATH: POSIX_SYSTEM_PATH },
       timeout: timeoutSec * 1000,
+      killSignal: "SIGKILL",
       maxBuffer: 16 * 1024 * 1024,
       windowsHide: true,
     },

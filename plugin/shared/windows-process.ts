@@ -9,9 +9,11 @@ import {
   clearProcessRegistryUnconfirmed,
 } from "./process-registry.ts";
 import {
-  cancellationGroups,
+  createPosixCancellationTracker,
+  groupAlive,
+} from "./posix-cancellation.ts";
+import {
   reapRegisteredProcessTrees,
-  signalProcessGroups,
   stopWindowsTree,
   type WindowsTreeState,
 } from "./process-tree.ts";
@@ -29,7 +31,7 @@ export function windowsProcessLifecycle(
     ? { ...(env ?? process.env), [PROCESS_REGISTRY_ENV]: dir }
     : env;
   let stopping: Promise<boolean> | undefined;
-  let posixGroups: Set<number> | undefined;
+  const posix = createPosixCancellationTracker();
   let child: ChildProcess | undefined;
   let confirmedStop = false;
   let keepRegistry = false;
@@ -47,13 +49,16 @@ export function windowsProcessLifecycle(
   };
   let groupSurvived = false;
   const state: WindowsTreeState = { root: null, targets: [] };
+  const killChild = (target: ChildProcess, sig: NodeJS.Signals): void => {
+    try {
+      target.kill(sig);
+    } catch {
+      /* Already gone. */
+    }
+  };
   const killOwned = (): void => {
     if (!child || child.exitCode !== null || child.signalCode !== null) return;
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      /* The child handle has already closed. */
-    }
+    killChild(child, "SIGKILL");
   };
   const stop = (
     pid: number | undefined,
@@ -122,8 +127,15 @@ export function windowsProcessLifecycle(
     stop,
     finish,
     dispose,
-    bind: (spawned: ChildProcess) => {
+    bind: (spawned: ChildProcess, detached = false) => {
       child = spawned;
+      if (!enabled && detached && spawned.pid !== undefined) {
+        const pid = spawned.pid;
+        spawned.once("exit", () => {
+          if (groupAlive(pid)) posix.captureOnLeaderExit(pid);
+          else posix.markLeaderExited(pid);
+        });
+      }
     },
     get groupSurvived() {
       return groupSurvived;
@@ -159,15 +171,20 @@ export function windowsProcessLifecycle(
         return;
       }
       if (detached) {
-        posixGroups ??= cancellationGroups([pid]);
-        signalProcessGroups(posixGroups, signal);
+        posix.signal(
+          [
+            {
+              pid,
+              stillOwned: () =>
+                child.exitCode === null && child.signalCode === null,
+              fallbackKill: (sig) => killChild(child, sig),
+            },
+          ],
+          signal,
+        );
         return;
       }
-      try {
-        child.kill(signal);
-      } catch {
-        /* Already gone. */
-      }
+      killChild(child, signal);
     },
   };
 }

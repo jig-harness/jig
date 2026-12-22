@@ -1,0 +1,276 @@
+import { expect, test } from "bun:test";
+import { createPosixCancellationTracker } from "../posix-cancellation.ts";
+import type { ProcessRow } from "../process-table.ts";
+
+const SELF = 100;
+const OWN_PGID = 100;
+
+function row(
+  pid: number,
+  ppid: number,
+  pgid: number,
+  start = `s-${pid}`,
+  stat = "S",
+): ProcessRow {
+  return { pid, ppid, pgid, start, stat, args: `proc-${pid}` };
+}
+
+test("refreshes newly spawned detached groups during SIGKILL escalation", () => {
+  const calls: Array<{ target: number; signal: NodeJS.Signals }> = [];
+  let rows: ProcessRow[] = [
+    row(SELF, 1, OWN_PGID),
+    row(200, SELF, 200),
+    row(201, 200, 200),
+  ];
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    table: () => rows,
+    kill: (target, signal) => {
+      calls.push({ target, signal });
+    },
+  });
+  const root = { pid: 200, stillOwned: () => true };
+
+  tracker.signal([root], "SIGTERM");
+  expect(calls).toEqual([{ target: -200, signal: "SIGTERM" }]);
+
+  // During the grace period, descendant 201 spawns a new detached group 300.
+  rows = [...rows, row(300, 201, 300), row(301, 300, 300)];
+  calls.length = 0;
+  tracker.signal([root], "SIGKILL");
+  expect(calls).toEqual([
+    { target: -200, signal: "SIGKILL" },
+    { target: -300, signal: "SIGKILL" },
+  ]);
+});
+
+test("revalidates creation identities and refuses reused descendant or root PGIDs on SIGKILL", () => {
+  const calls: Array<{ target: number; signal: NodeJS.Signals }> = [];
+  let rows: ProcessRow[] | null = [
+    row(SELF, 1, OWN_PGID),
+    row(200, SELF, 200, "root-1"),
+    row(300, 200, 300, "desc-1"),
+    row(400, 200, 400, "desc-2"),
+  ];
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    table: () => rows,
+    kill: (target, signal) => {
+      calls.push({ target, signal });
+    },
+  });
+  let owned = true;
+  const root = { pid: 200, stillOwned: () => owned };
+
+  tracker.signal([root], "SIGTERM");
+  expect(calls).toEqual([
+    { target: -200, signal: "SIGTERM" },
+    { target: -300, signal: "SIGTERM" },
+    { target: -400, signal: "SIGTERM" },
+  ]);
+
+  // 200 exits and PID 200 is reused by an unrelated process; 300 exits and
+  // PGID 300 is reused with a different start identity; 400 remains ours.
+  owned = false;
+  rows = [
+    row(SELF, 1, OWN_PGID),
+    row(200, 999, 200, "unrelated-root"),
+    row(300, 999, 300, "unrelated-desc"),
+    row(400, 1, 400, "desc-2"),
+  ];
+  calls.length = 0;
+  tracker.signal([root], "SIGKILL");
+  expect(calls).toEqual([{ target: -400, signal: "SIGKILL" }]);
+});
+
+test("withholds kills for captured descendants when escalation snapshot is unreadable or empty-start", () => {
+  const calls: Array<{ target: number; signal: NodeJS.Signals }> = [];
+  let rows: ProcessRow[] | null = [
+    row(SELF, 1, OWN_PGID),
+    row(200, SELF, 200, "root-1"),
+    row(300, 200, 300, "desc-1"),
+  ];
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    table: () => rows,
+    kill: (target, signal) => {
+      calls.push({ target, signal });
+    },
+  });
+  const root = { pid: 200, stillOwned: () => true };
+
+  tracker.signal([root], "SIGTERM");
+  expect(calls).toEqual([
+    { target: -200, signal: "SIGTERM" },
+    { target: -300, signal: "SIGTERM" },
+  ]);
+
+  // Unreadable start on 300 cannot authorize signalling -300.
+  rows = [
+    row(SELF, 1, OWN_PGID),
+    row(200, SELF, 200, "root-1"),
+    row(300, 1, 300, ""),
+  ];
+  calls.length = 0;
+  tracker.signal([root], "SIGKILL");
+  expect(calls).toEqual([{ target: -200, signal: "SIGKILL" }]);
+
+  // Missing process table fails closed for captured descendants while still signalling live root.
+  rows = null;
+  calls.length = 0;
+  tracker.signal([root], "SIGKILL");
+  expect(calls).toEqual([{ target: -200, signal: "SIGKILL" }]);
+});
+
+test("preserves ownership witnesses when leader exits with surviving group members", () => {
+  const calls: Array<{ target: number; signal: NodeJS.Signals }> = [];
+  // Leader 200 has already exited; member 201 remains in group 200 with nested detached 300.
+  let rows: ProcessRow[] = [
+    row(SELF, 1, OWN_PGID),
+    row(201, 1, 200, "member-201"),
+    row(300, 201, 300, "nested-300"),
+  ];
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    table: () => rows,
+    kill: (target, signal) => {
+      calls.push({ target, signal });
+    },
+  });
+
+  tracker.captureOnLeaderExit(200);
+  // Member 201 later spawns another detached group 305 before cancellation arrives.
+  rows = [...rows, row(305, 201, 305, "nested-305")];
+  tracker.signal([{ pid: 200, stillOwned: () => false }], "SIGTERM");
+  expect(calls).toEqual([
+    { target: -200, signal: "SIGTERM" },
+    { target: -300, signal: "SIGTERM" },
+    { target: -305, signal: "SIGTERM" },
+  ]);
+});
+
+test("does not adopt an unled group after a clean leader exit with no surviving members", () => {
+  const calls: Array<{ target: number; signal: NodeJS.Signals }> = [];
+  const rows: ProcessRow[] = [
+    row(SELF, 1, OWN_PGID),
+    row(501, 1, 200, "unrelated-member"),
+  ];
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    table: () => rows,
+    kill: (target, signal) => {
+      calls.push({ target, signal });
+    },
+  });
+
+  tracker.markLeaderExited(200);
+  tracker.signal([{ pid: 200, stillOwned: () => false }], "SIGKILL");
+  expect(calls).toEqual([]);
+});
+
+test("falls back to individual child kill when group signal fails while child is live", () => {
+  const fallback: NodeJS.Signals[] = [];
+  const killed: Array<{ target: number; signal: NodeJS.Signals }> = [];
+  let rows: ProcessRow[] | null = [
+    row(SELF, 1, OWN_PGID),
+    row(200, SELF, 999, "moved-child"),
+  ];
+  let owned = true;
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    table: () => rows,
+    kill: (target, signal) => {
+      killed.push({ target, signal });
+      if (target < 0) {
+        const err = new Error("ESRCH") as NodeJS.ErrnoException;
+        err.code = "ESRCH";
+        throw err;
+      }
+    },
+  });
+  const root = {
+    pid: 200,
+    stillOwned: () => owned,
+    fallbackKill: (signal: NodeJS.Signals) => {
+      fallback.push(signal);
+    },
+  };
+
+  tracker.signal([root], "SIGTERM");
+  expect(killed).toEqual([{ target: -999, signal: "SIGTERM" }]);
+  expect(fallback).toEqual(["SIGTERM"]);
+
+  // Also falls back when the process table is unavailable and -root throws.
+  rows = null;
+  killed.length = 0;
+  fallback.length = 0;
+  tracker.signal([root], "SIGKILL");
+  expect(killed).toEqual([{ target: -200, signal: "SIGKILL" }]);
+  expect(fallback).toEqual(["SIGKILL"]);
+
+  // Never falls back to child.kill once the child is no longer owned.
+  owned = false;
+  killed.length = 0;
+  fallback.length = 0;
+  tracker.signal([root], "SIGKILL");
+  expect(killed).toEqual([]);
+  expect(fallback).toEqual([]);
+});
+
+test("never signals own process group when a child shares ownPgid", () => {
+  const killed: Array<{ target: number; signal: NodeJS.Signals }> = [];
+  const rows: ProcessRow[] = [
+    row(SELF, 1, OWN_PGID),
+    row(200, SELF, OWN_PGID, "child-in-own-pgid"),
+  ];
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    table: () => rows,
+    kill: (target, signal) => {
+      killed.push({ target, signal });
+    },
+  });
+
+  tracker.signal([{ pid: 200, stillOwned: () => true }], "SIGTERM");
+  expect(killed).toEqual([{ target: 200, signal: "SIGTERM" }]);
+});
+
+test("skips fallbackKill once a witnessed root disappears or is reused by another parent", () => {
+  const fallback: NodeJS.Signals[] = [];
+  const killed: Array<{ target: number; signal: NodeJS.Signals }> = [];
+  let rows: ProcessRow[] = [
+    row(SELF, 1, OWN_PGID),
+    row(200, SELF, 200, "root-1"),
+  ];
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    table: () => rows,
+    kill: (target, signal) => {
+      killed.push({ target, signal });
+    },
+  });
+  const root = {
+    pid: 200,
+    stillOwned: () => true,
+    fallbackKill: (signal: NodeJS.Signals) => {
+      fallback.push(signal);
+    },
+  };
+
+  tracker.signal([root], "SIGTERM");
+  expect(killed).toEqual([{ target: -200, signal: "SIGTERM" }]);
+  expect(fallback).toEqual([]);
+
+  // Root exits and disappears before SIGKILL; do not fire fallbackKill on a gone/potentially reused PGID.
+  rows = [row(SELF, 1, OWN_PGID)];
+  killed.length = 0;
+  tracker.signal([root], "SIGKILL");
+  expect(killed).toEqual([]);
+  expect(fallback).toEqual([]);
+
+  // Root PID reused by another parent; still never fire fallbackKill.
+  rows = [row(SELF, 1, OWN_PGID), row(200, 999, 200, "reused")];
+  tracker.signal([root], "SIGKILL");
+  expect(killed).toEqual([]);
+  expect(fallback).toEqual([]);
+});
