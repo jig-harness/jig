@@ -574,12 +574,38 @@ describe("restoring a line the base branch deleted", () => {
     const main = RESTORED_MAIN.replace('name: "service"', 'name: "gateway"');
     mergeRestoredDeletions(RESTORED_BASE, RESTORED_OURS, main);
     s.git("config", "diff.interHunkContext", "10");
+    s.git("config", "color.diff", "always");
     s.write(
       "src/config.ts",
       RESTORED_INSIDE.replace('name: "service"', 'name: "gateway"'),
     );
     s.git("add", "src/config.ts");
     ok(record("src/config.ts", "combined"), 0);
+    const r = check();
+    ok(r, 1);
+    expect(r.stdout).toContain(
+      'PROBLEM src/config.ts: theirs deleted, ours line 4 restored: "legacyFallback: true,"',
+    );
+  });
+
+  it("counts an identical insertion on both sides only once", () => {
+    const tail = "\nexport const limits = {\n";
+    const shared = `${tail}  legacyFallback: true,\n};\n`;
+    mergeRestoredDeletions(
+      `${RESTORED_BASE}${tail}};\n`,
+      RESTORED_OURS + shared,
+      RESTORED_MAIN + shared,
+    );
+    s.write("src/config.ts", RESTORED_COMBINED + shared);
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    ok(check(), 0);
+
+    s.write(
+      "src/config.ts",
+      RESTORED_INSIDE.replace("  legacyRetry: true,\n", "") + shared,
+    );
+    s.git("add", "src/config.ts");
     const r = check();
     ok(r, 1);
     expect(r.stdout).toContain(
