@@ -31,6 +31,7 @@ import {
 import { gcGit as git, gitEnvironment, refStore } from "../git.ts";
 import type { WorktreeRequest } from "./worktree-evidence.ts";
 import { unlessVanished } from "../vanished.ts";
+import { possiblyIdleShells } from "./worktree-idle-shell.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -394,8 +395,14 @@ export async function requestsForCommit(
   return ok(matched);
 }
 
-/** What the holder check made of one `lsof` run: a finding, or why it cannot say. */
-export type HolderReading = { held: boolean } | { held: null; unknown: string };
+/**
+ * What the holder check made of one `lsof` run: a finding, or why it cannot say.
+ * `shells` names the holders when all are Orca login shells that may be idle;
+ * they still hold the worktree.
+ */
+export type HolderReading =
+  | { held: boolean; shells?: string[] }
+  | { held: null; unknown: string };
 
 /**
  * Reads one `lsof +D` run over the worktree. `lsof` exits 1 whenever it
@@ -463,7 +470,9 @@ const cwdProbe: AsyncProbeRun = async (argv, cwd, timeoutSec = 30) => {
  * Whether a process holds the worktree. `lsof` passes over a process it
  * cannot read, so its "not held" stands only when no container process whose
  * working directory is hidden mounts the worktree, and none is left that
- * cannot be told from one (`setAsideHolder`).
+ * cannot be told from one (`setAsideHolder`). Every listed process is a holder,
+ * an Orca login shell that may be idle included; the reading names such shells
+ * so a person can close them.
  */
 export async function holderOf(
   path: string,
@@ -481,7 +490,11 @@ export async function holderOf(
     return resolved.ok ? resolved.value : null;
   };
   const reading = holderReading(result, resolve, path);
-  if (reading.held !== false) return reading;
+  if (reading.held === true) {
+    const shells = await possiblyIdleShells(result.stdout, seconds);
+    return shells.length === 0 ? reading : { held: true, shells };
+  }
+  if (reading.held === null) return reading;
   const resolved = resolve();
   if (resolved === null)
     return { held: null, unknown: "the worktree path could not be resolved" };
