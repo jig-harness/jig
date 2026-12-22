@@ -1,6 +1,7 @@
 /** Evidence shared by the drive doctor and operator status; diagnostics never mutate a hold. */
 import { scriptCommand } from "./scripts.ts";
 import { shellQuote } from "../../../../../../plugin/shared/drive/cli.ts";
+import type { StopCiHold } from "./state/stop-ci-hold-record.ts";
 
 export interface CiHoldDiagnosis {
   driver: "alive" | "dead" | "unknown";
@@ -18,6 +19,8 @@ export interface CiHoldDiagnosis {
   worktreeReason?: string;
   reason: string;
   recovery: string | null;
+  /** What the stopped drive recorded of the hold it kept, when present: history, never evidence for `recovery`. */
+  kept?: StopCiHold;
 }
 
 export interface CiHoldEvidence
