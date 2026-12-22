@@ -1,10 +1,18 @@
-// Scope: taking over the open pull requests of the authors that the
-// configuration lists, once they need work. The storage decides, with the same
-// checks as for one that a person names. A healthy one stays as it is.
+// Scope: taking over listed authors’ pull requests when they need repair or
+// when a merge needs follow-up. Storage decides from the governed source read.
 import type { HubClock } from "../core/clock.ts";
-import type { GithubRepository } from "../intake/index.ts";
+import type {
+  GithubReader,
+  GithubRepository,
+  SourceRefresher,
+} from "../intake/index.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import { RequestRefusal } from "../server/refusal.ts";
+import { ENDS_PASS } from "../intake/issue-listing.ts";
+import { MERGE_LOOKBACK_MS } from "../storage/merge-author-policy.ts";
+import { pullItem } from "../storage/source-facts.ts";
 import { repoPartition } from "../storage/records.ts";
+import { sourceItemOf } from "../storage/work-id.ts";
 import { RefusedCommand } from "./administration-input.ts";
 import { type IssueSource, repoName } from "./issue-offers.ts";
 import type { TakeOver, TakeOverRequest } from "./take-over.ts";
@@ -21,6 +29,7 @@ const AGAIN_MS = 60_000;
 const MAX_IN_REPAIR = 3;
 /** A pull request that was refused is judged again after this long. */
 const REFUSED_MS = 600_000;
+const MERGE_POLL_MS = 300_000;
 
 /** Whether the Hub reads a pull request whole because of who opened it. */
 export const byListedAuthor =
@@ -39,10 +48,70 @@ export const byListedAuthor =
     );
   };
 
+/** The host requests merge threads before launch. Recheck a newly adopted
+ * merge then, in case the Hub missed a hold label or follow-up marker. */
+export function verifiedFollowupThreads(
+  storage: Pick<RecoveredHubStorage, "adoptedFollowupSource">,
+  refresher: Pick<SourceRefresher, "refresh">,
+  forgeId: string,
+  read: GithubReader["followupThreads"] | undefined,
+): GithubReader["followupThreads"] | undefined {
+  if (!read) return undefined;
+  return async (repositoryId, number, mergeSha, signal) => {
+    const source = () =>
+      storage.adoptedFollowupSource(forgeId, repositoryId, number, mergeSha);
+    const adopted = source();
+    if (adopted) {
+      const { partition, target } = adopted;
+      const refreshed = await refresher.refresh({ partition, target }, signal);
+      if (refreshed.kind !== "refreshed" || source()?.blocked !== false)
+        throw new RequestRefusal("stale-revision");
+    }
+    return read(repositoryId, number, mergeSha, signal);
+  };
+}
+
+async function managedBase(
+  { reader }: IssueSource,
+  repository: GithubRepository,
+  signal: AbortSignal,
+) {
+  const known =
+    repository.baseBranch ?? reader.knownBase?.(repository)?.baseBranch;
+  if (known !== undefined) return known;
+  const result = await reader.base(repository, signal);
+  return result.ok ? result.value.baseBranch : undefined;
+}
+
+async function readLinkedIssue(
+  { forgeId, refresher }: IssueSource,
+  repositoryId: string,
+  number: number,
+  issue: string,
+  signal: AbortSignal,
+) {
+  if (issue === `issue:${forgeId}:${repositoryId}:${number}`) return true;
+  const linked = sourceItemOf(issue);
+  if (!linked) return false;
+  const result = await refresher.refresh(
+    { partition: linked.partition, target: linked.item },
+    signal,
+  );
+  return result.kind === "refreshed";
+}
+
 export interface AdoptionOptions {
   readonly storage: Pick<
     RecoveredHubStorage,
-    "decisions" | "pullsInRepair" | "pullsToAdopt" | "quarantine"
+    | "decisions"
+    | "pullsInRepair"
+    | "pullsToAdopt"
+    | "quarantine"
+    | "configureMergeAuthors"
+    | "mergeAuthors"
+    | "mergedPullsToAdopt"
+    | "adoptMergedPull"
+    | "listedMergeNeedsRead"
   >;
   readonly clock: Pick<HubClock, "wallMs" | "sleep">;
   readonly source: IssueSource | undefined;
@@ -61,6 +130,137 @@ export function createAdoptions({
   onAnswer,
 }: Omit<AdoptionOptions, "onDefect">) {
   const refusals = new Map<string, { code: string; againAtMs: number }>();
+  const scans = new Map<string, { cursor: string | null; dueAtMs: number }>();
+  let configured = false;
+
+  async function configure() {
+    if (configured) return;
+    const authors = new Map<string, readonly string[]>();
+    for (const repository of source?.repositories ?? []) {
+      if (source && repository.takeOverAuthors?.length)
+        authors.set(
+          repoPartition(source.forgeId, repository.repositoryId),
+          repository.takeOverAuthors,
+        );
+    }
+    const result = await storage.configureMergeAuthors(authors);
+    if (!result.ok)
+      throw new RefusedCommand(
+        result.code,
+        "Cannot record the configured authors",
+      );
+    configured = true;
+  }
+
+  async function readListedMerges(
+    { forgeId, refresher }: IssueSource,
+    repositoryId: string,
+    pulls: readonly { readonly number: number; readonly updatedAtMs: number }[],
+    signal: AbortSignal,
+  ): Promise<number | null | undefined> {
+    const partition = repoPartition(forgeId, repositoryId);
+    for (const { number, updatedAtMs } of pulls) {
+      if (signal.aborted) return null;
+      if (
+        !storage.listedMergeNeedsRead(
+          forgeId,
+          repositoryId,
+          number,
+          updatedAtMs,
+        )
+      )
+        continue;
+      const result = await refresher.refresh(
+        { partition, target: pullItem(number) },
+        signal,
+      );
+      if (result.kind === "refused") return null;
+      if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
+        return result.holdUntilAtMs;
+    }
+    return undefined;
+  }
+
+  async function discoverMerges(
+    source: IssueSource,
+    repository: GithubRepository,
+    signal: AbortSignal,
+  ) {
+    const { forgeId, reader } = source;
+    const { repositoryId } = repository;
+    const partition = repoPartition(forgeId, repositoryId);
+    const now = clock.wallMs();
+    const enabled = storage.mergeAuthors(partition);
+    const since = Math.max(
+      now - MERGE_LOOKBACK_MS,
+      Math.min(...Object.values(enabled)),
+    );
+    const scan = scans.get(partition);
+    if ((scan && scan.dueAtMs > now) || !reader.mergedPulls) return;
+    const cursor = scan?.cursor ?? null;
+    const schedule = (next: string | null, dueAtMs: number) =>
+      scans.set(partition, { cursor: next, dueAtMs });
+    schedule(cursor, now + MERGE_POLL_MS);
+    const page = await reader.mergedPulls(
+      repositoryId,
+      cursor,
+      since,
+      enabled,
+      signal,
+    );
+    if (!page.ok) {
+      // If the source retired this cursor, begin again at the newest page.
+      schedule(
+        null,
+        Math.max(now + MERGE_POLL_MS, page.failure.holdUntilAtMs ?? 0),
+      );
+      return;
+    }
+    const hold = await readListedMerges(
+      source,
+      repositoryId,
+      page.value.pulls,
+      signal,
+    );
+    if (hold !== undefined) {
+      schedule(cursor, Math.max(now + MERGE_POLL_MS, hold ?? 0));
+      return;
+    }
+    schedule(
+      page.value.next,
+      now + (page.value.next === null ? MERGE_POLL_MS : AGAIN_MS),
+    );
+  }
+
+  async function adoptMerges(
+    source: IssueSource,
+    repository: GithubRepository,
+    signal: AbortSignal,
+  ) {
+    await discoverMerges(source, repository, signal);
+    const { forgeId } = source;
+    const { repositoryId } = repository;
+    const candidates = storage.mergedPullsToAdopt(forgeId, repositoryId);
+    if (!candidates.length || signal.aborted) return;
+    const baseBranch = await managedBase(source, repository, signal);
+    if (baseBranch === undefined) return;
+    const repo = repoName(repository);
+    for (const { number, issue } of candidates) {
+      if (signal.aborted) return;
+      if (!(await readLinkedIssue(source, repositoryId, number, issue, signal)))
+        continue;
+      const result = await storage.adoptMergedPull({
+        forgeId,
+        repositoryId,
+        repo,
+        number,
+        baseBranch,
+        checkedIssue: issue,
+      });
+      if (result.ok && result.changed)
+        onAnswer(`pull:${forgeId}:${repositoryId}:${number}`);
+    }
+  }
 
   /** The pull requests to take over now. One that no longer needs it leaves
    * its refusal behind. */
@@ -107,9 +307,10 @@ export function createAdoptions({
     }
   }
 
-  return async (stopping: AbortSignal): Promise<void> => {
-    if (!source || storage.quarantine().active) return;
-    const { forgeId, repositories } = source;
+  async function adoptRepairs(
+    { forgeId, repositories }: IssueSource,
+    stopping: AbortSignal,
+  ) {
     const inRepair = repositories.map(({ repositoryId }) =>
       storage.pullsInRepair(forgeId, repositoryId),
     );
@@ -126,16 +327,24 @@ export function createAdoptions({
         await adopt(workId, request, stopping);
       }
     }
+  }
+
+  return async (stopping: AbortSignal): Promise<void> => {
+    await configure();
+    if (!source || storage.quarantine().active) return;
+    await adoptRepairs(source, stopping);
+    for (const repository of source.repositories)
+      if (!stopping.aborted && repository.takeOverAuthors?.length)
+        await adoptMerges(source, repository, stopping);
   };
 }
 
 /** Take over what needs work until the program stops. */
-export function startAdoptions(
-  options: AdoptionOptions,
-): AsyncDisposable | undefined {
+export function startAdoptions(options: AdoptionOptions): AsyncDisposable {
   const { storage, clock, source, onDefect } = options;
-  if (!source?.repositories.some((one) => one.takeOverAuthors?.length))
-    return undefined;
+  const hasAuthors = source?.repositories.some(
+    (one) => one.takeOverAuthors?.length,
+  );
   const stopping = new AbortController();
   const { signal } = stopping;
   const look = createAdoptions(options);
@@ -148,7 +357,12 @@ export function startAdoptions(
       if (decisions !== seen || dueAtMs <= clock.wallMs()) {
         seen = decisions;
         dueAtMs = clock.wallMs() + AGAIN_MS;
-        await look(signal).catch(onDefect);
+        try {
+          await look(signal);
+          if (!hasAuthors) return;
+        } catch {
+          onDefect();
+        }
       }
       await clock.sleep(LOOK_MS, signal);
     }

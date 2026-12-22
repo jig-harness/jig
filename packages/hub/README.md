@@ -1604,9 +1604,17 @@ Nobody is listed until you do that. An app's login ends in `[bot]`; a person
 with the same name does not count as the app. The Hub reads the open pull
 requests of these authors as it reads its own, and takes one over once a repair
 round would be due: a conflict, a failed required check, a change request or an
-open review thread. Until then it records nothing, and a person merges it
-without a follow-up. From then on it stays with the Hub, also after you remove
-the login.
+open review thread. Once the Hub takes a pull request over, it stays with the
+Hub, also after you remove the login.
+
+The Hub also follows up a listed author's merge when it never needed repair.
+On startup and periodically, it looks for merges it may have missed in the
+last seven days. Only merges after the Hub first recorded the author as enabled
+qualify. On upgrade, the first startup with this behavior establishes the date
+for authors already listed. Removing an author and restarting the Hub ends that
+period of eligibility. The pull request and its issue can each hold or stop
+the follow-up. An earlier follow-up marker on the pull request also keeps it
+from being offered again.
 
 The Hub reads the pull request once more before it takes it over, and the checks
 are those of the command. The log says `hub.pull-taken-over`, or
@@ -1619,8 +1627,9 @@ held pull request alone.
 
 At most three are repaired at once, the oldest first. While three pull requests
 that were taken over, in all repositories together, are under repair, the Hub
-adds none of these authors. One is under repair from its first round until the
-checks of its head are over and nothing asks for another round. It keeps its
+takes over no more open pull requests from these authors. A pull request is
+under repair from its first round until the checks of its head are over and
+nothing asks for another round. It keeps its
 place while a round waits for your approval, and while the Hub has no recent
 read of it. A held one gives up its place once its attempt has ended, and so
 does one that used up its rounds. Those you name with the command are taken over
@@ -2265,8 +2274,8 @@ the Hub reads only the other.
   The branch must exist and must be outside the namespace used for attempt
   branches.
 - **`takeOverAuthors`** is optional on each entry in `github.repositories`. It
-  lists up to 50 logins whose open pull requests the Hub
-  [takes over once they need work](#take-over-what-listed-authors-open).
+  lists up to 50 logins whose pull requests the Hub
+  [takes over for repairs or follow-ups](#take-over-what-listed-authors-open).
 - **`pickupLabel`** is optional in `github` and in `linear`. An open issue with
   this label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.

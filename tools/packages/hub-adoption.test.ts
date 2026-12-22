@@ -1,14 +1,28 @@
-// Scope: the pull requests of the authors that the configuration lists: the Hub
-// takes one over only once it needs work, and leaves every other one alone.
+// Configured authors get repair rounds when needed and follow-up after merge.
+import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import assert from "node:assert/strict";
-import { createAdoptions } from "../../packages/hub/src/program/adoptions.ts";
+import {
+  createAdoptions,
+  verifiedFollowupThreads,
+} from "../../packages/hub/src/program/adoptions.ts";
 import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
-import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
-import { list, person, PULL, pullAnswer } from "./hub-read-fixture.ts";
+import { FORGE, OWNER_ID, REPO_ID } from "./hub-intake-fixture.ts";
+import {
+  issueAnswer,
+  list,
+  person,
+  PULL,
+  pullAnswer,
+  pullsAnswer,
+  success,
+} from "./hub-read-fixture.ts";
 import {
   ISSUE_WORK,
   ledger,
+  MERGE,
   merged,
   openTakeover,
   PULL_WORK,
@@ -31,18 +45,26 @@ async function openAdoption(takeOverAuthors: readonly string[] = AUTHORS) {
     sleep: () => Promise.resolve("elapsed" as const),
   };
   const { source } = on;
-  const storage = on.store();
-  const look = createAdoptions({
-    storage,
-    clock,
-    source,
-    takeOver: createTakeOver({ storage, clock, source }),
-    onAnswer: (workId, refused) =>
-      told.push(`${workId} ${refused?.code ?? "taken"}`),
-  });
+  on.reads.answer("JigMergedPulls", () => pullsAnswer([]));
+  function adoptions() {
+    const storage = on.store();
+    return createAdoptions({
+      storage,
+      clock,
+      source,
+      takeOver: createTakeOver({ storage, clock, source }),
+      onAnswer: (workId, refused) =>
+        told.push(`${workId} ${refused?.code ?? "taken"}`),
+    });
+  }
+  let look = adoptions();
   return Object.assign(on, {
     told,
     look: () => look(never),
+    async restart() {
+      await on.hub.restart();
+      look = adoptions();
+    },
     /** The first read shows who opened it, and the next one reads it whole. */
     async sees(shown: Shown) {
       on.reads.answer("JigPull", () => pullAnswer({ ...shown.more }));
@@ -81,14 +103,258 @@ test("a bot's healthy pull request waits for a person, and a red one gets rounds
   expect(on.followups()).toEqual([PULL_WORK]);
 });
 
-test("a healthy pull request that a person merges gets no follow-up", async () => {
+function botMerge(mergedAt: string) {
+  return {
+    ...BOT,
+    ...merged,
+    mergedAt,
+    mergeCommit: {
+      ...merged.mergeCommit,
+      parents: list([{ oid: "d".repeat(40) }]),
+    },
+  };
+}
+
+test("a healthy pull request gets one follow-up when it merges", async () => {
   await using on = await openAdoption();
   await on.sees({ more: BOT });
-  await on.read({ more: { ...BOT, ...merged } });
+  const merge = botMerge(on.at(1));
+  await on.read({ more: merge });
   await on.look();
+  expect(on.followups()).toEqual([PULL_WORK]);
+  expect(on.rounds()).toEqual([]);
+  expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
+  await on.look();
+  expect(await on.offer("offerFollowup")).toMatchObject({
+    code: "already-offered",
+  });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  expect(await on.complete(lease)).toMatchObject({ ok: true });
+  await on.look();
+  expect(on.followups()).toEqual([]);
+});
+
+const closesIssue = list([{ number: 12, repository: { databaseId: REPO_ID } }]);
+
+test("the merged listing recovers a delivery that was missed while the Hub was down", async () => {
+  await using on = await openAdoption();
+  await on.look();
+  const more = { ...botMerge(on.at(60)), updatedAt: on.at(60) };
+  on.scratch.advance(3_600_000);
+  await on.restart();
+  on.reads.answer("JigMergedPulls", () =>
+    success({
+      repository: {
+        databaseId: REPO_ID,
+        owner: { databaseId: OWNER_ID },
+        pullRequests: list([{ number: 7, ...more }]),
+      },
+    }),
+  );
+  on.reads.answer("JigPull", () => pullAnswer(more));
+  show(on.reads, { more });
+  expect(on.isTaken()).toBe(false);
+  await on.look();
+  expect(on.followups()).toEqual([PULL_WORK]);
+  expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  expect(await on.complete(lease)).toMatchObject({ ok: true });
+  on.scratch.advance(300_000);
+  await on.look();
+  expect(on.followups()).toEqual([]);
+});
+
+test.each([
+  ["before the author was enabled", -1],
+  ["outside the discovery window", 1],
+] as const)("a merge %s is skipped", async (_, seconds) => {
+  await using on = await openAdoption();
+  await on.look();
+  const more = botMerge(on.at(seconds));
+  on.scratch.advance(seconds > 0 ? 8 * 86_400_000 : 3_600_000);
+  await on.sees({ more });
   expect(on.isTaken()).toBe(false);
   expect(on.followups()).toEqual([]);
 });
+
+test.each([
+  ["closed without a merge", { ...BOT, state: "CLOSED" }],
+  ["a merge by an unlisted author", { author: person(502) }],
+  [
+    "a merge by a person whose login matches the app",
+    { author: person(9, "dependency-bot") },
+  ],
+] as const)("%s is skipped", async (_, change) => {
+  await using on = await openAdoption();
+  await on.look();
+  await on.sees({ more: { ...botMerge(on.at(1)), ...change } });
+  expect(on.isTaken()).toBe(false);
+  expect(on.followups()).toEqual([]);
+});
+
+const REPORTED = `Settled.\n\n<!-- jig:followup ${"a".repeat(32)} -->`;
+
+test.each(["<!-- jig-dispatch-followup -->", REPORTED])(
+  "a recorded follow-up keeps an adopted merge out of offers (%s)",
+  async (marker) => {
+    await using on = await openAdoption();
+    await on.look();
+    const more = botMerge(on.at(1));
+    await on.sees({ more, comments: [marker] });
+    expect(on.isTaken()).toBe(true);
+    expect(on.followups()).toEqual([]);
+    expect(await on.offer("offerFollowup")).toMatchObject({
+      code: "stale-evidence",
+    });
+  },
+);
+
+test("the Hub can retry a follow-up after reconciling its own report on the pull request", async () => {
+  await using on = await openAdoption();
+  await on.look();
+  const more = botMerge(on.at(1));
+  await on.sees({ more });
+  expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  expect(await on.end(lease)).toMatchObject({ ok: true });
+  await on.read({ more, comments: [REPORTED] });
+  expect(on.followups()).toEqual([]);
+
+  // Seed the durable evidence a publisher reconciliation would leave.
+  using db = new Database(on.hub.config.databasePath);
+  const nowMs = on.scratch.clock.now();
+  const target = {
+    sourceInstanceId: FORGE,
+    itemId: "7",
+    action: "comment",
+    bodyDigest: digestBytes(new TextEncoder().encode(REPORTED)),
+    bindingAuthorityGeneration: 1,
+  };
+  db.run(
+    `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,
+        effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+      VALUES ('work',?,?,?,?,'tracker.write',?,?,?,'confirmed-applied','{}',?)`,
+    [
+      "d".repeat(32),
+      lease.workId,
+      lease.attempt,
+      "e".repeat(32),
+      JSON.stringify(target),
+      `sha256:${"f".repeat(64)}`,
+      nowMs + 1_000,
+      nowMs,
+    ],
+  );
+  expect(on.followups()).toEqual([PULL_WORK]);
+});
+
+test("a pull request hold label blocks offering and a new label stops its lease", async () => {
+  await using on = await openAdoption();
+  await on.look();
+  const more = botMerge(on.at(1));
+  await on.sees({ more, labels: ["jig:hold"] });
+  expect(on.followups()).toEqual([]);
+  await on.read({ more });
+  expect(on.followups()).toEqual([PULL_WORK]);
+  expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  // The host's pre-launch read finds the new hold without a delivery.
+  show(on.reads, { more, labels: ["jig:hold"] });
+  const readThreads = verifiedFollowupThreads(
+    on.store(),
+    on.source.refresher,
+    FORGE,
+    async () => undefined,
+  );
+  assert(readThreads);
+  await expect(
+    readThreads(String(REPO_ID), 7, MERGE, never),
+  ).rejects.toMatchObject({
+    failure: { code: "stale-revision" },
+  });
+  expect(await on.renew(lease)).toMatchObject({
+    status: "work-stopped",
+    stopReason: "hold",
+  });
+  const nowMs = on.scratch.clock.now();
+  const launch = {
+    workId: lease.workId,
+    attempt: lease.attempt,
+    effectKind: "launch",
+    target: {
+      workflow: "followup.execute",
+      model: "local",
+      workspaceDigest: `sha256:${"e".repeat(64)}`,
+      bindingAuthorityGeneration: 1,
+    },
+  } as const;
+  expect(
+    await on.store().reserveEffect({
+      ...on.host(),
+      ...launch,
+      id: "reserve-followup",
+      reservationId: "d".repeat(32),
+      leaseId: lease.leaseId,
+      authorityGeneration: 1,
+      expectedEvidenceRevision: lease.evidenceRevision,
+      nowMs,
+      evidenceDeadlineAtMs: nowMs + 30_000,
+      effectDigest: effectDigest(launch),
+    }),
+  ).toMatchObject({ code: "stale-evidence" });
+});
+
+test("the issue's hold label is read before the first offer of an adopted merge", async () => {
+  await using on = await openAdoption();
+  await on.look();
+  on.reads.answer("JigIssue", () =>
+    issueAnswer({ labels: list([{ name: "jig:hold" }]) }),
+  );
+  const more = { ...botMerge(on.at(1)), closingIssuesReferences: closesIssue };
+  await on.sees({ more });
+  expect(on.isTaken()).toBe(true);
+  expect(on.followups()).toEqual([]);
+  on.reads.answer("JigIssue", () => issueAnswer());
+  await on.seedIssue();
+  expect(on.followups()).toEqual([PULL_WORK]);
+});
+
+test.each([
+  ["hold", PULL_WORK],
+  ["stop", PULL_WORK],
+  ["hold", ISSUE_WORK],
+  ["stop", ISSUE_WORK],
+] as const)(
+  "a %s on %s keeps a merge out of follow-up offers",
+  async (action, target) => {
+    await using on = await openAdoption();
+    await on.look();
+    await on.seedIssue();
+    const more = {
+      ...botMerge(on.at(1)),
+      closingIssuesReferences: closesIssue,
+    };
+    const record = () =>
+      on.store().recordWorkControl({
+        requestId: "control-merge",
+        target,
+        action,
+        actor: "operator",
+        revision: 1,
+      });
+    await on.sees({ more });
+    expect(on.followups()).toEqual([PULL_WORK]);
+    expect(await record()).toMatchObject({ ok: true });
+    expect(on.followups()).toEqual([]);
+    expect(await on.offer("offerFollowup")).toMatchObject({
+      code: "stale-evidence",
+    });
+  },
+);
 
 test.each([
   ["somebody else's", { author: person(502) }, AUTHORS, []],

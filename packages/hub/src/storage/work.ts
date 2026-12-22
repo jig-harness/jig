@@ -30,10 +30,14 @@ import {
 import { blockingControls } from "./controls-in-force.ts";
 import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
-import { type Followup, followupStands, issueControls } from "./followup.ts";
+import {
+  adoptedMergeStands,
+  type Followup,
+  followupControls,
+  followupStands,
+} from "./followup.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
-import { pullRepositoryId, repoHoldLabels } from "./repo-hold-labels.ts";
 import { retrySlotObstacle } from "./retry.ts";
 import { type HeldSources, offeredSources } from "./source-bindings.ts";
 import {
@@ -587,6 +591,7 @@ export function currentAttemptEvidence(
   attempt: number,
   expectedRevision: number,
   nowMs?: number,
+  launching = false,
 ): "current" | "stale" | "unread" {
   const record = first<{ payload: string; target: string }>(
     tx,
@@ -607,12 +612,8 @@ export function currentAttemptEvidence(
       ? "current"
       : "stale";
   if (followup)
-    return issueControls(
-      tx,
-      followup,
-      nowMs,
-      repoHoldLabels(tx, pullRepositoryId(workId)),
-    ).length
+    return followupControls(tx, workId, followup, nowMs).length ||
+      (launching && !adoptedMergeStands(tx, workId, followup.mergeSha))
       ? "stale"
       : "current";
   const claimed = appliedClaimFields(tx, workId, attempt);

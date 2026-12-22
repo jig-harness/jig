@@ -21,10 +21,7 @@ import {
 } from "./github-pull-batch.ts";
 import { object } from "../server/wire.ts";
 import { repoPartition, trackerPartition } from "../storage/records.ts";
-import type {
-  CoverageGapReason,
-  InventoryScope,
-} from "../storage/source-model.ts";
+import type { CoverageGapReason } from "../storage/source-model.ts";
 import {
   commitFacts,
   type GithubContext,
@@ -44,6 +41,7 @@ import {
   prioritiesRef,
 } from "./github-priorities-record.ts";
 import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
+import { configuredMerge, listMergedPulls } from "./github-merged-pulls.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
 import { readRepositoryIcon } from "./github-repo-icon.ts";
 import {
@@ -61,14 +59,10 @@ import {
 import {
   COMMIT_QUERY,
   ISSUE_QUERY,
-  ISSUES_QUERY,
   OPEN_ISSUES_QUERY,
-  OPEN_PULLS_QUERY,
   PULL_QUERY,
   PULL_COMPARISON_QUERY,
   PULL_READINESS_QUERY,
-  PULLS_QUERY,
-  REPAIR_ISSUES_QUERY,
 } from "./github-queries.ts";
 import {
   againstBaseTip,
@@ -97,7 +91,6 @@ import {
   withoutFailed,
 } from "./graphql.ts";
 import {
-  type InventoryAnswer,
   type PageReader,
   type PageRequest,
   type ReadOutcome,
@@ -113,6 +106,7 @@ import {
   scopeNamespace,
   targetNamespace,
 } from "./targets.ts";
+import { listItems } from "./github-inventory.ts";
 import { commitSha, itemNumber, type Json, stableId } from "./values.ts";
 
 export type {
@@ -488,6 +482,9 @@ async function withChangedFiles(
   });
 }
 
+const mayHaveEarlierFollowup = (session: Session, number: number, pull: Json) =>
+  session.isTakenOver(number) || configuredMerge(pull, session.repository);
+
 async function finishPull(
   session: Session,
   number: number,
@@ -502,7 +499,7 @@ async function finishPull(
   // A pull's policy is its own base branch's merge policy: the repository's
   // hold labels come only from reads of the managed base branch.
   let readiness = answer.value.pullReadiness;
-  if (readiness && session.isTakenOver(number)) {
+  if (readiness && mayHaveEarlierFollowup(session, number, found.item)) {
     const line = await readEarlierLine(
       session.pages,
       address(session.repository),
@@ -672,68 +669,45 @@ function checksOf(commit: Json): readonly unknown[] | undefined {
   return contexts.complete ? contexts.values : undefined;
 }
 
+/** Start an unknown pull with the ordinary read. A listed author's merge
+ * needs the governed comments and merge facts used for a follow-up. */
+async function readDiscoveredPull(session: Session, number: number) {
+  const first = await seek(
+    session,
+    {
+      operation: "JigPull",
+      query: PULL_QUERY,
+      variables: { number, threads: null, history: null },
+    },
+    { field: "pullRequest", id: "number", value: number },
+  );
+  return first.ok &&
+    first.value.kind === "item" &&
+    configuredMerge(first.value.item, session.repository)
+    ? readPull(session, number, true)
+    : readPull(session, number, false, first);
+}
+
 async function readTarget(
   session: Session,
   parsed: ParsedTarget,
   isManaged: (repository: GithubRepository, number: number) => boolean,
 ): Promise<ReadOutcome<TargetAnswer>> {
   switch (parsed.kind) {
-    case "pull":
-      return await readPull(
-        session,
-        parsed.prNumber,
-        session.isTakenOver(parsed.prNumber) ||
-          isManaged(session.repository, parsed.prNumber),
-      );
+    case "pull": {
+      const { prNumber } = parsed;
+      const managed =
+        session.isTakenOver(prNumber) ||
+        isManaged(session.repository, prNumber);
+      return !managed && session.repository.takeOverAuthors?.length
+        ? readDiscoveredPull(session, prNumber)
+        : readPull(session, prNumber, managed);
+    }
     case "commit":
       return await readCommit(session, parsed.headSha);
     case "issue":
       return await readIssue(session, Number(parsed.itemId));
   }
-}
-
-const LISTS = {
-  pulls: { operation: "JigPulls", query: PULLS_QUERY, field: "pullRequests" },
-  issues: { operation: "JigIssues", query: ISSUES_QUERY, field: "issues" },
-} as const;
-
-const OPEN_LISTS = {
-  pulls: {
-    operation: "JigOpenPulls",
-    query: OPEN_PULLS_QUERY,
-    field: "pullRequests",
-  },
-  issues: {
-    operation: "JigRepairIssues",
-    query: REPAIR_ISSUES_QUERY,
-    field: "issues",
-  },
-} as const;
-
-async function listItems(
-  { pages, repository }: Session,
-  kind: InventoryScope["kind"],
-  cursor: string | null,
-  openOnly = false,
-): Promise<ReadOutcome<InventoryAnswer>> {
-  const { operation, query, field } = (openOnly ? OPEN_LISTS : LISTS)[kind];
-  const variables = { ...address(repository), cursor };
-  const answer = await pages.page({ operation, query, variables });
-  if (!answer.ok) return answer;
-  const enclosing = visible(answer.value, repository);
-  if (!enclosing) return unread("not-visible");
-  const list = enclosing[field];
-  const next = nextCursor(list);
-  const numbers = nodesOf(list)?.map((node) =>
-    itemNumber(object(node)?.number),
-  );
-  // A member this answer hides could be any item, so the page is not whole.
-  const whole =
-    answerErrors(answer.value).length === 0 && !numbers?.includes(undefined);
-  const { authorityGeneration } = answer.value;
-  return whole && numbers && next !== undefined
-    ? ok({ authorityGeneration, presentIds: numbers.map(String), next })
-    : unread("incomplete-read");
 }
 
 async function listOpenIssues(
@@ -874,6 +848,19 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const priorities = createPrioritiesCache();
 
   return {
+    async mergedPulls(repositoryId, cursor, since, enabled, signal) {
+      const repository = byId.get(repositoryId);
+      return repository
+        ? await listMergedPulls(
+            open(repository, signal).pages,
+            repository,
+            cursor,
+            since,
+            enabled,
+            visible,
+          )
+        : unread("outside-scope");
+    },
     async followupThreads(repositoryId, number, mergeSha, signal) {
       const repository = byId.get(repositoryId);
       if (!repository) return undefined;
@@ -989,6 +976,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
             scope.kind,
             cursor,
             openOnly,
+            visible,
           )
         : unread("outside-scope");
     },

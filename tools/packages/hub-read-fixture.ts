@@ -124,7 +124,9 @@ export async function openReads(
   const github = createGithubReader({
     ...source,
     forgeId,
-    repositories: [REPOSITORY],
+    repositories: [
+      { ...REPOSITORY, ...(takeOverAuthors ? { takeOverAuthors } : {}) },
+    ],
     onHubMark: async (mark) => void marks.push(mark),
     ...(options.storage
       ? {

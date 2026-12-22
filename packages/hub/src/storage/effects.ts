@@ -218,14 +218,13 @@ function readyAttempt(
     number,
     expectedEvidenceRevision,
     nowMs,
+    isLaunchTarget(target),
   );
   const finished = publishesChange(target) && attempt.proposal !== null;
   const evidence = finished ? resultEvidence(strict) : strict;
-  if (evidence !== "current")
-    return conflict(
-      evidence === "unread" ? "evidence-unread" : "stale-evidence",
-    );
-  return { ok: true, attempt } as const;
+  return evidence === "current"
+    ? ({ ok: true, attempt } as const)
+    : conflict(evidence === "unread" ? "evidence-unread" : "stale-evidence");
 }
 
 /** The one push of a change, and the draft that shows it. */

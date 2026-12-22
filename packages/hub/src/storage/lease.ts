@@ -13,12 +13,8 @@ import {
 } from "./connection.ts";
 import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
 import { grantContinues } from "./enrollment-records.ts";
-import { followupOfAttempt, issueControls } from "./followup.ts";
-import {
-  pullRepositoryId,
-  recordSourceIneligible,
-  repoHoldLabels,
-} from "./repo-hold-labels.ts";
+import { followupControls, followupOfAttempt } from "./followup.ts";
+import { recordSourceIneligible } from "./repo-hold-labels.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type CheckedHost, decidedNow, quarantined } from "./records.ts";
 import {
@@ -143,14 +139,7 @@ function leaseControls(
   const followup = followupOfAttempt(tx, workId, attempt);
   return [
     ...blockingControls(tx, workId, lease.target, nowMs),
-    ...(followup
-      ? issueControls(
-          tx,
-          followup,
-          nowMs,
-          repoHoldLabels(tx, pullRepositoryId(workId)),
-        )
-      : []),
+    ...(followup ? followupControls(tx, workId, followup, nowMs) : []),
   ];
 }
 

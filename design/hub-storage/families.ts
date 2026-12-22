@@ -95,6 +95,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-03"],
     readers: ["OP-HOST-01", "OP-HOST-04", "OP-VIEW-02", "OP-VIEW-03"],
   },
+  "merge-author-policy": {
+    name: "merge-author-policy",
+    entity: "The configured authors of all repositories, in the work partition",
+    binding: "The setting itself",
+    body: "Each enabled login and when its current period of eligibility began",
+    bodyFields: ["enabled"],
+    writers: [],
+    readers: [],
+  },
   "pull-takeover": {
     name: "pull-takeover",
     entity: "Pull that an owner handed over, in its repository partition",

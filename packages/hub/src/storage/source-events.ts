@@ -24,6 +24,7 @@ export type SourceEventFamily =
   | "pull-readiness"
   | "pull-settlement"
   | "pull-takeover"
+  | "merge-author-policy"
   | "owner-priorities"
   | "link"
   | "inventory-scan"

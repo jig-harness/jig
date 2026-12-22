@@ -59,7 +59,8 @@ export interface IssueSource {
     | "knownPriorities"
     | "holdLabels"
     | "holdLabelsObservedAtMs"
-  >;
+  > &
+    Partial<Pick<GithubReader, "mergedPulls">>;
   /** An open issue with this label is offered without a command. */
   readonly pickupLabel?: string | undefined;
   /** Mapped Linear teams that offer work into the configured repositories. */

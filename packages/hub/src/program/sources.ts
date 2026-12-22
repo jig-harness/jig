@@ -85,7 +85,7 @@ import {
   repoPartition,
   type SourceTarget,
 } from "../storage/index.ts";
-import { byListedAuthor } from "./adoptions.ts";
+import { byListedAuthor, verifiedFollowupThreads } from "./adoptions.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
@@ -829,7 +829,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       nowMs,
     }),
     repoIcons,
-    followupThreads: githubReader?.followupThreads,
+    followupThreads: verifiedFollowupThreads(
+      storage,
+      refresher,
+      GITHUB_FORGE,
+      githubReader?.followupThreads,
+    ),
     ...(github === undefined
       ? {}
       : {

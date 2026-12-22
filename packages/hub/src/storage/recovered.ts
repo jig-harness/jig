@@ -87,6 +87,7 @@ import { followupOfferOperations } from "./followup-offers.ts";
 import { offerOperations } from "./offers.ts";
 import { outboundOperations } from "./outbound.ts";
 import { roundOfferOperations } from "./round-offers.ts";
+import { mergeAuthorPolicyOperations } from "./merge-author-policy.ts";
 import { takeOverOperations } from "./take-over-pull.ts";
 import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
@@ -553,7 +554,10 @@ export async function recoverHubStorage(
         roundOfferOperations(writer.mutate, read, now, held),
         Object.assign(
           followupOfferOperations(writer.mutate, read, now, held),
-          takeOverOperations(writer.mutate, read, now, held),
+          Object.assign(
+            takeOverOperations(writer.mutate, read, now, held),
+            mergeAuthorPolicyOperations(writer.mutate, read, now),
+          ),
           ownerPrioritiesOperations(writer.mutate, read, now),
           priorityFactOperations(read, now),
         ),
