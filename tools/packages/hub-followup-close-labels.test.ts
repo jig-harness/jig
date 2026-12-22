@@ -38,8 +38,13 @@ const OVERLAPPING = `issue_tracker:
 type Takeover = Awaited<ReturnType<typeof openTakeover>>;
 
 /** A Hub whose host claimed the follow-up of a merge that closes #12, and what
- * the Hub answers to that host's closes. `policy` is the managed branch's. */
-async function claimedFollowup(on: Takeover, policy: { text: string }) {
+ * the Hub answers to that host's closes. `policy` is the managed branch's, and
+ * `asks` what the host says in its feed beside taking over pull requests. */
+async function claimedFollowup(
+  on: Takeover,
+  policy: { text: string },
+  asks: { readonly followupPickupLabel?: true } = { followupPickupLabel: true },
+) {
   on.reads.answer("JigBase", () => {
     const base = baseAnswer();
     assert(base.kind === "success");
@@ -86,7 +91,10 @@ async function claimedFollowup(on: Takeover, policy: { text: string }) {
     },
   });
   const offer = await eventually("the follow-up offer", async () => {
-    const { events } = await on.feed.poll(null, { takenOverPulls: true });
+    const { events } = await on.feed.poll(null, {
+      takenOverPulls: true,
+      ...asks,
+    });
     return events
       .flatMap((event) => (event.kind === "work.offered" ? [event] : []))
       .find(({ payload }) => payload.workId === taken.workId)?.payload;
@@ -264,6 +272,24 @@ ci:
     ok: false,
     code: "effect-forbidden",
   });
+});
+
+test("the Hub names its pickup label in a follow-up only to a host that reads it", async () => {
+  for (const asks of [{ followupPickupLabel: true as const }, {}]) {
+    await using on = await openTakeover({
+      forgeId: "github.com",
+      pickupLabel: PICKUP,
+    });
+    const { offer } = await claimedFollowup(on, { text: OVERLAPPING }, asks);
+    const { target } = offer;
+    assert(target.targetKind === "followup");
+    // An older host refuses the whole batch over a field it does not know.
+    expect(target.pickupLabel).toBe(
+      asks.followupPickupLabel ? PICKUP : undefined,
+    );
+    expect("pickupLabel" in target).toBe(asks.followupPickupLabel === true);
+    expect(target).toMatchObject({ prNumber: 7, takenOver: true });
+  }
 });
 
 test("the publisher closes an issue at the Hub and keeps a pickup label that is also a state label", async () => {

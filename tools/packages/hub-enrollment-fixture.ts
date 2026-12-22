@@ -155,6 +155,21 @@ const verifiedHostsOf = (options: {
   dashboardApprovalHosts?: readonly string[];
 }) => options.dashboardApprovalHosts ?? [];
 
+/** What the Hub reads of a repository's GitHub policy, as far as a test gives
+ * it. */
+function githubPolicy({
+  githubParking,
+  githubCloseLabels,
+}: {
+  readonly githubParking?: HubIdentityOptions["githubParking"];
+  readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
+}) {
+  return {
+    ...(githubParking ? { githubParking } : {}),
+    ...(githubCloseLabels ? { githubCloseLabels } : {}),
+  };
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -291,12 +306,7 @@ export async function openHub(
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
       ...(options.forge ? { forge: options.forge } : {}),
-      ...(options.githubParking
-        ? { githubParking: options.githubParking }
-        : {}),
-      ...(options.githubCloseLabels
-        ? { githubCloseLabels: options.githubCloseLabels }
-        : {}),
+      ...githubPolicy(options),
       random,
       rollout: starting.rollout,
       agentQuestions: agentQuestions(),

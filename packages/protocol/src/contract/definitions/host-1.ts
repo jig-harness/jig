@@ -731,6 +731,8 @@ export const hostPart1 = {
           publicationEvents: Type.Optional(Type.Literal(true)),
           // The host takes work on pull requests that Jig did not open.
           takenOverPulls: Type.Optional(Type.Literal(true)),
+          // The host reads `pickupLabel` in a follow-up target.
+          followupPickupLabel: Type.Optional(Type.Literal(true)),
           questions: Type.Optional(Type.Literal(true)),
           ackedStreamSeq: Type.Optional(
             Type.Ref("common.schema.json#/$defs/nonNegSeq"),

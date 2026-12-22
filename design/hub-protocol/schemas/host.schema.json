@@ -1689,6 +1689,10 @@
               "type": "boolean",
               "const": true
             },
+            "followupPickupLabel": {
+              "type": "boolean",
+              "const": true
+            },
             "questions": {
               "type": "boolean",
               "const": true

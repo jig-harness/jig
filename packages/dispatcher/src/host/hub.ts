@@ -163,9 +163,13 @@ export function hostHub(
   let { incarnation } = opened;
   let publicationEvents = false;
   /** What this host tells the Hub in the feed that an older one refuses, the
-   * newest first: that it carries its agents' questions, and that it carries on
-   * pull requests which were handed over. */
-  const says: ("questions" | "takenOverPulls")[] = ["takenOverPulls"];
+   * newest first: that it reads the pickup label of a follow-up, that it
+   * carries its agents' questions, and that it carries on pull requests which
+   * were handed over. */
+  const says: ("followupPickupLabel" | "questions" | "takenOverPulls")[] = [
+    "followupPickupLabel",
+    "takenOverPulls",
+  ];
   /** What the Hub refused to hear. It is asked again once it was away, and now
    * and then, since it may have been replaced between two requests. */
   const unheard = new Set<string>();
@@ -266,7 +270,7 @@ export function hostHub(
     /** The installed harness lets its agents ask, so the Hub is told that this
      * host carries questions. It decides whether they may. */
     enableQuestions() {
-      says.unshift("questions");
+      says.splice(says.indexOf("takenOverPulls"), 0, "questions");
     },
 
     /** Speak for the process that just became the host's one. */
