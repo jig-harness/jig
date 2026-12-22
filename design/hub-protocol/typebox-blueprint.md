@@ -3362,6 +3362,11 @@ export const WorkResultRequest = RequestEnvelope(
         ...workResultCommonFields,
         resultKind: Type.Literal("proposal"),
         outcome: Type.Literal("proposed"),
+        unrelatedChecks: Type.Optional(
+          Type.Array(Type.String({ minLength: 1, maxLength: 128 }), {
+            maxItems: 64,
+          }),
+        ),
       },
       { additionalProperties: false },
     ),
@@ -3900,9 +3905,14 @@ export const CiProposedReply = ReplyEnvelope(
       attempt: PosSeq,
       evidenceRevision: PosSeq,
       expectedHeadSha: GitSha40,
-      patchDigest: Sha256Digest,
+      patchDigest: Type.Optional(Sha256Digest),
       artifacts: Type.Array(ArtifactRef, { minItems: 1, maxItems: 32 }),
       localChecksPassed: Type.Boolean(),
+      unrelatedChecks: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 128 }), {
+          maxItems: 64,
+        }),
+      ),
       usage: WorkerUsage,
       learningSignals: Type.Optional(Type.Array(LearningSignal, { maxItems: 20 })),
       summary: Type.String({ minLength: 1, maxLength: 1024 }),

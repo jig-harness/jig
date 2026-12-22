@@ -126,6 +126,7 @@ export function openIntakeStorage(scratchRoot?: string) {
   addPartitions(provisioned.db);
   const storage = openHubStorage(provisioned.config);
   return {
+    config: provisioned.config,
     db: provisioned.db,
     storage,
     reopen: () => openHubStorage(provisioned.config),

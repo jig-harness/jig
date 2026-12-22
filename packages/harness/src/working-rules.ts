@@ -127,8 +127,17 @@ function workSteps(
         REVIEW,
         `${HONEST} This goes into the pull request's text, which follows the repository's conventions for a title and description, ${pickupIssueSentence(issueLink)} and tells a reviewer what changed and why, what was run, and what is left to do outside this change.`,
       ];
-    case "review.respond":
     case "ci.repair":
+      return [
+        "A failing check outside the pull request's change is to be answered, not repaired: name it in unrelatedChecks in your result and change no file the pull request did not already change for that purpose. Hand over a patch unless you name every failed check there; then hand over no patch, and give your evidence in a log-summary artifact.",
+        "Find the cause before you change anything, and change only what this order asks for.",
+        TESTS,
+        "Keep the pull request's change note true where the repository asks for one.",
+        CHECKS,
+        REVIEW,
+        `${HONEST} Put this in the summary, with a log-summary artifact if it needs more room.`,
+      ];
+    case "review.respond":
     case "conflict.resolve":
       return [
         "Find the cause before you change anything, and change only what this order asks for.",

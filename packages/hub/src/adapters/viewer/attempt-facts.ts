@@ -78,6 +78,10 @@ const ROUND_WAITS: Record<
   "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
   "comparison-refused":
     "This comparison was refused. The next repair waits until the head or base changes.",
+  "base-red":
+    "The failed check also fails on the base branch, so the next repair round waits until it passes there.",
+  "unrelated-check":
+    "The failed check is outside this pull request's change and was already answered, so the next repair round waits for a new head or a failed retry.",
   "earlier-line":
     "Jig waits, because the earlier dispatcher may still work on this pull request.",
   "no-progress":

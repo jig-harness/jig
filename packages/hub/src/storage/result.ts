@@ -87,6 +87,19 @@ function replayedReceipt(value: unknown): WorkResultReceipt {
   };
 }
 
+/** The failed checks a round's agent found outside the change: this report's,
+ * else what an earlier report of the attempt said. */
+function unrelatedChecksOf(
+  result: Extract<WorkResult, { resultKind: "proposal" }>,
+  previous: ReturnType<typeof proposalRecord>,
+): { readonly unrelatedChecks?: readonly string[] } {
+  const unrelatedChecks =
+    "unrelatedChecks" in result && Array.isArray(result.unrelatedChecks)
+      ? result.unrelatedChecks.slice(0, 64)
+      : previous?.unrelatedChecks;
+  return unrelatedChecks?.length ? { unrelatedChecks } : {};
+}
+
 function recordProposal(
   tx: Queries,
   result: Extract<WorkResult, { resultKind: "proposal" }>,
@@ -115,6 +128,7 @@ function recordProposal(
     recordedAtMs: nowMs,
     ...(validPreview && approvalId ? { publicationPreview: preview } : {}),
     ...(approvalId ? { approvalId } : {}),
+    ...unrelatedChecksOf(result, previous),
   });
   tx.run(sql`UPDATE attempt SET patch_digest=${result.patchDigest ?? null},proposal=${proposal}
     WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}`);
