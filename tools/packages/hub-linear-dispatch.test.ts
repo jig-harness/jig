@@ -167,26 +167,30 @@ async function openLinearDispatch(
     },
   });
   expect((await env.hub.hub.addPartition(partition)).ok).toBe(true);
+  async function queueIssue(type: string, facts: Record<string, unknown> = {}) {
+    state.type = type;
+    env.scratch.advance(1);
+    const issue = linearIssue({
+      id: LINEAR_ITEM,
+      state: { name: `Our ${type}`, type },
+      ...facts,
+    });
+    env.reads.answer("JigLinearIssue", () => linearAnswer(issue));
+    await env.hub.hub.recordWebhookDelivery({
+      partition,
+      target,
+      authenticatedIdentity: `linear-${randomBytes(4).toString("hex")}`,
+      bodyDigest: DIGEST,
+      receivedAtMs: env.scratch.clock.now(),
+    });
+  }
   return {
     env,
     state,
     workId,
+    queueIssue,
     async seed(type: string, facts: Record<string, unknown> = {}) {
-      state.type = type;
-      env.scratch.advance(1);
-      const issue = linearIssue({
-        id: LINEAR_ITEM,
-        state: { name: `Our ${type}`, type },
-        ...facts,
-      });
-      env.reads.answer("JigLinearIssue", () => linearAnswer(issue));
-      await env.hub.hub.recordWebhookDelivery({
-        partition,
-        target,
-        authenticatedIdentity: `linear-${randomBytes(4).toString("hex")}`,
-        bodyDigest: DIGEST,
-        receivedAtMs: env.scratch.clock.now(),
-      });
+      await queueIssue(type, facts);
       expect(
         await env.reads.refresher.refresh({ partition, target }),
       ).toMatchObject({ kind: "refreshed" });
@@ -568,6 +572,40 @@ test("the dispatch command refuses a key of an unknown team as Work does", async
   expect(await refusalOf(dispatch({ key: "ENG-42" }))).toBe("not-found");
   expect((await env.feed.poll(null)).events).toEqual([]);
   expect(state.labelWrites).toBe(0);
+});
+
+test("the dispatch command shares its deadline across both Linear binding checks", async () => {
+  const { env, workId, seed } = await openLinearDispatch();
+  await using _env = env;
+  await seed("backlog");
+  const { scope } = env.source;
+  const checks: [string, AbortSignal | undefined][] = [];
+  Object.assign(env.source, {
+    scope: {
+      async check(...args: Parameters<typeof scope.check>) {
+        checks.push([args[0].kind, args[2]]);
+        return scope.check(...args);
+      },
+    },
+  });
+  expect(await command(env)({ key: "ENG-42" })).toMatchObject({ workId });
+  const [repository, tracker] = checks;
+  expect(repository?.[0]).toBe("repository");
+  expect(repository?.[1]).toBeInstanceOf(AbortSignal);
+  expect(tracker?.[0]).toBe("tracker");
+  expect(tracker?.[1]).toBe(repository?.[1]);
+});
+
+test("the dispatch command refuses a Linear key that changed on refresh", async () => {
+  const { env, state, workId, seed, queueIssue } = await openLinearDispatch();
+  await using _env = env;
+  await seed("backlog");
+  await queueIssue("backlog", { identifier: "ENG-43", number: 43 });
+  const dispatch = command(env);
+  expect(await refusalOf(dispatch({ key: "ENG-42" }))).toBe("not-found");
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  expect(state.labelWrites).toBe(0);
+  expect(await dispatch({ key: "ENG-43" })).toMatchObject({ workId });
 });
 
 test("the administration channel passes a Linear key or a GitHub issue to the dispatch", async () => {

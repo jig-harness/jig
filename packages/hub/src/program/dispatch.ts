@@ -342,15 +342,18 @@ export function createDispatch(options: DispatchOptions) {
       );
     const { repository, number, issue, label } = target;
     const repo = repoName(repository);
-    await boundTarget(source, target);
+    const signal = AbortSignal.timeout(READ_MS);
+    await boundTarget(source, target, signal);
     const free = storage.offerObstacle(issue.work);
     if (!free.ok) throw mapDispatchRefusal(free.code);
     const host = chosenHost(storage, repo, clock.wallMs(), issue.work.workId);
-    const signal = AbortSignal.timeout(READ_MS);
     await ensureFresh(storage, source, issue.source, signal);
-    await requireStartable(target, signal);
+    const { partition, target: item } = issue.source;
+    if (storage.sourceItem(partition, item)?.issueKey !== key)
+      throw mapDispatchRefusal("not-found");
     const { watermark } = storage.captureSourceTarget(issue.source);
     if (watermark < 1) throw mapDispatchRefusal("not-found");
+    await requireStartable(target, signal);
     const base = await resolveBase(
       storage,
       source,

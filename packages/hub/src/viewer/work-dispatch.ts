@@ -104,14 +104,16 @@ type DispatchTarget = NonNullable<ReturnType<typeof dispatchTarget>>;
 export async function boundTarget(
   source: IssueSource,
   { repository, linear }: DispatchTarget,
+  signal?: AbortSignal,
 ) {
   const repo = await source.scope.check(
     repositorySubject(source, repository),
     true,
+    signal,
   );
   requireServed(repo);
   if (!linear) return;
-  const team = await source.scope.check(linear.subject, true);
+  const team = await source.scope.check(linear.subject, true, signal);
   requireServed(team);
   if (
     !trackerBindingMatchesRepository(
