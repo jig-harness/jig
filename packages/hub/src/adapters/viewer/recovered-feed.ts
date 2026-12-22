@@ -50,10 +50,10 @@ import {
 } from "./icon-budget.ts";
 import {
   createInboxItems,
-  INBOX_TRUNCATED,
   type InboxSnapshot,
   inboxStampOf,
   type InboxStorage,
+  withInboxTruncation,
 } from "./inbox-items.ts";
 import { createSeenInbox, type InboxDiff } from "./seen-inbox.ts";
 import { type BoundRepository, storedRow, workRows } from "./work-rows.ts";
@@ -197,15 +197,6 @@ export function createRecoveredFeed({
       : { items: [], truncated: false };
   }
 
-  function withTruncation(
-    degradedSources: readonly string[],
-    truncated: boolean,
-  ): string[] {
-    if (!truncated || degradedSources.includes(INBOX_TRUNCATED))
-      return [...degradedSources];
-    return [...degradedSources.slice(0, 63), INBOX_TRUNCATED];
-  }
-
   const ownerOf = (access: ViewerAccess) => cursorOwner(access, recoveryEpoch);
 
   const within = (access: ViewerAccess, { repoId }: Query) =>
@@ -256,20 +247,6 @@ export function createRecoveredFeed({
     return Object.keys(bounded).length > 0 ? bounded : undefined;
   }
 
-  function inboxOnlyDegraded(
-    access: ViewerAccess,
-    query: Query,
-    truncated: boolean,
-  ): string[] {
-    const base =
-      watchesInbox(query.views) &&
-      access.capabilities.includes("health.read") &&
-      sourceHealth
-        ? sourceHealth(within(access, query)).degradedSources
-        : [];
-    return withTruncation(base, truncated);
-  }
-
   function health(access: ViewerAccess, query: Query, inboxTruncated = false) {
     const { views } = query;
     const summary: ViewerHealthSummary = {
@@ -292,11 +269,19 @@ export function createRecoveredFeed({
         ),
       );
     const truncated = watchesInbox(views) && inboxTruncated;
-    if (!canSeeHealth(access, views))
+    if (!canSeeHealth(access, views)) {
+      const source =
+        watchesInbox(views) && access.capabilities.includes("health.read")
+          ? sourceHealth?.(within(access, query))
+          : undefined;
       return {
         ...summary,
-        degradedSources: inboxOnlyDegraded(access, query, truncated),
+        degradedSources: withInboxTruncation(
+          source?.degradedSources ?? [],
+          truncated,
+        ),
       };
+    }
     const repositoryIds = visible(access);
     const sourceBudgetWaits = budgetHealth?.(repositoryIds);
     const source = access.capabilities.includes("health.read")
@@ -306,7 +291,7 @@ export function createRecoveredFeed({
       ...summary,
       ...(sourceBudgetWaits?.length ? { sourceBudgetWaits } : {}),
       ...(source ?? {}),
-      degradedSources: withTruncation(
+      degradedSources: withInboxTruncation(
         source?.degradedSources ?? summary.degradedSources,
         truncated,
       ),
@@ -426,6 +411,7 @@ export function createRecoveredFeed({
     },
     includeIcons: boolean,
     allowIcons: boolean,
+    initialHealth?: ViewerHealthSummary,
   ): ViewerResult<Snapshot> {
     const resolved = resolvePageInbox(query, found, includeIcons);
     if (!resolved)
@@ -434,7 +420,8 @@ export function createRecoveredFeed({
     const rows = found.rows.slice(0, limit);
     const last = rows.at(-1);
     const hasMore = found.rows.length > limit;
-    const summary = health(access, query, found.inboxTruncated ?? false);
+    const summary =
+      initialHealth ?? health(access, query, found.inboxTruncated);
     const base = {
       page: {
         limit,
@@ -495,6 +482,7 @@ export function createRecoveredFeed({
     { watermark, sort, workId }: Omit<PageCursor, "owner">,
     includeIcons: boolean,
     allowIcons: boolean,
+    initialHealth?: ViewerHealthSummary,
   ): ViewerResult<Snapshot> | undefined {
     const found = storage.snapshotPage(
       snapshotKey(access, query),
@@ -505,7 +493,16 @@ export function createRecoveredFeed({
     );
     return (
       found &&
-      page(access, query, limit, watermark, found, includeIcons, allowIcons)
+      page(
+        access,
+        query,
+        limit,
+        watermark,
+        found,
+        includeIcons,
+        allowIcons,
+        initialHealth,
+      )
     );
   }
 
@@ -583,6 +580,9 @@ export function createRecoveredFeed({
   ): Promise<ViewerResult<Snapshot>> {
     const query = queryOf(payload);
     const { limit = PAGE } = payload;
+    // Sample health immediately before pinning the rows and Inbox, in the
+    // same turn. Decisions during the read belong to the following feed.
+    const sampled = health(access, query);
     const built = await readWorkSnapshot(
       storage,
       repositories,
@@ -595,6 +595,13 @@ export function createRecoveredFeed({
       signal,
     );
     if (!built) return tooMany();
+    const initialHealth = {
+      ...sampled,
+      degradedSources: withInboxTruncation(
+        sampled.degradedSources,
+        built.inboxTruncated ?? false,
+      ),
+    };
     if (built.rows.length <= limit) {
       const reader = await renew();
       if (!sameGrant(ownerOf(access), ownerOf(reader)))
@@ -615,6 +622,7 @@ export function createRecoveredFeed({
         { ...built, total: built.rows.length },
         true,
         allowIcons,
+        initialHealth,
       );
     }
     const kept = await copySnapshot(() =>
@@ -622,7 +630,15 @@ export function createRecoveredFeed({
     );
     if (!kept.ok) return kept;
     const reader = await renew();
-    const shown = firstPage(reader, query, limit, kept.value, allowIcons);
+    const shown = keptPage(
+      reader,
+      query,
+      limit,
+      { watermark: kept.value, sort: "", workId: "" },
+      true,
+      allowIcons,
+      initialHealth,
+    );
     return (
       shown ??
       refuse("grant-changed", "The snapshot no longer belongs to this grant.")

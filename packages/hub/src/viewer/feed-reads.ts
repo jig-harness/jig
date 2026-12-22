@@ -161,7 +161,7 @@ export function feedReads({
       while (!over.aborted && viewers.verifyAccess(access).ok) {
         woken = Promise.withResolvers<void>();
         const reading = { ...access, workRounds };
-        const prepared = await feed.prepareChanges(payload, reading, signal, {
+        const prepared = await feed.prepareChanges(payload, reading, over, {
           quiet: true,
           ...(since ? { since } : {}),
         });
@@ -181,6 +181,8 @@ export function feedReads({
         since = next;
         await woken.promise;
       }
+    } catch (error) {
+      if (!over.aborted || error !== over.reason || signal.aborted) throw error;
     } finally {
       unsubscribe();
       unsubscribeIcons?.();

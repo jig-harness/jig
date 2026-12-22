@@ -31,7 +31,16 @@ import type { BoundRepository } from "./work-rows.ts";
 const MAX_INBOX = 200;
 
 /** Degraded-source marker emitted when more than `MAX_INBOX` items wait. */
-export const INBOX_TRUNCATED = "inbox:truncated";
+const INBOX_TRUNCATED = "inbox:truncated";
+
+export function withInboxTruncation(
+  degradedSources: readonly string[],
+  truncated: boolean,
+): string[] {
+  if (!truncated || degradedSources.includes(INBOX_TRUNCATED))
+    return [...degradedSources];
+  return [...degradedSources.slice(0, 63), INBOX_TRUNCATED];
+}
 
 export interface InboxSnapshot {
   readonly items: readonly ViewerInboxItem[];
