@@ -98,14 +98,25 @@ it, anything else `lsof` reports as an error, a run that was killed, timed
 out or cut off, or an exit status that is no listing leaves the holders
 unknown and the worktree `unverified`; the reason names which.
 
-An idle login shell an Orca terminal host started does not hold its worktree:
-when every listed process is a login shell the terminal host accounts for, has
-no child process and Orca's own worktree report (`orca worktree ps --json`)
-shows no agent at work and no live or unreportable terminal, the worktree is
-not held for a process holder. The proof names the idle terminal, so a person
-can close it, and gc never closes it itself (`orca.terminal_idle_hours` guards
-closing run tabs). Without Orca, a readable process table or a usable report,
-every listed process stays a holder.
+An idle login shell an Orca terminal host started does not hold its worktree.
+Only the machine's configured Orca command (`orca.command`) can excuse one; an
+Orca found on `PATH` or in the environment excuses nothing. A process is excused
+when `lsof` lists only its working directory in the worktree (an open file
+still holds it), `lsof` finished cleanly with no complaint beyond unrelated
+mounts, and the process is a login shell the terminal host accounts for, given
+no command or script, asleep in the foreground of its terminal (waiting at its
+prompt) and with no child process. Orca's own worktree report
+(`orca worktree ps --json`) must then cover every host, show every agent done,
+count no unreportable terminal and count no more live terminals than there are
+excused shells, since Orca counts an attached idle terminal as live. After
+those calls gc reads `lsof` and the process table again and excuses the shells
+only if they are unchanged. The proof names each excused shell by its Orca
+terminal, or by its process id where Orca's terminal list does not tie one to
+it, so a person can close it. Collecting a worktree through Orca
+(`orca worktree rm`) removes its terminals with it, and the `orca-terminals`
+kind closes run tabs only under its own idle guard
+([below](#run-tabs)). Without a configured Orca, a readable process table or a
+usable report, every listed process stays a holder.
 
 ### Ignored content
 

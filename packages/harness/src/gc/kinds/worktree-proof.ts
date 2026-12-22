@@ -60,6 +60,7 @@ import {
   requestsForCommit,
   verifiedWorktreeActivity,
 } from "./worktree-git.ts";
+import { coversEveryHost } from "./worktree-idle-shell.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import type { VerifiedFiles } from "../../shared/gc-verified-files.ts";
 import {
@@ -329,22 +330,6 @@ export async function orcaLiveness(
       };
   }
   return terminals ? terminalLiveness(row, unread) : null;
-}
-/** A host id Orca named: a non-empty string. */
-function isHostId(value: unknown): boolean {
-  return typeof value === "string" && value !== "";
-}
-/** Whether `hostScope` names at least one host, every one well formed, and omits none. */
-function coversEveryHost(result: Record<string, unknown>): boolean {
-  const scope = result.hostScope;
-  return (
-    isMapping(scope) &&
-    Array.isArray(scope.hostIds) &&
-    scope.hostIds.length > 0 &&
-    scope.hostIds.every(isHostId) &&
-    Array.isArray(scope.omittedHostIds) &&
-    scope.omittedHostIds.length === 0
-  );
 }
 /** What the row's terminal counts say: live, unreadable, or null when it shows none. */
 function terminalLiveness(

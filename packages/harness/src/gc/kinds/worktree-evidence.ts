@@ -129,6 +129,14 @@ function mergedCoverage(
       )
     : live("commits are outside remote branches and merged pull request heads");
 }
+/** The proof's note on idle Orca terminals the holder check excused; empty when none. */
+function idleTerminalsNote(facts: WorktreeEvidence): string {
+  const terminals = facts.held === false ? facts.idleTerminals : undefined;
+  if (terminals === undefined || terminals.length === 0) return "";
+  const one = terminals.length === 1;
+  return `; the holder check excused idle Orca ${terminals.join(", ")}, which ${one ? "runs" : "run"} no command and ${one ? "does" : "do"} not hold the worktree; close ${one ? "it" : "them"} to clear ${one ? "it" : "them"} from Orca`;
+}
+
 /** What stands in for session admission: a runtime's registry, an agent tool's lifetime, or nothing. */
 type Coordination = "runtime" | "agent-tool" | "process" | null;
 function candidate(reason: string, coordinated: Coordination): Proof {
@@ -182,12 +190,7 @@ export function classifyWorktree(
   if (facts.requests.some((request) => request.state === "OPEN"))
     return live("branch has an open pull request");
   const proof = holderGuard(facts, guardMs) ?? lifecycle(facts);
-  const idleTerminals = facts.held === false ? facts.idleTerminals : undefined;
-  const one = idleTerminals?.length === 1;
-  const idle =
-    idleTerminals === undefined || idleTerminals.length === 0
-      ? ""
-      : `; the holder check excused idle Orca ${idleTerminals.join(", ")}, which ${one ? "runs" : "run"} no command and ${one ? "does" : "do"} not hold the worktree; close ${one ? "it" : "them"} to clear ${one ? "it" : "them"} from Orca`;
+  const idle = idleTerminalsNote(facts);
   const settled =
     idle === "" ? proof : { ...proof, reason: `${proof.reason}${idle}` };
   return facts.emptyHeadReflog
