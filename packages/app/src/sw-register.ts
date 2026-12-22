@@ -273,7 +273,12 @@ export function adoptDashboardReleases(env: AdoptReleasesEnv): void {
         triggerReload();
       }
     };
-    own.postMessage({ type: BUILD_QUERY_MESSAGE }, [channel.port2]);
+    try {
+      own.postMessage({ type: BUILD_QUERY_MESSAGE }, [channel.port2]);
+    } catch {
+      // Already redundant: its successor's `controllerchange` reloads.
+      channel.port1.close();
+    }
   }
   page.addEventListener("visibilitychange", () => {
     if (page.visibilityState === "hidden") {
@@ -287,8 +292,18 @@ export function adoptDashboardReleases(env: AdoptReleasesEnv): void {
   });
 }
 
-/** Syncs `/sw.js` once when the page runs in a tokenless secure context. */
+/** Syncs `/sw.js` once when the page runs in a tokenless secure context.
+ * It runs before the dashboard mounts, so it never throws: a browser that
+ * refuses the worker still opens the page from the network. */
 export function registerDashboardServiceWorker(): void {
+  try {
+    registerOnce();
+  } catch {
+    // The page opens without a worker.
+  }
+}
+
+function registerOnce(): void {
   if (typeof window === "undefined" || typeof navigator === "undefined") return;
   if (
     !canRegisterServiceWorker({

@@ -5,7 +5,11 @@ import {
   SERVICE_WORKER_OFF_HEADER,
   SKIP_WAITING_MESSAGE,
 } from "../sw-policy.ts";
-import { adoptDashboardReleases, syncServiceWorker } from "../sw-register.ts";
+import {
+  adoptDashboardReleases,
+  registerDashboardServiceWorker,
+  syncServiceWorker,
+} from "../sw-register.ts";
 import { installShell } from "../sw-shell.ts";
 import { attachServiceWorker } from "../sw.ts";
 import {
@@ -263,6 +267,80 @@ describe("service worker update and recovery races", () => {
       `2:${ORIGIN}/`,
       `3:${ORIGIN}/`,
     ]);
+  });
+
+  test("a controller replaced before the page script ran never stops the page from opening", () => {
+    const win = new Window({ url: `${ORIGIN}/` });
+    const page = win.document as unknown as Document;
+    page.documentElement.setAttribute("data-device-build", BUILD_OLD);
+    let reloads = 0;
+    // A browser may refuse a message to a worker that is already redundant.
+    const controller = {
+      state: "redundant",
+      postMessage() {
+        throw new win.DOMException(
+          "ServiceWorker is in redundant state.",
+          "InvalidStateError",
+        );
+      },
+    };
+    expect(() =>
+      adoptDashboardReleases({
+        page,
+        serviceWorker: {
+          controller,
+          addEventListener() {
+            return undefined;
+          },
+          async getRegistration() {
+            return undefined;
+          },
+        },
+        reload: () => {
+          reloads += 1;
+        },
+        update: () => Promise.resolve(),
+      }),
+    ).not.toThrow();
+    expect(reloads).toBe(0);
+  });
+
+  test("registration that the browser refuses never throws into the page start", () => {
+    const names = ["window", "navigator", "document"] as const;
+    const originals = names.map(
+      (name) =>
+        [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
+    );
+    const win = new Window({ url: `${ORIGIN}/` });
+    const refusing = {};
+    // Firefox with storage blocked throws on reading the container.
+    Object.defineProperty(refusing, "serviceWorker", {
+      enumerable: true,
+      get() {
+        throw new win.DOMException(
+          "The operation is insecure.",
+          "SecurityError",
+        );
+      },
+    });
+    const values = {
+      window: { isSecureContext: true, location: { search: "" } },
+      navigator: refusing,
+      document: win.document,
+    };
+    for (const name of names)
+      Object.defineProperty(globalThis, name, {
+        configurable: true,
+        value: values[name],
+      });
+    try {
+      expect(() => registerDashboardServiceWorker()).not.toThrow();
+    } finally {
+      for (const [name, original] of originals) {
+        if (original) Object.defineProperty(globalThis, name, original);
+        else Reflect.deleteProperty(globalThis, name);
+      }
+    }
   });
 
   test("a device-built page whose controller already moved reloads once, or waits while busy until a later return", async () => {
