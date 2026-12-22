@@ -4,7 +4,8 @@ import { runRooted } from "./child.ts";
 
 export const PACKAGE_UNIT_LOG = "JIG_PACKAGE_TEST_UNITS";
 
-const FIXTURE_UNIT = /^jig-(?:first-run|host-test)-[a-f0-9-]{36}\.service$/;
+const FIXTURE_UNIT =
+  /^jig-(?:first-run|host-test|unit-test|effects-test)-[a-f0-9-]{36}\.service$/;
 
 /** Record ownership before starting a service outside the test's process group. */
 export function registerPackageTestUnit(unit: string): void {
@@ -15,7 +16,7 @@ export function registerPackageTestUnit(unit: string): void {
   appendFileSync(log, `${unit}\n`);
 }
 
-/** Stop this batch's remaining units even when the test could not run teardown. */
+/** Stop this batch's remaining units and clear its failed ones even when the test could not run teardown. */
 export async function stopPackageTestUnits(
   path: string,
   cwd: string,
@@ -45,17 +46,38 @@ export async function stopPackageTestUnits(
     throw new Defect(
       `Could not list package test services: ${listed.output.trim()}`,
     );
-  const loaded = new Set(
-    listed.stdout.split("\n").map((line) => line.trim().split(/\s+/, 1)[0]),
+  const states = new Map(
+    listed.stdout
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/, 3))
+      .filter((fields) => fields[0] !== undefined && fields.length >= 3)
+      .map(([unit, , active]) => [unit, active] as const),
   );
-  const remaining = units.filter((unit) => loaded.has(unit));
-  if (remaining.length === 0) return;
-  const stopped = await runRooted([...command, "stop", "--", ...remaining], {
-    cwd,
-    timeoutSec: 65,
-  });
-  if (!stopped.reported || stopped.code !== 0)
-    throw new Defect(
-      `Could not stop package test services ${remaining.join(", ")}: ${stopped.output.trim()}`,
+  const failed = units.filter((unit) => states.get(unit) === "failed");
+  const remaining = units.filter(
+    (unit) => states.has(unit) && states.get(unit) !== "failed",
+  );
+  // Both run before either failure is reported, so one cannot strand the other.
+  const problems: string[] = [];
+  if (failed.length > 0) {
+    const cleared = await runRooted(
+      [...command, "reset-failed", "--", ...failed],
+      { cwd, timeoutSec: 10 },
     );
+    if (!cleared.reported || cleared.code !== 0)
+      problems.push(
+        `Could not clear package test services ${failed.join(", ")}: ${cleared.output.trim()}`,
+      );
+  }
+  if (remaining.length > 0) {
+    const stopped = await runRooted([...command, "stop", "--", ...remaining], {
+      cwd,
+      timeoutSec: 65,
+    });
+    if (!stopped.reported || stopped.code !== 0)
+      problems.push(
+        `Could not stop package test services ${remaining.join(", ")}: ${stopped.output.trim()}`,
+      );
+  }
+  if (problems.length > 0) throw new Defect(problems.join("\n"));
 }

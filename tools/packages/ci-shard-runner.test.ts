@@ -48,10 +48,16 @@ function writeCases(root: string, file: string, names: readonly string[]) {
     path,
     `
     import {expect, test} from "bun:test";
-    import {appendFileSync} from "node:fs";
+    import {appendFileSync, writeFileSync} from "node:fs";
     if (!process.env.JIG_HUB_POSTGRES_TEST_URL) throw new Error("fixture expected PostgreSQL marker");
     for (const name of ${JSON.stringify(names)}) test(name, async () => {
       appendFileSync("cases.ndjson", JSON.stringify([${JSON.stringify(file)}, name]) + "\\n");
+      if (name === process.env.PROBE_FAILED_UNIT) {
+        if (process.platform === "linux") {
+          appendFileSync(process.env.JIG_PACKAGE_TEST_UNITS, ${JSON.stringify(FIXTURE_UNIT)} + "\\n");
+          writeFileSync("service-failed", "");
+        }
+      }
       if (name === process.env.PROBE_HANG) {
         if (process.platform === "linux") {
           for (const [file, detached] of [["child.pid", false], ["service.pid", true]]) {
@@ -96,14 +102,22 @@ function writeServiceManager(root: string) {
   writeFileSync(
     command,
     `#!${process.execPath}
-    import { readFileSync, readlinkSync, writeFileSync } from "node:fs";
+    import { existsSync, readFileSync, readlinkSync, unlinkSync, writeFileSync } from "node:fs";
     const unit = ${JSON.stringify(FIXTURE_UNIT)};
     if (!process.argv.includes(unit)) process.exit(2);
-    const pid = Number(readFileSync("service.pid", "utf8"));
-    if (readlinkSync(\`/proc/\${pid}/cwd\`) !== process.cwd()) process.exit(3);
-    if (process.argv.includes("list-units")) console.log(unit + " loaded active running");
-    else if (process.argv.includes("stop")) {
-      process.kill(pid, "SIGKILL");
+    if (process.argv.includes("list-units")) {
+      if (existsSync("service-failed")) console.log(unit + " loaded failed failed");
+      else {
+        const pid = Number(readFileSync("service.pid", "utf8"));
+        if (readlinkSync(\`/proc/\${pid}/cwd\`) !== process.cwd()) process.exit(3);
+        console.log(unit + " loaded active running");
+      }
+    } else if (process.argv.includes("reset-failed")) {
+      if (!existsSync("service-failed")) process.exit(4);
+      unlinkSync("service-failed");
+      writeFileSync("service-cleared", unit);
+    } else if (process.argv.includes("stop")) {
+      if (!existsSync("service-failed")) process.kill(Number(readFileSync("service.pid", "utf8")), "SIGKILL");
       writeFileSync("service-stopped", unit);
     } else process.exit(4);
   `,
@@ -200,6 +214,25 @@ test("the runtime gives program its new file without re-running other legs", asy
     );
   });
 });
+
+test("the package runner clears a failed unit its suite left behind", async () => {
+  await withFixture((root) => {
+    const shard = PACKAGE_SHARDS.find(
+      (candidate) => candidate.name === "first-run",
+    );
+    const named =
+      planPackageHalves(shard?.phases ?? [])[0][0]?.selection?.names[0] ?? "";
+    const failed = runFixture(root, "first-run", {
+      PROBE_FAIL: named,
+      PROBE_FAILED_UNIT: named,
+    });
+    expectSpawnExit(failed, 1);
+    if (process.platform === "linux")
+      expect(readFileSync(join(root, "service-cleared"), "utf8")).toBe(
+        FIXTURE_UNIT,
+      );
+  });
+}, 15_000);
 
 test("the package runner awaits both halves and rejects failure, omission and timeout", async () => {
   await withFixture(async (root) => {
