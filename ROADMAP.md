@@ -498,9 +498,8 @@ See the [distribution design](design/distribution.md).
 - **Windows for `drive-pr` and `do-item`.** Complete the authenticated
   pickup, draft pull request, drive round and stop acceptance run under
   Claude Code and Codex with PowerShell.
-- **Drive loop follow-ups.** A drive's CI-repair round running `fix-ci`,
-  through a `fix-ci` mode that stops before pushing so the drive does the
-  push itself.
+- **Drive loop follow-ups.** A `fix-ci` mode that stops before pushing, so a
+  drive's CI-repair round can run it while the drive does the push itself.
 - **Gates and workspace infrastructure.** Locks shared across
   worktrees, remote gates, and a runnable form of
   [M12](modules/M12-parallel-agent-ergonomics/README.md)'s workspace

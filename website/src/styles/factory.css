@@ -472,6 +472,14 @@
 .matrix tr.person td.on {
   background: var(--accent-soft);
 }
+.matrix .mode-tag {
+  display: block;
+  font-size: 9.5px;
+  line-height: 1.1;
+  margin-top: 2px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
 .matrix .item {
   display: inline-grid;
   place-items: center;

@@ -50,12 +50,36 @@ export function actorTip(a: Actor): ActorTip {
     case "tool":
       if (a.name === "dispatcher")
         return {
-          href: "/factory/unattended/",
+          href:
+            a.mode === "opt-in"
+              ? (a.href ?? "/factory/unattended/")
+              : "/factory/unattended/",
           head: "dispatcher",
-          kind: "Tool · runs on a timer, outside the agent",
-          body: clip(plain(factory().unattended.lead.join(" ")), 220),
-          more: "With nobody at the keyboard →",
-          said: "Started by a tool: ",
+          kind:
+            a.mode === "opt-in"
+              ? "Tool · opt-in, outside the agent"
+              : "Tool · runs on a timer, outside the agent",
+          body:
+            a.mode === "opt-in"
+              ? a.note
+              : clip(plain(factory().unattended.lead.join(" ")), 220),
+          more:
+            a.mode === "opt-in"
+              ? "Read how it runs →"
+              : "With nobody at the keyboard →",
+          said: a.mode === "opt-in" ? "Opt-in tool: " : "Started by a tool: ",
+        };
+      if (a.name === "hub")
+        return {
+          href: a.href ?? `${REPO_URL}/blob/main/packages/hub/README.md`,
+          head: "hub",
+          kind:
+            a.mode === "opt-in"
+              ? "Tool · opt-in, server a team runs"
+              : "Tool · server a team runs",
+          body: a.note,
+          more: "Open its README →",
+          said: a.mode === "opt-in" ? "Opt-in tool: " : "Run by a tool: ",
         };
       return {
         href: a.href ?? `${REPO_URL}/blob/main/tools/${a.name}/README.md`,
@@ -63,7 +87,7 @@ export function actorTip(a: Actor): ActorTip {
         kind: "Tool · runs outside the agent",
         body: a.href ? a.note : toolSummary(a.name),
         more: a.href ? "Read how it runs →" : "Open its README →",
-        said: "Run by a tool: ",
+        said: a.mode === "opt-in" ? "Opt-in tool: " : "Run by a tool: ",
       };
     case "person":
       return {
@@ -74,7 +98,10 @@ export function actorTip(a: Actor): ActorTip {
           (a.note ? `Here, a person ${a.note}. ` : "") +
           plain(factory().personLead),
         more: "What stays with a person →",
-        said: "Run by a person",
+        said:
+          a.mode === "default"
+            ? "Run by a person by default"
+            : "Run by a person",
       };
     case "todo": {
       const item = roadmapItem(a.item);
