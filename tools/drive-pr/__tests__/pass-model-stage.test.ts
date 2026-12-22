@@ -63,9 +63,9 @@ describe("a Codex pass at the rearm stage", () => {
 describe("a Claude Code pass at the rearm stage", () => {
   it("runs on the stage's standard cell when drive.pass_model is not set", () => {
     expect(configuredPassModel("rearm", rearm, unset)).toEqual({
-      model: "opus",
+      model: "claude-opus-5-5",
       source:
-        "routing.stages.rearm.models.claude-code.standard; drive.pass_model is not set",
+        "routing.stages.rearm.models.claude-code.standard; drive.pass_model is not set (opus)",
     });
   });
 
@@ -76,9 +76,9 @@ describe("a Claude Code pass at the rearm stage", () => {
       },
     });
     expect(configuredPassModel("rearm", drive, unset)).toEqual({
-      model: "opus",
+      model: "claude-opus-5-5",
       source:
-        "routing.stages.rearm.models.claude-code.standard; drive.pass_model is not set",
+        "routing.stages.rearm.models.claude-code.standard; drive.pass_model is not set (opus)",
     });
   });
 
@@ -98,15 +98,19 @@ describe("a Claude Code pass at the rearm stage", () => {
   });
 
   it("keeps the sonnet default outside a stage and at a stage whose row sets no standard cell", () => {
-    expect(configuredPassModel(undefined, rearm, unset).model).toBe("sonnet");
-    expect(configuredPassModel("followup", rearm, unset).model).toBe("sonnet");
+    expect(configuredPassModel(undefined, rearm, unset).model).toBe(
+      "claude-sonnet-5-5",
+    );
+    expect(configuredPassModel("followup", rearm, unset).model).toBe(
+      "claude-sonnet-5-5",
+    );
     const complexOnly = () => ({
       routing: {
         stages: { rearm: { models: { "claude-code": { complex: "opus" } } } },
       },
     });
     expect(configuredPassModel("rearm", complexOnly, unset).model).toBe(
-      "sonnet",
+      "claude-sonnet-5-5",
     );
   });
 
@@ -115,18 +119,36 @@ describe("a Claude Code pass at the rearm stage", () => {
       routing: { stages: { followup: { models: null } } },
     });
     expect(configuredPassModel("rearm", unreadable, unset).model).toBe(
-      "sonnet",
+      "claude-sonnet-5-5",
     );
   });
 
   it("resolves drive.pass_model's tier through the stage's row", () => {
     expect(configuredPassModel("rearm", rearm, () => "complex")).toEqual({
-      model: "opus",
+      model: "claude-opus-5-5",
       source:
-        "drive.pass_model: the complex tier, routing.stages.rearm.models.claude-code.complex",
+        "drive.pass_model: the complex tier, routing.stages.rearm.models.claude-code.complex (opus)",
     });
     expect(configuredPassModel("rearm", rearm, () => "haiku").model).toBe(
-      "haiku",
+      "claude-haiku-5-5",
+    );
+  });
+
+  it("keeps the family aliases on an alias-only launcher", () => {
+    expect(configuredPassModel("rearm", rearm, unset, false)).toEqual({
+      model: "opus",
+      source:
+        "routing.stages.rearm.models.claude-code.standard; drive.pass_model is not set",
+    });
+    expect(configuredPassModel(undefined, rearm, unset, false).model).toBe(
+      "sonnet",
+    );
+    expect(configuredPassModel("rearm", rearm, () => "complex", false)).toEqual(
+      {
+        model: "opus",
+        source:
+          "drive.pass_model: the complex tier, routing.stages.rearm.models.claude-code.complex",
+      },
     );
   });
 
