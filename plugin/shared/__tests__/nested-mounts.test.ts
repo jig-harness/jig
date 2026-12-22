@@ -8,11 +8,13 @@ import {
   chmodSync,
   copyFileSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExited } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   mountsArgv,
   nestedAnswer,
@@ -366,4 +368,56 @@ test.skipIf(process.platform !== "linux")(
     // This process shares the probe's mounts, so it may be in any tree.
     expect(nestedAnswer([nested], [process.cwd()])).toHaveProperty("unknown");
   },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "the mount probe passes over an exited process that has not been reaped",
+  async () => {
+    const parent = Bun.spawn(
+      [
+        "sh",
+        "-c",
+        `sleep 60 >/dev/null &
+child=$!
+printf '%s\\n' "$child"
+exec 1>&-
+kill -STOP "$$"
+wait "$child" || :
+`,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    const pid = Number((await new Response(parent.stdout).text()).trim());
+    const state = (pid: number) =>
+      /^State:[ \t]*(.)/m.exec(
+        readFileSync(`/proc/${pid}/status`, "utf8"),
+      )?.[1];
+    const waitForState = async (pid: number, expected: string) => {
+      const until = performance.now() + 5_000;
+      while (state(pid) !== expected && performance.now() < until)
+        await Bun.sleep(10);
+      expect(state(pid)).toBe(expected);
+    };
+    try {
+      expect(pid).toBeGreaterThan(0);
+      await waitForState(parent.pid, "T");
+      process.kill(pid, "SIGKILL");
+      await waitForState(pid, "Z");
+      const read = Bun.spawnSync(mountsArgv([String(pid)]), { cwd: "/" });
+      const nested = readNestedMounts(
+        [String(pid)],
+        result(
+          read.exitCode ?? 1,
+          read.stdout.toString(),
+          read.stderr.toString(),
+        ),
+      );
+      expect(nested).toMatchObject({ processes: [] });
+    } finally {
+      if (pid > 0) process.kill(pid, "SIGKILL");
+      parent.kill("SIGCONT");
+      await expectSpawnExited(parent, 0, "the parent reaps its child");
+    }
+  },
+  15_000,
 );

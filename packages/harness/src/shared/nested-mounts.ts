@@ -31,7 +31,7 @@ export type SetAside = readonly NestedMounts[] | { unknown: string };
 /**
  * Prints the first five fields of each `mountinfo` line of the probe itself
  * and of every pid argument, each section closed by a return code (`0` read,
- * `1` vanished, `2` exists but unreadable). Run as
+ * `1` exited, `2` unreadable without proof of exit). Run as
  * `sh -c <probe> mounts <pid>...`.
  */
 const MOUNT_PROBE = `read_mounts() {
@@ -42,15 +42,37 @@ const MOUNT_PROBE = `read_mounts() {
   } 2>/dev/null < "$1"; then
     return 0
   fi
-  [ -e "$1" ] && return 2 || return 1
+  return 2
+}
+exited() {
+  state=
+  threads=
+  {
+    while read -r field value rest; do
+      case "$field" in
+        State:) state=$value ;;
+        Threads:) threads=$value; break ;;
+      esac
+    done
+  } 2>/dev/null < "/proc/$1/status"
+  # A zombie leader can still have live threads that hold the mounts.
+  [ "$state" = Z ] && [ "$threads" = 1 ] && return 0
+  # An unreadable /proc entry alone does not establish that the PID is gone.
+  case "$(LC_ALL=C kill -0 "$1" 2>&1)" in
+    *": No such process") return 0 ;;
+    *) return 1 ;;
+  esac
 }
 printf '==self==\\n'
 read_mounts /proc/self/mountinfo
 printf '==rc:%s==\\n' "$?"
 for p do
   printf '==pid:%s==\\n' "$p"
-  read_mounts "/proc/$p/mountinfo"
-  printf '==rc:%s==\\n' "$?"
+  if read_mounts "/proc/$p/mountinfo"; then rc=0
+  elif exited "$p"; then rc=1
+  else rc=2
+  fi
+  printf '==rc:%s==\\n' "$rc"
 done
 exit 0`;
 
