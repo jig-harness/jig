@@ -612,4 +612,52 @@ describe("restoring a line the base branch deleted", () => {
       'PROBLEM src/config.ts: theirs deleted, ours line 4 restored: "legacyFallback: true,"',
     );
   });
+
+  it("counts the shared part of a partly shared insertion only once", () => {
+    const tail = "\nexport const limits = {\n";
+    const shared = `${tail}  legacyFallback: true,\n};\n`;
+    const longer = `${tail}  legacyFallback: true,\n  strict: true,\n};\n`;
+    mergeRestoredDeletions(
+      `${RESTORED_BASE}${tail}};\n`,
+      RESTORED_OURS + shared,
+      RESTORED_MAIN + longer,
+    );
+    s.write("src/config.ts", RESTORED_COMBINED + longer);
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    ok(check(), 0);
+
+    s.write(
+      "src/config.ts",
+      RESTORED_INSIDE.replace("  legacyRetry: true,\n", "") + longer,
+    );
+    s.git("add", "src/config.ts");
+    const r = check();
+    ok(r, 1);
+    expect(r.stdout).toContain(
+      'PROBLEM src/config.ts: theirs deleted, ours line 4 restored: "legacyFallback: true,"',
+    );
+  });
+
+  it("counts the same line inserted at different positions on each side", () => {
+    const tail = "\nexport const limits = {\n";
+    const first = `${tail}  legacyFallback: true,\n};\n`;
+    const elsewhere = RESTORED_MAIN.replace(
+      '  name: "service",\n',
+      '  name: "service",\n  legacyFallback: true,\n',
+    );
+    mergeRestoredDeletions(
+      `${RESTORED_BASE}${tail}};\n`,
+      RESTORED_OURS + first,
+      `${elsewhere}${tail}};\n`,
+    );
+    const combined = RESTORED_COMBINED.replace(
+      '  name: "service",\n',
+      '  name: "service",\n  legacyFallback: true,\n',
+    );
+    s.write("src/config.ts", combined + first);
+    s.git("add", "src/config.ts");
+    ok(record("src/config.ts", "combined"), 0);
+    ok(check(), 0);
+  });
 });

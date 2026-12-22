@@ -167,16 +167,47 @@ function counts(texts: readonly string[]): Map<string, number> {
   return count;
 }
 
-/** An identical edit at the same base position contributes its additions once. */
+/**
+ * The base span a hunk edits, as half-open `[from, to)`. An insertion
+ * (no removed lines) sits between base lines, as an empty span.
+ */
+function span({ oldStart, oldCount }: Hunk): [number, number] {
+  return oldCount === 0
+    ? [oldStart + 1, oldStart + 1]
+    : [oldStart, oldStart + oldCount];
+}
+
+/** Whether two hunks edit overlapping base spans or insert at one point. */
+function overlapping(a: Hunk, b: Hunk): boolean {
+  const [aFrom, aTo] = span(a);
+  const [bFrom, bTo] = span(b);
+  return (aFrom < bTo && bFrom < aTo) || aFrom === bFrom;
+}
+
+/**
+ * The additions of `side` that `other` does not also make. A line both
+ * sides add in edits at the same base position is shared and counts once,
+ * also when only part of the edits match; each of `other`'s added lines
+ * can share at most one of `side`'s. Edits at different positions never
+ * share lines.
+ */
 function unsharedAdditions(side: readonly Hunk[], other: readonly Hunk[]) {
-  const key = ({ oldStart, oldCount, added }: Hunk) =>
-    JSON.stringify([oldStart, oldCount, added.map(({ text }) => text)]);
-  const shared = new Set(other.map(key));
-  return counts(
-    side
-      .filter((hunk) => !shared.has(key(hunk)))
-      .flatMap((hunk) => hunk.added.map(({ text }) => text.trim())),
-  );
+  const pools = other.map((hunk) => ({
+    hunk,
+    left: counts(hunk.added.map(({ text }) => text.trim())),
+  }));
+  const unshared: string[] = [];
+  for (const hunk of side)
+    for (const { text: raw } of hunk.added) {
+      const text = raw.trim();
+      const pool = pools.find(
+        ({ hunk: theirs, left }) =>
+          (left.get(text) ?? 0) > 0 && overlapping(hunk, theirs),
+      );
+      if (pool === undefined) unshared.push(text);
+      else pool.left.set(text, (pool.left.get(text) ?? 0) - 1);
+    }
+  return counts(unshared);
 }
 
 /**
@@ -200,8 +231,8 @@ function shifted(line: number, sideHunks: readonly Hunk[]): number {
  * only when the other side left that same base line unchanged, and a text
  * counts as restored only as often as `resolved` holds more copies than
  * the merge leaves (the other side's copies, less the deleted ones, plus
- * additions unique to the deleting side). Their line numbers are in the other
- * side's version of the file.
+ * the deleting side's additions the other side does not share). Their
+ * line numbers are in the other side's version of the file.
  */
 export function restoredLines(
   root: string,
