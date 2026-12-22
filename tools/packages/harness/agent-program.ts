@@ -175,30 +175,16 @@ if (first === "app-server") {
   await appServer(process.env.CODEX_HOME ?? "");
   process.exit(0);
 }
-// Antigravity's probes, run outside the isolation with the runner's directory as the home.
-if (first === "--version") {
-  process.stdout.write("1.6.0\n");
-  process.exit(0);
-}
-if (first === "login" && rest[0] === "--status") {
-  const signIn = join(process.env.HOME ?? "", ANTIGRAVITY_SIGN_IN);
-  const slow = join(process.env.HOME ?? "", SLOW_ONCE);
-  if (existsSync(slow)) {
-    rmSync(slow);
-    await Bun.sleep(30_000);
-  }
-  process.exit(existsSync(signIn) ? 0 : 1);
-}
-if (first === "usage" && rest[0] === "--json") {
+function usageReply(): string | undefined {
   const home = process.env.HOME ?? "";
   if (
     home !== "/run/jig/home" ||
     !process.env.HTTPS_PROXY ||
     !existsSync(join(home, ANTIGRAVITY_SIGN_IN))
   )
-    process.exit(1);
+    return undefined;
   const reset = Temporal.Now.instant().add({ hours: 2 }).toString();
-  console.log(
+  return (
     JSON.stringify({
       status: "SUCCESS",
       command: {
@@ -222,9 +208,25 @@ if (first === "usage" && rest[0] === "--json") {
           ],
         },
       },
-    }),
+    }) + "\n"
   );
-  process.exit(0);
+}
+
+// Native queries complete without running an agent.
+if (first === "--version" || (first === "usage" && rest[0] === "--json")) {
+  const reply = first === "--version" ? "1.6.0\n" : usageReply();
+  if (reply !== undefined) process.stdout.write(reply);
+  process.exit(reply === undefined ? 1 : 0);
+}
+// The sign-in probe uses the runner's directory as its home.
+if (first === "login" && rest[0] === "--status") {
+  const signIn = join(process.env.HOME ?? "", ANTIGRAVITY_SIGN_IN);
+  const slow = join(process.env.HOME ?? "", SLOW_ONCE);
+  if (existsSync(slow)) {
+    rmSync(slow);
+    await Bun.sleep(30_000);
+  }
+  process.exit(existsSync(signIn) ? 0 : 1);
 }
 const isIsolated = !first.startsWith("/");
 const args = isIsolated ? [first, ...rest] : rest;
