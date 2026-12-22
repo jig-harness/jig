@@ -121,7 +121,7 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
     label: "Publication refused",
     ask: (name) => `Release ${name}?`,
     why: "Its host could not publish the result and a person has to decide. The Hub holds this work until then.",
-    next: "Read why in Work first. After you press Release, this hold ends and any other hold or stop stays. Without one, the Hub may offer this work to a host again.",
+    next: "Read why in Work first. After you press Release, this hold ends and any other hold or stop stays. If none is left, the Hub may offer this work to a host again.",
   },
   round: {
     label: "Repair handed off",

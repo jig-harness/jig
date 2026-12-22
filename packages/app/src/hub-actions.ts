@@ -105,7 +105,7 @@ const openText = ({ verb, hold }: Choice, several: boolean): string =>
 
 const askText = ({ verb, hold }: Choice): string =>
   hold
-    ? `Release ${hold.name}? Any other hold or stop on this work stays. Without one, the Hub may offer it to a host again.`
+    ? `Release ${hold.name}? Any other hold or stop stays. If none is left, the Hub may offer this work to a host again.`
     : quick[verb].ask;
 
 /** What one press can ask for where the work stands now. */

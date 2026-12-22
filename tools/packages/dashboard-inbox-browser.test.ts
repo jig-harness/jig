@@ -5,6 +5,7 @@ import { strict as assert } from "node:assert";
 import { createPrivateKey } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { chromium } from "playwright-core";
 import { EnrollmentFailure } from "../../packages/protocol/src/enrollment-failure.ts";
@@ -22,6 +23,7 @@ import {
   trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
 import { assignment, branch } from "../design/hub-storage-fixture.ts";
+import { hold as adminHold } from "../design/hub-storage-recovery-fixture.ts";
 import { buildPackage } from "./build-package.ts";
 import { routeAsAlice } from "./dashboard-browser-fixture.ts";
 import { openLedger, PATCH, push } from "./hub-effects-fixture.ts";
@@ -457,6 +459,41 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
         }
       }
     }
+    // Two holds on one piece of work: Work lifts the one that was pressed.
+    for (const requestId of ["freeze", "audit"])
+      await hub.hub.recordWorkControl({
+        ...adminHold(requestId),
+        target: issueExh,
+      });
+    await page.goto(
+      `${ORIGIN}/?theme=dark#work/${encodeURIComponent(issueExh)}`,
+      {
+        waitUntil: "domcontentloaded",
+        timeout: 8_000,
+      },
+    );
+    const releases = page.getByRole("button", { name: /^Release an admin/ });
+    await releases.nth(1).waitFor({ timeout: 8_000 });
+    expect(await releases.count()).toBe(2);
+    await releases.first().click();
+    if (shots)
+      await page.screenshot({
+        path: join(shots, "work-release-390-dark.png"),
+        timeout: 8_000,
+      });
+    await page.getByRole("button", { name: "Release it" }).click();
+    await page
+      .getByRole("button", { name: "Release", exact: true })
+      .waitFor({ timeout: 8_000 });
+    using db = new Database(hub.config.databasePath, { readonly: true });
+    expect(
+      db
+        .query(
+          `SELECT count(*) AS open FROM control_request
+             WHERE action='hold' AND disposition IS NULL`,
+        )
+        .get(),
+    ).toEqual({ open: 1 });
     await page.unrouteAll({ behavior: "ignoreErrors" });
   } finally {
     await browser.close();
