@@ -56,9 +56,14 @@ does not take that comment as an answer.
 - **Only a person who may already decide on that repository's work can answer.**
   This adds no right. The hub records who answered.
 - **An answer lifts only the question's own hold.** A hold or stop that a person
-  placed stays. A changed or closed issue ends the question. When the chosen
-  option's `next` is `hold` or `person`, the work stays held in that person's
-  name until a person releases it, as the record's contract says.
+  placed stays. When the chosen option's `next` is `hold` or `person`, the work
+  stays held in that person's name until a person releases it, as the record's
+  contract says.
+- **A closed issue ends the question, and so does a change that the hub reads**,
+  such as a new title or blocker. Its workflow state, assignee, labels and priority
+  may move. The hub does not read an issue's description, so an edit there leaves
+  the question open. The person still answers exactly the text they saw, and the
+  next attempt reads the description as it is then.
 - **The next attempt gets the question, the chosen option and the note** as the
   person's decision within its order. The choice never widens what the attempt
   may do. The agent's own text stays data: the hub and the dashboard show it and
