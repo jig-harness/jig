@@ -72,6 +72,7 @@ export function answerActions({
         id,
         intent: payload,
         access,
+        repoId: repo,
         nowMs: now(),
         generation,
         verifiedHosts,

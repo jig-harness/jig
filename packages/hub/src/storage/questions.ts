@@ -17,6 +17,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { endHeldWishes } from "./merge-wish-rows.ts";
 import {
   isolationVerified,
   proposalRecord,
@@ -115,7 +116,7 @@ export function holdForAnswer(
   nowMs: number,
 ) {
   tx.run(
-    sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId} AND remaining=0`,
+    sql`UPDATE work_order SET remaining=remaining+1 WHERE p='work' AND work_id=${workId}`,
   );
   tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
     VALUES ('work',${`${QUESTION_PREFIX}${opId}`},${workId},'hold','hub',1,
@@ -239,6 +240,7 @@ export interface AnswerInput {
   readonly id: string;
   readonly intent: Intent;
   readonly access: ViewerAccess;
+  readonly repoId: string;
   readonly generation: number;
   readonly nowMs: number;
   readonly verifiedHosts: readonly string[];
@@ -266,10 +268,33 @@ function answered(tx: Queries, { intent, verifiedHosts }: AnswerInput) {
   if (state !== "waits") return conflict("stale-revision");
   if (!isolationVerified(tx, waiting.hostId, verifiedHosts))
     return refuse("effect-forbidden");
-  const known = waiting.question.record.call.options.some(
+  const chosen = waiting.question.record.call.options.find(
     ({ id }) => id === intent.option,
   );
-  return known ? ({ ok: true, waiting } as const) : refuse("proposal-mismatch");
+  return chosen
+    ? ({ ok: true, waiting, chosen } as const)
+    : refuse("proposal-mismatch");
+}
+
+/** An option can say that no attempt follows until a person releases the work.
+ * Who chooses it places that hold, as with the Hold button. */
+function holdAsChosen(
+  tx: Queries,
+  { workId }: Waiting,
+  { access, repoId, nowMs }: AnswerInput,
+  requestId: string,
+) {
+  const body = canonicalJson({
+    args: {},
+    attempt: null,
+    reasonDigest: null,
+    recordedAtMs: nowMs,
+    repoId,
+    updatedAtMs: nowMs,
+  });
+  tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
+    VALUES ('work',${requestId},${workId},'hold',${access.principalId},1,${body})`);
+  endHeldWishes(tx, workId, "hold");
 }
 
 function answer(
@@ -291,7 +316,7 @@ function answer(
     return { ...unchanged, value: prior.outcome as Receipt };
   const found = answered(tx, input);
   if (!found.ok) return found;
-  const { waiting } = found;
+  const { waiting, chosen } = found;
   const requestId = crypto.randomUUID();
   const question: StoredQuestion = {
     ...waiting.question,
@@ -306,6 +331,8 @@ function answer(
   tx.run(sql`UPDATE attempt SET proposal=${canonicalJson({ ...waiting.proposal, question })}
     WHERE p='work' AND work_id=${waiting.workId} AND attempt_no=${waiting.attempt}`);
   endQuestion(tx, waiting, "answered", nowMs);
+  if ((chosen.next ?? "pass") !== "pass")
+    holdAsChosen(tx, waiting, input, requestId);
   const value: Receipt = {
     requestId,
     requestRevision: 1,

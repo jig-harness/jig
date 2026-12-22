@@ -2333,7 +2333,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "f3d2737fc190247714da7a950b598b08d9fe6d6bdc2b013bd79572f0ec99b011",
+      "specSha256": "af1a91f8c91b7ca42140af63337414f9aa09f53ef76ead0915831756b58e2cfd",
       "disposition": "deferred",
       "rules": [],
       "reason": "The scheduling model covers holds, offers and replay. A person's answer to an agent's question is exercised through the real viewer and host routes and contract cases and still owes a dedicated formal transition.",

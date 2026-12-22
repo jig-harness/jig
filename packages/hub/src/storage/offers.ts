@@ -404,7 +404,7 @@ const waitingDispatch = sql`o.evaluation=w.evaluation
 
 // A question ended the attempt of an explicit dispatch, and nothing holds the
 // work for it any more. The next offer is read afresh, for another attempt.
-const askedDispatch = sql`o.status='claimed' AND w.remaining=1
+const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
   AND json_type(o.payload,'$.automatic') IS NULL
   AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
   AND EXISTS (SELECT 1 FROM attempt AS a JOIN attempt_recovery AS r

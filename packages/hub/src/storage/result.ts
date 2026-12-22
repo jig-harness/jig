@@ -4,6 +4,7 @@ import {
 } from "@jig/protocol/publication-preview";
 import { matchesRoundPreview } from "./publication-round.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
+import type { ParkedDecision } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { stripVTControlCharacters } from "node:util";
 import {
@@ -121,21 +122,30 @@ function recordProposal(
 
 type TerminalResult = Extract<WorkResult, { resultKind: "terminal" }>;
 
+/** The line that the work's page shows, and all that the agent wrote. */
+interface Unasked {
+  readonly questionRefusal: string;
+  readonly refusedQuestion: ParkedDecision;
+}
+
 /** A question that the Hub does not put to a person ends its attempt as failed.
  * Its words stay with the attempt. */
 function acceptedResult(
   tx: Queries,
   { hostId, result, verifiedHosts = [] }: HostWorkResult,
-): { readonly result: WorkResult; readonly unasked?: string } {
+): { readonly result: WorkResult; readonly unasked?: Unasked } {
   if (!("question" in result)) return { result };
   const refusal = questionRefusal(tx, result, hostId, verifiedHosts);
   if (!refusal) return { result };
   const { question, ...rest } = result;
   return {
     result: { ...rest, outcome: "failed" },
-    unasked: oneLine(
-      `Its agent asked a person, but ${refusal}: ${question.call.question}`,
-    ),
+    unasked: {
+      questionRefusal: oneLine(
+        `Its agent asked a person, but ${refusal}: ${question.call.question}`,
+      ),
+      refusedQuestion: question,
+    },
   };
 }
 
@@ -170,7 +180,7 @@ function closeAttempt(
   result: TerminalResult,
   nowMs: number,
   previous: string | null,
-  unasked?: string,
+  unasked?: Unasked,
 ) {
   const { workId, attempt, outcome } = result;
   const checkoutPrefix = "stale-revision: the workspace ";
@@ -193,7 +203,7 @@ function closeAttempt(
         }
       : {}),
     ...(followupSummary ? { followupSummary } : {}),
-    ...(unasked ? { questionRefusal: unasked } : {}),
+    ...unasked,
     ...("question" in result
       ? { question: storedQuestion(result.question, nowMs) }
       : {}),

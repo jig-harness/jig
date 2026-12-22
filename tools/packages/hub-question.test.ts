@@ -224,7 +224,9 @@ test.each(["hold", "person"] as const)(
     await on.report(taken, { outcome: "asked", question });
     const answered = await on.send(await on.intent());
     expect(answered).toEqual(recorded);
-    const { requestId } = answered.payload as { requestId: string };
+    const { requestId } = answered.payload as unknown as {
+      requestId: string;
+    };
     expect(on.work().controls).toEqual(["hold"]);
     expect(
       rows(
@@ -248,7 +250,7 @@ test.each(["hold", "person"] as const)(
       await browser(on.hub),
       frame("work.release", {
         workId: WORK_ID,
-        reason: "Go on.",
+        expectedEvidenceRevision: on.work().evidenceRevision,
         idempotencyKey: "release-1",
       }),
     );
