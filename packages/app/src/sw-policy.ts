@@ -53,6 +53,12 @@ const HASHED_ASSET_PATH =
 /** Message sent from the page to purge all Cache Storage buckets on sign-out or revocation. */
 export const CLEAR_CACHE_MESSAGE = "JIG_SW_CLEAR_CACHE";
 
+/** Message sent from the page to nudge a waiting worker to activate immediately. */
+export const SKIP_WAITING_MESSAGE = "JIG_SW_SKIP_WAITING";
+
+/** Message sent from a device-built page to read the active worker's build name. */
+export const BUILD_QUERY_MESSAGE = "JIG_SW_BUILD";
+
 /** Response header sent on `/sw.js` when the Hub switches the worker off. */
 export const SERVICE_WORKER_OFF_HEADER = "x-jig-service-worker";
 

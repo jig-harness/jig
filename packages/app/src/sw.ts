@@ -12,6 +12,7 @@ import {
 } from "@jig/protocol/web-push";
 import { applyAppBadge, type AppBadgeHost } from "./ready-badge.ts";
 import {
+  BUILD_QUERY_MESSAGE,
   CLEAR_CACHE_MESSAGE,
   HUB_UNREACHABLE_HTML,
   isRelayBuildCache,
@@ -19,6 +20,7 @@ import {
   OFFLINE_NAVIGATION_HTML,
   resolvePushClickUrl,
   SERVICE_WORKER_OFF_HEADER,
+  SKIP_WAITING_MESSAGE,
   STATIC_ICON_PATHS,
   shouldCacheAsset,
   shouldServeOfflineNavigation,
@@ -55,14 +57,28 @@ interface ExtendableEventLike {
   waitUntil(promise: Promise<unknown>): void;
 }
 
+interface StaticRouteRuleLike {
+  readonly condition: { readonly requestMethod?: string };
+  readonly source: "network";
+}
+
+interface InstallEventLike extends ExtendableEventLike {
+  addRoutes?(rules: readonly StaticRouteRuleLike[]): Promise<void>;
+}
+
 interface FetchEventLike extends ExtendableEventLike {
   readonly request: Request;
   readonly resultingClientId?: string;
   respondWith(response: Response | Promise<Response>): void;
 }
 
+interface MessagePortLike {
+  postMessage(message: unknown): void;
+}
+
 interface MessageEventLike extends ExtendableEventLike {
   readonly data: unknown;
+  readonly ports?: readonly MessagePortLike[];
 }
 
 interface PushMessageDataLike {
@@ -92,6 +108,7 @@ interface NotificationClickEventLike extends ExtendableEventLike {
 }
 
 interface WindowClientLike {
+  readonly id?: string;
   readonly url: string;
   focus(): Promise<unknown>;
   navigate?(url: string): Promise<unknown>;
@@ -124,7 +141,11 @@ export interface WorkerGlobalLike {
   skipWaiting(): Promise<void>;
   fetch(request: Request): Promise<Response>;
   addEventListener(
-    type: "install" | "activate",
+    type: "install",
+    listener: (event: InstallEventLike) => void,
+  ): void;
+  addEventListener(
+    type: "activate",
     listener: (event: ExtendableEventLike) => void,
   ): void;
   addEventListener(
@@ -400,11 +421,21 @@ export function attachServiceWorker(
   files?: ShellFiles,
 ): void {
   worker.addEventListener("install", (event) => {
+    const bypassPosts =
+      files && typeof event.addRoutes === "function"
+        ? Promise.resolve(
+            event.addRoutes([
+              { condition: { requestMethod: "POST" }, source: "network" },
+            ]),
+          ).catch(() => undefined)
+        : Promise.resolve();
     event.waitUntil(
-      (files
-        ? installBuild(worker, cacheName, files)
-        : precacheStaticIcons(worker, cacheName)
-      ).then(() => worker.skipWaiting()),
+      Promise.all([
+        bypassPosts,
+        files
+          ? installBuild(worker, cacheName, files)
+          : precacheStaticIcons(worker, cacheName),
+      ]).then(() => worker.skipWaiting()),
     );
   });
 
@@ -439,12 +470,16 @@ export function attachServiceWorker(
   });
 
   worker.addEventListener("message", (event) => {
-    if (
-      typeof event.data === "object" &&
-      event.data !== null &&
-      (event.data as { type?: unknown }).type === CLEAR_CACHE_MESSAGE
-    ) {
+    const type =
+      typeof event.data === "object" && event.data !== null
+        ? (event.data as { type?: unknown }).type
+        : undefined;
+    if (type === CLEAR_CACHE_MESSAGE) {
       event.waitUntil(deleteCaches(worker, [], true));
+    } else if (type === SKIP_WAITING_MESSAGE) {
+      event.waitUntil(worker.skipWaiting());
+    } else if (type === BUILD_QUERY_MESSAGE) {
+      event.ports?.[0]?.postMessage({ build: cacheName });
     }
   });
 
@@ -495,6 +530,48 @@ function isDashboardPage(url: URL): boolean {
   );
 }
 
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function resolveClient(
+  worker: WorkerGlobalLike,
+  id: string | undefined,
+): Promise<WindowClientLike | undefined> {
+  if (!id || !worker.clients.get) return undefined;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const page = await worker.clients.get(id);
+    if (page) return page;
+    await pause(25);
+  }
+  return undefined;
+}
+
+async function reopenFromNetwork(
+  page: WindowClientLike,
+  id: string | undefined,
+): Promise<void> {
+  let current: WindowClientLike | undefined = page;
+  for (let attempt = 0; attempt < 3 && current?.navigate; attempt++) {
+    if (!isDashboardPage(new URL(current.url))) return;
+    let landed: unknown;
+    try {
+      landed = await current.navigate(current.url);
+    } catch {
+      await pause(50);
+      continue;
+    }
+    const same =
+      id !== undefined &&
+      typeof landed === "object" &&
+      landed !== null &&
+      "id" in landed &&
+      (landed as WindowClientLike).id === id;
+    if (!same) return;
+    current = landed as WindowClientLike;
+  }
+}
+
 /** Recovery needs only the server's answer, even with no working page script
  * and no successful browser worker update. A server that has no worker (an
  * older Hub or front) switches it off too: the browser alone would keep it.
@@ -522,8 +599,9 @@ async function checkRecovery(
   const page = id ? await worker.clients.get?.(id) : undefined;
   await deleteCaches(worker);
   await registration.unregister();
-  if (!page || !sameOriginClient(page, worker.location.origin)) return;
-  if (isDashboardPage(new URL(page.url))) await page.navigate?.(page.url);
+  const target = page ?? (await resolveClient(worker, id));
+  if (!target || !sameOriginClient(target, worker.location.origin)) return;
+  await reopenFromNetwork(target, id);
 }
 
 async function activate(
