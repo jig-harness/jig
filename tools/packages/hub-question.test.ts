@@ -250,7 +250,7 @@ test.each(["hold", "person"] as const)(
       await browser(on.hub),
       frame("work.release", {
         workId: WORK_ID,
-        expectedEvidenceRevision: on.work().evidenceRevision,
+        expectedEvidenceRevision: on.work().order?.evidenceRevision,
         idempotencyKey: "release-1",
       }),
     );
