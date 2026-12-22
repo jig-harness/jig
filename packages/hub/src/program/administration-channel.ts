@@ -146,6 +146,18 @@ const commands: Readonly<
       text(input, "actor"),
       input.withoutOutsideCheck === true,
     ),
+  "give-back": (operations, input) =>
+    bindingsOf(operations).giveBack(
+      text(input, "target"),
+      text(input, "actor"),
+      input.stop === true,
+    ),
+  "take-back": (operations, input) =>
+    bindingsOf(operations).takeBack(
+      text(input, "target"),
+      text(input, "actor"),
+      input.otherStopped === true,
+    ),
   rollout: (operations, input) => {
     if (!operations.rollout) throw new InvalidCommand("unknown command");
     return operations.rollout(input);

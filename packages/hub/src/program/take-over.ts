@@ -65,7 +65,8 @@ const REFUSALS: Record<TakeoverRefusal, string> = {
 const STORAGE: Readonly<Record<string, string>> = {
   "quarantine-active": "nothing new is admitted during the recovery quarantine",
   "stale-evidence": "the pull request keeps changing; try again",
-  "recovery-paused": "the repository's binding ended meanwhile",
+  "recovery-paused":
+    "the repository's binding ended meanwhile, or is being given back",
   "missing-partition": "the Hub has not read this repository yet; try again",
 };
 

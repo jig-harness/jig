@@ -1,7 +1,7 @@
 // Scope: the administrator's commands on the server: approve a join, look at
 // hosts and viewers, change their grants, issue a viewer token, revoke any of
-// them (OP-ID-03, OP-ID-09 and OP-ID-13), bind a source (OP-ID-11), offer an
-// issue, take over a pull request, set the owner's priorities, and decide an
+// them (OP-ID-03, OP-ID-09 and OP-ID-13), bind a source, give one back or take
+// it again (OP-ID-11), offer an issue, take over a pull request, set the owner's priorities, and decide an
 // unsettled effect (OP-EFF-04). The running Hub makes each decision.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -10,6 +10,7 @@ import { administrationSocket } from "./administration-channel.ts";
 import { type Answer, carryOver } from "./carry-over.ts";
 import { type ProvisionConfig, readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
+import { type GiveBack, waitingLine } from "./give-back.ts";
 import type { CarryOver } from "./registry-moves.ts";
 import { ROLLOUT_OPTIONS, rolloutMessage } from "./rollout-cli.ts";
 
@@ -28,6 +29,8 @@ const COMMANDS = [
   "priorities",
   "resolve-effect",
   "bind-source",
+  "give-back",
+  "take-back",
   "rollout",
   "model-performance",
 ] as const;
@@ -68,6 +71,8 @@ function readArguments(args: string[]) {
       destination: { type: "string" },
       "registry-token": { type: "string" },
       "without-outside-check": { type: "boolean" },
+      stop: { type: "boolean" },
+      "other-stopped": { type: "boolean" },
       // The answer is JSON in any case.
       json: { type: "boolean" },
       ...ROLLOUT_OPTIONS,
@@ -190,6 +195,18 @@ const messages: Record<
       };
     },
   },
+  "give-back": {
+    takes: 1,
+    message: ({ stop }, [target]) => ({ command: "give-back", target, stop }),
+  },
+  "take-back": {
+    takes: 1,
+    message: (values, [target]) => ({
+      command: "take-back",
+      target,
+      otherStopped: values["other-stopped"],
+    }),
+  },
   "resolve-effect": {
     takes: [0, 1],
     message: (values, [reservationId]) => ({
@@ -257,6 +274,28 @@ const printable = (value: string) =>
     ).join(""),
   );
 
+/** How often a give-back that waits is asked for again. */
+const GIVE_BACK_LOOK_MS = 2_000;
+
+/** Ask until the repository is given back, and say what it waits for whenever
+ * that changes. Whoever interrupts this runs the command again to go on. */
+async function untilGivenBack(send: () => Promise<Answer>): Promise<Answer> {
+  let said = "";
+  let hasChanged = false;
+  for (;;) {
+    const answer = await send();
+    if (!answer.ok) return answer;
+    const value = answer.value as GiveBack;
+    hasChanged ||= value.changed;
+    if (value.state !== "giving-back")
+      return { ...answer, value: { ...value, changed: hasChanged } };
+    const line = waitingLine(value);
+    if (line !== said) console.error(printable(line));
+    said = line;
+    await Bun.sleep(GIVE_BACK_LOOK_MS);
+  }
+}
+
 /** What the Hub of this configuration answers one command. */
 async function answerTo(command: Command, args: string[]): Promise<Answer> {
   const [file, ...rest] = args;
@@ -268,6 +307,7 @@ async function answerTo(command: Command, args: string[]): Promise<Answer> {
     commandMessage(command, rest),
   );
   const send = () => askHub({ storage }, message);
+  if (command === "give-back") return await untilGivenBack(send);
   if (!tokenFile || !sources) return await send();
   return await carryOver(sources, tokenFile, async () => {
     const said = await send();
