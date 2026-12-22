@@ -28,6 +28,7 @@ interface Pass {
 
 const HOUR_MS = 3_600_000;
 const LIMIT_MS = 100;
+class LoopMonitorAlreadyEnabled extends Error {}
 const context = new AsyncLocalStorage<Pass>();
 let active: ReturnType<typeof monitor> | undefined;
 
@@ -127,13 +128,14 @@ export function enableLoopStalls({
   readonly limitMs?: number;
   readonly now?: () => number;
 }) {
-  const previous = active;
+  if (active) throw new LoopMonitorAlreadyEnabled();
   const installed = monitor(emit, limitMs, now);
   active = installed;
   return {
     worst: installed.worst,
     [Symbol.dispose]() {
-      if (active === installed) active = previous;
+      if (active !== installed) return;
+      active = undefined;
       installed.stop();
     },
   };
