@@ -5,6 +5,7 @@ import {
   type HostFeedRequest,
   isHostFeedRequest,
 } from "@jig/protocol/contract";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { derivedKey, type HubIdentityOptions } from "../identity/context.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
@@ -223,7 +224,9 @@ export function hostFeed(options: HubIdentityOptions) {
     const signal = AbortSignal.any([request.signal, stopping.signal]);
     const endsAt = performance.now() + message.payload.waitMs;
     for (;;) {
-      const { due, payload, ...held } = look(request, message);
+      const { due, payload, ...held } = measureLoopWork(() =>
+        look(request, message),
+      );
       const left = endsAt - performance.now();
       if (due || left <= 0 || signal.aborted)
         return {

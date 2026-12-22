@@ -195,11 +195,13 @@ async function serve(
     }),
   );
   const { authority } = anchor;
-  const settled = await authority.settleHubStart(hubDigest);
-  if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
-  // A stop between a revocation and its last partition left work to finish.
-  const resumed = await authority.resumeGrants();
-  if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
+  await observeLoopPass("startup.admission", async () => {
+    const settled = await authority.settleHubStart(hubDigest);
+    if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
+    // A stop between a revocation and its last partition left work to finish.
+    const resumed = await authority.resumeGrants();
+    if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
+  });
   const { sources, sourceSecrets } = config;
   const repositories = mergeRepositories(sources);
   const { repositoryOf } = createRecoveredWorkProjection({
