@@ -358,6 +358,7 @@ call that reads `origin`'s tags.
 | `root` | all | the checkout, relative to the workspace (`.`) |
 | `base` | `check` | the revision the branch is compared with; by default the pull request's base |
 | `head-ref` | `check` | the branch the change comes from; by default the pull request's head |
+| `pr-author` | `check` | the login that opened the pull request, whom a squash merge makes the author of its notes ([reference](references/scripts.md#the-branch-check)); by default the pull request's author |
 | `rerun` | `tag` | `true` to re-run eligible failed or cancelled required checks within their retry budget (needs Actions write); `false` by default |
 | `token` | `check`, `tag` | the token GitHub is read with; the job's own token by default |
 | `git-user-name`, `git-user-email` | `release` | who the release commit is by; `github-actions[bot]` by default |
