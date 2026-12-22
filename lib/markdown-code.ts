@@ -9,6 +9,13 @@
 // the unmarked render; any marker that alters the parse (such as a closing
 // fence or an intraword emphasis boundary) is dropped by binary halving.
 
+import {
+  keepOutline,
+  type MarkerCodec,
+  markAlphabet,
+  markerCodec,
+} from "./markdown-marks.ts";
+
 // A line ending, by CommonMark: LF, CRLF or a lone CR. A CR is lone only when
 // no LF follows it, so backtracking can never split one CRLF into two endings.
 export const EOL = String.raw`(?:\r\n|\r(?!\n)|\n)`;
@@ -45,12 +52,6 @@ export const RENDER_KINDS = [
   "strikethrough",
 ] as const;
 
-/** A Markdown file whose code cannot be marked because it holds every PUA character. */
-class UnmarkableMarkdownError extends Error {}
-
-const ALPHABET_SIZE = 256;
-const MARKED_RENDERS = 64;
-const PUA_CHARS = /[\uE000-\uF8FF\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/gu;
 const RAW_REF = /\0(\d+)\0/g;
 const CONTAINER_PREFIX = /^[ \t]*(?:>[ \t]*|(?:[-+*]|\d{1,9}[.)])[ \t]+)(.*)$/;
 // Blockquote and list-item markers before a fence. Each whitespace run belongs
@@ -62,14 +63,19 @@ const FENCE_OPEN_INFO = new RegExp(
   String.raw`^${CONTAINERS}(?:\`{3,}|~{3,})[ \t]*(\S.*)$`,
 );
 const FENCE_LINE = new RegExp(String.raw`^${CONTAINERS}(\`{3,}|~{3,})(.*)$`);
-const LINE_PREFIX_BEFORE_FENCE = new RegExp(String.raw`^${CONTAINERS}$`);
+const LINE_PREFIX_BEFORE_FENCE = new RegExp(`^${CONTAINERS}$`);
 // The blockquote markers at a line's start, which blanking keeps so a blanked
 // quoted block still separates the prose around it.
 const QUOTE_MARKERS = /^(?:[ \t]*>)*/;
 
+interface CodeBlock {
+  text: string;
+  language: string;
+}
+
 interface CodeRender {
   outline: string;
-  codes: { text: string; language: string }[];
+  codes: CodeBlock[];
   spans: string[];
 }
 
@@ -77,6 +83,11 @@ interface SourceLine {
   start: number;
   end: number;
   text: string;
+}
+
+interface BacktickRun {
+  start: number;
+  end: number;
 }
 
 interface MarkSite {
@@ -92,68 +103,23 @@ const SITE_ORDER: Record<MarkSite["kind"], number> = {
   "code-line": 2,
 };
 
-function markAlphabet(content: string): string[] {
-  const held = new Set(content.match(PUA_CHARS));
-  const marks: string[] = [];
-  for (const [first, last] of [
-    [0xe000, 0xf8ff],
-    [0xf0000, 0xffffd],
-    [0x100000, 0x10fffd],
-  ] as const)
-    for (let code = first; code <= last; code++) {
-      const mark = String.fromCodePoint(code);
-      if (!held.has(mark)) marks.push(mark);
-      if (marks.length === ALPHABET_SIZE) return marks;
-    }
-  return marks;
-}
-
-function markerCodec(digits: string[], count: number) {
-  if (digits.length === 0 || (digits.length === 1 && count > 1))
-    throw new UnmarkableMarkdownError(
-      "blankCode: the file holds every Private Use Area character, so code offsets cannot be marked",
-    );
-  let width = 1;
-  while (digits.length ** width < count) width++;
-  const values = new Map(digits.map((digit, value) => [digit, value]));
-  const write = (id: number): string => {
-    let text = "";
-    for (let left = id, place = 0; place < width; place++) {
-      text = (digits[left % digits.length] ?? "") + text;
-      left = Math.floor(left / digits.length);
-    }
-    return text;
-  };
-  const decode = (chars: string[]): number | undefined => {
-    if (chars.length !== width) return undefined;
-    let id = 0;
-    for (const ch of chars) {
-      const value = values.get(ch);
-      if (value === undefined) return undefined;
-      id = id * digits.length + value;
-    }
-    return id;
-  };
-  const readStart = (text: string): number | undefined => {
-    const chars: string[] = [];
-    for (const ch of text) {
-      chars.push(ch);
-      if (chars.length === width) break;
-    }
-    return decode(chars);
-  };
-  const readEnd = (text: string): number | undefined =>
-    decode([...text.slice(-2 * width)].slice(-width));
-  const strip = (text: string): string =>
-    [...text].filter((ch) => !values.has(ch)).join("");
-  return { write, readStart, readEnd, strip };
+function formatMeta(
+  meta: Record<string, unknown> | undefined,
+  strip: (text: string) => string,
+): string {
+  const kept: [string, unknown][] = [];
+  for (const [name, value] of Object.entries(meta ?? {})) {
+    const shown = typeof value === "string" ? strip(value) : value;
+    if (shown !== undefined && shown !== "") kept.push([name, shown]);
+  }
+  return JSON.stringify(kept);
 }
 
 function renderCodePass(
   markdown: string,
   strip: (text: string) => string,
 ): CodeRender {
-  const codes: { text: string; language: string }[] = [];
+  const codes: CodeBlock[] = [];
   const spans: string[] = [];
   // CommonMark replaces U+0000 with U+FFFD before invoking callbacks, so
   // `\0<id>\0` uniquely identifies raw `text` chunks inside `codespan`/`code`.
@@ -169,28 +135,20 @@ function renderCodePass(
     text: (children) => `\0${raws.push(children ?? "") - 1}\0`,
   };
   for (const kind of RENDER_KINDS) {
-    callbacks[kind] = (children, meta) => {
-      const inner = children ?? "";
-      if (kind === "codespan") {
-        const raw = resolveRaw(inner);
-        spans.push(raw);
-        return `<codespan>${JSON.stringify(strip(raw).trim())}</codespan>`;
-      }
-      if (kind === "code") {
-        const raw = resolveRaw(inner);
-        const language =
-          typeof meta?.language === "string" ? meta.language : "";
-        codes.push({ text: raw, language });
-        return `<code ${JSON.stringify(strip(language))}>${JSON.stringify(strip(raw))}</code>`;
-      }
-      const kept: [string, unknown][] = [];
-      for (const [name, value] of Object.entries(meta ?? {})) {
-        const shown = typeof value === "string" ? strip(value) : value;
-        if (shown !== undefined && shown !== "") kept.push([name, shown]);
-      }
-      return `<${kind} ${JSON.stringify(kept)}>${resolveStripped(inner)}</${kind}>`;
-    };
+    callbacks[kind] = (children, meta) =>
+      `<${kind} ${formatMeta(meta, strip)}>${resolveStripped(children ?? "")}</${kind}>`;
   }
+  callbacks.codespan = (children) => {
+    const raw = resolveRaw(children ?? "");
+    spans.push(raw);
+    return `<codespan>${JSON.stringify(strip(raw).trim())}</codespan>`;
+  };
+  callbacks.code = (children, meta) => {
+    const raw = resolveRaw(children ?? "");
+    const language = typeof meta?.language === "string" ? meta.language : "";
+    codes.push({ text: raw, language });
+    return `<code ${JSON.stringify(strip(language))}>${JSON.stringify(strip(raw))}</code>`;
+  };
   const outline = resolveStripped(
     Bun.markdown.render(
       markdown,
@@ -258,29 +216,6 @@ function applyMarks(
   return out + content.slice(from);
 }
 
-function keepOutline<T>(
-  ids: number[],
-  attempt: (ids: number[]) => T | undefined,
-): T | undefined {
-  let last: T | undefined;
-  let left = MARKED_RENDERS;
-  const grow = (kept: number[], trying: number[]): number[] => {
-    if (trying.length === 0 || left === 0) return kept;
-    left--;
-    const all = [...kept, ...trying];
-    const result = attempt(all);
-    if (result !== undefined) {
-      last = result;
-      return all;
-    }
-    if (trying.length === 1) return kept;
-    const half = Math.ceil(trying.length / 2);
-    return grow(grow(kept, trying.slice(0, half)), trying.slice(half));
-  };
-  grow([], ids);
-  return last;
-}
-
 function isClosingFenceLine(text: string, openMark: string): boolean {
   const match = FENCE_LINE.exec(text);
   if (!match) return false;
@@ -305,6 +240,284 @@ function mergeRanges(ranges: [number, number][]): [number, number][] {
   return merged;
 }
 
+function backtickRuns(content: string): BacktickRun[] {
+  const runs: BacktickRun[] = [];
+  for (const match of content.matchAll(/`+/g))
+    runs.push({ start: match.index, end: match.index + match[0].length });
+  return runs;
+}
+
+function collectSpanSites(
+  content: string,
+  lines: SourceLine[],
+  runs: BacktickRun[],
+): MarkSite[] {
+  const sites: MarkSite[] = [];
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i] as BacktickRun;
+    const line = lines[findLineIndex(lines, run.start)] as SourceLine;
+    const before = content.slice(line.start, run.start);
+    const after = content.slice(run.end, line.end);
+    const fenceShaped =
+      run.end - run.start >= 3 &&
+      LINE_PREFIX_BEFORE_FENCE.test(before) &&
+      (after.trim() === "" || !after.includes("`"));
+    sites.push({ at: run.end, kind: "span", index: i, fallback: fenceShaped });
+  }
+  return sites;
+}
+
+function neededCodeLines(blocks: CodeBlock[]): Set<string> {
+  const needed = new Set<string>();
+  for (const block of blocks)
+    for (const rawLine of block.text.split("\n"))
+      if (rawLine.trim() !== "") needed.add(rawLine.trimStart());
+  return needed;
+}
+
+function fenceInfoSite(
+  line: SourceLine,
+  index: number,
+  bodyless: boolean,
+): MarkSite | undefined {
+  const info = FENCE_OPEN_INFO.exec(line.text);
+  if (info?.[1] !== undefined)
+    return {
+      at: line.end - info[1].length,
+      kind: "fence-info",
+      index,
+      fallback: false,
+    };
+  if (bodyless && FENCE_LINE.exec(line.text)?.[2]?.trim() === "")
+    return {
+      at: line.end,
+      kind: "fence-info",
+      index,
+      fallback: false,
+    };
+  return undefined;
+}
+
+function collectCodeSites(
+  lines: SourceLine[],
+  blocks: CodeBlock[],
+): MarkSite[] {
+  if (blocks.length === 0) return [];
+  const needed = neededCodeLines(blocks);
+  // A block with no nonblank body line has no code line to mark, so its
+  // bare opening fence is marked as an info string instead.
+  const bodyless = blocks.some((block) => block.text.trim() === "");
+  const sites: MarkSite[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as SourceLine;
+    const fenceSite = fenceInfoSite(line, i, bodyless);
+    if (fenceSite !== undefined) sites.push(fenceSite);
+    if (needed.size > 0 && matchesCodeLine(line.text, needed))
+      sites.push({
+        at: line.end,
+        kind: "code-line",
+        index: i,
+        fallback: false,
+      });
+  }
+  return sites;
+}
+
+function hasUnmarkedSpan(
+  plain: CodeRender,
+  rendered: CodeRender | undefined,
+  sites: MarkSite[],
+  codec: MarkerCodec,
+): boolean {
+  if (plain.spans.length === 0) return false;
+  if (rendered === undefined) return true;
+  return rendered.spans.some((span) => {
+    const id = codec.readStart(span);
+    return id === undefined || sites[id]?.kind !== "span";
+  });
+}
+
+function renderWithMarks(
+  content: string,
+  plain: CodeRender,
+  sites: MarkSite[],
+  codec: MarkerCodec,
+): CodeRender | undefined {
+  const tryIds = (ids: number[]): CodeRender | undefined => {
+    const marked = applyMarks(content, sites, ids, codec.write);
+    const rendered = renderCodePass(marked, codec.strip);
+    return rendered.outline === plain.outline ? rendered : undefined;
+  };
+  const primaryIds: number[] = [];
+  const fallbackIds: number[] = [];
+  for (let id = 0; id < sites.length; id++)
+    (sites[id]?.fallback ? fallbackIds : primaryIds).push(id);
+
+  let rendered = keepOutline(primaryIds, tryIds);
+  if (
+    hasUnmarkedSpan(plain, rendered, sites, codec) &&
+    fallbackIds.length > 0
+  ) {
+    const combined = keepOutline([...primaryIds, ...fallbackIds], tryIds);
+    if (combined !== undefined) rendered = combined;
+  }
+  return rendered;
+}
+
+function spanRange(
+  content: string,
+  runs: BacktickRun[],
+  siteIndex: number,
+): [number, number] | undefined {
+  const run = runs[siteIndex];
+  if (run === undefined) return undefined;
+  let backslashes = 0;
+  for (let p = run.start - 1; p >= 0 && content[p] === "\\"; p--) backslashes++;
+  const openStart = backslashes % 2 === 1 ? run.start + 1 : run.start;
+  const openLen = run.end - openStart;
+  for (let j = siteIndex + 1; j < runs.length; j++) {
+    const candidate = runs[j] as BacktickRun;
+    if (candidate.end - candidate.start === openLen)
+      return [openStart, candidate.end];
+  }
+  return undefined;
+}
+
+function collectSpanRanges(
+  content: string,
+  runs: BacktickRun[],
+  sites: MarkSite[],
+  codec: MarkerCodec,
+  spans: string[],
+): [number, number][] {
+  const ranges: [number, number][] = [];
+  for (const span of spans) {
+    const id = codec.readStart(span);
+    const site = id === undefined ? undefined : sites[id];
+    if (site?.kind !== "span") continue;
+    const range = spanRange(content, runs, site.index);
+    if (range !== undefined) ranges.push(range);
+  }
+  return ranges;
+}
+
+function lineBlankRange(
+  lines: SourceLine[],
+  lineIndex: number,
+): [number, number] | undefined {
+  const line = lines[lineIndex];
+  if (line === undefined) return undefined;
+  const start = line.start + (QUOTE_MARKERS.exec(line.text)?.[0].length ?? 0);
+  return line.end > start ? [start, line.end] : undefined;
+}
+
+function bodyLinesOf(text: string): string[] {
+  if (text.endsWith("\n")) return text.slice(0, -1).split("\n");
+  return text ? text.split("\n") : [];
+}
+
+function openFenceLineOf(
+  lines: SourceLine[],
+  sites: MarkSite[],
+  codec: MarkerCodec,
+  language: string,
+  firstBodyLine: number | undefined,
+  closedFenceLines: Set<number>,
+): number | undefined {
+  const langId = codec.readStart(language);
+  const langSite = langId === undefined ? undefined : sites[langId];
+  if (langSite?.kind === "fence-info") return langSite.index;
+  if (
+    firstBodyLine === undefined ||
+    firstBodyLine === 0 ||
+    closedFenceLines.has(firstBodyLine - 1)
+  )
+    return undefined;
+  const above = lines[firstBodyLine - 1];
+  return above && FENCE_LINE.test(above.text) ? firstBodyLine - 1 : undefined;
+}
+
+function markBodyLines(
+  sites: MarkSite[],
+  codec: MarkerCodec,
+  bodyLines: string[],
+  pushLine: (lineIndex: number) => void,
+): number | undefined {
+  let firstBodyLine: number | undefined;
+  for (let j = 0; j < bodyLines.length; j++) {
+    const id = codec.readEnd(bodyLines[j] ?? "");
+    const site = id === undefined ? undefined : sites[id];
+    if (site?.kind !== "code-line") continue;
+    pushLine(site.index);
+    if (firstBodyLine === undefined) firstBodyLine = site.index - j;
+  }
+  return firstBodyLine;
+}
+
+function closingFenceLineOf(
+  lines: SourceLine[],
+  openFenceLine: number,
+  bodyLength: number,
+): number | undefined {
+  const openMark = FENCE_LINE.exec(lines[openFenceLine]?.text ?? "")?.[1];
+  const candidate = openFenceLine + 1 + bodyLength;
+  if (openMark === undefined || candidate >= lines.length) return undefined;
+  return isClosingFenceLine(lines[candidate]?.text ?? "", openMark)
+    ? candidate
+    : undefined;
+}
+
+function collectBlockRanges(
+  lines: SourceLine[],
+  sites: MarkSite[],
+  codec: MarkerCodec,
+  blocks: CodeBlock[],
+): [number, number][] {
+  const ranges: [number, number][] = [];
+  const pushLine = (lineIndex: number): void => {
+    const range = lineBlankRange(lines, lineIndex);
+    if (range !== undefined) ranges.push(range);
+  };
+  const closedFenceLines = new Set<number>();
+  for (const block of blocks) {
+    const bodyLines = bodyLinesOf(block.text);
+    const firstBodyLine = markBodyLines(sites, codec, bodyLines, pushLine);
+    const openFenceLine = openFenceLineOf(
+      lines,
+      sites,
+      codec,
+      block.language,
+      firstBodyLine,
+      closedFenceLines,
+    );
+    if (openFenceLine === undefined) continue;
+    pushLine(openFenceLine);
+    const closeLine = closingFenceLineOf(
+      lines,
+      openFenceLine,
+      bodyLines.length,
+    );
+    if (closeLine !== undefined) {
+      pushLine(closeLine);
+      closedFenceLines.add(closeLine);
+    }
+  }
+  return ranges;
+}
+
+function applyBlanks(content: string, ranges: [number, number][]): string {
+  const merged = mergeRanges(ranges);
+  if (merged.length === 0) return content;
+  let out = "";
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    out += content.slice(cursor, start);
+    out += content.slice(start, end).replace(/[^\r\n]/g, " ");
+    cursor = end;
+  }
+  return out + content.slice(cursor);
+}
+
 /**
  * Prose with its code blanked and its line count kept: every fenced code
  * block, indented code block, and inline code span that Bun's CommonMark+GFM
@@ -317,177 +530,24 @@ export function blankCode(content: string): string {
   if (plain.codes.length === 0 && plain.spans.length === 0) return content;
 
   const lines = sourceLinesOf(content);
-  const runs: { start: number; end: number }[] = [];
-  if (plain.spans.length > 0) {
-    for (const match of content.matchAll(/`+/g))
-      runs.push({ start: match.index, end: match.index + match[0].length });
-  }
-
-  const sites: MarkSite[] = [];
-  for (let i = 0; i < runs.length; i++) {
-    const run = runs[i] as { start: number; end: number };
-    const line = lines[findLineIndex(lines, run.start)] as SourceLine;
-    const before = content.slice(line.start, run.start);
-    const after = content.slice(run.end, line.end);
-    const fenceShaped =
-      run.end - run.start >= 3 &&
-      LINE_PREFIX_BEFORE_FENCE.test(before) &&
-      (after.trim() === "" || !after.includes("`"));
-    sites.push({ at: run.end, kind: "span", index: i, fallback: fenceShaped });
-  }
-
-  if (plain.codes.length > 0) {
-    const needed = new Set<string>();
-    for (const block of plain.codes)
-      for (const rawLine of block.text.split("\n"))
-        if (rawLine.trim() !== "") needed.add(rawLine.trimStart());
-    // A block with no nonblank body line has no code line to mark, so its
-    // bare opening fence is marked as an info string instead.
-    const bodyless = plain.codes.some((block) => block.text.trim() === "");
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i] as SourceLine;
-      const info = FENCE_OPEN_INFO.exec(line.text);
-      if (info?.[1] !== undefined)
-        sites.push({
-          at: line.end - info[1].length,
-          kind: "fence-info",
-          index: i,
-          fallback: false,
-        });
-      else if (bodyless && FENCE_LINE.exec(line.text)?.[2]?.trim() === "")
-        sites.push({
-          at: line.end,
-          kind: "fence-info",
-          index: i,
-          fallback: false,
-        });
-      if (needed.size > 0 && matchesCodeLine(line.text, needed))
-        sites.push({
-          at: line.end,
-          kind: "code-line",
-          index: i,
-          fallback: false,
-        });
-    }
-  }
-
+  const runs = plain.spans.length > 0 ? backtickRuns(content) : [];
+  const sites = [
+    ...collectSpanSites(content, lines, runs),
+    ...collectCodeSites(lines, plain.codes),
+  ];
   if (sites.length === 0) return content;
-  const digits = markAlphabet(content);
-  const codec = markerCodec(digits, sites.length);
-  const tryIds = (ids: number[]): CodeRender | undefined => {
-    const marked = applyMarks(content, sites, ids, codec.write);
-    const rendered = renderCodePass(marked, codec.strip);
-    return rendered.outline === plain.outline ? rendered : undefined;
-  };
 
-  const primaryIds = sites
-    .map((site, id) => ({ site, id }))
-    .filter(({ site }) => !site.fallback)
-    .map(({ id }) => id);
-  const fallbackIds = sites
-    .map((site, id) => ({ site, id }))
-    .filter(({ site }) => site.fallback)
-    .map(({ id }) => id);
-
-  let rendered = keepOutline(primaryIds, tryIds);
-  const missingSpan =
-    plain.spans.length > 0 &&
-    (rendered === undefined ||
-      rendered.spans.some((span) => {
-        const id = codec.readStart(span);
-        return id === undefined || sites[id]?.kind !== "span";
-      }));
-  if (missingSpan && fallbackIds.length > 0) {
-    const combined = keepOutline([...primaryIds, ...fallbackIds], tryIds);
-    if (combined !== undefined) rendered = combined;
-  }
+  const codec = markerCodec(
+    markAlphabet(content),
+    sites.length,
+    "blankCode: the file holds every Private Use Area character, so code offsets cannot be marked",
+  );
+  const rendered = renderWithMarks(content, plain, sites, codec);
   if (rendered === undefined) return content;
 
-  const ranges: [number, number][] = [];
-  for (const span of rendered.spans) {
-    const id = codec.readStart(span);
-    const site = id === undefined ? undefined : sites[id];
-    if (site?.kind !== "span") continue;
-    const run = runs[site.index];
-    if (run === undefined) continue;
-    let backslashes = 0;
-    for (let p = run.start - 1; p >= 0 && content[p] === "\\"; p--)
-      backslashes++;
-    const openStart = backslashes % 2 === 1 ? run.start + 1 : run.start;
-    const openLen = run.end - openStart;
-    let closeEnd: number | undefined;
-    for (let j = site.index + 1; j < runs.length; j++) {
-      const candidate = runs[j] as { start: number; end: number };
-      if (candidate.end - candidate.start === openLen) {
-        closeEnd = candidate.end;
-        break;
-      }
-    }
-    if (closeEnd !== undefined) ranges.push([openStart, closeEnd]);
-  }
-
-  const blankLine = (lineIndex: number): void => {
-    const line = lines[lineIndex];
-    if (line === undefined) return;
-    const start = line.start + (QUOTE_MARKERS.exec(line.text)?.[0].length ?? 0);
-    if (line.end > start) ranges.push([start, line.end]);
-  };
-
-  const closedFenceLines = new Set<number>();
-  for (const block of rendered.codes) {
-    const bodyLines = block.text.endsWith("\n")
-      ? block.text.slice(0, -1).split("\n")
-      : block.text
-        ? block.text.split("\n")
-        : [];
-    let firstBodyLine: number | undefined;
-    for (let j = 0; j < bodyLines.length; j++) {
-      const id = codec.readEnd(bodyLines[j] ?? "");
-      const site = id === undefined ? undefined : sites[id];
-      if (site?.kind === "code-line") {
-        blankLine(site.index);
-        if (firstBodyLine === undefined) firstBodyLine = site.index - j;
-      }
-    }
-    const langId = codec.readStart(block.language);
-    const langSite = langId === undefined ? undefined : sites[langId];
-    let openFenceLine: number | undefined;
-    if (langSite?.kind === "fence-info") {
-      openFenceLine = langSite.index;
-      if (firstBodyLine === undefined) firstBodyLine = openFenceLine + 1;
-    } else if (
-      firstBodyLine !== undefined &&
-      firstBodyLine > 0 &&
-      !closedFenceLines.has(firstBodyLine - 1)
-    ) {
-      const above = lines[firstBodyLine - 1];
-      if (above && FENCE_LINE.test(above.text))
-        openFenceLine = firstBodyLine - 1;
-    }
-    if (openFenceLine !== undefined) {
-      blankLine(openFenceLine);
-      const openMatch = FENCE_LINE.exec(lines[openFenceLine]?.text ?? "");
-      const openMark = openMatch?.[1];
-      const closeCandidate = openFenceLine + 1 + bodyLines.length;
-      if (
-        openMark !== undefined &&
-        closeCandidate < lines.length &&
-        isClosingFenceLine(lines[closeCandidate]?.text ?? "", openMark)
-      ) {
-        blankLine(closeCandidate);
-        closedFenceLines.add(closeCandidate);
-      }
-    }
-  }
-
-  const merged = mergeRanges(ranges);
-  if (merged.length === 0) return content;
-  let out = "";
-  let cursor = 0;
-  for (const [start, end] of merged) {
-    out += content.slice(cursor, start);
-    out += content.slice(start, end).replace(/[^\r\n]/g, " ");
-    cursor = end;
-  }
-  return out + content.slice(cursor);
+  const ranges = [
+    ...collectSpanRanges(content, runs, sites, codec, rendered.spans),
+    ...collectBlockRanges(lines, sites, codec, rendered.codes),
+  ];
+  return applyBlanks(content, ranges);
 }

@@ -55,6 +55,7 @@ export const REQUIRED_GLOBAL_DEPENDENCIES = [
   "lib/cli.ts",
   "lib/files.ts",
   "lib/markdown-code.ts",
+  "lib/markdown-marks.ts",
   "lib/record.ts",
   "lib/tree-root.ts",
   "lib/bounded-shell.ts",
