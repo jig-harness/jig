@@ -6,6 +6,7 @@ import {
   DEFAULT_HOLD_LABELS,
   parseHoldLabels,
 } from "@jig/protocol/hold-labels";
+import { FOLLOWUP_COMMENTS } from "@jig/protocol/snapshot-comments";
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
 import { canonicalJson } from "./digest.ts";
@@ -23,9 +24,6 @@ const TAKEN: ReadonlySet<string> = new Set([
   "evidenceRevision",
   "observedAtMs",
 ]);
-
-/** From so many comments on, a snapshot may hold only an item's latest. */
-const COMMENT_WINDOW = 49;
 
 const isSame = (one: unknown, other: unknown): boolean =>
   one === undefined || other === undefined
@@ -67,7 +65,7 @@ function beyond(
  * Whether comments were only added since `before` was taken. Trackers list them
  * in either order. An added one that is older than the snapshot is an edited
  * comment, or the dispatcher's word that this merge has a follow-up already. A
- * full window drops its oldest comments for the new ones.
+ * snapshot that holds as many as it can drops its oldest for the new ones.
  */
 function onlyGainedComments(before: Snapshot, after: Snapshot): boolean {
   const was = before.tracker?.comments ?? [];
@@ -80,7 +78,7 @@ function onlyGainedComments(before: Snapshot, after: Snapshot): boolean {
   if (gone.length === 0) return true;
   const latestGone = Math.max(...gone.map(({ createdAtMs }) => createdAtMs));
   return (
-    was.length >= COMMENT_WINDOW &&
+    was.length >= FOLLOWUP_COMMENTS &&
     gone.length <= added.length &&
     beyond(was, gone).every(({ createdAtMs }) => createdAtMs >= latestGone)
   );

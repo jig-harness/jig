@@ -20,6 +20,11 @@ import {
   readSnapshot,
   type Snapshot,
 } from "../../../packages/harness/src/snapshot.ts";
+import {
+  FOLLOWUP_COMMENTS,
+  MAX_SNAPSHOT_COMMENTS,
+} from "../../../packages/protocol/src/snapshot-comments.ts";
+import { isWorkerSnapshotFile } from "../../../packages/protocol/src/worker-files.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import { git } from "./git-fixture.ts";
 import { BASE, HEAD, MERGE, message, newAttempt } from "./session.ts";
@@ -286,8 +291,19 @@ describe("the facts a follow-up does not outlive", () => {
     expect(stale(commented(EARLIER, filed))).toEqual(["tracker.comments"]);
   });
 
+  test("a snapshot takes as many comments as the window is made for", () => {
+    const holding = (length: number) => ({
+      ...taken,
+      ...commented(...Array.from({ length }, () => EARLIER)),
+    });
+    expect(isWorkerSnapshotFile(holding(MAX_SNAPSHOT_COMMENTS))).toBe(true);
+    expect(isWorkerSnapshotFile(holding(MAX_SNAPSHOT_COMMENTS + 1))).toBe(
+      false,
+    );
+  });
+
   test("a full window of comments may lose its oldest for a new one", () => {
-    const window = Array.from({ length: 49 }, (_, at) =>
+    const window = Array.from({ length: FOLLOWUP_COMMENTS }, (_, at) =>
       comment(`Word ${at}`, TAKEN_AT - 100_000 + at * 1_000),
     );
     const full = { ...taken, ...commented(...window) };
