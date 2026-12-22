@@ -1405,8 +1405,10 @@ for each runtime (`routing.subagents`).
 - **Where each stage reads its row.**
   - `pickup`: do-item's route (`do-item determine_route`), interactive or
     dispatched, selects the model for the item's tier from the `pickup` row, else
-    `routing.models`; the route's reasons name the field that chose the
-    model (`routing.stages.pickup.models.codex.complex`).
+    `routing.models`; the route's reasons name the configured key that
+    supplied the model, as written (`routing.stages.pickup.models.codex.complex`
+    or `routing.models.codex.strategic`), or the runtime default it fell back
+    to (`the default for codex`).
   - `rearm`: a drive the dispatcher starts (a re-arm, a takeover, a
     re-drive) runs as this stage. Each tier its passes resolve (the
     `drive.pass_model` or `--pass-model` tier, a Codex pass's standard tier)

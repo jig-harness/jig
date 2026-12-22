@@ -456,6 +456,18 @@ describe("the translation", () => {
     );
   });
 
+  it("names the configured key or the default source that chose the model", () => {
+    const configured = route(
+      { runtime: "codex", type: "spike" },
+      { routing: { models: { codex: { strategic: "sol" } } } },
+    );
+    expect(configured.reasons).toContain(
+      "model: sol (routing.models.codex.strategic)",
+    );
+    const defaulted = route({ runtime: "codex", type: "spike" });
+    expect(defaulted.reasons).toContain("model: sol (the default for codex)");
+  });
+
   it("reads a runtime's row from routing.models", () => {
     const config = {
       routing: {

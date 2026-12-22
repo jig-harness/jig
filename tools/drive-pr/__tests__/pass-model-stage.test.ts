@@ -78,7 +78,7 @@ describe("a Claude Code pass at the rearm stage", () => {
     expect(configuredPassModel("rearm", drive, unset)).toEqual({
       model: "claude-opus-5-5",
       source:
-        "routing.stages.rearm.models.claude-code.standard; drive.pass_model is not set (opus)",
+        "routing.stages.drive.models.claude-code.standard; drive.pass_model is not set (opus)",
     });
   });
 
@@ -226,6 +226,39 @@ describe("an OpenCode pass at the rearm stage", () => {
     ).toThrow(
       "routing.stages.rearm.models.opencode.standard must name a provider-qualified model",
     );
+  });
+
+  it("keeps canonical error field paths while reporting written source labels for opencode", () => {
+    const provider = "example-provider";
+    const driveBad = () => ({
+      routing: {
+        stages: {
+          drive: {
+            models: { opencode: { standard: "model-without-provider" } },
+          },
+        },
+      },
+    });
+    expect(() =>
+      effectivePassAt(argv, undefined, "rearm", provider, driveBad),
+    ).toThrow(
+      "routing.stages.rearm.models.opencode.standard must name a provider-qualified model",
+    );
+
+    const driveGood = () => ({
+      routing: {
+        stages: {
+          drive: {
+            models: {
+              opencode: { standard: `${provider}/example-model#high` },
+            },
+          },
+        },
+      },
+    });
+    expect(
+      effectivePassAt(argv, undefined, "rearm", provider, driveGood).source,
+    ).toBe("routing.stages.drive.models.opencode.standard");
   });
 
   it("tries the compatible all-stages cell when the stage cell targets another provider", () => {
