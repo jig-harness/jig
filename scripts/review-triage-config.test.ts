@@ -108,12 +108,31 @@ describe("Jig's .config/review-triage.yaml", () => {
     expect(v.reply).toContain("**deferred**");
   });
 
-  test("keeps correctness findings through round 6, not after", () => {
-    expect(
-      verdict({ round: 6, severity: "medium", category: "correctness" }).stance,
-    ).toBe("accepted");
-    expect(
-      verdict({ round: 7, severity: "medium", category: "correctness" }).stance,
-    ).toBe("declined");
+  test("fixes every finding through round 3, not after", () => {
+    const stanceIn = (round: number) =>
+      verdict({ round, severity: "low", category: "docs" }).stance;
+    expect([3, 4].map(stanceIn)).toEqual(["accepted", "declined"]);
+  });
+
+  test("keeps low security and data-integrity findings in every round", () => {
+    for (const round of [4, 7])
+      for (const category of ["security", "data-integrity"])
+        expect([
+          round,
+          category,
+          verdict({ round, severity: "low", category }).stance,
+        ]).toEqual([round, category, "accepted"]);
+  });
+
+  test("keeps correctness and compliance findings through round 6, not after", () => {
+    for (const category of ["correctness", "compliance"]) {
+      const stanceIn = (round: number) =>
+        verdict({ round, severity: "medium", category }).stance;
+      expect([category, ...[6, 7].map(stanceIn)]).toEqual([
+        category,
+        "accepted",
+        "declined",
+      ]);
+    }
   });
 });

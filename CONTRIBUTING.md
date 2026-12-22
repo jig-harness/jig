@@ -665,7 +665,10 @@ has to: it removes `drive.max_total_rounds` and
 from the `push` list of `gates.yml` and from `PR_TRIGGERS` in
 `scripts/gates-workflow-contract.ts` (the contract tests follow that
 constant). Retiring the branch also removes the `pull_requests.base_rules`
-route that sends the programme's items to it.
+route that sends the programme's items to it. The hosted hub's merge kept
+`gates.single_file_test_cap: warn` on main, because ten of its test files take
+longer than the cap; it goes with their split
+([#4427](https://github.com/jig-harness/jig/issues/4427)).
 
 ### Known failures on the nightly run
 
