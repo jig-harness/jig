@@ -3,12 +3,16 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { lastStopEvent } from "../../../packages/harness/src/skills/drive-pr/lib/state/events.ts";
-import type { DriveState } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
+import {
+  type DriveState,
+  freshState,
+} from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
 import {
   probeStopOf,
   readProbeStop,
 } from "../../../packages/harness/src/skills/drive-pr/lib/status/probe-stop.ts";
 import { PASS_LOUD, spawnDriveIn, state } from "./drive-loop-harness.ts";
+import { writeState } from "./state-rows.ts";
 import {
   DORMANT_ARM,
   REVIEWER_RUN,
@@ -86,7 +90,11 @@ for (const [mode, step, detail, failure] of [
   }, 30_000);
 }
 
-for (const mode of ["ready", "ready-release-refused"] as const) {
+for (const mode of [
+  "ready",
+  "ready-adopted",
+  "ready-release-refused",
+] as const) {
   test(`a converged drive settles its CI hold on a Ready-mark error (${mode})`, async () => {
     const { dir, stateDir } = writeFixture(
       {
@@ -98,6 +106,7 @@ for (const mode of ["ready", "ready-release-refused"] as const) {
       },
       scratchClean.dir,
     );
+    const adopted = mode === "ready-adopted";
     writeFileSync(
       join(dir, "timeline.json"),
       JSON.stringify([
@@ -105,34 +114,49 @@ for (const mode of ["ready", "ready-release-refused"] as const) {
           node_id: "LE_1",
           event: "labeled",
           label: { name: "ci:hold" },
-          actor: { login: "drive-user" },
+          actor: { login: adopted ? "other-user" : "drive-user" },
           created_at: "2026-09-10T09:59:00Z",
         },
       ]),
     );
-    expectSpawnExit(
-      await state(
-        stateDir,
-        [
-          "set-ci-hold",
-          "999",
-          "--set",
-          "held",
-          "--event-id",
-          "LE_1",
-          "--head",
-          scratchClean.head,
-          "--actor-name",
-          "drive-user",
-          "--created-at",
-          "2026-09-10T09:59:00Z",
-          "--check-run-watermark",
-          "10000",
-        ],
-        scratchClean.dir,
-      ),
-      0,
-    );
+    if (adopted) {
+      writeState(stateDir, "999", {
+        ...freshState(999),
+        ciHold: {
+          phase: "held",
+          adopted: true,
+          eventId: "LE_1",
+          addedAtHead: scratchClean.head,
+          actor: "other-user",
+          createdAt: "2026-09-10T09:59:00Z",
+          checkRunWatermark: 10000,
+        },
+      });
+    } else {
+      expectSpawnExit(
+        await state(
+          stateDir,
+          [
+            "set-ci-hold",
+            "999",
+            "--set",
+            "held",
+            "--event-id",
+            "LE_1",
+            "--head",
+            scratchClean.head,
+            "--actor-name",
+            "drive-user",
+            "--created-at",
+            "2026-09-10T09:59:00Z",
+            "--check-run-watermark",
+            "10000",
+          ],
+          scratchClean.dir,
+        ),
+        0,
+      );
+    }
     const child = spawnDriveIn(
       dir,
       stateDir,
@@ -160,10 +184,16 @@ for (const mode of ["ready", "ready-release-refused"] as const) {
     } else {
       expect(saved.ciHold).toMatchObject({ phase: "held", eventId: "LE_1" });
       const probe = probeStopOf(lastStopEvent(saved.events ?? [])?.probe);
-      expect(probe?.reason).toContain("fixture hold transition changed");
+      if (mode === "ready-adopted") {
+        expect(probe?.reason).toContain("The drive kept an adopted CI hold.");
+      } else {
+        expect(probe?.reason).toContain("fixture hold transition changed");
+      }
       expect(probe?.reason).toContain(
-        `--expect-head ${scratchClean.head} --expect-transition LE_1`,
+        `jig skill drive-pr ci-hold release 999 --expect-head ${scratchClean.head} --expect-transition LE_1`,
       );
+      expect(probe?.reason).not.toContain("ci-hold.ts");
+      expect(probe?.reason).not.toContain("packages/harness");
     }
   }, 30_000);
 }

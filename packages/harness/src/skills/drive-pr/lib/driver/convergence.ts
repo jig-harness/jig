@@ -18,7 +18,7 @@ import {
   evaluateFinalCi,
 } from "./convergence-ci.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
-import { shellQuote } from "../../../../../../../plugin/shared/drive/cli.ts";
+import { publicReleaseHoldCommand } from "../state/stop-ci-hold-record.ts";
 import { readCiState } from "../ci-hold-state.ts";
 import {
   ciHoldTimeoutSeconds,
@@ -71,7 +71,7 @@ async function settleHoldAfterReadyError(
     "--expect-transition",
     transition,
   ];
-  const command = ["ci-hold.ts", ...args].map(shellQuote).join(" ");
+  const command = publicReleaseHoldCommand(context.pr, { head, transition });
   if (hold.adopted === true) {
     stopReadyFailureCiHold(
       `The drive kept an adopted CI hold. To release that transition on the reviewed head, run ${command}.`,
