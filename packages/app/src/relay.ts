@@ -568,7 +568,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       if (event.storageArea !== storage) return;
       vault.storageChanged(event.key);
       if (!endedBy(event.key)) return;
-      // Nothing of the person stays here, and the Hub names who comes next.
+      // Nothing of the person stays here. The gateway may take their session a
+      // while longer, so the Hub is asked again only once somebody comes back.
+      viewer.setActive(false);
       viewer.reauthenticate();
       void viewer.forgetDevice(true).catch(() => undefined);
     },

@@ -15,7 +15,7 @@ import { fixture, pending } from "./live-viewer-fixture.ts";
 useDocument();
 
 // What the whole page asks of the browser beside the document.
-const extra = ["history", "localStorage", "reportError"] as const;
+const extra = ["history", "localStorage", "navigator", "reportError"] as const;
 const originals = extra.map(
   (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
 );
@@ -25,6 +25,7 @@ beforeEach(() => {
   const values = {
     history: window.history,
     localStorage: window.localStorage,
+    navigator: window.navigator,
     reportError: (error: unknown) => reported.push(error),
   };
   for (const name of extra)
@@ -95,6 +96,7 @@ for (const [page, address, secret] of [
     const root = document.createElement("div");
     document.body.append(root);
     let cleared = 0;
+    let asked = 0;
     const keep: ViewKeep = {
       load: () => Promise.resolve(kept()),
       keep: () => undefined,
@@ -105,7 +107,10 @@ for (const [page, address, secret] of [
       },
     };
     const viewer = new LiveViewer(
-      fixture((_message, signal) => pending(signal)),
+      fixture((_message, signal) => {
+        asked += 1;
+        return pending(signal);
+      }),
       undefined,
       keep,
     );
@@ -115,6 +120,7 @@ for (const [page, address, secret] of [
       viewer.setActive(true);
       await until(() => text().includes(secret));
       expect(text()).toMatch(/as of/i);
+      const before = asked;
       signOutInAnotherTab();
       // At once: no wait stands between the sign-out and these lines.
       expect(viewer.state.view).toBeUndefined();
@@ -122,6 +128,12 @@ for (const [page, address, secret] of [
       expect(text()).not.toContain(secret);
       expect(text()).not.toMatch(/as of \w/i);
       expect(cleared).toBeGreaterThan(0);
+      // The gateway may still take the old session, so the page does not read
+      // that person's work again before somebody comes back to it.
+      await Bun.sleep(50);
+      expect(asked).toBe(before);
+      document.dispatchEvent(new Event("visibilitychange"));
+      await until(() => asked === before + 1);
       expect(reported).toEqual([]);
     } finally {
       unmount();
