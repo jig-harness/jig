@@ -12,7 +12,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnKilled,
+} from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   encodeIdentity,
   ownIdentity,
@@ -228,7 +231,7 @@ test("an unacknowledged launch keeps its registration", async () => {
   expect(readdirSync(f.store)).toHaveLength(1);
 });
 
-test("a removal killed before the registration folder itself is removed is finished by the next run", async () => {
+test("collection removes partial and empty retirement remainders only", async () => {
   const f = fixture();
   registerExited(f.store, [{ root: join(f.base, "gone-killed") }]);
   const [name] = readdirSync(f.store);
@@ -241,11 +244,13 @@ test("a removal killed before the registration folder itself is removed is finis
   // partly removed, or every entry gone with only the folder left.
   const retired = retiredFixtureRoot(f.store);
   mkdirSync(retired);
-  const partial = join(retired, `${name}.partial`);
+  const partialName = `${name}.00000000-0000-4000-8000-000000000001`;
+  const partial = join(retired, partialName);
   renameSync(registry, partial);
   rmSync(join(partial, "nodes"), { recursive: true });
-  const empty = join(retired, `${name}.empty`);
-  mkdirSync(empty);
+  const emptyName = `${name}.00000000-0000-4000-8000-000000000002`;
+  mkdirSync(join(retired, emptyName));
+  mkdirSync(join(retired, "unrelated"));
   expect(fixtureRegistryUsage(f.store)).toMatchObject({
     ok: true,
     value: { count: 0 },
@@ -257,8 +262,9 @@ test("a removal killed before the registration folder itself is removed is finis
     ),
   ).toHaveLength(2);
   expect(readdirSync(retired).sort()).toEqual([
-    `${name}.empty`,
-    `${name}.partial`,
+    partialName,
+    emptyName,
+    "unrelated",
   ]);
   const { receipt } = await run(f, true);
   expect(
@@ -266,7 +272,7 @@ test("a removal killed before the registration folder itself is removed is finis
       .filter((line) => line.resource.startsWith("fixture-retired-remainder:"))
       .map((line) => line.outcome),
   ).toEqual(["collected", "collected"]);
-  expect(readdirSync(retired)).toEqual([]);
+  expect(readdirSync(retired)).toEqual(["unrelated"]);
   expect(readdirSync(f.store)).toEqual([]);
 });
 
@@ -492,3 +498,55 @@ test("the cached enclosure index survives the collector's own retirements", () =
   expect(next.index.held.has(join(f.store, gone ?? ""))).toBe(false);
   expect(next.index.held.size).toBe(1);
 });
+
+test.each([false, true])(
+  "a collector killed during registration deletion recovers on the next run (last scope: %s)",
+  async (lastScope) => {
+    const f = fixture();
+    const root = join(f.base, "scope-interrupted");
+    if (lastScope) mkdirSync(root);
+    registerExited(f.store, [{ root }]);
+    const [name] = readdirSync(f.store);
+    const registry = join(f.store, name ?? "");
+    const retired = retiredFixtureRoot(f.store);
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        "-e",
+        `
+        import { mock } from "bun:test";
+        import * as fs from "node:fs";
+        import { dirname, join } from "node:path";
+        const remove = fs.rmSync;
+        mock.module("node:fs", () => ({ ...fs, rmSync(path, options) {
+          if (path === ${JSON.stringify(registry)} || dirname(path) === ${JSON.stringify(retired)}) {
+            remove(join(path, "nodes"), { recursive: true });
+            process.kill(process.pid, "SIGKILL");
+          }
+          return remove(path, options);
+        } }));
+        const { runCollection } = await import(${JSON.stringify(import.meta.resolve("../../../../packages/harness/src/gc/runner.ts"))});
+        const { scratchKind } = await import(${JSON.stringify(import.meta.resolve("../../../../packages/harness/src/gc/kinds/scratch.ts"))});
+        const { base, store } = ${JSON.stringify(f)};
+        const kind = scratchKind(base, [join(base, "scope-")], "fixture declaration", 0, store);
+        await runCollection([kind], { collect: true, receiptRoot: join(base, "receipts") });
+      `,
+      ],
+      { timeout: 5000, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnKilled(child);
+    expect(child.signalCode).toBe("SIGKILL");
+    const { receipt } = await run(f, true);
+    expect(receipt.resources).toContainEqual(
+      expect.objectContaining({
+        resource: expect.stringMatching(/^fixture-retired-remainder:/),
+        outcome: "collected",
+      }),
+    );
+    expect(fixtureRegistryUsage(f.store)).toMatchObject({
+      ok: true,
+      value: { count: 0 },
+    });
+  },
+);

@@ -363,9 +363,19 @@ export function retiredFixtureRoot(store: string): string {
   return `${store}.retired`;
 }
 
+function retiredFixtureDirectory(store: string): string {
+  const path = retiredFixtureRoot(store);
+  if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === false)
+    throw new JigError(
+      "fixture-retirement",
+      "Retired fixture storage is not a directory",
+    );
+  return path;
+}
+
 /** Isolate the registration under a unique name outside the store, then delete it. */
 export function removeFixtureRegistration(registry: string): void {
-  const retired = retiredFixtureRoot(dirname(registry));
+  const retired = retiredFixtureDirectory(dirname(registry));
   mkdirSync(retired, { recursive: true, mode: 0o700 });
   const isolated = join(retired, `${basename(registry)}.${randomUUID()}`);
   try {
@@ -391,9 +401,11 @@ export function retiredFixtureRemainders(
   store: string,
   limit: number,
 ): string[] {
-  const retired = retiredFixtureRoot(store);
+  const retired = retiredFixtureDirectory(store);
   const found: string[] = [];
   visitFixtureRegistryNames(retired, (name) => {
+    if (!/\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(name))
+      return true;
     found.push(join(retired, name));
     return found.length < limit;
   });
