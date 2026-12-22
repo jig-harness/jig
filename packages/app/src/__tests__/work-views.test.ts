@@ -600,6 +600,25 @@ test("Work restores the chosen order on a safe return", async () => {
   }
 });
 
+test("Work waits for a successful page reading before restoring an uncertain order", async () => {
+  const { fixture, work } = await changedOrder();
+  try {
+    spyOn(fixture.viewer, "list").mockRejectedValueOnce(new Error("No reply"));
+    work.update(
+      fixture.feed([{ ...first, workId: "new-work", evidenceRevision: 20 }]),
+      undefined,
+    );
+    await until(
+      () => !!work.root.textContent?.includes("Work results unavailable."),
+    );
+    expect(control(work.root, "Sort rows").disabled).toBe(true);
+    work.restoreOnReturn();
+    expect(workTitles(work)).toEqual([first.title, second.title]);
+  } finally {
+    work.dispose();
+  }
+});
+
 test("Work keeps the display order after a return when the reader is in the list or starts interacting", async () => {
   for (const reason of ["scrolled", "interacting"]) {
     const { fixture, work } = await changedOrder();

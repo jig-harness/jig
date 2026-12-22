@@ -176,7 +176,8 @@ export class WorkList {
       this.#state.phase === "live" &&
       this.#state.current &&
       !this.#signal &&
-      !this.#needsRefresh
+      !this.#needsRefresh &&
+      !this.#message
     );
   }
 
