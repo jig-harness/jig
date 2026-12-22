@@ -4,6 +4,7 @@
  * collection a bounded ordered range without sorting the directory each run.
  */
 import { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   type Dir,
@@ -11,10 +12,13 @@ import {
   mkdirSync,
   openSync,
   opendirSync,
+  readdirSync,
   readFileSync,
+  renameSync,
+  rmSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { errnoCode, swallow } from "../../../../plugin/shared/errors.ts";
 import {
   attempt,
@@ -347,4 +351,63 @@ export function fixtureRegistryUsage(
         "Cannot count the fixture registry while its directory is changing",
       )
     : ok({ count: counted.value, limit: fixtureRegistryLimit() });
+}
+
+/**
+ * Retired registrations move here before anything inside them is removed.
+ * The rename is atomic, so a killed removal leaves either the whole
+ * registration in the store or a remainder outside it that no longer counts
+ * against the limit and that the next collection deletes.
+ */
+export function retiredFixtureRoot(store: string): string {
+  return `${store}.retired`;
+}
+
+function retiredFixtureDirectory(store: string): string {
+  const path = retiredFixtureRoot(store);
+  if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === false)
+    throw new JigError(
+      "fixture-retirement",
+      "Retired fixture storage is not a directory",
+    );
+  return path;
+}
+
+/** Isolate the registration under a unique name outside the store, then delete it. */
+export function removeFixtureRegistration(registry: string): void {
+  const retired = retiredFixtureDirectory(dirname(registry));
+  mkdirSync(retired, { recursive: true, mode: 0o700 });
+  const isolated = join(retired, `${basename(registry)}.${randomUUID()}`);
+  try {
+    renameSync(registry, isolated);
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return;
+    throw error;
+  }
+  rmSync(isolated, { recursive: true, force: true });
+}
+
+/** Remove one scope's file, or isolate the whole registration when no other scope remains. */
+export function removeFixtureScope(registry: string, scope: string): void {
+  const others = readdirSync(registry).some(
+    (name) => name.startsWith("scope-") && name !== scope,
+  );
+  if (others) rmSync(join(registry, scope), { force: true });
+  else removeFixtureRegistration(registry);
+}
+
+/** Up to `limit` remainders an interrupted removal left outside the store. */
+export function retiredFixtureRemainders(
+  store: string,
+  limit: number,
+): string[] {
+  const retired = retiredFixtureDirectory(store);
+  const found: string[] = [];
+  visitFixtureRegistryNames(retired, (name) => {
+    if (!/\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(name))
+      return true;
+    found.push(join(retired, name));
+    return found.length < limit;
+  });
+  return found;
 }

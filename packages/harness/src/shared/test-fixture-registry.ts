@@ -47,6 +47,8 @@ import {
   fixtureRegistryLimit,
   type FixtureNameIndex,
   recordFixtureNameChange,
+  removeFixtureRegistration,
+  removeFixtureScope,
   testFixtureRegistryRoot,
   visitFixtureRegistryNames,
   withFixtureNameIndex,
@@ -815,7 +817,7 @@ function deleteFixtureRegistration(
   const result = attempt(
     "fixture-retirement",
     "Cannot retire fixture registration",
-    () => rmSync(registry, { recursive: true, force: true }),
+    () => removeFixtureRegistration(registry),
   );
   if (!result.ok && reportFailure)
     log.warn(result.failure.reason, {
@@ -1001,10 +1003,6 @@ export function retireFixtureScope(
   return attempt(
     "fixture-retirement",
     "Cannot retire fixture registration",
-    () => {
-      rmSync(join(registry, scopeName(root)), { force: true });
-      if (!readdirSync(registry).some((name) => name.startsWith("scope-")))
-        rmSync(registry, { recursive: true });
-    },
+    () => removeFixtureScope(registry, scopeName(root)),
   );
 }
