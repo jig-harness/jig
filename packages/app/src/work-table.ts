@@ -12,7 +12,7 @@ import {
 import type { RepoIcons } from "./repo.ts";
 import { roundsCell } from "./round-spark.ts";
 import { relayHref } from "./routes.ts";
-import { elapsed, readableTime, waitingTime } from "./work-time.ts";
+import { clock, elapsed, readableTime, waitingTime } from "./work-time.ts";
 
 function diffCell(row: ViewerRowUpdate): HTMLElement {
   const { additions, deletions, changedFiles } = row;
@@ -60,7 +60,14 @@ export function tableHead(hasRounds: boolean): HTMLElement {
 
 /** What else the Hub reports of it, in a line of its own below the columns. */
 function report(
-  { ciStatus, updatedAtMs }: ViewerRowUpdate,
+  {
+    agentModel,
+    agentAccount,
+    repairRounds,
+    lastContactAtMs,
+    ciStatus,
+    updatedAtMs,
+  }: ViewerRowUpdate,
   host: string | undefined,
   now: number,
 ): HTMLElement {
@@ -70,6 +77,11 @@ function report(
     "div",
     "record-report",
     host !== undefined && fact("Host", host),
+    agentModel && fact("Model", agentModel),
+    agentAccount && fact("Account", agentAccount),
+    repairRounds !== undefined && fact("Repair rounds", String(repairRounds)),
+    lastContactAtMs !== undefined &&
+      fact("Last contact", clock(lastContactAtMs, now)),
     ciStatus &&
       ciStatus !== "unknown" &&
       fact("Checks", words(ciStatus), ciStatus === "failed" ? "bad" : ""),
