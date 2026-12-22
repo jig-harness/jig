@@ -44,7 +44,16 @@ const MOUNT_PROBE = `read_mounts() {
   fi
   return 2
 }
+pid_gone() {
+  # An unreadable /proc entry alone does not establish that the PID is gone.
+  case "$(LC_ALL=C kill -0 "$1" 2>&1)" in
+    *" No such process") return 0 ;;
+    *) return 1 ;;
+  esac
+}
 exited() {
+  # kill -0 succeeds for zombies, so sample the state after the first check.
+  pid_gone "$1" && return 0
   state=
   threads=
   {
@@ -57,11 +66,8 @@ exited() {
   } 2>/dev/null < "/proc/$1/status"
   # A zombie leader can still have live threads that hold the mounts.
   [ "$state" = Z ] && [ "$threads" = 1 ] && return 0
-  # An unreadable /proc entry alone does not establish that the PID is gone.
-  case "$(LC_ALL=C kill -0 "$1" 2>&1)" in
-    *" No such process") return 0 ;;
-    *) return 1 ;;
-  esac
+  # A PID can be reaped after the first check, including during the status read.
+  pid_gone "$1"
 }
 printf '==self==\\n'
 read_mounts /proc/self/mountinfo

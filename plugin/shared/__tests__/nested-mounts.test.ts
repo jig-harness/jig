@@ -375,9 +375,11 @@ test
   },
 );
 
-test.skipIf(process.platform !== "linux")(
-  "the mount probe passes over an exited process that has not been reaped",
-  async () => {
+test
+  .skipIf(process.platform !== "linux")
+  .each(["before the mount read", "during the exit check"] as const)(
+  "the mount probe passes over a process that exits %s and has not been reaped",
+  async (when) => {
     const parent = Bun.spawn(
       [
         "sh",
@@ -406,9 +408,34 @@ wait "$child" || :
     try {
       expect(pid).toBeGreaterThan(0);
       await waitForState(parent.pid, "T");
-      process.kill(pid, "SIGKILL");
-      await waitForState(pid, "Z");
-      const read = Bun.spawnSync(mountsArgv([String(pid)]), { cwd: "/" });
+      const argv = mountsArgv([String(pid)]);
+      if (when === "before the mount read") {
+        process.kill(pid, "SIGKILL");
+        await waitForState(pid, "Z");
+      } else {
+        // Force the mount open to fail while the child is alive. Have the
+        // real child become a zombie just as the probe checks its PID.
+        const probe = String(argv[2]).replace(
+          'read_mounts "/proc/$p/mountinfo"',
+          'read_mounts "/proc/$p/missing-mountinfo"',
+        );
+        argv[2] = `kill() {
+  command kill -KILL "$2" || return 1
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    while read -r field value rest; do
+      if [ "$field" = State: ] && [ "$value" = Z ]; then
+        command kill "$@"
+        return "$?"
+      fi
+    done < "/proc/$2/status"
+    sleep 0.02
+  done
+  return 1
+}
+${probe}`;
+      }
+      const read = Bun.spawnSync(argv, { cwd: "/" });
+      expect(state(pid)).toBe("Z");
       const nested = readNestedMounts(
         [String(pid)],
         result(
