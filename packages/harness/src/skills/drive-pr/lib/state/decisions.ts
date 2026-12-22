@@ -346,7 +346,8 @@ async function recoveredReply(
  * Recovery of an existing provisional reply already posted on the pull request
  * declares `recovered: true`: it verifies the posted reply and its outcome,
  * preserves the original wide-level decision and publication time when the
- * base policy has become unreadable, and records the decision idempotently,
+ * base policy has become unreadable, and records the decision idempotently
+ * (reconciling any mismatched stored outcome while preserving reversal state),
  * without allowing a new one to be taken.
  */
 export async function recordDecision(
@@ -398,16 +399,24 @@ export async function recordDecision(
         2,
         `record-decision: class must be one of ${DECISION_CLASSES.join(", ")}; level, when given, one of ${AUTONOMY_LEVELS.join(", ")}; what and reverse one nonempty line each; record an http(s) url without user information, or absent; a provisional class needs a key, and provisional-reply an outcome of rejected, wont-fix or deferred`,
       );
-    if (
-      recovering &&
-      (s.decisions ?? []).some(
-        (d) =>
-          d.class === "provisional-reply" &&
-          d.key === entry.key &&
-          d.record === entry.record,
-      )
-    )
-      return s;
+    if (recovered !== null) {
+      const existing = s.decisions ?? [];
+      let matched = false;
+      let changed = false;
+      const decisions = existing.map((d) => {
+        if (
+          d.class !== "provisional-reply" ||
+          d.key !== entry.key ||
+          d.record !== entry.record
+        )
+          return d;
+        matched = true;
+        if (d.outcome === recovered.outcome) return d;
+        changed = true;
+        return { ...d, outcome: recovered.outcome };
+      });
+      if (matched) return changed ? { ...s, decisions } : s;
+    }
     return { ...s, decisions: [...(s.decisions ?? []), entry] };
   });
   if (input.record === undefined || input.record === "")

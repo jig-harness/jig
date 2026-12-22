@@ -582,7 +582,8 @@ recording an existing trusted provisional reply already posted on a thread of
 this pull request in this repository (`decide-provisional` must be recorded
 under the policy in force). Pass the thread's `key` and the reply's `record`
 URL; any `outcome` supplied must match the posted reply, whose verified
-outcome is recorded idempotently. `provisional-reply.ts` passes
+outcome is recorded idempotently (reconciling any mismatched stored outcome
+while preserving reversal state). `provisional-reply.ts` passes
 `recovered: true` whenever it finds an existing trusted provisional reply on
 the thread — whether or not that reply still stands, so the boundary sweep can
 still record a reversal while leaving a superseded or commented-on thread

@@ -326,25 +326,49 @@ describe("provisional-reply.ts", () => {
     expectSpawnExit(await recordRecoveredReply(forge), 0);
     expectSpawnExit(await recordRecoveredReply(forge), 0);
     expect((await decisions(forge)).decisions).toHaveLength(1);
-    const reversed = await runIn(
-      forge,
-      join(SCRIPTS, "drive-state.ts"),
-      ["reverse-decision", "12"],
-      {
-        env: DRIVER,
-        stdin: JSON.stringify({
-          key: "PRRT_p",
-          by: "lead",
-          url: "https://example.invalid/PRRT_p/comment-2",
-          at: "2026-10-27T00:02:00.000Z",
-        }),
-      },
-    );
-    expectSpawnExit(reversed, 0);
+    await reverseProvisional(forge);
     expectSpawnExit(await recordRecoveredReply(forge), 0);
     const afterReversalReplay = (await decisions(forge)).decisions;
     expect(afterReversalReplay).toHaveLength(1);
     expect(afterReversalReplay[0].reversed).toMatchObject({ by: "lead" });
+  });
+
+  it("reconciles a mismatched stored outcome during recovery while preserving reversal state", async () => {
+    const forge = fakeForge(WIDE);
+    forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
+    await recordProvisional(forge, "rejected");
+    await reverseProvisional(forge);
+    expectSpawnExit(
+      await recordRecoveredReply(forge, { outcome: "rejected" }),
+      3,
+    );
+    expectSpawnExit(
+      await recordRecoveredReply(forge, { outcome: undefined }),
+      0,
+    );
+    const reconciled = (await decisions(forge)).decisions;
+    expect(reconciled).toHaveLength(1);
+    expect(reconciled[0]).toMatchObject({
+      key: "PRRT_p",
+      outcome: "wont-fix",
+      record: "https://example.invalid/PRRT_p/comment-1",
+      reversed: {
+        by: "lead",
+        url: "https://example.invalid/PRRT_p/comment-2",
+        at: "2026-10-27T00:02:00.000Z",
+      },
+    });
+  });
+
+  it("a retry reconciles a mismatched stored outcome for the posted reply", async () => {
+    const forge = fakeForge(WIDE);
+    forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
+    await recordProvisional(forge, "rejected");
+    expectSpawnExit(await provisionalReply(forge, "escalated", null), 0);
+    expect(forge.replies()).toEqual([]);
+    const reconciled = (await decisions(forge)).decisions;
+    expect(reconciled).toHaveLength(1);
+    expect(reconciled[0].outcome).toBe("wont-fix");
   });
 
   it("says why recovery evidence did not read instead of placing it elsewhere", async () => {
@@ -546,7 +570,7 @@ async function sweep(forge: Forge) {
   );
 }
 
-async function recordProvisional(forge: Forge) {
+async function recordProvisional(forge: Forge, outcome = "wont-fix") {
   await rule(forge, { verdict: "escalate", class: "escalated" });
   const r = await runIn(
     forge,
@@ -560,11 +584,29 @@ async function recordProvisional(forge: Forge) {
         record: "https://example.invalid/PRRT_p/comment-1",
         reverse: "comment on the thread",
         key: "PRRT_p",
-        outcome: "wont-fix",
+        outcome,
       }),
     },
   );
   expectSpawnExit(r, 0);
+}
+
+async function reverseProvisional(forge: Forge) {
+  const reversed = await runIn(
+    forge,
+    join(SCRIPTS, "drive-state.ts"),
+    ["reverse-decision", "12"],
+    {
+      env: DRIVER,
+      stdin: JSON.stringify({
+        key: "PRRT_p",
+        by: "lead",
+        url: "https://example.invalid/PRRT_p/comment-2",
+        at: "2026-10-27T00:02:00.000Z",
+      }),
+    },
+  );
+  expectSpawnExit(reversed, 0);
 }
 
 describe("a person reverses a provisional decision by commenting, never by an unresolve", () => {
