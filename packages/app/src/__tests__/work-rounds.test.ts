@@ -325,7 +325,39 @@ test("the row chart distinguishes currently open comments from historical totals
     },
   });
   expect(cell.querySelectorAll(".round-bar-open")).toHaveLength(1);
+  expect(cell.querySelectorAll(".round-bar-unknown")).toHaveLength(1);
   expect(cell.querySelector("svg")?.getAttribute("aria-label")).toContain(
     "1 open",
   );
+});
+
+test("the detail chart distinguishes unavailable open status from a measured zero", async () => {
+  const viewer = new LiveViewer(new ViewerProtocol(browser));
+  const state = liveState();
+  spyOn(viewer, "state", "get").mockReturnValue(state);
+  spyOn(viewer, "workRounds").mockResolvedValue(
+    makePayload([
+      {
+        round: 1,
+        headSha: SHA1,
+        startedAtMs: NOW - HOUR,
+        endedAtMs: null,
+        newComments: { kind: "measured", count: 4 },
+        openThreads: { kind: "measured", count: 2 },
+        failures: { kind: "absent" },
+        conflicts: { kind: "absent" },
+      },
+    ]),
+  );
+  const section = new WorkRoundsSection(viewer);
+  try {
+    section.update(state, "pull:github.com:123:7");
+    await until(() => section.root.querySelector("svg.wr-svg") !== null);
+    expect(section.root.querySelectorAll(".wr-bar-unknown")).toHaveLength(1);
+    expect(section.root.querySelector(".wr-reading")?.textContent).toContain(
+      "Open status unknown",
+    );
+  } finally {
+    section.dispose();
+  }
 });

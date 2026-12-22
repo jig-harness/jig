@@ -17,6 +17,7 @@ import {
   type WorkRoundsReply,
 } from "../../packages/protocol/src/work-rounds.ts";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
+import { currentlyOpenComments } from "../../packages/hub/src/storage/measurement/rounds.ts";
 import { readRowRounds } from "../../packages/hub/src/storage/measurement/row-rounds.ts";
 import { repoPartition } from "../../packages/hub/src/storage/records.ts";
 import {
@@ -205,6 +206,28 @@ test("a row carries its rounds, tells zero from unread, and changes when a round
   expect(await roundsOf(hub, workId)).toEqual(after);
 });
 
+test("a complete page cannot establish a thread state changed after that read", () => {
+  const page = {
+    complete: true,
+    observedAtMs: 2000,
+    headSha: sha("1"),
+    threadIds: new Set(["thread"]),
+  };
+  const thread = {
+    threadId: "thread",
+    observedAtMs: 1999,
+    resolved: false,
+    comments: [{ id: "c", author: "reader", createdAtMs: 1000 }],
+  };
+  expect(currentlyOpenComments([page], [thread])?.size).toBe(1);
+  expect(
+    currentlyOpenComments(
+      [page],
+      [thread, { ...thread, observedAtMs: 2001, resolved: true }],
+    ),
+  ).toBeUndefined();
+});
+
 test("current open comments follow their original round and change after resolution", async () => {
   using scratch = enrollmentScratch();
   const base = scratch.clock.now();
@@ -239,6 +262,42 @@ test("current open comments follow their original round and change after resolut
   );
   await check(0);
   expect(await roundsOf(hub, workId)).not.toHaveProperty("openComments");
+});
+
+test("a trusted read updates current open comments when only resolution changes", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  const headSha = sha("1");
+  const thread = {
+    threadId: "thread",
+    resolved: false,
+    comments: [
+      {
+        commentId: "first",
+        author: "reader",
+        headSha,
+        createdAtMs: base + HOUR + 100,
+      },
+    ],
+  };
+  await commitForge(hub, WIDGETS, 7, base + HOUR, { headSha });
+  const headers = { ...asking, "x-jig-review-open-comments": "1" };
+  const reread = async (round: number, resolved: boolean) => {
+    await commitForge(
+      hub,
+      WIDGETS,
+      7,
+      base + HOUR + round * 1000,
+      { headSha },
+      [{ ...thread, resolved }],
+    );
+    const [row] = (await rowsOf(hub, pullId(7), headers)).rows;
+    return row?.reviewRounds?.openComments;
+  };
+  expect(await reread(1, false)).toEqual([1]);
+  expect(await reread(2, true)).toEqual([0]);
+  expect(await reread(3, false)).toEqual([1]);
 });
 
 test("a burst coalesces by row and stays off a feed that did not ask for rounds", async () => {

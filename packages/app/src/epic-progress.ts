@@ -209,6 +209,8 @@ export function epicForSelection(
   row: ViewerRowUpdate | undefined,
   epics: readonly Epic[],
 ): Epic | undefined {
+  const own = epics.find((epic) => epic.own?.workId === workId);
+  if (own) return own;
   if (row) {
     for (const issue of collectIssues([row]).issues.values()) {
       const explicit = epics.find(({ id }) => id === epicOf(issue));

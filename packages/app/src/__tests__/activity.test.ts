@@ -631,6 +631,8 @@ test("selecting a different item follows its epic and respects a manual pick", a
     expect(said(".epic-name")).toEqual(["Account access"]);
     view.update(state, exporting.workId);
     expect(said(".epic-name")).toEqual(["Data export"]);
+    view.update(state, epic.workId);
+    expect(said(".epic-name")).toEqual(["Account access"]);
   } finally {
     view.dispose();
   }

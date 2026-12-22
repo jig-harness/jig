@@ -544,7 +544,7 @@ export function currentlyOpenComments(
   const comments = new Set<string>();
   for (const id of page.threadIds) {
     const thread = latest.get(id);
-    if (!thread) return undefined;
+    if (!thread || thread.observedAtMs > page.observedAtMs) return undefined;
     if (thread.resolved) continue;
     for (const comment of thread.comments)
       comments.add(canonicalJson([id, comment.id]));

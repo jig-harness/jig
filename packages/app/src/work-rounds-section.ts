@@ -119,6 +119,14 @@ interface PlotGeom {
   readonly selectedLabelX: number;
 }
 
+function openStatusUnknown(round: WorkRound): boolean {
+  return (
+    round.newComments.kind === "measured" &&
+    round.newComments.count > 0 &&
+    round.openComments?.kind !== "measured"
+  );
+}
+
 function appendCommentBar(
   svg: SVGSVGElement,
   r: WorkRound,
@@ -143,7 +151,14 @@ function appendCommentBar(
         height,
         class: `wr-bar${selected ? " wr-bar-active" : ""}${kind}`,
       });
-    if (hPx > openHeight) svg.append(rect(121, hPx - openHeight, ""));
+    if (hPx > openHeight)
+      svg.append(
+        rect(
+          121,
+          hPx - openHeight,
+          openStatusUnknown(r) ? " wr-bar-unknown" : "",
+        ),
+      );
     if (openHeight > 0)
       svg.append(rect(121 - (hPx - openHeight), openHeight, " wr-bar-open"));
     return;
@@ -312,12 +327,16 @@ function outcomeClass(value: RoundMeasuredCount, found: string): string {
 }
 
 function readingNodes(round: WorkRound): (Node | string)[] {
+  const open = round.openComments;
+  const status =
+    open?.kind === "measured"
+      ? `${open.count} still open`
+      : openStatusUnknown(round)
+        ? "Open status unknown"
+        : undefined;
   return [
     h("b", "", formatCount(round.newComments, "new comment")),
-    ...(round.openComments?.kind === "measured" &&
-    round.newComments.kind === "measured"
-      ? [` (${round.openComments.count} still open)`]
-      : []),
+    status ? ` (${status})` : "",
     " · ",
     h("b", "", formatCount(round.openThreads, "open thread")),
     h("br"),
@@ -344,6 +363,8 @@ function roundKey(rounds: readonly WorkRound[]): HTMLElement {
     "wr-key",
     h("span", "wr-key-comments", "New comments"),
     hasOpenComments && h("span", "wr-key-open", "Still open"),
+    rounds.some(openStatusUnknown) &&
+      h("span", "wr-key-unknown", "Open status unknown"),
     h("span", "wr-key-threads", "Open threads at round"),
   );
 }

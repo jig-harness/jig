@@ -27,9 +27,10 @@ function label({ count, newComments, openComments }: Rounds): string {
       : "New comments per round";
   const byRound = newComments.map((count, index) => {
     const open = openComments?.[index];
-    return open === undefined
-      ? said(count)
-      : `${said(count)} (${said(open)} open)`;
+    if (open === undefined) return said(count);
+    return typeof open === "number"
+      ? `${said(count)} (${open} open)`
+      : `${said(count)} (open count ${said(open)})`;
   });
   return `${which}: ${byRound.join(", ")}`;
 }
@@ -63,13 +64,24 @@ function spark(rounds: Rounds): SVGSVGElement {
         height: size,
         class: `round-bar${kind}`,
       });
-    if (height > openHeight)
-      chart.append(rect(23, height - openHeight, count ? "" : " zero"));
+    if (height > openHeight) {
+      const kind = !count
+        ? " zero"
+        : typeof open === "number"
+          ? ""
+          : " round-bar-unknown";
+      chart.append(rect(23, height - openHeight, kind));
+    }
     if (openHeight > 0)
       chart.append(
         rect(23 - (height - openHeight), openHeight, " round-bar-open"),
       );
   }
+  if (chart.querySelector(".round-bar-unknown"))
+    chart.setAttribute(
+      "aria-description",
+      "Muted bars have an unknown open comment count.",
+    );
   return chart;
 }
 
