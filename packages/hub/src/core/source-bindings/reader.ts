@@ -17,6 +17,8 @@ export interface Pass {
   store: GitRefStore;
   branch: string;
   nowMs: () => number;
+  /** When the pass started: the time of its oldest evidence. */
+  startedAtMs: number;
   deadlineMs: number;
   deadlineAtMs: number;
   readDeadlineMs: number;
@@ -58,13 +60,15 @@ export function startPass(
   readDeadlineMs = deadlineMs,
   signal?: AbortSignal,
 ): Pass {
+  const startedAtMs = nowMs();
   return {
     ...(signal === undefined ? {} : { signal }),
     store,
     branch,
     nowMs,
+    startedAtMs,
     deadlineMs,
-    deadlineAtMs: nowMs() + deadlineMs,
+    deadlineAtMs: startedAtMs + deadlineMs,
     readDeadlineMs: Math.min(readDeadlineMs, deadlineMs),
   };
 }

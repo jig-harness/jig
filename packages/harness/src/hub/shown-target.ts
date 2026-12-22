@@ -32,7 +32,10 @@ const holdLine = ({ holdId, kind, placedBy, placedAtMs }: Hold): string =>
 
 /** The work whose hold or attempt the command leaves open. */
 function unnamed({ route, request }: Call) {
-  const { payload } = request as { payload: Record<string, unknown> };
+  // A health check is a plain GET without a message.
+  const message = request as { payload: Record<string, unknown> } | undefined;
+  if (!message) return undefined;
+  const { payload } = message;
   const open =
     (route === "work.release" && payload.holdId === undefined) ||
     (route === "work.retry" &&

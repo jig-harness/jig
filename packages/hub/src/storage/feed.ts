@@ -42,7 +42,7 @@ export interface FeedChanges {
   readonly position: FeedPosition;
   /** Each changed work ID with the repositories it left. */
   readonly work: ReadonlyMap<string, readonly string[]>;
-  readonly roundsOnly: boolean;
+  readonly canWait: boolean;
 }
 
 /** Whose snapshot it is, and of which query. */
@@ -277,13 +277,13 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         )
       : [];
     const items = new Set(entries.flatMap((entry) => entry.items));
-    const reviewItems = includeRounds
-      ? entries.flatMap((entry) => entry.rounds ?? [])
-      : [];
+    const waiting = entries.flatMap(({ waiting = [], rounds = [] }) =>
+      includeRounds ? [...waiting, ...rounds] : waiting,
+    );
     const orders = entries.flatMap((entry) => entry.work);
     const ordinary =
       items.size + orders.length + targets.size + ended.work.length;
-    for (const workId of reviewItems) items.add(workId);
+    for (const workId of waiting) items.add(workId);
     const left = gathered(
       entries.flatMap((entry) => Object.entries(entry.left)),
     );
@@ -305,7 +305,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         ...held.map(({ id }) => id),
       ].map((workId) => [workId, left.get(workId) ?? []]),
     );
-    return { work, roundsOnly: reviewItems.length > 0 && ordinary === 0 };
+    return { work, canWait: waiting.length > 0 && ordinary === 0 };
   }
 
   return {
@@ -691,7 +691,11 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           const seq = storedInteger(row.stream_seq, "stream_delta.stream_seq");
           lastSerial = Math.max(lastSerial, seq);
           const change = parseStoredJson(row.delta) as unknown as FeedChange;
-          for (const workId of [...change.items, ...change.work])
+          for (const workId of [
+            ...change.items,
+            ...(change.waiting ?? []),
+            ...change.work,
+          ])
             work.set(workId, seq);
           for (const target of change.targets) {
             work.set(target, seq);
