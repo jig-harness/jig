@@ -75,7 +75,11 @@ The command records its verdict in the drive state. The `hold` operation of
 `drive-state.ts` refuses an accepted hold without that key's accepting verdict for the current
 round (exit 2). A `--round` calculation records nothing. Crash recovery may
 record an existing reply with `--unconfirmed` at round -1; it cannot be
-stamped or released until a live re-hold passes the ladder check.
+stamped or released until a live re-hold passes the ladder check. The ladder
+reads `.config/review-triage.yaml` from the pull request's base branch, never
+from the checkout under review, so the pull request cannot loosen the bar
+that decides its own findings; an unreadable base leaves it off and reports
+the anomaly.
 
 `--tier` is the finding's rank in the rubric's
 [Priorities](../../resolve-review-comments/references/triage-rubric.md#priorities):

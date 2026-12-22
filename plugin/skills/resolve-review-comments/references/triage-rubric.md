@@ -118,6 +118,12 @@ and that file is deliberately the only place any of them appear: retuning the
 ladder is one config edit with no prose to chase. A threshold
 restated here is a second copy that drifts.
 
+When reviewing a pull request, the ladder reads that file from the pull
+request's base branch, never from the checkout under review, so a pull request
+cannot loosen the bar that decides its own findings. A base branch that cannot
+be read, or that has no file, leaves the ladder off and reports why rather
+than falling back to the checkout.
+
 The ladder is a **filter over findings this rubric has already accepted**. It
 can only turn `accepted` into a decline — never the reverse, never a
 `rejected` (the finding was wrong) or a `moot` (the code is gone) — and it does

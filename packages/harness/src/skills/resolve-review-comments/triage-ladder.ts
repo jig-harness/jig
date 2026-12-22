@@ -42,7 +42,11 @@
  *   --round           the round ordinal. Omit to read it mechanically from
  *                     `current-round.ts` (never from session memory).
  *   --pr              the PR to read the round for, when `--round` is omitted.
- *                     Defaults to the current branch's PR.
+ *                     Defaults to the current branch's PR. With a known PR,
+ *                     the ladder config is read from that PR's base branch,
+ *                     never from the checkout under review, so a pull request
+ *                     cannot loosen its own ladder; an unreadable base or file
+ *                     leaves the ladder inert (accepted) and reports why.
  *   --key             persist this finding's verdict with --pr, required before
  *                     a live accepted hold. A --round calculation never records
  *                     evidence for a drive.
@@ -89,7 +93,6 @@ import {
 import {
   CANONICAL_SEVERITIES,
   CATEGORY_UNKNOWN,
-  defaultConfigPath,
   type LadderInput,
   loadLadder,
   MAX_TIER,
@@ -97,6 +100,7 @@ import {
   resolveStance,
   SEVERITY_UNKNOWN,
 } from "../../shared/review-threads/ladder.ts";
+import { loadLadderForReview } from "../../shared/review-threads/ladder-review.ts";
 import {
   type RunResult,
   resolvePr,
@@ -171,6 +175,22 @@ async function readRound(pr: string): Promise<[number, string]> {
     },
   );
   return interpretRoundResult(r);
+}
+
+/**
+ * The pull request whose base branch supplies the ladder config: the resolved
+ * PR, else the target the driver pass names, else the current branch's pull
+ * request. A `$JIG_REVIEW_TRIAGE_CONFIG` override names its own file, so no
+ * pull request lookup is needed for it.
+ */
+async function reviewPrForConfig(resolvedPr: string): Promise<string> {
+  if (resolvedPr !== "") return resolvedPr;
+  const env = process.env;
+  const override = env.JIG_REVIEW_TRIAGE_CONFIG;
+  if (override !== undefined && override.trim() !== "") return "";
+  const target = (env.DRIVE_PR_TARGET ?? "").trim();
+  if (/^\d+$/.test(target)) return target;
+  return resolvePr("");
 }
 
 function takeValue(argv: string[], i: number, flag: string): string {
@@ -333,10 +353,12 @@ export async function main(): Promise<number> {
 
   const anomalies: string[] = [];
   let round: number;
+  let resolvedPr = pr;
   if (roundRaw !== "") {
     round = Number.parseInt(roundRaw, 10);
   } else {
-    const [read, why] = await readRound(await resolvePr(pr));
+    resolvedPr = await resolvePr(pr);
+    const [read, why] = await readRound(resolvedPr);
     round = read;
     if (why !== "") {
       anomalies.push(why);
@@ -352,9 +374,12 @@ export async function main(): Promise<number> {
       selfInflictedRaw === "unknown" ? null : selfInflictedRaw === "true",
   };
 
-  const loaded = await loadLadder(
-    configPath === "" ? defaultConfigPath() : configPath,
-  );
+  const loaded =
+    configPath !== ""
+      ? await loadLadder(configPath)
+      : await loadLadderForReview({
+          pr: await reviewPrForConfig(resolvedPr),
+        });
   // A typo'd --category (`securty`) is not the documented `unknown` token,
   // but resolveStance cannot tell them apart: an unrecognised category only
   // abstains from the categories clause, exactly like `unknown` does, which
