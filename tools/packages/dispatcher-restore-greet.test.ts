@@ -16,10 +16,25 @@ import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { hostLifecycle } from "../../packages/dispatcher/src/enrollment/lifecycle.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
 import type { HostConfig } from "../../packages/dispatcher/src/host/config.ts";
-import { hostHub, isDisowned } from "../../packages/dispatcher/src/host/hub.ts";
+import {
+  type Grant,
+  hostHub,
+  isDisowned,
+  type Renewal,
+} from "../../packages/dispatcher/src/host/hub.ts";
+import {
+  keepLease,
+  untilSettled,
+} from "../../packages/dispatcher/src/host/lease.ts";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
+import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
 import { isHostStatusReply } from "../../packages/protocol/src/contract/entry.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+} from "./hub-enrollment-fixture.ts";
 import { withProgram } from "./hub-program-install.ts";
 import { openSources, sourcesConfig } from "./hub-sources-fixture.ts";
 
@@ -548,3 +563,163 @@ test("a never-restarted dispatcher greets the restored Hub on its own, ends pre-
     }
   });
 }, 90_000);
+
+test("a dispatcher re-signs once on signature-expired and still fails within a bound when the clock stays wrong", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const host = openHost(scratch, hub);
+  await host.join();
+
+  // First call signs with a clock 120s behind the Hub (outside ±30s skew + 60s window),
+  // simulating a stalled request or mid-request clock jump; the retry reads current time.
+  let staleReads = 0;
+  const recoveringClock = {
+    now: () => {
+      staleReads += 1;
+      return staleReads === 1
+        ? scratch.clock.now() - 120_000
+        : scratch.clock.now();
+    },
+    sleep: (ms: number) => Bun.sleep(Math.min(ms, 50)),
+  };
+  const statusMessage = (seq: number) => ({
+    kind: "host.status",
+    v: 1,
+    id: crypto.randomUUID(),
+    payload: {
+      hostSampleSeq: seq,
+      sampledAtMs: scratch.clock.now(),
+      totalSlots: 2,
+      availableSlots: 2,
+      activeAttempts: 0,
+      degraded: false,
+      accountWalls: [],
+    },
+  });
+  const recoveringHub = hostHub(host.state, recoveringClock);
+  const reply = await recoveringHub.client.signed(
+    "/v1/status",
+    statusMessage(1),
+    recoveringHub.self(),
+    isHostStatusReply,
+  );
+  expect(reply.kind).toBe("host.status.recorded");
+  expect(staleReads).toBe(2);
+
+  // When the host clock stays outside the Hub's strict timing window, re-signing
+  // stops at the bound (1 retry = 2 signed attempts) and still fails with signature-expired.
+  let skewedReads = 0;
+  const skewedClock = {
+    now: () => {
+      skewedReads += 1;
+      return scratch.clock.now() - 120_000;
+    },
+    sleep: (ms: number) => Bun.sleep(Math.min(ms, 50)),
+  };
+  const skewedHub = hostHub(host.state, skewedClock);
+  await expect(
+    skewedHub.client.signed(
+      "/v1/status",
+      statusMessage(2),
+      skewedHub.self(),
+      isHostStatusReply,
+    ),
+  ).rejects.toMatchObject({ code: "signature-expired" });
+  expect(skewedReads).toBe(2);
+});
+
+test("keepLease survives transient signature-expired renewals and stops once consecutive failures exceed the bound", async () => {
+  const clock = {
+    now: () => performance.now(),
+    sleep: (ms: number) => Bun.sleep(Math.min(ms, 50)),
+  };
+  const grant = (): Grant =>
+    ({
+      leaseId: "l",
+      workId: "w",
+      attempt: 1,
+      endsAtMs: clock.now() + 300_000,
+    }) as Grant;
+
+  // Transient signature-expired followed by a valid renewal does not stop the attempt.
+  let calls = 0;
+  let stopped: string | undefined;
+  const renewed = Promise.withResolvers<void>();
+  const transientRenew = async (): Promise<Renewal> => {
+    calls += 1;
+    if (calls <= 2) {
+      throw new HubRefusal(
+        "signature-expired",
+        "The signature timing window has passed",
+      );
+    }
+    renewed.resolve();
+    return {
+      leaseId: "l",
+      status: "renewed",
+      endsAtMs: clock.now() + 300_000,
+    };
+  };
+  {
+    await using lease = keepLease(
+      { renew: transientRenew },
+      clock,
+      grant(),
+      (reason) => {
+        stopped = reason;
+      },
+    );
+    lease.renewNow();
+    await waitFor(() => calls >= 1, "first expired renewal");
+    lease.renewNow();
+    await waitFor(() => calls >= 2, "second expired renewal");
+    lease.renewNow();
+    await renewed.promise;
+    expect(stopped).toBeUndefined();
+  }
+
+  // Persistent signature-expired stops the attempt once the retry bound (3) is exceeded.
+  let persistentCalls = 0;
+  const persistentStopped = Promise.withResolvers<string>();
+  const persistentRenew = async (): Promise<Renewal> => {
+    persistentCalls += 1;
+    throw new HubRefusal(
+      "signature-expired",
+      "The signature timing window has passed",
+    );
+  };
+  {
+    await using lease = keepLease(
+      { renew: persistentRenew },
+      clock,
+      grant(),
+      (reason) => persistentStopped.resolve(reason),
+    );
+    for (let i = 1; i <= 4; i++) {
+      lease.renewNow();
+      await waitFor(() => persistentCalls >= i, `expired renewal ${i}`);
+    }
+    expect(await persistentStopped.promise).toBe("lease-lost");
+    expect(persistentCalls).toBe(4);
+  }
+
+  // An exhausted or aborted signature-expired refusal must propagate out of
+  // untilSettled rather than being treated as a definitive refusal that clears the slot.
+  const aborted = new AbortController();
+  aborted.abort();
+  const refusedCodes: string[] = [];
+  await expect(
+    untilSettled(
+      () =>
+        Promise.reject(
+          new HubRefusal(
+            "signature-expired",
+            "The signature timing window has passed",
+          ),
+        ),
+      aborted.signal,
+      (code) => refusedCodes.push(code),
+    ),
+  ).rejects.toMatchObject({ code: "signature-expired" });
+  expect(refusedCodes).toEqual([]);
+});

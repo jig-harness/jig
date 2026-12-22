@@ -11,6 +11,7 @@ import {
   isDisowned,
   mayAnswerLater,
   type Renewal,
+  signatureRetries,
 } from "./hub.ts";
 
 const RENEW_MS = 60_000;
@@ -53,11 +54,16 @@ export async function untilAnswered<T>(
   ask: () => Promise<T>,
   signal: AbortSignal,
 ): Promise<T> {
+  const signatures = signatureRetries();
   for (;;)
     try {
       return await ask();
     } catch (error) {
-      if (!mayAnswerLater(error) || signal.aborted) throw error;
+      if (
+        signal.aborted ||
+        (!mayAnswerLater(error) && !signatures.allows(error))
+      )
+        throw error;
       await pause(RETRY_MS, signal);
     }
 }
@@ -96,7 +102,8 @@ export async function untilSettled(
     if (
       !(error instanceof HubRefusal) ||
       mayAnswerLater(error) ||
-      isDisowned(error)
+      isDisowned(error) ||
+      error.code === "signature-expired"
     )
       throw error;
     refused(error.code);
@@ -183,6 +190,7 @@ export function keepLease(
   let isHeld = false;
   let { endsAtMs } = grant;
   let retryMs = RETRY_MS;
+  const signatures = signatureRetries();
 
   const obstacle = (): "hold" | "hub" | undefined =>
     isHeld ? "hold" : !confirmed || clock.now() >= endsAtMs ? "hub" : undefined;
@@ -214,10 +222,11 @@ export function keepLease(
     try {
       renewal = await hub.renew(grant);
     } catch (error) {
-      if (mayAnswerLater(error)) return later();
+      if (mayAnswerLater(error) || signatures.allows(error)) return later();
       stop("lease-lost");
       return undefined;
     }
+    signatures.reset();
     if (over.signal.aborted) return undefined;
     const wasObstructed = obstacle();
     const { status, stopReason } = renewal;
