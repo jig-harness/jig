@@ -98,6 +98,10 @@ describe.skipIf(
     suite?.stop();
   });
 
+  test("installed commands use the desk's temporary directory", () => {
+    expect(desk.env(home.home).TMPDIR).toBe(desk.scratch);
+  });
+
   /** A clean home with the release installed. */
   async function machine(name: string): Promise<Home> {
     const installed = await installInto(suite, name, suite.release, {
