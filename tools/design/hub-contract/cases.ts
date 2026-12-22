@@ -15,11 +15,17 @@ import { join } from "node:path";
 import Ajv2020 from "ajv/dist/2020";
 import { isRecord } from "../../../lib/record.ts";
 import {
+  type KindRef,
   readSignatures,
   type Signature,
 } from "../hub-controllers/signatures.ts";
 import { registerSchemas } from "../verify-hub-protocol.ts";
-import { type Expectation, type HubState, matcherIssues } from "./judge.ts";
+import {
+  concrete,
+  type Expectation,
+  type HubState,
+  matcherIssues,
+} from "./judge.ts";
 
 /** The deliberate faults every case suite must catch. */
 export const FAULTS = [
@@ -265,6 +271,11 @@ export interface RegistryEntry {
   readonly replySchemaRef?: string;
 }
 
+/** A registered request, with the feed event schemas when it carries deliveries. */
+export interface WireEntry extends RegistryEntry {
+  readonly events?: readonly KindRef[];
+}
+
 export interface Protocol {
   readonly registry: ReadonlyMap<string, RegistryEntry>;
   readonly signatures: readonly Signature[];
@@ -291,6 +302,7 @@ function isEntry(value: unknown): value is RegistryEntry {
 
 /** The items of a JSON file's top-level list, or nothing. */
 function listIn(path: string, key: string): unknown[] {
+  if (!existsSync(path)) return [];
   const record: unknown = JSON.parse(readFileSync(path, "utf8"));
   const list = isRecord(record) ? record[key] : undefined;
   return Array.isArray(list) ? list : [];
@@ -542,7 +554,7 @@ export function registryEntry(
 export function wireEntry(
   c: ContractCase,
   protocol: Protocol,
-): RegistryEntry | undefined {
+): WireEntry | undefined {
   const entry = registryEntry(c, protocol);
   const event = protocol.signatures.find(
     (s) =>
@@ -583,11 +595,61 @@ export function wireEntry(
 export function deliveryIssues(
   c: ContractCase,
   maintenance: readonly string[],
+  protocol: Protocol,
 ): string[] {
   if (!c.operation.kind.startsWith("duty.")) return [];
   const kind = c.operation.kind.slice("duty.".length);
-  const reply = isRecord(c.expect.reply) ? c.expect.reply.payload : undefined;
-  const events = isRecord(reply) ? reply.events : undefined;
+  const reply = isRecord(c.expect.reply) ? c.expect.reply : undefined;
+  const envelope = isRecord(reply) ? reply.payload : undefined;
+  const events = isRecord(envelope) ? envelope.events : undefined;
+  const issues: string[] = [];
+  const entry = wireEntry(c, protocol);
+  const replyKind = reply?.kind;
+  const schemas = new Map<string, string>(
+    (entry?.events ?? []).map(
+      (event) => [event.kind, event.schemaRef] as const,
+    ),
+  );
+  if (
+    entry === undefined ||
+    entry.replyKind !== replyKind ||
+    entry.replySchemaRef === undefined
+  ) {
+    issues.push(
+      `${c.id}: expected reply ${String(replyKind)} is not a reply of ${c.operation.opId}`,
+    );
+  } else {
+    const broken = protocol.validate(
+      entry.replySchemaRef,
+      concrete(c.expect.reply),
+    );
+    if (broken === undefined)
+      issues.push(`${c.id}: no schema ${entry.replySchemaRef}`);
+    else if (broken.length > 0)
+      issues.push(
+        `${c.id}: expected reply breaks ${entry.replySchemaRef}: ${broken.join("; ")}`,
+      );
+  }
+  for (const event of Array.isArray(events) ? events : []) {
+    const eventKind = isRecord(event) ? event.kind : undefined;
+    if (typeof eventKind !== "string") {
+      issues.push(`${c.id}: expected event must name its kind`);
+      continue;
+    }
+    const schemaRef = schemas.get(eventKind);
+    if (schemaRef === undefined) {
+      issues.push(
+        `${c.id}: expected event ${eventKind} is not a feed event of ${c.operation.opId}`,
+      );
+      continue;
+    }
+    const broken = protocol.validate(schemaRef, concrete(event));
+    if (broken === undefined) issues.push(`${c.id}: no schema ${schemaRef}`);
+    else if (broken.length > 0)
+      issues.push(
+        `${c.id}: expected event breaks ${schemaRef}: ${broken.join("; ")}`,
+      );
+  }
   const kinds = kind === "maintenance" ? maintenance : [kind];
   const delivered = new Set(
     (Array.isArray(events) ? events : []).flatMap((event) => {
@@ -599,11 +661,11 @@ export function deliveryIssues(
     }),
   );
   const missing = kinds.filter((duty) => !delivered.has(duty));
-  return missing.length === 0
-    ? []
-    : [
-        `${c.id}: missing expected deliveries for ${c.operation.kind}: ${missing.join(", ")}`,
-      ];
+  if (missing.length > 0)
+    issues.push(
+      `${c.id}: missing expected deliveries for ${c.operation.kind}: ${missing.join(", ")}`,
+    );
+  return issues;
 }
 
 /** How a case's mapping to the protocol and workflows fails, if it does. */
@@ -626,7 +688,7 @@ export function mappingIssues(
     ...workflowIssues(c, protocol),
     ...sourceIssues(c, root),
     ...requestIssues(c, protocol, wireEntry(c, protocol) ?? entry),
-    ...deliveryIssues(c, protocol.maintenanceDuties),
+    ...deliveryIssues(c, protocol.maintenanceDuties, protocol),
   ];
 }
 

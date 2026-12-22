@@ -256,6 +256,41 @@ describe("the independent contract cases", () => {
     ]);
   });
 
+  test("a duty case's expected events and reply must pass the feed schemas", () => {
+    const c = caseNamed("notice-duty-excludes-stale-owner-generation");
+    const reply = structuredClone(c.expect.reply) as {
+      payload: {
+        grantRevision: unknown;
+        events: { payload: { streamSeq: unknown } }[];
+      };
+    };
+    const brokenEvent = structuredClone(reply);
+    const first = brokenEvent.payload.events[0];
+    if (!first) throw new Error("no expected event");
+    first.payload.streamSeq = "21";
+    const eventIssues = mappingIssues(
+      { ...c, expect: { ...c.expect, reply: brokenEvent } },
+      protocol,
+      ROOT,
+    );
+    expect(eventIssues.join("\n")).toContain(
+      "notice-duty-excludes-stale-owner-generation: expected event breaks host.schema.json#/$defs/dutyOfferedEvent",
+    );
+    const brokenReply = structuredClone(reply);
+    brokenReply.payload.grantRevision = "11";
+    expect(
+      mappingIssues(
+        { ...c, expect: { ...c.expect, reply: brokenReply } },
+        protocol,
+        ROOT,
+      ),
+    ).toEqual([
+      expect.stringContaining(
+        "notice-duty-excludes-stale-owner-generation: expected reply breaks host.schema.json#/$defs/hostBatchReply",
+      ),
+    ]);
+  });
+
   test("a maintenance case with only a red-base delivery leaves the other duties uncovered", () => {
     const c = caseNamed("maintenance-delivers-all-duty-kinds");
     const reply = c.expect.reply as { payload: { events: unknown[] } };

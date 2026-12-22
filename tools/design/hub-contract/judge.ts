@@ -98,6 +98,66 @@ export function matcherIssues(expected: unknown, path: string): string[] {
   return [];
 }
 
+const PATTERN_SAMPLE = /^\^?\[([^\]]+)\](?:\{(\d+)(?:,\d+)?\})?\$?$/u;
+
+const SAMPLE_BY_TYPE: Record<string, unknown> = {
+  string: "x",
+  integer: 1,
+  boolean: true,
+  null: null,
+  object: {},
+  array: [],
+};
+
+/** A string matching `pattern`, for a matcher checked against a schema. */
+function patternSample(pattern: string): string {
+  const match = PATTERN_SAMPLE.exec(pattern);
+  const first = match?.[1]?.[0];
+  if (match !== null && first !== undefined && first !== "^") {
+    const count = match[2] === undefined ? 1 : Number(match[2]);
+    if (Number.isSafeInteger(count) && count > 0 && count <= 4096)
+      return first.repeat(count);
+  }
+  const regex = new RegExp(pattern, "u");
+  for (const candidate of [
+    "x",
+    "l",
+    "0",
+    "a",
+    "A",
+    "0".repeat(32),
+    "a".repeat(32),
+    "A".repeat(8),
+    "x".repeat(64),
+  ])
+    if (regex.test(candidate)) return candidate;
+  return "x";
+}
+
+function matcherSample(m: Record<string, unknown>): unknown {
+  if (typeof m.$sha256Of === "string") return "0".repeat(64);
+  if (typeof m.$pattern === "string") return patternSample(m.$pattern);
+  const type = m.$type;
+  return typeof type === "string" && Object.hasOwn(SAMPLE_BY_TYPE, type)
+    ? SAMPLE_BY_TYPE[type]
+    : null;
+}
+
+/**
+ * An expectation with every matcher replaced by a sample value of its kind, so
+ * a schema can check the rest of it.
+ */
+export function concrete(expected: unknown): unknown {
+  const found = matcher(expected);
+  if (found) return matcherSample(found);
+  if (Array.isArray(expected)) return expected.map(concrete);
+  if (isRecord(expected))
+    return Object.fromEntries(
+      Object.entries(expected).map(([key, value]) => [key, concrete(value)]),
+    );
+  return expected;
+}
+
 /**
  * Values a case names with `$as`: the first value matched under a name binds
  * it, and every later one under that name must equal it, so a reply and the
