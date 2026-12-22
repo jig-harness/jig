@@ -260,7 +260,7 @@ function contains(ancestor: string, path: string): boolean {
 }
 /** Whether the component the filesystem next visits keeps this link in its worktree. */
 function visitLinkComponent(walk: LinkWalk, part: string): boolean {
-  if (part === "" || part === ".") return true;
+  if (part === "" || part === ".") return lstatSync(walk.current).isDirectory();
   if (part === "..") {
     if (!lstatSync(walk.current).isDirectory()) return false;
     walk.current = dirname(walk.current);
