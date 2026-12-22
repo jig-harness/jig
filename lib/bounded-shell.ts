@@ -10,10 +10,11 @@
  * `spawnRooted` also owns the deadline, which it validates before it spawns
  * the tree, and `readWithin` says whether a stream was read to its end.
  * A command that cannot be parsed exits `CANNOT_PARSE` with
- * `CANNOT_PARSE_MARK` on stderr. On every platform the child runs the command
- * through `bun exec`, which streams its output rather than keeping it, so no
- * process holds more of it than the caller keeps while `spawnRooted` stays the
- * process-tree root.
+ * `CANNOT_PARSE_MARK` on stderr; one that parses but whose `bun exec` cannot
+ * start exits `LAUNCH_FAILED` without that mark. On every platform the child
+ * runs the command through `bun exec`, which streams its output rather than
+ * keeping it, so no process holds more of it than the caller keeps while
+ * `spawnRooted` stays the process-tree root.
  */
 import { $ } from "bun";
 import { cli } from "./cli.ts";
@@ -25,6 +26,8 @@ class InputError extends Error {}
 /** The child's exit code, and the start of its stderr line, for an unparsable command. */
 const CANNOT_PARSE = 126;
 const CANNOT_PARSE_MARK = "bun: cannot parse the command: ";
+/** The child's exit code when the command parsed but `bun exec` could not start. */
+const LAUNCH_FAILED = 127;
 
 /** The seconds a command may run when the caller sets no deadline. */
 const DEFAULT_TIMEOUT_SEC = 1800;
@@ -164,23 +167,31 @@ export async function runShell(
 
 /** Run the command and exit with it: `spawnRooted` owns the tree around it. */
 async function main(command: string): Promise<number> {
-  let code: number;
   try {
     // Building the shell promise parses the command without running it.
     void $`${{ raw: command }}`.nothrow();
+  } catch (error) {
+    console.error(`${CANNOT_PARSE_MARK}${errorText(error)}`);
+    return CANNOT_PARSE;
+  }
+  try {
     // Bun's `$` API keeps all of a command's output in memory until it ends;
     // `bun exec` runs the same shell and streams stdout and stderr instead
     // while `spawnRooted` (`lib/tree-root.ts`) stays the process-tree root.
-    code = await Bun.spawn([process.execPath, "exec", command], {
+    return await Bun.spawn([process.execPath, "exec", command], {
       stdio: ["ignore", "inherit", "inherit"],
     }).exited;
   } catch (error) {
+    // A shell that parsed but could not start is not a parse failure.
     console.error(
-      `${CANNOT_PARSE_MARK}${error instanceof Error ? error.message : String(error)}`,
+      `bounded-shell: bun exec could not start: ${errorText(error)}`,
     );
-    code = CANNOT_PARSE;
+    return LAUNCH_FAILED;
   }
-  return code;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 if (import.meta.main) cli(() => main(process.argv[2] ?? ""));

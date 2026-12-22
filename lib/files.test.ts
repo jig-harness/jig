@@ -1,70 +1,95 @@
 import { expect, test } from "bun:test";
 import { blankCode } from "./files.ts";
 
+// Each case asserts the whole masked output, so a mask that removes prose or
+// Markdown beyond the code range fails as surely as one that leaves code.
+const expectBlanked = (cases: [string, string][]): void => {
+  for (const [input, expected] of cases)
+    expect({ input, out: blankCode(input) }).toEqual({ input, out: expected });
+};
+
 test("blankCode ends a GFM table when a list starts right after it", () => {
-  const input = "| a |\n| --- |\n| b |\n- `7 guides\n  total`\n";
-  const blanked = blankCode(input);
-  expect(blanked.split("\n")).toHaveLength(input.split("\n").length);
-  expect(blanked).not.toContain("7 guides");
-  expect(blanked).not.toContain("total");
+  expectBlanked([
+    [
+      "| a |\n| --- |\n| b |\n- `7 guides\n  total`\n",
+      "| a |\n| --- |\n| b |\n-          \n        \n",
+    ],
+  ]);
 });
 
 test("blankCode rejects a GFM table when header and delimiter cell counts differ", () => {
-  const oneOverTwo = "a `b\n| 7 guides total ` |\n| --- | --- |\n";
-  expect(blankCode(oneOverTwo)).not.toContain("7 guides total");
-
-  const twoOverOne = "a `b\n| 7 guides total ` | c |\n| --- |\n";
-  expect(blankCode(twoOverOne)).not.toContain("7 guides total");
+  expectBlanked([
+    [
+      "a `b\n| 7 guides total ` |\n| --- | --- |\n",
+      "a   \n                   |\n| --- | --- |\n",
+    ],
+    [
+      "a `b\n| 7 guides total ` | c |\n| --- |\n",
+      "a   \n                   | c |\n| --- |\n",
+    ],
+  ]);
 });
 
 test("blankCode parses a list item's own leaf blocks", () => {
-  // Heading on first line followed by an indented paragraph: two separate blocks.
-  const headingThenPara = "- # `Heading\n  7 guides total `\n";
-  expect(blankCode(headingThenPara)).toContain("7 guides total");
-
-  // Indented `2.` cannot interrupt a paragraph in CommonMark, so the span stays open.
-  const indentedTwo = "- a `b\n  2. 7 guides total `\n";
-  expect(blankCode(indentedTwo)).not.toContain("7 guides total");
+  expectBlanked([
+    // Heading on first line followed by an indented paragraph: two separate blocks.
+    [
+      "- # `Heading\n  7 guides total `\n",
+      "- # `Heading\n  7 guides total `\n",
+    ],
+    // Indented `2.` cannot interrupt a paragraph in CommonMark, so the span stays open.
+    ["- a `b\n  2. 7 guides total `\n", "- a   \n                     \n"],
+  ]);
 });
 
 test("blankCode blanks fenced blocks in containers, indented code, and tricky spans", () => {
-  const cases: [string, string, boolean][] = [
+  expectBlanked([
     [
       "> ```\n> 7 guides total\n> ```\n> 8 guides total\n",
-      "7 guides total",
-      false,
-    ],
-    [
-      "> ```\n> 7 guides total\n> ```\n> 8 guides total\n",
-      "8 guides total",
-      true,
+      ">    \n>               \n>    \n> 8 guides total\n",
     ],
     [
       "- item\n\n  ```ts 7 guides total\n  9 guides total\n  ```\n",
-      "7 guides total",
-      false,
+      "- item\n\n                      \n                \n     \n",
     ],
     [
-      "- item\n\n  ```ts 7 guides total\n  9 guides total\n  ```\n",
-      "9 guides total",
-      false,
+      "    7 guides total\n\n8 guides total\n",
+      "                  \n\n8 guides total\n",
     ],
-    ["    7 guides total\n\n8 guides total\n", "7 guides total", false],
-    ["    7 guides total\n\n8 guides total\n", "8 guides total", true],
-    ["\\``7 guides total`\n", "7 guides total", false],
-    ["\\\\``7 guides total``\n", "7 guides total", false],
-    ["`7 guides total\\`\n", "7 guides total", false],
-    ["`` `7 guides total` ``\n", "7 guides total", false],
-    ["| `7 \\| guides total` |\n| --- |\n", "7", false],
-    ["_`7 guides total`_x\n", "7 guides total", false],
-    ["foo\n    ```\n    7 guides total ```\n", "7 guides total", false],
-  ];
-  for (const [input, needle, shouldKeep] of cases) {
-    const out = blankCode(input);
-    expect(out.split("\n")).toHaveLength(input.split("\n").length);
-    if (shouldKeep) expect(out).toContain(needle);
-    else expect(out).not.toContain(needle);
-  }
+    ["\\``7 guides total`\n", "\\`                \n"],
+    ["\\\\``7 guides total``\n", "\\\\                  \n"],
+    ["`7 guides total\\`\n", "                 \n"],
+    ["`` `7 guides total` ``\n", "                      \n"],
+    [
+      "| `7 \\| guides total` |\n| --- |\n",
+      "|                     |\n| --- |\n",
+    ],
+    ["_`7 guides total`_x\n", "_                _x\n"],
+    [
+      "foo\n    ```\n    7 guides total ```\n",
+      "foo\n       \n                      \n",
+    ],
+  ]);
+});
+
+test("blankCode blanks fences that hold no body line", () => {
+  expectBlanked([
+    ["a\n\n~~~\n~~~\n\nb\n", "a\n\n   \n   \n\nb\n"],
+    ["a\n\n```\n```\n\nb\n", "a\n\n   \n   \n\nb\n"],
+    ["a\n\n```\n   \n```\n\nb\n", "a\n\n   \n   \n   \n\nb\n"],
+    ["> ```\n> ```\n\nb\n", ">    \n>    \n\nb\n"],
+  ]);
+});
+
+test("blankCode keeps the blockquote markers of a blanked quoted block", () => {
+  // Without the markers the claim regexes would read `7 guides total` across
+  // the blanked block.
+  expectBlanked([
+    [
+      "7 guides\n\n> ```\n> x\n> ```\n\ntotal\n",
+      "7 guides\n\n>    \n>  \n>    \n\ntotal\n",
+    ],
+  ]);
 });
 
 test("blankCode preserves line endings and line numbers across LF, CRLF, and CR", () => {

@@ -11,16 +11,18 @@
 
 // A line ending, by CommonMark: LF, CRLF or a lone CR. A CR is lone only when
 // no LF follows it, so backtracking can never split one CRLF into two endings.
-const EOL = String.raw`(?:\r\n|\r(?!\n)|\n)`;
+export const EOL = String.raw`(?:\r\n|\r(?!\n)|\n)`;
 const LINE_SPLIT = new RegExp(`(${EOL})`);
 
-const MARKDOWN_OPTIONS: Bun.markdown.Options = {
+/** The CommonMark+GFM options every shared Markdown reader parses with. */
+export const MARKDOWN_OPTIONS: Bun.markdown.Options = {
   tables: true,
   strikethrough: true,
   tasklists: false,
 };
 
-const RENDER_KINDS = [
+/** Every node kind a `Bun.markdown.render` callback table handles besides `text`. */
+export const RENDER_KINDS = [
   "heading",
   "paragraph",
   "blockquote",
@@ -51,12 +53,19 @@ const MARKED_RENDERS = 64;
 const PUA_CHARS = /[\uE000-\uF8FF\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/gu;
 const RAW_REF = /\0(\d+)\0/g;
 const CONTAINER_PREFIX = /^[ \t]*(?:>[ \t]*|(?:[-+*]|\d{1,9}[.)])[ \t]+)(.*)$/;
-const FENCE_OPEN_INFO =
-  /^(?:[ \t]*(?:>[ \t]*|(?:[-+*]|\d{1,9}[.)])[ \t]+)*)[ \t]*(?:`{3,}|~{3,})[ \t]*(\S.*)$/;
-const FENCE_LINE =
-  /^(?:[ \t]*(?:>[ \t]*|(?:[-+*]|\d{1,9}[.)])[ \t]+)*)[ \t]*(`{3,}|~{3,})(.*)$/;
-const LINE_PREFIX_BEFORE_FENCE =
-  /^(?:[ \t]*(?:>[ \t]*|(?:[-+*]|\d{1,9}[.)])[ \t]+)*)[ \t]*$/;
+// Blockquote and list-item markers before a fence. Each whitespace run belongs
+// to exactly one `[ \t]*` (a list marker only looks ahead at its space), so a
+// failing suffix backtracks through one split of the prefix, not exponentially
+// many.
+const CONTAINERS = String.raw`(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t])))*[ \t]*`;
+const FENCE_OPEN_INFO = new RegExp(
+  String.raw`^${CONTAINERS}(?:\`{3,}|~{3,})[ \t]*(\S.*)$`,
+);
+const FENCE_LINE = new RegExp(String.raw`^${CONTAINERS}(\`{3,}|~{3,})(.*)$`);
+const LINE_PREFIX_BEFORE_FENCE = new RegExp(String.raw`^${CONTAINERS}$`);
+// The blockquote markers at a line's start, which blanking keeps so a blanked
+// quoted block still separates the prose around it.
+const QUOTE_MARKERS = /^(?:[ \t]*>)*/;
 
 interface CodeRender {
   outline: string;
@@ -332,12 +341,22 @@ export function blankCode(content: string): string {
     for (const block of plain.codes)
       for (const rawLine of block.text.split("\n"))
         if (rawLine.trim() !== "") needed.add(rawLine.trimStart());
+    // A block with no nonblank body line has no code line to mark, so its
+    // bare opening fence is marked as an info string instead.
+    const bodyless = plain.codes.some((block) => block.text.trim() === "");
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i] as SourceLine;
       const info = FENCE_OPEN_INFO.exec(line.text);
       if (info?.[1] !== undefined)
         sites.push({
           at: line.end - info[1].length,
+          kind: "fence-info",
+          index: i,
+          fallback: false,
+        });
+      else if (bodyless && FENCE_LINE.exec(line.text)?.[2]?.trim() === "")
+        sites.push({
+          at: line.end,
           kind: "fence-info",
           index: i,
           fallback: false,
@@ -409,8 +428,9 @@ export function blankCode(content: string): string {
 
   const blankLine = (lineIndex: number): void => {
     const line = lines[lineIndex];
-    if (line !== undefined && line.end > line.start)
-      ranges.push([line.start, line.end]);
+    if (line === undefined) return;
+    const start = line.start + (QUOTE_MARKERS.exec(line.text)?.[0].length ?? 0);
+    if (line.end > start) ranges.push([start, line.end]);
   };
 
   const closedFenceLines = new Set<number>();

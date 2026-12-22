@@ -22,6 +22,7 @@
     "tools/packages/child.ts",
     "lib/cli.ts",
     "lib/files.ts",
+    "lib/markdown-code.ts",
     "lib/record.ts",
     "lib/retry/**",
     "lib/tree-root.ts",

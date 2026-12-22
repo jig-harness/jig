@@ -7,6 +7,7 @@ import {
   statSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { EOL, MARKDOWN_OPTIONS, RENDER_KINDS } from "./markdown-code.ts";
 
 const repoFilesCache = new AsyncLocalStorage<Map<string, string[]>>();
 
@@ -160,11 +161,7 @@ export function fenceAfter(
   return closes ? undefined : open;
 }
 
-// A line ending, by CommonMark: LF, CRLF or a lone CR. A CR is lone only when
-// no LF follows it, so backtracking can never split one CRLF into two endings.
-export const EOL = String.raw`(?:\r\n|\r(?!\n)|\n)`;
-
-export { blankCode } from "./markdown-code.ts";
+export { blankCode, EOL } from "./markdown-code.ts";
 
 /** One inline element inside a non-code block, with comments removed and link targets resolved. */
 export type MarkdownInline =
@@ -202,11 +199,6 @@ const INLINE_COMMENT = /^<!--(?:>|->|[\s\S]*-->)$/;
 const REF_SPLIT = /(\0\d+\0)/;
 const REF_TOKEN = /^\0(\d+)\0$/;
 const DEF_LINE = /^ {0,3}\[[^\]]+\]:/;
-const MARKDOWN_OPTIONS: Bun.markdown.Options = {
-  tables: true,
-  strikethrough: true,
-  tasklists: false,
-};
 const BLOCK_KINDS = new Set([
   "paragraph",
   "heading",
@@ -220,29 +212,6 @@ const BLOCK_KINDS = new Set([
   "tbody",
   "hr",
 ]);
-const RENDER_KINDS = [
-  "heading",
-  "paragraph",
-  "blockquote",
-  "code",
-  "list",
-  "listItem",
-  "hr",
-  "table",
-  "thead",
-  "tbody",
-  "tr",
-  "th",
-  "td",
-  "html",
-  "strong",
-  "emphasis",
-  "link",
-  "image",
-  "codespan",
-  "strikethrough",
-] as const;
-
 const normalizeText = (text: string): string =>
   text.replace(/\s+/g, " ").trim();
 
