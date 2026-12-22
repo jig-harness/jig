@@ -106,11 +106,11 @@ worse:
    requests, feeds and writes on the network. A navigation with a query
    token bypasses the fetch handler and never registers the worker.
 3. **Updates arrive on opening Relay.** A device copy opens at once. The
-   worker checks for an update and activates it after the complete new
+   browser checks for an update and activates it after the complete new
    build is present. A page opened during the update can switch to that
    build. The preceding build's files cover a navigation that was still
    loading at activation. On `version-incompatible`, Relay purges its
-   cache and asks the browser to check for an update.
+   transient cache and asks the browser to check for an update.
 4. **Server-side permanent kill switch.** Setting `"serviceWorker": false` in
    `hub.json` causes the Hub to answer `GET /sw.js` with
    `X-Jig-Service-Worker: off` and a tiny self-unregistering worker (no
@@ -139,9 +139,9 @@ worse:
    ([ADR-0016 v1.15](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--the-dashboard-keeps-its-last-list-on-the-device-v115)),
    checks it against the contract it was built with before showing it, and
    shows it only as of its time. An older or newer worker never reads it.
-8. **Immediate cache purge on scope change or revocation.** `relay.ts` posts
-   `JIG_SW_CLEAR_CACHE` to the active worker and deletes `window.caches`
-   whenever `scopeEpoch` advances or viewer access becomes `unavailable`.
+8. **Immediate purge on scope change or revocation.** The page drops the
+   affected view in IndexedDB and clears transient Relay caches. The public
+   build stays available so the phone can open the dashboard again.
 
 ### Web Push notifications in Hub 1.0 (built)
 

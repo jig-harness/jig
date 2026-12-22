@@ -30,6 +30,11 @@ export function isRelayCacheName(name: string): boolean {
   return name.startsWith(CACHE_PREFIX);
 }
 
+/** A bucket populated only by the verified public build installer. */
+export function isRelayBuildCache(name: string): boolean {
+  return /^jig-relay-[a-f0-9]{24}$/.test(name);
+}
+
 /** Static non-sensitive icons that may be cached by build digest. */
 export const STATIC_ICON_PATHS = [
   "/apple-touch-icon.png",

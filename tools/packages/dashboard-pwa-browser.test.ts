@@ -3,6 +3,7 @@
 // worker, offline fallback and server kill switch through Hub and front.
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { join } from "node:path";
@@ -40,7 +41,10 @@ declare const indexedDB: {
 };
 declare const caches: {
   keys(): Promise<string[]>;
-  open(name: string): Promise<{ keys(): Promise<readonly { url: string }[]> }>;
+  open(name: string): Promise<{
+    keys(): Promise<readonly { url: string }[]>;
+    match(url: string): Promise<{ text(): Promise<string> } | undefined>;
+  }>;
 };
 interface BrowserServiceWorker {
   readonly scriptURL: string;
@@ -164,12 +168,69 @@ async function openFrontSocket(
   };
 }
 
+function changedRelay(
+  relay: ReturnType<typeof loadRelay>,
+  script: string,
+): ReturnType<typeof loadRelay> {
+  const file = (path: string) => Buffer.from(relay.get(path) ?? []).toString();
+  const integrity = (text: string) =>
+    `sha256-${createHash("sha256").update(text).digest("base64")}`;
+  const oldApp = file("/relay.js");
+  const oldPage = file("/relay.html");
+  const app = `${oldApp}\n${script}\n`;
+  const page = oldPage.replace(integrity(oldApp), integrity(app));
+  const digest = createHash("sha256").update(app).digest("hex").slice(0, 24);
+  const worker = file("/sw.js")
+    .replaceAll(integrity(oldApp), integrity(app))
+    .replaceAll(integrity(oldPage), integrity(page))
+    .replace(/jig-relay-[a-f0-9]{24}/, `jig-relay-${digest}`);
+  return new Map(relay)
+    .set("/relay.js", Buffer.from(app))
+    .set("/relay.html", Buffer.from(page))
+    .set("/sw.js", Buffer.from(worker));
+}
+
+async function openRelayStack(
+  scratch: Parameters<typeof openWork>[0],
+  origin: string,
+  relay: ReturnType<typeof loadRelay>,
+  serviceWorker = true,
+) {
+  const hub = await openWork(scratch, {
+    relay,
+    dashboardOrigin: origin,
+    serviceWorker,
+  });
+  assert(hub.listeners.auth);
+  const assets = await openFrontSocket(
+    join(scratch.directory, "assets.sock"),
+    hub.listeners.auth.origin,
+    origin,
+  );
+  const feed = await openFrontSocket(
+    join(scratch.directory, "feed.sock"),
+    hub.listeners.feed.origin,
+    origin,
+  );
+  return {
+    assets,
+    feed,
+    stopHub: () => hub[Symbol.asyncDispose](),
+    close() {
+      assets.close();
+      feed.close();
+    },
+  };
+}
+
 test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
   "Chromium installs Relay, respects safe areas at 390 px, serves offline fallback, and obeys server worker kill switch",
   async () => {
     await prepareProtocol();
     using scratch = enrollmentScratch({ realTime: true });
     using scratch2 = enrollmentScratch({ realTime: true });
+    using upgrade = enrollmentScratch({ realTime: true });
+    using broken = enrollmentScratch({ realTime: true });
     const relayDir = join(scratch.directory, "relay");
     const { digest } = await buildPackage(ROOT, "packages/app", relayDir);
     const relay = loadRelay(relayDir, digest);
@@ -180,23 +241,22 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       () => assetsSocket,
       () => feedSocket,
     );
-    let hub = await openWork(scratch, {
-      relay,
-      dashboardOrigin: proxy.origin,
-    });
-    assert(hub.listeners.auth);
-    let assetsFront = await openFrontSocket(
-      join(scratch.directory, "assets-1.sock"),
-      hub.listeners.auth.origin,
-      proxy.origin,
-    );
-    let feedFront = await openFrontSocket(
-      join(scratch.directory, "feed-1.sock"),
-      hub.listeners.feed.origin,
-      proxy.origin,
-    );
-    assetsSocket = assetsFront.socketPath;
-    feedSocket = feedFront.socketPath;
+    const serve = async (
+      target: typeof scratch,
+      build: typeof relay,
+      enabled = true,
+    ) => {
+      const stack = await openRelayStack(target, proxy.origin, build, enabled);
+      assetsSocket = stack.assets.socketPath;
+      feedSocket = stack.feed.socketPath;
+      return stack;
+    };
+    let stack = await serve(scratch, relay);
+    const replace = async (target: typeof scratch, build: typeof relay) => {
+      await stack.stopHub();
+      stack.close();
+      stack = await serve(target, build);
+    };
 
     const context = await chromium.launchPersistentContext(
       join(scratch.directory, "chrome-profile"),
@@ -204,6 +264,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         ...browserLaunchOptions(),
         headless: true,
         viewport: { width: 390, height: 844 },
+        timezoneId: "UTC",
         isMobile: true,
         hasTouch: true,
       },
@@ -259,24 +320,30 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         }
         const names = await caches.keys();
         const cached: string[] = [];
+        let personal = false;
         for (const name of names) {
           const bucket = await caches.open(name);
-          for (const req of await bucket.keys())
+          for (const req of await bucket.keys()) {
+            const body = await (await bucket.match(req.url))?.text();
+            personal ||= /Fix the widget|alice@example\.com/.test(body ?? "");
             cached.push(
               new URL(req.url).pathname.replace(
                 /^\/relay-build\/jig-relay-[a-f0-9]{24}/,
                 "",
               ),
             );
+          }
         }
         return {
           script: worker?.scriptURL,
           state: worker?.state,
           cached: cached.sort(),
+          personal,
         };
       });
       expect(sw.script).toBe(`${proxy.origin}/sw.js`);
       expect(sw.state).toBe("activated");
+      expect(sw.personal).toBe(false);
       expect(sw.cached).toEqual([
         "/apple-touch-icon.png",
         "/favicon.svg",
@@ -377,6 +444,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await page.goto("about:blank");
       await page.setViewportSize({ width: 390, height: 844 });
       await context.setOffline(true);
+      const connectionWakes = Bun.sleep(4_000);
       const saved = await page.goto(`${proxy.origin}/`, {
         waitUntil: "domcontentloaded",
       });
@@ -386,6 +454,11 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         .waitFor({ timeout: 5_000 });
       await page.getByText(/as of \d\d:\d\d/).waitFor();
       await page.getByText(/Can’t reach the Hub/).waitFor();
+      expect(
+        await page
+          .getByRole("button", { name: /^(merge|dispatch|approve)$/i })
+          .count(),
+      ).toBe(0);
       await phonePictures(page);
       expect(saved?.headers()["content-security-policy"]).toContain(
         "frame-ancestors 'none'",
@@ -399,6 +472,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
           return document.body.getAttribute("data-inline-ran");
         }),
       ).toBeNull();
+      await connectionWakes;
       await context.setOffline(false);
       await page.getByText("Live", { exact: true }).waitFor();
       expect(
@@ -412,10 +486,57 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       expect(tokenReply?.fromServiceWorker()).toBe(false);
       await tokenPage.close();
 
+      await page.getByRole("button", { name: /Profile for alice/ }).click();
+      await page.getByRole("button", { name: "Sign out", exact: true }).click();
+      await page
+        .getByText(/sign out at your organization’s access gateway/)
+        .waitFor();
+      await page.goto("about:blank");
+      await context.setOffline(true);
+      const signedOut = await page.goto(`${proxy.origin}/`, {
+        waitUntil: "domcontentloaded",
+      });
+      expect(signedOut?.fromServiceWorker()).toBe(true);
+      await page
+        .getByRole("heading", { name: "All work", exact: true })
+        .waitFor();
+      expect(
+        await page.getByText("Fix the widget", { exact: true }).count(),
+      ).toBe(0);
+      expect(await page.evaluate(storedViewExists)).toBe(false);
+      await context.setOffline(false);
+
+      await page.goto("about:blank");
+      await replace(
+        upgrade,
+        changedRelay(relay, 'document.body.dataset.relayVersion = "updated";'),
+      );
+      await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(
+        () => document.body.getAttribute("data-relay-version") === "updated",
+        undefined,
+        { timeout: 10_000 },
+      );
+      const scriptSrc = await page.locator("script[src]").getAttribute("src");
+      const styleHref = await page
+        .locator('link[rel="stylesheet"]')
+        .getAttribute("href");
+      expect(scriptSrc?.split("/").slice(0, -1)).toEqual(
+        styleHref?.split("/").slice(0, -1),
+      );
+      expect(scriptSrc).toContain("/relay-build/");
+
+      await page.goto("about:blank");
+      await replace(broken, changedRelay(relay, "const = ;"));
+      const scriptError = page.waitForEvent("pageerror", { timeout: 10_000 });
+      await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
+      expect((await scriptError).message).toContain("Unexpected token");
+      expect(await page.locator("#relay").textContent()).toBe("");
+
       const firstBrowser = await chromium.launch(browserLaunchOptions());
       try {
         const first = await firstBrowser.newPage();
-        await hub[Symbol.asyncDispose]();
+        await stack.stopHub();
         const offline = await first.goto(`${proxy.origin}/`, {
           waitUntil: "domcontentloaded",
         });
@@ -423,26 +544,8 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         expect(offline?.headers().refresh).toBe("3");
 
         // Server kill-switch: new Hub with serviceWorker: false unregisters and clears caches.
-        assetsFront.close();
-        feedFront.close();
-        hub = await openWork(scratch2, {
-          relay,
-          dashboardOrigin: proxy.origin,
-          serviceWorker: false,
-        });
-        assert(hub.listeners.auth);
-        assetsFront = await openFrontSocket(
-          join(scratch2.directory, "assets-2.sock"),
-          hub.listeners.auth.origin,
-          proxy.origin,
-        );
-        feedFront = await openFrontSocket(
-          join(scratch2.directory, "feed-2.sock"),
-          hub.listeners.feed.origin,
-          proxy.origin,
-        );
-        assetsSocket = assetsFront.socketPath;
-        feedSocket = feedFront.socketPath;
+        stack.close();
+        stack = await serve(scratch2, relay, false);
         await first
           .getByRole("heading", { name: "All work", exact: true })
           .waitFor({ timeout: 10_000 });
@@ -480,9 +583,8 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       expect(after).toBe(0);
     } finally {
       await context.close();
-      assetsFront.close();
-      feedFront.close();
-      await hub[Symbol.asyncDispose]();
+      stack.close();
+      await stack.stopHub();
       proxy.close();
     }
   },

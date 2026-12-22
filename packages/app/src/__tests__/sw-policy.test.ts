@@ -335,6 +335,50 @@ describe("sw-policy allowlist and response safety", () => {
 });
 
 describe("attachServiceWorker lifecycle and fetch isolation", () => {
+  test("activation keeps the last complete build across a failed install", async () => {
+    const previous = "jig-relay-111111111111111111111111";
+    const failed = "jig-relay-222222222222222222222222";
+    const next = "jig-relay-333333333333333333333333";
+    const files = ["/relay.html", "/relay.js", "/styles.css", "/manrope.ttf"];
+    const bucket = (build: string, paths: readonly string[]) =>
+      new Map(
+        paths.map((path) => [
+          `${ORIGIN}/relay-build/${build}${path}`,
+          new Response(path),
+        ]),
+      );
+    const harness = fakeWorker(async () => Response.error(), {
+      [previous]: bucket(previous, files),
+      [failed]: bucket(failed, ["/relay.js"]),
+      [next]: bucket(next, files),
+    });
+    attachServiceWorker(harness.worker, next, {});
+    await harness.dispatch("activate", {});
+    expect([...harness.caches.buckets.keys()]).toEqual([previous, next]);
+  });
+
+  test("a missing build asset asks the Hub for the expected bytes", async () => {
+    const build = "jig-relay-111111111111111111111111";
+    const expected = "sha256-example";
+    const harness = fakeWorker(async (request) => {
+      expect(request.url).toBe(`${ORIGIN}/relay.js`);
+      expect(request.headers.get("X-Jig-Relay-Shell")).toBe("1");
+      return new Response("bundle", {
+        headers: {
+          "Cache-Control": "private, no-cache",
+          "X-Jig-Cacheable": "static",
+          "X-Private-Header": "Alice",
+        },
+      });
+    });
+    attachServiceWorker(harness.worker, build, { "/relay.js": expected });
+    const reply = await harness.dispatch("fetch", {
+      request: new Request(`${ORIGIN}/relay-build/${build}/relay.js`),
+    });
+    expect(await reply?.text()).toBe("bundle");
+    expect(reply?.headers.has("X-Private-Header")).toBe(false);
+  });
+
   test("an already installed worker bypasses a token navigation", async () => {
     const harness = fakeWorker(async () => new Response("network"));
     attachServiceWorker(harness.worker, "jig-relay-new");
@@ -457,9 +501,14 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
     expect(stoppedReply?.status).toBe(503);
     expect(await stoppedReply?.text()).toBe(HUB_UNREACHABLE_HTML);
 
-    // Purge message removes only Relay's buckets, leaving other apps' caches intact.
+    // A session change removes the transient cache and leaves the public build.
+    const publicBuild = "jig-relay-123456789012345678901234";
+    await harness.caches.storage.open(publicBuild);
     await harness.dispatch("message", { data: { type: CLEAR_CACHE_MESSAGE } });
-    expect([...harness.caches.buckets.keys()]).toEqual(["other-app-v1"]);
+    expect([...harness.caches.buckets.keys()]).toEqual([
+      "other-app-v1",
+      publicBuild,
+    ]);
 
     // The worker still serves the open page: an icon it fetches after the
     // purge comes from the network and does not bring the bucket back.
@@ -467,7 +516,10 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
       request: new Request(`${ORIGIN}/icon-192.png`),
     });
     expect(await purgedReply?.text()).toBe("icon-bytes");
-    expect([...harness.caches.buckets.keys()]).toEqual(["other-app-v1"]);
+    expect([...harness.caches.buckets.keys()]).toEqual([
+      "other-app-v1",
+      publicBuild,
+    ]);
   });
 
   test("falls back to network response when Cache Storage throws", async () => {

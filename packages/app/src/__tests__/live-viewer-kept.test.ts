@@ -127,6 +127,24 @@ test("a start shows the kept list before hello and goes on from its cursor", asy
   }
 });
 
+test("the offline start restores rows but cannot send an action", async () => {
+  const { viewer, reads } = viewerWith(keptList(), () => {
+    throw new Error("Offline startup must not call the Hub");
+  });
+  try {
+    viewer.setActive(false);
+    const state = await until(viewer, (next) => next.kept === true);
+    expect(state.phase).toBe("offline");
+    expect(state.confirmedAtMs).toBeDefined();
+    await expect(
+      viewer.pushUnsubscribe({}, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "csrf-failed" });
+    expect(reads).toEqual([]);
+  } finally {
+    viewer.dispose();
+  }
+});
+
 test("another person's kept list is dropped before anything is read", async () => {
   const { viewer, calls } = viewerWith(
     keptList("someone-else"),
@@ -300,7 +318,11 @@ test("lost authority removes the kept list from the device", async () => {
   });
   try {
     viewer.setActive(true);
-    await until(viewer, (state) => calls.includes("clear") && !state.view);
+    const signedOut = await until(
+      viewer,
+      (state) => calls.includes("clear") && !state.view,
+    );
+    expect(signedOut.problem).toContain("Sign in at your access gateway.");
   } finally {
     viewer.dispose();
   }
@@ -408,6 +430,7 @@ test("a kept list whose grant ends before the Hub answers goes", async () => {
     await until(viewer, (state) => state.kept === true);
     const gone = await until(viewer, (state) => state.view === undefined);
     expect(gone.kept).toBeFalsy();
+    expect(gone.problem).toContain("Sign in at your access gateway.");
   } finally {
     viewer.dispose();
   }

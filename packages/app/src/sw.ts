@@ -14,6 +14,7 @@ import { applyAppBadge, type AppBadgeHost } from "./ready-badge.ts";
 import {
   CLEAR_CACHE_MESSAGE,
   HUB_UNREACHABLE_HTML,
+  isRelayBuildCache,
   isRelayCacheName,
   OFFLINE_NAVIGATION_HTML,
   resolvePushClickUrl,
@@ -24,6 +25,7 @@ import {
 } from "./sw-policy.ts";
 import {
   installShell,
+  savedAsset,
   savedShell,
   shellAsset,
   type ShellFiles,
@@ -102,7 +104,6 @@ interface ClientsLike {
 }
 
 interface RegistrationLike {
-  update?(): Promise<unknown>;
   showNotification(
     title: string,
     options?: NotificationOptionsLike,
@@ -189,12 +190,18 @@ async function precacheStaticIcons(
 async function deleteCaches(
   worker: WorkerGlobalLike,
   keep: readonly string[] = [],
+  keepBuilds = false,
 ): Promise<void> {
   try {
     const names = await worker.caches.keys();
     await Promise.all(
       names
-        .filter((name) => isRelayCacheName(name) && !keep.includes(name))
+        .filter(
+          (name) =>
+            isRelayCacheName(name) &&
+            !keep.includes(name) &&
+            !(keepBuilds && isRelayBuildCache(name)),
+        )
         .map((name) => worker.caches.delete(name)),
     );
   } catch {
@@ -408,13 +415,10 @@ export function attachServiceWorker(
       navigate(worker, event, url, files ? cacheName : undefined);
       return;
     }
-    const build = files ? shellAsset(url) : undefined;
-    if (build) {
+    const build = shellAsset(url);
+    if (files && build) {
       event.respondWith(
-        worker.caches.match(event.request, { cacheName: build }).then(
-          (response) => response ?? Response.error(),
-          () => Response.error(),
-        ),
+        savedAsset(worker, event.request, build, cacheName, files),
       );
       return;
     }
@@ -435,7 +439,7 @@ export function attachServiceWorker(
       event.data !== null &&
       (event.data as { type?: unknown }).type === CLEAR_CACHE_MESSAGE
     ) {
-      event.waitUntil(deleteCaches(worker));
+      event.waitUntil(deleteCaches(worker, [], true));
     }
   });
 
@@ -459,10 +463,6 @@ function navigate(
     build &&
     !url.search &&
     (url.pathname === "/" || url.pathname === "/relay.html");
-  if (cached) {
-    const update = worker.registration?.update?.();
-    if (update !== undefined) event.waitUntil(update.catch(() => undefined));
-  }
   event.respondWith(
     openNavigation(worker, event.request, cached ? build : undefined),
   );
@@ -475,11 +475,13 @@ async function activate(
 ) {
   const names = shell ? await worker.caches.keys().catch(() => []) : [];
   // A page handed out just before activation may still be loading its files.
-  const prior = names
-    .filter(
-      (name) => /^jig-relay-[a-f0-9]{24}$/.test(name) && name !== cacheName,
-    )
-    .at(-1);
+  const candidates = names.filter(
+    (name) => isRelayBuildCache(name) && name !== cacheName,
+  );
+  const complete = await Promise.all(
+    candidates.map((name) => savedShell(worker, name)),
+  );
+  const prior = candidates[complete.findLastIndex(Boolean)];
   await deleteCaches(worker, prior ? [cacheName, prior] : [cacheName]);
   await worker.clients.claim();
 }

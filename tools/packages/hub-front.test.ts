@@ -397,9 +397,14 @@ test(
     using scratch = enrollmentScratch();
     const closed = Promise.withResolvers<string>();
     using hub = await scriptedHub((_, reply) => {
-      reply.on("close", () => closed.resolve("closed"));
+      const slow = setTimeout(() => reply.end("Dashboard"), 7_000);
+      reply.on("close", () => {
+        clearTimeout(slow);
+        closed.resolve("closed");
+      });
     });
     using front = await openFront(scratch, hub.origin);
+    using log = spyOn(console, "info").mockImplementation(() => undefined);
     const reply = await fetch(SERVE, {
       unix: front.unix,
       headers: asAlice,
@@ -410,6 +415,9 @@ test(
       "The Hub took too long to answer.\n",
     ]);
     expect(await within(closed.promise, 10_000)).toBe("closed");
+    expect(log.mock.calls).toEqual([
+      [expect.stringMatching(/^\d{4}-\d\d-\d\dT\S+Z dashboard 504 \/ \d+ms$/)],
+    ]);
   },
   FRONT_PAGE_TIMEOUT_MS + 25_000,
 );

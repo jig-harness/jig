@@ -49,6 +49,7 @@ async function publicFile(
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
+      signal: AbortSignal.timeout(8_000),
       integrity,
       headers: { "X-Jig-Relay-Shell": "1" },
     }),
@@ -78,6 +79,30 @@ function shellHeaders(response: Response): Headers {
     if (value !== null) headers.set(name, value);
   }
   return headers;
+}
+
+/** A cache may be evicted between the navigation and a subresource request. */
+export async function savedAsset(
+  worker: WorkerGlobalLike,
+  request: Request,
+  build: string,
+  current: string,
+  files: ShellFiles,
+): Promise<Response> {
+  const cached = await worker.caches
+    .match(request, { cacheName: build })
+    .catch(() => undefined);
+  if (cached) return cached;
+  const path = new URL(request.url).pathname.slice(`${ROOT}${build}`.length);
+  if (!Object.hasOwn(files, path)) return Response.error();
+  const integrity = build === current ? files[path] : request.integrity;
+  if (!integrity) return Response.error();
+  try {
+    const response = await publicFile(worker, path, integrity);
+    return new Response(response.body, { headers: shellHeaders(response) });
+  } catch {
+    return Response.error();
+  }
 }
 
 export async function installShell(

@@ -672,6 +672,8 @@ export class LiveViewer {
       // With hello answered, the grant the Hub named decides.
       if (this.#authority) return;
       this.#forget();
+      this.#problem =
+        "The saved sign-in has ended. Sign in at your access gateway.";
       this.#emit();
     });
     this.#healthSeq = kept.view.streamSeq;
@@ -954,12 +956,14 @@ export class LiveViewer {
     const busy = busyText.get(code);
     this.#current = false;
     this.#phase = unavailable ? "unavailable" : busy ? "busy" : "offline";
+    const notice = unavailable
+      ? "Hub access unavailable."
+      : "Hub connection interrupted.";
     this.#problem = diagnostic(
       error,
-      busy ??
-        (unavailable
-          ? "Hub access unavailable."
-          : "Hub connection interrupted."),
+      code === "unauthorized"
+        ? "Sign in at your access gateway."
+        : (busy ?? notice),
     );
     this.#diagnostic = diagnosticDetail(error);
     this.#emit();

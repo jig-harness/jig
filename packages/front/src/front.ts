@@ -156,7 +156,7 @@ function watchPage(
       if (!failed(reply.statusCode)) return;
       const ms = Math.round(performance.now() - started);
       console.info(
-        `${new Date().toISOString()} dashboard ${reply.statusCode} ${path} ${ms}ms`,
+        `${Temporal.Now.instant()} dashboard ${reply.statusCode} ${path} ${ms}ms`,
       );
     });
   }
