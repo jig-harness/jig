@@ -108,12 +108,15 @@ export function dispatchPlace(
   if (!hostedIssue(row)) return issuePlace(ref);
   const number = issueNumber(ref);
   if (number === undefined) return undefined;
+  // An issue can carry the label before the Hub acted on it. Then only the
+  // Hub's part is left, and nothing is written on GitHub.
+  const missing = label && !row.issueLabels?.includes(label);
   return {
     repo: row.repoId,
     number,
     id: ref.issueId,
     pull: false,
-    ...(label ? { pickup: { repositoryId: ref.namespace, label } } : {}),
+    ...(missing ? { pickup: { repositoryId: ref.namespace, label } } : {}),
   };
 }
 
@@ -186,11 +189,7 @@ function hostedDispatchFault(
   if (!row.issueLabels) return "Issue labels are unknown.";
   if (row.issueLabels.includes("jig:hold"))
     return "A stop or hold is active on this issue.";
-  return hostedIssue(row) &&
-    authority.githubPickupLabel &&
-    row.issueLabels.includes(authority.githubPickupLabel)
-    ? "This issue already has the pickup label."
-    : undefined;
+  return undefined;
 }
 
 /** Why the Hub's evidence does not let this issue be dispatched. */

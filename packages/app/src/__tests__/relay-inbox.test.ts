@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
-import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
+import type {
+  HostCapacityEntry,
+  ViewerInboxItem,
+  ViewerRowUpdate,
+} from "@jig/protocol/contract";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import { until, useDocument } from "./dom.ts";
 import { hello, NOW, snapshot } from "./fixtures.ts";
+import { mine, shared } from "./health-case.ts";
 
 useDocument();
 
@@ -230,5 +235,57 @@ test("Relay hides Inbox tab count and card actions for kept unconfirmed items, t
     unmount();
     root.remove();
     location.hash = "";
+  }
+});
+
+test("the page counts the hosts that are on, and reads no list while it is offline", async () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  location.hash = "#work";
+  const on = shared;
+  const off = { ...mine, status: "offline" as const };
+  const view = (
+    hosts: HostCapacityEntry[] | undefined,
+    activeHosts: number,
+  ) => ({
+    cursor: snapshot.cursor,
+    streamSeq: snapshot.streamSeq,
+    health: { ...snapshot.health, activeHosts, ...(hosts ? { hosts } : {}) },
+    rows: new Map([[exhaustedRow.workId, exhaustedRow]]),
+    inbox: new Map(),
+  });
+  const { viewer, set } = mockViewer({
+    authority: { ...hello, fleetScope: "all" },
+    view: view([on, off], 1),
+    progress: { received: 200, total: 900 },
+    confirmedAtMs: undefined,
+    current: false,
+    phase: "catching-up",
+    problem: undefined,
+    diagnostic: undefined,
+    now: NOW,
+    scopeEpoch: 1,
+    dataVersion: 1,
+  });
+  const { mountRelay } = await import("../relay.ts");
+  const unmount = mountRelay(root, viewer);
+  try {
+    const text = (selector: string) =>
+      root.querySelector(selector)?.textContent ?? "";
+    expect(text(".view-hint")).toContain("1 of 2 hosts online");
+    expect(text(".connection-detail")).toContain("Reading the newest list");
+    set({ phase: "offline", problem: "Hub connection interrupted." });
+    expect(text(".connection-detail")).not.toContain("Reading");
+
+    set({ view: view([on, { ...off, status: "online" }], 2), dataVersion: 2 });
+    expect(text(".view-hint")).toContain(" · 2 hosts online");
+    set({ view: view([off], 0), dataVersion: 3 });
+    expect(text(".view-hint")).toContain("0 of 1 host online");
+    // A person who may not read Health is told of no host.
+    set({ view: view(undefined, 0), dataVersion: 4 });
+    expect(text(".view-hint")).not.toContain("online");
+  } finally {
+    unmount();
+    root.remove();
   }
 });

@@ -103,6 +103,38 @@ export function repairText({ repair }: WorkItem): string[] {
 export const time = (atMs: number) =>
   Temporal.Instant.fromEpochMilliseconds(atMs).toString();
 
+type GapReason = NonNullable<WorkItem["failedRead"]>["reason"];
+const READ_FAILURES: Partial<Record<GapReason, string>> = {
+  "access-missing": "GitHub refused it",
+  "incomplete-read": "the answer was incomplete",
+  "invalid-reply": "the answer was not usable",
+  "not-visible": "GitHub did not show the pull request",
+  "server-fault": "GitHub had a fault",
+  unreachable: "GitHub did not answer",
+  "deadline-passed": "GitHub did not answer in time",
+  "quota-wait": "GitHub’s request limit is reached",
+  "budget-exhausted": "the Hub’s request budget is spent",
+  "source-moved": "the pull request changed meanwhile",
+  "stale-evidence": "the pull request changed meanwhile",
+};
+
+/** Which read keeps a pull request at checking, and when the next one may be. */
+export function failedReadText(
+  { failedRead }: WorkItem,
+  nowMs: number,
+): string[] {
+  if (!failedRead) return [];
+  const { reason, holdUntilAtMs } = failedRead;
+  const why = READ_FAILURES[reason] ?? "the Hub could not finish it";
+  const next =
+    holdUntilAtMs !== null && holdUntilAtMs > nowMs
+      ? `after ${time(holdUntilAtMs)}`
+      : "soon";
+  return [
+    `The last read of the pull request failed: ${why}. The Hub tries again ${next}.`,
+  ];
+}
+
 /** The agents by the models they run, as a host's harness chooses them. */
 const AGENTS: readonly (readonly [RegExp, string])[] = [
   [/^claude-/, "Claude"],

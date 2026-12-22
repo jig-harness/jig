@@ -197,6 +197,26 @@ test("hosted Dispatch sends work.dispatch to the Hub first, then adds jig:hub-pi
   ]);
 });
 
+test("an issue that has the pickup label and never started is dispatched once, and GitHub is not written", async () => {
+  const labelled = { ...hostedRow, issueLabels: ["jig:hub-pickup"] };
+  const { fixture, actions, calls, confirm } = await openHosted({
+    row: labelled,
+  });
+  await confirm();
+  await until(
+    () => !!actions.root.textContent?.includes("Dispatched by the Hub"),
+  );
+  expect(calls.map(({ kind }) => kind)).toEqual(["work.dispatch"]);
+  expect(fixture.github.writes).toEqual([]);
+  expect(find(actions.root, "Dispatch")).toBeUndefined();
+
+  // Once the Hub acted on the label, there is nothing left to dispatch.
+  for (const state of ["queued", "running"] as const) {
+    const acted = await openHosted({ row: { ...labelled, state } });
+    expect(find(acted.actions.root, "Dispatch")).toBeUndefined();
+  }
+});
+
 test("a Hub refusal (hold, open blocker, no grant, quarantine) shows its reason in Work and sends no label", async () => {
   const cases: [code: string, expectedText: string][] = [
     ["work-stopped", "hold"],

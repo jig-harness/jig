@@ -76,12 +76,20 @@ function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
 }
 
+/** The most hosts that the Hub's health summary lists. */
+const HOSTS_LISTED = 200;
+
 function hostsOnline({ view, authority }: LiveState): string {
-  const hosts =
-    authority?.fleetScope === "all" ? view?.health.activeHosts : undefined;
-  return hosts === undefined
-    ? ""
-    : ` · ${hosts} ${hosts === 1 ? "host" : "hosts"} online`;
+  const health = authority?.fleetScope === "all" ? view?.health : undefined;
+  // Without the list of hosts, nothing was said of any host.
+  if (!health?.hosts) return "";
+  const online = health.activeHosts;
+  const all = health.hosts.length;
+  // The list of a large fleet is cut short, so its length is no total.
+  const of =
+    online < all && all < HOSTS_LISTED ? `${online} of ${all}` : online;
+  const one = Math.max(online, all) === 1;
+  return ` · ${of} ${one ? "host" : "hosts"} online`;
 }
 
 const KEPT_TEXT =
@@ -90,8 +98,10 @@ const KEPT_TEXT =
 /** How much of a first list has come, while it comes. Beside rows from before,
  * the bar's word is enough. */
 function progressText(state: LiveState): string | undefined {
-  const { progress, confirmedAtMs } = state;
-  if (!progress || confirmedAtMs !== undefined) return undefined;
+  const { progress, confirmedAtMs, phase } = state;
+  // A load that stopped reads nothing, however far it came.
+  if (!progress || phase !== "catching-up" || confirmedAtMs !== undefined)
+    return undefined;
   const { received, total } = progress;
   return total && total > received
     ? `Reading the newest list: ${received} of about ${total}.`

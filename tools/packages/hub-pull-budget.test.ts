@@ -408,13 +408,23 @@ test.each(["server fault", "resource limit"] as const)(
     // The batch once, and the pull alone with one repeat.
     if (broken === "server fault") expect(faults()).toBe(3);
 
+    const dueNow = () =>
+      storage.pullsToRead(
+        PULL.partition,
+        "example-owner/sample",
+        clock.wallMs(),
+        ["person-501"],
+      );
+    // The next poll asks for it again, and the one after that leaves it out.
     await clock.advance(90_000);
-    const due = storage.pullsToRead(
-      PULL.partition,
-      "example-owner/sample",
-      clock.wallMs(),
-      ["person-501"],
-    );
+    expect(dueNow()).toHaveLength(3);
+    const second = poll(dueNow());
+    for (let step = 0; step < 4; step++) await clock.advance(500);
+    expect(
+      (await second).filter(({ kind }) => kind === "refreshed"),
+    ).toHaveLength(2);
+    await clock.advance(90_000);
+    const due = dueNow();
     expect(due.map(({ target }) => target)).toEqual([
       '["pull",1]',
       '["pull",3]',

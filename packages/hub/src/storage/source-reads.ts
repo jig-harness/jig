@@ -37,6 +37,7 @@ import {
   type CoverageGapReason,
   type LinkAssertion,
   type PendingSourceRefresh,
+  type SourceItemRef,
   type SourceTarget,
   type TrustedAbsence,
   type TrustedRead,
@@ -392,6 +393,19 @@ function gapBody(body: Readonly<Record<string, unknown>>): GapBody {
 export function latestGap(db: Queries, { partition, target }: SourceTarget) {
   const event = latestEvent(db, partition, "coverage-gap", target);
   return event && { ...gapBody(event.body), observedAtMs: event.occurredAtMs };
+}
+
+export type FailedRead = Pick<GapBody, "reason" | "holdUntilAtMs">;
+
+/** Why the last read of an item failed, and until when the next one waits. */
+export function failedReadOf(
+  db: Queries,
+  { partition, item }: SourceItemRef,
+): { readonly failedRead?: FailedRead } {
+  const gap = latestGap(db, { partition, target: item });
+  if (!gap?.open) return {};
+  const { reason, holdUntilAtMs } = gap;
+  return { failedRead: { reason, holdUntilAtMs } };
 }
 
 /** A failed read can hide a hold or a closed issue. Feed offers can resume

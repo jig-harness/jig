@@ -14,6 +14,7 @@ import {
   attemptText,
   awaitsApproval,
   controlText,
+  failedReadText,
   isPublished,
   repairText,
   settledText,
@@ -142,6 +143,7 @@ function reasonOf(
     ...repairText(work),
     ...idle.filter((line) => !line.startsWith("No offer")),
     ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
+    ...failedReadText(work, nowMs),
     ...idle.filter((line) => line.startsWith("No offer")),
   ];
 }

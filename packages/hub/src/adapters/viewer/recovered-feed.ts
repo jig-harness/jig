@@ -323,8 +323,7 @@ export function createRecoveredFeed({
         truncated,
       ),
       quarantineActive: storage.quarantine().active,
-      activeHosts: access.visibleHostIds.length,
-      hosts: fleet.hosts(access).items,
+      ...fleet.summary(access),
       escalatedEffects: storage
         .escalatedWork()
         .filter((workId) => storage.workItem(workId, repositoryIds)).length,

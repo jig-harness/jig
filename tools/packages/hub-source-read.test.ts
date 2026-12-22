@@ -38,6 +38,7 @@ import {
 const NEW_HEAD = "c".repeat(40);
 const HOUR_MS = 3_600_000;
 const QUOTA_WAIT_MS = 300_000;
+const MINUTE_MS = 60_000;
 const gaps = ({ storage }: Reads) =>
   storage.openCoverageGaps(REPO_PARTITION, 10);
 
@@ -158,8 +159,8 @@ describe("a read that gives no facts", () => {
     const { reads, before } = await stalePull();
     using _reads = reads;
     reads.answer("JigPull", () => reply);
-    // Nothing names a time, and another read would only meet this again.
-    const waitMs = reason === "quota-wait" ? QUOTA_WAIT_MS : HOUR_MS;
+    // Nothing names a time, so a pull is asked for again after a minute.
+    const waitMs = reason === "quota-wait" ? QUOTA_WAIT_MS : MINUTE_MS;
     expect(await reads.refresher.refresh(PULL)).toEqual({
       kind: "unread",
       reason,
@@ -466,7 +467,7 @@ describe("a pass over the waiting targets", () => {
   const pass = ({ refresher }: Reads, limit = 10) =>
     refresher.refreshPending(REPO_PARTITION, { limit });
 
-  test("asks again about an unreadable item only after a change or an hour", async () => {
+  test("asks again about an unreadable pull after a change, or after a pause that doubles up to an hour", async () => {
     using reads = await openReads();
     reads.answer("JigPull", () => forbiddenPull);
     deliver(reads.storage);
@@ -477,10 +478,23 @@ describe("a pass over the waiting targets", () => {
     await reads.clock.advance(1_000);
     deliver(reads.storage);
     expect(await pass(reads)).toMatchObject(unread);
-    expect(await pass(reads)).toEqual([]);
+    for (const minutes of [2, 4, 8, 16, 32, 60, 60]) {
+      await reads.clock.advance(minutes * MINUTE_MS - 1);
+      expect(await pass(reads)).toEqual([]);
+      await reads.clock.advance(1);
+      expect(await pass(reads)).toMatchObject(unread);
+    }
+    expect(reads.requests).toHaveLength(9);
+
+    // An answer ends the row of failures.
+    reads.answer("JigPull", () => pullAnswer());
     await reads.clock.advance(HOUR_MS);
-    expect(await pass(reads)).toMatchObject(unread);
-    expect(reads.requests).toHaveLength(3);
+    expect(await pass(reads)).toMatchObject([{ result: REFRESHED }]);
+    reads.answer("JigPull", () => forbiddenPull);
+    deliver(reads.storage);
+    expect(await pass(reads)).toMatchObject([
+      { result: { holdUntilAtMs: reads.clock.wallMs() + MINUTE_MS } },
+    ]);
   });
 
   test("settles an absent item of which nothing is kept", async () => {

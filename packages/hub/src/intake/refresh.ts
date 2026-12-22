@@ -13,7 +13,7 @@ import { faultKind } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
 import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
 import type { StoragePort } from "./storage-port.ts";
-import { targetNamespace } from "./targets.ts";
+import { parseTarget, targetNamespace } from "./targets.ts";
 
 export type RefreshStorage = StoragePort<
   | "captureSourceTarget"
@@ -92,8 +92,9 @@ const PENDING_PAGE = 500;
 /** The longest a target waits before it is read again, whatever was named. */
 const MAX_HOLD_MS = 3_600_000;
 
-/** How long a target waits when the failure names no time. Another read of it
- * would only meet the same answer. A newer delivery ends the wait. */
+/** How long a target other than a pull waits when the failure names no time.
+ * Another read of it would only meet the same answer. A newer delivery ends the
+ * wait. */
 const HOLD_MS: Partial<Record<CoverageGapReason, number>> = {
   "access-missing": MAX_HOLD_MS,
   defect: MAX_HOLD_MS,
@@ -106,13 +107,35 @@ const HOLD_MS: Partial<Record<CoverageGapReason, number>> = {
   "server-fault": 300_000,
 };
 
+/** The first wait of a pull request, which somebody may be waiting to merge.
+ * Each failure in a row doubles it, up to the longest hold. */
+const PULL_RETRY_MS = 60_000;
+/** What an answer for one pull may well be another time. The other reasons
+ * wait for a quota, or for somebody to change what this Hub may read. */
+const PULL_RETRIES: ReadonlySet<CoverageGapReason> = new Set([
+  "access-missing",
+  "defect",
+  "incomplete-read",
+  "invalid-reply",
+  "not-visible",
+  "server-fault",
+]);
+
+const isPullRetry = (target: SourceTarget, reason: CoverageGapReason) =>
+  PULL_RETRIES.has(reason) && parseTarget(target)?.kind === "pull";
+
+/** `failures` counts the failed reads of a pull before this one. */
 function holdFor(
   reason: CoverageGapReason,
   named: number | null,
   nowMs: number,
+  failures?: number,
 ): number | null {
   if (named !== null) return Math.min(named, nowMs + MAX_HOLD_MS);
-  const wait = HOLD_MS[reason];
+  const wait =
+    failures === undefined
+      ? HOLD_MS[reason]
+      : Math.min(MAX_HOLD_MS, PULL_RETRY_MS * 2 ** failures);
   return wait === undefined ? null : nowMs + wait;
 }
 
@@ -144,6 +167,8 @@ export function createSourceRefresher(
   const { storage, readers, nowMs } = options;
   const maxReads = options.maxReads ?? MAX_READS;
   const inFlight = new Map<string, Promise<RefreshResult>>();
+  /** Failed reads in a row of each pull. A restart starts them anew. */
+  const failures = new Map<string, number>();
 
   /** Leave the gap of a read. One that names the fence it was captured at is
    * refused as `stale-evidence` once a newer delivery has moved it, because the
@@ -155,7 +180,11 @@ export function createSourceRefresher(
   ): Promise<RefreshResult> {
     const { partition, target } = item;
     const observedAtMs = nowMs();
-    const holdUntilAtMs = holdFor(reason, named, observedAtMs);
+    const key = keyOf(item);
+    const failed = isPullRetry(item, reason)
+      ? (failures.get(key) ?? 0)
+      : undefined;
+    const holdUntilAtMs = holdFor(reason, named, observedAtMs, failed);
     const decision = await storage.recordCoverageGap({
       partition,
       target,
@@ -164,9 +193,9 @@ export function createSourceRefresher(
       observedAtMs,
       ...("watermark" in item ? { watermark: item.watermark } : {}),
     });
-    return decision.ok
-      ? { kind: "unread", reason, holdUntilAtMs }
-      : { kind: "refused", code: decision.code };
+    if (!decision.ok) return { kind: "refused", code: decision.code };
+    if (failed !== undefined) failures.set(key, failed + 1);
+    return { kind: "unread", reason, holdUntilAtMs };
   }
 
   /** An item without a row is settled by its absence. Only a completed scan may
@@ -178,7 +207,10 @@ export function createSourceRefresher(
       captured,
       verifiedAtMs: nowMs(),
     });
-    if (decision.ok) return { kind: "absent" };
+    if (decision.ok) {
+      failures.delete(keyOf(captured));
+      return { kind: "absent" };
+    }
     if (decision.code === "stale-evidence") return undefined;
     return decision.code === "revision-conflict"
       ? unlessOvertaken(await leaveGap(captured, "not-visible", null))
@@ -227,6 +259,7 @@ export function createSourceRefresher(
       ...(links.length === 0 ? {} : { links }),
     });
     if (decision.ok) {
+      failures.delete(keyOf(captured));
       await keepHoldLabels(answer.value);
       return { kind: "refreshed" };
     }

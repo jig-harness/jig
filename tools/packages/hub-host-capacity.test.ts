@@ -95,7 +95,7 @@ test("the Hub pages named hosts, keeps an unreported host distinct from zero, an
   );
   expect(snapshot).toMatchObject({
     status: 200,
-    payload: { health: { hosts: items } },
+    payload: { health: { activeHosts: 1, hosts: items } },
   });
 
   await hub.admin.renameHost(reported.hostId, "Workshop North");
@@ -125,6 +125,7 @@ test("the Hub pages named hosts, keeps an unreported host distinct from zero, an
     status: 200,
     payload: {
       healthDelta: {
+        activeHosts: 0,
         hosts: expect.arrayContaining([
           expect.objectContaining({
             hostId: reported.hostId,

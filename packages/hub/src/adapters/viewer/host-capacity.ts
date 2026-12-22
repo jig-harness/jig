@@ -18,6 +18,8 @@ import type { BoundRepository } from "./work-rows.ts";
 
 const STALE_MS = 120_000;
 const PURPOSE = "host.capacity";
+/** The most hosts one reply may list. */
+const MAX_HOSTS = 200;
 const NONE = {
   totalSlots: null,
   usedSlots: null,
@@ -72,6 +74,10 @@ function statusOf(
   if (quarantined) return "quarantined";
   return sample.report.degraded ? "degraded" : "online";
 }
+
+/** Whether the host still calls. A paused or degraded one does. */
+const isConnected = ({ status }: HostCapacityEntry): boolean =>
+  status !== "offline" && status !== "revoked";
 
 function capacityReason(
   boot: string,
@@ -147,7 +153,7 @@ export function createHostCapacity({
   const startedAtMs = now();
   const metricsOf = lastDay({ storage, repositories, now });
 
-  function hosts(access: ViewerAccess, after = "", limit = 200) {
+  function hosts(access: ViewerAccess, after = "", limit = MAX_HOSTS) {
     if (!readsFleet(access) || access.fleetScope === "none")
       return { items: [], total: 0 };
     const nowMs = now();
@@ -236,7 +242,14 @@ export function createHostCapacity({
   }
 
   return {
-    hosts,
+    /** What Health says of the fleet: it counts all, and lists the first. */
+    summary(access: ViewerAccess) {
+      const all = hosts(access, "", Number.POSITIVE_INFINITY).items;
+      return {
+        activeHosts: all.filter(isConnected).length,
+        hosts: all.slice(0, MAX_HOSTS),
+      };
+    },
     page(
       { limit = 50, pageCursor }: HostCapacityRequest["payload"],
       access: ViewerAccess,

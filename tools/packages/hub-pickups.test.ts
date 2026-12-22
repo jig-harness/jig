@@ -290,6 +290,21 @@ test("a command racing the pickup label yields one offer and one claim", async (
   expect(await pickups.offered()).toEqual([]);
 });
 
+test("a labelled issue that the Hub never acted on starts once when a person dispatches it", async () => {
+  await using pickups = await openPickups();
+  await pickups.change(12);
+  expect(pickups.stored(12).offer).toBeUndefined();
+  const { offerId } = await pickups.dispatch();
+  // The Hub comes to the label only now, and finds the issue offered.
+  await pickups.evaluate();
+  expect(pickups.stored(12).offer).toMatchObject({ offerId });
+  const served = await pickups.feed.poll(null);
+  expect(served.events).toHaveLength(1);
+  expect(await claim(pickups, served)).toMatchObject({ ok: true });
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+});
+
 test("a finished attempt is not followed by another one without a command", async () => {
   await using pickups = await openPickups();
   const { feed, scratch, dispatch } = pickups;

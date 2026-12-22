@@ -2806,9 +2806,13 @@ and every scan has its own turn, so a busy source holds up no other.
   the next hour begins. A spent quota of the source holds it until the time the
   source names, or else for five minutes. Both end the pass as well. When
   another read would only meet the same answer, such as a hidden item, a broken
-  reply or missing access, the hold is an hour. A failure that may pass on its
-  own, such as an unreachable service or a comparison that kept moving, comes
-  back on the next pass.
+  reply or missing access, the hold is an hour. For a pull request such a hold,
+  and that of a server fault, is a minute after the first failure and doubles
+  with each one in a row, up to an hour. A good read or a restart of the Hub
+  starts the count anew. Work names the failed read of an open pull request and
+  when the next one may come. A failure that may pass on its own, such as an
+  unreachable service or a comparison that kept moving, comes back on the next
+  pass.
 - **Recovery checks.** When the hold of an open circuit breaker ends, it sends
   one small query, and never repeats it. Reads start again only when that
   query is answered. The hold is stored, so it and its end survive a restart

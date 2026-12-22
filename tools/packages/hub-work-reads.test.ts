@@ -654,3 +654,32 @@ test("a read that a new grant overtook on its way is refused", async () => {
     } as unknown as HubRequest),
   ).rejects.toEqual(new RequestRefusal("recovery-paused"));
 });
+
+test("a pull request whose last read failed names that read and when the next one comes", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const ref = sourceItemOf(PULL);
+  assert(ref);
+  const reason = async () =>
+    ((await show(hub, PULL)).payload as unknown as { row: { reason?: string } })
+      .row.reason ?? "";
+  expect(await reason()).not.toContain("read of the pull request");
+  const observedAtMs = scratch.clock.now();
+  const holdUntilAtMs = observedAtMs + 2 * MINUTE;
+  const gap = {
+    partition: ref.partition,
+    target: ref.item,
+    reason: "incomplete-read" as const,
+    holdUntilAtMs,
+    observedAtMs,
+  };
+  expect((await hub.hub.recordCoverageGap(gap)).ok).toBe(true);
+  const at = Temporal.Instant.fromEpochMilliseconds(holdUntilAtMs).toString();
+  expect(await reason()).toContain(
+    `The last read of the pull request failed: the answer was incomplete. The Hub tries again after ${at}.`,
+  );
+  scratch.advance(2 * MINUTE);
+  expect(await reason()).toContain("The Hub tries again soon.");
+  await keepPull(hub, scratch.clock.now());
+  expect(await reason()).not.toContain("read of the pull request");
+});
