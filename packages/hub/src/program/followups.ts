@@ -64,6 +64,7 @@ async function offerFollowups(
             grantRevision,
             offerId: random(16).toString("hex"),
             lifetimeMs,
+            pickupLabel: source.pickupLabel,
           }),
       );
   }

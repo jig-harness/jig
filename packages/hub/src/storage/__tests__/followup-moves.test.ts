@@ -95,8 +95,10 @@ test("Hub close-label policy reads the managed branch and keeps hold and pickup 
         keepPriorities: (_found, errors) => errors,
         pages: {
           startedAtMs: 1000,
+          authorityGeneration: 1,
           page: async () =>
             ok({
+              authorityGeneration: 1,
               data: {
                 repository: {
                   defaultBranchRef: {

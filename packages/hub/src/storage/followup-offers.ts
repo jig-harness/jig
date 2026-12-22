@@ -36,6 +36,8 @@ export interface FollowupTerms extends Omit<CheckedHost, "nowMs"> {
   readonly workId: string;
   readonly offerId: string;
   readonly lifetimeMs: number;
+  /** The configured GitHub pickup label, which the close must leave alone. */
+  readonly pickupLabel?: string | undefined;
 }
 
 /** A host can still claim an earlier offer of the same follow-up. */
@@ -109,6 +111,7 @@ function decide(
   if (!stored.ok) return stored;
   const baseBranch = openingBase(tx, ref);
   const isTaken = takeoverOf(tx, ref) !== undefined;
+  const isGitHubIssue = issue.startsWith("issue:github.com:");
   // An earlier follow-up spent the slot. How many there are is decided above.
   tx.run(
     sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,
@@ -124,8 +127,9 @@ function decide(
       mergeSha,
       ...(baseBranch === undefined ? {} : { baseBranch }),
       owedArms: [...FOLLOWUP_ARMS],
-      ...(isTaken || !issue.startsWith("issue:github.com:")
-        ? { issueWorkId: issue }
+      ...(isTaken || !isGitHubIssue ? { issueWorkId: issue } : {}),
+      ...(isGitHubIssue && terms.pickupLabel
+        ? { pickupLabel: terms.pickupLabel }
         : {}),
       ...(isTaken ? { takenOver: true } : {}),
     },

@@ -86,7 +86,10 @@ type Effects = Pick<
 > & { readonly resume: ResumePublication };
 
 /** What the publisher needs to know of a claim. */
-function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
+export function claimOf({
+  offer,
+  grant,
+}: Pick<Held, "offer" | "grant">): PublicationClaim | undefined {
   const { target } = offer;
   const { workId, attempt, leaseId, evidenceRevision, authorityGeneration } =
     grant;
@@ -101,7 +104,8 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
   if (target.targetKind === "pickup")
     return { ...claim, baseSha: target.baseSha, baseBranch: target.baseBranch };
   if (target.targetKind === "followup") {
-    const { prNumber, mergeSha, baseBranch, issueWorkId, takenOver } = target;
+    const { prNumber, mergeSha, baseBranch } = target;
+    const { issueWorkId, pickupLabel, takenOver } = target;
     return {
       ...claim,
       baseSha: mergeSha,
@@ -109,6 +113,7 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
       followup: {
         prNumber,
         ...(issueWorkId ? { issueWorkId } : {}),
+        ...(pickupLabel ? { pickupLabel } : {}),
         ...(takenOver ? { takenOver } : {}),
       },
     };

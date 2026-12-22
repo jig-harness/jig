@@ -40,12 +40,12 @@ export interface ClosingRules {
 }
 
 /** Where a GitHub issue waits, the labels parking replaces, and the workflow
- * state labels a close may clear: never a hold label. */
+ * state labels a close may clear: never a protected label. */
 function gitHubClosing(
   isGitHub: boolean,
   states: ReturnType<typeof parseTrackerConfig>["states"],
   github: ReturnType<typeof parseTrackerConfig>["github"],
-  holdLabels: readonly string[],
+  protectedLabels: readonly string[],
 ) {
   const model = isGitHub ? gitHubModel(states, github) : undefined;
   const parking = model ? githubParking(model) : undefined;
@@ -53,12 +53,13 @@ function gitHubClosing(
     waitsIn: parking ? [parking.targetState] : [],
     replaces: parking?.removeLabels ?? [],
     stateLabels:
-      (model ? githubCloseLabels(model, holdLabels) : undefined) ?? [],
+      (model ? githubCloseLabels(model, protectedLabels) : undefined) ?? [],
   };
 }
 
 /** The rules, or why the configuration gives none. `text` is null for a
- * configuration that is no regular file. */
+ * configuration that is no regular file. A close keeps the hold labels and the
+ * Hub's `pickupLabel`, the same set as the Hub's own policy. */
 export function closingRules(
   text: string | null | undefined,
   isLinear: boolean,
@@ -69,6 +70,7 @@ export function closingRules(
     status: "unchecked",
     reason: "this host cannot run it",
   }),
+  pickupLabel?: string,
 ): ClosingRules | { readonly unreadable: string } {
   if (text === null) return { unreadable: "it is not a regular file" };
   try {
@@ -88,7 +90,10 @@ export function closingRules(
             replaces: [],
             stateLabels: [],
           }
-        : gitHubClosing(adapter === "github", states, github, holdLabels)),
+        : gitHubClosing(adapter === "github", states, github, [
+            ...holdLabels,
+            ...(pickupLabel ? [pickupLabel] : []),
+          ])),
       ...(command ? { ask: (key: string) => ask(command, key) } : {}),
     };
   } catch (error) {

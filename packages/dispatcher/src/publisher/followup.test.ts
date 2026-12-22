@@ -694,3 +694,22 @@ ci:
   expect(cleared).not.toContain("jig:hold");
   expect(cleared).not.toContain("ops:hold");
 });
+
+test("a close keeps the Hub's pickup label whatever its case, and clears one that only starts like it", () => {
+  const stateLabelsWith = (pickupLabel?: string) => {
+    const rules = closingRules(
+      `issue_tracker:
+  states: { in_progress: "state:ready", in_review: "state:ready-review" }
+`,
+      false,
+      undefined,
+      pickupLabel,
+    );
+    if ("unreadable" in rules) throw new Error(rules.unreadable);
+    return rules.stateLabels;
+  };
+  expect(stateLabelsWith()).toContain("state:ready");
+  const kept = stateLabelsWith("State:Ready");
+  expect(kept).not.toContain("state:ready");
+  expect(kept).toContain("state:ready-review");
+});

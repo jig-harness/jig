@@ -62,6 +62,11 @@ export const hostPart1 = {
         issueWorkId: Type.Optional(
           Type.Ref("common.schema.json#/$defs/subjectId"),
         ),
+        // The Hub's GitHub pickup label, for a GitHub issue. The close never
+        // removes it, even where it is also a workflow state label.
+        pickupLabel: Type.Optional(
+          Type.String({ minLength: 1, maxLength: 64 }),
+        ),
         takenOver: Type.Optional(Type.Literal(true)),
       },
       { additionalProperties: false },

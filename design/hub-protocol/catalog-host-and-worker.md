@@ -51,6 +51,12 @@ Hub of an older release refuses the field with `invalid-request`. The dispatcher
 then asks without it, and asks with it again after ten minutes or after any
 other failure.
 
+The `followup` target of a GitHub issue names the Hub's configured GitHub
+pickup label as `pickupLabel`, and has no such field where none is configured.
+The label can also be a workflow state label. The dispatcher then leaves it out
+of the labels it removes when it closes the issue. The Hub refuses a close that
+would remove it.
+
 A dispatcher that carries its agents' questions says so with `questions: true`,
 under the same rule for an older Hub. Only then can an offer of an issue say
 `mayAsk: true`, and only while the host passes the isolation check of

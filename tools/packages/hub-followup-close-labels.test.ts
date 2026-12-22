@@ -1,17 +1,23 @@
 // Scope: Hub-side effect.reserve authorization of GitHub label removals on
 // follow-up state-transition effects against the current managed-branch policy.
 import { strict as assert } from "node:assert";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { hubEffects } from "../../packages/dispatcher/src/effects/hub.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import { claimOf } from "../../packages/dispatcher/src/host/publication.ts";
 import { digestOf } from "../../packages/dispatcher/src/publisher/proposal.ts";
+import { startFollowups } from "../../packages/hub/src/program/followups.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import { createHubClient } from "../../packages/protocol/src/hub-client.ts";
+import { eventually } from "./dispatcher-host-fixture.ts";
 import { recordProposal, signerOf } from "./hub-effects-fixture.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
 import { baseAnswer, list, PULL, success } from "./hub-read-fixture.ts";
+import { publisherScratch } from "./publisher-fixture.ts";
+import { followupRequest, published } from "./publisher-rounds-fixture.ts";
 import { merged, openTakeover, show } from "./hub-takeover-fixture.ts";
 
 const CLOSES = {
@@ -20,18 +26,20 @@ const CLOSES = {
   ]),
 };
 
-test("Hub effect.reserve binds GitHub close removeLabels to the current managed-branch policy and keeps hold labels out", async () => {
-  await using on = await openTakeover({
-    forgeId: "github.com",
-    pickupLabel: "state:in-review",
-  });
-  let yamlText: string | null = `issue_tracker:
+const PICKUP = "state:in-review";
+/** The pickup label is a workflow state label too, and so are two hold labels. */
+const OVERLAPPING = `issue_tracker:
   states:
     in_progress: "state:in-progress"
     in_review: "state:in-review"
     blocked: "jig:hold"
     triage: "ci:hold"
 `;
+type Takeover = Awaited<ReturnType<typeof openTakeover>>;
+
+/** A Hub whose host claimed the follow-up of a merge that closes #12, and what
+ * the Hub answers to that host's closes. `policy` is the managed branch's. */
+async function claimedFollowup(on: Takeover, policy: { text: string }) {
   on.reads.answer("JigBase", () => {
     const base = baseAnswer();
     assert(base.kind === "success");
@@ -40,8 +48,7 @@ test("Hub effect.reserve binds GitHub close removeLabels to the current managed-
     return success({
       repository: {
         ...repo,
-        priorityPolicy:
-          yamlText === null ? null : { isTruncated: false, text: yamlText },
+        priorityPolicy: { isTruncated: false, text: policy.text },
       },
     });
   });
@@ -61,9 +68,30 @@ test("Hub effect.reserve binds GitHub close removeLabels to the current managed-
     partition,
     target: PULL.target,
   });
-  expect(await on.offer("offerFollowup", taken.workId)).toMatchObject({
-    ok: true,
+  // The Hub's own loop makes the offer, from its configured source.
+  const loop = startFollowups({
+    storage: on.store(),
+    clock: {
+      wallMs: on.scratch.clock.now,
+      sleep: async () => {
+        await Bun.sleep(1);
+        return "elapsed" as const;
+      },
+    },
+    random: randomBytes,
+    source: on.source,
+    inTurn: on.inTurn,
+    onDefect: () => {
+      throw new Error("a defect");
+    },
   });
+  const offer = await eventually("the follow-up offer", async () => {
+    const { events } = await on.feed.poll(null, { takenOverPulls: true });
+    return events
+      .flatMap((event) => (event.kind === "work.offered" ? [event] : []))
+      .find(({ payload }) => payload.workId === taken.workId)?.payload;
+  });
+  await loop?.[Symbol.asyncDispose]();
   const claimed = await on.claim(taken.workId);
   assert(typeof claimed === "object", String(claimed));
 
@@ -86,14 +114,14 @@ test("Hub effect.reserve binds GitHub close removeLabels to the current managed-
   const effects = hubEffects(client, () => signer);
 
   let step = 0;
-  const reserveClose = async (removeLabels?: string[]) => {
+  const reserveClose = async (removeLabels?: readonly string[]) => {
     const idempotencyKey = `close-key-${++step}`;
     const target = {
       sourceInstanceId: "github.com",
       itemId: "12",
       action: "state-transition" as const,
       targetState: "closed",
-      ...(removeLabels ? { removeLabels } : {}),
+      ...(removeLabels ? { removeLabels: [...removeLabels] } : {}),
       bodyDigest: digestOf(
         removeLabels?.length
           ? JSON.stringify(["closed", removeLabels])
@@ -129,6 +157,25 @@ test("Hub effect.reserve binds GitHub close removeLabels to the current managed-
     }
   };
 
+  const abandon = (reservationId: string) =>
+    effects.abandon({
+      idempotencyKey: `close-key-${step}`,
+      reservationId,
+      workId: lease.workId,
+      attempt: lease.attempt,
+      reason: "superseded-before-consume",
+    });
+  return { offer, reserveClose, abandon };
+}
+
+test("Hub effect.reserve binds GitHub close removeLabels to the current managed-branch policy and keeps hold labels out", async () => {
+  await using on = await openTakeover({
+    forgeId: "github.com",
+    pickupLabel: PICKUP,
+  });
+  const policy = { text: OVERLAPPING };
+  const { reserveClose, abandon } = await claimedFollowup(on, policy);
+
   // Hold labels (default), pickupLabel, arbitrary labels, and partial subsets
   // are refused at the Hub boundary.
   for (const forbidden of [
@@ -144,15 +191,6 @@ test("Hub effect.reserve binds GitHub close removeLabels to the current managed-
     });
   }
 
-  const abandon = (reservationId: string, key: string) =>
-    effects.abandon({
-      idempotencyKey: key,
-      reservationId,
-      workId: lease.workId,
-      attempt: lease.attempt,
-      reason: "superseded-before-consume",
-    });
-
   // Exact policy set (with hold and pickup labels excluded) is admitted.
   const admitted = await reserveClose([
     "Backlog",
@@ -161,11 +199,11 @@ test("Hub effect.reserve binds GitHub close removeLabels to the current managed-
   ]);
   expect(admitted.ok).toBe(true);
   assert(admitted.ok);
-  await abandon(admitted.reservationId, `close-key-${step}`);
+  await abandon(admitted.reservationId);
 
   // After the managed branch configures a custom hold label, the old set is
   // refused and the new policy set (excluding the custom hold label) is admitted.
-  yamlText = `issue_tracker:
+  policy.text = `issue_tracker:
   states:
     in_progress: "state:doing"
     ops_pending: "ops:hold"
@@ -198,11 +236,11 @@ ci:
   ]);
   expect(updated.ok).toBe(true);
   assert(updated.ok);
-  await abandon(updated.reservationId, `close-key-${step}`);
+  await abandon(updated.reservationId);
 
   // Switching to GitHub Projects mode forbids removing labels while still
   // allowing a plain close without label removals.
-  yamlText = `issue_tracker:
+  policy.text = `issue_tracker:
   github:
     states_from: project
     project: https://github.com/orgs/example-owner/projects/1
@@ -216,14 +254,67 @@ ci:
   const projectClose = await reserveClose();
   expect(projectClose.ok).toBe(true);
   assert(projectClose.ok);
-  await abandon(projectClose.reservationId, `close-key-${step}`);
+  await abandon(projectClose.reservationId);
 
   // Invalid managed-branch policy fails closed for label removals.
-  yamlText = "ci: { hold_label: 123 }\n";
+  policy.text = "ci: { hold_label: 123 }\n";
   expect(
     await reserveClose(["Triage", "Backlog", "state:doing", "In Review"]),
   ).toEqual({
     ok: false,
     code: "effect-forbidden",
   });
+});
+
+test("the publisher closes an issue at the Hub and keeps a pickup label that is also a state label", async () => {
+  await using on = await openTakeover({
+    forgeId: "github.com",
+    pickupLabel: PICKUP,
+  });
+  const { offer, reserveClose, abandon } = await claimedFollowup(on, {
+    text: OVERLAPPING,
+  });
+  // What the host makes of the Hub's offer is all the publisher is told.
+  const told = claimOf({
+    offer,
+    grant: { workId: offer.workId, attempt: 1 },
+  } as Parameters<typeof claimOf>[0]);
+
+  for (const state of ["open", "closed"]) {
+    await using host = publisherScratch();
+    const { request } = followupRequest(host, { policy: OVERLAPPING });
+    const { followup } = request.claim;
+    assert(followup);
+    const [issue] = host.forge.issues;
+    assert(issue);
+    Object.assign(issue, {
+      state,
+      labels: ["area:tracker", "state:in-progress", PICKUP, "jig:hold"].map(
+        (name) => ({ name }),
+      ),
+    });
+    // The real Hub decides on the labels that the publisher asks to remove.
+    host.effects.admit = async ({ target }) => {
+      if (!("action" in target) || target.action !== "state-transition")
+        return undefined;
+      const answer = await reserveClose(target.removeLabels);
+      if (!answer.ok) return answer.code;
+      await abandon(answer.reservationId);
+      return undefined;
+    };
+    const pickupLabel = told?.followup?.pickupLabel;
+    const claim = {
+      ...request.claim,
+      followup: { ...followup, ...(pickupLabel ? { pickupLabel } : {}) },
+    };
+    expect(await host.start().publish({ ...request, claim })).toMatchObject(
+      published,
+    );
+    expect(issue.state).toBe("closed");
+    expect(issue.labels?.map(({ name }) => name)).toEqual([
+      "area:tracker",
+      PICKUP,
+      "jig:hold",
+    ]);
+  }
 });
