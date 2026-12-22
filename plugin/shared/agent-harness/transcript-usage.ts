@@ -20,7 +20,7 @@
  *   A total that went down started again, as did the first one after a
  *   `session_meta` whose own request (`last_token_usage`) is the whole of
  *   it; a repeated `session_meta` otherwise continues the total. Where the
- *   record names no request of its own, a total that did not go down may be
+ *   record lacks valid request counts, a total that did not go down may be
  *   either, so the usage is unavailable rather than a floor.
  *
  * Each also reports its tokens by kind (`tokens`): the uncached input, the
@@ -361,7 +361,7 @@ function codexTotalOf(rollouts: readonly CodexRollout[]): HarnessUsage {
   };
 }
 
-/** What a Codex rollout reports a pass used: each of its sessions' last running total. */
+/** What a Codex rollout reports a pass used, counting each rise once. */
 export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
   const read = codexRollout(text);
   return read.ok ? ok(read.value.usage) : read;

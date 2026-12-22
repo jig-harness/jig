@@ -225,7 +225,7 @@ export function codexDelta<T extends Record<keyof T, number>>(
 
 /**
  * Whether the first total after a `session_meta` continues the one before or
- * started again: a request's own usage equal to the total shows a new
+ * started again: a request's complete input and output equal to the total show a new
  * counter. A subagent's rollout carries its parent's record without a new
  * counter, so the record alone shows neither. Shared with `codexRollout` in
  * `transcript-usage.ts`.
@@ -235,9 +235,18 @@ export function sinceMeta(
   now: Pick<CodexTotal, "input" | "output">,
 ) {
   const last = mapping(info?.last_token_usage);
-  if (last === null) return "unknown";
-  const own = codexTotal(last);
-  return own.input === now.input && own.output === now.output
+  const input = last?.input_tokens;
+  const output = last?.output_tokens;
+  if (
+    typeof input !== "number" ||
+    typeof output !== "number" ||
+    badCount(input) ||
+    badCount(output) ||
+    input > now.input ||
+    output > now.output
+  )
+    return "unknown";
+  return input === now.input && output === now.output
     ? "restarted"
     : "continued";
 }

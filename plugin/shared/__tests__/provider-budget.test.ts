@@ -276,14 +276,14 @@ describe("a pass's cost", () => {
     const used = (...lines: string[]) => codex.usage(lines.join("\n"));
     // The metadata record's own request differs from the total: it continues.
     expect(
-      used(total(50), meta, total(80, { input_tokens: 30 })),
+      used(total(50), meta, total(80, { input_tokens: 30, output_tokens: 0 })),
     ).toMatchObject({
       ok: true,
       value: { inputTokens: 80 },
     });
     // Its own request is the whole total: the counter started again.
     expect(
-      used(total(50), meta, total(80, { input_tokens: 80 })),
+      used(total(50), meta, total(80, { input_tokens: 80, output_tokens: 0 })),
     ).toMatchObject({
       ok: true,
       value: { inputTokens: 130 },
@@ -295,6 +295,16 @@ describe("a pass's cost", () => {
       failure: { code: "not-supplied" },
     });
     expect(used(total(50), meta, total(50)).ok).toBe(false);
+    const incomplete: Record<string, number>[] = [
+      {},
+      { input_tokens: 30 },
+      { output_tokens: 0 },
+      { input_tokens: 30, output_tokens: -1 },
+      { input_tokens: 90, output_tokens: 0 },
+    ];
+    for (const last of incomplete) {
+      expect(used(total(50), meta, total(80, last)).ok).toBe(false);
+    }
     expect(
       passCost(unclear.ok ? unclear.value : null, "pay-per-token", [
         { id: "m", price: PRICE },
