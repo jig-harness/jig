@@ -94,6 +94,7 @@ export type TrackerTarget = {
   | {
       readonly action: "state-transition";
       readonly targetState: string;
+      readonly removeLabels?: string[];
       readonly bodyDigest: string;
     }
   | {

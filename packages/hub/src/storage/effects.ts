@@ -730,7 +730,7 @@ export function effectOperations(
     reserveEffect(
       request: EffectReservation,
       verifiedHosts: readonly string[] = [],
-      authorizedParking?: Parameters<typeof withinFollowup>[4],
+      authorizedPolicy?: Parameters<typeof withinFollowup>[4],
     ) {
       validateAttempt(request);
       const {
@@ -818,7 +818,7 @@ export function effectOperations(
             !withinClaim(claimed, target) ||
             !withinOffer(tx, request) ||
             !withinRound(tx, request) ||
-            !withinFollowup(tx, workId, attempt, target, authorizedParking)
+            !withinFollowup(tx, workId, attempt, target, authorizedPolicy)
           )
             return conflict("effect-forbidden");
           const targets = asked ?? claimed;

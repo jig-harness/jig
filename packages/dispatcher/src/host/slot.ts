@@ -17,6 +17,15 @@ export type Offer = WorkOfferedEvent["payload"];
 export interface Refused {
   readonly code: string;
   readonly reason: string;
+  /** The runner whose account refused it, so the next process can learn it
+   * too. */
+  readonly runner?: string;
+  /** When that runner may work again: the harness's time, or the default
+   * counted from the refusal. */
+  readonly retryAtMs?: number;
+  /** That runner's sign-in at the refusal. Another one may be another account,
+   * of which the refusal says nothing. */
+  readonly stamp?: string;
 }
 
 export type Held =
@@ -40,8 +49,8 @@ export type Held =
       /** The claim, kept until a worker is known to have started: the launch
        * ledger says whether one did. A refusal brings it back. */
       readonly claim?: ClaimRecord;
-      /** The worker's refusal of a claimed issue, until the claim is taken back
-       * and the Hub told, so that the next host can finish both. */
+      /** A pickup's budget refusal or a claimed issue's refusal, kept so the
+       * next host can take back any claim and tell the Hub. */
       readonly refused?: Refused;
     }
   /** Nothing of the attempt runs any more, and the hub is to be told. */

@@ -7,8 +7,8 @@ conceal unfinished analysis, and a resolved comment tells us little about
 whether the suspected defect was real. Teams need to see what was checked,
 what remains, who can act and what it cost to get a correction verified.
 
-This proposal connects the hosted hub and reference reviewer in
-[the plan](plan.md) (items 49 and 60). It separates [managed review](../GLOSSARY.md#managed-review)
+This proposal connects [the hosted hub](hosted-hub.md) (retired plan item 49) and the reference reviewer in
+[the plan](plan.md) (item 60). It separates [managed review](../GLOSSARY.md#managed-review)
 from the [review before a push](../plugin/skills/review/README.md)
 and from the [pull request drive loop](../GLOSSARY.md#pr-drive-loop) that
 responds to feedback. It proposes no change to current merge authority.

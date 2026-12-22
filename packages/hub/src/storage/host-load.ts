@@ -13,6 +13,12 @@ import {
   storedInteger,
 } from "./connection.ts";
 import type { StoredEnrollment } from "./enrollment-records.ts";
+import {
+  HOST_STAGES,
+  type HostStage,
+  openAttemptStages,
+  stageOfAttempt,
+} from "./host-stages.ts";
 import { declinedHosts } from "./offer-declines.ts";
 import { claimable, type PendingOffer } from "./offers.ts";
 import { opensPull } from "./publication.ts";
@@ -27,9 +33,17 @@ export interface HostLoad {
   readonly running: number;
   /** The offers to it that it may still claim. */
   readonly waiting: number;
+  /** Its attempts for which no proposal has been recorded, by stage. */
+  readonly stageRunning: Readonly<Record<HostStage, number>>;
+  /** The offers to it that it may still claim, by stage. */
+  readonly stageWaiting: Readonly<Record<HostStage, number>>;
+  readonly runnerProviderRoutes?: StatusSample["runnerProviderRoutes"];
   /** The usable slots of a present host, or its legacy degraded sample. */
   readonly capacity:
-    | Pick<StatusSample, "availableSlots" | "activeAttempts" | "usableSlots">
+    | Pick<
+        StatusSample,
+        "availableSlots" | "activeAttempts" | "usableSlots" | "stageSlots"
+      >
     | undefined;
 }
 
@@ -43,12 +57,7 @@ type StatusSample = HostStatusRequest["payload"];
 const PRESENT_MS = 120_000;
 
 /** The newest status of the host's present process. */
-function reportedCapacity(
-  db: Queries,
-  { hostId, boot }: Host,
-  nowMs: number,
-  askedAtMs: number,
-): HostLoad["capacity"] {
+function latestStatus(db: Queries, { hostId, boot }: Host) {
   const row = first<{ details: string; observed_ms: bigint }>(
     db,
     sql`SELECT details,observed_ms FROM observation WHERE p=${hostPartition(hostId)}
@@ -59,14 +68,33 @@ function reportedCapacity(
   const { payload } = parseStoredJson(row.details) as {
     payload?: StatusSample;
   };
-  if (!payload) return undefined;
-  const { availableSlots, activeAttempts, usableSlots, degraded } = payload;
-  const contact = Math.max(
-    askedAtMs,
-    storedInteger(row.observed_ms, "host status time"),
+  return (
+    payload && {
+      payload,
+      receivedAtMs: storedInteger(row.observed_ms, "host status time"),
+    }
   );
-  if (usableSlots !== undefined && nowMs - contact < PRESENT_MS)
-    return { availableSlots, activeAttempts, usableSlots };
+}
+
+function reportedCapacity(
+  status: ReturnType<typeof latestStatus>,
+  nowMs: number,
+  askedAtMs: number,
+): HostLoad["capacity"] {
+  if (!status) return undefined;
+  const { availableSlots, activeAttempts, usableSlots, stageSlots, degraded } =
+    status.payload;
+  const contact = Math.max(askedAtMs, status.receivedAtMs);
+  if (
+    (usableSlots !== undefined || stageSlots !== undefined) &&
+    nowMs - contact < PRESENT_MS
+  )
+    return {
+      availableSlots,
+      activeAttempts,
+      ...(usableSlots === undefined ? {} : { usableSlots }),
+      ...(stageSlots ? { stageSlots } : {}),
+    };
   return degraded ? { availableSlots, activeAttempts } : undefined;
 }
 
@@ -77,21 +105,31 @@ function loadOf(
   askedAtMs: number,
 ): HostLoad {
   const { hostId, boot, grantRevision } = host;
-  const attempts = first<{ held: bigint; running: bigint }>(
-    db,
-    sql`SELECT count(*) AS held, count(*) FILTER (WHERE proposal IS NULL) AS running
-      FROM attempt WHERE p='work' AND host_id=${hostId} AND terminal IS NULL`,
-  );
+  const attempts = openAttemptStages(db, hostId);
+  const status = latestStatus(db, host);
   const pending = db.all<PendingOffer>(
     sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
       WHERE p='work' AND host_id=${hostId} AND status='pending' AND expires_ms>${nowMs}`,
   );
+  const waiting = pending.filter((offer) => claimable(db, offer, nowMs));
   return {
     ready: hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
-    held: storedInteger(attempts?.held ?? 0n, "held attempts"),
-    running: storedInteger(attempts?.running ?? 0n, "running attempts"),
-    waiting: pending.filter((offer) => claimable(db, offer, nowMs)).length,
-    capacity: reportedCapacity(db, host, nowMs, askedAtMs),
+    held: attempts.held,
+    running: attempts.running,
+    stageRunning: Object.fromEntries(
+      HOST_STAGES.map((stage) => [stage, attempts.stages[stage].running]),
+    ) as Record<HostStage, number>,
+    waiting: waiting.length,
+    stageWaiting: Object.fromEntries(
+      HOST_STAGES.map((stage) => [
+        stage,
+        waiting.filter(
+          (offer) => stageOfAttempt(offer.work_id, offer.payload) === stage,
+        ).length,
+      ]),
+    ) as Record<HostStage, number>,
+    runnerProviderRoutes: status?.payload.runnerProviderRoutes,
+    capacity: reportedCapacity(status, nowMs, askedAtMs),
   };
 }
 

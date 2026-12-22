@@ -11,16 +11,23 @@ import {
   UNCONFIRMED,
 } from "../intake/index.ts";
 import { RequestRefusal } from "../server/refusal.ts";
-import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import {
   type OfferedWork,
   type RecoveredHubStorage,
   type RepoHoldLabels,
   trackerPartition,
 } from "../storage/index.ts";
+import { keepWorkProviderRefusal } from "../storage/provider-refusal.ts";
 import { checkAuthority } from "../viewer/recovery-authority.ts";
 import { RefusedCommand } from "./administration-input.ts";
-import { hostChoice, type NoHost, offerToHost } from "./host-choice.ts";
+import {
+  choosePickupHost,
+  type HostChoice,
+  hostChoice,
+  type NoHost,
+  NO_ALLOWED_RUNNER,
+  offerToHost,
+} from "./host-choice.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -32,6 +39,7 @@ import {
   trackerIssueWork,
   trackerSubject,
 } from "./issue-offers.ts";
+import { readProviderPolicy } from "./provider-policy.ts";
 import {
   bindHint,
   confirmHint,
@@ -44,6 +52,7 @@ import {
   ensureFresh,
   labelLinear,
   mapDispatchRefusal,
+  requireDispatchHost,
   requireStartable,
   resolveBase,
 } from "../viewer/work-dispatch.ts";
@@ -124,17 +133,11 @@ export const NO_HOST: Record<NoHost, string> = {
   "outside-scope": "the grant of no enrolled host names this repository",
   "grant-unavailable": REASONS["grant-unavailable"],
   "hosts-outdated": "every host that serves this repository needs an update",
-  "hosts-busy": "every host that serves this repository has no free slot",
+  "hosts-busy": "no host can take a pickup now",
+  "provider-not-allowed": NO_ALLOWED_RUNNER,
 };
 
-/** The host an offer goes to, or why none may take it now. */
-function chosenHost(
-  storage: RecoveredHubStorage,
-  repo: string,
-  nowMs: number,
-  workId: string,
-): StoredEnrollment {
-  const chosen = hostChoice(storage, nowMs).pick(repo, undefined, workId);
+function requireHost(chosen: HostChoice) {
   if (chosen.host) return chosen.host;
   throw new RefusedCommand(
     chosen.why,
@@ -259,7 +262,9 @@ export function createDispatch(options: DispatchOptions) {
     }
 
     checkFree();
-    const host = chosenHost(storage, repo, clock.wallMs(), workId);
+    requireHost(
+      hostChoice(storage, clock.wallMs()).pick(repo, undefined, workId),
+    );
     const signal = AbortSignal.timeout(READ_MS);
     const base = await source.reader.base(repository, signal);
     const holdLabels = await resolveHoldLabels(
@@ -293,7 +298,17 @@ export function createDispatch(options: DispatchOptions) {
           reason,
         );
       }
-      const { baseBranch, baseSha } = base.value;
+      const { baseBranch, baseSha, allowedProviders } = base.value;
+      const host = requireHost(
+        await choosePickupHost(
+          storage,
+          repo,
+          issue,
+          watermark,
+          clock.wallMs(),
+          allowedProviders,
+        ),
+      );
       const offerId = random(16).toString("hex");
       const offered = await storage.offerWork(
         pickupTerms(issue, host, {
@@ -303,6 +318,7 @@ export function createDispatch(options: DispatchOptions) {
           number,
           baseBranch,
           baseSha,
+          allowedProviders,
         }),
       );
       if (offered.ok)
@@ -351,12 +367,13 @@ export function createDispatch(options: DispatchOptions) {
     await boundTarget(source, target, signal);
     const free = storage.offerObstacle(issue.work);
     if (!free.ok) throw mapDispatchRefusal(free.code);
-    const { host } = hostChoice(storage, clock.wallMs()).pick(
-      repo,
-      undefined,
-      issue.work.workId,
+    requireDispatchHost(
+      hostChoice(storage, clock.wallMs()).pick(
+        repo,
+        undefined,
+        issue.work.workId,
+      ),
     );
-    if (!host) throw new RequestRefusal("dependency-unavailable");
     await ensureFresh(storage, source, issue.source, signal);
     const { partition, target: item } = issue.source;
     if (storage.sourceItem(partition, item)?.issueKey !== key)
@@ -370,6 +387,7 @@ export function createDispatch(options: DispatchOptions) {
       repository,
       signal,
       clock.wallMs(),
+      { issue, watermark },
     );
     if (base.holdLabels !== undefined)
       await storage.recordRepoHoldLabels(
@@ -377,7 +395,17 @@ export function createDispatch(options: DispatchOptions) {
         base.holdLabels,
         base.holdLabelsObservedAtMs ?? clock.wallMs(),
       );
-    const { baseBranch, baseSha } = base;
+    const { baseBranch, baseSha, allowedProviders } = base;
+    const host = requireDispatchHost(
+      await choosePickupHost(
+        storage,
+        repo,
+        issue,
+        watermark,
+        clock.wallMs(),
+        allowedProviders,
+      ),
+    );
     const offerId = random(16).toString("hex");
     const terms = {
       ...pickupTerms(issue, host, {
@@ -387,6 +415,7 @@ export function createDispatch(options: DispatchOptions) {
         number,
         baseBranch,
         baseSha,
+        allowedProviders,
       }),
       checkTrackerQueue: true as const,
       ...(label ? { addedLabel: label } : {}),
@@ -428,21 +457,38 @@ export async function reofferDispatches(
     );
     if (
       !repository ||
-      !hostChoice(storage, clock.wallMs()).pick(repo, undefined, workId).host
+      !hostChoice(storage, clock.wallMs()).pick(
+        repo,
+        undefined,
+        workId,
+        false,
+        "pickup",
+      ).host
     )
       return;
     if (!(await stillBound(source, repository, workId))) return;
+    const policy = await readProviderPolicy(source, repository, signal);
+    if (policy.reason)
+      return keepWorkProviderRefusal(storage, workId, policy.reason);
+    const allowedProviders = policy.providers;
     let stale = false;
-    await offerToHost(options, { repo, workId }, async (host, lifetimeMs) => {
-      const result = await storage.reofferDispatch({
-        ...host,
-        previous,
-        offerId: random(16).toString("hex"),
-        lifetimeMs,
-      });
-      stale = !result.ok && result.code === "stale-evidence";
-      return result;
-    });
+    const result = await offerToHost(
+      options,
+      { repo, workId, allowedProviders },
+      async (host, lifetimeMs) => {
+        const result = await storage.reofferDispatch({
+          ...host,
+          previous,
+          allowedProviders: allowedProviders ?? null,
+          offerId: random(16).toString("hex"),
+          lifetimeMs,
+        });
+        stale = !result.ok && result.code === "stale-evidence";
+        return result;
+      },
+    );
+    if (result === "provider-not-allowed")
+      return keepWorkProviderRefusal(storage, workId, NO_ALLOWED_RUNNER);
     if (stale)
       await renewDispatch(
         options,
@@ -522,20 +568,24 @@ async function renewDispatch(
     )
       return;
     if (!base.ok) return;
-    const { baseBranch, baseSha } = base.value;
-    await offerToHost(options, { repo, workId }, (host, lifetimeMs) =>
-      storage.offerWork({
-        ...pickupTerms(issue, host, {
-          offerId: random(16).toString("hex"),
-          watermark,
-          repo,
-          number,
-          baseBranch,
-          baseSha,
+    const { baseBranch, baseSha, allowedProviders } = base.value;
+    await offerToHost(
+      options,
+      { repo, workId, allowedProviders },
+      (host, lifetimeMs) =>
+        storage.offerWork({
+          ...pickupTerms(issue, host, {
+            offerId: random(16).toString("hex"),
+            watermark,
+            repo,
+            number,
+            baseBranch,
+            baseSha,
+            allowedProviders,
+          }),
+          lifetimeMs,
+          ...(linear ? { checkTrackerQueue: true } : {}),
         }),
-        lifetimeMs,
-        ...(linear ? { checkTrackerQueue: true } : {}),
-      }),
     );
   } catch (error) {
     if (!(error instanceof RefusedCommand)) throw error;

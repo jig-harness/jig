@@ -94,7 +94,7 @@ function notes(payload: HealthDeliveriesPayload): HTMLElement[] {
           h(
             "p",
             "muted",
-            `${payload.beyondKept} left out: an attempt began before the 28 days of evidence the Hub keeps.`,
+            `${payload.beyondKept} left out: an attempt began before the 28 days of evidence Jig keeps.`,
           ),
         ]
       : []),

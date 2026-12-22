@@ -421,6 +421,10 @@ function ledger(file: string, observer: () => Publisher) {
     /** What the hub has yet to hear of: the next tries it was asked for and
      * never answered. */
     unheard: [] as string[],
+    /** The hub's answer to a reservation: the code of a refusal, if any. */
+    admit: undefined as
+      | ((effect: PublishEffect) => Promise<string | undefined>)
+      | undefined,
     effects: [] as PublishEffect[],
     handOvers: [] as Kind[],
     slots: [] as string[],
@@ -467,6 +471,8 @@ function ledger(file: string, observer: () => Publisher) {
         reported: boolean;
       };
     await beforeReserve?.();
+    const refusal = await script.admit?.(effect);
+    if (refusal) return { state: "not-started", code: refusal, reported: true };
     script.beforeHandOver?.();
     await beforeHandOver?.();
     script.effects.push(effect);

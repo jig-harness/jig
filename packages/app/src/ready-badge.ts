@@ -27,7 +27,7 @@ export interface ReadyBadgeEnv {
 }
 
 const CHANNEL_NAME = "jig-relay-ready-badge";
-const DEFAULT_TITLE = "Relay · Jig";
+const DEFAULT_TITLE = "Jig";
 const TITLE_PREFIX = /^\(\d+\)\s+/;
 
 function normalizeReadyCount(count: number): number {

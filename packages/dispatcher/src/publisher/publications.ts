@@ -68,6 +68,11 @@ export type TrackerWrite =
        * The names are those of the tracker's other open states, which it
        * leaves. Absent when the issue closes. */
       readonly parks?: readonly string[];
+      /** Workflow state labels to clear when closing a GitHub issue. */
+      readonly clearLabels?: readonly string[];
+      /** The issue was already closed by the forge; only clear leftover state
+       * labels without patching state or re-closing if reopened. */
+      readonly alreadyClosed?: true;
     };
 
 export interface FollowupReceipt {

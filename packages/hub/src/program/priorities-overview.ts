@@ -52,7 +52,7 @@ function unserved(
         .filter((scope) => !granted.has(scope.toLowerCase()))
         .map(
           (scope) =>
-            `${name}: no host may work in ${scope}, so nothing of it starts there`,
+            `${name}: no machine may work in ${scope}, so nothing of it starts there`,
         ),
     ),
   );

@@ -468,3 +468,67 @@ test("the Hub stops reporting an expired account window even before the host rep
     },
   });
 });
+
+test("the Hub keeps a host's report whose account windows name a fractional percent", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "budget-fraction");
+  const host = await openHost(scratch, hub).join();
+  const nowMs = scratch.clock.now();
+  const tell = signedBy(
+    host,
+    hub.pin,
+    scratch.clock,
+    "/v1/status",
+    frame("host.status", {
+      hostSampleSeq: 1,
+      sampledAtMs: nowMs,
+      totalSlots: 2,
+      availableSlots: 2,
+      activeAttempts: 0,
+      degraded: false,
+      accountBudgets: [
+        {
+          name: "Team Gemini",
+          provider: "openai",
+          shared: false,
+          readAtMs: nowMs,
+          limitUntilMs: null,
+          windows: [
+            {
+              name: "short",
+              usedPercent: 59.800028800964355,
+              resetsAtMs: nowMs + 3_600_000,
+              reservePercent: 12.5,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  expect((await tell()).status).toBe(200);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    fleetScope: "all",
+  });
+  const read = await ask(
+    hub,
+    "feed",
+    "/feed/snapshot",
+    asAlice,
+    frame("viewer.snapshot", { views: ["health"] }),
+  );
+  expect(read).toMatchObject({
+    status: 200,
+    payload: {
+      health: {
+        accounts: [
+          {
+            name: "Team Gemini",
+            windows: [{ name: "short", usedPercent: 59, reservePercent: 13 }],
+          },
+        ],
+      },
+    },
+  });
+});

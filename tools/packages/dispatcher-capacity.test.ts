@@ -107,15 +107,18 @@ test.each([true, false])(
 
 test("a Hub that refuses to hear of taken-over work is asked again later", async () => {
   using scratch = enrollmentScratch();
-  const heard: boolean[] = [];
+  const heard: string[] = [];
   let failure: "invalid-request" | "dependency-unavailable" | undefined =
     "invalid-request";
   await using hub = await openHub(scratch, "old-takeover", {
     feed: ({ message }) => {
       const { id, payload } = message as { id: string; payload: object };
-      const says = "takenOverPulls" in payload;
-      heard.push(says);
-      if (failure && (says || failure !== "invalid-request"))
+      // A Hub this old knows nothing newer than taking over either.
+      const says = ["followupPickupLabel", "takenOverPulls"].filter(
+        (name) => name in payload,
+      );
+      heard.push(says.join());
+      if (failure && (says.length > 0 || failure !== "invalid-request"))
         throw new RequestRefusal(failure);
       const nowMs = scratch.clock.now();
       return {
@@ -144,18 +147,19 @@ test("a Hub that refuses to hear of taken-over work is asked again later", async
     await client.feed(null, AbortSignal.timeout(10_000));
     return [...heard];
   };
-  expect(await poll()).toEqual([true, false]);
-  expect(await poll()).toEqual([false]);
+  const all = "followupPickupLabel,takenOverPulls";
+  expect(await poll()).toEqual([all, "takenOverPulls", ""]);
+  expect(await poll()).toEqual([""]);
   // A newer Hub may have taken its place without a failed request.
   scratch.advance(600_000);
-  expect(await poll()).toEqual([true, false]);
+  expect(await poll()).toEqual([all, "takenOverPulls", ""]);
   failure = undefined;
-  expect(await poll()).toEqual([false]);
+  expect(await poll()).toEqual([""]);
   // Or after one.
   failure = "dependency-unavailable";
   await expect(poll()).rejects.toThrow();
   failure = undefined;
-  expect(await poll()).toEqual([true]);
+  expect(await poll()).toEqual([all]);
 });
 
 const noIsolation = skipsIsolation("dispatcher capacity");
@@ -925,7 +929,7 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         const capped = {
           workId: workIdOf(22),
           reason:
-            "No runner is available for pickup because claude reached its pickup cap of 1, repairs does not serve pickup.",
+            "No agent is available for pickup because claude reached its pickup cap of 1, repairs does not serve pickup.",
         };
         await eventually("the cap", () => unplaced().length === 1);
         expect(unplaced()).toEqual([capped]);

@@ -97,7 +97,7 @@ test("Work offers Release and Stop to a person alone, and Retry once nothing hol
 });
 
 test.each<[string, Partial<ViewerRowUpdate>]>([
-  ["may offer this work to a host again", {}],
+  ["may offer this work to a machine again", {}],
   [
     "Automatic repair rounds are exhausted",
     {

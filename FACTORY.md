@@ -32,8 +32,8 @@ them, and the plugin ships the skills.
 | 2 | Build | The agent makes the change and its validation plan. A review before the first push checks it in tiers. A small change skips the tiers and keeps the reviews its areas require. | `do-item`, [`review`](plugin/skills/review/SKILL.md) |
 | 3 | Open | A pull request shaped by the repository's declared policy: draft or ready, its base, its size. Several small items from one area can share one. | `do-item`; [`work-batch`](plugin/skills/work-batch/README.md) for a batch |
 | 4 | Drive | Review rounds run unattended. Each round waits for the reviewers and gives every finding one recorded outcome. Then it fixes, verifies, pushes and resolves. An arbiter rules on contested findings. | [`drive-pr`](plugin/skills/drive-pr/README.md), [`resolve-review-comments`](plugin/skills/resolve-review-comments/README.md), the [`review-arbiter`](plugin/agents/review-arbiter.md) agent |
-| 5 | Repair | Red CI or a conflict with the base gets a bounded repair round, and the drive checks again. | `drive-pr` with [`resolve-conflicts`](plugin/skills/resolve-conflicts/SKILL.md); [`fix-ci`](plugin/skills/fix-ci/SKILL.md) run on its own |
-| 6 | Merge | A person merges by default. In release v0.442.6, a repository may opt in to [delegated merge](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/CONFIGURATION.md#delegated-merge) at the certified head. | a person |
+| 5 | Repair | Red CI or a conflict with the base gets a bounded repair round, and the drive checks again. | `drive-pr` with [`resolve-conflicts`](plugin/skills/resolve-conflicts/SKILL.md) and [`fix-ci`](plugin/skills/fix-ci/SKILL.md)'s procedure or its `ci.repair_skill` for a CI repair; [`fix-ci`](plugin/skills/fix-ci/SKILL.md) run on its own |
+| 6 | Merge | A person merges by default. A repository may opt in to [delegated merge](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md) at the certified head, which the hub or release v0.442.6's dispatcher performs. | a person by default; under an approved opt-in policy, the [hub](packages/hub/README.md) or release v0.442.6's [dispatcher](plugin/README.md#the-dispatcher) |
 | 7 | Follow up | After a merge, the repository's follow-up settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own. Started on unmanaged work by a person or their scheduler; with a hub on main or in v0.442.6, by the [dispatcher](plugin/README.md#the-dispatcher) |
 
 Follow-up items enter the line again at station 1, so the line is itself a
@@ -61,14 +61,14 @@ Every change follows the same pull-request loop, and the stations run it:
    request ready, and the reviewers that wait for that join. The loop ends
    when a later round settles with nothing left, every expected reviewer has
    reported on the current head, and the build is clean.
-4. **Merge.** A person merges by default once no conflict remains. In
-   release v0.442.6, an approved opt-in policy lets the dispatcher merge an
-   eligible certified head. The follow-up then updates the tracker.
+4. **Merge.** A person merges by default once no conflict remains. An
+   approved opt-in policy lets the hub or release v0.442.6's dispatcher merge
+   an eligible certified head. The follow-up then updates the tracker.
 
 On the roadmap:
 [hardening delegated merge against branch edits and settling merge labels](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged).
 Also on the roadmap:
-[a drive's repair round running `fix-ci`](ROADMAP.md#later).
+[a `fix-ci` mode that stops before pushing](ROADMAP.md#later).
 
 ## With nobody at the keyboard
 
@@ -221,7 +221,7 @@ never the dispatcher.
 ### What it never does
 
 - **Merge.** Never uninvited: a person merges by default, here as at station 6.
-  In release v0.442.6, the dispatcher merges only an eligible
+  The hub, or release v0.442.6's dispatcher, merges only an eligible
   certified head under an approved opt-in policy.
 - **Answer a parked question.** The question is a person's, and so is the
   answer.
@@ -386,9 +386,9 @@ Jig automates the stations and keeps these decisions with people:
 - The dilemmas `decide` escalates, and the review findings a drive marks for
   a person.
 - The answer to a parked question, and what to do about a stage that drifts.
-- The merge by default. In release v0.442.6, a repository may opt in to
-  [delegated merge](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/CONFIGURATION.md#delegated-merge) at the
-  certified head;
+- The merge by default. A repository may opt in to
+  [delegated merge](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md) at the
+  certified head, which the hub or release v0.442.6's dispatcher performs;
   [hardening that opt-in](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged)
   is on the roadmap.
 - Promotion to production ([M10](modules/M10-environments-deploy/)).
@@ -403,7 +403,7 @@ platform can supply it:
 
 - **Parallel workspaces**: many agents on one machine without colliding
   ([M12](modules/M12-parallel-agent-ergonomics/)). A team installs the plugin
-  once per machine. It needs no setup per workspace in a tool that starts
+  once per machine user. It needs no setup per workspace in a tool that starts
   sessions with the user's own agent configuration: Herdr, Orca, Conductor
   and others. A runner with its own configuration directory, a container, or
   a tool without plugin support needs

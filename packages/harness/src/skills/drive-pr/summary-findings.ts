@@ -4,7 +4,6 @@ import {
   printCliOut,
   runMain,
 } from "../../../../../plugin/shared/drive/cli.ts";
-import { MARKER_SAFE_FINGERPRINT } from "./lib/summary-answer.ts";
 export { MARKER_SAFE_FINGERPRINT } from "./lib/summary-answer.ts";
 import { definedFields } from "../../../../../plugin/shared/defined-fields.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
@@ -124,6 +123,7 @@ import {
   reviewerStickyBody,
   reviewedShaIn,
 } from "./lib/status/reviewer-sticky.ts";
+import { printAddressProbe } from "./lib/summary-probe.ts";
 import {
   parseDeclaredUnanchored,
   selectReviewerSticky,
@@ -144,7 +144,6 @@ import {
   type AddressedSource,
   collectAddressed,
   collectAddressedOutcomes,
-  findExactMarkers,
   outcomeOf,
 } from "./lib/summary-addressed.ts";
 
@@ -644,7 +643,6 @@ export function reviewerSticky(
 function structuralStickyEvidence(sticky: IssueComment | undefined): {
   body: string | null;
   round: number | null;
-  winddownDeferred: Set<string>;
 } {
   const body = sticky
     ? reviewerStickyBody(sticky, isReviewerLogin, stickyMarker())
@@ -652,7 +650,6 @@ function structuralStickyEvidence(sticky: IssueComment | undefined): {
   return {
     body,
     round: body ? parseReviewRound(body) : null,
-    winddownDeferred: body ? winddownFingerprintsOf(body) : new Set<string>(),
   };
 }
 
@@ -955,42 +952,6 @@ export async function readSummaryReport(
   }
 }
 
-function printAddressProbe(
-  pr: number,
-  issueComments: IssueComment[],
-  primaryArg: string,
-  durableArg: string | undefined,
-  markerSha: string | undefined,
-  sticky: IssueComment | undefined,
-): number {
-  const round = sticky ? parseReviewRound(sticky.body) : null;
-  const primary = primaryArg.split(",").filter(Boolean);
-  const durable = durableArg?.split(",").filter(Boolean) ?? [];
-  const requested = [...primary, ...durable];
-  for (const fp of requested) {
-    if (!MARKER_SAFE_FINGERPRINT.test(fp)) {
-      printCliErr(
-        `summary-findings: --check-addressed fingerprint '${fp}' is not MARKER_SAFE_FINGERPRINT-shaped`,
-      );
-      return 1;
-    }
-  }
-  const sources = markerSourcesOf(issueComments);
-  const found = findExactMarkers(sources, new Set(primary), markerSha);
-  if (durable.length > 0) {
-    for (const fp of findExactMarkers(sources, new Set(durable), undefined))
-      found.add(fp);
-  }
-  printCliOut(
-    JSON.stringify({
-      pr,
-      unaddressed: requested.filter((fp) => !found.has(fp)),
-      round,
-    }),
-  );
-  return 0;
-}
-
 export async function executeSummaryFindings(
   inputArgv: readonly string[] = process.argv.slice(2),
 ): Promise<number> {
@@ -1080,14 +1041,17 @@ export async function executeSummaryFindings(
 
   // Preserve the legacy round-qualified marker behavior for manual retries.
   if (checkFingerprintsArg !== undefined) {
-    return printAddressProbe(
-      prNumber,
-      issueComments,
-      checkFingerprintsArg,
-      durableFingerprintsArg,
-      markerShaArg,
-      reviewerSticky(issueComments, configuredReviewerOnly),
-    );
+    return printAddressProbe({
+      pr: prNumber,
+      sources: markerSourcesOf(issueComments),
+      primaryArg: checkFingerprintsArg,
+      durableArg: durableFingerprintsArg,
+      markerSha: markerShaArg,
+      sticky: reviewerSticky(issueComments, configuredReviewerOnly),
+      reviewedShaOf: reviewedShaFrom,
+      backlogOf: backlogFingerprintsOf,
+      winddownOf: winddownFingerprintsOf,
+    });
   }
 
   const summary = await readSummaryReport(

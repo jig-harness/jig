@@ -186,6 +186,7 @@ export function hostFeed(options: HubIdentityOptions) {
             after,
             deferred,
             takesOver,
+            readsPickupLabel: message.payload.followupPickupLabel === true,
             ...(carries ? { questions: { verifiedHosts: questionHosts } } : {}),
             limit: remaining,
           });

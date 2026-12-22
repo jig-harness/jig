@@ -131,7 +131,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers."
+      "meaning": "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers. A verification marker immediately after a fix-dependent fingerprint marker lets a retry restore missing verified-answer history."
     },
     {
       "kind": "active",
@@ -144,7 +144,20 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers."
+      "meaning": "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers. A verification marker immediately after a fix-dependent fingerprint marker lets a retry restore missing verified-answer history."
+    },
+    {
+      "kind": "active",
+      "name": "summary-answer",
+      "part": "marker",
+      "marker": "drive-pr-summary-answer-verified",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "forge",
+      "version": 0,
+      "key": null,
+      "writtenBy": "Jig",
+      "meaning": "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers. A verification marker immediately after a fix-dependent fingerprint marker lets a retry restore missing verified-answer history."
     },
     {
       "kind": "active",
@@ -1454,7 +1467,8 @@
                           "until": true,
                           "probe": true,
                           "finish": true,
-                          "reasons": true
+                          "reasons": true,
+                          "ciHold": true
                         },
                         "required": ["at", "round", "kind", "cause"],
                         "additionalProperties": true
@@ -1605,6 +1619,7 @@
                     ]
                   }
                 },
+                "summaryAnswers": true,
                 "resolvedParks": {
                   "type": "array",
                   "items": {
@@ -2388,7 +2403,8 @@
                           "until": true,
                           "probe": true,
                           "finish": true,
-                          "reasons": true
+                          "reasons": true,
+                          "ciHold": true
                         },
                         "required": ["at", "round", "kind", "cause"],
                         "additionalProperties": true
@@ -2539,6 +2555,7 @@
                     ]
                   }
                 },
+                "summaryAnswers": true,
                 "resolvedParks": {
                   "type": "array",
                   "items": {
@@ -3266,7 +3283,8 @@
                       "until": true,
                       "probe": true,
                       "finish": true,
-                      "reasons": true
+                      "reasons": true,
+                      "ciHold": true
                     },
                     "required": ["at", "round", "kind", "cause"],
                     "additionalProperties": true
@@ -3417,6 +3435,7 @@
                 ]
               }
             },
+            "summaryAnswers": true,
             "resolvedParks": {
               "type": "array",
               "items": {
@@ -4140,7 +4159,8 @@
                       "until": true,
                       "probe": true,
                       "finish": true,
-                      "reasons": true
+                      "reasons": true,
+                      "ciHold": true
                     },
                     "required": ["at", "round", "kind", "cause"],
                     "additionalProperties": true
@@ -4291,6 +4311,7 @@
                 ]
               }
             },
+            "summaryAnswers": true,
             "resolvedParks": {
               "type": "array",
               "items": {

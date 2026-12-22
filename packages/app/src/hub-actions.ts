@@ -56,15 +56,15 @@ const labels: Record<Verb, string> = {
 // A host learns of a hold or stop from its lease, so neither may read as if it
 // ended the work at once.
 const running =
-  "An attempt that is already running goes on until its host renews its lease or the lease ends.";
+  "An attempt that is already running goes on until its machine renews its lease or the lease ends.";
 const notes: Record<Verb, string> = {
   hold: `Blocks new work until someone releases it. ${running}`,
   stop: `Blocks new work until a person releases it. ${running}`,
-  release: "Lets the Hub consider this work again. It may not start at once.",
-  retry: "Asks the Hub to check this work again. It may not start at once.",
+  release: "Lets Jig consider this work again. It may not start at once.",
+  retry: "Asks Jig to check this work again. It may not start at once.",
 };
 const reasonUse =
-  "The Hub keeps the reason to explain this request later. Its administrator can remove the text. Leave out passwords and personal details.";
+  "Jig keeps the reason to explain this request later. Its administrator can remove the text. Leave out passwords and personal details.";
 /** The reason the Hub keeps where a person gives none. */
 const NO_REASON = "Asked from the dashboard";
 const quick: Record<
@@ -73,22 +73,22 @@ const quick: Record<
 > = {
   stop: {
     open: "Stop attempt",
-    ask: "Its host ends it when it next renews its lease, or when the lease ends. Nothing starts again until a person releases it.",
+    ask: "Its machine ends it when it next renews its lease, or when the lease ends. Nothing starts again until a person releases it.",
     send: "Stop it",
   },
   hold: {
     open: "Hold",
-    ask: "Hold this work? Its host ends the attempt when it next renews its lease, or when the lease ends. Nothing starts again until someone releases it.",
+    ask: "Hold this work? Its machine ends the attempt when it next renews its lease, or when the lease ends. Nothing starts again until someone releases it.",
     send: "Hold it",
   },
   retry: {
     open: "Retry follow-up",
-    ask: "Ask the Hub for another follow-up attempt?",
+    ask: "Ask Jig for another follow-up attempt?",
     send: "Retry it",
   },
   release: {
     open: "Release",
-    ask: "Release this work? The Hub may offer it to a host again.",
+    ask: "Release this work? Jig may offer it to a machine again.",
     send: "Release it",
   },
 };
@@ -122,13 +122,13 @@ function afterRelease(row: ViewerRowUpdate): string {
       return "The follow-up is already done, so this starts no new attempt.";
     return /\bfollow-up failed too often\b/i.test(reason)
       ? "Automatic follow-ups are exhausted, so this starts no new attempt. Ask for a retry afterwards if you want one."
-      : "If none is left, the Hub may go on with the follow-up while attempts remain.";
+      : "If none is left, Jig may go on with the follow-up while attempts remain.";
   }
   if (prNumber === undefined)
-    return "If none is left, the Hub may offer this work to a host again.";
+    return "If none is left, Jig may offer this work to a machine again.";
   return /\bused its \d+ rounds\b|Two repair rounds in a row/i.test(reason)
     ? "Automatic repair rounds are exhausted, so this starts no new round by itself."
-    : "If none is left, the Hub may offer another repair round while the pull request needs one and rounds remain.";
+    : "If none is left, Jig may offer another repair round while the pull request needs one and rounds remain.";
 }
 
 /** Several releases say on the button what each one lifts. */
@@ -200,11 +200,11 @@ const scopes: Record<StopScope, string> = {
   steward: "Steward stage",
 };
 const NO_ATTEMPT =
-  "The Hub names no attempt of this work, so there is none to ask this about.";
+  "Jig names no attempt of this work, so there is none to ask this about.";
 const OTHER_ATTEMPT =
   "Another attempt has started since you chose. Choose again.";
 const outcomes: Record<string, string> = {
-  recorded: "recorded. The Hub has not applied it yet.",
+  recorded: "recorded. Jig has not applied it yet.",
   applied: "applied.",
   superseded: "replaced by a later change.",
   rejected: "rejected. Review the latest evidence.",
@@ -212,21 +212,21 @@ const outcomes: Record<string, string> = {
 };
 
 const named =
-  "The Hub refused this: it did not take what this page named. Reload the page and look again.";
+  "Jig refused this: it did not take what this page named. Reload the page and look again.";
 /** What a refusal means and what to do about it. */
 const refusals: Readonly<Record<string, string>> = {
   "not-found":
-    "Nothing to change: this work was never offered to a host, or this Hub does not take the request yet.",
+    "Nothing to change: this work was never offered to a machine, or Jig does not take this request yet.",
   "invalid-request": named,
   "stale-revision":
-    "The Hub refused this: the work changed since this page showed it. Look at it again.",
+    "Jig refused this: the work changed since this page showed it. Look at it again.",
 };
 /** A retry always names its attempt, so these are about the work itself. */
 const retryRefusals: Readonly<Record<string, string>> = {
   "work-stopped":
-    "The Hub refused this: a hold is in force on this work, or its issue has a hold label. Lift that first, then ask again.",
+    "Jig refused this: a hold is in force on this work, or its issue has a hold label. Lift that first, then ask again.",
   "budget-exhausted":
-    "The Hub gives no further attempt now: one is open or running already, or the issue or its pull request has moved on. Look at it again in Work.",
+    "Jig gives no further attempt now: one is open or running already, or the issue or its pull request has moved on. Look at it again in Work.",
 };
 
 function refusedText(error: unknown, verb: Verb | undefined): string {
@@ -234,7 +234,7 @@ function refusedText(error: unknown, verb: Verb | undefined): string {
   return (
     (verb === "retry" ? retryRefusals[code] : undefined) ??
     (verb !== "retry" && code === "work-stopped" ? named : refusals[code]) ??
-    diagnostic(error, "The Hub refused this.")
+    diagnostic(error, "Jig refused this.")
   );
 }
 
@@ -253,7 +253,7 @@ export class HubActions {
   readonly #scope = h("select");
   readonly #reason = h("input");
   readonly #note = h("p", "muted");
-  readonly #submit = button("Ask the Hub", "button");
+  readonly #submit = button("Ask Jig", "button");
   readonly #status = h("div", "hub-status");
   readonly #scopeField: HTMLElement;
   readonly #attemptScope = choice("attempt", scopes.attempt);
@@ -269,7 +269,7 @@ export class HubActions {
     () => this.#paint(),
     (error) =>
       this.#intent
-        ? diagnostic(error, "The Hub did not confirm this.")
+        ? diagnostic(error, "Jig did not confirm this.")
         : refusedText(error, this.#asked),
   );
   #version = -1;
@@ -633,7 +633,7 @@ export class HubActions {
       : !!row && isSpent(row);
     const question = (choice: Choice): string =>
       choice.verb === "retry" && issueRetry
-        ? "Ask the Hub for another attempt?"
+        ? "Ask Jig for another attempt?"
         : row
           ? askText(choice, row)
           : "";
@@ -744,8 +744,8 @@ export class HubActions {
           "p",
           "",
           intent.paused
-            ? `${name}: the Hub takes no changes while it recovers, and this one may or may not be recorded. Repeat it once the Hub has recovered. It is never recorded twice.`
-            : `${name}: the Hub's answer did not arrive, so it may or may not be recorded.`,
+            ? `${name}: Jig takes no changes while it recovers, and this one may or may not be recorded. Repeat it once Jig has recovered. It is never recorded twice.`
+            : `${name}: Jig’s answer did not arrive, so it may or may not be recorded.`,
         ),
         act("Repeat the same request", () => this.#submitIntent(intent)),
       ];

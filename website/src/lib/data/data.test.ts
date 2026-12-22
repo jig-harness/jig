@@ -431,9 +431,23 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
       "Merge",
       "Follow up",
     ]);
-    expect(f.line.find((s) => s.id === "b6")?.actors[0]).toEqual({
-      kind: "person",
-    });
+    expect(f.line.find((s) => s.id === "b6")?.actors).toEqual([
+      { kind: "person", note: "merges by default", mode: "default" },
+      {
+        kind: "tool",
+        name: "hub",
+        note: "merges an eligible certified head under an approved opt-in policy",
+        mode: "opt-in",
+      },
+      {
+        kind: "tool",
+        name: "dispatcher",
+        note: "in release v0.442.6, merges an eligible certified head under an approved opt-in policy",
+        href: "/adopt/plugin/#the-dispatcher",
+        mode: "opt-in",
+      },
+      ...(NOT_BUILT.b6 ?? []),
+    ]);
     expect(
       f.line.find((s) => s.id === "b4")?.actors.map((a) => a.kind),
     ).toContain("agent");
@@ -446,6 +460,24 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
     expect(actors.filter((a) => a.kind === "tool").map((a) => a.name)).toEqual([
       "repository follow-up",
       "dispatcher",
+    ]);
+    expect(actors.some((a) => a.kind === "tool" && a.mode === "opt-in")).toBe(
+      false,
+    );
+  });
+
+  test("opt-in mode does not bleed past its semicolon clause", () => {
+    const sample = text.replace(
+      /^(\|\s*6\s*\|[^|]*\|[^|]*\|)[^|]*\|$/m,
+      "$1 under an approved opt-in policy, the [hub](packages/hub/README.md); later, by the [dispatcher](plugin/README.md#the-dispatcher) |",
+    );
+    const parsed = parseFactory(sample);
+    const tools = (parsed.line.find((s) => s.id === "b6")?.actors ?? []).filter(
+      (a) => a.kind === "tool",
+    );
+    expect(tools.map((t) => ({ name: t.name, mode: t.mode }))).toEqual([
+      { name: "hub", mode: "opt-in" },
+      { name: "dispatcher", mode: undefined },
     ]);
   });
 

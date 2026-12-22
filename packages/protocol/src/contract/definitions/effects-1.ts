@@ -190,6 +190,12 @@ export const effectsPart1 = {
     trackerWrite({
       action: Type.Literal("state-transition"),
       targetState: Type.String({ minLength: 1, maxLength: 64 }),
+      removeLabels: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
+          maxItems: 64,
+          uniqueItems: true,
+        }),
+      ),
     }),
     trackerWrite({
       action: Type.Literal("park-issue"),

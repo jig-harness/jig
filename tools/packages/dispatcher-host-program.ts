@@ -117,6 +117,10 @@ await follow(config, (hub, { now }) => {
       return outcome;
     },
     async exited(workId, attempt, proof) {
+      // While this file exists, stop before recording the worker's exit.
+      const busy = join(dirname(file), "exit-busy");
+      if (existsSync(busy)) note("exit-waiting", { workId, attempt });
+      while (existsSync(busy)) await Bun.sleep(20);
       const outcome = await effects.exited(workId, attempt, proof);
       note("exited", { attempt, ...outcome });
     },

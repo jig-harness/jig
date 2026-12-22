@@ -330,7 +330,7 @@ forges, trackers and third-party readers already depend on:
    - `followup-claim` (v1, stable) — post-merge follow-up claim and result markers
    - `rule-matchers` (v1, stable) — configuration rule matchers
    - `addresses` (v1, provisional) — derived station addresses and `jig send` verbs
-   - `forge-claims` (v1, provisional) — takeover, launch and merge-ready forge claims
+   - `forge-claims` (v1, stable) — takeover, launch and merge-ready forge claims
    - `tracker-facets` (v1, provisional) — issue type, priority and size facets
    - `needs-and-answers` (v1, provisional) — parked decisions and structured answers
    - `steward-records` (v1, provisional) — steward submission record kinds (the

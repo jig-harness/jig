@@ -75,13 +75,13 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
     label: "Unknown launch",
     ask: (name) => `Is the agent for ${name} still running?`,
     why: "Jig could not confirm whether this agent stopped.",
-    next: "Wait for its host to reconnect and verify it, or revoke the host and resolve it with the Hub’s resolve-effect command.",
+    next: "Wait for its machine to reconnect and verify it, or ask whoever runs the hub to revoke the machine and resolve it with resolve-effect.",
   },
   "unknown-write": {
     label: "Unknown write",
     ask: (name, lead) => `Did the ${lowerFirst(lead)} for ${name} arrive?`,
     why: "Jig could not confirm whether this write succeeded.",
-    next: "Check the destination on GitHub or your tracker before resolving it with the Hub’s resolve-effect command.",
+    next: "Check the destination on GitHub or your tracker before resolving it on the hub with resolve-effect.",
   },
   publication: {
     label: "Needs approval",
@@ -91,8 +91,8 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
         : lead.startsWith("Repair round")
           ? `Publish the repair of ${name}?`
           : `Publish ${name}?`,
-    why: "An agent prepared this change. It stays on its host until a person approves it.",
-    next: "After you press Publish, the host that prepared it pushes this commit and opens a draft pull request. Nothing is merged.",
+    why: "An agent prepared this change. It stays on its machine until a person approves it.",
+    next: "After you press Publish, the machine that prepared it pushes this commit and opens a draft pull request. Nothing is merged.",
   },
   "changes-requested": {
     label: "Changes requested",
@@ -116,13 +116,13 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
     label: "Ready to merge",
     ask: (name) => `Merge ${name}?`,
     why: "Its checks and review requirements are met for this commit.",
-    next: "If this commit can be merged now, a Merge button stands below. It shows the commit and asks you to confirm. The Hub then asks a host to merge it on GitHub.",
+    next: "If this commit can be merged now, a Merge button stands below. It shows the commit and asks you to confirm. Jig then asks a machine to merge it on GitHub.",
   },
   refused: {
     label: "Publication refused",
     ask: (name) => `Release ${name}?`,
-    why: "Its host could not publish the result and a person has to decide. The Hub holds this work until then.",
-    next: "After you press Release, this hold ends and any other hold or stop stays. If none is left, the Hub may offer this work to a host again.",
+    why: "Its machine could not publish the result and a person has to decide. Jig holds this work until then.",
+    next: "After you press Release, this hold ends and any other hold or stop stays. If none is left, Jig may offer this work to a machine again.",
   },
   round: {
     label: "Repair handed off",
@@ -140,18 +140,18 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
     label: "Follow-up handed off",
     ask: (name) => `Retry the follow-up of ${name}?`,
     why: "Automatic follow-up retries are exhausted.",
-    next: "After you press Retry, the Hub may offer one more attempt to a host. It may not start at once.",
+    next: "After you press Retry, Jig may offer one more attempt to a machine. It may not start at once.",
   },
   exhausted: {
     label: "Attempts spent",
     ask: (name) => `Try ${name} again?`,
     why: "No automatic attempts remain for this item.",
-    next: "After you press Retry, the Hub may offer one more attempt to a host. It may not start at once.",
+    next: "After you press Retry, Jig may offer one more attempt to a machine. It may not start at once.",
   },
 };
 
 const ROUND_NEXT =
-  "After you press Publish, the host that prepared it pushes this commit to the pull request and posts its replies, if it has any.";
+  "After you press Publish, the machine that prepared it pushes this commit to the pull request and posts its replies, if it has any.";
 
 /** `lead: PR #7 · title`, `lead outcome unknown for #7 · title` or
  * `Publication refused — reason (#7 · title)`, each also without a title. */

@@ -18,6 +18,7 @@ import {
   ciRepairSkillSetting,
 } from "../ci-repair-overlay.ts";
 import { ciRepairPassModel } from "../pass-model.ts";
+import { claudeModelIds } from "../../../../../../../plugin/shared/agent-harness/claude-code.ts";
 import { repairRound } from "./pass-round.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import type { RepairDispatch } from "./settings.ts";
@@ -78,6 +79,12 @@ export function repairCommand(context: DriveRoundContext): string[] | number {
       context.routingStage,
       undefined,
       context.passCommandNamesModel,
+      claudeModelIds(
+        context.agent[0],
+        process.env,
+        process.cwd(),
+        context.agent,
+      ),
     );
   } catch (error) {
     return stopFinalCi(

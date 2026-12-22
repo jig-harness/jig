@@ -89,6 +89,13 @@ import {
   isOptionalCiActions,
 } from "./ci-actions.ts";
 import { type ArbiterRuling, isOptionalRulings } from "./rulings.ts";
+import {
+  cloneSummaryAnswers,
+  isOptionalSummaryAnswers,
+  OLDER_SUMMARY_ANSWERS_CUT,
+  seedSummaryAnswers,
+  type SummaryAnswerHistory,
+} from "./summary-answer-model.ts";
 import * as retries from "./deadline-retries.ts";
 import {
   isOptionalResolvedParks,
@@ -215,6 +222,8 @@ export interface Ledger
   ciActions?: CiAction[];
   /** The review arbiter's rulings (`rulings.ts`), so a drive recovered in another clone parks under the same boundary; absent in an older ledger, which seeds none over the local ones. */
   rulings?: ArbiterRuling[];
+  /** Per-fingerprint history of fix-dependent summary-finding answers (`summary-answer-model.ts`); absent in an older ledger. */
+  summaryAnswers?: SummaryAnswerHistory;
   /** The resolution receipts of the parks re-arms unparked (`resolution-receipt.ts`); absent in a ledger written before them. */
   resolvedParks?: ResolutionReceipt[];
   roundPaths?: RoundPaths[];
@@ -287,6 +296,9 @@ export function ledgerFromState(
       detail: boundedCiDetail(redact(action.detail)),
     })),
     rulings: s.rulings ?? [],
+    ...(s.summaryAnswers === undefined
+      ? {}
+      : { summaryAnswers: cloneSummaryAnswers(s.summaryAnswers) }),
     // Readers of earlier releases accept only `answered` and `provisional`
     // outcomes and drop the whole field on another, so a park the forge
     // already resolved travels as an answerless `answered` receipt.
@@ -303,6 +315,7 @@ export function ledgerFromState(
     cut: [
       ...(s.resolvedParksLost === true ? [OLDER_PARKS_CUT] : []),
       ...(s.churnEvidenceLost === true ? [OLDER_ROUND_PATHS_CUT] : []),
+      ...(s.summaryAnswersLost === true ? [OLDER_SUMMARY_ANSWERS_CUT] : []),
     ],
   };
 }
@@ -446,7 +459,8 @@ function ledgerBody(l: Ledger, writer: Writer): string {
     );
   if (d.personStop !== undefined)
     lines.push("", stopSummary(d.personStop, d.state));
-  for (const s of stopSummaries(l.events, d)) lines.push("", summaryText(s));
+  for (const s of stopSummaries(l.events, d, l.pr))
+    lines.push("", summaryText(s));
   lines.push(...ciEventLines(l.ciActions));
   if (!l.cut.includes(PARKED_LIST_CUT) && l.parked.length > 0) {
     lines.push("", "Parked, awaiting a person:");
@@ -494,6 +508,7 @@ function ledgerFault(v: Record<string, unknown>): string {
     events: () => isOptionalEvents(v.events),
     ciActions: () => isOptionalCiActions(v.ciActions),
     rulings: () => isOptionalRulings(v.rulings),
+    summaryAnswers: () => isOptionalSummaryAnswers(v.summaryAnswers),
     resolvedParks: () => isOptionalResolvedParks(v.resolvedParks),
     roundPaths: () => isOptionalLedgerRoundPaths(v.roundPaths, v.round),
     churnAckRound: () => isOptionalChurnAckRound(v.churnAckRound, v.round),
@@ -827,6 +842,8 @@ export function seedFromLedger(
     churnAckRound: _churnAck,
     churnEvidenceLost: _churnLost,
     roundRecordsLost: _roundsLost,
+    summaryAnswers: _summaryAnswers,
+    summaryAnswersLost: _summaryAnswersLost,
     ...base
   } = local;
   const state: DriveState = {
@@ -834,6 +851,7 @@ export function seedFromLedger(
     ...rewound,
     ...seedChurnFields(local, l),
     ...seedRoundRecords(local, l),
+    ...seedSummaryAnswers(local, l),
     rounds: l.round,
     attempts: l.attempts,
     attemptsHead: l.attemptsHead,

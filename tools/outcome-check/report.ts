@@ -58,8 +58,15 @@ function admissionLine(verdict: Verdict, windows: Admission | null): string {
 
 function reviewLine(review: ReviewRecommendation): string {
   const suggested = `the verdict alone suggests ${review.suggested}`;
-  if (review.recommendation !== null)
-    return `Review: independent reviewer ${review.reviewer ?? "unknown"} recommends ${review.recommendation}; ${suggested}; no automatic reversal`;
+  if (review.recommendation !== null) {
+    const teams =
+      review.teams.length === 0 ? "" : ` (teams: ${review.teams.join(", ")})`;
+    const note =
+      review.teams.length === 0
+        ? "name differs from owner; no reviewer teams declared and membership is not checked against a directory"
+        : "declared teams did not name the owner; membership is not checked against a directory";
+    return `Review: reviewer ${review.reviewer ?? "unknown"}${teams} recommends ${review.recommendation}; independence ${review.independence} (${note}); ${suggested}; no automatic reversal`;
+  }
   return `Review: no recommendation — ${review.problems.join("; ")}; ${suggested}; no automatic reversal`;
 }
 

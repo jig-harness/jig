@@ -107,7 +107,7 @@ describe("service worker push handler", () => {
       {
         title: "Ready to merge",
         options: {
-          body: "Open Relay to review.",
+          body: "Open Jig to review.",
           tag: "pr-ready:abc123",
           icon: "/icon-192.png",
           badge: "/icon-192.png",

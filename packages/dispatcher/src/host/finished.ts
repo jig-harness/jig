@@ -93,20 +93,31 @@ export type UndoClaim = (
   liveHolds?: () => boolean,
 ) => Promise<void>;
 
-/** Keep a question, or the refusal of a claimed issue, on disk before anything
- * else is done. The slot goes on naming the process, which may still run. */
+/** Keep a question, a pickup's budget refusal, or a claimed issue's refusal on
+ * disk before anything else is done. The slot still names the process, which
+ * may still run. */
 export function keepAnswer(
   ports: Pick<FinishPorts, "asked">,
   slot: Slot,
   { offer, grant }: Pick<Finished, "offer" | "grant">,
   answer: Answer,
   claim: ClaimRecord | undefined,
+  savedRefusal: (said: Extract<Answer, { kind: "refused" }>) => Refused,
 ) {
   if (answer.kind === "asked") ports.asked?.({ offer, grant }, answer);
+  if (answer.kind !== "refused") return;
+  if (
+    !claim &&
+    !(offer.target.targetKind === "pickup" && isBudgetRefusal(answer))
+  )
+    return;
   const held = slot.read();
-  if (answer.kind !== "refused" || !claim || held?.phase !== "launched") return;
-  const { code, reason } = answer;
-  slot.write({ ...held, claim, refused: { code, reason } });
+  if (held?.phase !== "launched") return;
+  slot.write({
+    ...held,
+    ...(claim && { claim }),
+    refused: savedRefusal(answer),
+  });
 }
 
 /** Whether the work was refused because the runner had no budget left. */

@@ -172,7 +172,7 @@ test("hosted Dispatch sends work.dispatch to the Hub first, then adds jig:hub-pi
   await confirm();
   await until(
     () =>
-      !!actions.root.textContent?.includes("Dispatched by the Hub") &&
+      !!actions.root.textContent?.includes("Dispatched by Jig") &&
       fixture.github.writes.length === 1,
   );
 
@@ -203,9 +203,7 @@ test("an issue that has the pickup label and never started is dispatched once, a
     row: labelled,
   });
   await confirm();
-  await until(
-    () => !!actions.root.textContent?.includes("Dispatched by the Hub"),
-  );
+  await until(() => !!actions.root.textContent?.includes("Dispatched by Jig"));
   expect(calls.map(({ kind }) => kind)).toEqual(["work.dispatch"]);
   expect(fixture.github.writes).toEqual([]);
   expect(find(actions.root, "Dispatch")).toBeUndefined();
@@ -232,7 +230,7 @@ test("the Hub's fresh row decides whether the pickup label is still to be added"
   const came = await openHosted();
   came.fixture.hub.row = labelled;
   const kept = await came.fixture.writes.prepareDispatch(hostedRow, signal);
-  expect(kept.write).toBe("Dispatch through the Hub");
+  expect(kept.write).toBe("Dispatch through Jig");
 
   // It went between the review and the confirmation.
   came.fixture.hub.row = hostedRow;
@@ -247,8 +245,8 @@ test("a Hub refusal (hold, open blocker, no grant, quarantine) shows its reason 
   const cases: [code: string, expectedText: string][] = [
     ["work-stopped", "hold"],
     ["effect-forbidden", "dependency"],
-    ["outside-scope", "grant"],
-    ["quarantine-active", "quarantine"],
+    ["outside-scope", "access"],
+    ["quarantine-active", "recovering"],
     ["exclusivity-held", "already"],
   ];
   for (const [code, expectedText] of cases) {
@@ -271,7 +269,7 @@ test("if the label write fails after Hub dispatch, Work says so, survives reload
 
   await confirm();
   await until(() => !!find(actions.root, "Add label jig:hub-pickup"));
-  expect(actions.root.textContent).toContain("Dispatched by the Hub");
+  expect(actions.root.textContent).toContain("Dispatched by Jig");
   expect(calls).toHaveLength(1);
 
   // Unlabelled outcome blocks starting a new dispatch with a fresh key.
@@ -334,7 +332,7 @@ test("a lost Hub reply survives reload with its idempotency key, blocks new keys
   // Starting a fresh dispatch while hub-unknown is blocked.
   await expect(
     fixture.writes.prepareDispatch(hostedRow, signal),
-  ).rejects.toThrow("earlier Hub dispatch");
+  ).rejects.toThrow("earlier Jig dispatch");
 
   // Reloading restores hub-unknown with the exact same idempotencyKey & revision.
   const next = reload();
@@ -356,7 +354,7 @@ test("a lost Hub reply survives reload with its idempotency key, blocks new keys
     idempotencyKey: firstKey,
   });
   await expect(next.writes.prepareDispatch(hostedRow, signal)).rejects.toThrow(
-    "earlier Hub dispatch",
+    "earlier Jig dispatch",
   );
 
   // Once the session is valid again, repeating still sends the exact original key.
@@ -486,7 +484,7 @@ test("Dispatch button is hidden (never disabled) when the person lacks work.oper
   actions.update(fixture.state, hostedRow);
   expect(find(actions.root, "Dispatch")).toBeUndefined();
   expect((actions.root.textContent ?? "").toLowerCase()).toContain(
-    "quarantine",
+    "recovering",
   );
 
   // Ready waiting issue -> enabled Dispatch button
@@ -510,13 +508,13 @@ test("hosted Dispatch works without an unlocked browser GitHub token and survive
   await confirm();
   await until(() => !!find(actions.root, "Unlock to send"));
   expect(calls).toHaveLength(1);
-  expect(actions.root.textContent).toContain("Dispatched by the Hub");
+  expect(actions.root.textContent).toContain("Dispatched by Jig");
   expect(actions.root.textContent).toContain("jig:hub-pickup");
   expect(fixture.github.writes).toEqual([]);
 
   // Reloading while locked still shows Dispatched by the Hub and Unlock to send.
   const next = reload();
-  expect(next.panel.root.textContent).toContain("Dispatched by the Hub");
+  expect(next.panel.root.textContent).toContain("Dispatched by Jig");
   expect(find(next.panel.root, "Unlock to send")).toBeDefined();
 });
 

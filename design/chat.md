@@ -195,9 +195,10 @@ after a lost response finds a message it already posted before it posts
 again, as `actions/notify.ts` recognizes a cause already on its destination;
 a read that cannot tell waits rather than resends. When an enrolled host's
 owner lease moves to another host, the new owner reads the thread records
-back from the hub's copies of the old owner's reports
-([control-plane.md § Build order](control-plane.md#build-order), its third
-stage) and keeps posting into the same threads; before that stage, the new
+back from the hub's copies of the old owner's reports (the owner leases of
+[control-plane.md § Second wave](control-plane.md#second-wave-claims-owner-leases-and-silent-host-notice)
+and, for the hosted hub, [hub-enterprise-auth.md](hub-enterprise-auth.md))
+and keeps posting into the same threads; before those leases, the new
 owner starts new threads.
 
 ### Where a message goes
@@ -456,8 +457,8 @@ private to the person who asked.
 
 A command whose verb `jig send` would refuse is refused before anything is
 written, with `send`'s reason. On the hub, the read commands answer from
-the hub's view of every host, so they come with that view (the hub's third
-stage). A pasted link to a pull request or an item unfurls into the same
+the hub's view of every host, so they come with that view
+([control-plane.md § One view of every host](control-plane.md#one-view-of-every-host)). A pasted link to a pull request or an item unfurls into the same
 card `/jig ask` gives, when `chat.unfurl` is on, only in a channel the
 configuration names and only for a repository it routes to that channel.
 
@@ -643,15 +644,22 @@ One pull request per step, each shippable alone:
    hub's tracker credential, with the writes named in control-plane.md;
    `/jig link`; `chat.bridges` in `trusted-authors.ts` and in the
    served-person check, with the permission lookup; the forge and tracker
-   verbs; a host's bridge standing down. Waits on the hub's first stage
-   (item 49), and offers drive parks only: the station decisions' writers
-   need the dispatching machine's newest line, which the hub reads from
-   hosts at its third stage, so their buttons wait for step 7. Done when an answer clicked in a chat whose bridge runs on
+   verbs; a host's bridge standing down. Builds on the hub's enrollment,
+   credentials and webhook intake
+   ([first wave](control-plane.md#first-wave-built-with-live-acceptance-and-tails-open)
+   on the earlier plugin service; already part of
+   [the hosted hub](../docs/architecture/hub.md)),
+   and offers drive parks only: the station decisions' writers need the
+   dispatching machine's newest line from the hub's multi-host reports
+   ([One view of every host](control-plane.md#one-view-of-every-host)), so
+   their buttons wait for step 7. Done when an answer clicked in a chat whose bridge runs on
    the hub is read by the host's re-arm as the linked person's, and a
    linked person without write access is refused.
-7. **Across hosts.** The read commands from the hub's view of every host,
-   and a new owner keeping its predecessor's threads. Waits on the hub's
-   third stage.
+7. **Across hosts.** The read commands from the hub's view of every host
+   ([One view of every host](control-plane.md#one-view-of-every-host)),
+   and a new owner keeping its predecessor's threads under owner leases
+   ([second wave](control-plane.md#second-wave-claims-owner-leases-and-silent-host-notice);
+   for the hosted hub, [hub-enterprise-auth.md](hub-enterprise-auth.md)).
 8. **Attested classes on the hub's bridge**, once the bridge on a machine
    that runs no pass is accepted as proof that a person answered.
 

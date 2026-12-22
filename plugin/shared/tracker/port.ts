@@ -898,6 +898,17 @@ export interface Tracker
   /** Every label an issue of this team can carry. */
   listLabels(): Promise<TrackerLabel[]>;
   /**
+   * Problems for each given label prefix not backed by a tracker field the
+   * adapter reads as labels and does not write through labels (absent, keeping
+   * an issue facet, missing or ambiguous on the site, or of an unsupported
+   * type), keyed by prefix. Optional: an adapter without fields read as labels
+   * omits it.
+   */
+  fieldLabelProblems?(
+    prefixes: ReadonlyArray<string>,
+    signal?: AbortSignal,
+  ): Promise<ReadonlyMap<string, string>>;
+  /**
    * This team's issues whose title or description contains `text`, ignoring
    * case; open ones only unless `includeClosed` is set. A tracker whose
    * search matches words (GitHub) returns what its search matches.

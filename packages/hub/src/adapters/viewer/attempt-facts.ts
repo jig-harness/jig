@@ -83,7 +83,7 @@ const ROUND_WAITS: Record<
   "unrelated-check":
     "The failed check is outside this pull request's change and was already answered, so the next repair round waits for a new head or a failed retry.",
   "earlier-line":
-    "Jig waits, because the earlier dispatcher may still work on this pull request.",
+    "Jig waits, because an earlier Jig release may still work on this pull request.",
   "no-progress":
     "Two repair rounds in a row left the commit as it was, so a person takes over.",
 };
@@ -117,7 +117,7 @@ const READ_FAILURES: Partial<Record<GapReason, string>> = {
   unreachable: "GitHub did not answer",
   "deadline-passed": "GitHub did not answer in time",
   "quota-wait": "GitHub’s request limit is reached",
-  "budget-exhausted": "the Hub’s request budget is spent",
+  "budget-exhausted": "Jig’s request budget is spent",
   "source-moved": "the pull request changed meanwhile",
   "stale-evidence": "the pull request changed meanwhile",
 };
@@ -129,13 +129,13 @@ export function failedReadText(
 ): string[] {
   if (!failedRead) return [];
   const { reason, holdUntilAtMs } = failedRead;
-  const why = READ_FAILURES[reason] ?? "the Hub could not finish it";
+  const why = READ_FAILURES[reason] ?? "Jig could not finish it";
   const next =
     holdUntilAtMs !== null && holdUntilAtMs > nowMs
       ? `after ${time(holdUntilAtMs)}`
       : "soon";
   return [
-    `The last read of the pull request failed: ${why}. The Hub tries again ${next}.`,
+    `The last read of the pull request failed: ${why}. Jig tries again ${next}.`,
   ];
 }
 
@@ -211,7 +211,7 @@ export function controlText(
   if (live && controls.length)
     return [
       hostVisible
-        ? `Asked to ${controls.includes("stop") ? "stop" : "hold"}. The host has not confirmed it yet.`
+        ? `Asked to ${controls.includes("stop") ? "stop" : "hold"}. The machine has not confirmed it yet.`
         : `Asked to ${controls.includes("stop") ? "stop" : "hold"}. Waiting for confirmation.`,
     ];
   return [
@@ -246,11 +246,12 @@ function resultText(work: WorkItem): string[] {
     ];
   if (work.controls.length) return [];
   if (publication.state === "publishing")
-    return [...approval, `The host is publishing the result of ${name}.`];
-  if (approval.length) return [...approval, "Waiting for its host to publish."];
+    return [...approval, `The machine is publishing the result of ${name}.`];
+  if (approval.length)
+    return [...approval, "Waiting for its machine to publish."];
   return [
     `${capital(name)} waits for approval.`,
-    `In its dispatcher folder, see \`proposals\`, then run \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
+    `In its install folder, see \`proposals\`, then run \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
     // The Hub does not know the directory, and other viewers must not see it.
     "<dir>: its `state`, or ~/.jig/dispatcher.",
   ];

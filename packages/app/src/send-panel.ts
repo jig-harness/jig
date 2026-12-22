@@ -138,12 +138,12 @@ export class SendPanel {
         ]
       : [];
     return [
-      h("p", "good send-step", icon("ready", 17), "Dispatched by the Hub"),
+      h("p", "good send-step", icon("ready", 17), "Dispatched by Jig"),
       h(
         "p",
         "",
         label
-          ? `The Hub dispatched ${attempt.target}, but ${label} was not added on GitHub. ${reason}`
+          ? `Jig dispatched ${attempt.target}, but ${label} was not added on GitHub. ${reason}`
           : reason,
       ),
       ...(access ? [access] : add),
@@ -159,10 +159,10 @@ export class SendPanel {
       return "Answer sent · Accepted by GitHub";
     if (!hosted) return "Accepted by GitHub";
     if (outcome.attempt.place.linear)
-      return "Dispatched by the Hub · Linear pickup label confirmed";
+      return "Dispatched by Jig · Linear pickup label confirmed";
     return outcome.requests > 0
-      ? "Dispatched by the Hub · Label added on GitHub"
-      : "Dispatched by the Hub";
+      ? "Dispatched by Jig · Label added on GitHub"
+      : "Dispatched by Jig";
   }
 
   #settled(
@@ -197,7 +197,7 @@ export class SendPanel {
         h(
           "p",
           "muted",
-          "Clear this only after checking GitHub yourself. Relay checks again before sending.",
+          "Clear this only after checking GitHub yourself. Jig checks again before sending.",
         ),
         this.#action("Clear this attempt", () => {
           this.#writes.discard(offer.subject);
@@ -219,7 +219,7 @@ export class SendPanel {
         "p",
         "",
         hosted && !sender.login
-          ? `Dispatched ${target} through the Hub.`
+          ? `Dispatched ${target} through Jig.`
           : `Sent to ${target} as ${sender.login} · ${requestCount(outcome.requests)}. `,
         outcome.url && sourceLink("Open comment", outcome.url),
       ),

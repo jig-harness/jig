@@ -74,6 +74,7 @@ import {
 import { claimOperations } from "./claim.ts";
 import type { Client, IssueTypeMeta, RelationLink } from "./client.ts";
 import { jiraFacetStores } from "./facets.ts";
+import { fieldLabelProblems } from "./field-labels.ts";
 import { type JiraIssue, record, stateInputOf, str } from "./read.ts";
 import { fieldOfLabel, inProject, openClause, quote } from "./jql.ts";
 import { isResolvedState } from "./model.ts";
@@ -900,6 +901,15 @@ export function jiraTracker(client: Client): Tracker {
       const names = await siteLabels();
       names.sort((a, b) => a.localeCompare(b));
       return names.map((name) => ({ name, group: null }));
+    },
+
+    fieldLabelProblems(prefixes, signal) {
+      return fieldLabelProblems(
+        prefixes,
+        settings.fieldLabels,
+        client.facets,
+        () => client.siteFields(signal),
+      );
     },
 
     async searchIssues(text, opts = {}) {

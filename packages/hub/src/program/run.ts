@@ -20,7 +20,12 @@ import { connectConnectors } from "./connectors.ts";
 import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
-import { githubParkingFor, takeTurns } from "./issue-offers.ts";
+import {
+  githubCloseLabelsFor,
+  githubParkingFor,
+  takeTurns,
+} from "./issue-offers.ts";
+import { providerRefusalFor } from "./provider-policy.ts";
 import { startAdoptions } from "./adoptions.ts";
 import { startFollowups } from "./followups.ts";
 import { startLapses } from "./lapses.ts";
@@ -260,12 +265,14 @@ async function serve(
     ...(intake?.forge ? { forge: intake.forge } : {}),
     followupThreads,
     githubParking: githubParkingFor(issueSource),
+    githubCloseLabels: githubCloseLabelsFor(issueSource),
     random: randomBytes,
     dashboardApprovalHosts: config.dashboardApprovalHosts,
     agentQuestions: config.agentQuestions,
     ...(sources?.github ? { repositoryOf } : {}),
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
+    providerRefusal: providerRefusalFor(issueSource),
     merge: { repositories },
     ...pushCleanupHooks(pushStore, getPushDelivery),
   };

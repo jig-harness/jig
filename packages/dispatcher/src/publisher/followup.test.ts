@@ -453,6 +453,7 @@ test("the ops check alone decides where the repository has one", async () => {
   expect(complete.writes.at(-1)).toEqual({
     action: "state-transition",
     state: "closed",
+    clearLabels: expect.arrayContaining(["state:doing", "state:ops-pending"]),
   });
   expect(complete.body).toContain("every operator step is complete");
   expect(complete.body).not.toContain("PRIVATE");
@@ -612,4 +613,103 @@ test("an operator explanation gets its own comment when the ordinary one is full
   for (const write of writes)
     if (write.action === "comment")
       expect(write.body.length).toBeLessThanOrEqual(60_000);
+});
+
+test("a forge-closed GitHub issue still clears leftover workflow state labels without running ops checks", async () => {
+  const withInProgress = `issue_tracker:
+  states: { in_progress: "state:in-progress", in_review: "state:in-review" }
+plan_epic: { ops_check_command: "bun ops.ts" }
+`;
+  for (const updates of [[CLOSE], []] as const) {
+    const { writes, asked, leftOut } = await prepare(updates, {
+      isClosed: true,
+      labels: ["area:tracker", "state:in-progress"],
+      config: withInProgress,
+    });
+    expect(asked).toEqual([]);
+    expect(leftOut).toEqual([]);
+    expect(writes.at(-1)).toEqual({
+      action: "state-transition",
+      state: "closed",
+      alreadyClosed: true,
+      clearLabels: expect.arrayContaining([
+        "state:in-progress",
+        "state:in-review",
+      ]),
+    });
+  }
+  // A closed issue without any workflow state label schedules no transition.
+  const clean = await prepare([CLOSE], {
+    isClosed: true,
+    labels: ["area:tracker"],
+    config: withInProgress,
+  });
+  expect(clean.actions).toEqual(["comment"]);
+  expect(clean.asked).toEqual([]);
+  // Reverted, partial, or unsettled tracker runs leave closed issues untouched.
+  for (const options of [
+    { isReverted: true },
+    { text: "Part of #12." },
+    { tracker: "blocked" as const },
+  ]) {
+    const skipped = await prepare([CLOSE], {
+      ...options,
+      isClosed: true,
+      labels: ["state:in-progress"],
+      config: withInProgress,
+    });
+    expect(skipped.actions).toEqual(["comment"]);
+  }
+  // Unreadable base config on a closed issue with labels reports why labels stayed.
+  for (const badConfig of [null, "ci: { hold_label: 123 }\n"] as const) {
+    const unreadable = await prepare([CLOSE], {
+      isClosed: true,
+      labels: ["state:in-progress"],
+      config: badConfig,
+    });
+    expect(unreadable.actions).toEqual(["comment"]);
+    expect(unreadable.leftOut).toEqual([
+      expect.stringContaining("state labels are not cleared"),
+    ]);
+  }
+  // Hold labels configured as workflow state labels are never added to clearLabels.
+  const withHold = await prepare([CLOSE], {
+    isClosed: true,
+    labels: ["state:in-progress", "jig:hold"],
+    config: `issue_tracker:
+  states: { in_progress: "state:in-progress", blocked: "jig:hold", triage: "ops:hold" }
+ci:
+  hold_label: "ops:hold"
+`,
+  });
+  expect(withHold.writes.at(-1)).toMatchObject({
+    action: "state-transition",
+    state: "closed",
+    alreadyClosed: true,
+  });
+  const cleared = (
+    withHold.writes.at(-1) as { clearLabels?: readonly string[] } | undefined
+  )?.clearLabels;
+  expect(cleared).toContain("state:in-progress");
+  expect(cleared).not.toContain("jig:hold");
+  expect(cleared).not.toContain("ops:hold");
+});
+
+test("a close keeps the Hub's pickup label whatever its case, and clears one that only starts like it", () => {
+  const stateLabelsWith = (pickupLabel?: string) => {
+    const rules = closingRules(
+      `issue_tracker:
+  states: { in_progress: "state:ready", in_review: "state:ready-review" }
+`,
+      false,
+      undefined,
+      pickupLabel,
+    );
+    if ("unreadable" in rules) throw new Error(rules.unreadable);
+    return rules.stateLabels;
+  };
+  expect(stateLabelsWith()).toContain("state:ready");
+  const kept = stateLabelsWith("State:Ready");
+  expect(kept).not.toContain("state:ready");
+  expect(kept).toContain("state:ready-review");
 });

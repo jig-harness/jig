@@ -154,7 +154,11 @@ test("an older Hub refuses to hear of questions, and the host works on without",
   await using hub = await openHub(scratch, "old-questions", {
     feed: ({ message }) => {
       const { id, payload } = message as { id: string; payload: object };
-      const says = ["takenOverPulls", "questions"].filter((n) => n in payload);
+      const says = [
+        "followupPickupLabel",
+        "takenOverPulls",
+        "questions",
+      ].filter((n) => n in payload);
       heard.push(says.join());
       if (says.some((name) => !known.includes(name)))
         throw new RequestRefusal("invalid-request");
@@ -186,7 +190,11 @@ test("an older Hub refuses to hear of questions, and the host works on without",
     return [...heard];
   };
   const both = "takenOverPulls,questions";
-  expect(await poll()).toEqual(["takenOverPulls"]);
+  const all = `followupPickupLabel,${both}`;
+  expect(await poll()).toEqual([
+    "followupPickupLabel,takenOverPulls",
+    "takenOverPulls",
+  ]);
   client.enableQuestions();
   expect(await poll()).toEqual([both, "takenOverPulls"]);
   expect(await poll()).toEqual(["takenOverPulls"]);
@@ -196,8 +204,12 @@ test("an older Hub refuses to hear of questions, and the host works on without",
   expect(await poll()).toEqual([""]);
   known = ["takenOverPulls", "questions"];
   scratch.advance(600_000);
+  // The newest word is left out first, so the questions are still heard.
+  expect(await poll()).toEqual([all, both]);
   expect(await poll()).toEqual([both]);
-  expect(await poll()).toEqual([both]);
+  known = ["followupPickupLabel", "takenOverPulls", "questions"];
+  scratch.advance(600_000);
+  expect(await poll()).toEqual([all]);
 });
 
 const DIGEST = `sha256:${"b".repeat(64)}`;

@@ -8,7 +8,7 @@ export const DRIVE_PR: Scripts = {
     (await import("../announce-merge-ready.ts")).main,
   "answer-summary-finding": async () =>
     (await import("../answer-summary-finding.ts")).main,
-  "arm-drive": async () => (await import("../arm-drive.ts")).main,
+  "arm-drive": async () => (await import("../arm-drive.ts")).runArmDrive,
   "assert-post-allowed": async () =>
     (await import("../assert-post-allowed.ts")).main,
   "attach-pr": async () => (await import("../attach-pr.ts")).main,

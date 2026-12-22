@@ -20,6 +20,7 @@ import type {
   StoredJoin,
 } from "../storage/enrollment-records.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
+import type { OfferedWork } from "../storage/offers.ts";
 import { canonicalJson } from "../storage/records.ts";
 
 export interface HubIdentityOptions {
@@ -39,10 +40,17 @@ export interface HubIdentityOptions {
     repositoryId: string,
     scope: readonly string[],
   ) => Promise<GitHubParking | undefined>;
+  readonly githubCloseLabels?: (
+    repositoryId: string,
+    scope: readonly string[],
+  ) => Promise<readonly string[] | undefined>;
   /** What the trusted front sends with each request it verified. */
   readonly frontSecret?: string;
   /** The configured GitHub label that requests evaluation of an open issue. */
   readonly githubPickupLabel?: string | undefined;
+  readonly providerRefusal?:
+    | ((offer: OfferedWork, signal: AbortSignal) => Promise<string | undefined>)
+    | undefined;
   readonly dashboardApprovalHosts?: readonly string[];
   readonly agentQuestions?: boolean;
   /** Cryptographically random bytes for names, codes and secrets. */

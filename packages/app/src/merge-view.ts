@@ -201,13 +201,13 @@ function reason({
     h(
       "p",
       "",
-      "Compare issue priority first, then total additions and deletions. Unknown values sort last in each comparison. The Hub does not report waiting pickups, high-risk lines or the time a pull request has been ready yet, so they do not count.",
+      "Compare issue priority first, then total additions and deletions. Unknown values sort last in each comparison. Jig does not report waiting pickups, high-risk lines or the time a pull request has been ready yet, so they do not count.",
     ),
     paged &&
       h(
         "p",
         "",
-        "The Hub sends this list in pages, and the order covers one page at a time. Look at the next page before you settle on the first.",
+        "Jig sends this list in pages, and the order covers one page at a time. Look at the next page before you settle on the first.",
       ),
     h(
       "p",

@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Jig Relay",
-  "short_name": "Relay",
-  "description": "Hosted Hub work, merges, decisions, queue and fleet health.",
+  "name": "Jig",
+  "short_name": "Jig",
+  "description": "Jig work, merges, decisions, queue and health.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

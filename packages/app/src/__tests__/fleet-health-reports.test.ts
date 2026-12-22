@@ -27,7 +27,7 @@ test("a host the feed drops is last reported before the next page read", async (
     expect(view.tags()).toEqual(["Online", "Last reported online"]);
     expect(view.text()).toContain("Older reports left out");
     expect(view.text()).toContain("1 / 4 slots in use");
-    expect(view.text()).toContain("Across 2 hosts");
+    expect(view.text()).toContain("Across 2 machines");
   } finally {
     view.fleet.dispose();
   }
@@ -49,11 +49,11 @@ test("a feed-only host the feed drops keeps its last report", async () => {
     expect(view.tags()).toEqual(["Online", "Online"]);
     refuse = true;
     view.change({ now: NOW + 5_000 }, { hosts: [mine] });
-    await until(() => view.text().includes("Host capacity unavailable."));
+    await until(() => view.text().includes("Machine capacity unavailable."));
     expect(view.tags()).toEqual(["Online", "Last reported online"]);
     expect(view.text()).toContain("Older reports left out");
     expect(view.text()).toContain("1 / 4 slots in use");
-    expect(view.text()).toContain("Across 2 hosts");
+    expect(view.text()).toContain("Across 2 machines");
   } finally {
     view.fleet.dispose();
   }
@@ -188,9 +188,9 @@ test("a filtered lookup stops after a bounded number of pages", async () => {
     },
   });
   try {
-    await until(() => view.text().includes("Host lookup incomplete"));
+    await until(() => view.text().includes("Machine lookup incomplete"));
     expect(view.asked).toHaveLength(20);
-    expect(view.text()).not.toContain("No matching host.");
+    expect(view.text()).not.toContain("No matching machine.");
   } finally {
     view.fleet.dispose();
   }
@@ -250,7 +250,7 @@ test("a filtered lookup resumes past its page bound", async () => {
     },
   });
   try {
-    await until(() => view.text().includes("Host lookup incomplete"));
+    await until(() => view.text().includes("Machine lookup incomplete"));
     expect(view.asked).toHaveLength(20);
     view.elapse(repaintMs);
     view.change({ now: view.state().now });
@@ -279,7 +279,7 @@ test("a filtered lookup restarts when the Hub refuses its saved cursor", async (
     view.change({ now: view.state().now });
   };
   try {
-    await until(() => view.text().includes("Host lookup incomplete"));
+    await until(() => view.text().includes("Machine lookup incomplete"));
     expired = true;
     retry();
     await until(() => view.text().includes("(cursor-expired)"));
@@ -313,7 +313,7 @@ test("a failed health refresh is shown, not silently kept current", async () => 
   try {
     await view.settled();
     view.change({ now: NOW + 2 * minute });
-    await until(() => view.text().includes("Fleet health unavailable."));
+    await until(() => view.text().includes("Health unavailable."));
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(view.text()).toContain("(invalid-reply)");
   } finally {

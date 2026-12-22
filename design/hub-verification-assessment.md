@@ -5,7 +5,7 @@ The test passes even if the implementer removes that rule, because
 another safeguard catches the same example. A reviewer needs to know
 which wrong result could still ship and how to expose it.
 
-This study for [plan item 49](plan.md#49-the-hub-a-shared-control-plane-for-many-dispatchers)
+This study for [the hub](control-plane.md) (retired plan item 49)
 proposes an independent assessment of a particular change. It builds on
 the [checks a change must supply](hub-verification.md#what-a-change-must-show)
 and the planned [test gap review](review-lenses.md#the-seed-lenses).

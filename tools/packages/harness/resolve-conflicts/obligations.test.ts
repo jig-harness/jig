@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { rmSync, symlinkSync } from "node:fs";
+import { rmSync, symlinkSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
@@ -290,6 +290,54 @@ test("a command that changes a file stops the later commands, even when the file
     expect.objectContaining({ path: "resolve_conflicts.obligations" }),
   );
 });
+
+for (const withFlagged of [false, true])
+  test(`a same-size edit with the cached mtime is caught even against a throwaway index${withFlagged ? " rewritten for a flagged entry" : ""}`, () => {
+    const s = resolvedMerge((setup) =>
+      setup.commit("Add the helper", {
+        "helper.txt": "staged\n",
+        ...(withFlagged ? { "other.txt": "other\n" } : {}),
+      }),
+    );
+    // Simulate a same-tick edit deterministically: ignore ctime so restoring
+    // mtime back to the cached value reproduces a stat match, and pin both
+    // helper.txt and .git/index to a past whole second so any freshly written
+    // throwaway copy is strictly newer unless the copy preserves timestamps.
+    s.git("config", "core.trustctime", "false");
+    const racySec = 1_700_000_000;
+    const helperPath = join(s.root, "helper.txt");
+    const indexPath = s
+      .git("rev-parse", "--path-format=absolute", "--git-path", "index")
+      .trim();
+    utimesSync(helperPath, racySec, racySec);
+    s.git("update-index", "--refresh");
+    if (withFlagged)
+      s.git("update-index", "--assume-unchanged", "--", "other.txt");
+    utimesSync(indexPath, racySec, racySec);
+
+    // Same size (7 bytes) and same mtime as the index entry: git only reads
+    // the file because the entry is racy against the index file's own mtime.
+    s.write("helper.txt", "edited\n");
+    utimesSync(helperPath, racySec, racySec);
+    expect(s.git("diff", "--name-only").trim()).toBe("helper.txt");
+
+    setObligations(s, [{ check: "Validate", command: "true" }]);
+    const run = s.script("check-resolution.ts", ["--json"]);
+    expectSpawnExit({ ...run, exitCode: run.code }, 1);
+    const report = JSON.parse(run.stdout);
+    expect(report.obligations).toMatchObject([
+      {
+        status: "not-run",
+        output: "The working tree differs from the staged tree.",
+      },
+    ]);
+    expect(report.problems).toContainEqual(
+      expect.objectContaining({
+        path: "helper.txt",
+        message: expect.stringContaining("differs from the staged tree"),
+      }),
+    );
+  });
 
 test("an ignored submodule setting does not hide a moved submodule from the state check", () => {
   const s = resolvedMerge((setup) => {

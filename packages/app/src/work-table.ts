@@ -76,7 +76,7 @@ function report(
   return h(
     "div",
     "record-report",
-    host !== undefined && fact("Host", host),
+    host !== undefined && fact("Machine", host),
     agentModel && fact("Model", agentModel),
     agentAccount && fact("Account", agentAccount),
     repairRounds !== undefined && fact("Repair rounds", String(repairRounds)),

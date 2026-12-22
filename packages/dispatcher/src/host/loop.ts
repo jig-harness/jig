@@ -179,8 +179,9 @@ export async function runHost(
   async function settle(
     held: Exclude<Held, { phase: "claiming" }>,
   ): Promise<ReleaseReason | undefined> {
-    if (held.phase !== "ending") await giveBack(held);
     const refused = held.phase === "launched" ? held.refused : undefined;
+    if (refused) runners.learnSaved(refused);
+    if (held.phase !== "ending") await giveBack(held);
     if (!refused) return reasonOf(held);
     const isTold =
       !isBudgetRefusal(refused) &&
@@ -487,8 +488,15 @@ export async function runHost(
       }
       poll = new AbortController();
       const signal = AbortSignal.any([ending, poll.signal]);
+      // A runner passed over can come back while the feed waits, as when its
+      // sign-in appears. Looking again reports its room without an offer.
+      const looking = setInterval(() => {
+        if (runners.skippedRunners().length) runners.lookAgain();
+      }, RETRY_MS);
       try {
-        const batch = await hub.feed(cursor, signal);
+        const batch = await hub.feed(cursor, signal).finally(() => {
+          clearInterval(looking);
+        });
         signatures.reset();
         ({ cursor } = batch);
         wakeOpenOnReset(batch.reset);

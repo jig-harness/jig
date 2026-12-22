@@ -21,7 +21,7 @@ test("a pressed Publish leaves a receipt with what the Hub reports now", async (
     "work.operate",
   ]);
   expect(view.detail.textContent).toContain(
-    "After you press Publish, the host that prepared it pushes this commit and opens a draft pull request.",
+    "After you press Publish, the machine that prepared it pushes this commit and opens a draft pull request.",
   );
   await press("Publish");
   await until(() => view.detail.textContent?.includes("Publish recorded"));

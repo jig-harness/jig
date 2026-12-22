@@ -155,6 +155,21 @@ const verifiedHostsOf = (options: {
   dashboardApprovalHosts?: readonly string[];
 }) => options.dashboardApprovalHosts ?? [];
 
+/** What the Hub reads of a repository's GitHub policy, as far as a test gives
+ * it. */
+function githubPolicy({
+  githubParking,
+  githubCloseLabels,
+}: {
+  readonly githubParking?: HubIdentityOptions["githubParking"];
+  readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
+}) {
+  return {
+    ...(githubParking ? { githubParking } : {}),
+    ...(githubCloseLabels ? { githubCloseLabels } : {}),
+  };
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -181,6 +196,9 @@ export async function openHub(
     readonly repositories?: WorkReadOptions["repositories"];
     /** What the Hub reads of GitHub when an owner decides an effect. */
     readonly forge?: HubIdentityOptions["forge"];
+    readonly githubParking?: HubIdentityOptions["githubParking"];
+    readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
+    readonly providerRefusal?: HubIdentityOptions["providerRefusal"];
     /** The address people open, when a test needs another than `ORIGIN`. */
     readonly dashboardOrigin?: string;
     readonly merge?: Omit<
@@ -289,6 +307,7 @@ export async function openHub(
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
       ...(options.forge ? { forge: options.forge } : {}),
+      ...githubPolicy(options),
       random,
       rollout: starting.rollout,
       agentQuestions: agentQuestions(),
@@ -297,6 +316,7 @@ export async function openHub(
         : {}),
       ...(options.repositories ? { repositoryOf } : {}),
       offeredTarget: options.offeredTarget ?? hub.offeredTarget,
+      providerRefusal: options.providerRefusal,
       merge: {
         repositories,
         ...options.merge,

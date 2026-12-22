@@ -3,7 +3,10 @@ import {
   DEFAULT_HOLD_LABELS,
   parseHoldLabels,
 } from "@jig/protocol/hold-labels";
-import { githubParkingFrom } from "../../../../plugin/shared/tracker/github/parking.ts";
+import {
+  githubCloseLabelsFrom,
+  githubParkingFrom,
+} from "../../../../plugin/shared/tracker/github/parking.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import {
@@ -13,6 +16,10 @@ import {
 import type { GithubRepository, ManagedBase } from "./github-reader-types.ts";
 import { priorityPolicyError } from "./github-priority.ts";
 import { BASE_QUERY } from "./github-queries.ts";
+import {
+  providerPolicyOf,
+  UNREAD_PROVIDER_POLICY,
+} from "./github-provider-policy.ts";
 import { answerErrors, missing } from "./graphql.ts";
 import {
   type PageReader,
@@ -79,13 +86,15 @@ export function locateHoldLabels(
   return policyHoldLabels(enclosing.priorityPolicy);
 }
 
-function locateGitHubParking(found: Json) {
+function locatePolicyDocument(
+  found: Json,
+): { readonly ok: true; readonly doc: unknown } | { readonly ok: false } {
   const policy = found.priorityPolicy;
-  if (policy === null || policy === undefined) return githubParkingFrom(null);
+  if (policy === null || policy === undefined) return { ok: true, doc: null };
   const blob = object(policy);
   if (blob?.isTruncated !== false || typeof blob.text !== "string")
-    return undefined;
-  return githubParkingFrom(Bun.YAML.parse(blob.text));
+    return { ok: false };
+  return { ok: true, doc: Bun.YAML.parse(blob.text) };
 }
 
 export function baseAt(
@@ -141,18 +150,44 @@ function validateBaseAnswer(
         priorityPolicyError(error) && !missing(error, ISSUE_POLICY_PATH),
     )
   )
-    return { ok: false, invalidPolicy: true, failure: INVALID_POLICY };
+    return {
+      ok: false,
+      invalidPolicy: true,
+      failure: unread("invalid-reply", null, UNREAD_PROVIDER_POLICY),
+    };
   if (errors.some((error) => !missing(error, ISSUE_POLICY_PATH)))
     return { ok: false, invalidPolicy: false, failure: unread("not-visible") };
   const base = baseAt(found, configured);
   if (!base.ok) return { ok: false, invalidPolicy: false, failure: base };
+  const providerPolicy = providerPolicyOf(
+    errors.some((error) => missing(error, ISSUE_POLICY_PATH))
+      ? null
+      : found.priorityPolicy,
+  );
+  if (!providerPolicy.ok)
+    return {
+      ok: false,
+      invalidPolicy: !locateHoldLabels(found, errors),
+      failure: unread("invalid-reply", null, providerPolicy.reason),
+    };
   const holdLabels = locateHoldLabels(found, errors);
   if (!holdLabels)
     return { ok: false, invalidPolicy: true, failure: INVALID_POLICY };
-  const githubParking = locateGitHubParking(found);
+  const policyDoc = locatePolicyDocument(found);
+  const githubParking = policyDoc.ok
+    ? githubParkingFrom(policyDoc.doc)
+    : undefined;
+  const githubCloseLabels = policyDoc.ok
+    ? githubCloseLabelsFrom(policyDoc.doc, holdLabels)
+    : undefined;
   return {
     ok: true,
-    base: { ...base.value, ...(githubParking ? { githubParking } : {}) },
+    base: {
+      ...base.value,
+      allowedProviders: providerPolicy.providers,
+      ...(githubParking ? { githubParking } : {}),
+      ...(githubCloseLabels ? { githubCloseLabels } : {}),
+    },
     holdLabels,
   };
 }

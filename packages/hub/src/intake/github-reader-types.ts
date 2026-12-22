@@ -1,3 +1,4 @@
+import type { AllowedProviders } from "@jig/protocol/contract";
 import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 import type { ListedIssue } from "../storage/source-listing.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
@@ -52,8 +53,11 @@ export interface ListedIssues {
 }
 
 export interface ManagedBase {
+  readonly allowedProviders?: AllowedProviders | null;
   /** The managed branch authorizes changing these workflow labels to park an issue. */
   readonly githubParking?: GitHubParking;
+  /** The managed branch authorizes removing these workflow labels when closing an issue. */
+  readonly githubCloseLabels?: readonly string[];
   readonly baseBranch: string;
   readonly baseSha: string;
   /** Hold labels parsed from `.config/jig.yaml` on the base branch, or `null` when invalid. */

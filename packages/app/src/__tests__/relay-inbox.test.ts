@@ -284,11 +284,11 @@ test("the page counts the hosts that are on", async () => {
   const off = { ...mine, status: "offline" as const };
   using page = await openPage(pageView([shared, off], 1));
   const { set, text } = page;
-  expect(text(".view-hint")).toContain("1 of 2 hosts online");
+  expect(text(".view-hint")).toContain("1 of 2 machines online");
   set({ view: pageView([shared, mine], 2), dataVersion: 2 });
-  expect(text(".view-hint")).toContain(" · 2 hosts online");
+  expect(text(".view-hint")).toContain(" · 2 machines online");
   set({ view: pageView([off], 0), dataVersion: 3 });
-  expect(text(".view-hint")).toContain("0 of 1 host online");
+  expect(text(".view-hint")).toContain("0 of 1 machine online");
   // A person who may not read Health is told of no host.
   set({ view: pageView(undefined, 0), dataVersion: 4 });
   expect(text(".view-hint")).not.toContain("online");

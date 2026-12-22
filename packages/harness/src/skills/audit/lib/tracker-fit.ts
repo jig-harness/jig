@@ -10,9 +10,19 @@
  * that names the store in force.
  */
 
+import { readFileSync } from "node:fs";
 import { JIRA_TIMEOUT_MS } from "../../../shared/tracker/jira/transport.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
+import { layeredConfig } from "../../../../../../plugin/shared/consumer.ts";
+import {
+  parseTrackerConfig,
+  type TrackerConfig,
+} from "../../../../../../plugin/shared/tracker/config.ts";
+import { TrackerConfigError } from "../../../../../../plugin/shared/tracker/config-error.ts";
 import type { Tracker } from "../../../../../../plugin/shared/tracker/port.ts";
-import type { Finding } from "./schema.ts";
+import { at, type Finding } from "./schema.ts";
+import { liveFieldOnlyCategories } from "./taxonomy-fit.ts";
+import { trackerProbeable } from "./tracker-probe.ts";
 
 /**
  * How long one question to the tracker may take: longer than one request's
@@ -61,7 +71,7 @@ async function within<T>(
 }
 
 /** Resolves when the tracker answers for the team or repository; reads no issue. */
-export function reachTracker(tracker: Tracker): Promise<void> {
+function reachTracker(tracker: Tracker): Promise<void> {
   return within((signal) => tracker.reach(signal));
 }
 
@@ -179,10 +189,138 @@ export async function poolScopeFindings(
   }
 }
 
-/** Store health and default selection, followed by the adapter's population counts. */
-export async function trackerFindings(tracker: Tracker): Promise<Finding[]> {
+/** Live-site verification of field-only taxonomy categories against the tracker. */
+async function fieldOnlyTrackerFindings(
+  tracker: Tracker,
+  categories: ReadonlyArray<{ id: string; prefix: string; path?: string }>,
+): Promise<Finding[]> {
+  if (categories.length === 0) return [];
+  if (tracker.fieldLabelProblems === undefined)
+    return categories.map((c) => {
+      const where = c.path === undefined ? "" : ` in ${c.path}`;
+      return {
+        id: `derivation:taxonomy.field_only:${c.id}`,
+        severity: "error",
+        message: `category '${c.id}'${where} is 'field_only: true', but the ${tracker.adapter} adapter has no field read as labels behind '${c.prefix}'; validate-labels --check-tracker refuses filings until 'field_only' is dropped or the mapping is fixed`,
+      };
+    });
+  const check = tracker.fieldLabelProblems.bind(tracker);
+  let problems: ReadonlyMap<string, string>;
+  try {
+    problems = await within((signal) =>
+      check(
+        categories.map((c) => c.prefix),
+        signal,
+      ),
+    );
+  } catch (e) {
+    return [
+      {
+        id: "unchecked:taxonomy.field_only",
+        severity: "warning",
+        message: `whether field-only taxonomy categories have non-facet tracker fields behind them is unchecked: ${e instanceof Error ? e.message : String(e)}`,
+      },
+    ];
+  }
+  return categories.flatMap((c): Finding[] => {
+    const problem = problems.get(c.prefix);
+    if (problem === undefined) return [];
+    const where = c.path === undefined ? "" : ` in ${c.path}`;
+    return [
+      {
+        id: `derivation:taxonomy.field_only:${c.id}`,
+        severity: "error",
+        message: `category '${c.id}'${where} is 'field_only: true', but ${problem}; validate-labels --check-tracker refuses filings until 'field_only' is dropped or the mapping is fixed`,
+      },
+    ];
+  });
+}
+
+/** Reach the tracker, then collect store health, field-only taxonomy backing, and population counts. */
+async function probeTracker(
+  tracker: Tracker,
+  context: {
+    config: Record<string, unknown>;
+    root: string;
+    emittedIds: ReadonlySet<string>;
+  },
+): Promise<Finding[]> {
+  const categories = liveFieldOnlyCategories(
+    context.config,
+    context.root,
+    context.emittedIds,
+  );
+  try {
+    await reachTracker(tracker);
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    const reachError: Finding = {
+      id: "derivation:issue_tracker",
+      severity: "error",
+      message: `the ${tracker.adapter} tracker cannot be reached: ${reason}`,
+    };
+    // When Jira reached the site and loaded field metadata, a broken
+    // field_labels entry fails `reach()` with TrackerConfigError. Preserve
+    // that reach error while still reporting category-specific findings.
+    if (
+      e instanceof TrackerConfigError &&
+      e.field.startsWith("issue_tracker.jira.field_labels.")
+    )
+      return [
+        reachError,
+        ...(await fieldOnlyTrackerFindings(tracker, categories)),
+      ];
+    return [reachError];
+  }
   return [
     ...(await facetFindings(tracker)),
+    ...(await fieldOnlyTrackerFindings(tracker, categories)),
     ...(await poolScopeFindings(tracker)),
   ];
+}
+
+/**
+ * Ask the tracker the configuration selects whether it answers for the
+ * audited repository: its credential and its team or repository, never an
+ * issue, whose contents are no part of reachability. The configuration is
+ * `file` merged with this machine's user file and environment, as the skills
+ * read it; one that sets no `issue_tracker` section is probed too: it runs on
+ * the default adapter, which derives its repository from `root`'s `origin`.
+ */
+export async function trackerCheck(
+  opts: {
+    file: string;
+    root: string;
+    openTracker?: (config: TrackerConfig, root: string) => Tracker;
+    env?: NodeJS.ProcessEnv;
+  },
+  configured: boolean,
+  emitted: readonly Finding[],
+): Promise<Finding[]> {
+  if (!configured) return [];
+  let config: Record<string, unknown> | undefined;
+  try {
+    const text = readFileSync(opts.file, "utf8");
+    config = layeredConfig(opts.root, opts.env ?? process.env, text).values;
+    const trackerConfig = parseTrackerConfig(config);
+    if (!trackerProbeable(trackerConfig)) return [];
+    const tracker = (opts.openTracker ?? openTracker)(trackerConfig, opts.root);
+    return await probeTracker(tracker, {
+      config,
+      root: opts.root,
+      emittedIds: new Set(emitted.map((f) => f.id)),
+    });
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    return [
+      {
+        id: "derivation:issue_tracker",
+        severity: "error",
+        message:
+          config === undefined
+            ? `the tracker is unchecked: the configuration the skills read cannot be loaded, so every skill here refuses to run (${reason})`
+            : `the ${String(at(config, "issue_tracker.adapter") ?? "github")} tracker cannot be reached: ${reason}`,
+      },
+    ];
+  }
 }

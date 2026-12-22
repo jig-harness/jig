@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   writeFileSync,
@@ -129,6 +130,8 @@ function propose(
   );
 }
 
+let orderedRefusal = false;
+
 function handleOrder(
   payload: Record<string, unknown>,
   replyTo: string | undefined,
@@ -149,6 +152,7 @@ function handleOrder(
     propose(payload, replyTo);
     return;
   }
+  orderedRefusal = true;
   say({
     kind: "worker.refused",
     meta: {
@@ -190,6 +194,13 @@ function answer(frame: Record<string, unknown>) {
 }
 
 if (command === "limits") limits();
-else
+else {
   for await (const line of createInterface({ input: process.stdin }))
     answer(record(line));
+  const endBusy = plan.endBusy;
+  if (orderedRefusal && typeof endBusy === "string") {
+    note({ call: "end-waiting" });
+    while (existsSync(join(directory, endBusy))) await Bun.sleep(20);
+    note({ call: "end-done" });
+  }
+}

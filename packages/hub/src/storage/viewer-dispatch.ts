@@ -262,9 +262,9 @@ export function viewerDispatchOperations(
       return readQuery(() => readUpToDate(read, item));
     },
 
-    /** The configured base branch at the commit of the last stored offer, used
-     * when the Hub's GitHub read budget is exhausted. With no configured branch
-     * an earlier offer does not show which branch is the default one now. */
+    /** The configured base branch at the commit of the last stored offer.
+     * With no configured branch, an earlier offer does not show which branch
+     * is the default one now. */
     knownRepoBase(
       forgeId: string,
       repositoryId: string,

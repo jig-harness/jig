@@ -564,6 +564,11 @@ evidence that it addresses the claim. Post through `answer-summary-finding.ts`
 with that head as `--pushed-sha`. These answers require no commit or push.
 Use § 3's held-finding protocol for an entry that already has a hold.
 Leave the finding open if verification is inconclusive or shows the issue persists.
+For a re-emitted finding that already carries verified answers at two distinct
+heads — or a body-sourced finding whose verified answer cannot count at its
+reviewed head — follow § 3's verify-then-park rule (no third identical answer):
+verify against the current tree and park with that history if the fix holds, or
+keep it actionable if verification fails.
 In an ordinary round, after posting, re-read § 1's gate with `--no-count` in
 place of `--bump-attempt`. On `CONVERGED`, go to § 7. On `ROUND_READY`,
 continue with the remaining work. Follow § 1 for any other verdict.

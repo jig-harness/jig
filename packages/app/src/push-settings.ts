@@ -42,7 +42,7 @@ function unsupportedBrowserReason(env: PushBrowserEnv): string | undefined {
   if (!env.isSecureContext)
     return "Push notifications require a secure HTTPS connection.";
   if (env.isAppleMobile && !env.isStandalone && !env.hasPushManager) {
-    return "On iPhone or iPad, add Relay to the Home Screen first, then open it from there.";
+    return "On iPhone or iPad, add Jig to the Home Screen first, then open it from there.";
   }
   if (!env.hasPushManager || env.permission() === "unsupported")
     return "Push notifications are not supported on this browser.";
@@ -247,7 +247,7 @@ export class PushSettings {
       this.#vapidPublicKey = undefined;
       this.#subscriptionId = undefined;
       this.#enabled = false;
-      this.#notice = "Push notifications are off on this Hub.";
+      this.#notice = "Push notifications are off here.";
       return;
     }
     this.#offered = true;
@@ -265,7 +265,7 @@ export class PushSettings {
       this.#deviceReceives(subscription);
     if (subscription && !keyMatches) {
       this.#notice =
-        "This Hub rotated its push key. Turn notifications back on to re-enroll this device.";
+        "Push notification keys changed. Turn notifications back on to re-enroll this device.";
     }
   }
 
@@ -298,7 +298,7 @@ export class PushSettings {
         this.#hubState = "unsupported";
         this.#subscriptionId = undefined;
         this.#enabled = false;
-        this.#notice = "Push notifications are not available on this Hub.";
+        this.#notice = "Push notifications are not available here.";
         return;
       }
       throw error;
@@ -533,7 +533,7 @@ export class PushSettings {
     if (nextKinds) this.#selected = new Set(nextKinds);
     if (browserReadFailed) {
       this.#notice =
-        "Notifications are off on this Hub, but the browser push state could not be read. Reload this page to check.";
+        "Notifications are off in Jig, but the browser push state could not be read. Reload this page to check.";
       return;
     }
     if (subscription) {
@@ -541,7 +541,7 @@ export class PushSettings {
       if (this.#isCancelled(signal, epoch)) return;
       if (!detached) {
         this.#notice =
-          "Notifications are off on this Hub, but the browser did not clear its push subscription. Try again or reload this page.";
+          "Notifications are off in Jig, but the browser did not clear its push subscription. Try again or reload this page.";
         return;
       }
     }

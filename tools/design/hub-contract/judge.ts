@@ -45,7 +45,7 @@ export interface Expectation {
 
 const TYPES = ["string", "integer", "boolean", "null", "object", "array"];
 
-function typeOf(value: unknown): string {
+export function typeOf(value: unknown): string {
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
   if (typeof value === "number")
@@ -60,7 +60,9 @@ function show(value: unknown): string {
 const MATCHER_KEYS = ["$type", "$pattern", "$as"];
 
 /** The matcher an expected value is, if every key it has starts with `$`. */
-function matcher(expected: unknown): Record<string, unknown> | undefined {
+export function matcher(
+  expected: unknown,
+): Record<string, unknown> | undefined {
   if (!isRecord(expected)) return undefined;
   const keys = Object.keys(expected);
   return keys.length > 0 && keys.every((key) => key.startsWith("$"))

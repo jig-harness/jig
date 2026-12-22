@@ -463,7 +463,7 @@ criterion during the trial.
 
 The overview is a view inside the existing
 [dispatch dashboard](../GLOSSARY.md) (item 42),
-then inside the hub (item 49), not a second dashboard or per-run report.
+then inside [the hub](control-plane.md), not a second dashboard or per-run report.
 It works in an ordinary browser. A level switch selects repository, individual
 or site. A standalone host offers its supported levels; site is absent until
 the hub ships. Individual filtering is local to an authorized host view and

@@ -42,13 +42,13 @@ test("a reason the page doesn't know says so and names the host", () => {
     pressed({ reason: "newer-reason", host: "builder" }),
   );
   expect(heading).toBe("Held up");
-  expect(text).toContain("The host builder");
+  expect(text).toContain("The machine builder");
   expect(text).toContain("newer-reason");
 });
 
 test("without a reason, as from an older host or Hub, it is in line", () => {
   expect(status(pressed())).toEqual([
-    "In line",
+    "Queued",
     "Requested by octo. Waiting for the previous merge.",
   ]);
 });
@@ -56,12 +56,12 @@ test("without a reason, as from an older host or Hub, it is in line", () => {
 test("the Hub's own waits come before the host's reason", () => {
   expect(
     status(pressed({ reason: "rules-blocked", host: "builder" }, ["checks"])),
-  ).toEqual(["In line", "Requested by octo. Waiting for checks to finish."]);
+  ).toEqual(["Queued", "Requested by octo. Waiting for checks to finish."]);
 });
 
 test("a reservation that ran out with a host's reason is held up, not sending", () => {
   const item = pressed({ reason: "draft", host: "builder" });
   const wish = { ...item.wish, stage: "sending" } as MergeControl["wish"];
   expect(status({ ...item, ...(wish ? { wish } : {}) })[0]).toBe("Held up");
-  expect(status(pressed())[0]).toBe("In line");
+  expect(status(pressed())[0]).toBe("Queued");
 });

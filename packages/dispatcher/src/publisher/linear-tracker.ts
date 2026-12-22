@@ -240,5 +240,11 @@ export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
     readonly labelsIncomplete?: boolean;
     readonly body: string;
   }>;
-  readonly close: (number: string, targetState?: string) => Promise<Written>;
+  readonly close: (
+    number: string,
+    targetState?: string,
+    clearLabels?: readonly string[],
+    signal?: AbortSignal,
+    alreadyClosed?: boolean,
+  ) => Promise<Written>;
 };

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { anchorFor, parseGlossary } from "./glossary.ts";
+import { anchorFor, entriesFor, parseGlossary } from "./glossary.ts";
 import { REPO_URL, resolveHref, siteRoute } from "./routes.ts";
 
 const repoRoot = join(import.meta.dir, "../../..");
@@ -222,5 +222,20 @@ describe("glossary", () => {
     expect(anchorFor(entries, "single source of truth")).toBe("ssot");
     expect(anchorFor(entries, "invariants")).toBe("invariant");
     expect(anchorFor(entries, "a phrase no entry names")).toBeNull();
+  });
+
+  test("keeps the generic word finding unclaimed and Reflection store free of an italic findings link", () => {
+    const finding = entries.find((e) => e.anchor === "finding");
+    expect(finding?.term).toBe("Procedures pilot finding");
+    expect(entriesFor(entries, "finding").exact).toBe(false);
+    expect(entriesFor(entries, "findings").exact).toBe(false);
+    expect(anchorFor(entries, "procedures pilot finding")).toBe("finding");
+    const reflectionStore = entries.find(
+      (e) => e.anchor === "reflection-store",
+    );
+    expect(reflectionStore?.definition).toContain(
+      "an append-only log of findings",
+    );
+    expect(reflectionStore?.definition).not.toContain("*findings*");
   });
 });

@@ -55,7 +55,7 @@ test("a silent host's card says since when and which waiting results it holds", 
     expect(text).toContain("No report since");
     expect(text).toContain("(40m ago)");
     expect(text).toContain(
-      "Item held can't be published until the host is back",
+      "Item held can't be published until the machine is back",
     );
     expect(text).not.toContain("Item running");
     expect(text).not.toContain("Item elsewhere");
@@ -110,10 +110,10 @@ test("Health carries one sign while a host is silent, and none when it is back",
   expect(sign()?.hidden).toBe(true);
   frame.update({ ...at, hostSilent: true });
   expect(sign()?.hidden).toBe(false);
-  expect(sign()?.textContent).toBe("! A host is silent");
+  expect(sign()?.textContent).toBe("! A machine is silent");
   frame.update({ ...at, hostSilent: true, capacityWaiting: true });
   expect(sign()?.textContent).toBe(
-    "! A host is silent. Work waits for account capacity",
+    "! A machine is silent. Work waits for account capacity",
   );
   frame.update(at);
   expect(sign()?.hidden).toBe(true);

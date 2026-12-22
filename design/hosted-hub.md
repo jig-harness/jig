@@ -13,7 +13,7 @@ It can show work before anyone starts it and schedule each task when the
 evidence calls for it. A drive becomes the recorded history of those
 tasks. No agent has to stay alive waiting for review.
 
-This design extends [plan items 33, 42 and 49](plan.md). Its chapters cover
+This design extends [the hub](control-plane.md) (retired plan item 49), the retired standalone dispatcher (retired plan item 33) and [plan item 42](plan.md). Its chapters cover
 [interfaces and integrations](hub-interfaces.md), [data and deployment](hub-data.md),
 [reliability](hub-reliability.md) and [verification](hub-verification.md).
 The [technology studies](hub-stack/README.md) distinguish the contracts

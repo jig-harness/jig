@@ -27,6 +27,7 @@ import {
   storedLimits,
 } from "./quotas.ts";
 import { runnerModelTier, scoutPickupRefusal } from "./runner-model.ts";
+import type { Refused } from "./slot.ts";
 
 /** How long a runner is passed over when nobody said until when. */
 const UNKNOWN_MS = DEFAULT_LIMIT_MS;
@@ -546,6 +547,41 @@ export function openRunners(options: RunnersOptions) {
       : null;
   }
 
+  /** Keep from an attempt's answer what it says about the account. */
+  function learn(runner: Runner, answer: Answer) {
+    if (answer.kind !== "refused") return;
+    const why = WHY[answer.code];
+    if (!why) return;
+    if (why === "limit") learnLimit(runner, answer.reason, answer.retryAtMs);
+    else skip(runner, why, answer.reason, answer.retryAtMs);
+  }
+
+  /** What a slot keeps of a refusal, for `learnSaved` of the next process. */
+  const savedRefusal =
+    (runner: Runner) =>
+    (said: Extract<Answer, { kind: "refused" }>): Refused => {
+      const { code, reason, retryAtMs } = said;
+      if (!WHY[code]) return { code, reason };
+      const stamp = stampOf(runner, unitSignIn);
+      return {
+        code,
+        reason,
+        runner: runner.name,
+        retryAtMs: retryAtMs ?? clock.now() + UNKNOWN_MS,
+        ...(stamp === undefined ? {} : { stamp }),
+      };
+    };
+
+  /** Restore what a saved refusal said, before a restarted host releases it.
+   * One that is over, or not known to be of the current sign-in, says nothing. */
+  function learnSaved(saved: Refused) {
+    const { runner: name, code, reason, retryAtMs, stamp } = saved;
+    const runner = config.runners.find((each) => each.name === name);
+    if (!runner || retryAtMs === undefined || retryAtMs <= clock.now()) return;
+    if (stamp === undefined || stamp !== stampOf(runner, unitSignIn)) return;
+    learn(runner, { kind: "refused", code, reason, retryAtMs });
+  }
+
   return {
     accountBudgets: () => budgets.report(limitedUntil, whyUnread, clock.now()),
 
@@ -605,13 +641,9 @@ export function openRunners(options: RunnersOptions) {
     },
 
     /** Keep from an attempt's answer what it says about the account. */
-    learn(runner: Runner, answer: Answer) {
-      if (answer.kind !== "refused") return;
-      const why = WHY[answer.code];
-      if (!why) return;
-      if (why === "limit") learnLimit(runner, answer.reason, answer.retryAtMs);
-      else skip(runner, why, answer.reason, answer.retryAtMs);
-    },
+    learn,
+    savedRefusal,
+    learnSaved,
   };
 }
 

@@ -97,7 +97,9 @@ function settled(checks: readonly Check[], coverage: SourceCoverage): string {
   return seen ?? (coverage === "complete" ? "passed" : "unknown");
 }
 
-/** The checks of one trusted read, or every connector report. */
+/** The checks of one trusted read, or every connector report. SQLite can
+ * otherwise choose the (partition, source) index for the ordered read and
+ * scan the repository's entire CI history for one commit. */
 function reports(
   db: Queries,
   partition: string,
@@ -107,7 +109,7 @@ function reports(
   const prefix = confirmedRevision === undefined ? "connector:" : "trusted:";
   return db
     .all<{ revision: bigint; coverage: string; details: string }>(
-      sql`SELECT revision,coverage,details FROM observation
+      sql`SELECT revision,coverage,details FROM observation INDEXED BY host_window
         WHERE p=${partition} AND binding=${target} AND source='ci'
           AND substr(event_id,1,${prefix.length})=${prefix}
           AND (${confirmedRevision ?? null} IS NULL OR revision=${confirmedRevision ?? null})
@@ -130,7 +132,7 @@ function everyReport(
       details: string;
       observed_ms: bigint;
     }>(
-      sql`SELECT revision,coverage,details,observed_ms FROM observation
+      sql`SELECT revision,coverage,details,observed_ms FROM observation INDEXED BY host_window
         WHERE p=${partition} AND binding=${target} AND source='ci'
           AND (substr(event_id,1,8)='trusted:'
             OR substr(event_id,1,10)='connector:')`,

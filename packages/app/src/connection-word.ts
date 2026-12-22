@@ -8,7 +8,7 @@ const words: Record<Phase, string> = {
   connecting: "Connecting",
   "catching-up": "Syncing",
   live: "Live",
-  busy: "Hub busy",
+  busy: "Jig busy",
   offline: "Offline",
   unavailable: "Access unavailable",
 };

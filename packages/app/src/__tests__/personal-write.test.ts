@@ -586,7 +586,7 @@ test("hosted Dispatch sends work.dispatch to the Hub and labels a numeric GitHub
 
   const prepared = await writes.prepareDispatch(row, signal);
   expect(prepared.write).toBe(
-    "Dispatch through the Hub, then add label jig:pickup as Person",
+    "Dispatch through Jig, then add label jig:pickup as Person",
   );
   expect(github.writes).toEqual([]);
   await writes.send(prepared, signal);

@@ -574,12 +574,13 @@ async function closeEpic(plan: SweepPlan) {
     after.children.some((child) => !isClosed(child.state))
   )
     throw refuse(`${key} has changed or still has open children`);
-  const comments = await assertAuthorized(tracker, key, true);
+  const comments = await assertAuthorized(tracker, key, true, input.authorize);
   if (!hasEpicWaiver(comments, input.replyUrl)) {
     await tracker.postComment(
       key,
       `Epic closure accepted in <${input.replyUrl}>.\n\n${EPIC_WAIVER_MARKER}`,
     );
+    await assertAuthorized(tracker, key, true, input.authorize);
   }
   await tracker.transition(key, "done");
   if ((await tracker.getIssue(key))?.state.type !== "completed")
