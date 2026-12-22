@@ -23,6 +23,7 @@ import {
   proposalRecord,
   publicationStarted,
 } from "./publication-record.ts";
+import { questionEvidence } from "./question-evidence.ts";
 import { questionDigest } from "./question-record.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow } from "./records.ts";
@@ -33,7 +34,7 @@ import {
   replayIdentity,
   saveReplay,
 } from "./replay.ts";
-import { closedSinceDispatch, questionEvidence } from "./source.ts";
+import { closedSinceDispatch } from "./source.ts";
 import { decodeOffer } from "./work.ts";
 
 /** How an attempt ended that asked a person. It cost no try. */

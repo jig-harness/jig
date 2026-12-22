@@ -225,7 +225,7 @@ function decodeDelivery(body: string) {
   return value;
 }
 
-function appliedSource(tx: Queries, p: string, target: string) {
+export function appliedSource(tx: Queries, p: string, target: string) {
   const work = first<{ applied: bigint; value_body: string }>(
     tx,
     sql`SELECT applied,value_body FROM work_input
@@ -360,7 +360,7 @@ export interface ClaimedTrackerFields {
 
 /** The facts of the trusted, complete read committed at this watermark,
  * without the time and revision at which it was read, and without one label. */
-function trackerFacts(
+export function trackerFacts(
   tx: Queries,
   p: string,
   target: string,
@@ -551,7 +551,7 @@ const EDITABLE = [
 
 type Observed = Record<string, unknown>;
 
-const observed = (raw: string) =>
+export const observed = (raw: string) =>
   (parseStoredJson(raw) as { observation?: Observed } | undefined)?.observation;
 
 /** Whether the latest read of an issue still lets a finished result publish.
@@ -651,49 +651,6 @@ export function editedEvidenceMatches(
       pickupLabels,
     )
   );
-}
-
-/** What the work of a hosted attempt itself changes in an issue: its claim, the
- * label of its dispatch, and what its host sets back. */
-const MOVED_BY_WORK = [
-  ...["state", "workflowState", "assignee", "assigneeId"],
-  ...["issueLabels", "priority"],
-];
-
-/**
- * Whether the issue is still the one that an agent asked about. A newer read
- * may differ in what the work itself moves and in how people sort the issue.
- * Any other change, such as a new title or blocker, ends the question. Without
- * a complete read of everything announced nobody can say.
- */
-export function questionEvidence(
-  tx: Queries,
-  input: SourcePosition,
-): "same" | "changed" | "unknown" {
-  if (sourceEvidenceMatches(tx, input)) return "same";
-  const { partition, target, watermark } = input;
-  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
-  if (
-    current <= watermark ||
-    !sourceEvidenceMatches(tx, { partition, target, watermark: current })
-  )
-    return "unknown";
-  const kept = (at: number) => {
-    const read = trackerFacts(tx, partition, target, at);
-    const facts = read && observed(read.facts);
-    return (
-      facts &&
-      canonicalJson(
-        Object.fromEntries(
-          Object.entries(facts).filter(([key]) => !MOVED_BY_WORK.includes(key)),
-        ),
-      )
-    );
-  };
-  const admitted = kept(watermark);
-  const latest = kept(current);
-  if (admitted === undefined || latest === undefined) return "unknown";
-  return admitted === latest ? "same" : "changed";
 }
 
 export function sourceEvidenceMatches(
