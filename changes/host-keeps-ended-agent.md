@@ -5,4 +5,7 @@
   the agent ended, the host waited for its answer with the lease still
   counting as running, and once the lease ran out it ended the attempt and
   threw away the agent's result. The host now marks the agent as ended first,
-  so only the Hub's word ends such an attempt.
+  so its own lease timer and a Hub answer that the lease expired or that the
+  work is quarantined no longer stop such an attempt. A host shutdown, a lost
+  or stale lease, work stopped for any reason but a hold, and a renewal the
+  Hub refuses outright still stop it.
