@@ -58,6 +58,10 @@ export type StorageRefusal =
   | "retry-slot-available"
   | "work-unavailable"
   | "work-held"
+  /** The hold or stop that a release names is not in force any more. */
+  | "hold-ended"
+  /** A release names no hold while several are in force. */
+  | "several-holds"
   | "already-offered"
   | "already-published"
   | "attempts-exhausted"

@@ -257,6 +257,9 @@ function timesOf(
   };
 }
 
+const holdsOf = ({ holds }: WorkItem): Partial<Row> =>
+  holds ? { holds: [...holds] } : {};
+
 function runFactsOf(
   { attempt, repairRounds }: WorkItem,
   repoId: string,
@@ -347,6 +350,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...(reason ? { reason } : {}),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),
+      ...holdsOf(work),
       // Null says that nobody has taken it. A host the viewer may not see is
       // left out instead.
       ...(attempt ? {} : { hostId: null }),

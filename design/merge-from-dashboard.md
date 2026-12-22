@@ -76,8 +76,8 @@ At 390 px the right side is a page of its own, with the same controls:
   that got no answer is repeated with its key.
 - **Lift hold** sends `work.release`
   ([`OP-VIEW-11`](hub-protocol/catalog-identity-and-sources.md)), for a hold or
-  stop the Hub recorded. Any person with `work.operate` may lift it, whoever
-  placed it. The Hub records who lifted it. A hold stays until a person
+  stop the Hub recorded. It lifts the one that the request names and leaves any
+  other in force. Any person with `work.operate` may lift it, whoever placed it. The Hub records who lifted it. A hold stays until a person
   lifts it. The merge wish stays ended. A hold label on GitHub is removed there.
 
 **On a phone** a person merges as on a computer: the press is a request, the

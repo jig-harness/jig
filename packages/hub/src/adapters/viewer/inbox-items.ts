@@ -7,7 +7,12 @@ import { createHash } from "node:crypto";
 import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
-import { inboxSubjectId, retryInboxId } from "../../storage/work-id.ts";
+import {
+  inboxSubjectId,
+  mergeReadyInboxId,
+  publicationInboxId,
+  retryInboxId,
+} from "../../storage/work-id.ts";
 import { awaitsApproval, isFollowup, isPublished } from "./attempt-facts.ts";
 import {
   inConflict,
@@ -141,7 +146,7 @@ function publicationEntry(
     publication?.state !== "waiting"
   )
     return undefined;
-  const inboxId = inboxSubjectId("publication", publication.approvalId);
+  const inboxId = publicationInboxId(publication.approvalId);
   return {
     rank: 1,
     item: {
@@ -229,8 +234,7 @@ function mergeReadyEntry(
     readinessOf(work, nowMs) !== "ready"
   )
     return undefined;
-  const ref = work.item.headSha ?? String(work.item.evidenceRevision);
-  const inboxId = inboxSubjectId("merge-ready", `${work.workId}:${ref}`);
+  const inboxId = mergeReadyInboxId(work.workId, work.item);
   return {
     rank: 3,
     item: {

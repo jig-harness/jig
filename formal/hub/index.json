@@ -2088,10 +2088,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "073d0a2696686cea96cce778ff815b33fe7ad2885cc838328380487fc27d9ba0",
+      "specSha256": "45c4b354c879d4b65c0ed02219d0e89a6c8eea1519cbad6a009870fab1c59c70",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Viewer row timing, model, repair rounds and review rounds are optional and their HTTP opt-ins leave source-binding models unchanged"
+      "unchangedReason": "Viewer row timing, model, repair rounds, review rounds and named holds are optional and their HTTP opt-ins leave source-binding models unchanged"
     },
     {
       "id": "OP-VIEW-01",
@@ -2203,9 +2203,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "14a6b55c266d24d287404d29cc1031922b25f63636368594af9522a325bef56b",
+      "specSha256": "c4eef5b26a679941cbb55813378436314ace37b79075891a50044906f738fa28",
       "disposition": "modeled",
-      "rules": ["scheduling"]
+      "rules": ["scheduling"],
+      "unchangedReason": "The scheduling model takes a release as one request change that moves the generation. It has no set of controls, so which control a release lifts is outside its state."
     },
     {
       "id": "OP-VIEW-12",
@@ -2258,11 +2259,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "27772a6afb0e54b328ebb6f270cb38f9d8af1a84d5724b8cf43ab804db9791b9",
+      "specSha256": "9b897eaf832507267d7f9a930bec4c5b0fc6d07acca99e0e8ade65c482d83ebd",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "This records the route used by the hosted publisher; the wish decision has the same modeled inputs."
+      "unchangedReason": "The optional Inbox item name only adds a refusal for a head that the expected head and evidence already refuse; the wish decision has the same modeled inputs."
     },
     {
       "id": "OP-VIEW-17",
@@ -2282,11 +2283,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "b9f5f4f35e720073741f3705b49b64518db531557d8843435595a72dd5f9fa90",
+      "specSha256": "24af7229f196ba682093b6ecf7251d8dd7164aeb34737f07f5bd2997b41580b1",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "The read-only answer leaves the wait reason out for a viewer that did not ask for it; no decision or stored state changes."
+      "unchangedReason": "The read-only answer leaves the wait reason, the Inbox item and the named holds out for a viewer that did not ask for them; no decision or stored state changes."
     },
     {
       "id": "OP-VIEW-19",
@@ -2294,12 +2295,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "4128afd2f427c2d1980f58d2f57211521348e9594915b19fc269d61259543270",
+      "specSha256": "561cc667ba2c5111903e3937178dafda8776c563121513b787349902651ba143",
       "disposition": "deferred",
       "rules": [],
       "reason": "The publisher model covers push effects. The new proposal decision and withdrawal guard are exercised at the actual coordinator and still owe a formal transition.",
       "issue": "#4017",
-      "unchangedReason": "The deferred decision model has no device classification. The existing grant, attempt, digest and effect admission obligations still apply when a phone approves."
+      "unchangedReason": "The deferred decision model has no Inbox item. The optional name only adds a refusal beside the existing grant, attempt, digest and effect admission obligations."
     },
     {
       "id": "OP-VIEW-20",
@@ -2307,12 +2308,12 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "4860bbcb4a92e34f8a83b635b30f9c2b4078f92804ca8882686bb1489fd61a7a",
+      "specSha256": "111d546794c94e67ef7b3b90bccdf8b56cd49d0d47c5420d0b74e1abf9c8af30",
       "disposition": "deferred",
       "rules": [],
       "reason": "The scoped preview is exercised through the real viewer route and still owes formal scope coverage.",
       "issue": "#4017",
-      "unchangedReason": "The deferred preview model has no display state or device classification. The same human grant and repository scope still govern access to the preview."
+      "unchangedReason": "The deferred preview model has no display state or Inbox item. The same human grant and repository scope still govern access to the preview."
     },
     {
       "id": "OP-VIEW-21",

@@ -35,6 +35,7 @@ import {
   replyTraceId,
   withoutAccountReasons,
   withoutHostCapacityReason,
+  withoutShownOccurrence,
   withoutTokenRenewals,
   viewerRowFields,
   withoutWorkRanOn,
@@ -325,7 +326,11 @@ async function dispatchMessage(
   if (!context.accepting()) throw new RequestRefusal("recovery-paused");
   const answer =
     local ?? (await replyForRoute(context, request, route.name, correlation));
-  const withFields = viewerRowFields(answer, request);
+  const withFields = viewerRowFields(
+    // A tool caller sends no headers, and reads its replies without a schema.
+    request.shownOccurrence || tool ? answer : withoutShownOccurrence(answer),
+    request,
+  );
   const withReason = request.hostCapacityReason
     ? withFields
     : withoutHostCapacityReason(withFields);
@@ -435,6 +440,7 @@ async function authenticateRequest(
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
+    shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
     ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,

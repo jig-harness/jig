@@ -22,7 +22,8 @@ import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import { checkReplay, saveReplay } from "./replay.ts";
 import { reasonEvidence } from "./request-reason.ts";
 import { grantRetrySlot } from "./retry.ts";
-import { blockingControls, controlInForce } from "./work.ts";
+import { liftHold } from "./controls-in-force.ts";
+import { blockingControls } from "./work.ts";
 
 export type ViewerWorkAction = "retry" | "hold" | "release" | "stop";
 
@@ -205,14 +206,9 @@ function recordRequest(
     sql`SELECT target FROM work_order WHERE p='work' AND work_id=${identifier(workId)}`,
   );
   if (!order) return refuse("not-found");
-  if (action === "release")
-    // A release clears the controls aimed at this work and nothing wider.
-    // An administrator's control keeps its empty body. The empty prefix keeps
-    // the JSON function's subtype out of the row capture.
-    tx.run(sql`UPDATE control_request SET disposition='superseded',revision=revision+1,
-      arguments=CASE arguments WHEN '{}' THEN '{}'
-        ELSE '' || json_set(arguments,'$.updatedAtMs',${nowMs}) END
-      WHERE p='work' AND target=${workId} AND ${controlInForce(nowMs)}`);
+  const kept =
+    action === "release" ? liftHold(tx, workId, nowMs, request) : undefined;
+  if (kept) return kept;
   let attempt = request.attempt;
   if (action === "retry") {
     const { expectedInboxId } = request.arguments;

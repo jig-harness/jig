@@ -33,6 +33,7 @@ import {
   replayIdentity,
   saveReplay,
 } from "./replay.ts";
+import { publicationInboxId } from "./work-id.ts";
 import { blockingControls } from "./work.ts";
 
 type Intent = PublicationDecideRequest["payload"];
@@ -71,6 +72,11 @@ interface DecisionInput {
   readonly verify: () => boolean;
 }
 
+/** Whether a decision names this proposal's Inbox item, or none. */
+const answers = (approvalId: string, { expectedOccurrenceId }: Intent) =>
+  expectedOccurrenceId === undefined ||
+  expectedOccurrenceId === publicationInboxId(approvalId);
+
 function currentProposal(tx: Queries, input: DecisionInput) {
   const {
     intent: { workId, attempt, digest, action },
@@ -86,7 +92,8 @@ function currentProposal(tx: Queries, input: DecisionInput) {
     held.terminal !== null ||
     Number(held.generation) !== generation ||
     preview?.digest !== digest ||
-    !proposal?.approvalId
+    !proposal?.approvalId ||
+    !answers(proposal.approvalId, input.intent)
   )
     return conflict("stale-revision");
   if (publicationStarted(tx, workId, attempt))
@@ -327,7 +334,11 @@ export function publicationDecisionOperations(
         );
         return {
           ...(mayShowPreview(waiting, verified, live)
-            ? { preview, attempt }
+            ? {
+                preview,
+                attempt,
+                occurrenceId: publicationInboxId(proposal.approvalId),
+              }
             : {}),
           ...comparison,
           canApprove:

@@ -19,7 +19,7 @@ export const HUB_USAGE = `Usage: jig hub <command> [options]
   work show <workId>
   work retry <workId> --expected-revision <revision> --key <key> [--reason <reason>]
   work hold <workId> --expected-revision <revision> --key <key> --reason <reason>
-  work release <workId> --expected-revision <revision> --key <key> [--reason <reason>]
+  work release <workId> --expected-revision <revision> --key <key> [--hold <holdId>] [--reason <reason>]
   work stop <workId> --scope <attempt|drive|stage> --key <key> --reason <reason>
       [--attempt <number>] [--stage <pickup|drive|followup|steward>]
   receipt get <workId> <receiptId>
@@ -30,6 +30,8 @@ export const HUB_USAGE = `Usage: jig hub <command> [options]
 
 A hold or stop blocks new work. A stop also ends an agent that is already running, within
 about a minute. A hold lets it finish, and nothing is published until the hold is released.
+A release lifts one hold or stop. work show lists them under holds, and --hold names one.
+It is needed only while several are in force.
 The Hub keeps the reason to explain this request later. Its administrator can remove the text.
 Leave out passwords and personal details. A reason has at most 256 characters for retry
 and stop, and 512 for hold and release.
@@ -60,6 +62,7 @@ const options = {
   key: { type: "string" },
   reason: { type: "string" },
   "hold-until": { type: "string" },
+  hold: { type: "string" },
   scope: { type: "string" },
   stage: { type: "string" },
   attempt: { type: "string" },
@@ -109,7 +112,7 @@ const commands: Readonly<Record<string, Command>> = {
   "work release": {
     route: "work.release",
     positionals: ["workId"],
-    flags: revise,
+    flags: { ...revise, hold: "holdId" },
   },
   "work stop": {
     route: "work.stop",

@@ -149,13 +149,17 @@ async function jig(url: URL, args: string[], expected: number, label: string) {
 }
 
 test("the harness sends a versioned operator request and distinguishes its receipt from completion", async () => {
+  const request = {
+    workId: "work-7",
+    expectedEvidenceRevision: 42,
+    idempotencyKey: "retry-work-7",
+  };
   const server = fixture((path, payload, id) => {
-    expect(path).toBe("/feed/requests/retry");
-    expect(payload).toEqual({
-      workId: "work-7",
-      expectedEvidenceRevision: 42,
-      idempotencyKey: "retry-work-7",
-    });
+    expect([path, payload]).toEqual(
+      path.endsWith("/release")
+        ? ["/feed/requests/release", { ...request, holdId: "hold-1" }]
+        : ["/feed/requests/retry", request],
+    );
     return Response.json(
       frame(
         "request.recorded",
@@ -191,6 +195,9 @@ test("the harness sends a versioned operator request and distinguishes its recei
         payload: { requestId: "request-9", state: "recorded" },
       });
     }
+    const release = [...args, "--hold", "hold-1", "--json"];
+    release[1] = "release";
+    await jig(server.url, release, 0, "a named hold");
     const invalid = await jig(
       server.url,
       ["work", "retry", "work-7", "--expected-revision", "42", "--json"],

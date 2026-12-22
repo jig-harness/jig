@@ -18,7 +18,7 @@ import {
 import { comparisonEnd } from "./pull-readiness.ts";
 import type { SourceItemView } from "./source-model.ts";
 import { standingEnd, standingStatus } from "./standing-merge.ts";
-import { workIdOf } from "./work-id.ts";
+import { mergeReadyInboxId, workIdOf } from "./work-id.ts";
 import { workItemOperations, type WorkItem } from "./work-items.ts";
 
 export interface MergeRepository {
@@ -308,13 +308,14 @@ function fullMergeDetails(
         ...new Map(
           [work, pull, ...origins]
             .filter(({ controls }) => controls.length)
-            .map(({ workId, item, order }) => [
+            .map(({ workId, item, order, holds }) => [
               workId,
               {
                 workId,
                 // What `work.release` compares: the order's, once it has one.
                 evidenceRevision:
                   order?.evidenceRevision ?? item.evidenceRevision,
+                ...(holds ? { holds: [...holds] } : {}),
               },
             ]),
         ).values(),
@@ -432,6 +433,7 @@ export function describeMergePull(
     ...(full ? fullMergeDetails(target, scope) : {}),
     ...(queue ? { baseQueue: queue } : {}),
     workId: work.workId,
+    occurrenceId: mergeReadyInboxId(pull.workId, item),
     evidenceRevision,
     ...(approval ? { baseRef: approval.baseRef } : {}),
     ...(title ? { title } : {}),

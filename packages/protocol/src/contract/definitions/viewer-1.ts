@@ -2,7 +2,7 @@
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/viewer.schema.json.
 import { type TProperties, Type } from "typebox";
 import { BoundedCode, OneOf, OpaqueMap } from "../portable.ts";
-import { viewerRowRounds } from "./viewer-rounds.ts";
+import { viewerRowParts } from "./viewer-holds.ts";
 
 /** A host reports the three slot counts together. */
 function capacityEntry(properties: TProperties) {
@@ -321,7 +321,7 @@ export const viewerPart1 = {
         Type.Ref("common.schema.json#/$defs/epochMs"),
       ),
       agentModel: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
-      ...viewerRowRounds,
+      ...viewerRowParts,
       priority: Type.Optional(
         OneOf([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]),
       ),

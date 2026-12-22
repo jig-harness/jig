@@ -151,6 +151,62 @@ export function withoutAccountReasons(reply: HubReply): HubReply {
   };
 }
 
+const without =
+  (field: string) =>
+  (value: unknown): unknown => {
+    const { [field]: _left, ...rest } = object(value) ?? {};
+    return object(value) ? rest : value;
+  };
+
+/** What the reply says of holds, publications and ready heads by name. */
+const occurrenceFields: Readonly<
+  Record<string, (payload: Readonly<Record<string, unknown>>) => object>
+> = {
+  "work.publication.status": (payload) => ({
+    ...(without("occurrenceId")(payload) as object),
+  }),
+  "merge.status": ({ items, ...payload }) => ({
+    ...payload,
+    items: rowsOf(items).map((value) => {
+      const item = object(without("occurrenceId")(value));
+      return item && "releases" in item
+        ? { ...item, releases: rowsOf(item.releases).map(without("holds")) }
+        : item;
+    }),
+  }),
+};
+
+const rowsOf = (value: unknown): readonly unknown[] =>
+  Array.isArray(value) ? value : [];
+
+/** Older viewers use closed schemas for everything a press can name. */
+export function withoutShownOccurrence(reply: HubReply): HubReply {
+  const message = object(reply.message);
+  const payload = object(message?.payload);
+  if (!message || !payload || typeof message.kind !== "string") return reply;
+  const field = viewerRows.get(message.kind);
+  if (field && field in payload) {
+    const rows = payload[field];
+    const strip = without("holds");
+    return {
+      ...reply,
+      message: {
+        ...message,
+        payload: {
+          ...payload,
+          [field]: Array.isArray(rows) ? rows.map(strip) : strip(rows),
+        },
+      },
+    };
+  }
+  const project = Object.hasOwn(occurrenceFields, message.kind)
+    ? occurrenceFields[message.kind]
+    : undefined;
+  return project
+    ? { ...reply, message: { ...message, payload: project(payload) } }
+    : reply;
+}
+
 /** Older viewers use a closed schema for `work.show`. */
 export function withoutWorkRanOn(reply: HubReply): HubReply {
   const message = object(reply.message);

@@ -3,6 +3,7 @@
 // declaration of design/hub-protocol/schemas/viewer.schema.json.
 import { Type } from "typebox";
 import { OneOf } from "../portable.ts";
+import { namedHolds } from "./viewer-holds.ts";
 
 const PrNumber = Type.Integer({ minimum: 1, maximum: 99999999 });
 
@@ -123,6 +124,9 @@ export const viewerPart3 = {
       workId: Type.Ref("common.schema.json#/$defs/subjectId"),
       repoId: Type.Ref("common.schema.json#/$defs/repoSlug"),
       prNumber: PrNumber,
+      occurrenceId: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/subjectId"),
+      ),
       evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
       title: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
       headSha: Type.Optional(Type.Ref("common.schema.json#/$defs/gitSha40")),
@@ -244,6 +248,7 @@ export const viewerPart3 = {
             {
               workId: Type.Ref("common.schema.json#/$defs/subjectId"),
               evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
+              ...namedHolds,
             },
             { additionalProperties: false },
           ),
@@ -271,6 +276,9 @@ export const viewerPart3 = {
           expectedBaseRef: Type.Ref("common.schema.json#/$defs/branchName"),
           expectedEvidenceRevision: Type.Ref(
             "common.schema.json#/$defs/posSeq",
+          ),
+          expectedOccurrenceId: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/subjectId"),
           ),
           protectedPathsDigest: Type.Optional(
             Type.Ref("common.schema.json#/$defs/sha256Digest"),
