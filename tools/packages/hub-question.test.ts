@@ -16,8 +16,10 @@ import {
 import { list } from "./hub-read-fixture.ts";
 import {
   ALICE,
+  ask,
   bearer,
   browser,
+  frame,
   issue,
   refused,
   terms,
@@ -208,6 +210,65 @@ test.each(["hold", "stop"] as const)(
     expect((await on.next()).events).toEqual([]);
   },
 );
+
+test.each(["hold", "person"] as const)(
+  "a choice that means %s keeps the work held until a person releases it",
+  async (step) => {
+    await using on = await openQuestions();
+    const { call, ...rest } = questionOf();
+    const [first, second] = call.options;
+    if (!first || !second) throw new Error("two options");
+    const options = [first, { ...second, next: step }];
+    const question = { ...rest, call: { ...call, options } };
+    const taken = await on.start();
+    await on.report(taken, { outcome: "asked", question });
+    const answered = await on.send(await on.intent());
+    expect(answered).toEqual(recorded);
+    const { requestId } = answered.payload as { requestId: string };
+    expect(on.work().controls).toEqual(["hold"]);
+    expect(
+      rows(
+        on,
+        "SELECT request_id,action,actor FROM control_request WHERE disposition IS NULL",
+      ),
+    ).toEqual([
+      {
+        request_id: requestId,
+        action: "hold",
+        actor: expect.stringContaining("alice"),
+      },
+    ]);
+    await on.settle();
+    expect((await on.next()).events).toEqual([]);
+
+    const released = await ask(
+      on.hub,
+      "feed",
+      "/feed/work/release",
+      await browser(on.hub),
+      frame("work.release", {
+        workId: WORK_ID,
+        reason: "Go on.",
+        idempotencyKey: "release-1",
+      }),
+    );
+    expect(released).toEqual(recorded);
+    await on.settle();
+    expect((await on.next()).events).toMatchObject([
+      { payload: { answers: [{ option: "B" }] } },
+    ]);
+  },
+);
+
+test("a refused question keeps all of its words with the attempt", async () => {
+  await using on = await openQuestions({ prove: false });
+  const question = asked(`${"Which format? ".repeat(60)}Which one?`);
+  const taken = await on.start();
+  await on.report(taken, { outcome: "asked", question });
+  const [row] = rows<{ proposal: string }>(on, "SELECT proposal FROM attempt");
+  expect(on.work().attempt?.terminal).toBe("failed");
+  expect(JSON.parse(row?.proposal ?? "{}").refusedQuestion).toEqual(question);
+});
 
 test.each([
   ["changed", { title: "Export the report as Parquet" }],
