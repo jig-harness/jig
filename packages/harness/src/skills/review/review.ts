@@ -1,11 +1,14 @@
 #!/usr/bin/env bun
 /** Review setup and policy execution without depending on the caller's shell. */
 import {
+  closeSync,
   existsSync,
+  fstatSync,
+  futimesSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
-  rmSync,
+  openSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -53,6 +56,19 @@ import {
   renderSelection,
   type Selection,
 } from "../../shared/review-lenses/lens-selection.ts";
+import { currentMs } from "../../../../../plugin/shared/time.ts";
+import {
+  commonDirectory,
+  holdReviewSession,
+  publishReviewOwner,
+  reviewLeaseExpired,
+  reviewSessionBusy,
+  REVIEW_SESSION_PREFIX,
+  samePath,
+  SESSION_FILE,
+  withReviewSessionFence,
+} from "../../shared/review-session.ts";
+import { removeReviewSession, sweepStaleSessions } from "./stale-sessions.ts";
 
 class ReviewError extends Error {
   override name = "ReviewError";
@@ -237,8 +253,12 @@ function validatePath(root: string, path: string): void {
       `review path must stay relative to the repository: ${path}`,
     );
 }
-function readState(file: string): Session {
-  const value = decodeJson(readFileSync(file, "utf8"), isRecord, file);
+function readState(file: string, descriptor?: number): Session {
+  const value = decodeJson(
+    readFileSync(descriptor ?? file, "utf8"),
+    isRecord,
+    file,
+  );
   return {
     root: field(value, "root", isString),
     remote:
@@ -369,7 +389,7 @@ function setupOptions(args: string[]): SetupOptions {
   return options;
 }
 function createSessionFiles(root: string): SessionFiles {
-  const directory = mkdtempSync(join(tmpdir(), "jig-review-"));
+  const directory = mkdtempSync(join(tmpdir(), REVIEW_SESSION_PREFIX));
   const files = {
     directory,
     baseTree: join(directory, "base"),
@@ -605,7 +625,7 @@ function saveSession(
       : files.emptyConfig,
   };
   policyEnvironment(state);
-  const session = join(files.directory, "session.json");
+  const session = join(files.directory, SESSION_FILE);
   writeFileSync(session, `${JSON.stringify(state)}\n`);
   console.log(JSON.stringify({ session, ...state }));
 }
@@ -614,43 +634,80 @@ async function requireGitVersion(root: string): Promise<void> {
   const problem = gitVersionProblem(await git(root, "--version"));
   if (problem) throw new ReviewError(problem);
 }
+/** Fetch the base, register its worktree and write the session. */
+async function prepareSession(
+  root: string,
+  options: SetupOptions,
+  files: SessionFiles,
+): Promise<void> {
+  const remote = options.remote ?? "origin";
+  const base = options.base ?? (await resolveBase(root, remote, options.pr));
+  await git(root, "fetch", remote, base);
+  await git(
+    root,
+    "worktree",
+    "add",
+    "--detach",
+    files.baseTree,
+    `${remote}/${base}`,
+  );
+  saveSession(
+    root,
+    remote,
+    base,
+    files,
+    await collectChange(root, remote, base, options.files, files),
+  );
+}
 async function setup(args: string[]): Promise<void> {
   const options = setupOptions(args);
   const root = reviewedRoot();
-  checkedHostEnvironment(root);
+  // The sweep's holder check runs programs from this process's PATH.
+  process.env.PATH = checkedHostEnvironment(root).PATH;
   await requireGitVersion(root);
+  const clone = commonDirectory(
+    root,
+    await git(root, "rev-parse", "--git-common-dir"),
+  );
+  await sweepStaleSessions(git, root, clone);
   const files = createSessionFiles(root);
-  let attached = false;
   try {
-    const remote = options.remote ?? "origin";
-    const base = options.base ?? (await resolveBase(root, remote, options.pr));
-    await git(root, "fetch", remote, base);
-    await git(
-      root,
-      "worktree",
-      "add",
-      "--detach",
-      files.baseTree,
-      `${remote}/${base}`,
-    );
-    attached = true;
-    saveSession(
-      root,
-      remote,
-      base,
-      files,
-      await collectChange(root, remote, base, options.files, files),
-    );
+    const owner = publishReviewOwner(files.directory, clone);
+    try {
+      await prepareSession(root, options, files);
+    } finally {
+      closeSync(owner);
+    }
   } catch (error) {
-    if (attached)
-      await git(root, "worktree", "remove", "--force", files.baseTree);
-    rmSync(files.directory, { recursive: true, force: true });
+    try {
+      const removal = await removeReviewSession(
+        git,
+        root,
+        files.directory,
+        files.baseTree,
+      );
+      if (!removal.removed)
+        swallow(new Error(removal.reason), "a failed setup kept its base");
+    } catch (cleanupError) {
+      throw new ReviewError(
+        `${error}; cleanup of ${files.baseTree} failed: ${cleanupError}`,
+      );
+    }
     throw error;
   }
 }
 async function cleanup(state: Session): Promise<void> {
-  await git(state.root, "worktree", "remove", "--force", state.baseTree);
-  rmSync(resolve(state.files, ".."), { recursive: true, force: true });
+  const directory = dirname(state.files);
+  const fenced = await withReviewSessionFence(directory, () =>
+    reviewSessionBusy(directory)
+      ? null
+      : removeReviewSession(git, state.root, directory, state.baseTree),
+  );
+  if (fenced === null || fenced.value === null)
+    throw new ReviewError(
+      "the review session is busy; retry cleanup after the command ends",
+    );
+  if (!fenced.value.removed) throw new ReviewError(fenced.value.reason);
 }
 function printFiles(state: Session): void {
   console.log(JSON.stringify(fileList(state)));
@@ -837,6 +894,8 @@ function writeBrief(state: Session, args: string[]): void {
 }
 /** How long one lens's agent run may take before it is cancelled. */
 const AGENT_DEADLINE_SECONDS = 1800;
+/** How long a command waits for a collection fence before it reports the session held. */
+const ADMISSION_WAIT_MS = 2000;
 /**
  * Run one brief through the harness's agent command, started inside the
  * base snapshot with the enumerated environment, the brief on its stdin.
@@ -861,7 +920,6 @@ const operations: Record<
   lenses: selectLenses,
   brief: writeBrief,
   agent: runAgent,
-  cleanup,
   files: printFiles,
   locate: locateRules,
   config: configuration,
@@ -876,13 +934,55 @@ async function operate(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   if (command === "setup") return setup(args);
   const [session, ...operationArgs] = args;
-  const state = readState(required(session, "session file"));
+  const file = required(session, "session file");
+  if (command === "cleanup") return cleanup(readState(file));
   const operation = operations[command ?? ""];
   if (!operation)
     throw new ReviewError(
       "expected setup, files, locate, config, role, check, run, catalog, patterns, trailers, lenses, brief, agent or cleanup",
     );
-  await operation(state, operationArgs);
+
+  // The admission and lease renewal happen under the collection fence, so a
+  // collector cannot read this session as dead before the renewal or remove
+  // its files after one.
+  const admitted = await withReviewSessionFence(
+    dirname(file),
+    () => admitSession(file),
+    ADMISSION_WAIT_MS,
+  );
+  if (admitted === null)
+    throw new ReviewError(
+      "another command or a collection holds the review session; run review setup again",
+    );
+  try {
+    await operation(admitted.value.state, operationArgs);
+  } finally {
+    admitted.value.release();
+  }
+}
+/** Open the session, check its lease and renew it; the descriptor stays open for the operation. */
+function admitSession(file: string): { release: () => void; state: Session } {
+  if (!existsSync(file))
+    throw new ReviewError("the review session is gone; run review setup again");
+  // Keep the session file open throughout the operation, so a holder scan
+  // can see work that continues past a lease deadline.
+  const descriptor = openSync(file, "r+");
+  try {
+    const stat = fstatSync(descriptor);
+    if (reviewLeaseExpired(stat.mtimeMs))
+      throw new ReviewError(
+        "the review session expired; run review setup again",
+      );
+    const state = readState(file, descriptor);
+    const directory = dirname(file);
+    if (!samePath(directory, dirname(state.files)))
+      throw new ReviewError("use the session file from review setup");
+    futimesSync(descriptor, stat.atime, currentMs() / 1000);
+    return { state, release: holdReviewSession(directory, descriptor) };
+  } catch (error) {
+    closeSync(descriptor);
+    throw error;
+  }
 }
 export async function main(): Promise<number> {
   try {

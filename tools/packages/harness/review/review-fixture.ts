@@ -1,8 +1,15 @@
 /** A scratch consumer repository and the review helper's commands, for the review skill's suites. */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 
 export const cli = resolve(
@@ -113,6 +120,30 @@ export function setup(root: string, ...files: string[]): SetupState {
   expectSpawnExit(result, 0);
   const state: SetupState = JSON.parse(result.stdout);
   sessions.push(state.session);
+  return state;
+}
+
+/** Age a session past the review lease without waiting for it to expire. */
+export function expireSession(state: SetupState): void {
+  utimesSync(state.session, 1, 1);
+}
+
+/** Leave an aged session as a setup stopped between `git worktree add` and writing its session file. */
+export function interruptSetup(state: SetupState): void {
+  rmSync(state.session);
+  const directory = dirname(state.session);
+  for (const file of readdirSync(directory))
+    utimesSync(join(directory, file), 1, 1);
+  utimesSync(directory, 1, 1);
+}
+
+/** Set up a review in a linked checkout of `root`, then remove that checkout. */
+export function setupInRemovedCheckout(root: string): SetupState {
+  const linked = mkdtempSync(join(tmpdir(), "review linked "));
+  roots.push(linked);
+  git(root, "worktree", "add", "--detach", linked, "main");
+  const state = setup(linked, "kept.ts");
+  git(root, "worktree", "remove", "--force", linked);
   return state;
 }
 
