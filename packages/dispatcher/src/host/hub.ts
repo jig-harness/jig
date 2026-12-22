@@ -129,10 +129,13 @@ export function hostHub(
   const raw = createHubClient(opened, clock, opened.recoveryEpoch);
   let { incarnation } = opened;
   let publicationEvents = false;
-  /** Whether the hub reads that this host carries on pull requests which were
-   * handed over. One that does not is asked again once it was away, and now and
-   * then, since it may have been replaced between two requests. */
-  let takesOver = true;
+  /** What this host tells the Hub in the feed that an older one refuses, the
+   * newest first: that it carries its agents' questions, and that it carries on
+   * pull requests which were handed over. */
+  const says: ("questions" | "takenOverPulls")[] = ["takenOverPulls"];
+  /** What the Hub refused to hear. It is asked again once it was away, and now
+   * and then, since it may have been replaced between two requests. */
+  const unheard = new Set<string>();
   let asksAgainAtMs = 0;
   let capacityReports = false;
   let greeting: Promise<void> | undefined;
@@ -207,12 +210,30 @@ export function hostHub(
     return client.signed(path, message, self(), isReply, limits);
   }
 
+  /** Say no more of what an older Hub refused. Any other failure is thrown. */
+  function leaveOut(word: string | undefined, error: unknown) {
+    asksAgainAtMs = clock.now() + ASK_AGAIN_MS;
+    const isOlder =
+      error instanceof HubRefusal && error.code === "invalid-request";
+    if (!isOlder || word === undefined) {
+      unheard.clear();
+      throw error;
+    }
+    unheard.add(word);
+  }
+
   return {
     client,
     self,
     grantRevision: () => state.current().grantRevision,
     enablePublicationEvents() {
       publicationEvents = true;
+    },
+
+    /** The installed harness lets its agents ask, so the Hub is told that this
+     * host carries questions. It decides whether they may. */
+    enableQuestions() {
+      says.unshift("questions");
     },
 
     /** Speak for the process that just became the host's one. */
@@ -225,32 +246,28 @@ export function hostHub(
       cursor: string | null,
       signal: AbortSignal,
     ): Promise<HostBatchReply["payload"]> {
-      takesOver ||= clock.now() >= asksAgainAtMs;
-      const poll = () =>
-        ask(
-          "/v1/feed",
-          "host.feed",
-          {
-            cursor,
-            waitMs: FEED_WAIT_MS,
-            ...(publicationEvents ? { publicationEvents: true } : {}),
-            ...(takesOver ? { takenOverPulls: true } : {}),
-          },
-          isHostBatchReply,
-          { deadlineMs: FEED_DEADLINE_MS, signal },
-        );
-      try {
-        return (await poll()).payload;
-      } catch (error) {
-        const isOlder =
-          takesOver &&
-          error instanceof HubRefusal &&
-          error.code === "invalid-request";
-        takesOver = !isOlder;
-        asksAgainAtMs = clock.now() + ASK_AGAIN_MS;
-        if (!isOlder) throw error;
+      if (clock.now() >= asksAgainAtMs) unheard.clear();
+      // Each refusal leaves out one more, until the Hub knows all that is left.
+      for (;;) {
+        const told = says.filter((word) => !unheard.has(word));
+        try {
+          const batch = await ask(
+            "/v1/feed",
+            "host.feed",
+            {
+              cursor,
+              waitMs: FEED_WAIT_MS,
+              ...(publicationEvents ? { publicationEvents: true } : {}),
+              ...Object.fromEntries(told.map((word) => [word, true])),
+            },
+            isHostBatchReply,
+            { deadlineMs: FEED_DEADLINE_MS, signal },
+          );
+          return batch.payload;
+        } catch (error) {
+          leaveOut(told[0], error);
+        }
       }
-      return (await poll()).payload;
     },
 
     async status(

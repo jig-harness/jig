@@ -73,6 +73,7 @@ export const workerPart1 = {
           ),
           protocolVersion: Type.Ref("common.schema.json#/$defs/posSeq"),
           managedMode: Type.Boolean(),
+          questions: Type.Optional(Type.Literal(true)),
         },
         { additionalProperties: false },
       ),
@@ -105,6 +106,7 @@ export const workerPart1 = {
             { minItems: 1, maxItems: 16 },
           ),
           ready: Type.Boolean(),
+          questions: Type.Optional(Type.Literal(true)),
         },
         { additionalProperties: false },
       ),
@@ -150,6 +152,13 @@ export const workerPart1 = {
           approvedConnectors: Type.Optional(
             Type.Array(Type.Ref("#/$defs/approvedConnector"), { maxItems: 32 }),
           ),
+          mayAsk: Type.Optional(Type.Literal(true)),
+          answers: Type.Optional(
+            Type.Array(Type.Ref("common.schema.json#/$defs/answeredQuestion"), {
+              minItems: 1,
+              maxItems: 2,
+            }),
+          ),
         },
         { additionalProperties: false },
       ),
@@ -181,6 +190,24 @@ export const workerPart1 = {
             }),
           ),
           summary: Type.String({ minLength: 1, maxLength: 1024 }),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
+  pickupAskedReply: Type.Object(
+    {
+      kind: Type.Literal("pickup.asked"),
+      v: Type.Literal(1),
+      id: Type.Ref("common.schema.json#/$defs/idToken"),
+      replyTo: Type.Ref("common.schema.json#/$defs/idToken"),
+      meta: Type.Optional(Type.Ref("common.schema.json#/$defs/replyMeta")),
+      payload: Type.Object(
+        {
+          workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+          attempt: Type.Ref("common.schema.json#/$defs/posSeq"),
+          question: Type.Ref("common.schema.json#/$defs/parkedDecision"),
         },
         { additionalProperties: false },
       ),

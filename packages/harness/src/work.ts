@@ -39,6 +39,7 @@ import { prepare, type Prepared, type Session } from "./prepare.ts";
 import { correctionPrompt, orderPrompt } from "./prompt.ts";
 import { proposalOf } from "./proposal.ts";
 import { newId, type Order, readIncoming, replyBody } from "./protocol.ts";
+import { ASKED_REPLY } from "./question.ts";
 import { keepRefusedHandIn, type RefusedHandIn } from "./refused-handin.ts";
 import { resetText } from "./codex-sign-in.ts";
 import {
@@ -377,7 +378,12 @@ function accountRefusal(
   }
 }
 
-/** The finished reply for what the agent left, once the dispatcher confirms the evidence still stands. */
+/** An answer to the order, written and not yet sent. */
+interface Finished {
+  readonly reply: { readonly kind: string; readonly body: string };
+}
+
+/** The finished reply for what the agent left, once the dispatcher confirms the evidence of a proposal still stands. */
 async function answerOf(
   order: Order,
   prepared: Prepared,
@@ -388,7 +394,7 @@ async function answerOf(
   models: readonly ModelUsage[] | undefined,
   gitCommonDir: string,
   original?: RefusedHandIn,
-): Promise<{ readonly reply: string } | Ending> {
+): Promise<Finished | Ending> {
   const payload = proposalOf(
     order,
     prepared,
@@ -405,25 +411,24 @@ async function answerOf(
       accountRefusal(prepared.tool.id, end, isolation, payload) ??
       payload
     );
-  const body = replyBody(
-    order.kind,
-    ORDER_KINDS[order.kind].reply,
-    order.id,
-    payload.value,
-  );
+  const asks = "question" in payload.value;
+  const kind = asks ? ASKED_REPLY : ORDER_KINDS[order.kind].reply;
+  const body = replyBody(order.kind, kind, order.id, payload.value);
   if (!body.ok) return body;
-  const ending = await confirm(order, prepared, session);
+  // A question changes nothing, and the Hub checks whether its issue still
+  // stands, also when a person answers.
+  const ending = asks ? undefined : await confirm(order, prepared, session);
   if (ending !== undefined) return ending;
   return order.payload.execution.deadlineAtMs <= now()
     ? LATE
-    : { reply: body.value };
+    : { reply: { kind, body: body.value } };
 }
 
 /** Does the work and returns the finished reply, or how the attempt ended without one. */
 async function attemptOrder(
   order: Order,
   session: Session,
-): Promise<{ readonly reply: string } | Ending> {
+): Promise<Finished | Ending> {
   const checkpoint: Checkpoint = () => prelaunchEnding(order, session);
   await yieldInput();
   const early = checkpoint();
@@ -492,7 +497,7 @@ async function runGuarded(
   session: Session,
   attempt: GuardedAttempt,
   checkpoint: Checkpoint,
-): Promise<{ readonly reply: string } | Ending> {
+): Promise<Finished | Ending> {
   const usage = attemptUsage(
     order,
     prepared.tool.id,
@@ -556,7 +561,7 @@ async function runVerified(
   usage: AttemptUsage,
   checkpoint: Checkpoint,
   prGuidance: BasePrGuidance | undefined,
-): Promise<{ readonly reply: string } | Ending> {
+): Promise<Finished | Ending> {
   // The git metadata of a run that only reads is fingerprinted before the
   // handoff, so that the run can be compared with it.
   const metadataBefore =
@@ -730,8 +735,8 @@ export async function runOrder(
   if (ending !== undefined) return "exit" in ending ? ending.exit : ending;
   session.inbox.seal();
   const sent = await session.write(
-    ORDER_KINDS[order.kind].reply,
-    outcome.reply,
+    outcome.reply.kind,
+    outcome.reply.body,
     order.payload.execution.deadlineAtMs,
   );
   return sent.ok ? EXIT.done : sendRefusal(order, sent, session);

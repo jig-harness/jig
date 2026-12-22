@@ -2350,10 +2350,11 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "07b4174fb118ba015cd9764474595dc0e1bf8075ae694c2dac0a2980ac52bbe2",
+      "specSha256": "f78d5900cff612ca1c6eeadfe0429d76948bdb920a1370fa8b1e59e76287bd74",
       "disposition": "not-modeled",
       "rules": [],
-      "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model."
+      "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model.",
+      "unchangedReason": "The request and the reply can say that an agent may ask a person. This is a local read of the harness with no authority."
     },
     {
       "id": "OP-WORK-02",
@@ -2361,10 +2362,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "ac92b05bc888e64af58f247b0f34404a3ed8612d7eae638fcf5b4fba0b0aed1c",
+      "specSha256": "e4716cb5aa5c5fa47a74998a5a1c1ac1c322d56d25db91dbc74a9b448bb11726",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "A refusal can now name the reset time of the account. The publication model has no account limits, and a refusal still ends the attempt without a proposal."
+      "unchangedReason": "A refusal can now name the reset time of the account. The publication model has no account limits, and a refusal still ends the attempt without a proposal. A question ends the attempt without a proposal too, so nothing of it is published, and an answer is data for the agent."
     },
     {
       "id": "OP-WORK-03",
