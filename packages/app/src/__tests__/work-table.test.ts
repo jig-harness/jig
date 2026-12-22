@@ -530,6 +530,11 @@ test("the list and details show unknown for a visible older run that opened a pu
 test("the clock of a line and of the details goes on in place", async () => {
   const { fixture, list } = await openList();
   const half = { ...started, agentStartedAtMs: NOW - 72.5 * MINUTE };
+  fixture.viewer.list = async () => ({
+    ...scope,
+    items: [half, ready],
+    page: snapshot.page,
+  });
   fixture.rows(half, ready);
   list.update(fixture.state, undefined, true);
   await until(() => !!list.root.querySelector(".record-elapsed .clock"));
@@ -757,6 +762,37 @@ test("a feed change does not ask before the time the Hub named", async () => {
   expect((asked[1] ?? 0) - (asked[0] ?? 0)).toBeGreaterThanOrEqual(990);
   view.dispose();
 }, 10_000);
+
+test("a withdrawal clears open Work details even when the row was read separately", async () => {
+  const { view, show, fixture, reads, said } = await delayedDetails();
+  const other = { ...issue, workId: "issue:2", issueKey: "13" };
+  const state = { ...fixture.rows(other), scopeEpoch: 1 };
+  const current = state.view;
+  if (!current) throw new Error("Missing test view");
+  try {
+    show(state);
+    await until(() => reads.length === 1);
+    reads[0]?.(2);
+    await until(() => said()?.includes("Active attempt 2") === true);
+    show({
+      ...state,
+      dataVersion: state.dataVersion + 1,
+      view: {
+        ...current,
+        cursor: "withdrawn",
+        rowChanges: {
+          from: current.cursor,
+          updated: new Set(),
+          removed: new Set([issue.workId]),
+        },
+      },
+    });
+    expect(said()).toContain("Work details unavailable.");
+    expect(said()).not.toContain(issue.title);
+  } finally {
+    view.dispose();
+  }
+});
 
 test("a removed item stays hidden through later feed changes", async () => {
   const { view, show, fixture, reads, said } = await delayedDetails();

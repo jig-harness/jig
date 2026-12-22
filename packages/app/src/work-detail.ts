@@ -1,3 +1,4 @@
+import { rowChangesSince } from "./viewer-state.ts";
 import type {
   FeedReceiptGetReply,
   FeedThreadGetReply,
@@ -252,6 +253,19 @@ function sameVersion(row: ViewerRowUpdate, other: ViewerRowUpdate): boolean {
   );
 }
 
+/** Details are read separately, and must agree with the current feed row. */
+function detailsChanged(
+  row: ViewerRowUpdate | undefined,
+  previous: ViewerRowUpdate | undefined,
+  shown: ViewerRowUpdate | undefined,
+): boolean {
+  if (!row) return false;
+  return (
+    (shown !== undefined && !sameVersion(row, shown)) ||
+    (previous !== undefined && row.reason !== previous.reason)
+  );
+}
+
 export class WorkDetail {
   readonly root = h("aside", "work-detail");
   readonly #body = h("div", "detail-body");
@@ -330,18 +344,20 @@ export class WorkDetail {
     const changed = moved || state.dataVersion !== this.#state.dataVersion;
     const row = id ? state.view?.rows.get(id) : undefined;
     const previous = id ? this.#state.view?.rows.get(id) : undefined;
+    const withdrawn = rowChangesSince(
+      this.#state.view,
+      state.view,
+    )?.removed.has(id ?? "");
     // Keep an item opened by a direct link readable. Once its feed row
     // disappears, wait for that row to return before asking again.
     // Merge follows its pull request after a merge takes it out of the feed.
     this.#leftFeed =
-      !follow && !moved && !row && (this.#leftFeed || previous !== undefined);
+      !follow &&
+      !moved &&
+      !row &&
+      (this.#leftFeed || previous !== undefined || withdrawn === true);
     const shown = this.#show?.row;
-    if (
-      moved ||
-      this.#leftFeed ||
-      (row && shown && !sameVersion(row, shown)) ||
-      (row && previous && row.reason !== previous.reason)
-    )
+    if (moved || this.#leftFeed || detailsChanged(row, previous, shown))
       this.#show = undefined;
     if (changed) {
       this.#extra = undefined;
