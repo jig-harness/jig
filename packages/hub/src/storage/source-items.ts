@@ -184,7 +184,7 @@ function viewOf(
   };
 }
 
-type FacetedRow = StoredRow & { readonly facets: string };
+export type FacetedRow = StoredRow & { readonly facets: string };
 
 /** One statement reads the row and its facets, so a writer cannot come between. */
 const facets = sql`(SELECT COALESCE(json_group_array(json_array(facet,value_text)),'[]')
@@ -204,6 +204,7 @@ const columns = sql.raw(
     .map((column) => `i.${column}`)
     .join(","),
 );
+export const sourceItemFields = sql`${columns},${facets}`;
 
 function decodeFacets(body: string): ReadonlyMap<string, readonly string[]> {
   const values = new Map<string, string[]>();
@@ -217,7 +218,7 @@ function decodeFacets(body: string): ReadonlyMap<string, readonly string[]> {
   return values;
 }
 
-function decodeItem(row: FacetedRow): SourceItemView {
+export function decodeItem(row: FacetedRow): SourceItemView {
   return viewOf(decodeRow(row), decodeFacets(row.facets));
 }
 

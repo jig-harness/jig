@@ -1,0 +1,121 @@
+import { sql } from "drizzle-orm/sql";
+import type { Queries } from "./connection.ts";
+import {
+  type AgentRun,
+  agentRunFields,
+  agentRunFrom,
+  openedPullEffect,
+  openedPullNumber,
+  opensPullInRepo,
+  publicationBranch,
+} from "./publication.ts";
+import { parseStoredJson } from "./records.ts";
+import type { SourceItemRef } from "./source-model.ts";
+import { sourceItemOf, workIdOf } from "./work-id.ts";
+
+type Link = {
+  readonly peer: SourceItemRef;
+  readonly pullId: string;
+  readonly repoId: string;
+  readonly hostId?: string;
+  readonly agentRun?: AgentRun;
+};
+
+interface LinkRow {
+  readonly requested_id: string;
+  readonly work_id: string;
+  readonly pull_id: string | null;
+  readonly number: string | null;
+  readonly repo: string | null;
+  readonly host_id: string | null;
+  readonly branch_target: string | null;
+  readonly taken_p: string | null;
+  readonly taken_item: string | null;
+  readonly started: bigint | null;
+  readonly ended: bigint | null;
+  readonly model: string | null;
+}
+
+function pullIdOf(row: LinkRow): string | undefined {
+  if (row.pull_id !== null) return row.pull_id;
+  if (row.taken_p !== null && row.taken_item !== null)
+    return workIdOf({ partition: row.taken_p, item: row.taken_item });
+  if (!row.number || !/^[1-9]\d{0,14}$/.test(row.number)) return undefined;
+  const [, source, scope] = row.work_id.split(":");
+  const branch = row.branch_target
+    ? (parseStoredJson(row.branch_target) as readonly unknown[])
+    : undefined;
+  const forge = typeof branch?.[0] === "string" ? branch[0] : source;
+  const repository = typeof branch?.[1] === "string" ? branch[1] : scope;
+  return `pull:${forge}:${repository}:${row.number}`;
+}
+
+/** Managed edges in the same order as the single-item read. Match incoming
+ * publication against the requested pull's forge and repository as well as
+ * its number. The same number may exist in several repositories. */
+export function publicationLinks(db: Queries, workIds: readonly string[]) {
+  const requested = workIds.map((id) => [id, ...id.split(":")]);
+  const rows = db.all<LinkRow>(sql`WITH requested AS MATERIALIZED (
+      SELECT json_extract(value,'$[0]') AS id,json_extract(value,'$[1]') AS kind,
+        json_extract(value,'$[2]') AS forge,json_extract(value,'$[3]') AS repo,
+        json_extract(value,'$[4]') AS number FROM json_each(${JSON.stringify(requested)})
+    ), taken AS MATERIALIZED (
+      SELECT e.p,e.entity,e.binding,json_extract(e.body,'$.issue') AS issue,
+        json_extract(e.body,'$.repo') AS repo
+      FROM partition_head AS h CROSS JOIN event_record AS e
+      WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p AND e.family='pull-takeover'
+        AND e.revision=(SELECT MAX(n.revision) FROM event_record AS n
+          WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
+    ), requested_pulls AS MATERIALIZED (
+      SELECT * FROM requested WHERE kind='pull'
+    ), proven AS MATERIALIZED (
+      SELECT e.rowid AS effect_row,e.work_id,e.p,e.attempt_no,${openedPullNumber} AS number
+      FROM effect AS e WHERE ${openedPullEffect}
+    ), matching AS (
+      SELECT r.id,r.kind,e.effect_row
+      FROM proven AS e JOIN requested AS r ON r.id=e.work_id AND r.kind<>'pull'
+      UNION ALL
+      SELECT r.id,r.kind,e.effect_row
+      FROM proven AS e JOIN requested_pulls AS r ON r.number=e.number
+      WHERE ${opensPullInRepo(sql`r.forge`, sql`r.repo`)}
+    ), opened AS (
+      SELECT r.id AS requested_id,e.work_id,e.attempt_no,
+        CASE WHEN r.kind='pull' THEN r.id END AS pull_id,${openedPullNumber} AS number,
+        json_extract(e.target_body,'$.repo') AS repo,a.host_id,
+        CASE WHEN r.kind<>'pull' THEN ${publicationBranch} END AS branch_target,
+        (SELECT rowid FROM effect WHERE p=e.p AND work_id=e.work_id AND attempt_no=e.attempt_no
+          AND effect_kind='launch' AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
+          ORDER BY json_extract(evidence,'$.startedAtMs') DESC,consumed_ms DESC,reservation DESC LIMIT 1) AS launch
+      FROM matching AS r JOIN effect AS e ON e.rowid=r.effect_row JOIN attempt AS a
+        ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+    )
+    SELECT requested_id,opened.work_id AS work_id,pull_id,number,repo,host_id,branch_target,
+      NULL AS taken_p,NULL AS taken_item,${agentRunFields},0 AS taken_order,opened.attempt_no AS attempt_no
+    FROM opened LEFT JOIN effect ON effect.rowid=opened.launch
+    UNION ALL
+    SELECT r.id,t.issue,NULL,NULL,t.repo,NULL,NULL,t.p,t.entity,NULL,NULL,NULL,1,0
+    FROM taken AS t JOIN requested AS r ON
+      (r.kind<>'pull' AND r.id=t.binding) OR (r.kind='pull' AND
+        t.p='repo:' || json_array(r.forge,r.repo) AND t.entity=json_array('pull',CAST(r.number AS INTEGER)))
+    ORDER BY taken_order,taken_p,taken_item,work_id,attempt_no`);
+  const byWork = new Map<string, Link[]>();
+  for (const row of rows) {
+    const pullId = pullIdOf(row);
+    if (!pullId || !row.repo || !sourceItemOf(pullId)) continue;
+    const peer = sourceItemOf(
+      pullId === row.requested_id ? row.work_id : pullId,
+    );
+    if (!peer) continue;
+    const linked = byWork.get(row.requested_id) ?? [];
+    const agentRun = agentRunFrom(row);
+    linked.push({
+      peer,
+      pullId,
+      repoId: row.repo,
+      ...(row.host_id === null ? {} : { hostId: row.host_id }),
+      ...(agentRun ? { agentRun } : {}),
+    });
+    byWork.set(row.requested_id, linked);
+  }
+  return byWork;
+}

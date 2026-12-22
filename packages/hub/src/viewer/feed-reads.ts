@@ -142,7 +142,7 @@ export function feedReads({
     access: ViewerAccess,
     allowIcons: boolean,
     { signal, workRounds }: HubRequest,
-  ): Promise<void> {
+  ) {
     const { waitMs = 0 } = payload;
     if (waitMs === 0) return;
     let woken = Promise.withResolvers<void>();
@@ -160,17 +160,19 @@ export function feedReads({
       let since: Exclude<ReturnType<typeof feed.quietSince>, "can-wait">;
       while (!over.aborted && viewers.verifyAccess(access).ok) {
         woken = Promise.withResolvers<void>();
+        const inbox = feed.inboxForWake();
         const next = feed.quietSince(
           payload,
           { ...access, workRounds },
           since,
           allowIcons,
+          inbox,
         );
         if (next === "can-wait") {
           await clock.sleep(ROUND_BATCH_MS, over);
           return;
         }
-        if (!next) return;
+        if (!next) return inbox;
         since = next;
         await woken.promise;
       }
@@ -179,6 +181,7 @@ export function feedReads({
       unsubscribeIcons?.();
       over.removeEventListener("abort", wake);
     }
+    return undefined;
   }
 
   return {
@@ -230,7 +233,7 @@ export function feedReads({
         try {
           const message = request.message as ViewerChangesRequest;
           const { payload } = message;
-          await settled(payload, access, allowIcons, request);
+          const inbox = await settled(payload, access, allowIcons, request);
           const reader = await current(access, request.signal);
           const batch = viewerValue(
             feed.changes(
@@ -241,6 +244,7 @@ export function feedReads({
                 inboxReplaced: request.inboxReplaced,
               },
               allowIcons,
+              inbox,
             ),
           );
           const updates = rounds(request, reader, batch.updates);

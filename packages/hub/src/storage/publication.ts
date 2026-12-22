@@ -1,6 +1,6 @@
 // Scope: how far an attempt's result has come on its way to a pull request,
 // read from what its host reported and from the effects the Hub admitted.
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import {
   approvalGrantCurrent,
@@ -58,9 +58,9 @@ export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
 
 /** Matches `pr-open` effects whose offer targets `forge`/`repository`, whether
  * the opening issue lives on that forge or an external tracker such as Linear. */
-function opensPullInRepo(forge: string, repository: string) {
-  return sql`(e.work_id LIKE ${`issue:${forge}:${repository}:%`}
-    OR (e.work_id LIKE 'issue:%' AND e.work_id NOT LIKE ${`issue:${forge}:%`}
+export function opensPullInRepo(forge: string | SQL, repository: string | SQL) {
+  return sql`(e.work_id LIKE ('issue:' || ${forge} || ':' || ${repository} || ':%')
+    OR (e.work_id LIKE 'issue:%' AND e.work_id NOT LIKE ('issue:' || ${forge} || ':%')
       AND EXISTS (
         SELECT 1 FROM attempt_recovery AS r
         JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
@@ -129,6 +129,32 @@ export interface AgentRun {
   readonly model?: string;
 }
 
+export const agentRunFields = sql`json_extract(evidence,'$.startedAtMs') AS started,
+    json_extract(evidence,'$.appliedProof.exitedAtMs') AS ended,
+    json_extract(target_body,'$.model') AS model`;
+
+interface AgentRunRow {
+  readonly started: bigint | null;
+  readonly ended: bigint | null;
+  readonly model: string | null;
+}
+
+export function agentRunFrom({
+  started,
+  ended,
+  model,
+}: AgentRunRow): AgentRun | undefined {
+  return started === null
+    ? undefined
+    : {
+        startedAtMs: storedInteger(started, "agent start"),
+        ...(ended === null
+          ? {}
+          : { endedAtMs: storedInteger(ended, "agent end") }),
+        ...(model?.trim() ? { model } : {}),
+      };
+}
+
 /** When the agent of an attempt ran, as its host proved it. Undefined without
  * proof of its start: a grant or an admission is none. */
 export function agentRunOf(
@@ -136,28 +162,14 @@ export function agentRunOf(
   workId: string,
   attempt: number,
 ): AgentRun | undefined {
-  const row = first<{
-    started: bigint;
-    ended: bigint | null;
-    model: string | null;
-  }>(
+  const row = first<AgentRunRow>(
     db,
-    sql`SELECT json_extract(evidence,'$.startedAtMs') AS started,
-        json_extract(evidence,'$.appliedProof.exitedAtMs') AS ended,
-        json_extract(target_body,'$.model') AS model
+    sql`SELECT ${agentRunFields}
       FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
         AND effect_kind='launch' AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
       ORDER BY started DESC,consumed_ms DESC,reservation DESC LIMIT 1`,
   );
-  return (
-    row && {
-      startedAtMs: storedInteger(row.started, "agent start"),
-      ...(row.ended === null
-        ? {}
-        : { endedAtMs: storedInteger(row.ended, "agent end") }),
-      ...(row.model?.trim() ? { model: row.model } : {}),
-    }
-  );
+  return row && agentRunFrom(row);
 }
 
 /** Count each repair attempt whose host proved it started. */
@@ -176,6 +188,19 @@ export function startedRepairRounds(db: Queries, pullId: string) {
 
 const pullNumber = (recordId: string | null) =>
   recordId && /^[1-9]\d{0,14}$/.test(recordId) ? Number(recordId) : undefined;
+
+export const publicationBranch = sql`(SELECT json_extract(t.value,'$.id') FROM attempt_recovery AS r
+  JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+  JOIN json_each(o.payload,'$.targets') AS t
+  WHERE r.p=e.p AND r.work_id=e.work_id AND r.attempt_no=e.attempt_no
+    AND json_extract(t.value,'$.kind')='branch'
+    AND EXISTS (
+      SELECT 1 FROM partition_head AS ph
+      WHERE ph.p='repo:' || json_array(
+        json_extract(json_extract(t.value,'$.id'),'$[0]'),
+        json_extract(json_extract(t.value,'$.id'),'$[1]')
+      )
+    ) LIMIT 1)`;
 
 /** Undefined until the attempt has a result. */
 export function publicationOf(
@@ -330,18 +355,7 @@ function readOpenedPulls(
       branch_target: string | null;
     }>(
       sql`SELECT e.work_id,e.attempt_no,${openedPullNumber} AS number,json_extract(e.target_body,'$.repo') AS repo,a.host_id,
-          (SELECT json_extract(t.value,'$.id') FROM attempt_recovery AS r
-            JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
-            JOIN json_each(o.payload,'$.targets') AS t
-            WHERE r.p=e.p AND r.work_id=e.work_id AND r.attempt_no=e.attempt_no
-              AND json_extract(t.value,'$.kind')='branch'
-              AND EXISTS (
-                SELECT 1 FROM partition_head AS ph
-                WHERE ph.p='repo:' || json_array(
-                  json_extract(json_extract(t.value,'$.id'),'$[0]'),
-                  json_extract(json_extract(t.value,'$.id'),'$[1]')
-                )
-              ) LIMIT 1) AS branch_target
+          ${publicationBranch} AS branch_target
         FROM effect AS e JOIN attempt AS a
           ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
         WHERE ${openedPullEffect} AND ${sought} ORDER BY e.work_id,e.attempt_no`,
