@@ -16,6 +16,7 @@ import {
   WORKFLOWS_DIR,
 } from "./required-run-reads.ts";
 import {
+  afterRelease,
   describeSkipped,
   type ReleaseFloor,
   SKIPPED_RUN_PARK_KEY,
@@ -58,7 +59,7 @@ function waiting(reason: string): "wait" {
  */
 async function confirmSkipped(
   head: string,
-  { required, apps, floor }: SkippedRunInput,
+  { required, apps, floor, beforePush }: SkippedRunInput,
 ): Promise<string[] | "wait"> {
   const evidence = await readHeadEvidence(head);
   if (!evidence.ok) return waiting(evidence.reason);
@@ -67,7 +68,13 @@ async function confirmSkipped(
     return waiting(
       "a workflow run on the head has not finished and may report it",
     );
-  if (requiredFailedOnHead(runs, statuses, required, head, apps))
+  // A held failure can justify replacing the head, but cannot veto the
+  // final-CI stop. Only post-release check runs are evidence of final CI.
+  const failureRuns =
+    !beforePush && floor !== undefined
+      ? runs.filter((run) => afterRelease(run, floor))
+      : runs;
+  if (requiredFailedOnHead(failureRuns, statuses, required, head, apps))
     return waiting("a required check failed there, which a repair answers");
   const eventOf = ({ suiteId }: SkippedOnlyCheck): string | null =>
     suiteId === null

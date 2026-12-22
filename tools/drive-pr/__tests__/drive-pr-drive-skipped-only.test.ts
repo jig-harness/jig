@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -109,6 +109,53 @@ describe("the final-CI wait after a release whose runs are all skips", () => {
     expect(r.stderr).toContain("parking skipped-required-run");
   }, 120_000);
 
+  it("names the release event even when the held check was red", async () => {
+    const r = await driveReleased("completed", (dir) => {
+      const { check_runs: runs } = JSON.parse(
+        readFileSync(join(dir, "check-runs.json"), "utf8"),
+      ) as { check_runs: Array<{ name: string; id: number }> };
+      writeFileSync(
+        join(dir, "check-runs-after-release.json"),
+        JSON.stringify({
+          check_runs: [
+            ...runs.map((run) => ({
+              ...run,
+              id: run.id + 20_000,
+              check_suite: { id: 77_777 },
+            })),
+            ...runs
+              .filter((run) => run.name === "tests")
+              .map((run) => ({
+                ...run,
+                conclusion: "failure",
+                started_at: "2026-09-10T09:59:30Z",
+              })),
+          ],
+        }),
+      );
+      writeFileSync(
+        join(dir, "workflow-runs.json"),
+        JSON.stringify({
+          workflow_runs: [
+            {
+              id: 900,
+              workflow_id: 9,
+              status: "completed",
+              conclusion: "success",
+              check_suite_id: 77_777,
+              created_at: STARTED,
+              event: "pull_request",
+            },
+          ],
+        }),
+      );
+    });
+    expectSpawnExit({ ...r, stdout: "" }, 8);
+    expect(r.stderr).toMatch(
+      /'tests' \(skipped check run \d+, event: pull_request\)/,
+    );
+  }, 120_000);
+
   it("does not stop under it while a newer run of the check is queued", async () => {
     const r = await driveReleased("queued");
     expect(r.stderr).toContain("CI hold label removed");
@@ -134,6 +181,8 @@ describe("the final-CI wait after a release whose runs are all skips", () => {
       ),
     );
     expect(r.stderr).toContain("a workflow run on the head has not finished");
+    expectSpawnExit({ ...r, stdout: "" }, 4);
+    expect(r.stderr).toContain("FINAL_CI_WITNESS_MISSING");
     expect(r.stderr).not.toContain("parking skipped-required-run");
   }, 120_000);
 });

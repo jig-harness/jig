@@ -469,8 +469,10 @@ verdict reads, the drive parks `missing-required-run` with a fresh-push
 recovery command. It stops with [`HITL_PARKED`](../../../protocol/drive-exits.md).
 After the hold's release, a required check whose runs since the release are
 all completed skips parks `skipped-required-run` the same way, once every
-workflow run on the head finished and unless a required check failed there, by
-a check run or a commit status; a read that fails keeps the wait.
+workflow run on the head finished. A failed post-release required check run
+or a failed required commit status keeps the existing repair path. The
+existing witness deadline still bounds the wait while a workflow runs or a
+read fails.
 A required check whose fresh run completed `skipped` is *passing* to the
 aggregate verdict and *no witness at all* to the exact-head check, and nothing
 later turns a skipped run into a successful one. The drive reports [`NOT_SETTLED`](../../../protocol/drive-exits.md) there

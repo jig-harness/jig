@@ -54,7 +54,7 @@ export interface ReleaseFloor {
 const isCompletedSkip = (run: CheckRunLite): boolean =>
   run.status === "completed" && run.conclusion === "skipped";
 
-function afterRelease(run: CheckRunLite, floor: ReleaseFloor): boolean {
+export function afterRelease(run: CheckRunLite, floor: ReleaseFloor): boolean {
   if (run.id <= floor.watermark) return false;
   if (run.startedAt === null) return true;
   const started = parseMs(run.startedAt);
