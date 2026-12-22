@@ -63,7 +63,7 @@ const takeovers = ({ hub }: On) => {
     .map(({ body }) => JSON.parse(body) as { issue: string });
 };
 
-test("a pull request that nobody handed over is left alone", async () => {
+test("a pull request that nobody handed over is left alone, and its issue waits for it", async () => {
   await using on = await openTakeover();
   await on.seedIssue();
   // A webhook or a scan reads it, and its check is red.
@@ -71,6 +71,31 @@ test("a pull request that nobody handed over is left alone", async () => {
   expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
   expect(on.rounds()).toEqual([]);
   expect(on.followups()).toEqual([]);
+  // It says it closes the issue, so a second worker would do the work twice.
+  await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
+  const reread = async (more: Record<string, unknown>) => {
+    on.scratch.advance(1_000);
+    on.reads.answer("JigPull", () => pullAnswer({ ...CLOSES, ...more }));
+    expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  };
+  await reread({ isDraft: true });
+  await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
+  // Once it is closed without a merge, the issue can start again.
+  await reread({ state: "CLOSED" });
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+});
+
+test("a pull request that closes another issue leaves this one free", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", () =>
+    pullAnswer({
+      closingIssuesReferences: list([
+        { number: 13, repository: { databaseId: REPO_ID } },
+      ]),
+    }),
+  );
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
   expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
 });
 

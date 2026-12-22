@@ -60,6 +60,8 @@ export type StorageRefusal =
   | "work-held"
   | "already-offered"
   | "already-published"
+  /** A pull request that its forge says closes the issue may still land. */
+  | "pull-open"
   | "attempts-exhausted"
   | "already-claimed"
   | "lease-unavailable"
