@@ -9,7 +9,10 @@ import {
   startPickups,
 } from "../../packages/hub/src/program/pickups.ts";
 import { notifyWork } from "../../packages/hub/src/intake/drain.ts";
-import { issueTarget } from "../../packages/hub/src/intake/index.ts";
+import {
+  issueTarget,
+  type ScopeAnswer,
+} from "../../packages/hub/src/intake/index.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import {
   claim,
@@ -22,6 +25,7 @@ import {
   WORK_ID,
 } from "./hub-offers-fixture.ts";
 import { issueAnswer, list, outage } from "./hub-read-fixture.ts";
+import { eventually } from "./dispatcher-host-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 
 const LABEL = "pickup";
@@ -419,6 +423,142 @@ test("an unread base and an unverified binding are asked for again", async () =>
     expect(await unbound.evaluate(signal)).toBe(again);
     expect(pickups.reasons(12)).toEqual(["not-enrolled"]);
   }
+});
+
+test("a slow registry does not hold the pickups of repositories whose bindings answered", async () => {
+  await using testHub = await openPickups();
+  const options = testHub.options();
+  const [first] = options.source.repositories;
+  if (!first) throw new HubFixtureError("the repository is missing");
+  const second = { ...first, name: "Second", repositoryId: "1002" };
+  const firstName = "example-owner/sample";
+  const secondName = "example-owner/second";
+  await testHub.change(12);
+  const seed = testHub.stored(12);
+  const candidates = [
+    [first, 12],
+    [second, 12],
+  ] as const;
+  const offered: string[] = [];
+  const storage: typeof options.storage = {
+    ...options.storage,
+    enrollments: () =>
+      options.storage.enrollments().map((host) => ({
+        ...host,
+        scope: { ...host.scope, repositories: [firstName, secondName] },
+      })),
+    pickupWork: (query) => ({
+      ...options.storage.pickupWork(query),
+      issues: candidates.map(([repo, number]) => {
+        const item = issueTarget(repo.repositoryId, String(number));
+        return {
+          ...seed,
+          workId: query.workIdOf(item),
+          current: true,
+          item: { ...seed.item, item },
+        };
+      }),
+    }),
+    offerWork: async ({ repo, offered: target }) => {
+      if (target.targetKind !== "pickup")
+        throw new HubFixtureError("expected a pickup");
+      offered.push(`${repo}#${target.itemId}`);
+      return { ok: true, changed: true };
+    },
+    keepPickups: async () => ({ ok: true, changed: false }),
+  };
+  const { evaluate } = createPickups({
+    ...options,
+    bindingWaitMs: 1,
+    storage,
+    source: {
+      ...options.source,
+      repositories: [first, second],
+      scope: {
+        ...options.source.scope,
+        check: (subject) =>
+          subject.kind === "repository" &&
+          subject.repoId === second.repositoryId
+            ? new Promise<never>(() => undefined)
+            : Promise.resolve({ kind: "served", authorityGeneration: 1 }),
+      },
+      reader: {
+        ...options.source.reader,
+        base: () => options.source.reader.base(first),
+      },
+    },
+  });
+  const evaluation = evaluate(signal);
+  await eventually(
+    "the fast repository's pickup",
+    () => offered.length > 0,
+    500,
+  );
+  await evaluation;
+  expect(offered).toEqual([`${firstName}#12`]);
+});
+
+/** A Hub with one marked issue whose binding check answers when a test says so. */
+async function openHeldCheck() {
+  const pickups = await openPickups();
+  await pickups.change(12);
+  const checks: {
+    readonly signal: AbortSignal | undefined;
+    readonly answer: (answer: ScopeAnswer) => void;
+  }[] = [];
+  const options = pickups.options();
+  const { evaluate } = createPickups({
+    ...options,
+    bindingWaitMs: 1,
+    source: {
+      ...options.source,
+      scope: {
+        check: (_subject, _priority, stop) => {
+          const { promise, resolve } = Promise.withResolvers<ScopeAnswer>();
+          checks.push({ signal: stop, answer: resolve });
+          return promise;
+        },
+      },
+    },
+  });
+  return { ...pickups, checks, evaluate: () => evaluate(signal) };
+}
+
+test("a binding check that outlasts its evaluation serves a later one", async () => {
+  await using pickups = await openHeldCheck();
+  const { checks, scratch } = pickups;
+  expect(await pickups.evaluate()).toBe(scratch.clock.now() + 1);
+  expect(await pickups.offered()).toEqual([]);
+
+  checks[0]?.answer({ kind: "served", authorityGeneration: 1 });
+  scratch.advance(59_999);
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([WORK_ID]);
+  expect(checks).toHaveLength(1);
+
+  // An answer is used once, so the next evaluation asks again.
+  await pickups.evaluate();
+  expect(checks).toHaveLength(2);
+});
+
+test("a stalled binding check is waited on by each evaluation and replaced after a minute", async () => {
+  await using pickups = await openHeldCheck();
+  const { checks, scratch } = pickups;
+  for (let round = 0; round < 3; round += 1) await pickups.evaluate();
+  expect(checks).toHaveLength(1);
+  expect(checks[0]?.signal?.aborted).toBe(false);
+
+  scratch.advance(60_000);
+  await pickups.evaluate();
+  expect(checks).toHaveLength(2);
+  expect(checks[0]?.signal?.aborted).toBe(true);
+  expect(checks[1]?.signal?.aborted).toBe(false);
+
+  // What the replaced check says late counts for nothing.
+  checks[0]?.answer({ kind: "served", authorityGeneration: 1 });
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+  expect(checks).toHaveLength(2);
 });
 
 test("an issue that loses its label keeps no record", async () => {
