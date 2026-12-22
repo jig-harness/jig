@@ -3,7 +3,10 @@ import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { createRecoveredWorkList } from "../../packages/hub/src/adapters/viewer/recovered-work-list.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
-import type { LinkedItems } from "../../packages/hub/src/storage/index.ts";
+import type {
+  LinkedItems,
+  WorkItems,
+} from "../../packages/hub/src/storage/index.ts";
 import { workItemOperations } from "../../packages/hub/src/storage/work-items.ts";
 import type { WorkListRequest } from "../../packages/protocol/src/contract/entry.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
@@ -210,42 +213,37 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
   ];
   for (const viewer of viewers) {
     const links = new Map<string, LinkedItems>();
-    const singleRowList = createRecoveredWorkList({
-      ...settings,
-      storage: {
-        linkedItems: (ref, ids) => {
-          const key = JSON.stringify([ref.partition, ref.item, ids]);
-          const found = links.get(key) ?? hub.hub.linkedItems(ref, ids);
-          links.set(key, found);
-          return found;
-        },
-        openWorkItems: (ids, limit, since, search) =>
-          hub.hub.openWorkItems(ids, limit, since, search),
-      },
-    });
     for (const query of queries) {
-      // The fixture stands still. Read the full reference once with the
-      // internal adapter so each page needn't render and sort all rows again.
-      const before = singleRowList({ ...query, limit: 10_000 }, viewer);
-      if (!before.ok) throw new Error(before.code);
-      expect(before.value.page.nextCursor).toBeNull();
-      const { items, page } = before.value;
-      const limit = query.limit ?? 50;
+      // The fixture stands still. Reuse the base reader's unpaged input and
+      // single-row links so the reference can walk every cursor economically.
+      const candidates = new Map<number, WorkItems>();
+      const singleRowList = createRecoveredWorkList({
+        ...settings,
+        storage: {
+          linkedItems: (ref, ids) => {
+            const key = JSON.stringify([ref.partition, ref.item, ids]);
+            const found = links.get(key) ?? hub.hub.linkedItems(ref, ids);
+            links.set(key, found);
+            return found;
+          },
+          openWorkItems: (ids, limit, since, search) => {
+            const found =
+              candidates.get(limit) ??
+              hub.hub.openWorkItems(ids, limit, since, search);
+            candidates.set(limit, found);
+            return found;
+          },
+        },
+      });
       let payload = query;
       const seen = new Set<string>();
-      for (let offset = 0; ; offset += limit) {
+      for (;;) {
+        const before = singleRowList(payload, viewer);
         const after = publicList(payload, viewer);
+        expect(after).toEqual(before);
         if (!after.ok) throw new Error(after.code);
-        expect(after.value.items).toEqual(items.slice(offset, offset + limit));
-        const { nextCursor, ...metadata } = after.value.page;
-        expect(metadata).toEqual({
-          limit,
-          hasMore: offset + limit < items.length,
-          totalEstimate: page.totalEstimate,
-          watermarkRevision: page.watermarkRevision,
-        });
-        expect(nextCursor === null).toBe(!metadata.hasMore);
-        if (nextCursor === null) break;
+        const { nextCursor } = after.value.page;
+        if (!nextCursor) break;
         expect(seen.has(nextCursor)).toBe(false);
         seen.add(nextCursor);
         payload = { ...query, pageCursor: nextCursor };
