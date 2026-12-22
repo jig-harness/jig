@@ -2,6 +2,7 @@
 // and its request are recorded by the same recovered writer.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { holdsWork } from "./lapse.ts";
+import { linkedPullOpen } from "./linked-pulls.ts";
 import { madeEffect, managedPulls } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
@@ -170,6 +171,7 @@ export function grantRetrySlot(
   if (source?.held) return refuse("work-held");
   const publication = retryPublicationObstacle(tx, workId);
   if (publication) return refuse(publication.code);
+  if (linkedPullOpen(tx, workId)) return refuse("pull-open");
   if (attempt.remaining !== 0n) return refuse("retry-slot-available");
   tx.run(
     sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,

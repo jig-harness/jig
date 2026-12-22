@@ -56,6 +56,11 @@ function failure(code: StorageRefusal): ViewerFailure {
         "budget-exhausted",
         "A prior attempt's pull request is open, merged, or its state is unknown.",
       );
+    case "pull-open":
+      return refuse(
+        "budget-exhausted",
+        "A pull request that says it closes the issue is open, or its state is unknown.",
+      );
     case "retry-issue-closed":
       return refuse("budget-exhausted", "The issue is closed.");
     case "retry-no-attempt":

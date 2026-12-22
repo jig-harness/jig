@@ -14,6 +14,7 @@ import type {
   IntakeInventorySubmitRequest,
   TrackerObservedRequest,
 } from "@jig/protocol/contract";
+import { type PollClock, systemPollClock } from "./clock.ts";
 
 export type ObservationRequest =
   | CiObservedRequest
@@ -232,38 +233,44 @@ export async function sendRequest(
   request: IntakeRequest,
   send: IntakeTransport,
   deadline: AbortSignal,
+  clock: PollClock = systemPollClock,
 ): Promise<IntakeReply> {
   const timeoutMs = request.kind.startsWith("intake.inventory.")
     ? 10_000
     : 5_000;
-  const signal = AbortSignal.any([deadline, AbortSignal.timeout(timeoutMs)]);
-  const client = createClient(
-    integration,
-    peer,
-    async (wire) => {
-      const answer = await send(wire, signal);
-      if (Buffer.byteLength(answer) > 256 * kibibyte)
-        throw badReply("The reply body exceeds 256 KiB");
-      return answer;
-    },
-    endpoint,
-  );
-  const reply = await bounded(signal, "hub-send", () =>
-    client.call(request.kind, request),
-  );
-  if (!reply.ok) throw badReply(reply.reason);
-  const message = reply.message;
-  if (message.kind === "error") {
-    if (message.replyTo !== undefined && message.replyTo !== request.id)
-      throw badReply("The refusal does not match the request");
-    const { code, reason } = message.payload;
-    const batchCode = batchRefusalCodes.find((known) => known === code);
-    if (batchCode && message.replyTo === request.id)
-      throw new BatchRefused(batchCode, reason);
-    throw new PollStopped(code, { operation: "hub-refusal", cause: reason });
+  const requestTimeout = clock.timeout(timeoutMs);
+  const signal = AbortSignal.any([deadline, requestTimeout.signal]);
+  try {
+    const client = createClient(
+      integration,
+      peer,
+      async (wire) => {
+        const answer = await send(wire, signal);
+        if (Buffer.byteLength(answer) > 256 * kibibyte)
+          throw badReply("The reply body exceeds 256 KiB");
+        return answer;
+      },
+      endpoint,
+    );
+    const reply = await bounded(signal, "hub-send", () =>
+      client.call(request.kind, request),
+    );
+    if (!reply.ok) throw badReply(reply.reason);
+    const message = reply.message;
+    if (message.kind === "error") {
+      if (message.replyTo !== undefined && message.replyTo !== request.id)
+        throw badReply("The refusal does not match the request");
+      const { code, reason } = message.payload;
+      const batchCode = batchRefusalCodes.find((known) => known === code);
+      if (batchCode && message.replyTo === request.id)
+        throw new BatchRefused(batchCode, reason);
+      throw new PollStopped(code, { operation: "hub-refusal", cause: reason });
+    }
+    if (message.replyTo !== request.id)
+      throw badReply("The acknowledgement does not match the request");
+    checkObservationReceipt(request, message);
+    return message;
+  } finally {
+    requestTimeout.clear();
   }
-  if (message.replyTo !== request.id)
-    throw badReply("The acknowledgement does not match the request");
-  checkObservationReceipt(request, message);
-  return message;
 }
