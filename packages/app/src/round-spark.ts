@@ -35,6 +35,41 @@ function label({ count, newComments, openComments }: Rounds): string {
   return `${which}: ${byRound.join(", ")}`;
 }
 
+function appendSparkRound(
+  chart: SVGSVGElement,
+  x: number,
+  width: number,
+  count: number,
+  open: Count | undefined,
+  peak: number,
+): void {
+  const height = Math.max(1, (count * 22) / peak);
+  const openHeight =
+    typeof open === "number" && count > 0
+      ? (height * Math.min(count, open)) / count
+      : 0;
+  const rect = (bottom: number, size: number, kind: string) =>
+    svg("rect", {
+      x,
+      y: bottom - size,
+      width,
+      height: size,
+      class: `round-bar${kind}`,
+    });
+  if (height > openHeight) {
+    const kind = !count
+      ? " zero"
+      : typeof open === "number"
+        ? ""
+        : " round-bar-unknown";
+    chart.append(rect(23, height - openHeight, kind));
+  }
+  if (openHeight > 0)
+    chart.append(
+      rect(23 - (height - openHeight), openHeight, " round-bar-open"),
+    );
+}
+
 function spark(rounds: Rounds): SVGSVGElement {
   const { newComments, openComments } = rounds;
   const unit = 99 / Math.max(SLOTS, newComments.length);
@@ -48,35 +83,16 @@ function spark(rounds: Rounds): SVGSVGElement {
     "aria-label": label(rounds),
     class: "round-spark",
   });
-  for (const [index, count] of newComments.entries()) {
-    if (typeof count !== "number") continue;
-    const height = Math.max(1, (count * 22) / peak);
-    const open = openComments?.[index];
-    const openHeight =
-      typeof open === "number" && count > 0
-        ? (height * Math.min(count, open)) / count
-        : 0;
-    const rect = (bottom: number, size: number, kind: string) =>
-      svg("rect", {
-        x: index * unit,
-        y: bottom - size,
-        width: unit * 0.72,
-        height: size,
-        class: `round-bar${kind}`,
-      });
-    if (height > openHeight) {
-      const kind = !count
-        ? " zero"
-        : typeof open === "number"
-          ? ""
-          : " round-bar-unknown";
-      chart.append(rect(23, height - openHeight, kind));
-    }
-    if (openHeight > 0)
-      chart.append(
-        rect(23 - (height - openHeight), openHeight, " round-bar-open"),
+  for (const [index, count] of newComments.entries())
+    if (typeof count === "number")
+      appendSparkRound(
+        chart,
+        index * unit,
+        unit * 0.72,
+        count,
+        openComments?.[index],
+        peak,
       );
-  }
   if (chart.querySelector(".round-bar-unknown"))
     chart.setAttribute(
       "aria-description",
