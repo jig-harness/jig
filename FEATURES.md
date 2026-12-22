@@ -15,8 +15,11 @@ work by itself, on one machine or many
 ([what that takes](#a-line-that-runs-with-nobody-at-the-keyboard)).
 
 Everything here keeps a person on the decisions that matter: the intent, the
-merge, promotion to production and any change agents propose to their own
-rules ([FACTORY.md](FACTORY.md#what-stays-with-a-person)).
+merge by default, promotion to production and any change agents propose to
+their own rules ([FACTORY.md](FACTORY.md#what-stays-with-a-person)). In
+release v0.442.6, a repository may opt in to
+[delegated merge](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/CONFIGURATION.md#delegated-merge)
+for an eligible change at its certified commit.
 
 Each section below opens with the problem it solves, as a team would say it.
 It ends with the skills that run it, the modules that state the practice,
@@ -70,10 +73,11 @@ outcome: a fix, or a reply that says why not. A round also settles a stopped
 merge or rebase so both sides' intent survives. When continuous integration
 ([CI](GLOSSARY.md)) turns red, the drive runs a repair round of its own,
 within a budget. The drive stops in one named end state, such as converged,
-waiting on a person or conflicting. A person merges. Outside a drive, an
-agent fixes a failed CI run from its log. After the merge, an agent settles
-what the merge still owes, from the tracker item to the release, with the
-evidence for each.
+waiting on a person or conflicting. A person merges by default. In release
+v0.442.6, an approved opt-in policy lets Jig merge an eligible certified
+commit. Outside a drive, an agent fixes a failed CI run from its log. After
+the merge, an agent settles what the merge still owes, from the tracker item
+to the release, with the evidence for each.
 
 A drive survives its driver. Its state lives in a
 [drive ledger](GLOSSARY.md) on the pull request, so a drive started on one
@@ -98,8 +102,8 @@ restarts the drive.
   [`followup`](plugin/skills/followup/README.md)
 - **Practice:** [M7](modules/M7-pr-lifecycle-review/),
   [M9](modules/M9-tasks-memory/)
-- **On the roadmap:** a converged drive arming the merge it certified
-  (roadmap item 9); the drive's CI-repair round running `fix-ci` (Later)
+- **On the roadmap:** hardening opt-in delegated merge (roadmap item 9); the
+  drive's CI-repair round running `fix-ci` (Later)
 
 ## A line that runs with nobody at the keyboard
 
