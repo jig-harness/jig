@@ -97,7 +97,10 @@ export async function openOffers({
   takeOverAuthors,
   dashboardApprovalHosts,
   forgeId = FORGE,
+  relay,
 }: {
+  /** The dashboard's files, where a test opens the page. */
+  relay?: NonNullable<Parameters<typeof openHub>[2]>["relay"];
   /** The hosts whose agents are known not to reach the dashboard. */
   dashboardApprovalHosts?: readonly string[];
   /** The forge of the repository, where a test needs GitHub's own name. */
@@ -124,6 +127,7 @@ export async function openOffers({
   const hub = await openHub(scratch, INSTANCE_ID, {
     ...(recovery ? { recovery } : {}),
     ...(rollout ? { rollout } : {}),
+    ...(relay ? { relay } : {}),
     ...(dashboardApprovalHosts ? { dashboardApprovalHosts } : {}),
     withoutDeclines,
     pickupLabels: ["ready"],

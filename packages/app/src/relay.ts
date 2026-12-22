@@ -31,6 +31,7 @@ import { PushSettings } from "./push-settings.ts";
 import { QueueView } from "./queue-view.ts";
 import { ReadyBadge } from "./ready-badge.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
+import { SentAnswers } from "./sent-answers.ts";
 import { ViewStore } from "./view-store.ts";
 import { indexedRecords } from "./view-store-idb.ts";
 import { destinations } from "./shortcuts.ts";
@@ -137,6 +138,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     locks: navigator.locks,
   });
   const writes = new PersonalWrites(viewer, vault);
+  const answers = new SentAnswers(viewer);
   const visits = new PushVisits(viewer);
   let push: PushSettings | undefined;
   const endDevice = async () => {
@@ -272,7 +274,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       action.append(queue.action);
       grid.replaceChildren(queue.root);
     } else if (route.section === "inbox") {
-      const view = new InboxView(state, writes, viewer);
+      const view = new InboxView(state, writes, viewer, answers);
       refresh = () => view.update(state, route.workId, opensFirst());
       content = view;
       grid.replaceChildren(view.root, view.detail);
@@ -324,7 +326,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   function decisions() {
     if (state.kept) return { open: 0, total: 0, at: relayHref("inbox") };
     const open = [...(state.view?.inbox.values() ?? [])].filter(
-      (item) => !writes.answered(item),
+      (item) => !writes.answered(item) && !answers.settled(item),
     ).length;
     const others = unasked(state.view);
     return {
@@ -499,6 +501,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   rebuild();
   const unsubscribeVault = vault.subscribe(() => paint());
   const unsubscribeWrites = writes.subscribe(() => paint());
+  const unsubscribeAnswers = answers.subscribe(() => paint());
   const unsubscribe = viewer.subscribe((next) => {
     const prior = state;
     state = next;
@@ -636,6 +639,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     unsubscribe();
     unsubscribeVault();
     unsubscribeWrites();
+    unsubscribeAnswers();
     vault.close();
     badge.dispose();
     word.dispose();

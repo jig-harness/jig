@@ -124,7 +124,7 @@ test("work that waits for a person without a question is named, with the way to 
     "Recent outcomes · 0",
   ]);
   expect(said(view.root, "section:first-child p")).toEqual([
-    "Not covered yet. This Hub does not collect agent questions yet, so open questions are not shown here.",
+    "Not covered yet. This Hub has sent no agent’s question to this page. It does so only once whoever runs it lets agents ask.",
     "“Draft the export guide” waits for a person, and the Hub sends no question for it. Open it in Work",
   ]);
   expect(
@@ -581,7 +581,7 @@ test("switching scope resets question-coverage latch so empty inbox does not cla
   show();
   expect(said(view.root, "h2")[0]).toBe("Needs your answer");
   expect(said(view.root, "section:first-child p")).toEqual([
-    "Not covered yet. This Hub does not collect agent questions yet, so open questions are not shown here.",
+    "Not covered yet. This Hub has sent no agent’s question to this page. It does so only once whoever runs it lets agents ask.",
   ]);
   view.dispose();
 });

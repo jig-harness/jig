@@ -250,7 +250,7 @@ test("a row in another release's shape is refused", async () => {
 
 test("a list too old, past its grant, or from a clock set back is not shown", () => {
   const head: KeptHead = {
-    format: 2,
+    format: 3,
     gen: "g",
     writer: "p",
     signIn: "",

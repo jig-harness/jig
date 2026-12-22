@@ -140,7 +140,7 @@ export async function inbox(
       asked.push(kind);
       sent.push([kind, payload]);
       await reply;
-      return { requestId: "req-1", state: "recorded" };
+      return { requestId: "req-1", state: "recorded", recordedAtMs: NOW };
     },
     merge: async (workId: string) => {
       asked.push(`merge.show ${workId}`);
@@ -183,5 +183,16 @@ export async function inbox(
     reply = promise;
     return (fault) => (fault ? reject(fault) : resolve());
   };
-  return { view, set, press, asked, sent, status, merges, holdReply, revise };
+  return {
+    view,
+    set,
+    press,
+    asked,
+    sent,
+    status,
+    merges,
+    holdReply,
+    revise,
+    github: fixture.github,
+  };
 }

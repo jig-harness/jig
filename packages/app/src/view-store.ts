@@ -77,8 +77,10 @@ export interface KeptRecords {
   exclusive<T>(task: () => Promise<T>): Promise<T>;
 }
 
-/** Bump when what a head or row means changes; the contract checks the rest. */
-const KEPT_FORMAT = 2;
+/** Bump when what a head or row means changes; the contract checks the rest.
+ * 3: the Hub sends agents' questions. A cursor from before counts them as sent,
+ * so a list kept then is read anew once. */
+const KEPT_FORMAT = 3;
 /** Rows one write step carries. */
 const CHUNK = 250;
 /** Changes one step applies in place; more are written as a new generation. */
