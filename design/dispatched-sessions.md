@@ -293,9 +293,13 @@ Windows) or `runtime: orca` only to override it:
 ```yaml
 # runtime: process  # omit to inherit the platform default (process on Linux and macOS; orca elsewhere); set process on x64 Windows or orca for Orca workspaces
 process:
-  path: /home/me/.local/bin:/usr/local/bin:/usr/bin:/bin   # the runs' PATH
   env_keep: []      # further variables a run keeps, by name
 ```
+
+`process.path` is optional and takes the platform's own `PATH` syntax:
+colon-separated absolute directories on Linux and macOS, and semicolon-separated
+directories rooted at a drive or a network share on Windows. Omitting it
+inherits the caller's `PATH`.
 
 A repository cannot set either, and an environment variable cannot
 override them, as for every field of that file. The tick builds the runtime
