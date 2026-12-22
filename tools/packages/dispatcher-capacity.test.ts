@@ -714,7 +714,7 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
     );
 
     test(
-      "a limit reached at work spends that attempt, and the next one runs on the other runner",
+      "a budget refusal keeps the pickup's try and the next launch uses the other runner",
       async () => {
         await using world = await openExecutionHost(suite, "budget");
         both(world, {
@@ -725,6 +725,7 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         await offer(world, [21]);
         await loop.event("runner-skipped");
         await loop.event("released");
+        expect(query(world, "SELECT remaining FROM work_order")).toEqual([[3]]);
         expect(orders(world)).toMatchObject([
           { attempt: 1, execution: { model: "gpt-6.2-sol", effort: "high" } },
         ]);

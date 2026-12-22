@@ -1,5 +1,6 @@
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
+import { linkedPullOpen } from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
@@ -229,6 +230,7 @@ function obstacle(
     )
       return refuse("already-published");
   }
+  if (linkedPullOpen(tx, workId)) return refuse("pull-open");
   if (
     first(
       tx,
@@ -403,7 +405,8 @@ const waitingDispatch = sql`o.evaluation=w.evaluation
     ), 0))`;
 
 // A question ended the attempt of an explicit dispatch, and nothing holds the
-// work for it any more. The next offer is read afresh, for another attempt.
+// work for it any more. `reofferDispatch` finds this offer stale, so its caller
+// renews the dispatch from a fresh read of the issue.
 const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
   AND json_type(o.payload,'$.automatic') IS NULL
   AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL

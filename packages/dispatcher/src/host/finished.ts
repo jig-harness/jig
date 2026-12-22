@@ -1,10 +1,14 @@
 // Scope: the outcome and remaining lease an execution hands to its publisher.
+import { mkdirSync, renameSync } from "node:fs";
+import { join } from "node:path";
 import type { WorkResultRequest } from "@jig/protocol/contract";
+import type { HostPorts } from "./attempt.ts";
 import type { Answer, Order } from "./harness.ts";
-import type { Grant, HostHub } from "./hub.ts";
+import type { Grant, HostHub, ReleaseReason } from "./hub.ts";
 import type { KeptLease } from "./lease.ts";
 import type { Offer } from "./slot.ts";
-import type { Measured } from "./usage.ts";
+import { type Measured, measuredIn } from "./usage.ts";
+import { OUTPUT } from "./workspace.ts";
 
 /** A finished attempt whose lease is still held. */
 export interface Finished {
@@ -45,4 +49,46 @@ export function executionDetails(
       ...(hub.acceptsExecutionPlace() ? { place: "process" as const } : {}),
     },
   };
+}
+
+/** Hand the answer to publication, or release a pickup whose account refused it. */
+export async function finishExecution(
+  ports: Pick<HostPorts, "config" | "finish" | "outlives">,
+  result: Pick<
+    Finished,
+    "offer" | "grant" | "answer" | "signal" | "executionMeta"
+  >,
+  lease: KeptLease,
+  undoClaim: ((signal: AbortSignal) => Promise<void>) | undefined,
+): Promise<ReleaseReason | undefined> {
+  const { offer, grant, answer, signal } = result;
+  const { config } = ports;
+  if (
+    offer.target.targetKind === "pickup" &&
+    answer.kind === "refused" &&
+    answer.code === "budget-exhausted"
+  ) {
+    await undoClaim?.(signal);
+    return "runner-budget-exhausted";
+  }
+  const root = join(config.attempts, grant.leaseId);
+  const measured = measuredIn(root, grant);
+  const files = join(config.unpublished, grant.leaseId);
+  // Keep a proposal where it can outlive the attempt's directory.
+  if (answer.kind === "proposed") {
+    mkdirSync(config.unpublished, { recursive: true, mode: 0o700 });
+    renameSync(join(root, OUTPUT), files);
+  }
+  if (!signal.aborted)
+    await ports.finish({
+      ...result,
+      measured,
+      files,
+      obstacle: lease.obstacle,
+      recheck: lease.renewNow,
+      leaseWake: lease.wakeSignal,
+    });
+  if (!signal.aborted) return "completed";
+  if (signal.reason !== "host-shutdown") return "stopped";
+  return ports.outlives?.({ offer, grant }) ? undefined : "host-shutdown";
 }

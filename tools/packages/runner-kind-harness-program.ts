@@ -161,6 +161,7 @@ function handleOrder(
       attempt: payload.attempt,
       code: String(refusal.code ?? "dependency-unavailable"),
       reason: String(refusal.reason ?? "Stand-in refused"),
+      resetsAtMs: refusal.resetsAtMs,
     },
   });
 }
