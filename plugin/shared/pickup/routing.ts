@@ -471,10 +471,10 @@ export function parseRoutingModels(
 }
 
 /**
- * The model `tier` runs on for `runtime` at `stage`, with the field that
- * named it (`modelCell`), from a parsed overlay, every default applied and
- * every check made; `undefined` for a runtime with no row. Throws, naming
- * the field, as `parseRouting` does.
+ * The model `tier` runs on for `runtime` at `stage`, with its diagnostic
+ * field and source (`modelCell`), from a parsed overlay, every default
+ * applied and every check made; `undefined` for a runtime with no row.
+ * Throws, naming the field, as `parseRouting` does.
  */
 export function routingModelCell(
   overlay: Record<string, unknown>,
@@ -522,7 +522,7 @@ export function subagentModelCell(
   if (model === undefined) return undefined;
   const tier = tierNamed(model);
   const field = `routing.subagents.${role}.${runtime}`;
-  if (tier === undefined) return { model, field, stage: false };
+  if (tier === undefined) return { model, field, source: field, stage: false };
   const cell = modelCell(parsed, runtime, tier, stage);
   if (cell === undefined)
     throw new RoutingError(

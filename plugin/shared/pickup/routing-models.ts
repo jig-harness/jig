@@ -674,20 +674,23 @@ function validateSubagentTierModels(
     }
 }
 
-/** A model a tier runs on, and the configured key or default source that supplied it. */
+/** A model a tier runs on, its diagnostic field path, and the source that supplied it. */
 export interface ModelCell {
   model: string;
-  /** The configured key as written, or the runtime default's source. */
+  /** The canonical configuration field path, for diagnostics and errors. */
   field: string;
+  /** The configured key as written, or the runtime default's source, for reasons and logs. */
+  source: string;
   /** Whether the stage's own row set it, rather than the all-stages row. */
   stage: boolean;
 }
 
 /**
- * The model `tier` runs on for `runtime` at `stage`, with the configured key
- * or default source that supplied it: the stage's cell, else the all-stages
- * one, else `undefined` (a runtime with no row). Layers are already merged,
- * so within each the highest layer that set the cell won.
+ * The model `tier` runs on for `runtime` at `stage`, with its canonical field
+ * path and the configured key or default source that supplied it: the stage's
+ * cell, else the all-stages one, else `undefined` (a runtime with no row).
+ * Layers are already merged, so within each the highest layer that set the
+ * cell won.
  */
 export function modelCell(
   parsed: Pick<ParsedModels, "models" | "stages"> &
@@ -705,14 +708,15 @@ export function modelCell(
       ? own[runtime]?.[tier]
       : undefined;
   if (cell !== undefined) {
+    const field = `routing.stages.${String(stage)}.models.${runtime}.${tier}`;
     const source =
       stage === undefined
         ? undefined
         : parsed.stageSources?.[stage]?.[runtime]?.[tier];
     return {
       model: cell,
-      field:
-        source ?? `routing.stages.${String(stage)}.models.${runtime}.${tier}`,
+      field,
+      source: source ?? field,
       stage: true,
     };
   }
@@ -720,10 +724,12 @@ export function modelCell(
     ? parsed.models[runtime]?.[tier]
     : undefined;
   if (all === undefined) return undefined;
+  const field = `routing.models.${runtime}.${tier}`;
   const source = parsed.sources?.[runtime]?.[tier];
   return {
     model: all,
-    field: source ?? `routing.models.${runtime}.${tier}`,
+    field,
+    source: source ?? field,
     stage: false,
   };
 }

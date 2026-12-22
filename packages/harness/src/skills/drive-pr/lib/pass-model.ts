@@ -180,7 +180,7 @@ export function resolveModelValue(
   const model = modelForPass(runtime, cell.model, modelIds);
   return {
     model,
-    source: `${where}: ${named}, ${cell.field}${model === cell.model ? "" : ` (${cell.model})`}`,
+    source: `${where}: ${named}, ${cell.source}${model === cell.model ? "" : ` (${cell.model})`}`,
   };
 }
 
@@ -210,7 +210,7 @@ export function configuredPassModel(
     const model = modelForPass(PASS_RUNTIME, own.model, modelIds);
     return {
       model,
-      source: `${own.field}; drive.pass_model is not set${model === own.model ? "" : ` (${own.model})`}`,
+      source: `${own.source}; drive.pass_model is not set${model === own.model ? "" : ` (${own.model})`}`,
     };
   }
   return {
@@ -296,7 +296,7 @@ export function configuredCodexModel(
   const model = modelForPass(CODEX_RUNTIME, cell.model);
   return {
     model,
-    source: `${cell.field}${model === cell.model ? "" : ` (${cell.model})`}`,
+    source: `${cell.source}${model === cell.model ? "" : ` (${cell.model})`}`,
   };
 }
 
@@ -464,7 +464,7 @@ export function ciRepairPassModel(
     );
     return argv;
   }
-  console.error(`  CI repair pass model: ${model} (${cell.field}).`);
+  console.error(`  CI repair pass model: ${model} (${cell.source}).`);
   return withHarnessModel(argv, model);
 }
 
@@ -624,7 +624,7 @@ function configuredProviderModel(
         `${cell.field} must name a provider-qualified model for ${runtime}`,
       );
     if (context.provider === undefined || model.provider === context.provider)
-      return { model: cell.model, source: cell.field };
+      return { model: cell.model, source: cell.source };
   }
   return null;
 }

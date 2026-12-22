@@ -383,7 +383,7 @@ function modelFor(
     return null;
   }
   const model = cell.model;
-  reasons.push(`model: ${model} (${cell.field})`);
+  reasons.push(`model: ${model} (${cell.source})`);
   const given = runtimeModel(runtime, model, modelIds);
   if (given !== model)
     reasons.push(`model: ${given} for ${runtime} (the model ${model} names)`);

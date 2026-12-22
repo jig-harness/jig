@@ -6,6 +6,8 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { registerHarness } from "../../../plugin/shared/agent-harness/index.ts";
 import { fakeHarness } from "../../../plugin/shared/__tests__/fake-harness.ts";
 import {
@@ -552,5 +554,47 @@ describe("withoutModel for a registered harness's compact short flag", () => {
     } finally {
       off();
     }
+  });
+});
+
+describe("ciRepairPassModel diagnostic field vs source label", () => {
+  const passModelPath = join(
+    import.meta.dir,
+    "../../../packages/harness/src/skills/drive-pr/lib/pass-model.ts",
+  );
+  const cleanEnv = (): Record<string, string> => {
+    const env: Record<string, string> = {};
+    for (const [key, value] of Object.entries(process.env))
+      if (
+        value !== undefined &&
+        key !== "JIG_PROVIDER_IDENTITY" &&
+        key !== "JIG_PROVIDER_MODEL" &&
+        key !== "CLAUDE_CODE_MAX_CONTEXT_TOKENS" &&
+        key !== "ANTHROPIC_BASE_URL" &&
+        key !== "CLAUDE_CODE_EXECPATH" &&
+        key !== "CLAUDE_CODE_VERSION"
+      )
+        env[key] = value;
+    return env;
+  };
+
+  it("logs the default source when applying a default-resolved CI-repair tier", () => {
+    const role = {
+      routing: { subagents: { ci_repair: { "claude-code": "standard" } } },
+    };
+    const argv = ["claude", "--model", "opus", ...PASS.slice(1)];
+    const script = `
+      import { ciRepairPassModel } from ${JSON.stringify(passModelPath)};
+      ciRepairPassModel(${JSON.stringify(argv)}, () => (${JSON.stringify(role)}), "rearm");
+    `;
+    const result = Bun.spawnSync([process.execPath, "-e", script], {
+      env: cleanEnv(),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(result, 0);
+    expect(String(result.stderr)).toContain(
+      "CI repair pass model: claude-sonnet-5-5 (the default for claude-code).",
+    );
   });
 });

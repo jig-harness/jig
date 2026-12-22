@@ -228,6 +228,36 @@ describe("an OpenCode pass at the rearm stage", () => {
     );
   });
 
+  it("keeps canonical error field paths while reporting written source labels for opencode", () => {
+    const driveBad = () => ({
+      routing: {
+        stages: {
+          drive: {
+            models: { opencode: { standard: "model-without-provider" } },
+          },
+        },
+      },
+    });
+    expect(() =>
+      effectivePassAt(argv, undefined, "rearm", "melious", driveBad),
+    ).toThrow(
+      "routing.stages.rearm.models.opencode.standard must name a provider-qualified model",
+    );
+
+    const driveGood = () => ({
+      routing: {
+        stages: {
+          drive: {
+            models: { opencode: { standard: "melious/kimi-k3#high" } },
+          },
+        },
+      },
+    });
+    expect(
+      effectivePassAt(argv, undefined, "rearm", "melious", driveGood).source,
+    ).toBe("routing.stages.drive.models.opencode.standard");
+  });
+
   it("tries the compatible all-stages cell when the stage cell targets another provider", () => {
     const overlay = () => ({
       routing: {

@@ -167,8 +167,8 @@ describe("the CI repair pass model", () => {
         process.stdout.write(JSON.stringify({ message }));
       `,
     );
-    expect(String(out.message)).toContain(
-      "cannot replace the model of a pass with a declared context window",
+    expect(String(out.message)).toBe(
+      "routing.models.claude-code.standard cannot replace the model of a pass with a declared context window",
     );
   });
 
