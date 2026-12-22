@@ -19,7 +19,12 @@ import { sourceBindingReads } from "./source-bindings.ts";
 import { sourceOperations } from "./source.ts";
 import { workOperations } from "./work.ts";
 
-export { subjectId } from "./source-bindings.ts";
+export { type OpenSourceWork, subjectId } from "./source-bindings.ts";
+export {
+  type GiveBackState,
+  giveBackStopId,
+  type LeftOpen,
+} from "./source-give-back.ts";
 export {
   type Decision,
   HubStorageError,
