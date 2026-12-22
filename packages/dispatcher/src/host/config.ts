@@ -66,6 +66,10 @@ export interface Runner extends RunnerQuota {
   readonly tiers?: readonly RunnerTier[];
   readonly weight?: number;
   readonly stageCaps?: Readonly<Partial<Record<RunnerStage, number>>>;
+  /** The repositories it serves, each one of the host's. Without it, all. */
+  readonly repositories?: readonly string[];
+  /** The stages it serves in a repository, in place of `stages` there. */
+  readonly repositoryStages?: Readonly<Record<string, readonly RunnerStage[]>>;
   /** Where its sign-in is: a private file for Claude Code or OpenCode, and a
    * directory for Codex and Antigravity. Without one, which only Claude Code
    * and Codex may be, or with `execution` alone, it gets the sign-in that the
@@ -238,11 +242,76 @@ function selection<T extends string>(
   return value;
 }
 
+/** The repositories a runner names, each one of those the host has. */
+function scoped(
+  name: string,
+  listed: readonly string[],
+  scope: readonly string[],
+): void {
+  const outside = listed.find((repo) => !scope.includes(repo));
+  if (outside !== undefined)
+    throw invalid(
+      `"${name}" names ${outside}, which is not one of the host's "repositories"`,
+    );
+}
+
+function repositoryRouting(
+  runner: Fields,
+  served: readonly RunnerStage[],
+  scope: readonly string[],
+): Pick<Runner, "repositories" | "repositoryStages"> {
+  const { repositories, repositoryStages } = runner;
+  if (Array.isArray(repositories))
+    scoped("repositories", repositories.map(String), scope);
+  const listed =
+    repositories === undefined
+      ? undefined
+      : selection(repositories, "repositories", scope);
+  const staged =
+    repositoryStages === undefined
+      ? undefined
+      : fields(repositoryStages, "repositoryStages");
+  if (staged) {
+    scoped("repositoryStages", Object.keys(staged), scope);
+    const unserved = Object.keys(staged).find(
+      (repo) => listed && !listed.includes(repo),
+    );
+    if (unserved !== undefined)
+      throw invalid(
+        `"repositoryStages" names ${unserved}, which the runner's "repositories" leaves out`,
+      );
+    if (Object.keys(staged).length === 0)
+      throw invalid('"repositoryStages" names at least one repository');
+  }
+  return {
+    ...(listed === undefined ? {} : { repositories: listed }),
+    ...(staged === undefined
+      ? {}
+      : {
+          repositoryStages: Object.fromEntries(
+            Object.entries(staged).map(([repo, stages]) => [
+              repo,
+              selection(stages, "repositoryStages", served),
+            ]),
+          ),
+        }),
+  };
+}
+
 function routingOf(
   runner: Fields,
   kind: Kind,
   slots: number,
-): Pick<Runner, "stages" | "tiers" | "weight" | "stageCaps"> {
+  scope: readonly string[],
+): Pick<
+  Runner,
+  | "stages"
+  | "tiers"
+  | "weight"
+  | "stageCaps"
+  | "repositories"
+  | "repositoryStages"
+> {
   const served = kind === "antigravity" ? ANTIGRAVITY_STAGES : STAGES;
   const {
     stages = kind === "antigravity" ? served : undefined,
@@ -275,6 +344,7 @@ function routingOf(
             ]),
           ),
         }),
+    ...repositoryRouting(runner, served, scope),
   };
 }
 
@@ -366,7 +436,7 @@ function readBaseUrl(from: Fields): string {
   return raw;
 }
 
-function readRunner(value: unknown): Runner {
+function readRunner(value: unknown, scope: readonly string[]): Runner {
   const allowed = [
     "name",
     "kind",
@@ -377,6 +447,8 @@ function readRunner(value: unknown): Runner {
     "tiers",
     "weight",
     "stageCaps",
+    "repositories",
+    "repositoryStages",
     ...EXECUTION,
   ];
   const runner = fields(value, "A runner", allowed);
@@ -414,7 +486,7 @@ function readRunner(value: unknown): Runner {
     ),
     kind,
     slots,
-    ...routingOf(runner, kind, slots),
+    ...routingOf(runner, kind, slots, scope),
     ...execution,
     ...(signIn === undefined ? {} : { signIn }),
     ...(baseUrl === undefined ? {} : { baseUrl }),
@@ -425,7 +497,10 @@ const EXECUTION_KINDS = ["codex", "antigravity", "opencode"] as const;
 
 /** The runners and the limit. `execution` alone is one slot, choosing the kind
  * from its model. */
-function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
+function readRunners(
+  config: Fields,
+  scope: readonly string[],
+): Pick<HostConfig, "runners" | "limit"> {
   const { execution, runners: listed, limit } = config;
   if (listed === undefined) {
     if (limit !== undefined) throw invalid('"limit" belongs to "runners"');
@@ -436,7 +511,13 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
     if (kind === "antigravity") checkAntigravity(only.procedure);
     return {
       runners: [
-        { name: kind, kind, slots: 1, ...routingOf({}, kind, 1), ...only },
+        {
+          name: kind,
+          kind,
+          slots: 1,
+          ...routingOf({}, kind, 1, scope),
+          ...only,
+        },
       ],
       limit: 1,
     };
@@ -445,7 +526,7 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
     throw invalid('Name "execution" or "runners", and not both');
   if (!Array.isArray(listed) || listed.length === 0)
     throw invalid('"runners" is a list of at least one runner');
-  const runners = listed.map(readRunnerWithQuota);
+  const runners = listed.map((runner) => readRunnerWithQuota(runner, scope));
   if (new Set(runners.map(({ name }) => name)).size !== runners.length)
     throw invalid("Two runners have the same name");
   if (runners.every(({ weight }) => weight === 0))
@@ -542,7 +623,7 @@ export function parseHostConfig(value: unknown): HostConfig {
       : { installation: path(config, "installation") }),
     repositories,
     registries: readRegistries(config.registries ?? {}, repositories),
-    ...readRunners(config),
+    ...readRunners(config, Object.keys(repositories)),
     ...(config.memory === undefined
       ? {}
       : { memory: readMemorySettings(config.memory) }),
@@ -625,12 +706,12 @@ function publicAccount(value: unknown): NonNullable<Runner["account"]> {
   return { name, provider, shared };
 }
 
-function readRunnerWithQuota(value: unknown): Runner {
+function readRunnerWithQuota(value: unknown, scope: readonly string[]): Runner {
   const { account, quotaSource, reserve, supplier, ...execution } = fields(
     value,
     "A runner",
   );
-  const runner = readRunner(execution);
+  const runner = readRunner(execution, scope);
   return {
     ...runner,
     ...quotaOf({ ...execution, quotaSource, reserve }, runner.kind),

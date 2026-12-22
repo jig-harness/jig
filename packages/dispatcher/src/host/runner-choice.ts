@@ -10,6 +10,8 @@ export const REASON_LIMIT = 180;
 export interface Route {
   readonly stage: RunnerStage;
   readonly tier?: RunnerTier;
+  /** The repository of the work, as `owner/name`. */
+  readonly repo?: string;
 }
 
 export function stageOf(targetKind: string, actionKind: string): RunnerStage {
@@ -39,15 +41,25 @@ export function choiceReason(
 export function routingEnabled(runner: Runner): boolean {
   return (
     runnerModelTier(runner) === "scout" ||
-    [runner.stages, runner.tiers, runner.stageCaps, runner.weight].some(
-      (field) => field !== undefined,
-    )
+    [
+      runner.stages,
+      runner.tiers,
+      runner.stageCaps,
+      runner.weight,
+      runner.repositories,
+      runner.repositoryStages,
+    ].some((field) => field !== undefined)
   );
 }
 
-export function outsideRoute(runner: Runner, { stage, tier }: Route) {
-  if (runner.stages && !runner.stages.includes(stage))
-    return `${runner.name} does not serve ${stage}`;
+export function outsideRoute(runner: Runner, { stage, tier, repo }: Route) {
+  if (repo !== undefined && runner.repositories?.includes(repo) === false)
+    return `${runner.name} does not serve ${repo}`;
+  const inRepo =
+    repo === undefined ? undefined : runner.repositoryStages?.[repo];
+  const stages = inRepo ?? runner.stages;
+  if (stages && !stages.includes(stage))
+    return `${runner.name} does not serve ${stage}${inRepo ? ` in ${repo}` : ""}`;
   if (stage === "pickup" && runnerModelTier(runner) === "scout")
     return scoutPickupRefusal(runner);
   if (tier && runner.tiers && !runner.tiers.includes(tier))
