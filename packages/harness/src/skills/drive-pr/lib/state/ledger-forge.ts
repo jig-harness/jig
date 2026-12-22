@@ -100,6 +100,7 @@ function forgeComment(c: unknown): ForgeComment | null {
       c.authorRepositoryWriter === null
         ? null
         : c.authorRepositoryWriter === true,
+    createdAt: typeof c.created_at === "string" ? c.created_at : "",
     updatedAt: typeof c.updated_at === "string" ? c.updated_at : "",
     body: typeof c.body === "string" ? c.body : "",
   };
@@ -273,8 +274,11 @@ function snapshotFromComments(
   return snapshot;
 }
 
-/** The id of a comment just posted, or why the post failed. */
-async function postComment(pr: string, body: string): Promise<number | string> {
+/** The id and forge creation time of a comment just posted, or why the post failed. */
+async function postComment(
+  pr: string,
+  body: string,
+): Promise<{ id: number; createdAt: string } | string> {
   const r = await forge(
     ["api", `repos/{owner}/{repo}/issues/${pr}/comments`, "--input", "-"],
     JSON.stringify({ body }),
@@ -282,7 +286,11 @@ async function postComment(pr: string, body: string): Promise<number | string> {
   if (!r.ok) return r.why;
   const posted = json(r.stdout, "the posted comment");
   return isRecord(posted) && typeof posted.id === "number"
-    ? posted.id
+    ? {
+        id: posted.id,
+        createdAt:
+          typeof posted.created_at === "string" ? posted.created_at : "",
+      }
     : "the forge answered the post without a comment id";
 }
 
@@ -477,10 +485,13 @@ async function writeOnce(
   if ("kind" in next) return next;
   const canonical = snapshot.canonical?.comment ?? null;
   if (canonical === null) {
-    const id = await postComment(pr, next.body);
-    return typeof id === "string"
-      ? { kind: "failed", reason: `the ledger comment was not created (${id})` }
-      : written(id, next.ledger);
+    const posted = await postComment(pr, next.body);
+    return typeof posted === "string"
+      ? {
+          kind: "failed",
+          reason: `the ledger comment was not created (${posted})`,
+        }
+      : written(posted.id, next.ledger);
   }
   const reread = await readLedgerSnapshot(pr, selfLogin);
   if (typeof reread === "string" || moved(reread, canonical))
@@ -492,10 +503,10 @@ async function writeOnce(
   return patchAndVerify(pr, selfLogin, reread, canonical, final);
 }
 
-/** Post a takeover claim: its comment id, or why the post failed. */
+/** Post a takeover claim: its comment id and forge creation time, or why the post failed. */
 export function postClaim(
   pr: string,
   claim: TakeoverClaim,
-): Promise<number | string> {
+): Promise<{ id: number; createdAt: string } | string> {
   return postComment(pr, renderClaim(claim));
 }

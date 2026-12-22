@@ -9,6 +9,7 @@
 import { describe, expect, it } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { currentMs, isoFromMs } from "../../../plugin/shared/time.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   type DriveEvent,
@@ -132,7 +133,15 @@ console.log("BEATEN BY " + l.newerClaim(snap.claims, own.id, "clone-b", own)?.id
     // The rival claimed and never wrote the ledger: its claim lapsed.
     writeFileSync(
       join(forge.dir, "race-on-claim"),
-      JSON.stringify(forgeComment(50, claim("clone-c", 3, 300), "other-bot")),
+      JSON.stringify(
+        forgeComment(
+          50,
+          claim("clone-c", 3, 300),
+          "other-bot",
+          "MEMBER",
+          isoFromMs(currentMs() - 300 * 60_000),
+        ),
+      ),
     );
     const r = await probe(
       forge,

@@ -335,6 +335,80 @@ describe("newestEpicVerdict", () => {
         { body: "Just a note.", createdAt: at, editedAt: null, trusted: true },
       ]),
     ).toBe("ACCEPT");
+    // An unedited explanatory comment or fenced example containing a standalone
+    // marker line or metadata block (not ending in a verdict marker) is not a
+    // displaced verdict and must not block an earlier ACCEPT.
+    const uneditedExample = {
+      body: [
+        "To accept or reject, end your comment with:",
+        "```",
+        "<!-- epic-acceptance-verdict: REJECT -->",
+        "```",
+        "Let me know when ready.",
+      ].join("\n"),
+      createdAt: at,
+      editedAt: null,
+      trusted: true,
+    };
+    expect(newestEpicVerdict([olderAccept, uneditedExample])).toBe("ACCEPT");
+    expect(
+      newestEpicAcceptance([olderAccept, uneditedExample], "#42").status,
+    ).toBe("valid");
+    const uneditedMetaExample = {
+      body: `${encodeEpicAcceptanceMeta(
+        { key: "#42", writer: WRITER, at },
+        sampleMeta({ verdict: "REJECT" }),
+      )}\nExample metadata shown above.`,
+      createdAt: at,
+      editedAt: null,
+      trusted: true,
+    };
+    expect(newestEpicVerdict([olderAccept, uneditedMetaExample])).toBe(
+      "ACCEPT",
+    );
+    expect(
+      newestEpicAcceptance([olderAccept, uneditedMetaExample], "#42").status,
+    ).toBe("valid");
+    // An edited comment with an unreadable or inverted editedAt still fails closed.
+    expect(
+      newestEpicVerdict([
+        olderAccept,
+        { ...uneditedExample, editedAt: "not-a-timestamp" },
+      ]),
+    ).toBe("invalid");
+    expect(
+      newestEpicVerdict([
+        olderAccept,
+        { ...uneditedExample, editedAt: "2026-12-01T00:00:00.000Z" },
+      ]),
+    ).toBe("invalid");
+  });
+
+  it("detects malformed metadata openings that do not end in a newline instead of falling back to legacy ACCEPT", () => {
+    const at = "2026-12-02T00:00:00.000Z";
+    for (const body of [
+      "<!-- jig-epic-acceptance -->\n<!-- epic-acceptance-verdict: ACCEPT -->",
+      '<!-- jig-epic-acceptance {"bad":true} -->\n<!-- epic-acceptance-verdict: ACCEPT -->',
+      "<!-- jig-epic-acceptance   \n{}\n-->\n<!-- epic-acceptance-verdict: ACCEPT -->",
+      "<!--jig-epic-acceptance-->\n<!-- epic-acceptance-verdict: ACCEPT -->",
+    ]) {
+      expect(
+        newestEpicVerdict([
+          { body, createdAt: at, editedAt: null, trusted: true },
+        ]),
+      ).toBe("invalid");
+    }
+    // A distinct longer marker name sharing the prefix is not acceptance metadata.
+    expect(
+      newestEpicVerdict([
+        {
+          body: "<!-- jig-epic-acceptance-notes -->\n<!-- epic-acceptance-verdict: ACCEPT -->",
+          createdAt: at,
+          editedAt: null,
+          trusted: true,
+        },
+      ]),
+    ).toBe("ACCEPT");
   });
 
   it("keeps the block when an edit appends a second verdict marker", () => {

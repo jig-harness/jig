@@ -44,6 +44,7 @@ import { delimiter, join } from "node:path";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import { gitIdentityEnv } from "../drive/proc.ts";
+import { currentIso } from "../time.ts";
 import { copyEmptyRepo } from "./scratch-repo-templates.ts";
 
 /** The drive-pr skill's scripts, which the fake forge's suites run. */
@@ -173,9 +174,10 @@ if (list) {
       fs.rmSync(F + "/" + race);
     }
     const id = Math.max(100, ...all.map((c) => c.id)) + 1;
-    all.push({ id, body: input.body, user: { login: self }, author_association: "MEMBER", updated_at: stamp(pr) });
+    const created_at = new Date().toISOString();
+    all.push({ id, body: input.body, user: { login: self }, author_association: "MEMBER", created_at, updated_at: stamp(pr) });
     save(pr, all);
-    process.stdout.write(JSON.stringify({ id, html_url: "https://example.invalid/c/" + id }));
+    process.stdout.write(JSON.stringify({ id, html_url: "https://example.invalid/c/" + id, created_at }));
     process.exit(0);
   }
   let n = has("list-count") ? Number(text("list-count")) : 0;
@@ -267,12 +269,14 @@ export function forgeComment(
   body: string,
   login = "maintainer",
   association = "MEMBER",
+  createdAt = currentIso(),
 ) {
   return {
     id,
     body,
     user: { login },
     author_association: association,
+    created_at: createdAt,
     updated_at: "2026-10-01T11:00:00Z",
   };
 }

@@ -629,6 +629,12 @@ export async function fetchEpicActivity(
 /**
  * Epics whose NEWEST verdict comment in the window is an accepting one
  * (ACCEPT or ACCEPT-WITH-FOLLOWUPS).
+ *
+ * Uses `commentsContaining` on `epic-acceptance-verdict` to discover
+ * candidates, then reads each candidate epic's full comment history up to
+ * `win.untilMs` so an edited metadata-only comment (whose verdict line was
+ * removed) or a pre-window verdict edited during the window still enters
+ * ordering and cannot be hidden by the substring or `createdIn` filter.
  */
 export async function fetchAcceptedEpics(
   tracker: Tracker,
@@ -648,7 +654,14 @@ export async function fetchAcceptedEpics(
   }
   const accepted = new Set<string>();
   for (const [issue, comments] of byIssue) {
-    const verdict = newestEpicVerdict(comments);
+    const initial = newestEpicVerdict(comments, issue);
+    if (initial !== "ACCEPT" && initial !== "ACCEPT-WITH-FOLLOWUPS") continue;
+    const { comments: all } = await tracker.issueComments(issue);
+    const upToWindow = all.filter((comment) => {
+      const createdMs = parseMs(comment.createdAt);
+      return !Number.isFinite(createdMs) || createdMs < win.untilMs;
+    });
+    const verdict = newestEpicVerdict(upToWindow, issue);
     if (verdict === "ACCEPT" || verdict === "ACCEPT-WITH-FOLLOWUPS")
       accepted.add(issue);
   }

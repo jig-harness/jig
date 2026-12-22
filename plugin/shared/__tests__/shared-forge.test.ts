@@ -108,14 +108,11 @@ describe("claiming the follow-up", () => {
     });
   });
 
-  it("is held by an app bot's marker, though its author's permission cannot be read", async () => {
+  it("ignores an authority-unverified app bot's marker rather than letting it hold the follow-up", async () => {
     const forge = forgeWith([
       forgeComment(50, manualMarker(false, POST), "drive-app[bot]", "NONE"),
     ]);
-    expect(await probe(forge, CLAIM)).toMatchObject({
-      kind: "earlier",
-      by: 50,
-    });
+    expect(await probe(forge, CLAIM)).toMatchObject({ kind: "holds" });
   });
 
   it("ignores a marker from an author the forge does not vouch for", async () => {

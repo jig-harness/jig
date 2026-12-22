@@ -627,6 +627,7 @@ export interface ForgeComment extends VerifiedAuthor {
   id: number;
   login: string;
   association: string;
+  createdAt?: string;
   updatedAt: string;
   body: string;
 }
@@ -696,7 +697,12 @@ function sortComment(
   if (kind === "unreadable") into.unreadable.push(c);
   if (kind === "claim") {
     const claim = parseClaim(c.body);
-    if (claim !== null) into.claims.push({ id: c.id, claim });
+    if (claim !== null)
+      into.claims.push({
+        id: c.id,
+        ...(c.createdAt === undefined ? {} : { createdAt: c.createdAt }),
+        claim,
+      });
   }
   if (kind !== "ledger") return;
   const parsed = parseLedger(c.body);

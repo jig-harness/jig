@@ -33,6 +33,7 @@ import {
   TAKEOVER_CLAIM,
 } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
+import { currentMs, isoFromMs } from "../../../plugin/shared/time.ts";
 import {
   arbitrate,
   claimBody,
@@ -306,7 +307,7 @@ return { other: readable(other), app: readable(app) };`,
     });
   });
 
-  it("keeps an app bot's claim holding its key against a claim another credential posts", async () => {
+  it("does not weigh an authority-unverified app bot's claim against a trusted credential", async () => {
     const forge = fakeForge(
       [forgeComment(50, claimText("clone-c", 3), "drive-app[bot]", "NONE")],
       { login: "drive-bot" },
@@ -314,34 +315,36 @@ return { other: readable(other), app: readable(app) };`,
     const out = await probe(
       forge,
       `const r = await m.post(pr, l.TAKEOVER_CLAIM, takeover("clone-b", 3), { self: "drive-bot", rule: fast });
-return brief(r.value.standing.value);`,
+return { ...brief(r.value.standing.value), unverified: r.value.standing.value.listing.filter((c) => c.authorityUnverified === true).map((c) => c.id) };`,
     );
     expect(out).toEqual({
-      verdict: "lost-to",
-      winner: 50,
+      verdict: "holds",
+      winner: 101,
       own: 101,
+      reason: "",
+      unverified: [50],
+    });
+  });
+
+  it("still holds an app bot's own claim when the app bot itself reads it back", async () => {
+    const forge = fakeForge(
+      [forgeComment(50, claimText("clone-c", 3), "drive-app[bot]", "NONE")],
+      { login: "drive-app[bot]" },
+    );
+    const out = await probe(
+      forge,
+      `const r = await m.check(pr, l.TAKEOVER_CLAIM, l.takeoverKey(3), 50, { generation: 3, self: "drive-app[bot]" });
+return brief(r.value);`,
+    );
+    expect(out).toEqual({
+      verdict: "holds",
+      winner: 50,
+      own: 50,
       reason: "",
     });
   });
 
-  it("lets a claim past the lapse window replace an app bot's claim", async () => {
-    const forge = fakeForge(
-      [forgeComment(50, claimText("clone-c", 3, 60), "drive-app[bot]", "NONE")],
-      { login: "drive-bot" },
-    );
-    const out = await probe(
-      forge,
-      `const r = await m.post(pr, l.TAKEOVER_CLAIM, takeover("clone-b", 3), { self: "drive-bot", rule: fast });
-const lapsed = await m.check(pr, l.TAKEOVER_CLAIM, l.takeoverKey(3), r.value.id, { generation: 3, self: "drive-bot", rule: { ...fast, lapseMs: 30 * 60_000 } });
-return { posted: brief(r.value.standing.value), after: brief(lapsed.value) };`,
-    );
-    expect(out).toEqual({
-      posted: { verdict: "lost-to", winner: 50, own: 101, reason: "" },
-      after: { verdict: "holds", winner: 101, own: 101, reason: "" },
-    });
-  });
-
-  it("keeps an app bot's one-key marker holding the follow-up against another credential", async () => {
+  it("does not weigh an authority-unverified app bot's one-key follow-up marker against a trusted credential", async () => {
     const forge = fakeForge(
       [forgeComment(50, manualMarker(false, POST), "drive-app[bot]", "NONE")],
       { login: "drive-bot" },
@@ -352,14 +355,14 @@ return { posted: brief(r.value.standing.value), after: brief(lapsed.value) };`,
 return brief(r.value.standing.value);`,
     );
     expect(out).toEqual({
-      verdict: "lost-to",
-      winner: 50,
+      verdict: "holds",
+      winner: 101,
       own: 101,
       reason: "",
     });
   });
 
-  it("keeps an app bot's finished one-key marker from being run again", async () => {
+  it("does not weigh an authority-unverified app bot's finished one-key marker against a trusted credential", async () => {
     const forge = fakeForge(
       [forgeComment(50, manualMarker(true, POST), "drive-app[bot]", "NONE")],
       { login: "drive-bot" },
@@ -370,8 +373,8 @@ return brief(r.value.standing.value);`,
 return brief(r.value.standing.value);`,
     );
     expect(out).toEqual({
-      verdict: "lost-to",
-      winner: 50,
+      verdict: "holds",
+      winner: 101,
       own: 101,
       reason: "",
     });
@@ -398,11 +401,28 @@ return r.ok ? { read: "ok" } : { code: r.failure.code, reason: r.failure.reason 
     });
   });
 
-  it("lets a claim made past the lapse window replace a winner whose owner never acted", async () => {
+  it("lets a claim made past the lapse window replace a winner whose owner never acted, using forge createdAt over author-controlled at", async () => {
+    const ago = (minutes: number) => isoFromMs(currentMs() - minutes * 60_000);
+    // Comment 50 has a forged far-future `at` in its body, yet its server
+    // `created_at` is 300 minutes old so it must still lapse.
+    const forgedFutureWinner = renderClaim({
+      actor: "wt-cccccccccccccccc",
+      clone: "clone-c",
+      generation: 3,
+      at: "2099-01-01T00:00:00.000Z",
+    });
+    // Comment 60 has a recent server `created_at` (10 minutes ago), so a
+    // later claim with a forged far-future `at` must NOT make it lapse.
     const forge = fakeForge(
       [
-        forgeComment(50, claimText("clone-c", 3, 300), "other-bot"),
-        forgeComment(60, claimText("clone-d", 4, 10), "other-bot"),
+        forgeComment(50, forgedFutureWinner, "other-bot", "MEMBER", ago(300)),
+        forgeComment(
+          60,
+          claimText("clone-d", 4, 10),
+          "other-bot",
+          "MEMBER",
+          ago(10),
+        ),
       ],
       { login: "drive-bot" },
     );
@@ -410,7 +430,7 @@ return r.ok ? { read: "ok" } : { code: r.failure.code, reason: r.failure.reason 
       forge,
       `const rule = { ...fast, ...l.claimRule() };
 const lapsed = await m.post(pr, l.TAKEOVER_CLAIM, takeover("clone-b", 3), { self: "drive-bot", rule });
-const fresh = await m.post(pr, l.TAKEOVER_CLAIM, takeover("clone-b", 4), { self: "drive-bot", rule });
+const fresh = await m.post(pr, l.TAKEOVER_CLAIM, { ...takeover("clone-b", 4), at: "2099-01-01T00:00:00.000Z" }, { self: "drive-bot", rule });
 return { lapsed: brief(lapsed.value.standing.value), fresh: brief(fresh.value.standing.value) };`,
     );
     expect(out).toEqual({
@@ -496,10 +516,10 @@ describe("the rule", () => {
         Date.parse("2026-11-04T12:00:00Z") + minutes * 60_000,
       ).toISOString();
     const claims = [
-      { id: 30, key: "takeover:4", generation: 4, at: at(0) },
-      { id: 20, key: "takeover:4", generation: 4, at: at(0) },
-      { id: 40, key: "takeover:5", generation: 5, at: at(0) },
-      { id: 50, key: "takeover:4", generation: 4, at: at(300) },
+      { id: 30, key: "takeover:4", generation: 4, createdAt: at(0) },
+      { id: 20, key: "takeover:4", generation: 4, createdAt: at(0) },
+      { id: 40, key: "takeover:5", generation: 5, createdAt: at(0) },
+      { id: 50, key: "takeover:4", generation: 4, createdAt: at(300) },
     ];
     expect(arbitrate(claims).map((c) => c.id)).toEqual([20, 40]);
     expect(
@@ -512,7 +532,7 @@ describe("the rule", () => {
     const s = standing(FOLLOWUP_CLAIM, listing, {
       id: 7,
       key: "followup",
-      at: "2026-11-04T09:30:00Z",
+      createdAt: "2026-11-04T09:30:00Z",
     });
     expect(s.verdict).toBe("lost-to");
     expect(s.winner?.id).toBe(5);

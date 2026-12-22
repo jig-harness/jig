@@ -128,25 +128,3 @@ export interface SharedRecords {
     own: number,
   ): Promise<Outcome<void, "not-released" | "not-found">>;
 }
-
-/** The fields of a listed marker that decide whether the rule weighs it. */
-export interface ClaimWeight {
-  /** Written by the caller's own login, or by an author the forge vouches for. */
-  trusted: boolean;
-  /** The forge could not determine whether the author has repository write access. */
-  authorityUnverified?: boolean;
-}
-
-/**
- * Whether the rule weighs a listed marker: one whose author the forge
- * vouches for, or one whose author's repository permission no credential
- * can ever read (a GitHub App bot's). An unverified authority is never
- * weighed as absent, since that would let another credential post and then
- * act beside a marker whose owner still holds the follow-up. A person
- * deleting or marking it is the way to reconcile it. Only the caller's own
- * marker is weighed for its own act, so this never makes another
- * credential's marker the caller's own.
- */
-export function weighedClaim(c: ClaimWeight): boolean {
-  return c.trusted || c.authorityUnverified === true;
-}

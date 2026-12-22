@@ -60,7 +60,7 @@ test("a drive counts for exactly as long as that line counts it", () => {
     const { lapseMs } = claimRule();
     if (typeof lapseMs !== "function") throw new Error("a fixed window");
     const payload = beat === undefined ? {} : { beatSeconds: beat };
-    expect(lapseMs({ id: 1, key: "takeover:2", at: AT, payload })).toBe(
+    expect(lapseMs({ id: 1, key: "takeover:2", createdAt: AT, payload })).toBe(
       until - START,
     );
     expect(isDriven(read(claim(beat)), until - 1)).toBe(true);

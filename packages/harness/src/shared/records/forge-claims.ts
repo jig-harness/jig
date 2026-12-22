@@ -21,22 +21,21 @@
  * which round of it. A claim in a form written before this one (no envelope,
  * or an older version of the kind) is read through its kind's `legacy` reader.
  *
- * One rule decides between claims: of the claims weighed on one key and
+ * One rule decides between claims: of the trusted claims on one key and
  * generation, the earliest comment (the lowest id) wins. A rule may name a
  * lapse window, past which a later claim on the same key and generation
  * replaces a winner whose owner never acted on it (the takeover's lease
- * window). A comment counts only when the caller's own forge login wrote it
- * or the forge verifies the author has repository write access
- * (`trusted-authors.ts`); any other is listed as untrusted and ignored. A
- * relevant claim whose author the read cannot settle fails the read closed,
- * since ignoring it could let a competing claim win while its authority is
- * unknown — except a GitHub App bot's, whose permission no other credential
- * can ever read: its claim is listed with its authority unverified and
- * never fails a later read of the pull request, so the reader never acts
- * on it as its own claim. It is weighed for every kind, a one-key kind's
- * included (`weighedClaim`), so its record still holds the key and
- * generation it names against a competing claim until the lapse window, a
- * takeover past the wedged driver it replaces, or a person reconciles it.
+ * window), measured from the forge's comment creation timestamps rather than
+ * the author-controlled `at` field inside the body. A comment counts only
+ * when the caller's own forge login wrote it or the forge verifies the author
+ * has repository write access (`trusted-authors.ts`); any other is listed as
+ * untrusted and ignored. A relevant claim whose author the read cannot settle
+ * fails the read closed, since ignoring it could let a competing claim win
+ * while its authority is unknown — except a GitHub App bot's, whose
+ * permission no other credential can ever read: its claim stays listed with
+ * its authority unverified (`trusted: false`, `authorityUnverified: true`) so
+ * it never fails a later read of the pull request, and it is not weighed in
+ * arbitration unless the caller's own login wrote it.
  *
  * The forge offers no conditional create for a comment, and its listing can
  * lag behind a post, so a claim is a post followed by a read-back. When the
@@ -76,7 +75,6 @@ import {
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
 import { ghCall } from "../../../../../plugin/shared/proc.ts";
-import { weighedClaim } from "./shared.ts";
 import {
   isAppBotLogin,
   isTrustedAuthor,
@@ -180,7 +178,8 @@ export interface Arbitrable {
   id: number;
   key: string;
   generation?: number;
-  at: string;
+  /** When the forge created the comment, as an ISO 8601 time; lapse compares this, never the author-written record's `at`. */
+  createdAt: string;
   /** The claim's own fields, for a kind whose lapse window its claims name. */
   payload?: Record<string, unknown>;
 }
@@ -376,20 +375,17 @@ function lapsed(
 ) {
   if (lapseMs === undefined) return false;
   const window = typeof lapseMs === "function" ? lapseMs(winner) : lapseMs;
-  return parseMs(later.at) - parseMs(winner.at) > window;
+  return parseMs(later.createdAt) - parseMs(winner.createdAt) > window;
 }
 
 /**
- * A listed comment as the rule weighs it, or `null` when it does not claim
- * anything it can weigh. A claim whose author's authority the read could
- * not settle is weighed like a trusted one for every kind, a one-key kind's
- * included: ignoring it would let a competing credential post and then act
- * on the key and generation an app bot already holds, or run a follow-up
- * beside the app's or again after it. A takeover past the lapse window and
- * a person are how such a claim is reconciled.
+ * A listed comment as the rule weighs it, or `null` when it is not trusted
+ * or does not claim anything it can weigh. Authority-unverified app-bot
+ * comments stay listed without failing the read, and are never weighed unless
+ * the caller's own login wrote them (`trusted: true`).
  */
 function weighed(kind: ClaimKind, c: ListedClaim): Claim | null {
-  if (!weighedClaim(c)) return null;
+  if (!c.trusted) return null;
   const who = { id: c.id, login: c.login, createdAt: c.createdAt };
   if (c.record.ok) return { ...c.record.value, ...who };
   if (kind.onlyKey === undefined) return null;
@@ -651,10 +647,10 @@ export async function readBack(
  */
 export type PostCode = "not-posted" | "no-comment-id";
 
-/** The id and address of a comment just posted, or that the forge did not name it. */
+/** The id, address and forge creation time of a comment just posted, or that the forge did not name it. */
 function postedComment(
   stdout: string,
-): Outcome<{ id: number; url: string }, PostCode> {
+): Outcome<{ id: number; url: string; createdAt: string }, PostCode> {
   let posted: unknown;
   try {
     posted = JSON.parse(stdout);
@@ -672,7 +668,11 @@ function postedComment(
       "no-comment-id",
       "the forge answered the post without a usable comment id",
     );
-  return ok({ id, url: textOf(posted.html_url) });
+  return ok({
+    id,
+    url: textOf(posted.html_url),
+    createdAt: textOf(posted.created_at),
+  });
 }
 
 /** A claim posted, before its read-back: its comment, and the claim the read-back weighs. */
@@ -707,13 +707,14 @@ export async function publish(
   if (!r.ok) return failed("not-posted", r.failure.reason);
   const comment = postedComment(r.value);
   if (!comment.ok) return comment;
-  const { key, generation, at } = claim;
+  const { key, generation } = claim;
   return ok({
-    ...comment.value,
+    id: comment.value.id,
+    url: comment.value.url,
     posted: {
       id: comment.value.id,
       key,
-      at,
+      createdAt: comment.value.createdAt,
       ...(generation === undefined ? {} : { generation }),
     },
   });
@@ -753,6 +754,7 @@ export async function check(
 ): Promise<Outcome<Standing, "unreadable">> {
   const listing = await list(target, kind, opts.self ?? null, opts);
   if (!listing.ok) return listing;
+  const own = listing.value.find((c) => c.id === ownId);
   const mine = claimsOn(kind, listing.value, key, opts.generation).find(
     (c) => c.id === ownId,
   );
@@ -761,7 +763,7 @@ export async function check(
   const posted: Posted = mine ?? {
     id: ownId,
     key,
-    at: "",
+    createdAt: own?.createdAt ?? "",
     ...(opts.generation === undefined ? {} : { generation: opts.generation }),
   };
   return ok(standing(kind, listing.value, posted, opts.rule));
