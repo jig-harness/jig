@@ -101,7 +101,9 @@ function unresolvedThreads(threads: readonly unknown[]): number | undefined {
   return count(unresolved, 1_000);
 }
 
-/** The issues a pull closes: the producer's complete set, or none at all. */
+/** The issues a pull closes: what the list shows, and whether it is whole. A
+ * cut list still names the issues it shows, and a partial read retracts none
+ * of the links it leaves out. */
 function closingLinks(
   pull: Json,
   context: GithubContext,
@@ -118,19 +120,20 @@ function closingLinks(
     },
     MAX_MEMBERS,
   );
-  // A cut list would retract the links it leaves out.
-  if (!peers.complete) return { links: [], complete: false };
   return {
-    links: [
-      {
-        producer: forgeId,
-        scope: repositoryId,
-        factFamily: "closing-references",
-        relation: "closes",
-        peers: peers.values,
-      },
-    ],
-    complete: true,
+    links:
+      peers.values === undefined
+        ? []
+        : [
+            {
+              producer: forgeId,
+              scope: repositoryId,
+              factFamily: "closing-references",
+              relation: "closes",
+              peers: peers.values,
+            },
+          ],
+    complete: peers.complete,
   };
 }
 

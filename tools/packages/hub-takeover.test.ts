@@ -51,6 +51,12 @@ const CLOSES = {
     { number: 12, repository: { databaseId: REPO_ID } },
   ]),
 };
+const CUT_CLOSES = {
+  closingIssuesReferences: list(
+    [{ number: 12, repository: { databaseId: REPO_ID } }],
+    "more",
+  ),
+};
 type On = Awaited<ReturnType<typeof openTakeover>>;
 
 const takeovers = ({ hub }: On) => {
@@ -168,6 +174,110 @@ test("a pull request that closes another issue leaves this one free", async () =
     }),
   );
   expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+});
+
+test("the issue a cut closing list shows still waits for the open pull request", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", () => pullAnswer(CUT_CLOSES));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
+});
+
+test("a cut closing list is read over its pages before the issue can start", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", ({ variables }) =>
+    pullAnswer({
+      closingIssuesReferences: list(
+        [
+          {
+            number: !variables.closing ? 13 : 12,
+            repository: { databaseId: REPO_ID },
+          },
+        ],
+        !variables.closing ? "more" : undefined,
+      ),
+    }),
+  );
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
+});
+
+test("a host cannot claim an offer while a cut closing list names its issue", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+  const { events } = await on.feed.poll(null, { takenOverPulls: true });
+  const offered = events.at(-1);
+  assert(offered?.kind === "work.offered");
+  const { offerId, evidenceRevision, evaluationGeneration } = offered.payload;
+  on.reads.answer("JigPull", () => pullAnswer(CUT_CLOSES));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  const nowMs = on.scratch.clock.now();
+  expect(
+    await on.store().claimWork({
+      ...on.host(),
+      offerId,
+      workId: ISSUE_WORK,
+      expectedEvidenceRevision: evidenceRevision,
+      evaluationGeneration,
+      authorityGeneration: 1,
+      id: "claim-cut-list",
+      leaseId: "a".repeat(32),
+      nowMs,
+      expiresAtMs: nowMs + 600_000,
+    }),
+  ).toMatchObject({ ok: false, code: "stale-evidence" });
+  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+});
+
+test("a person's retry waits while a cut closing list names its issue", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+  const lease = await on.claim(ISSUE_WORK);
+  assert(typeof lease === "object", String(lease));
+  expect(await on.end(lease, "failed")).toMatchObject({ ok: true });
+  let refused: unknown;
+  on.reads.answer("JigPull", () => pullAnswer(CUT_CLOSES));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  await on.store().decideViewerWork("retry-cut-list", (rows) => {
+    refused = rows.record({
+      requestId: "retry-cut-list",
+      key: "retry-cut-list",
+      principalId: "owner",
+      principalKind: "human",
+      workId: ISSUE_WORK,
+      attempt: null,
+      action: "retry",
+      requestRevision: 1,
+      repoId: REPO,
+      arguments: { attempt: 1 },
+      reason: null,
+      payloadDigest: `sha256:${"0".repeat(64)}`,
+      outcome: { ok: true },
+    });
+    return { keep: refused === undefined, value: true };
+  });
+  expect(refused).toMatchObject({ code: "pull-open" });
+});
+
+test("an unreadable closing list leaves the pull unread without stopping its issue", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", () =>
+    pullAnswer({ closingIssuesReferences: { ...list([]), nodes: null } }),
+  );
+  expect(await on.reads.refresher.refresh(PULL)).toMatchObject({
+    kind: "unread",
+    reason: "incomplete-read",
+  });
+  expect(
+    on.reads.storage.sourceItem(PULL.partition, PULL.target),
+  ).toBeUndefined();
+  // The pull is unread, not unrelated; another issue of the repository can start.
   expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
 });
 

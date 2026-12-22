@@ -17,16 +17,16 @@ const REVIEWER = `__typename
 /** Whether somebody of the repository wrote a comment or a review. */
 const WRITER = "authorAssociation author { __typename }";
 
-/** The one part that needs access to issues. */
+/** The one part that needs access to issues. Its pages are read in turn. */
 const CLOSING_ISSUES =
-  "closingIssuesReferences(first: 64) { nodes { number repository { databaseId } } pageInfo { hasNextPage } }";
+  "closingIssuesReferences(first: 64, after: $closing) { nodes { number repository { databaseId } } pageInfo { hasNextPage endCursor } }";
 
 /** One page of a pull request. Each page repeats the compared commits. */
 export const pullQuery = (
   operation: string,
   extraPull = "",
   extraThreadComment = "",
-) => `query ${operation}($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
+) => `query ${operation}($owner: String!, $name: String!, $number: Int!, $closing: String, $threads: String, $history: String) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
     owner { ... on User { databaseId } ... on Organization { databaseId } }
@@ -96,7 +96,9 @@ export const PULL_READINESS_QUERY = pullReadinessQuery();
 export const MERGE_SEND_QUERY = PULL_READINESS_QUERY.replace(
   "databaseId nameWithOwner",
   "databaseId nameWithOwner mergeCommitAllowed squashMergeAllowed",
-).replace(CLOSING_ISSUES, "");
+)
+  .replace(CLOSING_ISSUES, "")
+  .replace("$closing: String, ", "");
 
 const FIELDS = [
   "number",

@@ -106,6 +106,7 @@ import {
   type TargetAnswer,
   unread,
 } from "./read.ts";
+import { ClosingRead, comparison } from "./github-pull-pages.ts";
 import {
   type ParsedTarget,
   parseTarget,
@@ -209,19 +210,6 @@ function locate(
     : unread("not-visible");
 }
 
-/** What every page of one pull must agree on: both compared commits, the base
- * branch, and that nothing else about the pull changed. */
-function comparison(pull: Json): string {
-  return JSON.stringify([
-    pull.headRefOid,
-    pull.headRefName,
-    object(pull.headRepository)?.databaseId,
-    pull.baseRefOid,
-    pull.baseRefName,
-    pull.updatedAt,
-  ]);
-}
-
 /** One read in progress: its pages, and the repository it asks about. */
 interface Session {
   readonly forgeId: string;
@@ -274,6 +262,7 @@ function factContext(
 class PullRead {
   readonly threads = new Gathered();
   readonly timeline = new Gathered();
+  readonly closing = new ClosingRead(MAX_PAGES);
   #compared: string | undefined;
   #partial = false;
   #multiplePages = false;
@@ -321,6 +310,8 @@ class PullRead {
     if (this.#managed && !this.#compareReadiness(pull, policy))
       return "source-moved";
     this.#partial ||= partial;
+    if (!this.closing.add(pull.closingIssuesReferences))
+      return "incomplete-read";
     return this.threads.add(pull.reviewThreads) &&
       this.timeline.add(pull.timelineItems)
       ? undefined
@@ -330,11 +321,17 @@ class PullRead {
   finish(session: Session, found: Found): ReadOutcome<TargetAnswer> {
     const facts = pullFacts(
       {
-        pull: found.item,
+        pull: {
+          ...found.item,
+          closingIssuesReferences: this.closing.connection(),
+        },
         threads: this.threads.nodes,
         timeline: this.timeline.nodes,
       },
-      factContext(session, { ...found, partial: this.#partial }),
+      factContext(session, {
+        ...found,
+        partial: this.#partial || this.closing.partial,
+      }),
     );
     if (!facts) return unread("invalid-reply");
     return ok(
@@ -353,7 +350,7 @@ class PullRead {
   }
 
   get done(): boolean {
-    return this.threads.done && this.timeline.done;
+    return this.threads.done && this.timeline.done && this.closing.done;
   }
 }
 
@@ -541,10 +538,11 @@ async function readPull(
   const operation = managed ? "JigPullReadiness" : "JigPull";
   const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
   const read = new PullRead(managed);
-  const { threads, timeline } = read;
+  const { threads, timeline, closing } = read;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const variables = {
       number,
+      closing: closing.cursor,
       threads: threads.cursor,
       history: timeline.cursor,
     };
