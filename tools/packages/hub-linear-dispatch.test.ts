@@ -17,7 +17,14 @@ import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { ORIGIN } from "./hub-enrollment-fixture.ts";
-import { FORGE, REPO_ID, TEAM, WORKSPACE } from "./hub-intake-fixture.ts";
+import {
+  BASE,
+  FORGE,
+  OWNER_ID,
+  REPO_ID,
+  TEAM,
+  WORKSPACE,
+} from "./hub-intake-fixture.ts";
 import { claim, REPO } from "./hub-offers-fixture.ts";
 import {
   linearAnswer,
@@ -46,8 +53,11 @@ const OTHER_REPO = {
 /** Direct dispatch with a team bound to the repository, and a second team bound
  * to one that nobody here has a grant for. The issue comes from the Hub's own
  * Linear reader. */
-async function openLinearDispatch(canWrite = true) {
-  const env = await openDirectDispatch();
+async function openLinearDispatch(
+  canWrite = true,
+  options?: Parameters<typeof openDirectDispatch>[0],
+) {
+  const env = await openDirectDispatch(options);
   const partition = trackerPartition(WORKSPACE);
   const target = JSON.stringify([TEAM, LINEAR_ITEM]);
   const workId = `issue:${WORKSPACE}:${TEAM}:${LINEAR_ITEM}`;
@@ -178,6 +188,74 @@ async function openLinearDispatch(canWrite = true) {
 
 const codeOf = async (response: Response) =>
   ((await response.json()) as { payload: { code?: string } }).payload.code;
+
+test("GitHub dispatch can use the configured base of a claimed Linear pickup", async () => {
+  const { env, workId, seed } = await openLinearDispatch(true, { capacity: 3 });
+  await using _env = env;
+  const expectedEvidenceRevision = await env.seedIssue(12);
+  await seed("unstarted", { labels: list([{ name: PICKUP_LABEL }]) });
+  const repository = { ...REPOSITORY, baseBranch: "main" };
+  env.reads.answer("JigBase", () =>
+    success({
+      repository: {
+        databaseId: REPO_ID,
+        nameWithOwner: "Example-Owner/Sample",
+        owner: { databaseId: OWNER_ID },
+        ref: { target: { oid: BASE } },
+      },
+    }),
+  );
+  Object.assign(env.source, {
+    repositories: [repository],
+    linear: { ...env.source.linear, teams: [{ teamId: TEAM, repository }] },
+  });
+  const pickups = createPickups({
+    storage: env.storage,
+    clock: { wallMs: env.scratch.clock.now, sleep: async () => "elapsed" },
+    source: env.source,
+    inTurn: env.inTurn,
+    label: PICKUP_LABEL,
+    random: randomBytes,
+  });
+  await pickups.evaluate(AbortSignal.timeout(5_000));
+  const served = await env.feed.poll(null);
+  expect(served.events).toMatchObject([
+    { kind: "work.offered", payload: { workId } },
+  ]);
+  expect(
+    await claim(
+      { hub: env.hub, host: env.host, scratch: env.scratch } as never,
+      served,
+    ),
+  ).toMatchObject({ ok: true });
+
+  const id = repository.repositoryId;
+  expect(
+    env.storage.knownRepoBase("other.example", id, "main"),
+  ).toBeUndefined();
+  expect(
+    env.storage.knownRepoBase(FORGE, OTHER_REPO.repositoryId, "main"),
+  ).toBeUndefined();
+  expect(env.storage.knownRepoBase(FORGE, id, "release")).toBeUndefined();
+
+  expect(await env.reads.github.base(repository)).toMatchObject({
+    ok: false,
+    failure: { code: "budget-exhausted" },
+  });
+  // Hide the reader's in-memory cache to exercise the stored offer fallback.
+  Object.assign(env.source, {
+    reader: { base: env.reads.github.base },
+  });
+  const response = await env.dispatchRequest({ expectedEvidenceRevision });
+  expect(await response.json()).toMatchObject({ kind: "request.recorded" });
+  const github = await env.feed.poll(served.cursor);
+  expect(github.events).toMatchObject([
+    {
+      kind: "work.offered",
+      payload: { target: { baseBranch: "main", baseSha: BASE } },
+    },
+  ]);
+});
 
 test.each([true, false])(
   "a mapped Linear issue has one claimable offer (write permission: %s)",

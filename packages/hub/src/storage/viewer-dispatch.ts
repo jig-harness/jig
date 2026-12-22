@@ -206,13 +206,20 @@ function knownBaseFromOffers(
   repositoryId: string,
   baseBranch: string,
 ): { baseBranch: string; baseSha: string } | undefined {
-  const prefix = `issue:${forgeId}:${repositoryId}:`;
+  // The work ID identifies the tracker issue. The branch target identifies
+  // the repository where the Hub offered to run it.
   const rows = db.all<{ delta: string }>(
-    sql`SELECT delta FROM stream_delta
-      WHERE p='work' AND audience='dispatcher'
-        AND substr(json_extract(delta,'$.workId'), 1, ${prefix.length}) = ${prefix}
-        AND json_extract(delta,'$.target.targetKind')='pickup'
-      ORDER BY stream_seq DESC LIMIT 16`,
+    sql`SELECT d.delta FROM stream_delta AS d
+      JOIN offer AS o ON o.p=d.p AND o.offer_id=json_extract(d.delta,'$.offerId')
+      WHERE d.p='work' AND d.audience='dispatcher'
+        AND json_extract(d.delta,'$.target.targetKind')='pickup'
+        AND EXISTS (
+          SELECT 1 FROM json_each(o.payload,'$.targets') AS t
+          WHERE json_extract(t.value,'$.kind')='branch'
+            AND json_extract(json_extract(t.value,'$.id'),'$[0]')=${forgeId}
+            AND json_extract(json_extract(t.value,'$.id'),'$[1]')=${repositoryId}
+        )
+      ORDER BY d.stream_seq DESC LIMIT 16`,
   );
   for (const row of rows) {
     const body = parseStoredJson(row.delta) as
