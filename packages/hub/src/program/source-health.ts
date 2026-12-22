@@ -11,13 +11,15 @@ import { HubStorageError, type RecoveredHubStorage } from "../storage/index.ts";
 import type { GappedSource } from "../storage/source-gaps.ts";
 import { ownerKey } from "./source-owners.ts";
 import { GITHUB_FORGE, type SourcesConfig } from "./sources-config.ts";
+import { inspectTokenRenewals } from "./token-renewal-health.ts";
 
 /** Sources that a health summary may name, as the contract allows. */
 const MAX_SOURCES = 64;
 
 export type SourceHealth = Required<
   Pick<ViewerHealthSummary, "hubCircuitBreakers" | "degradedSources">
->;
+> &
+  Pick<ViewerHealthSummary, "tokenRenewals">;
 
 export interface SourceHealthOptions {
   readonly config: SourcesConfig;
@@ -32,6 +34,7 @@ export interface SourceHealthOptions {
   readonly sources: readonly ConfiguredSource[];
   /** The sources that are not read now. They leave no gap of their own. */
   readonly short: () => readonly ConfiguredSource[];
+  readonly nowMs?: () => number;
 }
 
 export function sourceHealth({
@@ -42,6 +45,7 @@ export function sourceHealth({
   linear,
   sources,
   short,
+  nowMs = () => Temporal.Now.instant().epochMilliseconds,
 }: SourceHealthOptions) {
   const repositories = config.github?.repositories ?? [];
 
@@ -118,11 +122,36 @@ export function sourceHealth({
         const name = `${repository.owner}/${repository.name}`;
         return [source === "forge" ? name : `linear:${name}`];
       });
-    return [...new Set(names)].sort().slice(0, MAX_SOURCES);
+    return [...new Set(names)]
+      .sort((a, b) => a.localeCompare(b))
+      .slice(0, MAX_SOURCES);
+  }
+
+  /** Per-owner GitHub token renewal health for the viewer's repositories. */
+  function renewals(
+    seen: ReadonlySet<string>,
+  ): ViewerHealthSummary["tokenRenewals"] {
+    const visible = inspectTokenRenewals(config, nowMs())
+      .filter(({ repositoryIds }) => repositoryIds.some((id) => seen.has(id)))
+      .slice(0, MAX_SOURCES)
+      .map(({ ownerId, owner, state, checkedAtMs, endsAtMs, reason }) => ({
+        ownerId,
+        owner,
+        state,
+        checkedAtMs,
+        endsAtMs,
+        reason,
+      }));
+    return visible.length > 0 ? visible : undefined;
   }
 
   return (repositoryIds: readonly string[]): SourceHealth => {
     const seen = new Set(repositoryIds);
-    return { hubCircuitBreakers: holds(seen), degradedSources: degraded(seen) };
+    const tokenRenewals = renewals(seen);
+    return {
+      hubCircuitBreakers: holds(seen),
+      degradedSources: degraded(seen),
+      ...(tokenRenewals ? { tokenRenewals } : {}),
+    };
   };
 }

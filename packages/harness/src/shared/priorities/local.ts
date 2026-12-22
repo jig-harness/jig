@@ -32,7 +32,7 @@ import {
   referenceProblems,
   refKey,
   resolvedSelectors,
-} from "./record.ts";
+} from "../../../../../plugin/shared/priorities/record.ts";
 
 const LOCAL_FILE = "priorities.local.yaml";
 

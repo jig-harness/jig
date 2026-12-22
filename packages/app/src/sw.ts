@@ -9,6 +9,7 @@
 import {
   parsePushNotificationPayload,
   type PushEventKind,
+  type PushNotificationPayload,
 } from "@jig/protocol/web-push";
 import { applyAppBadge, type AppBadgeHost } from "./ready-badge.ts";
 import {
@@ -250,7 +251,31 @@ const PUSH_TITLES: Record<PushEventKind, string> = {
   "pr-ready": "Ready to merge",
   "followup-failed": "Follow-up failed",
   "publication-waiting": "Result waits for approval",
+  "token-renewal": "GitHub token renewal alarm",
 };
+
+function notificationCopy(
+  payload: PushNotificationPayload,
+  target: URL,
+): { readonly title: string; readonly body: string } {
+  if (payload.kind === "token-renewal") {
+    return payload.alert === "clear"
+      ? {
+          title: "GitHub token renewal recovered",
+          body: "GitHub token renewal is working again.",
+        }
+      : {
+          title: "GitHub token renewal alarm",
+          body: "Open Relay Health to check token renewal.",
+        };
+  }
+  return {
+    title: target.hash.includes("/")
+      ? PUSH_TITLES[payload.kind]
+      : "Work needs your attention",
+    body: "Open Relay to review.",
+  };
+}
 
 async function handlePushEvent(
   worker: WorkerGlobalLike,
@@ -261,15 +286,13 @@ async function handlePushEvent(
   const target = new URL(
     resolvePushClickUrl(payload.path, worker.location.origin),
   );
-  const title = target.hash.includes("/")
-    ? PUSH_TITLES[payload.kind]
-    : "Work needs your attention";
+  const { title, body } = notificationCopy(payload, target);
   const tasks: Promise<unknown>[] = [];
   if (worker.registration) {
     tasks.push(
       worker.registration
         .showNotification(title, {
-          body: "Open Relay to review.",
+          body,
           tag: payload.tag,
           icon: "/icon-192.png",
           badge: "/icon-192.png",

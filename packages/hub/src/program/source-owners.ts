@@ -127,6 +127,8 @@ export function byOwner(
     },
     knownBase: (repository) =>
       ofRepository(repository.repositoryId).knownBase?.(repository),
+    knownPriorities: (repository) =>
+      ofRepository(repository.repositoryId).knownPriorities?.(repository),
     holdLabels: (repositoryId) =>
       ofRepository(repositoryId).holdLabels?.(repositoryId),
     holdLabelsObservedAtMs: (repositoryId) =>

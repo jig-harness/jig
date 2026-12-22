@@ -32,6 +32,7 @@ import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline, listenerDrainMs } from "./shutdown.ts";
+import { connectPriorities } from "./priorities-command.ts";
 import { createTakeOver } from "./take-over.ts";
 import { connectSources } from "./sources.ts";
 import { mergeRepositories } from "./sources-config.ts";
@@ -39,6 +40,7 @@ import { feedReads } from "../viewer/feed-reads.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
 import { deliveredUsageHandler } from "../viewer/delivered-usage.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
+import { healthUseHandler } from "../viewer/health-use.ts";
 import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
@@ -272,6 +274,7 @@ async function serve(
     now: clock.wallMs,
   };
   const inTurn = takeTurns();
+  const priorities = connectPriorities(authority, clock, issueSource);
   const feed = feedReads({
     ...views,
     budgetHealth,
@@ -283,6 +286,7 @@ async function serve(
     ...rolloutStatusHandler({ ...views, rollout }),
     ...healthTotalsHandler(views),
     ...deliveredUsageHandler(views),
+    ...healthUseHandler(views),
     ...workRoundsHandler(views),
     ...optionalPushHandlers({
       ...views,
@@ -391,6 +395,7 @@ async function serve(
         source: issueSource,
       }),
       takeOver,
+      priorities: priorities.command,
     },
     () =>
       logger.log({
@@ -411,7 +416,10 @@ async function serve(
     onDefect: () =>
       logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
   });
-  await using _pickups = startPickups(offering("pickups"));
+  await using _pickups = startPickups({
+    ...offering("pickups"),
+    priorities: priorities.order,
+  });
   await using _adoptions = startAdoptions({
     storage: authority,
     clock,
@@ -467,6 +475,7 @@ async function serve(
     recoveryEpoch: anchor.recovery.recoveryEpoch,
     storage: authority,
     repositories,
+    sources,
     clock,
     config: pushConfig,
     store: pushStore,

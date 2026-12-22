@@ -10,7 +10,9 @@ shortlist, a scheduled review spots lack of progress across work, and one
 overview shows the goals, activity and decisions together.
 
 This is the design of [plan.md](plan.md) item 58, accepted by the person on
-2026-11-17. None of it is built; its build steps are issues under epic
+2026-11-17. The hosted hub ranks by the records and lanes described here
+([Start work by declared priorities](../packages/hub/README.md#start-work-by-declared-priorities));
+the rest is not built. Its build steps are issues under epic
 #1177, in the order [Build order](#build-order) gives, and the overview's
 visual design round (#1182) comes before its user interface. It extends [M9's computed prioritization
 invariant](../modules/M9-tasks-memory/README.md#computed-prioritization),
@@ -88,7 +90,12 @@ one, an unresolved reference) is reported and blocks use of that revision
 for allocation; the last valid revision remains visible with its age. No
 reader silently renormalizes a person's choices. A host never transmits its
 individual declarations or identities to a site; the site receives
-aggregate capacity and objective progress only.
+aggregate capacity and objective progress only. The owner of a hub may hand
+it one individual record with the administrator's
+[`priorities` command](../packages/hub/README.md#start-work-by-declared-priorities).
+On the hub, a record that is broken or missing never stops work: what it
+would order falls back to the repository's record or the tracker's priority,
+and the hub says so.
 
 The individual record lives in a file of its own, beside the machine file
 and the weights file rather than under the person's `serve[]` entry, so a
@@ -744,8 +751,8 @@ visual design round (#1182) precedes its user interface.
    [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)),
    add the site priorities record and overview level using its source feed
    and the [leases](../GLOSSARY.md) it grants a host (each a short-lived
-   record of which host owns a launch). Prove individual declarations
-   stay on hosts and an unavailable hub leaves repository ranking whole.
+   record of which host owns a launch). Prove that no host sends individual
+   declarations and an unavailable hub leaves repository ranking whole.
 7. **M9 adoption.** Only after both trial repositories validate the
    practice (steps 2 and 3), move the operated mechanism into M9 guidance
    and mappings, then define evidence-based maturity criteria and update
@@ -754,7 +761,7 @@ visual design round (#1182) precedes its user interface.
 
 ## Left out
 
-This design does not build ranking, the review stage, dashboard components or
+This design does not build the review stage, dashboard components or
 browser writes. It does not select a person's next item, change dispatch's
 start authority before the opt-in of build step 2, reserve slots for a lane,
 grant the steward more remit, or settle the pass trust boundary. The visual brief and design round are subsequent work. A browser without

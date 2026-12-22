@@ -9,17 +9,10 @@
  * a person's choices. The site level is the hub's and is never required by a
  * host.
  */
-import { load } from "../../../../../plugin/shared/yaml.ts";
-import { isRecord } from "../../../../../plugin/shared/guards.ts";
-import {
-  failed,
-  ok,
-  type Outcome,
-} from "../../../../../plugin/shared/outcome.ts";
-import {
-  OBJECTIVE_CLASSES,
-  type ObjectiveClass,
-} from "../../../../../plugin/shared/priorities/lanes.ts";
+import { load } from "../yaml.ts";
+import { isRecord } from "../guards.ts";
+import { failed, ok, type Outcome } from "../outcome.ts";
+import { OBJECTIVE_CLASSES, type ObjectiveClass } from "./lanes.ts";
 
 const PRIORITIES_FORMAT = "priorities/v1";
 export const PRIORITIES_FILE = ".config/priorities.yaml";

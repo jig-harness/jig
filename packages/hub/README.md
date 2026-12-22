@@ -534,6 +534,10 @@ host ([Several hosts](#several-hosts)) unless one of these holds it:
   Hub looks again within a minute, since a slot frees or a host returns without
   a decision of its own.
 
+[Declared priorities](#start-work-by-declared-priorities) decide which eligible
+issue goes first. Without any, the tracker's priority does, then the older
+issue, with the repositories in turn.
+
 The Hub stores each offer with its generation, and for each issue that waits,
 the reasons. An answer about an earlier generation records nothing. Both
 outlive a restart. An offer that nobody claims is replaced after ten minutes
@@ -972,6 +976,33 @@ after three minutes of room. Running agents are never ended for it. While a
 figure cannot be read the host keeps its last number, and the journal says
 `memory-unreadable`. Without `memory` the host's memory limits nothing.
 
+**To limit a single agent**, add `agentLimits` with one or both of these:
+
+```json
+"agentLimits": { "memoryMiB": 24576, "tasks": 4096 }
+```
+
+Without it nothing limits one agent but the service's own `MemoryMax` and
+`TasksMax`. `memory` above is what an agent usually needs, and never ends one.
+The limits hold for the agent with everything it starts, and the agent gets no
+swap once `memoryMiB` is set. File cache counts toward the memory, but the kernel
+drops it first. When that is not enough, the kernel kills one process of that
+agent, most often the largest. That is usually a test run, and the agent works
+on; if it is the agent itself, the attempt ends. Beyond `tasks`, a new
+process or thread is refused. An attempt that then ends without a result says
+`agent-memory-limit` or `agent-tasks-limit`, and like any failed attempt it is
+not started again by itself.
+
+Choose a memory limit well above what your heaviest test suite uses: on one host,
+sessions that ran large suites peaked at 10 to 22 GiB with their file cache, and
+at more than 1,000 processes and threads.
+
+The limits need Linux with systemd and control groups v2, and the unit that
+`unit` prints. A host that cannot set them works on without them, and its journal
+says `agent-limits-unavailable`; otherwise it says `agent-limits`. Work that you
+start with the harness alone has no such limits. A dispatcher older than this
+setting does not start with it, so remove it before you go back.
+
 ### The workspace of an attempt
 
 Each attempt works in a new worktree, and its agent has no network. So the
@@ -1306,6 +1337,96 @@ the dashboard does not. Once the result is proposed, another title, priority,
 parent, label or assignee no longer keeps it from its draft pull request.
 Closing the issue, a hold label, taking the pickup label off and taking a Linear
 issue back from the assignee that the claim gave it still do.
+
+## Start work by declared priorities
+
+The Hub offers the issues that carry the
+[pickup label](#offers-without-the-command) in the order of the
+[priorities records](../../design/priorities-and-overview.md#one-priorities-record-each-level-whole).
+A repository's record is `.config/priorities.yaml` on its managed base branch.
+The Hub reads it inside the requests that list the open issues and name the
+base, so it costs no extra request. Your own record goes on top:
+
+```sh
+bun main.js priorities hub.json --file priorities.yaml --weights weights.yaml
+bun main.js priorities hub.json
+bun main.js priorities hub.json --remove
+```
+
+The first command hands over an `individual` record, and with `--weights` the
+weights of the lanes. The Hub checks both files before it keeps anything, and they
+count from its next evaluation on. To change the record, raise its
+`revision`: an older revision (`stale-revision`) and another record under the
+same one (`revision-conflict`) are refused. Without `--weights` the kept
+weights stay. After `--remove` any revision counts again. The last command goes back to the repositories' records and the
+default weights. The setting survives a restart and a restore. An older Hub
+ignores it.
+
+The second command, and each of the others, prints what is in force: each
+record with its revision, its objectives with the part of their lane that the
+order over all repositories gives them, how many issues each one started since
+Monday, 00:00 UTC, the holds of each repository, and under `problems` what does
+not count.
+
+**The order.**
+
+| Goes | What | Counted in a share |
+| --- | --- | --- |
+| First | Urgent issues of all repositories | No |
+| Next | High bugs with an assignee | No |
+| Then | Objectives, and other bugs with an assignee, by the weights of their lanes (`core` 50, `tactical` 25, `peripheral` 10, `bug-other` 15) | Yes, over all repositories |
+| Last | Issues outside every objective, by the tracker's priority | No |
+
+Within a lane, the objective that is furthest behind its share goes first,
+whichever repository its issues are in. Where several records have objectives
+in one lane, each record gets an equal part of it. An objective with nothing to
+start lends its share to the others. A lane with
+weight 0 starts nothing, and its issues wait with `lane-paused`. Each attempt
+and each open offer of this week counts as one start. What a start earned the
+`peripheral` lane stays as the weights of its time gave it. What the
+`peripheral` lane was owed and did not get last week goes to it first this week,
+for one week, counted under the records and issues as last read. A lane that had
+nothing to start, not even an offer that no host took yet, does not catch up for
+that time.
+
+**No repository waits for long.** After four starts elsewhere, a repository
+with ready work gets a turn. It waits at most one more start for each other
+repository already due at the same time. The longest wait goes first. This
+also applies to a repository without a record and takes precedence over
+urgent work elsewhere. An open offer counts as a start. The Hub skips a
+refused offer and tries the next issue in order.
+
+**What belongs to an objective.** An issue that the objective names by its key,
+one below an epic that it names, or one that carries a named label, itself or on
+an epic above it. The first objective of the record that matches counts. The Hub
+uses the parents that it already stores. An issue below a parent that it never
+read goes last and is named under `problems`, unless an objective names the issue
+or a parent that the Hub did read. A bug is an issue with the label `bug`; the Hub does not read GitHub's
+own issue type. `objective_bugs: true` under `repositories.<owner>/<name>` of
+the weights leaves Medium and Low bugs in their objective.
+
+**Your record governs each repository that it names**, by a selector or by a
+reference to one of the repository's objectives. Every other repository keeps
+its own record.
+
+**Nothing stops for a broken record.** A repository's record that is missing or
+broken orders nothing, and is named under `problems`: its issues go after those
+of the objectives, by the tracker's priority. An objective
+of yours that refers to it matches nothing until the record is repaired. An
+objective may name a repository that no host may work in: nothing starts there,
+its other issues do, and its share is lent. It counts from the moment that a
+host with a [grant](#enroll-a-host) for that repository and issues of it exist.
+
+**Holds.** The weights file may be the one of an earlier dispatcher, and its
+holds count. Under `repositories.<owner>/<name>`, `unallocated: hold` keeps the
+issues outside every objective from starting by themselves, and
+`unallocated: { labels: [...], priority: high }` starts only those of them with
+one of the labels and at least that priority. The Hub reads no issue types, so
+it refuses `types`. `hold_bug_other: true` does the same for bugs outside every
+objective that are not urgent nor an assigned High bug. A held issue waits with
+`unallocated-held` or `lane-paused`, which says so. A `dispatch` of the issue
+still starts it. The answer lists under `unused` what the Hub has no use for,
+such as `accounts`.
 
 ## Take over a pull request
 
@@ -2421,14 +2542,41 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    file; with `github.owners` each owner's file is both. Keep the personal tokens until this has run for a day: naming their
    files again is the way back.
 
-A renewal that fails prints `github-token-renewal-failed` with the
-installation, the file, the reason and `currentTokenEndsAt`, and the unit
-counts as failed. The other files are renewed all the same, those of other
-installations too. Watch
-`systemctl --failed`, or name a unit that tells you in `OnFailure=`.
-`GitHub answered 401` means a wrong App ID or key, 404 a wrong installation,
-and 422 a repository or permission that the installation does not have. To see
-it once, suspend the installation on GitHub, start the service, and resume it.
+A renewal run writes a non-secret status file beside each token,
+`<file>.status.json` (mode `0600`, same owner as the directory), holding `ok`,
+`checkedAt`, `endsAt` and, on failure, `reason`. A renewal that fails also
+prints `github-token-renewal-failed` with the installation, the file, the
+reason and `currentTokenEndsAt`, and the unit counts as failed. The other files
+are renewed all the same, those of other installations too. A status file that
+cannot be written prints `github-token-status-not-written` and fails the unit,
+but the token is renewed.
+
+The Hub reads each configured GitHub owner's token expiry and `<file>.status.json`
+and reports them per owner on Relay's Health page (`tokenRenewals`, requested
+with `X-Jig-Token-Renewals: 1`). Health shows a failed renewal at once. The
+alarm follows when the token has 35 minutes or less left: with a run every ten
+minutes, one failed run sends nothing, and an alarm comes about 25 minutes after
+the last good run. The Hub watches the files that it reads itself; a publisher's
+own token file shows only in `systemctl --failed` and the journal. An
+unreadable token or status file raises it immediately, and so does a renewed
+token that reaches 25 minutes before its end without a fresh renewal (so a stopped timer
+raises the alarm at least 20 minutes before the token ends). When Web Push is
+enabled on the Hub, viewers with `health.read` for that owner receive one
+lock-screen-safe alarm notice; repeated failures send no duplicate. Once
+renewals succeed again (without restarting the Hub), Health clears and one
+all-clear notice is sent. New Web Push subscriptions include token renewal
+alarms by default; devices enrolled before this release enable "A GitHub token
+renewal fails or recovers" on the Account page.
+
+To update an existing renewal timer after upgrading the Hub, replace
+`/usr/local/lib/jig-renew-tokens` with the new Hub build owned by `root`, run
+`systemctl start jig-renew-tokens.service` once, and confirm `<file>.status.json`
+appears beside each token file. The timer unit itself does not change.
+`GitHub answered 401` means a wrong App ID or key, `404` a wrong installation,
+and `422` a repository or permission that the installation does not have. To
+drill the alarm once, suspend the installation on GitHub, start the service and
+confirm Health; the push notice follows once 35 minutes are left. Then resume the installation and start the
+service again to confirm recovery and the all-clear.
 
 The host's own `gh`, which reads an offered issue, keeps its sign-in. No timer
 renews that.

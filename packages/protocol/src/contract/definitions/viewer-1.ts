@@ -614,6 +614,29 @@ export const viewerPart1 = {
         Type.Ref("common.schema.json#/$defs/subjectId"),
         { maxItems: 64 },
       ),
+      tokenRenewals: Type.Optional(
+        Type.Array(
+          Type.Object(
+            {
+              ownerId: Type.Ref("common.schema.json#/$defs/subjectId"),
+              owner: Type.String({ minLength: 1, maxLength: 128 }),
+              state: OneOf([
+                Type.Literal("ok"),
+                Type.Literal("failed"),
+                Type.Literal("stale"),
+                Type.Literal("expired"),
+              ]),
+              checkedAtMs: Type.Ref(
+                "common.schema.json#/$defs/nullableEpochMs",
+              ),
+              endsAtMs: Type.Ref("common.schema.json#/$defs/nullableEpochMs"),
+              reason: Type.Ref("common.schema.json#/$defs/nullableString"),
+            },
+            { additionalProperties: false },
+          ),
+          { maxItems: 64 },
+        ),
+      ),
       sourceBudgetWaits: Type.Optional(
         Type.Array(
           Type.Object(

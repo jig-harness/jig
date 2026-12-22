@@ -1,7 +1,8 @@
 // Scope: the administrator's commands on the server: approve a join, look at
 // hosts and viewers, change their grants, issue a viewer token, revoke any of
 // them (OP-ID-03, OP-ID-09 and OP-ID-13), bind a source (OP-ID-11), offer an
-// issue, take over a pull request, and decide an unsettled effect (OP-EFF-04). The running Hub makes each decision.
+// issue, take over a pull request, set the owner's priorities, and decide an
+// unsettled effect (OP-EFF-04). The running Hub makes each decision.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
@@ -24,6 +25,7 @@ const COMMANDS = [
   "token",
   "dispatch",
   "take-over",
+  "priorities",
   "resolve-effect",
   "bind-source",
   "rollout",
@@ -53,6 +55,9 @@ function readArguments(args: string[]) {
       days: { type: "string", default: "90" },
       class: { type: "string" },
       issue: { type: "string" },
+      file: { type: "string" },
+      weights: { type: "string" },
+      remove: { type: "boolean" },
       label: { type: "string", default: "administrator" },
       hours: { type: "string", default: "24" },
       applied: { type: "string" },
@@ -153,6 +158,15 @@ const messages: Record<
   "take-over": {
     takes: 1,
     message: ({ issue }, [pull]) => ({ command: "take-over", pull, issue }),
+  },
+  priorities: {
+    takes: 0,
+    message: ({ file, weights, remove }) => ({
+      command: "priorities",
+      ...(file ? { record: readFileSync(file, "utf8") } : {}),
+      ...(weights ? { weights: readFileSync(weights, "utf8") } : {}),
+      remove,
+    }),
   },
   "bind-source": {
     takes: [1, 2],
