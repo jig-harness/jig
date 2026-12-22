@@ -556,17 +556,30 @@ export function openRunners(options: RunnersOptions) {
     else skip(runner, why, answer.reason, answer.retryAtMs);
   }
 
-  /** Restore what a saved refusal said, before a restarted host releases it. */
-  function learnSaved({ runner: name, code, reason, retryAtMs }: Refused) {
+  /** What a slot keeps of a refusal, for `learnSaved` of the next process. */
+  const savedRefusal =
+    (runner: Runner) =>
+    (said: Extract<Answer, { kind: "refused" }>): Refused => {
+      const { code, reason, retryAtMs } = said;
+      if (!WHY[code]) return { code, reason };
+      const stamp = stampOf(runner, unitSignIn);
+      return {
+        code,
+        reason,
+        runner: runner.name,
+        retryAtMs: retryAtMs ?? clock.now() + UNKNOWN_MS,
+        ...(stamp === undefined ? {} : { stamp }),
+      };
+    };
+
+  /** Restore what a saved refusal said, before a restarted host releases it.
+   * One that is over, or not known to be of the current sign-in, says nothing. */
+  function learnSaved(saved: Refused) {
+    const { runner: name, code, reason, retryAtMs, stamp } = saved;
     const runner = config.runners.find((each) => each.name === name);
-    if (!runner) return;
-    if (retryAtMs !== undefined && retryAtMs <= clock.now()) return;
-    learn(runner, {
-      kind: "refused",
-      code,
-      reason,
-      ...(retryAtMs === undefined ? {} : { retryAtMs }),
-    });
+    if (!runner || retryAtMs === undefined || retryAtMs <= clock.now()) return;
+    if (stamp === undefined || stamp !== stampOf(runner, unitSignIn)) return;
+    learn(runner, { kind: "refused", code, reason, retryAtMs });
   }
 
   return {
@@ -629,6 +642,7 @@ export function openRunners(options: RunnersOptions) {
 
     /** Keep from an attempt's answer what it says about the account. */
     learn,
+    savedRefusal,
     learnSaved,
   };
 }

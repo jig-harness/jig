@@ -497,6 +497,7 @@ describe("dispatcher runner kinds", () => {
             code: "budget-exhausted",
             runner: "provider",
             retryAtMs: resetsAtMs,
+            stamp: expect.any(String),
           },
         },
       ]);

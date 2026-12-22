@@ -17,10 +17,15 @@ export type Offer = WorkOfferedEvent["payload"];
 export interface Refused {
   readonly code: string;
   readonly reason: string;
-  /** The runner that refused it, so the next process can learn it too. */
+  /** The runner whose account refused it, so the next process can learn it
+   * too. */
   readonly runner?: string;
-  /** When the runner may work again, if the harness said so. */
+  /** When that runner may work again: the harness's time, or the default
+   * counted from the refusal. */
   readonly retryAtMs?: number;
+  /** That runner's sign-in at the refusal. Another one may be another account,
+   * of which the refusal says nothing. */
+  readonly stamp?: string;
 }
 
 export type Held =

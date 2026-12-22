@@ -871,7 +871,8 @@ export function hostAttempts(
       mismatch || signal.aborted
         ? { kind: "ended" }
         : await answerOrHalt(session, order, refresh, halt, clock.now);
-    keepAnswer(ports, slot, { offer, grant }, answer, assignment.claim, runner);
+    const saved = runners.savedRefusal(runner);
+    keepAnswer(ports, slot, { offer, grant }, answer, assignment.claim, saved);
     const exitCode = await session.end();
     const elapsedMs = clock.now() - beganAtMs;
     runners.learn(runner, answer);
