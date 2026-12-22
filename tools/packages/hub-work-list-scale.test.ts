@@ -149,76 +149,69 @@ test("the batched list keeps a hold inherited from a pull's opening issue", asyn
   });
 });
 
-const viewers: readonly ViewerAccess[] = [
-  {
-    ...access,
-    principalId: "owner",
-    fleetScope: "all",
-    visibleHostIds: ["d".repeat(32)],
-  },
-  { ...access, principalId: "contributor", repositories: [WIDGETS.repoId] },
-  { ...access, principalId: "other", repositories: [SECRETS.repoId] },
-];
-
-// Each viewer walks every page of every query, which takes a slow machine most
-// of a minute for all of them. So each has a test, and a time limit, of its own.
-test.each(viewers.map((viewer) => [viewer.principalId, viewer] as const))(
-  "the 5,000-item list matches single-row reads for the %s on each page",
-  async (_, viewer) => {
-    using scratch = enrollmentScratch();
-    await using hub = await openWork(scratch);
-    seedWorkList(hub);
-    const now = scratch.clock.now();
-    const done = `issue:${FORGE}:1001:91`;
-    const withdrawn = `issue:${FORGE}:1001:92`;
-    await keepIssue(hub, done, now - 60_000, {
-      state: "closed",
-      closedAtMs: now - 60_000,
-      workflowState: "done",
-    });
-    await keepIssue(hub, withdrawn, now - 60_000);
-    storeWork(hub, (db) => {
-      db.run(
-        `UPDATE source_item SET repo=NULL WHERE p='tracker:github.com' AND item='["1001","92"]'`,
-      );
-      db.run(`INSERT INTO effect
+test("the 5,000-item list matches single-row reads for each viewer and page", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  seedWorkList(hub);
+  const now = scratch.clock.now();
+  const done = `issue:${FORGE}:1001:91`;
+  const withdrawn = `issue:${FORGE}:1001:92`;
+  await keepIssue(hub, done, now - 60_000, {
+    state: "closed",
+    closedAtMs: now - 60_000,
+    workflowState: "done",
+  });
+  await keepIssue(hub, withdrawn, now - 60_000);
+  storeWork(hub, (db) => {
+    db.run(
+      `UPDATE source_item SET repo=NULL WHERE p='tracker:github.com' AND item='["1001","92"]'`,
+    );
+    db.run(`INSERT INTO effect
       SELECT p,'launch-'||reservation,work_id,attempt_no,substr(invocation,1,31)||'a',
         'launch','{"model":"test-model"}',digest,expires_ms,'settled',
         '{"startedAtMs":1,"appliedProof":{"exitedAtMs":2}}',consumed_ms
       FROM effect WHERE reservation='publication-100'`);
-    });
-    const settings = {
-      repositories: [WIDGETS, SECRETS],
-      cursorKey: new Uint8Array(32),
-      recoveryEpoch: 0,
-      now: scratch.clock.now,
-    };
-    const publicList = createRecoveredWorkList({
-      ...settings,
-      storage: hub.hub,
-    });
-    const queries: readonly WorkListRequest["payload"][] = [
-      { sort, limit: 200 },
-      { sort: [{ field: "updatedAtMs", direction: "desc" }], limit: 200 },
-      {
-        filter: { includeRecentlyDone: true },
-        sort: [{ field: "closedAtMs", direction: "desc" }],
-        limit: 200,
-      },
-      {
-        filter: { hostIds: ["d".repeat(32)] },
-        sort: [{ field: "driveState", direction: "asc" }],
-      },
-      { filter: { pullRefs: [{ prNumber: 7 }] }, limit: 200 },
-      {
-        filter: { issueKeys: ["100", "3"], repoIds: [WIDGETS.repoId] },
-        limit: 1,
-      },
-      {
-        filter: { issueKeys: ["91", "92"], includeRecentlyDone: true },
-        limit: 1,
-      },
-    ];
+  });
+  const settings = {
+    repositories: [WIDGETS, SECRETS],
+    cursorKey: new Uint8Array(32),
+    recoveryEpoch: 0,
+    now: scratch.clock.now,
+  };
+  const publicList = createRecoveredWorkList({ ...settings, storage: hub.hub });
+  const viewers: readonly ViewerAccess[] = [
+    {
+      ...access,
+      principalId: "owner",
+      fleetScope: "all",
+      visibleHostIds: ["d".repeat(32)],
+    },
+    { ...access, principalId: "contributor", repositories: [WIDGETS.repoId] },
+    { ...access, principalId: "other", repositories: [SECRETS.repoId] },
+  ];
+  const queries: readonly WorkListRequest["payload"][] = [
+    { sort, limit: 200 },
+    { sort: [{ field: "updatedAtMs", direction: "desc" }], limit: 200 },
+    {
+      filter: { includeRecentlyDone: true },
+      sort: [{ field: "closedAtMs", direction: "desc" }],
+      limit: 200,
+    },
+    {
+      filter: { hostIds: ["d".repeat(32)] },
+      sort: [{ field: "driveState", direction: "asc" }],
+    },
+    { filter: { pullRefs: [{ prNumber: 7 }] }, limit: 200 },
+    {
+      filter: { issueKeys: ["100", "3"], repoIds: [WIDGETS.repoId] },
+      limit: 1,
+    },
+    {
+      filter: { issueKeys: ["91", "92"], includeRecentlyDone: true },
+      limit: 1,
+    },
+  ];
+  for (const viewer of viewers) {
     const links = new Map<string, LinkedItems>();
     for (const query of queries) {
       // The fixture stands still. Reuse the base reader's unpaged input and
@@ -256,6 +249,5 @@ test.each(viewers.map((viewer) => [viewer.principalId, viewer] as const))(
         payload = { ...query, pageCursor: nextCursor };
       }
     }
-  },
-  60_000,
-);
+  }
+}, 60_000);

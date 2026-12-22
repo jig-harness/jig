@@ -699,7 +699,22 @@ test("a pull request whose last read failed names that read and when the next on
   expect(long).toStartWith("Stopped until a person releases it. On hold.");
   expect(long.length).toBeLessThanOrEqual(256);
   expect(long).toContain(`The Hub tries again after ${at}.`);
-  scratch.advance(2 * MINUTE);
+  // A newer delivery makes the pull due at once, so its hold says nothing.
+  const change = {
+    partition: ref.partition,
+    target: ref.item,
+    authenticatedIdentity: "delivery-7",
+    bodyDigest: `sha256:${"d".repeat(64)}`,
+    receivedAtMs: observedAtMs,
+  } as const;
+  expect((await hub.hub.recordWebhookDelivery(change)).ok).toBe(true);
+  expect(await reason()).toContain("The Hub tries again soon.");
+  // The next failure sets a hold of its own, until that one ends.
+  scratch.advance(MINUTE);
+  const again = { ...gap, observedAtMs: scratch.clock.now() };
+  expect((await hub.hub.recordCoverageGap(again)).ok).toBe(true);
+  expect(await reason()).toContain(`The Hub tries again after ${at}.`);
+  scratch.advance(MINUTE);
   expect(await reason()).toContain("The Hub tries again soon.");
   await keepPull(hub, scratch.clock.now());
   expect(await reason()).not.toContain("read of the pull request");

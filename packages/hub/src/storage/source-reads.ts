@@ -397,15 +397,19 @@ export function latestGap(db: Queries, { partition, target }: SourceTarget) {
 
 export type FailedRead = Pick<GapBody, "reason" | "holdUntilAtMs">;
 
-/** Why the last read of an item failed, and until when the next one waits. */
+/** Why the last read of an item failed, and until when the next one waits. A
+ * change that came after it is read without that wait. */
 export function failedReadOf(
   db: Queries,
   { partition, item }: SourceItemRef,
 ): { readonly failedRead?: FailedRead } {
   const gap = latestGap(db, { partition, target: item });
   if (!gap?.open) return {};
-  const { reason, holdUntilAtMs } = gap;
-  return { failedRead: { reason, holdUntilAtMs } };
+  const { reason, holdUntilAtMs, watermark } = gap;
+  const changed = watermark < latestWatermark(db, { partition, target: item });
+  return {
+    failedRead: { reason, holdUntilAtMs: changed ? null : holdUntilAtMs },
+  };
 }
 
 /** A failed read can hide a hold or a closed issue. Feed offers can resume
@@ -597,8 +601,9 @@ export function sourceReadOperations<Result>(
       });
     },
 
-    /** Targets whose newest change no trusted read has confirmed and whose read
-     * is due. Those nobody tried since their newest change come first, oldest
+    /** Targets whose newest change no trusted read has confirmed, and pull
+     * requests not known to be closed whose last read failed though nothing
+     * changed. Those nobody tried since their newest change come first, oldest
      * untried change first; the rest follow by their last attempt. A target is
      * left out while the hold of its last attempt lasts, so that it never
      * takes the place of one that can be read. `offset` selects a later page
@@ -614,7 +619,8 @@ export function sourceReadOperations<Result>(
       const now = safeInteger(nowMs, "nowMs");
       const from = safeInteger(offset, "page offset");
       // The cross join keeps SQLite on one fence per target, instead of every
-      // invalidation the partition ever wrote.
+      // invalidation the partition ever wrote. The entity range
+      // holds every pull request, of which only the newest gap is read whole.
       return readQuery(() =>
         db
           .all<{ target: string; gap: string | null }>(
@@ -633,7 +639,19 @@ export function sourceReadOperations<Result>(
               due AS (
                 SELECT target,seen,CASE WHEN seen<latest THEN NULL ELSE gap END AS gap,
                   CASE WHEN seen<latest THEN NULL ELSE attempted_ms END AS attempted_ms
-                FROM attempted)
+                FROM attempted
+                UNION ALL
+                SELECT e.entity,NULL,e.body,e.occurred_ms
+                FROM (SELECT entity,MAX(revision) AS revision FROM event_record
+                    WHERE p=${p} AND family='coverage-gap'
+                      AND entity>='["pull",' AND entity<'["pull"-'
+                    GROUP BY entity) AS last
+                  CROSS JOIN event_record AS e ON e.p=${p} AND e.family='coverage-gap'
+                    AND e.entity=last.entity AND e.revision=last.revision
+                  LEFT JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
+                WHERE json_extract(e.body,'$.status')='open'
+                  AND COALESCE(i.source_state,'open')='open'
+                  AND e.entity NOT IN (SELECT target FROM stale))
               SELECT d.target,d.gap FROM due AS d LEFT JOIN invalidation AS untried
                 ON untried.p=${p} AND untried.target=d.target AND untried.watermark=d.seen+1
               WHERE COALESCE(json_extract(d.gap,'$.holdUntilAtMs'),0)<=${now}

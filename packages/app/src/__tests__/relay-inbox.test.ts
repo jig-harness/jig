@@ -238,25 +238,14 @@ test("Relay hides Inbox tab count and card actions for kept unconfirmed items, t
   }
 });
 
-test("the page counts the hosts that are on, and reads no list while it is offline", async () => {
+/** The page of a person who may see the fleet, in the middle of a load. */
+async function openPage(view = pageView([shared], 1)) {
   const root = document.createElement("div");
   document.body.append(root);
   location.hash = "#work";
-  const on = shared;
-  const off = { ...mine, status: "offline" as const };
-  const view = (
-    hosts: HostCapacityEntry[] | undefined,
-    activeHosts: number,
-  ) => ({
-    cursor: snapshot.cursor,
-    streamSeq: snapshot.streamSeq,
-    health: { ...snapshot.health, activeHosts, ...(hosts ? { hosts } : {}) },
-    rows: new Map([[exhaustedRow.workId, exhaustedRow]]),
-    inbox: new Map(),
-  });
   const { viewer, set } = mockViewer({
     authority: { ...hello, fleetScope: "all" },
-    view: view([on, off], 1),
+    view,
     progress: { received: 200, total: 900 },
     confirmedAtMs: undefined,
     current: false,
@@ -269,23 +258,46 @@ test("the page counts the hosts that are on, and reads no list while it is offli
   });
   const { mountRelay } = await import("../relay.ts");
   const unmount = mountRelay(root, viewer);
-  try {
-    const text = (selector: string) =>
-      root.querySelector(selector)?.textContent ?? "";
-    expect(text(".view-hint")).toContain("1 of 2 hosts online");
-    expect(text(".connection-detail")).toContain("Reading the newest list");
-    set({ phase: "offline", problem: "Hub connection interrupted." });
-    expect(text(".connection-detail")).not.toContain("Reading");
+  return {
+    set,
+    text: (selector: string) => root.querySelector(selector)?.textContent ?? "",
+    [Symbol.dispose]() {
+      unmount();
+      root.remove();
+      location.hash = "";
+    },
+  };
+}
 
-    set({ view: view([on, { ...off, status: "online" }], 2), dataVersion: 2 });
-    expect(text(".view-hint")).toContain(" · 2 hosts online");
-    set({ view: view([off], 0), dataVersion: 3 });
-    expect(text(".view-hint")).toContain("0 of 1 host online");
-    // A person who may not read Health is told of no host.
-    set({ view: view(undefined, 0), dataVersion: 4 });
-    expect(text(".view-hint")).not.toContain("online");
-  } finally {
-    unmount();
-    root.remove();
-  }
+const pageView = (
+  hosts: HostCapacityEntry[] | undefined,
+  activeHosts: number,
+) => ({
+  cursor: snapshot.cursor,
+  streamSeq: snapshot.streamSeq,
+  health: { ...snapshot.health, activeHosts, ...(hosts ? { hosts } : {}) },
+  rows: new Map([[exhaustedRow.workId, exhaustedRow]]),
+  inbox: new Map(),
+});
+
+test("the page counts the hosts that are on", async () => {
+  const off = { ...mine, status: "offline" as const };
+  using page = await openPage(pageView([shared, off], 1));
+  const { set, text } = page;
+  expect(text(".view-hint")).toContain("1 of 2 hosts online");
+  set({ view: pageView([shared, mine], 2), dataVersion: 2 });
+  expect(text(".view-hint")).toContain(" · 2 hosts online");
+  set({ view: pageView([off], 0), dataVersion: 3 });
+  expect(text(".view-hint")).toContain("0 of 1 host online");
+  // A person who may not read Health is told of no host.
+  set({ view: pageView(undefined, 0), dataVersion: 4 });
+  expect(text(".view-hint")).not.toContain("online");
+});
+
+test("a page that went offline in the middle of a load reads no list", async () => {
+  using page = await openPage();
+  const { set, text } = page;
+  expect(text(".connection-detail")).toContain("Reading the newest list");
+  set({ phase: "offline", problem: "Hub connection interrupted." });
+  expect(text(".connection-detail")).not.toContain("Reading");
 });
