@@ -171,8 +171,12 @@ const actorText = (a: Actor) =>
   a.kind === "todo"
     ? `on the roadmap: ${a.text}`
     : a.kind === "person"
-      ? "a person"
-      : a.name;
+      ? a.mode === "default"
+        ? "a person (default)"
+        : "a person"
+      : a.kind === "tool" && a.mode === "opt-in"
+        ? `${a.name} (opt-in)`
+        : a.name;
 
 function stationEntries(): Entry[] {
   const f = factory();

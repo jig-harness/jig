@@ -33,17 +33,23 @@ const columns: Column[] = [
 ];
 const key = (a: Actor) => (a.kind === "person" || a.kind === "todo" ? a.kind : `${a.kind}:${a.name}`);
 const RANK: Record<Actor["kind"], number> = { skill: 0, agent: 1, tool: 2, person: 3, todo: 4 };
+const rowActor = (a: Actor): Actor =>
+  a.kind === "tool" && a.name === "dispatcher" ? DISPATCHER : a;
 const rows = new Map<string, Actor>();
-for (const c of columns) for (const a of c.actors) if (!rows.has(key(a))) rows.set(key(a), a);
+for (const c of columns) for (const a of c.actors) if (!rows.has(key(a))) rows.set(key(a), rowActor(a));
 const ordered = [...rows.entries()].sort(([, a], [, b]) => RANK[a.kind] - RANK[b.kind]);
 const cell = (c: Column, k: string) => c.actors.find((a) => key(a) === k);
+/** The policy a marked cell is tagged with: an opt-in tool, or a person by default. */
+const cellMode = (at: Actor | undefined): "opt-in" | "default" | undefined =>
+  at?.kind === "tool" && at.mode === "opt-in" ? "opt-in" : at?.kind === "person" && at.mode === "default" ? "default" : undefined;
 const columnHref = (c: Column) => (c.id === "band" ? "#station-band" : `#station-${c.id}`);
 type Todo = Extract<Actor, { kind: "todo" }>;
 const todoMark = (t: Todo) => (isRoadmapGroup(t.item) ? t.item[0] : t.item);
 /** What a screen reader hears for a marked cell: the row's actor at the column's station. */
 function cellLabel(row: Actor, at: Actor, c: Column): string {
-  if (row.kind === "person") return `a person at ${c.name}`;
+  if (at.kind === "person") return at.note ? `a person ${at.note} at ${c.name}` : `a person at ${c.name}`;
   if (at.kind === "todo") return `on the roadmap: ${at.text} at ${c.name}`;
+  if (at.kind === "tool" && at.mode === "opt-in") return `${at.name}: ${at.note} at ${c.name}`;
   if (row === DISPATCHER) return `the dispatcher starts ${c.name}`;
   return `${"name" in row ? row.name : ""} at ${c.name}`;
 }
@@ -79,12 +85,16 @@ function cellLabel(row: Actor, at: Actor, c: Column): string {
               <th scope="row">{a.kind === "todo" ? <span class="todo-head"><StatusMark kind="todo" size={13} />on the roadmap</span> : <ActorChip actor={a.kind === "tool" ? a : { ...a, note: undefined }} />}</th>
               {columns.map((c) => {
                 const at = cell(c, k);
+                const mode = cellMode(at);
                 return (
-                  <td class:list={[c.part, { on: !!at, band: c.id === "band" }]}>
+                  <td class:list={[c.part, { on: !!at, band: c.id === "band", "opt-in": mode === "opt-in", default: mode === "default" }]} title={mode ? at?.note : undefined}>
                     {at?.kind === "todo" ? (
                       <a class="item" href={roadmapHref(at.item)} title={at.text}>{todoMark(at)}</a>
                     ) : at ? (
-                      <StatusMark kind={at.kind} size={13} />
+                      <>
+                        <StatusMark kind={at.kind} size={13} />
+                        {mode && <span class="mode-tag" aria-hidden="true">{mode}</span>}
+                      </>
                     ) : null}
                     {at && <span class="vh">{cellLabel(a, at, c)}</span>}
                   </td>
@@ -97,6 +107,6 @@ function cellLabel(row: Actor, at: Actor, c: Column): string {
     </table>
   </div>
   <figcaption id="mx-cap">
-    Figure 3: who works where. A row per skill, agent, tool and person, and a column per station. The dispatcher's row marks the stations it starts when nobody does. A dashed cell holds the roadmap item of work to build. Only a person works the Merge column, and delegating that merge is on the roadmap.
+    Figure 3: who works where. A row per skill, agent, tool and person, and a column per station. The dispatcher's row marks the stations it starts when nobody does. Cells marked opt-in perform delegated merge under an approved policy; by default a person works the Merge column. A dashed cell holds the roadmap item of work to build.
   </figcaption>
 </figure>
