@@ -208,14 +208,21 @@ const DRIVE_CONTEXT_VARIABLES = [
   POLICY_BOUND_VARIABLE,
 ];
 
-/** The first driver variable set in `env`, or `null` outside a drive pass. */
-function driveContextVariable(
-  env: Record<string, string | undefined>,
-): string | null {
-  return (
-    DRIVE_CONTEXT_VARIABLES.find((name) => (env[name] ?? "").trim() !== "") ??
-    null
+/** Refuse an explicit local review when the arguments or driver identify a PR. */
+function requireLocalContext(pr: string, key: string): void {
+  if (pr !== "" || key !== "")
+    fail(
+      2,
+      "triage-ladder.ts: --local means this session reviews no pull request, so it excludes --pr and --key",
+    );
+  const driver = DRIVE_CONTEXT_VARIABLES.find(
+    (name) => (process.env[name] ?? "").trim() !== "",
   );
+  if (driver !== undefined)
+    fail(
+      2,
+      `triage-ladder.ts: --local is refused in a driver pass ($${driver} is set): a drive always reviews a pull request.`,
+    );
 }
 
 /**
@@ -230,24 +237,26 @@ async function loadConfigForRun(
   resolvedPr: string,
   local: boolean,
 ): Promise<LoadResult> {
+  if (local) {
+    const current = lookup ?? (await lookupPr(""));
+    if (current.kind === "found")
+      fail(
+        2,
+        `triage-ladder.ts: --local is refused: this tree has pull request #${current.pr}, whose findings its policy branch's ladder decides.`,
+      );
+  }
   if (configPath !== "") return loadLadder(configPath);
   const env = process.env;
   const override = env.JIG_REVIEW_TRIAGE_CONFIG;
   if (override !== undefined && override.trim() !== "")
     return loadLadder(override);
+  if (local) return loadLadderForReview({ pr: "" });
   if (resolvedPr !== "") return loadLadderForReview({ pr: resolvedPr });
   const target = (env.DRIVE_PR_TARGET ?? "").trim();
   if (/^\d+$/.test(target)) return loadLadderForReview({ pr: target });
   const resolved = lookup ?? (await lookupPr(""));
-  if (resolved.kind === "found") {
-    if (local)
-      fail(
-        2,
-        `triage-ladder.ts: --local is refused: this tree has pull request #${resolved.pr}, whose findings its policy branch's ladder decides.`,
-      );
+  if (resolved.kind === "found")
     return loadLadderForReview({ pr: resolved.pr });
-  }
-  if (local) return loadLadderForReview({ pr: "" });
   if (resolved.kind === "none")
     return unreadableBase(
       "gh found no pull request for the current branch, but its bounded branch search cannot prove none exists; pass --local for a session that reviews no pull request",
@@ -420,17 +429,7 @@ export async function main(): Promise<number> {
       "triage-ladder.ts: --key requires --pr and a single-line finding key",
     );
 
-  if (local && (pr !== "" || key !== ""))
-    fail(
-      2,
-      "triage-ladder.ts: --local means this session reviews no pull request, so it excludes --pr and --key",
-    );
-  const driveVariable = local ? driveContextVariable(process.env) : null;
-  if (driveVariable !== null)
-    fail(
-      2,
-      `triage-ladder.ts: --local is refused in a driver pass ($${driveVariable} is set): a drive always reviews a pull request.`,
-    );
+  if (local) requireLocalContext(pr, key);
 
   const anomalies: string[] = [];
   let round: number;

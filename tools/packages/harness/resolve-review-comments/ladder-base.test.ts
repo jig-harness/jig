@@ -564,6 +564,24 @@ describe("implicit PR lookup boundaries", () => {
       ["--round", "5", "--local"],
       {},
     ],
+    [
+      "a pull request found while reading the round",
+      { code: 0, stdout: "999\n" },
+      ["--local"],
+      {},
+    ],
+    [
+      "an explicit config file on a tree with a pull request",
+      { code: 0, stdout: "999\n" },
+      ["--round", "5", "--local", "--config", ".config/review-triage.yaml"],
+      {},
+    ],
+    [
+      "a config override from the environment on a tree with a pull request",
+      { code: 0, stdout: "999\n" },
+      ["--round", "5", "--local"],
+      { JIG_REVIEW_TRIAGE_CONFIG: ".config/review-triage.yaml" },
+    ],
     ["--pr", { code: 0, stdout: "999\n" }, ["--pr", "999", "--local"], {}],
     [
       "a driver pass",
