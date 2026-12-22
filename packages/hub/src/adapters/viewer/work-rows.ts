@@ -143,7 +143,6 @@ function reasonOf(
     ...repairText(work),
     ...idle.filter((line) => !line.startsWith("No offer")),
     ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
-    ...failedReadText(work, nowMs),
     ...idle.filter((line) => line.startsWith("No offer")),
   ];
 }
@@ -338,7 +337,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     ];
     const reason = fitted(
       reasonOf(work, nowMs, visibleHostIds, hostVisible, canSeeFleet(access)),
-      lastSentence,
+      [...failedReadText(work, nowMs), lastSentence].filter(Boolean).join(" "),
     );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;

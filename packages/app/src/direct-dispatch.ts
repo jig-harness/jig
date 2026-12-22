@@ -93,6 +93,8 @@ export function issuePlace(ref: IssueDependencyRef): Place | undefined {
     : { repo: ref.namespace, number, id: ref.issueId, pull: false };
 }
 
+/** Labels move without a new evidence revision, so what is sent must come from
+ * the row the Hub has just shown. */
 export function dispatchPlace(
   row: ViewerRowUpdate,
   label?: string,

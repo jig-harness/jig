@@ -678,6 +678,27 @@ test("a pull request whose last read failed names that read and when the next on
   expect(await reason()).toContain(
     `The last read of the pull request failed: the answer was incomplete. The Hub tries again after ${at}.`,
   );
+  // However much else there is to say, the failed read is never cut off.
+  storeWork(hub, (db) => {
+    db.run(
+      `INSERT INTO attempt VALUES ('work',?,${Number.MAX_SAFE_INTEGER},?,'boot',1,
+        'lease-7',2,NULL,NULL,'completed',1)`,
+      [PULL, HOST],
+    );
+    for (const action of ["hold", "stop"])
+      db.run(
+        "INSERT INTO control_request VALUES ('work',?,?,?,'hub',1,'{}',NULL)",
+        [`${action}-7`, PULL, action],
+      );
+    db.run(
+      "INSERT INTO offer VALUES ('work','offer-7',?,'boot',?,1,1,'pending',?,'{}')",
+      [HOST, PULL, observedAtMs + 5 * MINUTE],
+    );
+  });
+  const long = await reason();
+  expect(long).toStartWith("Stopped until a person releases it. On hold.");
+  expect(long.length).toBeLessThanOrEqual(256);
+  expect(long).toContain(`The Hub tries again after ${at}.`);
   scratch.advance(2 * MINUTE);
   expect(await reason()).toContain("The Hub tries again soon.");
   await keepPull(hub, scratch.clock.now());

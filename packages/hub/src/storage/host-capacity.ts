@@ -13,6 +13,7 @@ import {
   insertEvent,
   latestEvent,
   readEnrollment,
+  type StoredEnrollment,
 } from "./enrollment-records.ts";
 import {
   cleanHostName,
@@ -77,6 +78,22 @@ export function hostCapacityStorage(
         )?.record.label,
         ...workload(read, hostId, nowMs),
       }));
+    },
+    /** When the host's present process last reported. It reads no report, so
+     * it can be asked of every host of a large fleet. */
+    hostReportedAt({
+      hostId,
+      boot,
+    }: Pick<StoredEnrollment, "hostId" | "boot">): number | undefined {
+      return readQuery(() => {
+        const row = first<{ observed_ms: bigint }>(
+          read,
+          sql`SELECT observed_ms FROM observation
+            WHERE p=${hostPartition(hostId)} AND source='host-status' AND event_id=${boot}
+            ORDER BY revision DESC LIMIT 1`,
+        );
+        return row && storedInteger(row.observed_ms, "host report time");
+      });
     },
     hostRecord(hostId: string) {
       return readQuery(() => {

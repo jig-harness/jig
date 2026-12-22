@@ -217,6 +217,32 @@ test("an issue that has the pickup label and never started is dispatched once, a
   }
 });
 
+test("the Hub's fresh row decides whether the pickup label is still to be added", async () => {
+  const labelled = { ...hostedRow, issueLabels: ["jig:hub-pickup"] };
+  // The label went after the page listed the issue, under the same revision.
+  const gone = await openHosted({ row: labelled });
+  gone.fixture.hub.row = hostedRow;
+  const readded = await gone.fixture.writes.prepareDispatch(labelled, signal);
+  expect(readded.write).toContain("then add label jig:hub-pickup");
+  await gone.fixture.writes.send(readded, signal);
+  expect(gone.calls).toHaveLength(1);
+  expect(gone.fixture.github.labels).toContain("jig:hub-pickup");
+
+  // It came after the page listed the issue.
+  const came = await openHosted();
+  came.fixture.hub.row = labelled;
+  const kept = await came.fixture.writes.prepareDispatch(hostedRow, signal);
+  expect(kept.write).toBe("Dispatch through the Hub");
+
+  // It went between the review and the confirmation.
+  came.fixture.hub.row = hostedRow;
+  await expect(came.fixture.writes.send(kept, signal)).rejects.toThrow(
+    "What you confirmed has changed",
+  );
+  expect(came.calls).toEqual([]);
+  expect(came.fixture.github.writes).toEqual([]);
+});
+
 test("a Hub refusal (hold, open blocker, no grant, quarantine) shows its reason in Work and sends no label", async () => {
   const cases: [code: string, expectedText: string][] = [
     ["work-stopped", "hold"],

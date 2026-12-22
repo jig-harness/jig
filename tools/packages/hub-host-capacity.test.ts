@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
 import {
+  createHostCapacity,
+  type FleetOptions,
+} from "../../packages/hub/src/adapters/viewer/host-capacity.ts";
+import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
+import {
   enrollmentScratch,
   openHost,
   openHub,
@@ -36,6 +41,15 @@ test("the Hub pages named hosts, keeps an unreported host distinct from zero, an
     }),
   );
   expect((await send()).status).toBe(200);
+
+  // Only a report of the host's present process counts.
+  const { hostId, incarnation: boot } = reported;
+  expect(hub.hub.hostReportedAt({ hostId, boot })).toBe(scratch.clock.now());
+  for (const host of [
+    { hostId, boot: "f".repeat(32) },
+    { hostId: unreported.hostId, boot: unreported.incarnation },
+  ])
+    expect(hub.hub.hostReportedAt(host)).toBeUndefined();
 
   const read = (payload: object) =>
     ask(
@@ -142,6 +156,74 @@ test("the Hub pages named hosts, keeps an unreported host distinct from zero, an
   expect(
     (await read({ pageCursor: first.payload.page.nextCursor })).status,
   ).toBe(403);
+});
+
+test("Health counts every host of a large fleet, and builds a row only for those it lists", () => {
+  const STALE_MS = 120_000;
+  let nowMs = 1_000_000;
+  const hostIds = Array.from({ length: 206 }, (_, index) =>
+    index.toString(16).padStart(32, "0"),
+  );
+  // Those past the list, by what makes each one count or not.
+  const [first, edge, silent, asked, revoked, unreported] = hostIds.slice(200);
+  const seen = new Map<string | undefined, number | undefined>([
+    [edge, nowMs + 1],
+    [silent, nowMs],
+    [asked, 1],
+    [unreported, undefined],
+  ]);
+  const rows: string[] = [];
+  const days: string[] = [];
+  const reportedAt = (hostId: string) =>
+    seen.has(hostId) ? seen.get(hostId) : nowMs;
+  const storage = {
+    enrollments: () =>
+      hostIds.map((hostId) => ({
+        hostId,
+        hostKind: "shared",
+        boot: "boot",
+        label: "Host",
+        totalSlots: 1,
+        status: hostId === revoked ? "revoked" : "active",
+      })),
+    quarantine: () => ({ active: false }),
+    feedAskedAt: (hostId: string) => (hostId === asked ? nowMs : undefined),
+    hostReportedAt: ({ hostId }: { hostId: string }) => reportedAt(hostId),
+    hostCapacityFacts: (hostId: string) => {
+      rows.push(hostId);
+      const report = { totalSlots: 1, availableSlots: 1, activeAttempts: 0 };
+      return {
+        sample: { report, seen: reportedAt(hostId), boot: "boot" },
+        attempts: [],
+        effects: [],
+        ownerLeaseRepos: [],
+      };
+    },
+    hostMetrics24h: (_: unknown, hostId: string) => {
+      days.push(hostId);
+      return { ok: false };
+    },
+  } as unknown as FleetOptions["storage"];
+  const fleet = createHostCapacity({
+    storage,
+    repositories: [],
+    cursorKey: new Uint8Array(32),
+    recoveryEpoch: 0,
+    now: () => nowMs,
+  });
+  // The start of the Hub no longer counts as contact.
+  nowMs += STALE_MS + 1;
+  const { activeHosts, hosts } = fleet.summary({
+    principalId: "viewer",
+    grantRevision: 1,
+    repositories: [],
+    capabilities: ["health.read"],
+    fleetScope: "all",
+    visibleHostIds: hostIds,
+  } as unknown as ViewerAccess);
+  expect(hosts.map(({ hostId }) => hostId)).toEqual(hostIds.slice(0, 200));
+  expect(activeHosts).toBe(200 + [first, edge, asked].length);
+  expect([rows, days]).toEqual([hostIds.slice(0, 200), hostIds.slice(0, 200)]);
 });
 
 test("fleet access names no repository outside the viewer's own", async () => {
