@@ -53,6 +53,7 @@ import {
   renderSelection,
   type Selection,
 } from "../../shared/review-lenses/lens-selection.ts";
+import { sweepStaleSessions } from "./stale-sessions.ts";
 
 class ReviewError extends Error {
   override name = "ReviewError";
@@ -617,8 +618,9 @@ async function requireGitVersion(root: string): Promise<void> {
 async function setup(args: string[]): Promise<void> {
   const options = setupOptions(args);
   const root = reviewedRoot();
-  checkedHostEnvironment(root);
+  const env = checkedHostEnvironment(root);
   await requireGitVersion(root);
+  await sweepStaleSessions(root, env);
   const files = createSessionFiles(root);
   let attached = false;
   try {
@@ -642,14 +644,35 @@ async function setup(args: string[]): Promise<void> {
       await collectChange(root, remote, base, options.files, files),
     );
   } catch (error) {
-    if (attached)
-      await git(root, "worktree", "remove", "--force", files.baseTree);
-    rmSync(files.directory, { recursive: true, force: true });
+    try {
+      if (attached)
+        await git(root, "worktree", "remove", "--force", files.baseTree);
+    } catch (cleanupError) {
+      swallow(cleanupError, "review setup could not remove its base worktree");
+      rmSync(files.baseTree, { recursive: true, force: true });
+      try {
+        await git(root, "worktree", "prune");
+      } catch (pruneError) {
+        swallow(pruneError, "review setup could not prune its worktrees");
+      }
+    } finally {
+      rmSync(files.directory, { recursive: true, force: true });
+    }
     throw error;
   }
 }
 async function cleanup(state: Session): Promise<void> {
-  await git(state.root, "worktree", "remove", "--force", state.baseTree);
+  try {
+    await git(state.root, "worktree", "remove", "--force", state.baseTree);
+  } catch (error) {
+    swallow(error, "review cleanup could not remove its base worktree");
+    rmSync(state.baseTree, { recursive: true, force: true });
+    try {
+      await git(state.root, "worktree", "prune");
+    } catch (pruneError) {
+      swallow(pruneError, "review cleanup could not prune its worktrees");
+    }
+  }
   rmSync(resolve(state.files, ".."), { recursive: true, force: true });
 }
 function printFiles(state: Session): void {

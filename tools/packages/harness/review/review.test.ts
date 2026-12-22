@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { byPlatform } from "../../../../lib/test-helpers/windows-skip.ts";
 
@@ -384,6 +384,46 @@ test("catalog membership matches literal whole records instead of prefixes or gl
   ]);
   expectSpawnExit(presentResult, 0);
   expect(presentResult.stderr).toBe("catalog_changed\n");
+});
+
+test("setup removes an earlier session abandoned without cleanup", () => {
+  const root = fixture();
+  const first = setup(root, "kept.ts");
+  const directory = dirname(first.session);
+  expect(git(root, "worktree", "list")).toContain(first.baseTree);
+  setup(root, "kept.ts");
+  expect(existsSync(first.baseTree)).toBe(false);
+  expect(existsSync(directory)).toBe(false);
+  expect(git(root, "worktree", "list")).not.toContain(first.baseTree);
+});
+
+test("setup keeps an earlier session whose directory holds a live process", async () => {
+  const root = fixture();
+  const first = setup(root, "kept.ts");
+  const directory = dirname(first.session);
+  const marker = join(root, "live-process-started");
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `require("node:fs").writeFileSync(${JSON.stringify(marker)}, ""); setInterval(() => {}, 1000);`,
+    ],
+    { cwd: directory, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+  );
+  try {
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(marker)) {
+      if (Date.now() >= deadline) throw new Error("the holder did not start");
+      await Bun.sleep(10);
+    }
+    setup(root, "kept.ts");
+    expect(existsSync(first.baseTree)).toBe(true);
+    expect(existsSync(directory)).toBe(true);
+    expect(git(root, "worktree", "list")).toContain(first.baseTree);
+  } finally {
+    child.kill();
+    await child.exited;
+  }
 });
 
 test("policy checks do not run when all selected files have been deleted", () => {
