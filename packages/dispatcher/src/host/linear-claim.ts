@@ -296,12 +296,18 @@ const STILL_HELD = new Set<unknown>(["work-stopped", "host-shutdown"]);
 /** Whether an attempt still has its lease. Asked right before a write. */
 export type Holds = () => boolean | Promise<boolean>;
 
-/** Whether an attempt may still write to its issue. `ended` is read last,
- * because it may come while the lease is asked about. */
+/** Whether an attempt may still write to its issue after `ended`, and not
+ * wait for an answer. */
+const mayStillWrite = (ended: AbortSignal) =>
+  !ended.aborted || STILL_HELD.has(ended.reason);
+
+/** Whether an attempt may still write to its issue. `holds` can wait, and
+ * `ended` is read after it, because it may come while the lease is asked
+ * about. */
 const mayWrite =
   (ended: AbortSignal, holds: Holds = () => true) =>
   async () =>
-    (await holds()) && (!ended.aborted || STILL_HELD.has(ended.reason));
+    (await holds()) && mayStillWrite(ended);
 
 /** Take back what a claim wrote, unless somebody has changed the issue since.
  * The attempt still holds the issue, and its ledger admits one write of each
@@ -335,6 +341,7 @@ export async function undoLinearClaim(
       claimed,
       revision,
       mayWrite(ended, holds),
+      () => mayStillWrite(ended),
     );
     return shown === "undone"
       ? undefined

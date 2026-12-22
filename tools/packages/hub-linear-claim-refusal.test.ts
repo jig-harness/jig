@@ -2,6 +2,7 @@
 // gives the issue back, unless a person changed it, and the Hub keeps the reason
 // and holds the issue; a budget refusal still returns the runner's budget. A
 // lost lease writes nothing, and a killed host loses no refusal.
+import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +14,7 @@ import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { UNKNOWN_PUBLICATION_REFUSAL } from "../../packages/protocol/src/publication-preview.ts";
 import {
   type ClaimWorld,
+  now,
   openClaimWorld,
   released,
   WORK_ID,
@@ -277,9 +279,78 @@ test("a host that is killed after it told the Hub of a refusal has the next one 
   expectHeld(world);
 }, 40_000);
 
+test("a refused attempt's claim stays after its lease lapsed before the next host starts", async () => {
+  await using world = await openClaimWorld({}, REFUSED);
+  const { ledger } = world.host.ports;
+  if (!ledger) throw new Error("The host has no ledger");
+  using _killed = spyOn(ledger, "exited").mockRejectedValue(
+    new Error("killed"),
+  );
+  const taken = await world.host.start();
+  await expect(taken.ended).rejects.toThrow("killed");
+  using db = new Database(world.hub.config.databasePath, { readwrite: true });
+  db.query(
+    "UPDATE attempt SET expires_ms=? WHERE work_id=? AND attempt_no=1",
+  ).run(now() - 1_000, WORK_ID);
+  await restart(world);
+  expect(world.issue).toMatchObject({
+    state: { name: "In Progress" },
+    assignee: { id: VIEWER_A.id },
+  });
+  expect(logged(world, "claim-left")).toBe(false);
+  expect(logged(world, "claim-undone")).toBe(false);
+  expect(world.linear.mutations).toMatchObject({
+    stateUpdates: 1,
+    assignUpdates: 1,
+  });
+  expect(released(world)).toMatchObject({ reason: "completed" });
+  expectHeld(world);
+}, 40_000);
+
+test("a refused attempt's claim stays when a person edits the issue during the Hub round trip", async () => {
+  await using world = await openClaimWorld({}, REFUSED);
+  const { ledger } = world.host.ports;
+  if (!ledger) throw new Error("The host has no ledger");
+  using _killed = spyOn(ledger, "exited").mockRejectedValue(
+    new Error("killed"),
+  );
+  const taken = await world.host.start();
+  await expect(taken.ended).rejects.toThrow("killed");
+  const person = { id: "user-person", displayName: "A person" } as const;
+  const editedAt = "2026-12-20T11:00:00.000Z";
+  const renew = world.host.hub.renew.bind(world.host.hub);
+  let renewals = 0;
+  using _renewing = spyOn(world.host.hub, "renew").mockImplementation(
+    async (grant) => {
+      const answer = await renew(grant);
+      renewals += 1;
+      if (renewals === 2)
+        Object.assign(world.issue, {
+          state: REVIEW,
+          assignee: person,
+          updatedAt: editedAt,
+        });
+      return answer;
+    },
+  );
+  await restart(world);
+  expect(renewals).toBe(2);
+  expect(world.issue).toMatchObject({
+    state: REVIEW,
+    assignee: person,
+    updatedAt: editedAt,
+  });
+  expect(logged(world, "claim-left")).toBe(true);
+  expect(logged(world, "claim-undone")).toBe(false);
+  expect(world.linear.mutations).toMatchObject({
+    stateUpdates: 1,
+    assignUpdates: 1,
+  });
+  expectHeld(world);
+}, 40_000);
+
 test.each([
   ["incarnation-fenced", true],
-  ["lease-expired", false],
   ["grant-stale", false],
   ["quarantine-active", false],
   ["attempt-closed", false],

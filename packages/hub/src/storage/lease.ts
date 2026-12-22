@@ -184,8 +184,14 @@ function renewed(
   if (lease?.host_id !== input.hostId) return { leaseId, status: "lease-lost" };
   if (lease.terminal !== null) return { leaseId, status: "attempt-closed" };
   const recovering = lease.boot !== input.boot;
+  const lapsed = () => storedInteger(lease.expires_ms, "lease expiry") <= nowMs;
+  // A lapsed lease of an earlier process lets other work take the attempt,
+  // so it says it lapsed even though the earlier incarnation is fenced.
   if (recovering && !(keepsResult(workId) && lease.proposal !== null))
-    return { leaseId, status: "incarnation-fenced" };
+    return {
+      leaseId,
+      status: lapsed() ? "lease-expired" : "incarnation-fenced",
+    };
   const controls = leaseControls(tx, held, lease, nowMs);
   if (controls.includes("stop"))
     return { leaseId, status: "work-stopped", stopReason: "stop" };
@@ -198,10 +204,7 @@ function renewed(
   if (quarantined(tx, nowMs)) return { leaseId, status: "quarantine-active" };
   // A worker whose lease ran out may still run. A proposal has none any more,
   // and waits for its owner however long this Hub was away.
-  if (
-    storedInteger(lease.expires_ms, "lease expiry") <= nowMs &&
-    (lease.proposal === null || recovering)
-  )
+  if (lapsed() && (lease.proposal === null || recovering))
     return { leaseId, status: "lease-expired" };
   const leaseExpiresAtMs = safeInteger(
     nowMs + WORK_LEASE_MS,

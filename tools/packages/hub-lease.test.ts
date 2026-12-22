@@ -367,6 +367,19 @@ test("a new incarnation cannot renew its predecessor's lease but can release it"
   expect(await w.release(leaseId)).toMatchObject({ status: 200 });
 });
 
+test("a new incarnation cannot renew its predecessor's lease once it has lapsed", async () => {
+  using scratch = enrollmentScratch();
+  const w = await world(scratch);
+  await using _hub = w.hub;
+  await w.offer(w.host);
+  const leaseId = leaseOf(await w.claim());
+  await w.host.restart();
+  scratch.advance(5 * MINUTE + 1_000);
+  expect(await w.renew(leaseId)).toMatchObject({
+    payload: { results: [{ leaseId, status: "lease-expired" }] },
+  });
+});
+
 test("leases and their ends survive a restart of the Hub", async () => {
   using scratch = enrollmentScratch();
   const w = await world(scratch);

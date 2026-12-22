@@ -837,22 +837,39 @@ export function linearClient(
       claimed: Partial<ClaimedFields>,
       revision: number,
       mayWrite: () => boolean | Promise<boolean>,
+      mayStillWrite: () => boolean = () => true,
     ): Promise<"undone" | ReadLinearIssue> {
-      const read = await readIssue(teamId, itemId, {
-        openOnly: false,
-        timeoutMs: UNDO_READ_MS,
-      });
-      if (
-        read.stateId === before.stateId &&
-        read.assigneeId === before.assigneeId
-      )
-        return "undone";
       const { stateId, assigneeId } = before;
-      const isOurs =
-        [stateId, claimed.stateId].includes(read.stateId) &&
-        [assigneeId, claimed.assigneeId].includes(read.assigneeId);
-      if (!isOurs || read.updatedAtMs !== revision) return read;
+      const compare = (read: ReadLinearIssue) => {
+        if (
+          read.stateId === before.stateId &&
+          read.assigneeId === before.assigneeId
+        )
+          return "undone" as const;
+        const isOurs =
+          [stateId, claimed.stateId].includes(read.stateId) &&
+          [assigneeId, claimed.assigneeId].includes(read.assigneeId);
+        return !isOurs || read.updatedAtMs !== revision ? read : undefined;
+      };
+      const first = compare(
+        await readIssue(teamId, itemId, {
+          openOnly: false,
+          timeoutMs: UNDO_READ_MS,
+        }),
+      );
+      if (first !== undefined) return first;
       if (!(await mayWrite()))
+        throw new ProgramFailed("The attempt no longer holds the issue");
+      // A person may have changed the issue while the Hub answered. Compare
+      // Linear once more, after the last wait, before the undo write.
+      const last = compare(
+        await readIssue(teamId, itemId, {
+          openOnly: false,
+          timeoutMs: UNDO_READ_MS,
+        }),
+      );
+      if (last !== undefined) return last;
+      if (!mayStillWrite())
         throw new ProgramFailed("The attempt no longer holds the issue");
       const written = await mutate(
         UNDO_MUTATION,

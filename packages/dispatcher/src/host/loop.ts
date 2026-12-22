@@ -34,7 +34,7 @@ const RECOVER_MS = 60_000;
 /** When a harness that did not say whether it takes questions is asked again. */
 const PROBE_MS = 600_000;
 /** What a renewal says while no other attempt may take the work. The Hub fences
- * the lease of an earlier process only while its attempt is open. */
+ * the lease of an earlier process only while the lease is unexpired. */
 const STILL_OURS = new Set<Renewal["status"]>([
   "renewed",
   "work-stopped",

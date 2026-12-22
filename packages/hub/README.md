@@ -2221,9 +2221,10 @@ the Hub reads only the other.
   `claim-left` with the state it left. Such an end costs no attempt, but the
   third in a row does, and the issue then waits for a person. A host that is
   killed during a claim keeps what the claim wrote on disk, so the next host
-  puts it back too; the attempt is not spent either, and the next offer
-  claims the issue again. An agent that refuses the work has the claim taken
-  back in the same way. The attempt then ends as `refused`, and the Hub keeps
+  puts it back too while the claim's lease is still live; the attempt is not
+  spent either, and the next offer claims the issue again. An agent that
+  refuses the work has the claim taken back in the same way. The attempt then
+  ends as `refused`, and the Hub keeps
   the reason and holds the issue until a person releases it, also when its team
   has no `claim`. A refusal because the runner's budget is used up holds nothing
   and costs no attempt. The host keeps a refusal on disk until the Hub has it,
