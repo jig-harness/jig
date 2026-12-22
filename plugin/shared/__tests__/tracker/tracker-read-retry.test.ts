@@ -145,6 +145,35 @@ describe("tracker read retries", () => {
     expect(write.calls()).toBe(1);
   });
 
+  it("stops a Linear query after one retry on 503", async () => {
+    const f = responses(503, 10);
+    await expect(
+      linearHttp("lin_test", f.fetcher)("query Q { viewer { id } }", {}),
+    ).rejects.toMatchObject({ code: "server-fault" });
+    expect(f.calls()).toBe(2);
+  });
+
+  it("aborts a Linear retry wait before another request leaves", async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const fetcher = (async () => {
+      calls++;
+      setTimeout(() => controller.abort(new Error("cancelled test")));
+      return new Response("{}", {
+        status: 503,
+        headers: { "Retry-After": "20" },
+      });
+    }) as unknown as typeof fetch;
+    await expect(
+      linearHttp("lin_test", fetcher)(
+        "query Q { viewer { id } }",
+        {},
+        controller.signal,
+      ),
+    ).rejects.toThrow("cancelled");
+    expect(calls).toBe(1);
+  });
+
   it("aborts a retry wait before another request leaves", async () => {
     const controller = new AbortController();
     let calls = 0;
