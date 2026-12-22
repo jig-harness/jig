@@ -5,7 +5,7 @@
 import { object } from "../../packages/hub/src/server/wire.ts";
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { administrationSocket } from "../../packages/hub/src/program/administration-channel.ts";
 import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
@@ -126,6 +126,23 @@ export function sourcesConfig(
   };
   return sources(file, registry);
 }
+
+/** The sources of an operator who names no registry and no token for one. */
+export function withoutRegistry(cwd: string) {
+  const {
+    registries: _registries,
+    registryTokenFile: _token,
+    ...sources
+  } = sourcesConfig(cwd);
+  return sources;
+}
+
+/** A log in a file, so that no database server is needed. */
+export const logIn = ({ databasePath }: { readonly databasePath: string }) => ({
+  recoveryLogPath: join(dirname(databasePath), "recovery-log.sqlite"),
+  recoveryUrlFile: undefined,
+  recoveryOperatorUrlFile: undefined,
+});
 
 function sources(
   file: (name: string, text: string) => string,
