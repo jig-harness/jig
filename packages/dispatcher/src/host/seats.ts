@@ -12,6 +12,22 @@ import {
   runnerTurn,
 } from "./runner-choice.ts";
 
+/** The stages a host may report room for, and an offer may ask for. */
+const RUNNER_STAGES: readonly RunnerStage[] = [
+  "pickup",
+  "repair",
+  "followup",
+  "review",
+];
+
+/** No room for any stage. */
+export const noStageSlots = (): Readonly<Record<RunnerStage, number>> => ({
+  pickup: 0,
+  repair: 0,
+  followup: 0,
+  review: 0,
+});
+
 /** The place of one attempt. */
 export interface Seat {
   readonly route: Route;
@@ -54,6 +70,8 @@ export function openSeats(
     `${runner.name}:${stage}`;
   const atStage = (runner: Runner, stage: RunnerStage) =>
     stages.get(keyOf(runner, stage)) ?? 0;
+  const servesStage = (runner: Runner, stage: RunnerStage) =>
+    !runner.stages || runner.stages.includes(stage);
 
   function blocked(runner: Runner, route: Route) {
     const { stage } = route;
@@ -121,6 +139,37 @@ export function openSeats(
     };
   }
 
+  /** Usable slots for each stage under the runners' stages, stage caps,
+   * account limits, the host's limit and memory room. Running attempts of a
+   * stage are counted in its room, so the Hub takes them off; attempts of
+   * other stages take theirs from the runners they run on and the host. */
+  function allStageSlots(): Readonly<Record<RunnerStage, number>> {
+    const able = enabled.filter(isUsable);
+    const byMemory = memory?.agents();
+    const cap = Math.min(limit, byMemory ?? Infinity);
+    return Object.fromEntries(
+      RUNNER_STAGES.map((stage) => {
+        const usable = able
+          .filter((runner) => servesStage(runner, stage))
+          .reduce((sum, runner) => {
+            const here = atStage(runner, stage);
+            const slotsFree = runner.slots - (running.get(runner) ?? 0);
+            const capFree = (runner.stageCaps?.[stage] ?? runner.slots) - here;
+            return sum + here + Math.max(0, Math.min(slotsFree, capFree));
+          }, 0);
+        const inUse = runners
+          .filter((runner) => !able.includes(runner))
+          .reduce((sum, runner) => sum + atStage(runner, stage), 0);
+        const ofStage = runners.reduce(
+          (sum, runner) => sum + atStage(runner, stage),
+          0,
+        );
+        const hostRoom = Math.max(0, cap - (agents() - ofStage));
+        return [stage, Math.min(hostRoom, usable + inUse)];
+      }),
+    ) as Record<RunnerStage, number>;
+  }
+
   return {
     /** Total slots under the local account limits, including slots in use. An
      * agent on a runner that cannot take another one still counts: the Hub
@@ -133,15 +182,18 @@ export function openSeats(
         .reduce((sum, runner) => sum + (running.get(runner) ?? 0), 0);
       const usableSlots = Math.min(limit, usable + inUse);
       const byMemory = memory?.agents();
+      const stageSlots = allStageSlots();
       if (byMemory !== undefined && byMemory < usableSlots)
-        return { usableSlots: byMemory, limitedBy: "load" };
+        return { usableSlots: byMemory, stageSlots, limitedBy: "load" };
       return {
         usableSlots,
+        stageSlots,
         ...(Math.min(limit, usable) < localSlots
           ? { limitedBy: "accounts" }
           : {}),
       };
     },
+    stageSlots: allStageSlots,
     /** Read the memory again, as before a claim. */
     recount: () => memory?.sample(agents()),
     /** The names of the runners a new attempt could take now. */

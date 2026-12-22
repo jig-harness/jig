@@ -113,11 +113,19 @@ function idleText(
     !(hostVisible && isPublished(work));
   const unoffered =
     !attempt && offeredUntilMs === undefined && !ended && item.kind !== "pull";
+  const noOffer = hasFleet
+    ? "No offer to a machine is open"
+    : "No offer is open";
+  const stage = order?.waitingStage;
   return [
     ...(baseRefusal ? [baseRefusal] : []),
     ...(exhausted ? ["No attempts remain."] : []),
     ...(unoffered
-      ? [hasFleet ? "No offer to a machine is open." : "No offer is open."]
+      ? [
+          stage
+            ? `${noOffer}: no machine has room for a ${stage}.`
+            : `${noOffer}.`,
+        ]
       : []),
   ];
 }

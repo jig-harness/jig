@@ -647,6 +647,38 @@ test("only a host that says it carries such work on is offered it", async () => 
   ).toEqual([]);
 });
 
+test("repeating a takeover keeps its acknowledgement while repair has no seat", async () => {
+  await using on = await openTakeover();
+  const first = await on.takeOver();
+  expect(first).toMatchObject({ recorded: true });
+  const nowMs = on.scratch.clock.now();
+  expect(
+    await on.store().recordHostStatus(
+      { ...on.host(), nowMs },
+      {
+        kind: "host.status",
+        v: 1,
+        id: "busy-repair",
+        payload: {
+          hostSampleSeq: 1,
+          sampledAtMs: nowMs,
+          availableSlots: 1,
+          activeAttempts: 0,
+          degraded: false,
+          usableSlots: 1,
+          stageSlots: { pickup: 1, repair: 0, review: 1, followup: 1 },
+        },
+      },
+    ),
+  ).toMatchObject({ ok: true });
+  expect(await on.takeOver()).toEqual({
+    workId: PULL_WORK,
+    issue: first.issue,
+    branch: BRANCH,
+    recorded: false,
+  });
+});
+
 test("a Hub that dies on either side of the record knows it once or not at all", async () => {
   type Append = HostedRecoveryLog["append"];
   let bend: ((append: Append) => Append) | undefined;

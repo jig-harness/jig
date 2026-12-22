@@ -58,6 +58,8 @@ export interface WorkItem {
   /** Absent until the item is first considered for an offer. */
   readonly order?: {
     readonly baseRefusal?: string;
+    /** The stage no serving host had room for when it was last considered. */
+    readonly waitingStage?: string;
     readonly evidenceRevision: number;
     readonly remaining: number;
   };
@@ -249,16 +251,19 @@ export function workItemOperations(
       evidence_rev: bigint;
       remaining: bigint;
       base_refusal: string | null;
+      waiting_stage: string | null;
     }>(
       db,
       sql`SELECT target,evidence_rev,remaining,
-        coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal FROM work_order WHERE p='work' AND work_id=${workId}`,
+        coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal,
+        json_extract(eligibility,'$.waitingStage') AS waiting_stage FROM work_order WHERE p='work' AND work_id=${workId}`,
     );
     if (!row) return undefined;
     return {
       target: row.target,
       order: {
         ...(row.base_refusal ? { baseRefusal: row.base_refusal } : {}),
+        ...(row.waiting_stage ? { waitingStage: row.waiting_stage } : {}),
         evidenceRevision: storedInteger(
           row.evidence_rev,
           "work_order.evidence_rev",

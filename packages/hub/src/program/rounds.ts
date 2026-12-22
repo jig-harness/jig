@@ -52,6 +52,7 @@ async function offerRounds(
           workId,
           prefer: storage.lastHostOf(workId),
           takenOver: storage.isTakenOver(workId),
+          stage: storage.roundStage?.(workId) ?? "repair",
         },
         ({ hostId, boot, grantRevision }, lifetimeMs) =>
           storage.offerRound({

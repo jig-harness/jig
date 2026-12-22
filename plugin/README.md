@@ -346,7 +346,7 @@ page](https://github.com/jig-harness/jig/blob/main/plugin/README.md#the-closing-
 
 An agent can do the setup with you: check what is installed, tell you the
 one step it cannot take, and run the first audit. Installing is the step it
-leaves to you: the plugin changes every repository on the machine, and a
+leaves to you: the plugin reaches every repository your user opens with that tool's user configuration, and a
 session loads a plugin only when it starts, so the session that installs it
 could not use it anyway. Paste this into a session of Claude Code or Codex
 started in the repository you want to adopt Jig in:
@@ -440,7 +440,7 @@ decision after validation. The
 records the order and update ownership. The marketplace commands below
 remain the direct installation path.
 
-Run these once per machine, in a terminal (not inside an agent session).
+Run these once per machine user, in a terminal (not inside an agent session).
 They follow the `stable` [release channel](#release-channels), which
 receives a version once it has proven itself; put `latest` in place of
 `stable` to receive every version as soon as it is released.
@@ -664,7 +664,7 @@ committed: no copy of the skill, no install script, no generated files.
    ## Shared skills (Jig)
 
    `/jig:resolve-review-comments` comes from the `jig` plugin,
-   installed once per machine (see
+   installed once per machine user (see
    https://github.com/jig-harness/jig/blob/main/plugin/README.md#install-the-plugin).
    This repository's values are in `.config/jig.yaml`.
    If the skill is not listed, install the plugin and start a new session.
@@ -1013,8 +1013,8 @@ Paths inside the cache change with each release, so never store them.
   or `codex plugin marketplace add https://github.com/jig-harness/jig.git --ref v0.3.0`.
   A pinned machine receives nothing until you move the pin; a tag holds the
   source tree, tests included, where a channel holds the plugin as built.
-  Versions are chosen per machine, not per repository: every repository on a
-  machine uses the same release, so releases keep reading older configuration
+  Versions are chosen per machine user, not per repository: every repository
+  that user opens on the machine uses the same release, so releases keep reading older configuration
   files unless [CHANGELOG.md](https://github.com/jig-harness/jig/blob/main/CHANGELOG.md) says otherwise.
 - **What `main` means:** a marketplace added without a ref follows `main`,
   the source. It receives each version as soon as its release commit lands,
@@ -1203,12 +1203,12 @@ any other tool to do the same. Each script finds its repository by walking up
 from the directory the agent runs it in, then reads that repository's
 `.config/jig.yaml`.
 
-Why per machine rather than per repository: an agent tool lists the skills it
+Why per machine user rather than per repository: an agent tool lists the skills it
 can see when a session starts. A skill installed into each worktree therefore
 needs something to run in every new directory before the session starts, and
-every tool creates directories differently; a skill installed once per machine
-is already visible everywhere. The trade-off is that versions are chosen per
-machine, so skills stay compatible with older configuration files wherever
+every tool creates directories differently; a skill installed once per machine user
+is already visible in every workspace using that user's agent configuration. The trade-off is that
+versions are chosen per machine user, so skills stay compatible with older configuration files wherever
 they can; a change that needs a configuration edit is a breaking release (see
 [release](#releases)), and the skill's first step names the edit.
 
