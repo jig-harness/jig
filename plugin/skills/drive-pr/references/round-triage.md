@@ -531,6 +531,36 @@ can end `HITL_PARKED` instead of `CONVERGED` purely because of it. The grace
 is exactly one head wide: any later push moves the
 reviewed SHA off the marked one, so a reverted or regressed fix is re-asked.
 
+**No third identical answer: verify, then park.** Drive state records each
+posted fix-dependent summary answer (`accepted` or `moot`) per fingerprint with
+the head it was posted on and whether its fix was verified against the tree
+(`summaryAnswers`; `answer-summary-finding.ts` records `verified: true` for
+newly posted answers and refuses `--unverified` or `verified: false` in
+`--batch` so unverified findings stay actionable, while a caller can invoke
+`drive-state.ts`'s `record-summary-answer` operation for explicit status
+updates). On a retry at the same head, the trusted comment's explicit verification
+marker can fill a missing history entry. The history also travels through the
+takeover ledger. Once a truncated ledger marks `summaryAnswersLost`, the drive
+refuses new fix-dependent posts pending inspection of prior PR comments.
+Because fix-dependent markers expire once the reviewer advances past their
+head — and a body-sourced finding's answer never counts at the reviewed head —
+a re-emitted finding that the reviewer refuses to drop needs a terminal path
+instead of endless identical answers:
+
+- When a re-emitted fingerprint already has verified answers at **two distinct
+  heads**, or is **body-sourced** with a verified answer that cannot count at
+  its reviewed head, verify its fix against the current tree before acting.
+- **If the fix still verifies on the current tree**, park the finding with that
+  verification history as its reason instead of posting another identical
+  answer. `answer-summary-finding.ts` routes qualifying verified answers to
+  `drive-state.ts`'s `park-verified-finding` operation automatically (recording a framed
+  `human-decision` park with the verified head history without adding the
+  skipped head to `summaryAnswers` and skipping the PR comment), so the next
+  gate reaches `HITL_PARKED` instead of looping.
+- **If verification fails on the current tree**, do not park or post — the
+  finding stays actionable so this round fixes it (`answer-summary-finding.ts`
+  and `park-verified-finding` both refuse failed verification with exit `2`).
+
 And one limit to plan around, stated rather than gated: a fix applied **only**
 to the PR description (`gh pr edit`) produces no commit, so its
 `accepted`/`moot` marker can only name a head that already exists — one the

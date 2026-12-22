@@ -47,6 +47,8 @@ export function usage(): void {
                                     acknowledge the armed structural escalation
   park         [PR] --key K --kind thread|finding --class C  (decision record on stdin)
   park-churn   [PR] --round R      the structural-churn brake's park (decision record on stdin)
+  park-verified-finding [PR]       park a re-emitted verified summary finding (JSON on stdin)
+  record-summary-answer [PR]       record a summary-finding answer's head and verified flag (JSON on stdin)
   record-decision [PR]              a decision the agent took, JSON on stdin
   claim-advisory-repair [PR]        charge one answered fix receipt, {key,resolvedAt} on stdin
   reverse-decision [PR]             a person's reversal of a provisional decision, JSON on stdin
