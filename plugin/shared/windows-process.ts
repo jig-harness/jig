@@ -137,6 +137,9 @@ export function windowsProcessLifecycle(
         });
       }
     },
+    posixDescendantsGone(pgid: number, timeoutSec?: number): Promise<boolean> {
+      return posix.descendantsGone(pgid, timeoutSec);
+    },
     get groupSurvived() {
       return groupSurvived;
     },

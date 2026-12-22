@@ -19,7 +19,18 @@ export interface ProcessRow {
 
 const LSTART_TEXT =
   /^\w{3} (\w{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+const LINUX_START_SUFFIX = / \[linux-start:\d+\]$/;
 const MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec";
+
+/** Whether `start` carries Linux's `/proc/<pid>/stat` creation tick. */
+export function hasLinuxStartTick(start: string): boolean {
+  return LINUX_START_SUFFIX.test(start);
+}
+
+/** Whether `start` is only `ps`'s one-second `lstart` text without a finer tick. */
+export function isCoarsePosixStart(start: string): boolean {
+  return LSTART_TEXT.test(start.trim());
+}
 
 /**
  * A row's `start` in milliseconds since the epoch: `ps`'s

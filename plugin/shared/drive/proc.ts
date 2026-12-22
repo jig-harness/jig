@@ -909,25 +909,20 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
         // rather than waiting out the first throttle interval.
         const LIVE_CHECK_THROTTLE_MS = 1000;
         let lastLiveCheckAt = 0;
+        let rootGone = false;
         for (;;) {
-          if (groupGone(pgid)) {
+          if (!rootGone && groupGone(pgid)) rootGone = true;
+          const now = currentMs();
+          if (!rootGone && now - lastLiveCheckAt >= LIVE_CHECK_THROTTLE_MS) {
+            lastLiveCheckAt = now;
+            // `hasLiveGroupMember` closes the zombie case while `null` fails
+            // toward "still alive", matching `groupGone`'s EPERM branch.
+            if ((await hasLiveGroupMember(pgid)) === false) rootGone = true;
+          }
+          const leftSec = Math.max(0.1, Math.min(5, (deadline - now) / 1000));
+          if (rootGone && (await windows.posixDescendantsGone(pgid, leftSec))) {
             clearStopEscalateTimer();
             return true;
-          }
-          const now = currentMs();
-          if (now - lastLiveCheckAt >= LIVE_CHECK_THROTTLE_MS) {
-            lastLiveCheckAt = now;
-            // A process-table slot still exists for the group, but that
-            // alone does not mean anything capable of editing or pushing
-            // remains — see `hasLiveGroupMember`'s own doc comment for the
-            // zombie case this closes. `null` (the probe itself
-            // could not run) fails toward "still alive", the same posture
-            // `groupGone`'s own EPERM branch already takes for an
-            // unanswerable question.
-            if ((await hasLiveGroupMember(pgid)) === false) {
-              clearStopEscalateTimer();
-              return true;
-            }
           }
           if (currentMs() >= deadline) return false;
           await sleep(STOP_WITNESS_POLL_MS);

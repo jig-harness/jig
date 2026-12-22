@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createPosixCancellationTracker } from "../posix-cancellation.ts";
-import type { ProcessRow } from "../process-table.ts";
+import { preciseLinuxSubtree, type ProcessRow } from "../process-table.ts";
 
 const SELF = 100;
 const OWN_PGID = 100;
@@ -273,4 +273,235 @@ test("skips fallbackKill once a witnessed root disappears or is reused by anothe
   tracker.signal([root], "SIGKILL");
   expect(killed).toEqual([]);
   expect(fallback).toEqual([]);
+});
+
+test("does not signal a numeric PGID after a failed leader-exit capture when stillOwned is false", () => {
+  const calls: Array<{ target: number; signal: NodeJS.Signals }> = [];
+  let rows: ProcessRow[] | null = null;
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    table: () => rows,
+    kill: (target, signal) => {
+      calls.push({ target, signal });
+    },
+  });
+
+  // Leader-exit snapshot fails: no process identity was retained.
+  tracker.captureOnLeaderExit(200);
+
+  // Later unreadable snapshot must not signal -200 once the child is no longer owned.
+  tracker.signal([{ pid: 200, stillOwned: () => false }], "SIGTERM");
+  expect(calls).toEqual([]);
+
+  // A subsequent readable snapshot with an unrelated group 200 also must not signal -200.
+  rows = [row(SELF, 1, OWN_PGID), row(501, 1, 200, "unrelated-member")];
+  tracker.signal([{ pid: 200, stillOwned: () => false }], "SIGKILL");
+  expect(calls).toEqual([]);
+});
+
+test("does not adopt a new child of selfPid reusing a root PID after leader exit", () => {
+  const calls: Array<{ target: number; signal: NodeJS.Signals }> = [];
+  const rows: ProcessRow[] = [
+    row(SELF, 1, OWN_PGID),
+    row(200, SELF, 200, "new-child-reusing-200"),
+  ];
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    table: () => rows,
+    kill: (target, signal) => {
+      calls.push({ target, signal });
+    },
+  });
+
+  tracker.markLeaderExited(200);
+  tracker.signal([{ pid: 200, stillOwned: () => false }], "SIGKILL");
+  expect(calls).toEqual([]);
+});
+
+test.skipIf(process.platform !== "linux")(
+  "rejects coarse-only Linux fallback identities when /proc/<pid>/stat cannot be read",
+  () => {
+    const calls: Array<{ target: number; signal: NodeJS.Signals }> = [];
+    const coarse = "Mon Oct 19 12:34:56 2026";
+    let rows: ProcessRow[] = [
+      row(SELF, 1, OWN_PGID, coarse),
+      row(200, SELF, 200, coarse),
+      row(300, 200, 300, coarse),
+    ];
+    let allowDescProc = false;
+    const tracker = createPosixCancellationTracker({
+      selfPid: SELF,
+      table: () => rows,
+      enrich: (input, seeds) =>
+        preciseLinuxSubtree(input, seeds, (path) => {
+          if (path === "/proc/200/stat")
+            return `200 (root) S ${SELF} 200 ${Array(16).fill("0").join(" ")} 1001 0 0`;
+          if (path === "/proc/300/stat" && allowDescProc)
+            return `300 (desc) S 200 300 ${Array(16).fill("0").join(" ")} 2002 0 0`;
+          throw new Error("EACCES");
+        }),
+      kill: (target, signal) => {
+        calls.push({ target, signal });
+      },
+    });
+    let owned = true;
+    const root = { pid: 200, stillOwned: () => owned };
+
+    // First capture: 200 gets a precise Linux tick, 300 falls back to coarse 1s lstart.
+    tracker.signal([root], "SIGTERM");
+    expect(calls).toEqual([{ target: -200, signal: "SIGTERM" }]);
+
+    // Root exits and PID 300 is reused within the same second; /proc/300/stat still fails.
+    owned = false;
+    rows = [row(SELF, 1, OWN_PGID, coarse), row(300, 999, 300, coarse)];
+    calls.length = 0;
+    tracker.signal([root], "SIGKILL");
+    expect(calls).toEqual([]);
+
+    // Contrast: with a readable /proc/<pid>/stat tick, 300 IS captured and revalidated.
+    allowDescProc = true;
+    owned = true;
+    rows = [
+      row(SELF, 1, OWN_PGID, coarse),
+      row(200, SELF, 200, coarse),
+      row(300, 200, 300, coarse),
+    ];
+    const preciseCalls: Array<{ target: number; signal: NodeJS.Signals }> = [];
+    const preciseTracker = createPosixCancellationTracker({
+      selfPid: SELF,
+      table: () => rows,
+      enrich: (input, seeds) =>
+        preciseLinuxSubtree(input, seeds, (path) => {
+          if (path === "/proc/200/stat")
+            return `200 (root) S ${SELF} 200 ${Array(16).fill("0").join(" ")} 1001 0 0`;
+          if (path === "/proc/300/stat" && allowDescProc) {
+            const current = rows.find((r) => r.pid === 300);
+            if (!current) throw new Error("missing row 300");
+            return `300 (desc) S ${current.ppid} ${current.pgid} ${Array(16).fill("0").join(" ")} 2002 0 0`;
+          }
+          throw new Error("EACCES");
+        }),
+      kill: (target, signal) => {
+        preciseCalls.push({ target, signal });
+      },
+    });
+    preciseTracker.signal([root], "SIGTERM");
+    expect(preciseCalls).toEqual([
+      { target: -200, signal: "SIGTERM" },
+      { target: -300, signal: "SIGTERM" },
+    ]);
+
+    // If /proc/300/stat later becomes unreadable on SIGKILL, withhold signalling -300.
+    allowDescProc = false;
+    owned = false;
+    rows = [row(SELF, 1, OWN_PGID, coarse), row(300, 1, 300, coarse)];
+    preciseCalls.length = 0;
+    preciseTracker.signal([root], "SIGKILL");
+    expect(preciseCalls).toEqual([]);
+
+    // Once /proc/300/stat recovers with the same tick, the witness is still retained and signalled.
+    allowDescProc = true;
+    preciseCalls.length = 0;
+    preciseTracker.signal([root], "SIGKILL");
+    expect(preciseCalls).toEqual([{ target: -300, signal: "SIGKILL" }]);
+  },
+);
+
+test("enriches orphaned members of newly discovered detached groups before filtering", () => {
+  const seenSeeds: number[] = [];
+  const coarse = "Mon Oct 19 12:34:56 2026";
+  const rows: ProcessRow[] = [
+    row(SELF, 1, OWN_PGID, coarse),
+    row(200, SELF, 200, coarse),
+    row(300, 200, 300, coarse),
+    row(301, 1, 300, coarse),
+  ];
+  const calls: Array<{ target: number; signal: NodeJS.Signals }> = [];
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    platform: "linux",
+    table: () => rows,
+    enrich: (input, seeds) => {
+      const set = new Set(seeds);
+      seenSeeds.push(...set);
+      return input.map((r) =>
+        set.has(r.pid)
+          ? { ...r, start: `${r.start} [linux-start:${r.pid}]` }
+          : r,
+      );
+    },
+    kill: (target, signal) => {
+      calls.push({ target, signal });
+    },
+  });
+
+  tracker.signal([{ pid: 200, stillOwned: () => true }], "SIGTERM");
+  expect(seenSeeds).toContain(301);
+  expect(calls).toEqual([
+    { target: -200, signal: "SIGTERM" },
+    { target: -300, signal: "SIGTERM" },
+  ]);
+});
+
+test("descendantsGone tracks captured detached descendants, zombies, uncertainty, and PID reuse", async () => {
+  const coarse = "Mon Oct 19 12:34:56 2026";
+  const rootStart = `${coarse} [linux-start:100]`;
+  const descStart = `${coarse} [linux-start:200]`;
+  let rows: ProcessRow[] | null = [
+    row(SELF, 1, OWN_PGID, `${coarse} [linux-start:1]`),
+    row(200, SELF, 200, rootStart),
+    row(300, 200, 300, descStart),
+  ];
+  const noopKill = () => {
+    // Signals are not under test here.
+  };
+  const tracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    platform: "linux",
+    table: () => rows,
+    kill: noopKill,
+  });
+
+  tracker.signal([{ pid: 200, stillOwned: () => true }], "SIGTERM");
+  // Root 200 exits while detached 300 remains alive.
+  rows = [
+    row(SELF, 1, OWN_PGID, `${coarse} [linux-start:1]`),
+    row(300, 1, 300, descStart),
+  ];
+  expect(await tracker.descendantsGone(200)).toBe(false);
+
+  // Unreadable snapshot fails closed (not confirmed gone).
+  rows = null;
+  expect(await tracker.descendantsGone(200)).toBe(false);
+
+  // Precision loss on 300 (coarse fallback) fails closed without dropping the witness.
+  rows = [
+    row(SELF, 1, OWN_PGID, `${coarse} [linux-start:1]`),
+    row(300, 1, 300, coarse),
+  ];
+  expect(await tracker.descendantsGone(200)).toBe(false);
+
+  // Zombie-only detached descendant counts as gone.
+  rows = [
+    row(SELF, 1, OWN_PGID, `${coarse} [linux-start:1]`),
+    row(300, 1, 300, descStart, "Z"),
+  ];
+  expect(await tracker.descendantsGone(200)).toBe(true);
+
+  // Once 300 is reused with a different strong identity, descendantsGone confirms true.
+  rows = [
+    row(SELF, 1, OWN_PGID, `${coarse} [linux-start:1]`),
+    row(300, 999, 300, `${coarse} [linux-start:999]`),
+  ];
+  expect(await tracker.descendantsGone(200)).toBe(true);
+
+  // Failed leader-exit capture cannot confirm descendantsGone.
+  const failedTracker = createPosixCancellationTracker({
+    selfPid: SELF,
+    platform: "linux",
+    table: () => null,
+    kill: noopKill,
+  });
+  failedTracker.captureOnLeaderExit(200);
+  expect(await failedTracker.descendantsGone(200)).toBe(false);
 });

@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { hostEnv } from "../../../lib/test-helpers/host-env.ts";
+import { run as driveRun, type RunHandle } from "../drive/proc.ts";
 import { run } from "../proc.ts";
 import { processTable } from "../process-table.ts";
 import {
@@ -339,6 +340,59 @@ process.exit(0);
       await pending;
       if (memberPid !== undefined) killLeftover(memberPid);
       if (nestedPid !== undefined) killLeftover(nestedPid);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "drive stop() witnesses captured detached descendants before confirming and clearing SIGKILL escalation",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-drive-stop-nested-"));
+    const nestedPidFile = join(dir, "nested.pid");
+    const marker = join(dir, "completed");
+    const leaderScript = join(dir, "leader.ts");
+    // The detached grandchild inherits stdout/stderr so 'close' does not fire
+    // when the leader exits promptly on SIGTERM, and traps SIGTERM so only the
+    // scheduled SIGKILL escalation can end it.
+    writeFileSync(
+      leaderScript,
+      `import { spawn } from "node:child_process";
+const child = spawn(
+  "sh",
+  ["-c", 'echo $$ > "$1"; trap "" TERM; sleep 30; echo completed > "$2"', "sh", ${JSON.stringify(nestedPidFile)}, ${JSON.stringify(marker)}],
+  { detached: true, stdio: ["ignore", "inherit", "inherit"] },
+);
+child.unref();
+process.on("SIGTERM", () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+    );
+    let handle: RunHandle | undefined;
+    const pending = driveRun([process.execPath, leaderScript], {
+      detached: true,
+      env: hostEnv,
+      onSpawn: (h) => {
+        handle = h;
+      },
+    });
+    let nestedPid: number | undefined;
+    try {
+      nestedPid = await waitForPid(nestedPidFile, 15_000);
+      const confirmed = await (handle as RunHandle).stop();
+      expect(confirmed).toBe(true);
+      // Immediately upon stop() confirming true, the detached descendant must
+      // already be gone (not left alive after cancelling the SIGKILL timer).
+      const rows = await processTable();
+      expect(rows).not.toBeNull();
+      expect(
+        rows?.some((r) => r.pid === nestedPid && !r.stat.startsWith("Z")),
+      ).toBe(false);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      if (nestedPid !== undefined) killLeftover(nestedPid);
+      await pending;
       rmSync(dir, { recursive: true, force: true });
     }
   },

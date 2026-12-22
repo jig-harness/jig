@@ -1,10 +1,14 @@
 /** Revalidated POSIX process-tree capture and signalling for cancellation. */
 import { errnoCode, swallow } from "./errors.ts";
 import {
+  hasLinuxStartTick,
+  isCoarsePosixStart,
   preciseLinuxSubtree,
+  processTable,
   processTableSync,
   type ProcessRow,
 } from "./process-table.ts";
+import { identityPrecisionUnavailable } from "./process-uncertainty.ts";
 
 export interface PosixRootTarget {
   pid: number;
@@ -14,15 +18,18 @@ export interface PosixRootTarget {
 
 export interface PosixCancellationDeps {
   table?: () => ProcessRow[] | null;
+  asyncTable?: (timeoutSec?: number) => Promise<ProcessRow[] | null>;
   enrich?: (rows: ProcessRow[], seeds: Iterable<number>) => ProcessRow[];
   kill?: (pid: number, signal: NodeJS.Signals) => void;
   selfPid?: number;
+  platform?: NodeJS.Platform;
 }
 
 export interface PosixCancellationTracker {
   captureOnLeaderExit: (rootPid: number) => void;
   markLeaderExited: (rootPid: number) => void;
   signal: (roots: readonly PosixRootTarget[], signal: NodeJS.Signals) => void;
+  descendantsGone: (rootPid: number, timeoutSec?: number) => Promise<boolean>;
 }
 
 interface VerifiedProcess {
@@ -43,7 +50,8 @@ interface TrackerState {
   witnessed: Map<number, VerifiedProcess>;
   rootStarts: Map<number, string>;
   leaderExited: Set<number>;
-  unreadableExitRoots: Set<number>;
+  uncertainRoots: Set<number>;
+  unknownPids: Set<number>;
 }
 
 /** Whether any process is left in the group `pgid` leads. */
@@ -89,21 +97,58 @@ function indexRows(rows: readonly ProcessRow[], selfPid: number): ProcessIndex {
   };
 }
 
-function candidateSeedPids(
+function isSufficientStart(
+  start: string,
+  requireLinuxTick: boolean,
+  platform: NodeJS.Platform,
+): boolean {
+  if (start === "") return false;
+  if (requireLinuxTick) return hasLinuxStartTick(start);
+  if (platform === "linux" && isCoarsePosixStart(start)) return false;
+  return true;
+}
+
+function reachableCandidatePids(
   rows: readonly ProcessRow[],
   rootPids: ReadonlySet<number>,
   witnessed: ReadonlyMap<number, VerifiedProcess>,
+  selfPid: number,
 ): Set<number> {
-  const seeds = new Set<number>(rootPids);
-  const pgids = new Set<number>(rootPids);
+  const index = indexRows(rows, selfPid);
+  const reachable = new Set<number>();
+  const queue: number[] = [];
+  const enqueue = (pid: number): void => {
+    if (pid === selfPid || reachable.has(pid)) return;
+    reachable.add(pid);
+    queue.push(pid);
+  };
+  const enqueueGroup = (pgid: number): void => {
+    if (pgid <= 0 || pgid === index.ownPgid) return;
+    for (const member of index.byPgid.get(pgid) ?? []) enqueue(member.pid);
+  };
+  for (const pid of rootPids) {
+    enqueue(pid);
+    enqueueGroup(pid);
+  }
   for (const entry of witnessed.values()) {
-    seeds.add(entry.pid);
-    if (entry.pgid > 0) pgids.add(entry.pgid);
+    enqueue(entry.pid);
+    enqueueGroup(entry.pgid);
   }
-  for (const row of rows) {
-    if (pgids.has(row.pgid)) seeds.add(row.pid);
+  for (let i = 0; i < queue.length; i++) {
+    const pid = queue[i] as number;
+    const row = index.byPid.get(pid);
+    if (!row) continue;
+    enqueueGroup(row.pgid);
+    for (const child of index.children.get(pid) ?? []) enqueue(child.pid);
   }
-  return seeds;
+  return reachable;
+}
+
+function pruneUnknownPids(unknownPids: Set<number>, index: ProcessIndex): void {
+  for (const pid of unknownPids) {
+    const row = index.byPid.get(pid);
+    if (!row || row.stat.startsWith("Z")) unknownPids.delete(pid);
+  }
 }
 
 function addGroupMembers(
@@ -113,26 +158,47 @@ function addGroupMembers(
 ): void {
   if (pgid <= 0 || pgid === index.ownPgid) return;
   for (const member of index.byPgid.get(pgid) ?? []) {
-    if (member.pid !== index.selfPid && member.start !== "")
-      seeds.add(member.pid);
+    if (member.pid !== index.selfPid) seeds.add(member.pid);
   }
 }
 
 function revalidateWitnesses(
   witnessed: Map<number, VerifiedProcess>,
   index: ProcessIndex,
-): Set<number> {
+  sufficient: (start: string) => boolean,
+): { seeds: Set<number>; uncertain: boolean } {
   const seeds = new Set<number>();
+  let uncertain = false;
   for (const [pid, rec] of [...witnessed.entries()]) {
     const current = index.byPid.get(pid);
-    if (!current || current.start === "" || current.start !== rec.start) {
+    if (!current) {
+      witnessed.delete(pid);
+      continue;
+    }
+    if (!sufficient(rec.start)) {
+      witnessed.delete(pid);
+      uncertain = true;
+      continue;
+    }
+    if (!sufficient(current.start)) {
+      if (
+        current.start === "" ||
+        identityPrecisionUnavailable(rec.start, current.start)
+      ) {
+        uncertain = true;
+      } else {
+        witnessed.delete(pid);
+      }
+      continue;
+    }
+    if (current.start !== rec.start) {
       witnessed.delete(pid);
       continue;
     }
     seeds.add(pid);
     addGroupMembers(seeds, current.pgid, index);
   }
-  return seeds;
+  return { seeds, uncertain };
 }
 
 function seedRoot(
@@ -141,21 +207,26 @@ function seedRoot(
   seeds: Set<number>,
   state: TrackerState,
   captureExit: boolean,
-): void {
+  sufficient: (start: string) => boolean,
+): boolean {
   const leader = index.byPid.get(root.pid);
   if (leader !== undefined) {
+    if (captureExit || state.leaderExited.has(root.pid) || !root.stillOwned())
+      return false;
     if (leader.ppid !== index.selfPid) {
       state.leaderExited.add(root.pid);
-      return;
+      return false;
+    }
+    if (!sufficient(leader.start)) {
+      state.unknownPids.add(leader.pid);
+      return false;
     }
     const previous = state.rootStarts.get(root.pid);
-    if (previous !== undefined && leader.start !== previous) return;
-    if (leader.start !== "") {
-      state.rootStarts.set(root.pid, leader.start);
-      seeds.add(leader.pid);
-      addGroupMembers(seeds, root.pid, index);
-    }
-    return;
+    if (previous !== undefined && leader.start !== previous) return false;
+    state.rootStarts.set(root.pid, leader.start);
+    seeds.add(leader.pid);
+    addGroupMembers(seeds, root.pid, index);
+    return true;
   }
   if (
     captureExit ||
@@ -165,6 +236,7 @@ function seedRoot(
   ) {
     addGroupMembers(seeds, root.pid, index);
   }
+  return false;
 }
 
 function enqueueDescendants(
@@ -188,21 +260,30 @@ function collectTargets(
   seeds: Set<number>,
   index: ProcessIndex,
   witnessed: Map<number, VerifiedProcess>,
-): { groups: Set<number>; directPids: Set<number> } {
+  unknownPids: Set<number>,
+  sufficient: (start: string) => boolean,
+): { groups: Set<number>; directPids: Set<number>; uncertain: boolean } {
   const groups = new Set<number>();
   const directPids = new Set<number>();
   const queue = [...seeds];
   const seen = new Set<number>();
+  let uncertain = false;
   for (let i = 0; i < queue.length; i++) {
     const pid = queue[i] as number;
     if (seen.has(pid) || pid === index.selfPid) continue;
     seen.add(pid);
     const row = index.byPid.get(pid);
-    if (!row || row.start === "") continue;
+    if (!row) continue;
+    if (!sufficient(row.start)) {
+      unknownPids.add(pid);
+      uncertain = true;
+      continue;
+    }
+    unknownPids.delete(pid);
     witnessed.set(pid, { pid, start: row.start, pgid: row.pgid });
     enqueueDescendants(row, index, queue, groups, directPids);
   }
-  return { groups, directPids };
+  return { groups, directPids, uncertain };
 }
 
 function tryKill(
@@ -240,11 +321,19 @@ function needsRootFallback(
   state: TrackerState,
   signalledGroups: ReadonlySet<number>,
   signalledPids: ReadonlySet<number>,
+  sufficient: (start: string) => boolean,
 ): boolean {
-  if (!root.stillOwned()) return false;
+  if (!root.stillOwned() || state.leaderExited.has(root.pid)) return false;
   const leader = index.byPid.get(root.pid);
   if (leader === undefined) return !state.rootStarts.has(root.pid);
   if (leader.ppid !== index.selfPid) return false;
+  const previous = state.rootStarts.get(root.pid);
+  if (
+    previous !== undefined &&
+    sufficient(leader.start) &&
+    leader.start !== previous
+  )
+    return false;
   return !signalledGroups.has(leader.pgid) && !signalledPids.has(leader.pid);
 }
 
@@ -255,6 +344,7 @@ function deliverSignals(
   targets: { groups: Set<number>; directPids: Set<number> },
   kill: (pid: number, signal: NodeJS.Signals) => void,
   signal: NodeJS.Signals,
+  sufficient: (start: string) => boolean,
 ): void {
   const signalledGroups = new Set<number>();
   const signalledPids = new Set<number>();
@@ -265,7 +355,16 @@ function deliverSignals(
     if (tryKill(kill, pid, signal)) signalledPids.add(pid);
   }
   for (const root of roots) {
-    if (needsRootFallback(root, index, state, signalledGroups, signalledPids))
+    if (
+      needsRootFallback(
+        root,
+        index,
+        state,
+        signalledGroups,
+        signalledPids,
+        sufficient,
+      )
+    )
       root.fallbackKill?.(signal);
   }
 }
@@ -274,13 +373,12 @@ function signalWithoutSnapshot(
   roots: readonly PosixRootTarget[],
   kill: (pid: number, signal: NodeJS.Signals) => void,
   signal: NodeJS.Signals,
-  unreadableExitRoots: Set<number>,
+  state: TrackerState,
 ): void {
   for (const root of roots) {
-    const owned = root.stillOwned();
-    const unreadableExit = unreadableExitRoots.delete(root.pid);
-    if (!owned && !unreadableExit) continue;
-    if (!tryKill(kill, -root.pid, signal) && owned) root.fallbackKill?.(signal);
+    if (!root.stillOwned() || state.leaderExited.has(root.pid)) continue;
+    state.uncertainRoots.add(root.pid);
+    if (!tryKill(kill, -root.pid, signal)) root.fallbackKill?.(signal);
   }
 }
 
@@ -291,30 +389,52 @@ function collectSnapshot(
   enrichRows: (rows: ProcessRow[], seeds: Iterable<number>) => ProcessRow[],
   selfPid: number,
   captureExit: boolean,
+  sufficient: (start: string) => boolean,
 ) {
   const rootPids = new Set(roots.map((root) => root.pid));
-  for (const pid of rootPids) state.unreadableExitRoots.delete(pid);
   const rows = enrichRows(
     raw,
-    candidateSeedPids(raw, rootPids, state.witnessed),
+    reachableCandidatePids(raw, rootPids, state.witnessed, selfPid),
   );
   const index = indexRows(rows, selfPid);
-  const seeds = revalidateWitnesses(state.witnessed, index);
-  for (const root of roots) seedRoot(root, index, seeds, state, captureExit);
-  return { index, targets: collectTargets(seeds, index, state.witnessed) };
+  pruneUnknownPids(state.unknownPids, index);
+  const revalidated = revalidateWitnesses(state.witnessed, index, sufficient);
+  const seeds = revalidated.seeds;
+  const capturedLiveRoots: number[] = [];
+  for (const root of roots) {
+    if (seedRoot(root, index, seeds, state, captureExit, sufficient))
+      capturedLiveRoots.push(root.pid);
+  }
+  const targets = collectTargets(
+    seeds,
+    index,
+    state.witnessed,
+    state.unknownPids,
+    sufficient,
+  );
+  if (!revalidated.uncertain && !targets.uncertain) {
+    for (const pid of capturedLiveRoots) state.uncertainRoots.delete(pid);
+  }
+  return { index, targets };
 }
 
 /**
  * Tracks owned POSIX process trees across SIGTERM and SIGKILL escalation:
  * refreshes newly spawned descendants on each signal, retains verified
  * witnesses when a group leader exits while members survive, revalidates
- * creation identities before signalling captured descendants, and falls back
+ * creation identities before signalling captured descendants, witnesses
+ * captured detached descendants before confirming a stop, and falls back
  * to the individual child handle when a group signal fails.
  */
 export function createPosixCancellationTracker(
   deps: PosixCancellationDeps = {},
 ): PosixCancellationTracker {
   const readTable = deps.table ?? processTableSync;
+  const readAsyncTable =
+    deps.asyncTable ??
+    (deps.table
+      ? async () => deps.table?.() ?? null
+      : (timeoutSec?: number) => processTable(timeoutSec ?? 5));
   const enrichRows =
     deps.enrich ??
     (deps.table ? (rows: ProcessRow[]) => rows : preciseLinuxSubtree);
@@ -324,11 +444,19 @@ export function createPosixCancellationTracker(
       process.kill(pid, signal);
     });
   const selfPid = deps.selfPid ?? process.pid;
+  const platform = deps.platform ?? process.platform;
+  const requireLinuxTick =
+    platform === "linux" &&
+    deps.table === undefined &&
+    deps.enrich === undefined;
+  const sufficient = (start: string): boolean =>
+    isSufficientStart(start, requireLinuxTick, platform);
   const state: TrackerState = {
     witnessed: new Map(),
     rootStarts: new Map(),
     leaderExited: new Set(),
-    unreadableExitRoots: new Set(),
+    uncertainRoots: new Set(),
+    unknownPids: new Set(),
   };
 
   return {
@@ -336,7 +464,7 @@ export function createPosixCancellationTracker(
       state.leaderExited.add(rootPid);
       const raw = readTable();
       if (raw === null) {
-        state.unreadableExitRoots.add(rootPid);
+        state.uncertainRoots.add(rootPid);
         return;
       }
       collectSnapshot(
@@ -346,17 +474,17 @@ export function createPosixCancellationTracker(
         enrichRows,
         selfPid,
         true,
+        sufficient,
       );
     },
     markLeaderExited(rootPid: number): void {
       state.leaderExited.add(rootPid);
-      state.unreadableExitRoots.delete(rootPid);
     },
     signal(roots: readonly PosixRootTarget[], signal: NodeJS.Signals): void {
       if (roots.length === 0) return;
       const raw = readTable();
       if (raw === null) {
-        signalWithoutSnapshot(roots, kill, signal, state.unreadableExitRoots);
+        signalWithoutSnapshot(roots, kill, signal, state);
         return;
       }
       const { index, targets } = collectSnapshot(
@@ -366,8 +494,63 @@ export function createPosixCancellationTracker(
         enrichRows,
         selfPid,
         false,
+        sufficient,
       );
-      deliverSignals(roots, index, state, targets, kill, signal);
+      deliverSignals(roots, index, state, targets, kill, signal, sufficient);
+    },
+    async descendantsGone(
+      rootPid: number,
+      timeoutSec?: number,
+    ): Promise<boolean> {
+      const hasDetachedWitnesses = [...state.witnessed.values()].some(
+        (entry) => entry.pgid !== rootPid,
+      );
+      if (
+        !state.uncertainRoots.has(rootPid) &&
+        state.unknownPids.size === 0 &&
+        !hasDetachedWitnesses
+      ) {
+        return true;
+      }
+      if (state.uncertainRoots.has(rootPid)) return false;
+      const raw = await readAsyncTable(timeoutSec);
+      if (raw === null) return false;
+      const rows = enrichRows(
+        raw,
+        reachableCandidatePids(
+          raw,
+          new Set<number>(),
+          state.witnessed,
+          selfPid,
+        ),
+      );
+      const index = indexRows(rows, selfPid);
+      pruneUnknownPids(state.unknownPids, index);
+      const revalidated = revalidateWitnesses(
+        state.witnessed,
+        index,
+        sufficient,
+      );
+      const collected = collectTargets(
+        revalidated.seeds,
+        index,
+        state.witnessed,
+        state.unknownPids,
+        sufficient,
+      );
+      if (
+        revalidated.uncertain ||
+        collected.uncertain ||
+        state.unknownPids.size > 0
+      ) {
+        return false;
+      }
+      for (const entry of state.witnessed.values()) {
+        if (entry.pgid === rootPid) continue;
+        const current = index.byPid.get(entry.pid);
+        if (current && !current.stat.startsWith("Z")) return false;
+      }
+      return true;
     },
   };
 }
