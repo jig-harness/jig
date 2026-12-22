@@ -33,6 +33,7 @@
  */
 import { basename } from "node:path";
 import { type HolderVerdict, holderVerdict } from "../idle-holder.ts";
+import { swallow } from "../../../../../plugin/shared/errors.ts";
 import { currentIso } from "../../../../../plugin/shared/time.ts";
 import { OrcaError } from "./envelope.ts";
 import { fetchBranchRef, findGitWorktree } from "./git.ts";
@@ -343,6 +344,45 @@ function rescueText(rescue: RescueBranch | null): string {
     : `, its unpushed commits kept on ${rescue.branch} in ${rescue.clone}`;
 }
 
+/** Read both the commit and the symbolic name of HEAD after a failed detach. */
+function holderHead(port: OpenPort, path: string): string | null {
+  try {
+    const args = ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"];
+    const read = cleanupContext(port.host).run(["git", "-C", path, ...args]);
+    return read.status === 0 ? read.stdout.trim() : null;
+  } catch (error) {
+    swallow(error, "could not read holder HEAD after detach failed");
+    return null;
+  }
+}
+
+/** Report a confirmed detach before any later step can fail. */
+function detachAndReport(
+  port: OpenPort,
+  holder: DetachedHolder,
+  detached?: (holder: DetachedHolder) => void,
+): void {
+  const { branch, path, head, rescue } = holder;
+  try {
+    detachAt(port, branch, path, head);
+  } catch (error) {
+    if (rescue === undefined) throw error;
+    const observed = holderHead(port, path);
+    if (observed === `${head}\nrefs/heads/${branch}`)
+      rethrowAfterDrop(port, rescue, head, error);
+    const confirmed = observed === `${head}\nHEAD`;
+    if (confirmed) detached?.(holder);
+    const state = confirmed
+      ? `detached the checkout at ${path}`
+      : `could not confirm the checkout state at ${path}`;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new OrcaError(`${reason}; ${state}${rescueText(rescue)}`, {
+      cause: error,
+    });
+  }
+  detached?.(holder);
+}
+
 /**
  * The commit a holder `verdict` read may be detached at, and the rescue
  * branch its unpushed commits were kept on first where the host's policy
@@ -407,21 +447,13 @@ export function releaseHiddenHolder(
     drivers: port.drivers,
   });
   const { head, rescue } = detachable(port, clone, branch, path, verdict);
-  try {
-    detachAt(port, branch, path, head);
-  } catch (error) {
-    // The holder stays on its branch with its commits, so the rescue branch is not needed.
-    if (rescue !== null) rethrowAfterDrop(port, rescue, head, error);
-    throw error;
-  }
   const left: DetachedHolder = {
     path,
     branch,
     head,
     ...(rescue === null ? {} : { rescue }),
   };
-  // Told before any check that can throw: the checkout is already detached.
-  detached?.(left);
+  detachAndReport(port, left, detached);
   if (rescue !== null) backToRemote(port, clone, branch, head);
   const still = findGitWorktree(port.host, clone, branch);
   if (still !== null)

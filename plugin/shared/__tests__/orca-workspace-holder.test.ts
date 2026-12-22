@@ -10,7 +10,9 @@ import { writeFileSync } from "node:fs";
 import { OrcaError } from "../../../packages/harness/src/shared/orca-workspace/envelope.ts";
 import {
   BusyHolderError,
+  type DetachedHolder,
   type HolderPolicy,
+  releaseHiddenHolder,
   RESCUE_PREFIX,
   rescueBranchName,
   waived,
@@ -609,6 +611,41 @@ describe("openBranch with the host's holder policy", () => {
     expect(git(clone, "rev-parse", `refs/heads/${BRANCH}`)).toBe(head);
     expect(rescues(clone)).toEqual([]);
   });
+
+  test.each([true, false])(
+    "a timed-out detach keeps its rescue (readable HEAD: %s)",
+    (readable) => {
+      const { root, clone, holder, head } = unpushedTree();
+      let now = 0;
+      const { port } = withPolicy(root, clone, RESCUE);
+      const real = port.host.run;
+      const run: Context["run"] = (argv, options) => {
+        if (!readable && argv.includes("--symbolic-full-name"))
+          return { status: 1, stdout: "", stderr: "cannot read HEAD" };
+        const result = real(argv, options);
+        if (!argv.includes("--no-deref")) return result;
+        expect(result.status).toBe(0);
+        now = 60_000;
+        return { ...result, status: -1, stderr: "spawn error: ETIMEDOUT" };
+      };
+      port.host = withLimit({ ...port.host, run }, 60_000, () => now);
+      const detached: DetachedHolder[] = [];
+      expect(() =>
+        releaseHiddenHolder(port, clone, BRANCH, holder, RID, (entry) =>
+          detached.push(entry),
+        ),
+      ).toThrow(/commits kept on jig-rescue\//);
+      const branch = rescues(clone)[0] ?? "";
+      expect(branch).toStartWith(RESCUE_PREFIX);
+      expect(git(clone, "rev-parse", `refs/heads/${branch}`)).toBe(head);
+      expect(symbolic(holder)).toBeNull();
+      expect(detached).toEqual(
+        readable
+          ? [{ path: holder, branch: BRANCH, head, rescue: { branch, clone } }]
+          : [],
+      );
+    },
+  );
 
   test("a busy holder is never touched, whatever the policy", () => {
     const { root, clone, holder, head } = unpushedTree();
