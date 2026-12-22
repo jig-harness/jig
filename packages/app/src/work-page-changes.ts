@@ -17,6 +17,7 @@ const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
   workScope: ["assignee", "author", "assignees"],
   group: [
     "state",
+    "reason",
     "attempt",
     "workflowState",
     "linkedPulls",
@@ -110,7 +111,9 @@ export function applyWorkPageChanges(
     return { page: { ...page, items }, refresh: true };
   }
   const visible = new Set(page.items.map(({ workId }) => workId));
-  let refresh = change.removed.size > 0;
+  let refresh =
+    change.removed.size > 0 ||
+    (query.filter.group === "queue" && change.updated.size > 0);
   const items = page.items.flatMap((item) => {
     if (change.removed.has(item.workId)) return [];
     if (!change.updated.has(item.workId)) return [item];

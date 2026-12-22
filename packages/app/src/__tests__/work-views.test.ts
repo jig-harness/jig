@@ -775,7 +775,9 @@ test("Work starts with active work and search can jump to another group", async 
       group: "outside",
       workScope: "mine",
     });
-    expect(new URL(location.href).searchParams.get("work")).toBe("active");
+    expect(new URLSearchParams(location.hash.split("?")[1]).get("work")).toBe(
+      "active",
+    );
     expect(window.localStorage.getItem("jig-work-group")).toBe("active");
   } finally {
     list.dispose();

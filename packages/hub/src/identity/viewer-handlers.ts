@@ -3,7 +3,7 @@
 import { cli } from "@jig/protocol/bindings/cli";
 import type { ViewerHelloRequest } from "@jig/protocol/contract";
 import { viewerDecisionFailure } from "../adapters/viewer/recovered-directory.ts";
-import type { ViewerSession } from "../core/viewer/ports.ts";
+import type { ViewerAccess, ViewerSession } from "../core/viewer/ports.ts";
 import type { TokenActor } from "../core/viewer/tokens.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type {
@@ -48,6 +48,24 @@ function tokenActor({ access, authenticatedAtMs }: ViewerSession): TokenActor {
   };
 }
 
+function workAccounts(access: ViewerAccess, requested: boolean | undefined) {
+  if (!requested) return {};
+  const workIdentities = [...(access.workIdentities ?? [])];
+  const forge = access.forgeLogin
+    ? [access.forgeLogin]
+    : Object.values(access.forgeLogins ?? {});
+  for (const id of new Set(forge)) {
+    if (
+      !workIdentities.some(
+        (one) => one.source === "github.com" && one.id === id,
+      )
+    ) {
+      workIdentities.push({ source: "github.com", id });
+    }
+  }
+  return workIdentities.length ? { workIdentities } : {};
+}
+
 export function viewerHandlers(
   context: IdentityContext,
   { tokens }: ViewerSessions,
@@ -66,9 +84,7 @@ export function viewerHandlers(
       manifestDigest: `sha256:${instance.manifestDigest}`,
       serverTimeMs: now(),
       ...(csrfToken ? { csrfToken } : {}),
-      ...(request.workIdentity && access.workIdentities
-        ? { workIdentities: [...access.workIdentities] }
-        : {}),
+      ...workAccounts(access, request.workIdentity),
       ...(githubPickupLabel &&
       access.audience === "browser" &&
       access.principalKind === "human" &&

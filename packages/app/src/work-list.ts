@@ -233,8 +233,8 @@ export class WorkList {
   restoreGroupFromAddress(): void {
     if (!this.#groups) return;
     const group = workGroupAtAddress();
-    if (group === this.#group) return;
     rememberWorkGroup(group, false);
+    if (group === this.#group) return;
     this.#resetGroup(group);
   }
 

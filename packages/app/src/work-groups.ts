@@ -46,15 +46,23 @@ function fromDevice(): WorkGroup {
   return "active";
 }
 
+function addressParts(hash: string) {
+  const [path = "", query = ""] = hash.slice(1).split("?", 2);
+  return { path, params: new URLSearchParams(query) };
+}
+
 export function workGroupAtAddress(): WorkGroup {
-  const value = new URL(location.href).searchParams.get("work");
+  const value = addressParts(location.hash).params.get("work");
   return valid(value) ? value : fromDevice();
 }
 
 export function rememberWorkGroup(group: WorkGroup, push: boolean): void {
   const url = new URL(location.href);
-  url.searchParams.set("work", group);
-  if (push) url.hash = "work";
+  const { path, params } = addressParts(url.hash);
+  params.set("work", group);
+  // The service worker treats a query as a fresh navigation. Keep this
+  // list choice inside the Work route, which already lives in the fragment.
+  url.hash = `${push ? "work" : path || "work"}?${params}`;
   try {
     if (push) window.history.pushState(window.history.state, "", url);
     else window.history.replaceState(window.history.state, "", url);
