@@ -30,9 +30,9 @@ trust key and manifest digests; `bubblewrap` isolation (unprivileged user
 namespaces allowed); `git`, `gh` and agent at root-owned paths; loopback ports
 8450 (dashboard) and 8451 (machines) free on IPv4 and IPv6; synchronised clock
 and disk space; no unmanaged `jig-hub` or `jig-agents` user; `$XDG_RUNTIME_DIR`
-`0700` owned by caller; GitHub's API confirms both tokens read the repo (first
-publish checks write access); valid agent sign-in format (live check runs under
-`jig-agents` after provisioning, before work starts).
+on tmpfs, `0700` and caller-owned; both GitHub tokens read the repo (first
+publish checks write access); valid agent sign-in format (the live check runs
+under `jig-agents` after provisioning, before work starts).
 
 ```text
 $ jig hub install --release ./jig-hub-release
@@ -79,17 +79,17 @@ Jig is running.
   Dashboard     http://hub.localhost:8450 (opening your one-time sign-in link)
                 reopen any time: jig hub open
   Start work    open an issue in the dashboard and choose Dispatch
-  Changes       Jig polls on its own schedule: normally every 5 minutes for
-                issues, every 90 seconds for its pull requests (5 minutes
-                while waiting on review), and hourly for other pull requests.
+  Changes       Jig normally checks issues every 5 minutes and other pull
+                requests hourly. It checks its own pull requests every 90
+                seconds, with a five-minute minimum between quiet reads.
   Check         jig hub status
 ```
 
 Repository defaults to the current folder's GitHub `origin`, model to an
 installed agent's default, concurrency to one. Non-interactive runs require
-every answer as an option and every secret as a file (`--read-token-file`,
-`--write-token-file`, `--agent-token-file`). Codex needs no paste: the
-installer runs Codex's device sign-in as `jig-agents`. If decision 3 keeps
+every answer as an option and GitHub tokens as files (`--read-token-file`,
+`--write-token-file`). Claude takes `--agent-token-file`; Codex uses device
+sign-in as `jig-agents`. If decision 3 keeps
 the six-minute wait, enrollment and `jig hub open` wait until it ends.
 
 **Secrets.** Because `sudo` can record stdin and terminals, no secret passes
@@ -111,19 +111,19 @@ passes these listening fds straight to `node:http` `server.listen({ fd })`,
 preventing port takeover while stopped. The hub serves the dashboard directly
 in `authMode: "hub"`, needing no local front. `jig hub open` (and install's
 end) calls `open.sock` without `sudo` to mint a short-lived, single-use URL
-`http://hub.localhost:8450/auth/open#<token>` (the fragment keeps the token
-out of request lines, logs, `Referer` and prefetchers; `hub.localhost`
-isolates the host-only `__Host-jig_session` cookie from other `localhost`
-ports). `/auth/open` `POST`s the token to `openSession()`, sets
-`__Host-jig_session` (`HttpOnly; Secure; SameSite=Lax; Path=/`), and redirects
-to `/`, keeping `Host`, `Origin` and `X-Jig-Csrf` checks. A managed agent's
-`--unshare-all` sandbox (`packages/harness/src/isolation.ts:275`) reaches
-neither port nor socket. Another local account or host-network container can
-connect to 8450 or 8451: 8450 shows only a sign-in page ("Run `jig hub open`")
-and returns `401` on API routes; 8451 returns `unauthorized` on host routes,
-and `/v1/join` stays closed once enrolled (opened only during install or an
-explicit admin window). The hub may also check the loopback peer's kernel
-owner as a secondary check, never alone.
+`http://hub.localhost:8450/auth/open#<token>`. The fragment stays out of
+HTTP request URLs and referrers. Run `jig hub open` again if the link expires.
+`/auth/open` exchanges the token by `POST` for an `openSession()` session
+and redirects to `/`. The `__Host-jig_session` cookie (`HttpOnly; Secure;
+SameSite=Lax; Path=/`) belongs to `hub.localhost` across its ports. Keep the
+`Host`, `Origin` and `X-Jig-Csrf` checks. A managed agent's `--unshare-all`
+sandbox (`packages/harness/src/isolation.ts:271-286`) cannot reach these
+sockets. Other local accounts and host-network containers can connect to
+both loopback ports. On 8450 they see a sign-in page and protected APIs return
+`401`. On 8451, signed host operations require a host credential and some
+challenge routes accept unauthenticated requests. Open `/v1/join` only during
+installation or an explicit admin window. The hub may use the loopback peer
+owner as an additional check.
 
 ## Today's manual stages
 
@@ -147,11 +147,11 @@ Paths are below `packages/hub/src/` unless they name another package.
 
 | Change | Where today (on `main`) | Why |
 | --- | --- | --- |
-| Reconcile closed/merged unmanaged PRs without webhooks | `intake/github-queries.ts:127-130,156-159` (`PULLS_QUERY` lists all states; `OPEN_PULLS_QUERY` open only); `intake/inventory-scan.ts:185-207`; `storage/pull-readiness.ts:328-333` polls managed PRs only | Today a read unmanaged PR closed or merged elsewhere stays open indefinitely without a webhook. Compare open PRs against stored open rows after a completed scan, as `issue-listing.ts` does. |
-| Optional webhook listener, secret and budget share | `program/config.ts:213-218,257-263`; `server/startup.ts:161-169`; `program/ports.ts:24-46`; `server/routes.ts:185-191`; `program/sources-config.ts:101,113-124,235,248,553-557`; `program/github-source-budget.ts:32-36` | Open no webhook port and need no placeholder secret; return only the former delivery share to repository polling while keeping `reserve` and `probes` (`adapters/sources/github-budget.ts:13-25`). |
+| Reconcile closed/merged unmanaged PRs without webhooks | `intake/github-queries.ts:127-130,156-159` (`PULLS_QUERY` lists all states; `OPEN_PULLS_QUERY` open only); `intake/inventory-scan.ts:185-207`; `storage/pull-readiness.ts:328-333` selects Jig-opened, taken-over and configured-author PRs | A stored open PR outside that set can stay stale after a close or merge. After a complete open listing, directly refresh missing open rows to learn their state, as `issue-listing.ts` does for issues. |
+| Optional webhook listener, secret and budget share | `program/config.ts:213-218,257-263`; `server/startup.ts:161-169`; `program/ports.ts:24-46`; `server/routes.ts:185-191`; `program/sources-config.ts:101,113-124,235,248,553-557`; `program/github-source-budget.ts:32-36` | Open no webhook port and need no placeholder secret. With no webhook secret the existing split returns only the delivery share to repository polling and preserves `reserve` and `probes` (`adapters/sources/github-budget.ts:13-25`). |
 | Optional skip of first-start quarantine for a brand-new log | `storage/recover.ts:823-845`; `storage/program.ts:64` | Admissions and `openSession()` wait six minutes today ([decision 3](#decisions-for-the-owner)). Skip only with durable proof under the fence of a never-served database and empty matching log. |
 | Systemd passed sockets, Unix `feed` and `/v1/join` gate | `program/ports.ts:24-46`; `server.ts:253-275`; `server/relay.ts:107-109` (IP check on `/ready`); `server/lanes.ts:104-110` | Accept `SD_LISTEN_FDS` (IPv4, IPv6, Unix) per listener; allow Unix-socket `/ready`; close `/v1/join` unless enrollment is open so local processes cannot spend the join quota or `MAX_OPEN_JOINS = 64` (`storage/joins.ts:35`). |
-| Local browser sign-in (`jig hub open`) | `identity/viewer-sessions.ts:194-209` (`openSession` unused); `server/routes.ts:193-200`; `packages/app/src/live-viewer.ts:965` | Add `/auth/open` one-time fragment redemption -> `__Host-jig_session`, the `open.sock` minter, and the sign-in screen. (Later Tailscale in `"both"` mode also needs `server/relay.ts:164` and `server/auth.ts:269` for multi-origin on both `auth` and `feed`.) |
+| Local browser sign-in (`jig hub open`) | `identity/viewer-sessions.ts:32,194-209` (12-hour sessions); `server/routes.ts:193-200`; `server/reply.ts:340-344` (clears session cookie); `packages/app/src/live-viewer.ts:965` | Add `/auth/open` one-time fragment redemption -> `__Host-jig_session`, the `open.sock` minter, and the sign-in screen. (Later Tailscale in `"both"` mode also needs `server/relay.ts:164` and `server/auth.ts:269` for multi-origin on both `auth` and `feed`.) |
 | Service units and private runner sign-in | Only `packages/dispatcher/src/host/unit.ts:23-47` exists (line 33 emits `EnvironmentFile=`); `packages/dispatcher/src/host/runners.ts:147-160` reads `signIn` without mode check | Add `hub unit` (`.socket` + sandboxed `.service`); omit `EnvironmentFile=` when every runner uses `signIn`; enforce `0600`/owner check on `signIn`. |
 | Upgrade manifest move and installer CLI | `storage/program.ts:72-80`, `storage/connection.ts:277` freeze `expectedManifestDigest`; `packages/harness/src/verb-commands.ts:133-136,154-157` | Allow upgraded hub releases on the existing database; add `jig hub install`, `open`, `status`, `repair`, `upgrade`, `uninstall` and `webhooks`. |
 
@@ -163,9 +163,9 @@ Paths are below `packages/hub/src/` unless they name another package.
 
 The hub polls without webhooks (`intake/schedule.ts`). `jig hub install` and
 `jig hub status` report normal cadence (API holds, failures or long scans can
-delay a pass): issues every 5 minutes (`LIST_MS`, newest 1,000 open issues;
-older stay unknown until changed); managed PRs every 90 seconds (`PULL_MS`,
-5 minutes while waiting on review or a hold, `QUIET_POLL_MS`); other PRs on
+delay a pass): issues every 5 minutes (`LIST_MS`, open issues newest first
+with up to 1,000 per listing segment); managed PRs every 90 seconds (`PULL_MS`,
+with a 5-minute minimum for quiet reads, `QUIET_POLL_MS`); other PRs on
 hourly inventory scans (`SCAN_MS`, `readOpen`, plus PR 1's closure check).
 
 `jig hub webhooks add <public address>` adds them later: writes intent first,
@@ -239,7 +239,7 @@ Smallest set for a working one-machine install, each one pull request:
    `EnvironmentFile=` with `0600`-checked per-runner `signIn`.
 7. **Signed hub release folder** (M). Done when CI builds and verifies a
    signed folder (hub, app, front, dispatcher, harness, plugin, Bun).
-8. **`jig hub install`, `open`, `status`** (L; after 1–7 and decision 2).
+8. **`jig hub install`, `open`, `status`** (L; after preceding work and decision 2).
    Done when clean-machine CI passes install, rerun, killed-run and renewal.
 
 Later: `jig hub uninstall` with `--purge` (S) and `repair` (S); manifest move
@@ -253,17 +253,17 @@ Later: `jig hub uninstall` with `--purge` (S) and `repair` (S); manifest move
    *Recommended.* Run the hub under its own user account with Linux's built-in
    service sandbox, and prove that boundary with automated tests before
    shipping the service files. *Why:* users avoid installing and maintaining
-   Docker or Podman, and today's manual guide already runs without a container.
-   *What the other answer costs:* keeping the container rule preserves an
-   extra isolation layer, but requires a container engine on every machine and
-   signed container images from Jig.
+   Docker or Podman. Today's guide starts the hub as a foreground process.
+   *What the other answer costs:* the container rule preserves an extra
+   isolation layer and requires an engine on each machine plus packaging and
+   release checks for the image.
 2. **Let the installer approve this machine's own enrollment.** *Recommended.*
    After the person confirms what this machine may work on, let the installer
    verify both fingerprints and finish enrollment; keep manual comparison for
    any second machine. *Why:* on one machine the same program prints both
    sides, so retyping codes adds work without an independent check. *What the
-   other answer costs:* manual approval keeps a human step in the loop at the
-   cost of a second terminal command on every install.
+   other answer costs:* manual approval adds a separate fingerprint and scope
+   confirmation to each install.
 3. **Skip the six-minute startup wait on a brand-new hub.** *Recommended.*
    Skip it only when the hub proves its database and recovery log are brand
    new and have never run work; keep the wait after any restore or interrupted
@@ -274,16 +274,16 @@ Later: `jig hub uninstall` with `--purge` (S) and `repair` (S); manifest move
    and the dashboard work.
 4. **Use two GitHub tokens instead of one.** *Recommended.* Ask for one
    read-only token for the hub and one read-write token kept strictly for
-   publishing pull requests. *Why:* the hub only reads, so a bug in the hub
-   cannot push code or open pull requests. *What the other answer costs:* one
+   publishing pull requests. *Why:* the hub's credential only authorizes
+   reads. *What the other answer costs:* one
    shared read-write token halves the tokens a person creates and renews, but
    gives the hub write permission.
 5. **Ship local browser access first, and add Tailscale in a follow-up.**
    *Recommended.* Start with access on this machine (and over SSH forwarding),
-   then add Tailscale in the next pull request. *Why:* delivers a working
-   one-command install sooner without waiting on multi-origin setup. *What the
-   other answer costs:* bundling Tailscale delays the first release by one
-   change, but gives phone access on day one.
+   then add Tailscale in a follow-up. *Why:* local access can ship as soon
+   as the installer and local sign-in work. *What the other answer costs:*
+   phone access at launch also requires qualifying the private front and
+   testing sign-in and request checks for both dashboard origins.
 
 ## Where a decision record would be needed
 
