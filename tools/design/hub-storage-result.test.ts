@@ -118,6 +118,29 @@ function pushOf(claim: Awaited<ReturnType<typeof offerToRunner>>) {
   };
 }
 
+/** The host's enrollment goes on under its new incarnation. */
+async function restarted(
+  f: Fixture,
+  hub: RecoveredHubStorage,
+  { boot, grantRevision }: { boot: string; grantRevision: number },
+) {
+  const next = {
+    ...grant,
+    subject: runner.hostId,
+    revision: grantRevision,
+    incarnation: boot,
+  };
+  for (const { incarnation, revision } of [grant, next])
+    f.db.run(
+      `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+        VALUES ('directory','enrollment','${runner.hostId}',${revision},'1',100,'{"boot":"${incarnation}","grantRevision":${revision}}')`,
+    );
+  expect(await hub.recordDirectoryGrant(next)).toEqual(accepted);
+  expect(
+    await hub.applyDirectoryGrant({ ...next, destination: "work" }),
+  ).toEqual(accepted);
+}
+
 const attemptRow = (f: Fixture) =>
   f.db
     .query<
@@ -369,22 +392,7 @@ test("the next incarnation of a host may make the one push of an issue's recorde
         accepted,
       );
     if (earlier) f.db.run(pushed(earlier));
-    const restarted = {
-      ...grant,
-      subject: runner.hostId,
-      revision: successor.grantRevision,
-      incarnation: successor.boot,
-    };
-    // The host's enrollment goes on under its new incarnation.
-    for (const { incarnation, revision } of [grant, restarted])
-      f.db.run(
-        `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
-          VALUES ('directory','enrollment','${runner.hostId}',${revision},'1',100,'{"boot":"${incarnation}","grantRevision":${revision}}')`,
-      );
-    expect(await hub.recordDirectoryGrant(restarted)).toEqual(accepted);
-    expect(
-      await hub.applyDirectoryGrant({ ...restarted, destination: "work" }),
-    ).toEqual(accepted);
+    await restarted(f, hub, successor);
     const push = { ...pushOf(claim), ...successor };
     expect(await hub.reserveEffect(push)).toMatchObject(answer);
     if (answer === lost) continue;
@@ -428,6 +436,82 @@ test("the next incarnation of a host may make the one push of an issue's recorde
         effectDigest: effectDigest(launch),
       }),
     ).toMatchObject({ ok: false, code: "effect-forbidden" });
+  }
+});
+
+test("the next incarnation of a host may write what a pull request's recorded result holds", async () => {
+  const pull = "pull:github.com:1:41";
+  const next = { boot: "boot-2", grantRevision: 2 };
+  const lost = { ok: false, code: "lease-lost" };
+  const write = { repo: "sample/repository", bindingAuthorityGeneration: 1 };
+  const reply = {
+    effectKind: "forge.write",
+    target: {
+      ...write,
+      action: "reply-thread",
+      prNumber: 41,
+      threadId: "PRRT_1",
+      threadRevision: 1,
+      bodyDigest: patchDigest,
+    },
+  } as const;
+  const comment = {
+    effectKind: "tracker.write",
+    target: {
+      sourceInstanceId: "sample/repository",
+      itemId: "12",
+      action: "comment",
+      bodyDigest: patchDigest,
+      bindingAuthorityGeneration: 1,
+    },
+  } as const;
+  const push = { effectKind: "git.push", target: pushTarget } as const;
+  // Past the lease, a write is still checked against the offer. This one has
+  // no round and settles no merge, so its answers are out of its scope.
+  const beyondLease = { ok: false, code: "effect-forbidden" };
+  for (const [workId, effect, recorded, unresolved, answer] of [
+    [pull, push, true, false, accepted],
+    [pull, reply, true, false, beyondLease],
+    [pull, comment, true, false, beyondLease],
+    [pull, push, false, false, lost],
+    [pull, reply, false, false, lost],
+    [pull, comment, false, false, lost],
+    [pull, reply, true, true, lost],
+    [pull, comment, true, true, lost],
+    ["issue:github.com:1:12", comment, true, false, lost],
+  ] as const) {
+    using f = recoveryFixture();
+    using hub = await open(f);
+    const claim = await claimed(hub, workId);
+    if (recorded)
+      expect(await report(hub, { ...proposal, workId })).toMatchObject(
+        accepted,
+      );
+    if (unresolved)
+      f.db.run(
+        `INSERT INTO effect(p,reservation,invocation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,consumed_ms,status,evidence)
+          VALUES ('work','${"9".repeat(32)}','${"7".repeat(32)}','${workId}',1,'forge.write','{}','other',890,205,'possibly-sent','{}')`,
+      );
+    await restarted(f, hub, next);
+    const renewal = await hub.renewLeases({
+      hostId: runner.hostId,
+      ...next,
+      authorityGeneration: 1,
+      nowMs: 220,
+      leases: [{ leaseId: "lease", workId, attempt: 1 }],
+    });
+    expect(renewal).toMatchObject({
+      value: [{ status: recorded ? "renewed" : "incarnation-fenced" }],
+    });
+    const asked = { ...effect, workId, attempt: 1 };
+    expect(
+      await hub.reserveEffect({
+        ...pushOf(claim),
+        ...next,
+        ...asked,
+        effectDigest: effectDigest(asked),
+      }),
+    ).toMatchObject(answer);
   }
 });
 

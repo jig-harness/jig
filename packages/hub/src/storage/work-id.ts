@@ -50,6 +50,11 @@ export function workIdOf({
     : undefined;
 }
 
+/** Whether this work's recorded result outlives the process that claimed it, so
+ * that the host's next process may publish it. */
+export const keepsResult = (workId: string): boolean =>
+  workId.startsWith("issue:") || workId.startsWith("pull:");
+
 /** The item a work ID names. Only the form `workIdOf` writes names one. */
 export function sourceItemOf(workId: string): SourceItemRef | undefined {
   const [kind, source = "", scope = "", id = "", ...more] = workId.split(":");

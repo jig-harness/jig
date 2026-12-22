@@ -60,6 +60,7 @@ import {
 } from "../../packages/hub/src/viewer/feed-reads.ts";
 import { deliveredUsageHandler } from "../../packages/hub/src/viewer/delivered-usage.ts";
 import { healthTotalsHandler } from "../../packages/hub/src/viewer/health-totals.ts";
+import { healthUseHandler } from "../../packages/hub/src/viewer/health-use.ts";
 import type { PrioritiesOverview } from "../../packages/hub/src/program/priorities-overview.ts";
 import { prioritiesStatusHandler } from "../../packages/hub/src/viewer/priorities-status.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
@@ -317,6 +318,7 @@ export async function openHub(
       ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),
       ...healthTotalsHandler(views),
       ...deliveredUsageHandler(views),
+      ...healthUseHandler(views),
       ...workRoundsHandler(views),
       ...prioritiesStatusHandler({
         ...views,

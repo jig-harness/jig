@@ -20,6 +20,11 @@ import {
   type HealthTotalsRequest,
 } from "@jig/protocol/health-totals";
 import {
+  HEALTH_USE_ROUTE,
+  type HealthUseReply,
+  type HealthUseRequest,
+} from "@jig/protocol/health-use";
+import {
   PRIORITIES_STATUS_ROUTE,
   type PrioritiesStatusReply,
   type PrioritiesStatusRequest,
@@ -58,6 +63,10 @@ export type ViewerCalls = BrowserCalls & {
     request: HealthDeliveriesRequest;
     reply: HealthDeliveriesReply | ErrorEnvelope;
   };
+  "health.use": {
+    request: HealthUseRequest;
+    reply: HealthUseReply | ErrorEnvelope;
+  };
   "priorities.status": {
     request: PrioritiesStatusRequest;
     reply: PrioritiesStatusReply | ErrorEnvelope;
@@ -95,6 +104,7 @@ type Route =
   | "rollout.status"
   | "health.totals"
   | "health.deliveries"
+  | "health.use"
   | "work.rounds"
   | "priorities.status"
   | "viewer.token.list"
@@ -140,6 +150,7 @@ const limits: Record<
   "rollout.status": [5_000, 1_048_576],
   "health.totals": [5_000, 1_048_576],
   "health.deliveries": [5_000, 1_048_576],
+  "health.use": [5_000, 1_048_576],
   "work.rounds": [5_000, 1_048_576],
   "priorities.status": [5_000, 1_048_576],
   "viewer.token.list": [2_000, 1_048_576],
@@ -268,6 +279,7 @@ function withExtensions({
       [ROLLOUT_STATUS_ROUTE.name]: extend(ROLLOUT_STATUS_ROUTE),
       [HEALTH_TOTALS_ROUTE.name]: extend(HEALTH_TOTALS_ROUTE),
       [HEALTH_DELIVERIES_ROUTE.name]: extend(HEALTH_DELIVERIES_ROUTE),
+      [HEALTH_USE_ROUTE.name]: extend(HEALTH_USE_ROUTE),
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),
       "push.config": extend(PUSH_ROUTES["push.config"]),

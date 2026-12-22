@@ -17,6 +17,7 @@ import {
 } from "@jig/protocol/rolling-upgrade-host";
 import { HEALTH_DELIVERIES_ROUTE } from "@jig/protocol/delivered-usage";
 import { HEALTH_TOTALS_ROUTE } from "@jig/protocol/health-totals";
+import { HEALTH_USE_ROUTE } from "@jig/protocol/health-use";
 import { PRIORITIES_STATUS_ROUTE } from "@jig/protocol/priorities-status";
 import { WORK_ROUNDS_ROUTE } from "@jig/protocol/work-rounds";
 import { ROLLOUT_STATUS_ROUTE } from "@jig/protocol/rolling-upgrade-viewer";
@@ -163,6 +164,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     mountBinding(tables, audience, {
       name: "health-deliveries",
       routes: { [HEALTH_DELIVERIES_ROUTE.name]: HEALTH_DELIVERIES_ROUTE },
+    });
+    mountBinding(tables, audience, {
+      name: "health-use",
+      routes: { [HEALTH_USE_ROUTE.name]: HEALTH_USE_ROUTE },
     });
     mountBinding(tables, audience, {
       name: "work-rounds",

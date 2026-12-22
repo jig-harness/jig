@@ -157,8 +157,13 @@ export function hubResults(client: HubClient, signer: () => HostSigner) {
         await send(form);
         return;
       } catch (error) {
-        // The key stands for this one report, so the Hub held it already.
-        if (index > 0 && refusedAs(error, "key-reused")) return;
+        // The key stands for this one report, so the Hub held it already. A
+        // dispatcher that was updated meanwhile may word a proposal otherwise.
+        if (
+          (index > 0 || payload.resultKind === "proposal") &&
+          refusedAs(error, "key-reused")
+        )
+          return;
         // The Hub went back to a release that does not know a part of it. The
         // result counts more than its details.
         if (index === forms.length - 1 || !refusedAs(error, "invalid-request"))

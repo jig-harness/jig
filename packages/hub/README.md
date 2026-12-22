@@ -840,12 +840,15 @@ upgrade from a version that ran one attempt at a time.
 Each step is on disk before it is taken, so a new dispatcher knows what the
 last one may have done. It never continues an agent: it ends what is left of
 each attempt and gives the leases back. Those attempts are spent, except one
-whose draft was [already on its way](#publish-what-an-attempt-made) and one of
-an issue whose result waits for approval. That result keeps waiting, and you can
-approve it before, during or after the restart. The new dispatcher has to run
-within five minutes, because the lease ends then. A repair round or a follow-up
-that waits for approval still ends with a restart, so restart the dispatcher
-when `proposals` prints none of them. What an agent proposed is never deleted before it is published: the
+whose draft was [already on its way](#publish-what-an-attempt-made), and one
+whose result the dispatcher had already saved: of an issue, a repair round or a
+follow-up. A result is saved as soon as the agent has ended, so one whose agent
+ended in the last moment before the restart may be lost with it. Such a result keeps waiting for its approval, which you can give
+before, during or after the restart, and the new dispatcher makes each write
+that is not made yet, once. A round whose pull request's branch moved meanwhile
+pushes nothing, and Work says why. The new dispatcher has to run within five
+minutes, because the lease ends then. An agent that was still working ends
+with the restart, and its attempt is spent. What an agent proposed is never deleted before it is published: the
 patch and the text stay in `unpublished/<lease>` in the dispatcher's directory,
 however the attempt ended. Delete them yourself. A dispatcher that the Hub fenced, because `restart` was run or another machine took its identity,
 ends with exit code 3 and is not started again by itself.
@@ -972,6 +975,33 @@ offers the work to another host. The host lowers the number at once and raises i
 after three minutes of room. Running agents are never ended for it. While a
 figure cannot be read the host keeps its last number, and the journal says
 `memory-unreadable`. Without `memory` the host's memory limits nothing.
+
+**To limit a single agent**, add `agentLimits` with one or both of these:
+
+```json
+"agentLimits": { "memoryMiB": 24576, "tasks": 4096 }
+```
+
+Without it nothing limits one agent but the service's own `MemoryMax` and
+`TasksMax`. `memory` above is what an agent usually needs, and never ends one.
+The limits hold for the agent with everything it starts, and the agent gets no
+swap once `memoryMiB` is set. File cache counts toward the memory, but the kernel
+drops it first. When that is not enough, the kernel kills one process of that
+agent, most often the largest. That is usually a test run, and the agent works
+on; if it is the agent itself, the attempt ends. Beyond `tasks`, a new
+process or thread is refused. An attempt that then ends without a result says
+`agent-memory-limit` or `agent-tasks-limit`, and like any failed attempt it is
+not started again by itself.
+
+Choose a memory limit well above what your heaviest test suite uses: on one host,
+sessions that ran large suites peaked at 10 to 22 GiB with their file cache, and
+at more than 1,000 processes and threads.
+
+The limits need Linux with systemd and control groups v2, and the unit that
+`unit` prints. A host that cannot set them works on without them, and its journal
+says `agent-limits-unavailable`; otherwise it says `agent-limits`. Work that you
+start with the harness alone has no such limits. A dispatcher older than this
+setting does not start with it, so remove it before you go back.
 
 ### The workspace of an attempt
 

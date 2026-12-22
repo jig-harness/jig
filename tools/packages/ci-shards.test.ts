@@ -615,8 +615,20 @@ const DYNAMIC_CASE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
     '"a round waits when the live policy newly protects its file %s"',
   ],
   [
-    /^a repair against an advancing base pushes at most once when killed /,
-    '"a repair against an advancing base pushes at most once when killed %s"',
+    /^a repair against an advancing base pushes once when killed /,
+    '"a repair against an advancing base pushes once when killed %s"',
+  ],
+  [
+    /^a round killed at every step after its agent pushes, replies and resolves once \((?:reserve|consume)\)$/,
+    '"a round killed at every step after its agent pushes, replies and resolves once (%s)"',
+  ],
+  [
+    /^a round whose branch moved during a restart pushes nothing and says why: /,
+    '"a round whose branch moved during a restart pushes nothing and says why: %s"',
+  ],
+  [
+    /^a follow-up killed at every step after its agent files, comments and closes once \((?:reserve|consume)\)$/,
+    '"a follow-up killed at every step after its agent files, comments and closes once (%s)"',
   ],
 ];
 

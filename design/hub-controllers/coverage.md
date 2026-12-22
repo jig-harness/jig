@@ -146,8 +146,8 @@ How to read the columns:
 | `OP-EFF-08` | `effect.abandon` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/abandon` | hub | M3 | K | `effect-abandon-cannot-clear-consumed` | lean: hub-admission | owed |
 | `OP-EFF-09` | `effect.escalate` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/escalate` | hub | M3 | K | `effect-escalate-keeps-uncertain-lock` | lean: hub-admission | owed |
 | `OP-EFF-10` | `merge.send` | 1 | hub | deferred | `host client-to-hub POST /v1/merge/send` | hub | E8 | A | n/a | deferred | deferred |
-| `OP-EXT-01` | `chat.slack.notify` | 1 | outbound | cutover | `outbound hub-to-source outbound` | hub / dispatcher | M6 | K | n/a | owed | owed |
-| `OP-EXT-02` | `chat.slack.action` | 1 | outbound | cutover | `outbound source-to-hub outbound` | hub | M6 | K | n/a | owed | owed |
+| `OP-EXT-01` | `chat.slack.notify` | 1 | outbound | deferred | `outbound hub-to-source outbound` | hub / dispatcher | M6 | K | n/a | deferred | deferred |
+| `OP-EXT-02` | `chat.slack.action` | 1 | outbound | deferred | `outbound source-to-hub outbound` | hub | M6 | K | n/a | deferred | deferred |
 | `OP-EXT-03` | `outbound.webhook.deliver` | 1 | outbound | deferred | `outbound hub-to-source outbound` | hub | E1 | K | n/a | deferred | deferred |
 | `OP-EXT-04` | `outbound.webhook.callback` | 1 | hub | deferred | `webhooks source-to-hub POST /webhooks/callback/:subscriptionId` | hub | E1 | K | n/a | deferred | deferred |
 | `OP-EXT-05` | `slot.pool.acquire` | 1 | hub | deferred | `host client-to-hub POST /v1/slot/acquire` | hub | E7 | K | n/a | deferred | deferred |
@@ -193,7 +193,7 @@ is served on.
 | M3 | [#3560](https://github.com/jig-harness/jig/issues/3560) | Shared reservation, consumption and reconciliation | open |
 | M4 | [#3561](https://github.com/jig-harness/jig/issues/3561) | First end-to-end managed loop in an isolated sandbox | open |
 | M5 | [#3562](https://github.com/jig-harness/jig/issues/3562) | Drive rounds, repairs, follow-up, owner duties and safe cleanup | open |
-| M6 | [#3563](https://github.com/jig-harness/jig/issues/3563) | Supported notifications and Slack chat actions | open |
+| M6 | [#3563](https://github.com/jig-harness/jig/issues/3563) | Supported notifications and Slack chat actions (deferred) | open |
 | R2 | [#3565](https://github.com/jig-harness/jig/issues/3565) | Direct browser Inbox replies and personal dispatch | merged |
 | R3 | [#3566](https://github.com/jig-harness/jig/issues/3566) | Relay Fleet Health | merged |
 | E1 | [#3588](https://github.com/jig-harness/jig/issues/3588) | Outbound workflow webhooks and agent inbox and outbox messages (deferred) | open |

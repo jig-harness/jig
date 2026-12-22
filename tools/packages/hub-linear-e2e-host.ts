@@ -90,6 +90,7 @@ async function runRecover(
   if (resume) {
     await resume({
       signal,
+      proposed: () => undefined,
       obstacle: () => undefined,
       recheck: () => undefined,
     });

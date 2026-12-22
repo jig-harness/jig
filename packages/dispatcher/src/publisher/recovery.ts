@@ -1,9 +1,11 @@
-// Scope: the saved approval and the exact push it authorized.
+// Scope: what a later process of this host may publish of an attempt: a pickup's
+// saved approval and the exact push it authorized, or the kept result of a
+// repair round or a follow-up.
 import { effectDigest } from "@jig/protocol/effect-journal";
 import type { EffectTry } from "../effects/journal.ts";
 import type { PublishEffect } from "./effects.ts";
 import type { PublicationClaim } from "./proposal.ts";
-import type { Prepared, Publication } from "./publications.ts";
+import type { KeptResult, Prepared, Publication } from "./publications.ts";
 
 function matchesPush(
   claim: PublicationClaim,
@@ -29,6 +31,21 @@ function matchesPush(
   return (
     request.effectDigest === effectDigest({ ...expected, workId, attempt })
   );
+}
+
+/** The result of a repair round or a follow-up whose agent had ended. The Hub
+ * may not have it yet, and each of its writes may be done or not: the effect
+ * ledger and the forge say which. */
+export function keptResult(
+  claim: PublicationClaim,
+  publication: Publication,
+): KeptResult | undefined {
+  if (!claim.round && !claim.followup) return undefined;
+  const kept = publication.kept();
+  return kept?.proposal.workId === claim.workId &&
+    kept.proposal.attempt === claim.attempt
+    ? kept
+    : undefined;
 }
 
 /** The approval is for this immutable record. Dashboard approval went

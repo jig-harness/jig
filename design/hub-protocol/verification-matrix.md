@@ -219,8 +219,8 @@ and model-check the following cross-operation invariants before cutover:
 
 | Operation ID and kind | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
-| `OP-EXT-01` `chat.slack.notify` | B | Catalog contract (cutover retained) | Slack notification formatting and outbound redaction/budget tests (`ADR-0021`) |
-| `OP-EXT-02` `chat.slack.action` | B | Catalog contract (cutover retained) | `ADR-0022` Socket Mode bridge routes decisions through signed hub requests with `idempotencyKey` |
+| `OP-EXT-01` `chat.slack.notify` | D | Catalog deferred-scope entry | Slack notification formatting and outbound redaction/budget tests (`ADR-0021`) |
+| `OP-EXT-02` `chat.slack.action` | D | Catalog deferred-scope entry | `ADR-0022` Socket Mode bridge routes decisions through signed hub requests with `idempotencyKey` |
 | `OP-EXT-03` `outbound.webhook.deliver` | D | Catalog deferred-scope entry | Commit pending delivery with the source change. Require receiver deduplication by delivery ID across response loss and restore |
 | `OP-EXT-04` `outbound.webhook.callback` | D | Catalog deferred-scope entry | Reject stale callback progress and duplicate settlement, recheck source evidence before dependent work |
 | `OP-EXT-05` `slot.pool.acquire` | D | Catalog deferred-scope entry | Reserve capacity once per key, reject overcommit and forbid launch on reservation alone |

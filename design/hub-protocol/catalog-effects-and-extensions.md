@@ -3,7 +3,7 @@
 Detailed specifications for Boundary 6 (unified consequential action admission,
 conditional abandonment, four-way settlement/reconciliation, escalation,
 delegated merge, authority transfer and grant propagation) and Boundary 7
-(cutover Slack preservation and post-cutover extensions including hierarchical
+(post-cutover extensions including Slack notifications, the chat bridge and hierarchical
 teams). See [catalog.md](catalog.md) for the master index and field definitions.
 
 ## Boundary 6: Consequential actions
@@ -199,13 +199,13 @@ authority to change which work the host can take.
 
 ## Boundary 7: Extensions
 
-Cutover preserves existing Slack notifications and the `ADR-0022` Socket Mode
-chat bridge (`OP-EXT-01`, `OP-EXT-02`). All other extensions (`OP-EXT-03`–`OP-EXT-19`)
-are explicitly deferred past cutover.
+All extensions (`OP-EXT-01`–`OP-EXT-19`), including Slack notifications and the
+`ADR-0022` Socket Mode chat bridge (`OP-EXT-01`, `OP-EXT-02`), are deferred
+past cutover.
 
 ### `OP-EXT-01` — `chat.slack.notify` (`v: 1`)
 
-- **Disposition / Scope:** `retained` · `cutover`
+- **Disposition / Scope:** `retained` · `later`
 - **Owner:** `hub` / `dispatcher`
 - **Sender → Recipient / Audience:** Hub or Owner Host → Slack Webhook · `outbound`
 - **Hub instance / Subject:** Repository notice or parked-decision alert
@@ -219,7 +219,7 @@ are explicitly deferred past cutover.
 
 ### `OP-EXT-02` — `chat.slack.action` (`v: 1`)
 
-- **Disposition / Scope:** `retained` · `cutover`
+- **Disposition / Scope:** `retained` · `later`
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Slack Socket Mode → Hub Chat Bridge → Checked Request · `outbound` (bridge-initiated)
 - **Hub instance / Subject:** One interactive click on a posted decision or work action (`ADR-0022`)
