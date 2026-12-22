@@ -43,7 +43,9 @@ it can be relied on, in this order:
    [#4274](https://github.com/jig-harness/jig/issues/4274),
    [#4239](https://github.com/jig-harness/jig/issues/4239).
 3. **A person can run it from a phone**: the Inbox
-   ([#3990](https://github.com/jig-harness/jig/issues/3990)), several
+   ([#3990](https://github.com/jig-harness/jig/issues/3990)), with the
+   questions that agents ask
+   ([ADR-0036](../docs/adr/ADR-0036-an-agent-asks-through-a-question-result-and-the-hub-takes-the-answer.md)), several
    merges on one base ([#4024](https://github.com/jig-harness/jig/issues/4024)),
    an unknown write settled on the page
    ([#4378](https://github.com/jig-harness/jig/issues/4378)).

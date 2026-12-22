@@ -16,6 +16,7 @@ import {
 import { list } from "./hub-read-fixture.ts";
 import {
   ALICE,
+  asAlice,
   ask,
   bearer,
   browser,
@@ -156,6 +157,28 @@ test("an answer names the question that waits, and a repeat gets the same receip
     actor: expect.stringContaining("alice"),
     requestId,
   });
+});
+
+test("of two people who answer at once, one decides and the other is refused", async () => {
+  await using on = await openQuestions();
+  await askOnce(on);
+  const { hub } = on;
+  const viewer = "front:bob@example.com";
+  await hub.admin.allowViewer({ ...terms, viewer, repositories: [REPO] });
+  const bob = { ...asAlice, "x-jig-viewer": "bob@example.com" };
+  const [first, second] = [await browser(hub), await browser(hub, bob)];
+  const intent = await on.intent({ idempotencyKey: "same" });
+  const replies = await Promise.all([
+    on.send({ ...intent, option: "A" }, first),
+    on.send({ ...intent, option: "B" }, second),
+  ]);
+  const statuses = replies.map(({ status }) => status);
+  expect(statuses.toSorted()).toEqual([200, 409]);
+  await on.settle();
+  const option = statuses[0] === 200 ? "A" : "B";
+  expect((await on.next()).events).toMatchObject([
+    { payload: { answers: [{ option }] } },
+  ]);
 });
 
 test("only a person who may operate the work of that repository can answer", async () => {

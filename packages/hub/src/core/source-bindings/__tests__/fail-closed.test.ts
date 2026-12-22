@@ -291,6 +291,34 @@ describe("missing history and denied lookups fail closed (403 authority-unverifi
     });
     expect(reads).toBeGreaterThanOrEqual(12);
   });
+
+  test("a verified binding is dated at the start of its pass, not its last read", async () => {
+    const store = await withHistory([recordText()]);
+    const clock = manualClock();
+    const metered = delegate(store, {
+      protection: (branch) => {
+        clock.advance(500);
+        return store.protection(branch);
+      },
+      readRef: (branch) => {
+        clock.advance(500);
+        return store.readRef(branch);
+      },
+      readCommit: (oid) => {
+        clock.advance(500);
+        return store.readCommit(oid);
+      },
+      readFile: (oid, path) => {
+        clock.advance(500);
+        return store.readFile(oid, path);
+      },
+    });
+    expect(await service(metered, clock).verify(REPO)).toMatchObject({
+      mode: "managed",
+      verifiedAtMs: START_MS,
+    });
+    expect(clock.nowMs()).toBeGreaterThan(START_MS);
+  });
 });
 
 describe("disputed history fails closed (403 authority-unverified)", () => {

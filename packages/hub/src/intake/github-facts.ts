@@ -14,6 +14,7 @@ import { object } from "../server/wire.ts";
 import { trackerPartition } from "../storage/records.ts";
 import type { LinkAssertion, TrustedRead } from "../storage/source-model.ts";
 import { approvalEvidence } from "./github-approval.ts";
+import { reviewThreadsOf } from "./github-review-threads.ts";
 import { members, named, wholeList } from "./graphql.ts";
 import type { TargetAnswer } from "./read.ts";
 import { issueTarget } from "./targets.ts";
@@ -163,9 +164,10 @@ function landedChange(pull: Json) {
 }
 
 export function pullFacts(
-  { pull, threads, timeline }: PullPages,
+  pages: PullPages,
   context: GithubContext,
 ): Found | undefined {
+  const { pull, threads, timeline } = pages;
   const labels = members(pull.labels, labelName, MAX_MEMBERS);
   const reviewers = members(pull.reviewRequests, reviewerName, MAX_MEMBERS);
   const closing = closingLinks(pull, context);
@@ -215,6 +217,10 @@ export function pullFacts(
     coverage: whole ? "complete" : "partial",
     reads: [{ kind: "forge", repositoryId, observation }],
     links: closing.links,
+    reviewThreads: reviewThreadsOf(
+      pages,
+      object(pull.reviewThreads)?.totalCount,
+    ),
   };
 }
 

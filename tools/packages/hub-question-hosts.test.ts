@@ -83,6 +83,17 @@ test.each(unproven)(
   },
 );
 
+test("a question waits while its host is off the list, and can be answered after", async () => {
+  await using on = await openQuestions();
+  await on.report(await on.start());
+  const intent = await on.intent();
+  on.verified.splice(0);
+  await on.settle();
+  expect(await on.inbox()).toHaveLength(1);
+  on.verified.push(on.hostId);
+  expect(await on.send(intent)).toMatchObject({ status: 200 });
+});
+
 test("the next attempt gets the answer and nothing wider", async () => {
   await using on = await openQuestions();
   const first = await on.start();

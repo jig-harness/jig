@@ -94,6 +94,7 @@ export type TargetAnswer =
       readonly reads: readonly TrustedRead[];
       readonly links: readonly LinkAssertion[];
       readonly pullReadiness?: TrustedReadCommit["pullReadiness"];
+      readonly reviewThreads?: TrustedReadCommit["reviewThreads"];
       readonly repoHoldLabels?: {
         readonly repositoryId: string;
         readonly holdLabels: readonly string[] | null;
