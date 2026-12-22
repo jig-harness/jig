@@ -128,7 +128,7 @@ const STAGE_WORDS: Record<HostStage, string> = {
 };
 
 /** Why no host can take work of `stage` now. */
-export function noHostReason(why: NoHost, stage: HostStage = "pickup"): string {
+function noHostReason(why: NoHost, stage: HostStage = "pickup"): string {
   return why === "hosts-busy"
     ? `no host can take a ${STAGE_WORDS[stage]} now`
     : NO_HOST[why];
