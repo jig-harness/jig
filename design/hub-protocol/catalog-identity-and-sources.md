@@ -690,6 +690,12 @@ and disables the corresponding action. Never infer permission from a field.
   repair attempts on a pull request the Hub opened, including zero when none
   started. For other items the count is omitted. Clients with the updated row
   schema request both fields with `X-Jig-Work-Run-Facts: 1`.
+- **Account and last contact.** `agentAccount` is the configured account alias
+  reported in the newest attempt's proved launch. `lastContactAtMs` is when the
+  Hub last accepted a lease renewal, lease release, effect report or result
+  for that attempt. A host-wide status report says nothing about an individual
+  attempt. Each field is omitted when unknown and is returned only to viewers
+  who may see the attempt's host and send `X-Jig-Work-Attempt-Contact: 1`.
 - **Holds and stops.** `holds` names up to 20 holds and stops in force that
   are aimed at the row's own work, oldest first. It is present while
   `blockerKinds` has `hold` or `stopped`, and empty when only a label or a

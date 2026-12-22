@@ -7,6 +7,7 @@ import { digestBytes } from "../recovery-log/integrity.ts";
 import type { ParkedDecision } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { stripVTControlCharacters } from "node:util";
+import { recordAttemptContact } from "./attempt-contact.ts";
 import {
   changed,
   first,
@@ -336,6 +337,7 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
               request.result.evidenceRevision
           )
             return refuse("stale-evidence");
+          recordAttemptContact(tx, workId, attempt, nowMs);
           const { result, unasked } = acceptedResult(tx, request);
           foldWorkResult(tx, {
             hostId,

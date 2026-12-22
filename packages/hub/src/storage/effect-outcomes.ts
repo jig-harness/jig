@@ -9,6 +9,7 @@ import type {
   EffectTarget,
 } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
+import { recordAttemptContact } from "./attempt-contact.ts";
 import {
   changed,
   HubStorageError,
@@ -254,6 +255,7 @@ export function effectOutcomeOperations(
           else releaseSettledEffect(tx, input, state, evidence);
           if (effect.effect_kind === "launch")
             reconcileLaunchRuns(tx, input.workId, input.attempt, input.nowMs);
+          recordAttemptContact(tx, input.workId, input.attempt, input.nowMs);
           saveReplay(tx, identity, "work", opId, { state });
           return { ...changed, state };
         },

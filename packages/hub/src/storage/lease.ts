@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm/sql";
+import { recordAttemptContact } from "./attempt-contact.ts";
 import {
   changed,
   first,
@@ -265,6 +266,7 @@ function renewed(
   tx.run(
     sql`UPDATE attempt SET expires_ms=${leaseExpiresAtMs} WHERE p='work' AND lease_id=${leaseId}`,
   );
+  recordAttemptContact(tx, workId, held.attempt, nowMs);
   return renewedOutcome(
     tx,
     workId,
@@ -429,6 +431,7 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
           if (lease?.host_id !== hostId) return refuse("not-found");
           if (lease.terminal === null)
             markLeaseReleased(tx, workId, attempt, leaseId, reason, nowMs);
+          recordAttemptContact(tx, workId, attempt, nowMs);
           const value: LeaseReleaseReceipt = {
             leaseId,
             releasedAtMs: nowMs,

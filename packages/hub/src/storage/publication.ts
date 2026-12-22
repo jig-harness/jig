@@ -127,6 +127,7 @@ export interface AgentRun {
   /** Absent while it runs, and when nobody saw how it ended. */
   readonly endedAtMs?: number;
   readonly model?: string;
+  readonly account?: string;
 }
 
 export const agentRunFields = sql`json_extract(evidence,'$.startedAtMs') AS started,
@@ -137,12 +138,14 @@ interface AgentRunRow {
   readonly started: bigint | null;
   readonly ended: bigint | null;
   readonly model: string | null;
+  readonly account?: string | null;
 }
 
 export function agentRunFrom({
   started,
   ended,
   model,
+  account,
 }: AgentRunRow): AgentRun | undefined {
   return started === null
     ? undefined
@@ -152,6 +155,7 @@ export function agentRunFrom({
           ? {}
           : { endedAtMs: storedInteger(ended, "agent end") }),
         ...(model?.trim() ? { model } : {}),
+        ...(account ? { account } : {}),
       };
 }
 
@@ -164,7 +168,7 @@ export function agentRunOf(
 ): AgentRun | undefined {
   const row = first<AgentRunRow>(
     db,
-    sql`SELECT ${agentRunFields}
+    sql`SELECT ${agentRunFields}, json_extract(target_body,'$.route.account') AS account
       FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
         AND effect_kind='launch' AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
       ORDER BY started DESC,consumed_ms DESC,reservation DESC LIMIT 1`,

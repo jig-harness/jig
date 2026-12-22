@@ -41,6 +41,9 @@ export const effectsPart1 = {
         Type.Object(
           {
             runner: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+            account: Type.Optional(
+              Type.Ref("common.schema.json#/$defs/accountBudgetName"),
+            ),
             effort: Type.Optional(
               Type.Enum(["low", "medium", "high", "max"], { type: "string" }),
             ),
