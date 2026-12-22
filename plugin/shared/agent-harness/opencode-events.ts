@@ -14,7 +14,11 @@
  *   (`costUsd: null`), so unpriced models never silently record `$0.00`
  *   spend. The cost is the pass's only where every step carries one; where
  *   only some do, their sum is kept apart from the other steps' tokens, so a
- *   price covers those tokens alone.
+ *   price covers those tokens alone. Where any step has incomplete token or
+ *   cost data or any JSON event is unreadable, the pass's total stays unknown
+ *   while any positive cost reported by readable steps is kept in
+ *   `partlyReported` with `null` unpriced tokens so settlement counts it
+ *   beside the reservation without estimating from tokens.
  * - **`error`**: the pass stopped on an error, a provider's refusal among
  *   them; `shared/outbound/provider-refusal.ts` reads that event's class.
  * - The `sessionID` any event carries names the session.
@@ -23,7 +27,8 @@
  * The owner must redact them before keeping a diagnostic. The collector holds at most
  * `LINE_CHARS` of an unfinished line: a longer line is skipped to its end,
  * and when its opening names it a finished step or an error, or names no
- * type, the pass's usage is unknown rather than read without it. A refusal
+ * type, the pass's total stays unknown while any positive cost already
+ * reported by readable steps is preserved. A refusal
  * an error event that long carries is not read.
  */
 import { swallow } from "../errors.ts";
@@ -181,6 +186,50 @@ function stepSum() {
   let steps = 0;
   let pricedSteps = 0;
 
+  const tokenTotals = () => {
+    const input = tokens.input + tokens.cache.read + tokens.cache.write;
+    const output = tokens.output + tokens.reasoning;
+    const finite =
+      Number.isFinite(input) &&
+      Number.isFinite(output) &&
+      Number.isFinite(tokens.input) &&
+      Number.isFinite(tokens.output) &&
+      Number.isFinite(tokens.reasoning) &&
+      Number.isFinite(tokens.cache.read) &&
+      Number.isFinite(tokens.cache.write);
+    return { input, output, finite };
+  };
+
+  const incompleteTotal = (
+    readable: boolean,
+    input: number,
+    output: number,
+    finite: boolean,
+  ): HarnessUsage | null => {
+    if (!Number.isFinite(cost) || cost <= 0) return null;
+    return {
+      inputTokens: finite ? input : 0,
+      outputTokens: finite ? output : 0,
+      model: null,
+      costUsd: null,
+      partlyReported: {
+        costUsd: cost,
+        unpricedInputTokens: null,
+        unpricedOutputTokens: null,
+      },
+      ...(readable && tokensComplete && finite
+        ? {
+            tokens: {
+              input: tokens.input,
+              cacheWrite: tokens.cache.write,
+              cacheRead: tokens.cache.read,
+              output,
+            },
+          }
+        : {}),
+    };
+  };
+
   return {
     add(part: Event | null) {
       steps++;
@@ -199,18 +248,30 @@ function stepSum() {
       tokens.cache.write += step.cache.write;
       const input = step.input + step.cache.read + step.cache.write;
       const output = step.output + step.reasoning;
-      if (reported === 0 && input + output > 0) {
+      if (reported === null || (reported === 0 && input + output > 0)) {
         unpricedInput += input;
         unpricedOutput += output;
         return;
       }
       pricedSteps++;
     },
-    /** `null` when no step finished or any step's usage did not read. */
-    total(): HarnessUsage | null {
-      if (steps === 0 || !tokensComplete || !costComplete) return null;
-      const input = tokens.input + tokens.cache.read + tokens.cache.write;
-      const output = tokens.output + tokens.reasoning;
+    /**
+     * `null` when no step finished or an incomplete/unreadable stream reported
+     * no positive cost; otherwise the whole usage, or `costUsd: null` with
+     * `partlyReported` when only some steps were priced or some step or event
+     * could not be read.
+     */
+    total(readable = true): HarnessUsage | null {
+      if (steps === 0) return null;
+      const { input, output, finite } = tokenTotals();
+      if (
+        !readable ||
+        !tokensComplete ||
+        !costComplete ||
+        !finite ||
+        !Number.isFinite(cost)
+      )
+        return incompleteTotal(readable, input, output, finite);
       const whole = {
         inputTokens: input,
         outputTokens: output,
@@ -235,19 +296,11 @@ function stepSum() {
       };
     },
     diagnostic(readable: boolean) {
-      const finiteTokens = [
-        tokens.input,
-        tokens.output,
-        tokens.reasoning,
-        tokens.cache.read,
-        tokens.cache.write,
-      ].every(Number.isFinite);
+      const { finite } = tokenTotals();
       return {
         steps,
         tokens:
-          readable && steps > 0 && tokensComplete && finiteTokens
-            ? tokens
-            : null,
+          readable && steps > 0 && tokensComplete && finite ? tokens : null,
         costUsd:
           readable && steps > 0 && costComplete && pricedSteps === steps
             ? count(cost)
@@ -335,7 +388,7 @@ export function openCodeUsageCollector() {
       skipping = null;
       skippedTypes = null;
       remainder = "";
-      return readable ? sum.total() : null;
+      return sum.total(readable);
     },
     refusal() {
       return refusal;
@@ -479,19 +532,15 @@ export function openCodeModelResponded(line: string): boolean {
 export function openCodeUsage(
   text: string,
 ): Outcome<HarnessUsage, NotSupplied> {
-  if (text.split("\n").some(unreadableEvent))
-    return failed(
-      "not-supplied",
-      "the pass printed unreadable JSON event usage",
-    );
+  const unreadable = text.split("\n").some(unreadableEvent);
   const sum = stepSum();
   for (const event of events(text))
     if (event.type === "step_finish") sum.add(mapping(event.part));
-  const total = sum.total();
-  // Incomplete step data is unknown, never a partial estimate.
-  return total === null
-    ? failed("not-supplied", "the pass printed incomplete finished-step usage")
-    : ok(total);
+  const total = sum.total(!unreadable);
+  if (total !== null) return ok(total);
+  return unreadable
+    ? failed("not-supplied", "the pass printed unreadable JSON event usage")
+    : failed("not-supplied", "the pass printed incomplete finished-step usage");
 }
 
 const CLASS_OF_REFUSAL = {

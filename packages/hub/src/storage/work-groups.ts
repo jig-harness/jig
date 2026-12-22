@@ -450,7 +450,8 @@ export function* readWorkGroups(
         AND o.revision=json_extract(i.family_revision,'$.assignee.revision')`,
             sql`observation AS o CROSS JOIN source_item AS i
         ON i.p=o.p AND i.item=o.binding AND o.p=${`tracker:${source}`} AND o.source='tracker'
-        AND o.event_id LIKE 'trusted:%' AND json_extract(o.details,'$.observation.assigneeId')=${id}`,
+        AND o.event_id LIKE 'trusted:%'
+        AND (CASE WHEN json_valid(o.details) THEN json_extract(o.details,'$.observation.assigneeId') END)=${id}`,
           ),
         )
     : [];
