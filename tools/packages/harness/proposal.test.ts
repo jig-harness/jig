@@ -109,14 +109,16 @@ describe("an agent's result", () => {
   });
 });
 
-test.each<[readonly string[], readonly "patch"[], boolean]>([
+test.each<[readonly string[], readonly "patch"[], boolean, string[]?]>([
   [["test", "lint"], [], true],
   [["test"], [], false],
   [[], [], false],
   [[], ["patch"], true],
+  [["test"], [], false, ["test", "test"]],
+  [["test", "test"], [], true, ["test", "test"]],
 ])(
   "a repair that names %j outside the change, with files %j, answers two failed checks: %p",
-  (unrelatedChecks, kinds, isAnswer) => {
+  (unrelatedChecks, kinds, isAnswer, failed = ["test", "lint"]) => {
     const refs = kinds.map((kind) => ({
       artifactId: kind,
       kind,
@@ -132,7 +134,7 @@ test.each<[readonly string[], readonly "patch"[], boolean]>([
         unrelatedChecks: [...unrelatedChecks],
       },
       { refs, contents: [] },
-      ["test", "lint"],
+      failed,
     );
     expect(problem === undefined).toBe(isAnswer);
   },

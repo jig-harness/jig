@@ -184,11 +184,13 @@ function followupFields(
 export function repairProblem(
   { unrelatedChecks = [] }: Proposal,
   made: Collected,
-  failed: readonly string[] = [],
+  failed?: readonly string[],
 ): string | undefined {
   if (made.refs.some(({ kind }) => kind === "patch")) return undefined;
   return unrelatedChecks.length > 0 &&
-    failed.every((name) => unrelatedChecks.includes(name))
+    (failed === undefined ||
+      (failed.length === unrelatedChecks.length &&
+        failed.every((name, index) => name === unrelatedChecks[index])))
     ? undefined
     : "it has no patch, and unrelatedChecks does not name every failed check";
 }

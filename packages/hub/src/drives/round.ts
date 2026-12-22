@@ -146,7 +146,7 @@ const failedChecks = ({
  * status, which keeps its ID, a new time. */
 const isDeclared = (
   { pull, rounds }: RoundFacts,
-  { id, startedAtMs }: PullCheck,
+  { id, name, app, startedAtMs }: PullCheck,
 ): boolean =>
   rounds.some(
     ({ headSha, checks = [], unrelatedChecks = [] }) =>
@@ -154,9 +154,13 @@ const isDeclared = (
       checks.some(
         (check) =>
           check.id === id &&
-          check.startedAtMs === startedAtMs &&
-          unrelatedChecks.includes(check.name),
-      ),
+          check.name === name &&
+          check.app === app &&
+          check.startedAtMs === startedAtMs,
+      ) &&
+      // When apps share a name, suppress the group only if every entry was named.
+      unrelatedChecks.filter((named) => named === name).length >=
+        checks.filter((check) => check.name === name).length,
   );
 
 /** Whether the check also fails on the base. Only the same name from the same
@@ -165,6 +169,7 @@ function isRedOnBase(
   { readiness, baseFailedChecks = [] }: RoundFacts,
   check: PullCheck,
 ): boolean {
+  if (readiness?.baseChecks === null) return false;
   const runs = readiness?.baseChecks?.filter((base) =>
     isSameCheck(base, check),
   );
@@ -253,11 +258,12 @@ const openPoints = (
 function repairableChecks(
   facts: RoundFacts,
   failed: readonly PullCheck[],
+  repairOnly: boolean,
 ): { readonly checks: DriveRound["checks"]; readonly excluded: RoundWait } {
-  const baseRed = (check: PullCheck) => isRedOnBase(facts, check);
+  const excluded = (check: PullCheck) =>
+    isRedOnBase(facts, check) || isDeclared(facts, check);
   return {
-    checks: failed
-      .filter((check) => !baseRed(check) && !isDeclared(facts, check))
+    checks: (repairOnly ? failed.filter((check) => !excluded(check)) : failed)
       .slice(0, MAX_CHECKS)
       .map(({ id, name, app, startedAtMs }) => ({
         id,
@@ -265,7 +271,9 @@ function repairableChecks(
         app,
         startedAtMs,
       })),
-    excluded: failed.some(baseRed) ? "base-red" : "unrelated-check",
+    excluded: failed.some((check) => isRedOnBase(facts, check))
+      ? "base-red"
+      : "unrelated-check",
   };
 }
 
@@ -286,7 +294,7 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   if (!points.length && !failed.length) return NONE;
   const reason = unfinished(head, facts.isDraft);
   if (reason) return { kind: "wait", reason };
-  const { checks, excluded } = repairableChecks(facts, failed);
+  const { checks, excluded } = repairableChecks(facts, failed, !points.length);
   if (!points.length && !checks.length)
     return { kind: "wait", reason: excluded };
   const task = points.length ? "review.respond" : "ci.repair";

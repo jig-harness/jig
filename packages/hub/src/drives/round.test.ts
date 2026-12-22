@@ -146,6 +146,14 @@ const cases: [string, Partial<RoundFacts>, object][] = [
     { kind: "round", round: { task: "ci.repair", headSha: head } },
   ],
   [
+    "an incomplete base read cannot revive an earlier base failure",
+    {
+      readiness: readiness([check("failed")], { baseChecks: null }),
+      baseFailedChecks: baseGates,
+    },
+    { kind: "round", round: { task: "ci.repair", headSha: head } },
+  ],
+  [
     "a base run still going leaves the newest completed one to decide",
     {
       readiness: readiness([check("failed")], {
@@ -233,8 +241,36 @@ const cases: [string, Partial<RoundFacts>, object][] = [
     { kind: "round", round: { task: "ci.repair", headSha: other } },
   ],
   [
+    "one declaration cannot answer two same-named checks from different apps",
+    {
+      readiness: readiness([
+        check("failed"),
+        check("failed", { id: "14", app: "sample-app" }),
+      ]),
+      rounds: [
+        {
+          task: "ci.repair",
+          headSha: head,
+          baseSha: other,
+          checks: [
+            ...gatesRun,
+            { ...gatesRun[0], id: "14", app: "sample-app" },
+          ],
+          unrelatedChecks: ["gates"],
+        },
+      ],
+    },
+    {
+      kind: "round",
+      round: { task: "ci.repair", checks: [{ id: "12" }, { id: "14" }] },
+    },
+  ],
+  [
     "one round answers the review and the red check",
-    { readiness: readiness([check("failed")], { points }) },
+    {
+      readiness: readiness([check("failed")], { points }),
+      baseFailedChecks: baseGates,
+    },
     {
       kind: "round",
       round: { task: "review.respond", points, checks: [{ name: "gates" }] },
