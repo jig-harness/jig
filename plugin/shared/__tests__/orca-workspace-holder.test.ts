@@ -24,7 +24,9 @@ import {
 import { ok } from "../outcome.ts";
 import {
   type Context,
+  HerdrError,
   localContext,
+  withLimit,
 } from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
 import type {
   HolderReasonKind,
@@ -372,6 +374,184 @@ describe("openBranch with the host's holder policy", () => {
     expect(rescues(clone)).toEqual([]);
   });
 
+  test("a rescue branch whose readback fails as the deadline runs out is still removed", () => {
+    const { root, clone, holder, head } = unpushedTree();
+    const { port } = withPolicy(
+      root,
+      clone,
+      RESCUE,
+      () => [],
+      (ctx) => {
+        let now = 0;
+        const base: Context = {
+          ...ctx,
+          run: (argv, options) => {
+            if (
+              argv.includes("rev-parse") &&
+              argv.some((a) => a.startsWith(`refs/heads/${RESCUE_PREFIX}`))
+            ) {
+              now = 60_000;
+              return {
+                status: -1,
+                stdout: "",
+                stderr: "spawn error: spawnSync git ETIMEDOUT",
+              };
+            }
+            return ctx.run(argv, options);
+          },
+        };
+        return withLimit(base, 60_000, () => now);
+      },
+    );
+    expect(() => open(port, clone)).toThrow(BusyHolderError);
+    expect(symbolic(holder)).toBe(BRANCH);
+    expect(git(holder, "rev-parse", "HEAD")).toBe(head);
+    expect(rescues(clone)).toEqual([]);
+  });
+
+  test("a rescue branch is removed when the deadline runs out before its readback starts", () => {
+    const { root, clone, holder, head } = unpushedTree();
+    const { port } = withPolicy(
+      root,
+      clone,
+      RESCUE,
+      () => [],
+      (ctx) => {
+        let now = 0;
+        const base: Context = {
+          ...ctx,
+          run: (argv, options) => {
+            const result = ctx.run(argv, options);
+            if (
+              argv.includes("update-ref") &&
+              !argv.includes("-d") &&
+              argv.some((a) => a.startsWith(`refs/heads/${RESCUE_PREFIX}`))
+            )
+              now = 60_000;
+            return result;
+          },
+        };
+        return withLimit(base, 60_000, () => now);
+      },
+    );
+    let thrown: unknown = null;
+    try {
+      open(port, clone);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(HerdrError);
+    expect(thrown).not.toBeInstanceOf(BusyHolderError);
+    expect(symbolic(holder)).toBe(BRANCH);
+    expect(git(holder, "rev-parse", "HEAD")).toBe(head);
+    expect(rescues(clone)).toEqual([]);
+  });
+
+  test("a failed rescue readback names the branch and clone when deleting it also fails", () => {
+    const { root, clone, holder, head } = unpushedTree();
+    const { port } = withPolicy(
+      root,
+      clone,
+      RESCUE,
+      () => [],
+      (ctx) => {
+        let now = 0;
+        const base: Context = {
+          ...ctx,
+          run: (argv, options) => {
+            if (
+              argv.includes("rev-parse") &&
+              argv.some((a) => a.startsWith(`refs/heads/${RESCUE_PREFIX}`))
+            ) {
+              now = 60_000;
+              return { status: -1, stdout: "", stderr: "timed out" };
+            }
+            if (
+              argv.includes("update-ref") &&
+              argv.includes("-d") &&
+              argv.some((a) => a.startsWith(`refs/heads/${RESCUE_PREFIX}`))
+            )
+              return {
+                status: 1,
+                stdout: "",
+                stderr: "fatal: cannot lock ref",
+              };
+            return ctx.run(argv, options);
+          },
+        };
+        return withLimit(base, 60_000, () => now);
+      },
+    );
+    let thrown: unknown = null;
+    try {
+      open(port, clone);
+    } catch (error) {
+      thrown = error;
+    }
+    const [rescue] = rescues(clone);
+    expect(rescue).toStartWith(RESCUE_PREFIX);
+    expect(thrown).toBeInstanceOf(BusyHolderError);
+    expect(String(thrown)).toContain(rescue as string);
+    expect(String(thrown)).toContain(clone);
+    expect(String(thrown)).toContain("could not be removed");
+    expect(String(thrown)).toContain("fatal: cannot lock ref");
+    expect(symbolic(holder)).toBe(BRANCH);
+    expect(git(holder, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  test("a thrown rescue readback names the branch and clone when deleting it also fails", () => {
+    const { root, clone, holder, head } = unpushedTree();
+    const { port } = withPolicy(
+      root,
+      clone,
+      RESCUE,
+      () => [],
+      (ctx) => {
+        let now = 0;
+        const base: Context = {
+          ...ctx,
+          run: (argv, options) => {
+            if (
+              argv.includes("update-ref") &&
+              argv.includes("-d") &&
+              argv.some((a) => a.startsWith(`refs/heads/${RESCUE_PREFIX}`))
+            )
+              return {
+                status: 1,
+                stdout: "",
+                stderr: "fatal: cannot lock ref",
+              };
+            const result = ctx.run(argv, options);
+            if (
+              argv.includes("update-ref") &&
+              !argv.includes("-d") &&
+              argv.some((a) => a.startsWith(`refs/heads/${RESCUE_PREFIX}`))
+            )
+              now = 60_000;
+            return result;
+          },
+        };
+        return withLimit(base, 60_000, () => now);
+      },
+    );
+    let thrown: unknown = null;
+    try {
+      open(port, clone);
+    } catch (error) {
+      thrown = error;
+    }
+    const [rescue] = rescues(clone);
+    expect(rescue).toStartWith(RESCUE_PREFIX);
+    expect(thrown).toBeInstanceOf(OrcaError);
+    expect(thrown).not.toBeInstanceOf(BusyHolderError);
+    expect(String(thrown)).toContain(rescue as string);
+    expect(String(thrown)).toContain(clone);
+    expect(String(thrown)).toContain("could not be removed");
+    expect(String(thrown)).toContain("fatal: cannot lock ref");
+    expect(symbolic(holder)).toBe(BRANCH);
+    expect(git(holder, "rev-parse", "HEAD")).toBe(head);
+  });
+
   test("a detach that fails after the rescue removes the rescue branch it no longer needs", () => {
     const { root, clone, holder, head } = unpushedTree();
     const { port } = withPolicy(
@@ -388,6 +568,43 @@ describe("openBranch with the host's holder policy", () => {
       }),
     );
     expect(() => open(port, clone)).toThrow("could not detach the checkout");
+    expect(symbolic(holder)).toBe(BRANCH);
+    expect(git(clone, "rev-parse", `refs/heads/${BRANCH}`)).toBe(head);
+    expect(rescues(clone)).toEqual([]);
+  });
+
+  test("a detach that fails as the deadline runs out still removes the rescue branch", () => {
+    const { root, clone, holder, head } = unpushedTree();
+    const { port } = withPolicy(
+      root,
+      clone,
+      RESCUE,
+      () => [],
+      (ctx) => {
+        let now = 0;
+        const base: Context = {
+          ...ctx,
+          run: (argv, options) => {
+            const result = ctx.run(argv, options);
+            if (
+              argv.includes("rev-parse") &&
+              argv.some((a) => a.startsWith(`refs/heads/${RESCUE_PREFIX}`))
+            )
+              now = 60_000;
+            return result;
+          },
+        };
+        return withLimit(base, 60_000, () => now);
+      },
+    );
+    let thrown: unknown = null;
+    try {
+      open(port, clone);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(HerdrError);
+    expect(thrown).not.toBeInstanceOf(BusyHolderError);
     expect(symbolic(holder)).toBe(BRANCH);
     expect(git(clone, "rev-parse", `refs/heads/${BRANCH}`)).toBe(head);
     expect(rescues(clone)).toEqual([]);
