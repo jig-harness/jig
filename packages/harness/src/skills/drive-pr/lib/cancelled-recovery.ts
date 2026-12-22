@@ -78,7 +78,7 @@ export interface RecoveryDeps {
     kept: readonly RequestedRun[],
     release: boolean,
   ): Promise<void>;
-  /** Give back the claim of a label-caused re-run never requested. */
+  /** Give back a claim outside the head's budget when no re-run was requested. */
   withdrawLabelRerun(pr: string, run: WorkflowRun): Promise<void>;
   park(pr: string, reason: string): Promise<void>;
   /**
@@ -88,11 +88,11 @@ export interface RecoveryDeps {
   mayMutate?(): Promise<boolean>;
   /** Release a claim a pending grant waited on; false when none was pending. */
   releaseGrant?(pr: string, head: string): Promise<boolean>;
-  /** When each label was added or removed on the pull request, the CI hold's left out. */
+  /** When the pull request was marked ready or labels other than the CI hold's changed. */
   labelWrites?(pr: string): Promise<number[]>;
-  /** When each label-caused re-run was requested, by {@link labelRerunKey}. */
+  /** When each re-run outside the head's budget was requested, by {@link labelRerunKey}. */
   labelReruns?(pr: string): Promise<ReadonlyMap<string, number>>;
-  /** Claim the one re-run of a label-caused cancellation; false when already claimed. */
+  /** Claim the re-run outside the head's budget; false when already claimed. */
   claimLabelRerun?(pr: string, run: WorkflowRun): Promise<boolean>;
 }
 /** How long a requested re-run has to produce its replacement. */
@@ -607,12 +607,10 @@ async function claimSafeRuns(
 }
 
 /**
- * Re-run the cancellations a label write caused, outside the head's budget:
- * the drive's own label writes start them, so counting them would make every
- * re-arm spend the re-run it then parks on. Each run's attempt is re-run once,
- * claimed durably before the request. `null` hands the runs to the head's
- * budget: none was caused by a label write, every one was already re-run
- * longer ago than the replacement window, or none may be replayed safely.
+ * Re-run cancellations from label and mark-ready writes outside the head's
+ * budget. Each run attempt gets one re-run, claimed durably before the request.
+ * Return `null` to use the head's budget when write-caused cancellations are
+ * absent, past their replacement window or unsafe to replay.
  */
 async function recoverLabelCaused(
   pr: string,
@@ -629,7 +627,7 @@ async function recoverLabelCaused(
   if (labelRetryPending(orphaned, requested, now)) return "wait";
   const caused = labelCancelledRuns(orphaned, runs, writes);
   if (caused.length === 0) return null;
-  // The label write's other runs may still be arriving to replace these.
+  // Other runs from the write may still be arriving to replace these.
   if (now - Math.max(...writes) < LABEL_SETTLE_MS) return "wait";
   const fresh = caused.filter((run) => !requested.has(labelRerunKey(run)));
   if (fresh.length === 0)
@@ -642,7 +640,7 @@ async function recoverLabelCaused(
   return await rerunFreshLabelCaused(pr, head, fresh, deps);
 }
 
-/** Claim and request the one re-run of each label-caused run not yet re-run. */
+/** Claim and request the one re-run of each fresh cancellation caused by a write. */
 async function rerunFreshLabelCaused(
   pr: string,
   head: string,
@@ -659,7 +657,7 @@ async function rerunFreshLabelCaused(
     head,
     claimed,
     deps,
-    "the re-run of a label write's cancellation, outside the head's budget,",
+    "the re-run of a cancellation from a pull request write, outside the head's budget,",
     sent,
   );
   if (answer === UNREAD) {

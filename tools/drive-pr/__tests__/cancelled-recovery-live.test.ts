@@ -115,6 +115,7 @@ function fixture() {
     import { appendFileSync, readFileSync, existsSync, writeFileSync } from "node:fs";
     const phasePath = ${JSON.stringify(join(dir, "phase"))};
     const phase = existsSync(phasePath) ? readFileSync(phasePath, "utf8") : "held";
+    const ready = phase === "ready-started" || phase === "ready-displaced";
     // Phases with a cancelled gate the runner stopped at its limit, or (concurrency) did not.
     const STOPPED = ["timeout", "paged", "concurrency", "mixed", "rerunning", "garbled"];
     const args = process.argv.slice(2);
@@ -136,7 +137,7 @@ function fixture() {
     if (args[0] === "run" && args[1] === "rerun") {
       appendFileSync(${JSON.stringify(join(dir, "reruns"))}, args[2] + "\\n");
     } else if (args[0] === "api" && args.at(-1).includes("timeline")) {
-      console.log("[[]]");
+      console.log(JSON.stringify([ready ? [{event: "ready_for_review", created_at: "2026-01-01T00:01:00Z"}] : []]));
     } else if (args[0] === "api" && args.at(-1).includes("/issues/") && args.at(-1).includes("/comments")) {
       console.log("[[]]");
     } else if (args[0] === "api" && args.at(-1).includes("/annotations")) {
@@ -158,6 +159,16 @@ function fixture() {
       console.log(JSON.stringify([{check_runs: checks}]));
     } else if (args[0] === "api" && args.at(-1).includes("actions/runs")) {
       if (phase === "unreadable") process.exit(1);
+      if (ready) {
+        const readyRun = {id: 1, workflow_id: 10, check_suite_id: 1, status: "completed", conclusion: "cancelled",
+          run_attempt: 1, created_at: "2026-01-01T00:01:02Z"};
+        const readyRuns = phase === "ready-started" ? [readyRun] : [
+          {...readyRun, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:01:03Z"},
+          {...readyRun, id: 2, check_suite_id: 2, conclusion: "skipped"},
+        ];
+        console.log(JSON.stringify([{workflow_runs: readyRuns}]));
+        process.exit(0);
+      }
       const going = phase === "pending" || phase === "rerunning";
       const runs = phase === "external" ? [] : [{id: 1, workflow_id: 10, check_suite_id: 1,
         status: going ? "in_progress" : "completed", conclusion: going ? null : ["orphaned", ...STOPPED].includes(phase) ? "cancelled" : "success",
@@ -165,7 +176,7 @@ function fixture() {
         ...(phase === "mixed" ? [{id: 3, workflow_id: 30, check_suite_id: 3, status: "completed", conclusion: "cancelled", created_at: "2026-01-01T00:00:00Z", run_attempt: 1}] : [])];
       console.log(JSON.stringify([{workflow_runs: runs}]));
     } else if (args[0] === "pr" && args[1] === "view") {
-      console.log(JSON.stringify({state: "OPEN", headRefOid: ${JSON.stringify(HEAD)}, labels: ["external", "unreadable", "orphaned", ...STOPPED].includes(phase) ? [] : [{name: "ci:hold"}]}));
+      console.log(JSON.stringify({state: "OPEN", headRefOid: ${JSON.stringify(HEAD)}, labels: ready || ["external", "unreadable", "orphaned", ...STOPPED].includes(phase) ? [] : [{name: "ci:hold"}]}));
     } else { console.error("unexpected outbound call " + JSON.stringify(args)); process.exit(2); }
   `,
   );
@@ -234,6 +245,19 @@ function withFixture(body: (f: ReturnType<typeof fixture>) => Promise<void>) {
 const BAD_GATEWAY = "gh: HTTP 502: Bad Gateway";
 
 describe("durable cancellation recovery boundary", () => {
+  test.each(["ready-started", "ready-displaced"])(
+    "%s cancellation is recovered once outside a spent head budget",
+    async (phase) =>
+      withFixture(async (f) => {
+        await f.run("spent");
+        writeFileSync(join(f.dir, "phase"), phase);
+        expect(await f.run("fenced")).toBe("wait");
+        expect(f.reruns()).toEqual(["1"]);
+        expect(await f.run("fenced")).toBe("wait");
+        expect(f.reruns()).toEqual(["1"]);
+      })(),
+  );
+
   test("a check-runs listing cut short is its own answer, not an unknown head", async () => {
     const f = fixture();
     try {
