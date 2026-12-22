@@ -736,7 +736,16 @@ function withPersonLockedBase(reason: string): void {
   const bin = mkdtempSync(join(dirname(root), "review tools "));
   roots.push(bin);
   // This case exercises the Git lock. Other cases exercise real file holders.
-  writeFakeProgram(join(bin, "lsof"), "#!/bin/sh\nexit 1\n");
+  writeFakeProgram(
+    join(bin, "lsof"),
+    `#!/bin/sh
+if [ "$1" = -a ]; then
+  printf 'p%s\\nn/\\n' "$$"
+  exit 0
+fi
+exit 1
+`,
+  );
   writeFakeProgram(
     join(bin, "find"),
     "#!/bin/sh\nprintf '/proc/%s\\t/\\n' \"$$\"\n",
