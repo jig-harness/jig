@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
   type Proof,
   provenTargets,
@@ -229,7 +230,12 @@ describe("a worktree that is not the admitted commit", () => {
       expectSpawnExit(c.attach(tree, "42"), 0, "attach with the file restored");
     });
 
-  test.skipIf(process.platform === "win32")(
+  test.skipIf(
+    skipsOnWindows(
+      "file-system",
+      "creating a symbolic link needs Windows privileges",
+    ),
+  )(
     "is refused with a link to the same configuration that git status hides",
     () => {
       const { c, tree, file, head } = configuredClone("{}\n");

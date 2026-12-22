@@ -42,6 +42,6 @@ export function canonicalJson(value: unknown): string {
 
 /** The SHA-1 of a blob of `bytes`, as a git tree names it. */
 export const blobSha1 = (bytes: Buffer): string =>
-  createHash("sha1")
+  createHash("sha1") // NOSONAR: git names blobs by SHA-1 by its repository format.
     .update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes]))
     .digest("hex");
