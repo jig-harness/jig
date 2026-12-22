@@ -831,7 +831,6 @@ export function workItemOperations(db: Queries, now: () => number) {
         : undefined;
     const shown = overflow ? [] : (selected?.items ?? matching.slice(0, limit));
     const workIds = shown.map(({ workId }) => workId);
-    const records = shown.length ? recordedWork(workIds, !options) : undefined;
     return {
       count: shown.length,
       fields: {
@@ -839,6 +838,8 @@ export function workItemOperations(db: Queries, now: () => number) {
         revision,
         ...(selected ? { remaining: selected.remaining } : {}),
       },
+      records: () =>
+        shown.length ? recordedWork(workIds, !options) : undefined,
       publications() {
         return shown.length && options
           ? publicationLinks(db, workIds)
@@ -858,6 +859,7 @@ export function workItemOperations(db: Queries, now: () => number) {
         start: number,
         end: number,
         managed: ReturnType<typeof publicationLinks> | undefined,
+        records: ReturnType<typeof recordedWork> | undefined,
       ) {
         return shown
           .slice(start, end)
@@ -918,7 +920,7 @@ export function workItemOperations(db: Queries, now: () => number) {
         return {
           ...found.fields,
           ...(links ? { links } : {}),
-          items: found.items(0, found.count, managed),
+          items: found.items(0, found.count, managed, found.records()),
         };
       });
     },

@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import { drainSourceInvalidations } from "../../packages/hub/src/intake/drain.ts";
-import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
-import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
+import type { ViewerSnapshotReply } from "../../packages/protocol/src/contract/entry.ts";
+import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
+import { asAlice, ask, frame, refused, terms } from "./hub-viewer-requests.ts";
 import {
   FORGE,
   keepIssue,
+  MINUTE,
   openWork,
   SECRETS,
   storeWork,
@@ -140,3 +142,78 @@ test("an Inbox wake with 1,000 candidate pulls stays within one 100 ms turn", as
   expect(value).toMatchObject({ status: 200 });
   expect(longest).toBeLessThanOrEqual(100);
 }, 30_000);
+
+async function snapshot(hub: TestHub, query: object) {
+  const answer = await ask(
+    hub,
+    "feed",
+    "/feed/snapshot",
+    asAlice,
+    frame("viewer.snapshot", query),
+  );
+  expect(answer.status).toBe(200);
+  return answer.payload as unknown as ViewerSnapshotReply["payload"];
+}
+
+test("stopping the Hub cancels a held poll while it is reading", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { cursor } = await snapshot(hub, { views: ["work", "merge", "inbox"] });
+  const original = hub.hub.readViewer;
+  const entered = Promise.withResolvers<void>();
+  let cancelled = false;
+  hub.hub.readViewer = async (now, run, signal) => {
+    const stop = Promise.withResolvers<void>();
+    const cancel = () => {
+      cancelled = true;
+      stop.resolve();
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    entered.resolve();
+    try {
+      await Promise.race([stop.promise, Bun.sleep(150)]);
+      return await original(now, run, signal);
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
+  };
+  const poll = ask(
+    hub,
+    "feed",
+    "/feed/changes",
+    asAlice,
+    frame("viewer.changes", { cursor, waitMs: 30_000 }),
+  );
+  await entered.promise;
+  hub.feed[Symbol.dispose]();
+  expect(await poll).toEqual(refused(503, "recovery-paused"));
+  expect(cancelled).toBe(true);
+});
+
+for (const limit of [1, 200]) {
+  test(`the first snapshot page retains its health summary across a decision with limit ${limit}`, async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    await hub.admin.allowViewer({
+      ...terms,
+      capabilities: ["work.read", "health.read"],
+    });
+    const original = hub.hub.readViewer;
+    hub.hub.readViewer = (now, run, signal) =>
+      original(
+        now,
+        (view, turn) => {
+          storeWork(hub, (db) => {
+            db.run("UPDATE instance_root SET quarantine_until=?", [
+              scratch.clock.now() + MINUTE,
+            ]);
+          });
+          return run(view, turn);
+        },
+        signal,
+      );
+    const query = { views: ["work", "health"], limit };
+    expect((await snapshot(hub, query)).health.quarantineActive).toBe(false);
+    expect((await snapshot(hub, query)).health.quarantineActive).toBe(true);
+  });
+}

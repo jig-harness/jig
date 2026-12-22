@@ -255,6 +255,7 @@ export function createRecoveredWorkList({
       async (read, turn) => {
         const position = read.feedPosition(nowMs, visible(access));
         const found = await scanWork(read, turn, work.args, work.visit);
+        await turn();
         return succeed({
           position,
           page: page(wanted.value, found, access),

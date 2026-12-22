@@ -15,13 +15,14 @@ type ReadStorage = ReturnType<typeof workItemOperations> &
 
 /** Leave time for listeners between groups of synchronous SQLite operations. */
 function readTurn(nextTurn: () => Promise<void>, signal?: AbortSignal) {
-  let deadline = performance.now() + 16;
+  const sliceMs = 8;
+  let deadline = performance.now() + sliceMs;
   return async (force = false) => {
     signal?.throwIfAborted();
     if (!force && performance.now() < deadline) return;
     await nextTurn();
     signal?.throwIfAborted();
-    deadline = performance.now() + 16;
+    deadline = performance.now() + sliceMs;
   };
 }
 export type ReadTurn = ReturnType<typeof readTurn>;
@@ -87,12 +88,14 @@ export async function scanWork(
   const found = storage.prepareWorkItems(...args);
   if (!found.count) return found.fields;
   await turn(true);
+  const records = found.records();
+  await turn(true);
   const managed = found.publications();
   await turn(true);
   const links = found.links(managed);
-  for (let start = 0; start < found.count; start += 8) {
+  for (let start = 0; start < found.count; start += 4) {
     await turn();
-    visit(found.items(start, start + 8, managed), links);
+    visit(found.items(start, start + 4, managed, records), links);
   }
   return found.fields;
 }

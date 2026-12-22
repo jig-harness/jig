@@ -721,35 +721,6 @@ test("a Hub that stops refuses held polls instead of confirming old rows", async
   expect(await askSnapshot(hub)).toEqual(refused(503, "recovery-paused"));
 });
 
-test("stopping the Hub cancels a held poll while it is reading", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch);
-  const { cursor } = await snapshot(hub);
-  const original = hub.hub.readViewer;
-  const entered = Promise.withResolvers<void>();
-  let cancelled = false;
-  hub.hub.readViewer = async (now, run, signal) => {
-    const stop = Promise.withResolvers<void>();
-    const cancel = () => {
-      cancelled = true;
-      stop.resolve();
-    };
-    signal?.addEventListener("abort", cancel, { once: true });
-    entered.resolve();
-    try {
-      await Promise.race([stop.promise, Bun.sleep(150)]);
-      return await original(now, run, signal);
-    } finally {
-      signal?.removeEventListener("abort", cancel);
-    }
-  };
-  const poll = askChanges(hub, { cursor, waitMs: 30_000 });
-  await entered.promise;
-  hub.feed[Symbol.dispose]();
-  expect(await poll).toEqual(refused(503, "recovery-paused"));
-  expect(cancelled).toBe(true);
-});
-
 test("a held poll takes no place that a host's request needs", () => {
   expect(laneFor("feed", "/feed/changes", false)).toBe("viewer");
   expect(laneFor("auth", "/feed/changes", false)).toBe("viewer");
@@ -940,34 +911,6 @@ test("health counts only what the viewer may know, and too many rows are refused
     } as never),
   ).toMatchObject({ ok: false, code: "hub-busy" });
 });
-
-for (const limit of [1, 200]) {
-  test(`the first snapshot page retains its health summary across a decision with limit ${limit}`, async () => {
-    using scratch = enrollmentScratch();
-    await using hub = await openWork(scratch);
-    await hub.admin.allowViewer({
-      ...terms,
-      capabilities: ["work.read", "health.read"],
-    });
-    const original = hub.hub.readViewer;
-    hub.hub.readViewer = (now, run, signal) =>
-      original(
-        now,
-        (view, turn) => {
-          storeWork(hub, (db) => {
-            db.run("UPDATE instance_root SET quarantine_until=?", [
-              scratch.clock.now() + MINUTE,
-            ]);
-          });
-          return run(view, turn);
-        },
-        signal,
-      );
-    const query = { views: ["work", "health"], limit };
-    expect((await snapshot(hub, query)).health.quarantineActive).toBe(false);
-    expect((await snapshot(hub, query)).health.quarantineActive).toBe(true);
-  });
-}
 
 test("the live feed carries a newly exhausted GitHub budget and its recovery", async () => {
   using scratch = enrollmentScratch();
