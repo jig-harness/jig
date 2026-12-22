@@ -815,6 +815,23 @@ describe("records an earlier release kept", () => {
     ).toBeNull();
   });
 
+  it("carries a refusal received on the token record after owner discovery", async () => {
+    const path = databasePath();
+    const env = { GH_TOKEN: "token-a" };
+    const budget = sqliteBudgetStore(path);
+    const owners = githubOwnerResolver({
+      owners: sqliteOwnerStore(path, currentMs),
+      budget,
+      discover: discovery({ "token-a": 3 }).discover,
+    });
+    const { owner } = await owners.resolve(env);
+    const until = currentMs() + 600_000;
+    // HTTPS took the token key before discovery, then received its answer.
+    budget.update(legacyGithubCredential(env), () => held(until));
+    await owners.resolve(env);
+    expect(budget.read(owner)?.limitedUntil).toBe(until);
+  });
+
   it("give up on a carry the lock keeps refusing once the call's one deadline passes, discovery and settling together", async () => {
     const path = databasePath();
     const env = { GH_TOKEN: "token-a" };

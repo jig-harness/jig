@@ -386,7 +386,7 @@ export function githubOwnerResolver(deps: {
   >();
   const inflight = new Map<string, Promise<OwnerResolution>>();
   const queried = new Map<string, OutboundFailure | null>();
-  const seeded = new Set<string>();
+  const seeded = new Map<string, string | null>();
   /** Discovery windows not yet carried to their owner, by owner, until the lock is free. */
   const unsettled = new Map<string, BudgetRecord>();
 
@@ -444,16 +444,21 @@ export function githubOwnerResolver(deps: {
   const slotOf = (env: Env, credential: string, scope?: string | null) =>
     scopedCredential(credential, githubToken(env) === null ? scope : null);
 
-  /** Carry the credential's earlier record into its owner's, once a process; `false` while the lock refuses it. */
+  /** Carry each version of the credential's record once; `false` while the lock refuses it. */
   const seed = (env: Env, owner: string): boolean => {
     const legacy = legacyGithubCredential(env);
+    if (legacy === owner) return true;
     const pair = `${legacy}>${owner}`;
-    if (legacy === owner || seeded.has(pair)) return true;
+    const storedLogin = githubToken(env) === null;
+    if (storedLogin && seeded.has(pair)) return true;
     const earlier = deps.budget.read(legacy);
     if (earlier === null) {
-      seeded.add(pair);
+      seeded.set(pair, null);
       return true;
     }
+    // HTTPS may still be recording a request admitted before discovery.
+    const revision = JSON.stringify(earlier);
+    if (seeded.get(pair) === revision) return true;
     const now = clock();
     if (
       !whenFree(() =>
@@ -461,7 +466,7 @@ export function githubOwnerResolver(deps: {
       )
     )
       return false;
-    seeded.add(pair);
+    seeded.set(pair, revision);
     return true;
   };
 
