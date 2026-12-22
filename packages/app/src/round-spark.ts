@@ -55,6 +55,10 @@ function appendSparkRound(
       width,
       height: size,
       class: `round-bar${kind}`,
+      ...(kind === " round-bar-open" && {
+        "stroke-dasharray": "2 1",
+        "vector-effect": "non-scaling-stroke",
+      }),
     });
   if (height > openHeight) {
     const kind = !count

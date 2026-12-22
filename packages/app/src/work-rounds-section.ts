@@ -150,6 +150,10 @@ function appendCommentBar(
         width: barW,
         height,
         class: `wr-bar${selected ? " wr-bar-active" : ""}${kind}`,
+        ...(kind === " wr-bar-open" && {
+          "stroke-dasharray": "2 1",
+          "vector-effect": "non-scaling-stroke",
+        }),
       });
     if (hPx > openHeight)
       svg.append(

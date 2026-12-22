@@ -4,7 +4,7 @@
 .wr-key { display: flex; flex-wrap: wrap; gap: 12px; margin-block: 12px 7px; font-size: 12px; color: var(--muted); }
 .wr-key > ::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-inline-end: 6px; border-radius: 1px; background: var(--accent); }
 .wr-key .wr-key-unknown::before { background: var(--muted); }
-.wr-key .wr-key-open::before { background: var(--warning); }
+.wr-key .wr-key-open::before { background: var(--warning); border: 1px dashed var(--text); box-sizing: border-box; }
 .wr-key .wr-key-threads::before { border-radius: 50%; background: var(--warning); }
 .wr-svg { display: block; width: 100%; height: auto; font-size: 12px; text-anchor: middle; }
 .wr-svg text { fill: var(--muted); }
@@ -15,7 +15,7 @@
 .wr-bar { fill: var(--accent); opacity: 0.6; }
 .wr-bar-active { opacity: 1; }
 .wr-svg .wr-bar-unknown, .round-spark .round-bar-unknown { fill: var(--muted); }
-.wr-svg .wr-bar-open, .round-spark .round-bar-open { fill: var(--warning); opacity: 1; }
+.wr-svg .wr-bar-open, .round-spark .round-bar-open { fill: var(--warning); opacity: 1; stroke: var(--text); stroke-width: 1; }
 .wr-svg .wr-selected { fill: var(--accent); }
 .wr-svg .wr-fail { fill: var(--error); }
 .wr-svg .wr-warn { fill: var(--warning); }

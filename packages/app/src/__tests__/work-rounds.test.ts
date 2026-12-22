@@ -324,6 +324,14 @@ test("the row chart distinguishes currently open comments from historical totals
       openThreads: 1,
     },
   });
+  expect(
+    cell.querySelector(".round-bar-open")?.hasAttribute("stroke-dasharray"),
+  ).toBe(true);
+  expect(
+    cell
+      .querySelector(".round-bar:not(.round-bar-open)")
+      ?.hasAttribute("stroke-dasharray"),
+  ).toBe(false);
   expect(cell.querySelectorAll(".round-bar-open")).toHaveLength(1);
   expect(cell.querySelectorAll(".round-bar-unknown")).toHaveLength(1);
   expect(cell.querySelector("svg")?.getAttribute("aria-label")).toContain(
@@ -341,8 +349,19 @@ test("the detail chart distinguishes unavailable open status from a measured zer
         round: 1,
         headSha: SHA1,
         startedAtMs: NOW - HOUR,
+        endedAtMs: NOW - 1000,
+        newComments: { kind: "measured", count: 4 },
+        openThreads: { kind: "measured", count: 2 },
+        failures: { kind: "absent" },
+        conflicts: { kind: "absent" },
+      },
+      {
+        round: 2,
+        headSha: SHA2,
+        startedAtMs: NOW - 1000,
         endedAtMs: null,
         newComments: { kind: "measured", count: 4 },
+        openComments: { kind: "measured", count: 2 },
         openThreads: { kind: "measured", count: 2 },
         failures: { kind: "absent" },
         conflicts: { kind: "absent" },
@@ -353,7 +372,18 @@ test("the detail chart distinguishes unavailable open status from a measured zer
   try {
     section.update(state, "pull:github.com:123:7");
     await until(() => section.root.querySelector("svg.wr-svg") !== null);
+    expect(
+      section.root
+        .querySelector(".wr-bar-open")
+        ?.hasAttribute("stroke-dasharray"),
+    ).toBe(true);
+    expect(
+      section.root
+        .querySelector(".wr-bar:not(.wr-bar-open)")
+        ?.hasAttribute("stroke-dasharray"),
+    ).toBe(false);
     expect(section.root.querySelectorAll(".wr-bar-unknown")).toHaveLength(1);
+    section.root.querySelector<HTMLButtonElement>(".wr-step-btn")?.click();
     expect(section.root.querySelector(".wr-reading")?.textContent).toContain(
       "Open status unknown",
     );
