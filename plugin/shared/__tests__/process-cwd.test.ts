@@ -49,14 +49,24 @@ function statusSection(entry: RunResult): string {
   return `${kept ? `${kept}\n` : ""}==rc:0==\n`;
 }
 
-/** A runner answering the listing with `listing`, and batched status probes from `statuses`. */
+/**
+ * A runner answering the listing with `listing`, batched status probes from
+ * `statuses`, and the probe resolving a tree's symbolic links from `resolved`
+ * (each tree resolving to itself when absent there).
+ */
 function runner(
   listing: RunResult,
   statuses: Record<string, RunResult> = {},
+  resolved: Record<string, RunResult> = {},
 ): { run: ProbeRun; calls: string[][] } {
   const calls: string[][] = [];
   const run: ProbeRun = (argv, cwd) => {
     calls.push(argv);
+    if (argv[0] === "sh" && argv[3] === "resolve") {
+      expect(cwd).toBe("/");
+      const tree = argv[4] as string;
+      return resolved[tree] ?? result(0, `${tree}\n`);
+    }
     if (argv[0] === "sh" && argv.length === 3) {
       expect(cwd).toBe("/");
       return listing;
@@ -251,6 +261,128 @@ describe("cwdHolders", () => {
     expect(cwdHolders(runner(result(0, "")).run, TOP)).toEqual({
       unknown: "the process listing failed (exit 0): no output",
     });
+  });
+});
+
+describe("lsof's warnings about mounts it cannot stat", () => {
+  const warning = (mount: string) =>
+    `lsof: WARNING: can't stat() nfs file system ${mount}\n      Output information may be incomplete.\n`;
+  const assumed = '      assuming "dev=1000006" from mount table\n';
+  const listing = "p1\nfcwd\nn/\np7\nfcwd\nn/w/holder/a\n";
+  const unrelated =
+    warning("/Volumes/Backups") + assumed + warning("/w/holder-2");
+  /** The one listing's answer for `top`, asked both ways; `real` is `top` resolved on the host. */
+  const answers = async (stderr: string, top: string, real = top) => {
+    const { run } = runner(
+      result(1, listing, stderr),
+      {},
+      { [top]: result(0, `${real}\n`) },
+    );
+    const scan = await scanCwds(
+      async (argv, cwd) => run(argv, cwd),
+      {},
+      "darwin",
+    );
+    return [cwdHolders(run, top, "darwin"), holdersIn(scan, top, real)];
+  };
+
+  test("a mount that neither holds the tree nor lies inside it is set aside", async () => {
+    const held = { pids: ["7"] };
+    expect(await answers(unrelated, TOP)).toEqual([held, held]);
+    const free = { pids: [] };
+    expect(await answers(unrelated, "/w/other")).toEqual([free, free]);
+  });
+
+  test.each(["/", "/w", TOP, `${TOP}/cache`])(
+    "the tree's own mount, or one inside it, is no answer: %s",
+    async (mount) => {
+      const unknown = {
+        unknown: `lsof could not stat the file system at ${mount}`,
+      };
+      expect(await answers(unrelated + warning(mount), TOP)).toEqual([
+        unknown,
+        unknown,
+      ]);
+    },
+  );
+
+  test("a mount holding the tree only as resolved on the host is no answer", async () => {
+    const unknown = {
+      unknown: "lsof could not stat the file system at /mnt/work",
+    };
+    expect(
+      await answers(warning("/mnt/work"), "/work/tree", "/mnt/work/tree"),
+    ).toEqual([unknown, unknown]);
+    // The resolved name is compared too, not instead of the given one.
+    const free = { pids: [] };
+    expect(
+      await answers(warning("/mnt/other"), "/work/tree", "/mnt/work/tree"),
+    ).toEqual([free, free]);
+  });
+
+  test("an unrelated warning still lets both probes find a holder under the resolved tree", async () => {
+    const held = { pids: ["7"] };
+    expect(await answers(unrelated, "/alias/tree", TOP)).toEqual([held, held]);
+  });
+
+  test("OpenBSD's cwd listing ignores a warning only outside the queried tree", async () => {
+    // Recorded from lsof 4.99.7 on OpenBSD 7.9 after the device cache was warm.
+    const mount = "/tmp/hidden/mount";
+    const stderr = `lsof: WARNING: can't stat() mfs file system ${mount}\n      Output information may be incomplete.\n      assuming "dev=0" from mount table\n`;
+    const { run } = runner(
+      result(0, "p76864\nn/tmp/work\np93583\nn/tmp/work\n", stderr),
+    );
+    const held = { pids: ["76864", "93583"] };
+    const unknown = {
+      unknown: `lsof could not stat the file system at ${mount}`,
+    };
+    const scan = await scanCwds(
+      async (argv, cwd) => run(argv, cwd),
+      {},
+      "openbsd",
+    );
+    expect(cwdHolders(run, "/tmp/work", "openbsd")).toEqual(held);
+    expect(holdersIn(scan, "/tmp/work", "/tmp/work")).toEqual(held);
+    expect(cwdHolders(run, mount, "openbsd")).toEqual(unknown);
+    expect(holdersIn(scan, mount, mount)).toEqual(unknown);
+  });
+
+  test("a tree that cannot be resolved on the host is no answer beside a warning", async () => {
+    const { run, calls } = runner(
+      result(1, listing, warning("/Volumes/Backups")),
+      {},
+      { [TOP]: result(1, "", `cd: ${TOP}: No such file or directory`) },
+    );
+    expect(cwdHolders(run, TOP, "darwin")).toEqual({
+      unknown: `lsof could not stat a file system and ${TOP} cannot be resolved to compare with it: cd: ${TOP}: No such file or directory`,
+    });
+    // Without a warning the tree is not resolved at all.
+    const quiet = runner(result(0, listing));
+    expect(cwdHolders(quiet.run, TOP, "darwin")).toEqual({ pids: ["7"] });
+    expect(quiet.calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+    const scan = await scanCwds(
+      async (argv, cwd) => run(argv, cwd),
+      {},
+      "darwin",
+    );
+    expect(holdersIn(scan, TOP)).toEqual({
+      unknown:
+        "lsof could not stat the file system at /Volumes/Backups and the tree's resolved name is unknown",
+    });
+  });
+
+  test("an escaped mount name, or any other line beside a warning, is no answer", async () => {
+    for (const line of [
+      "lsof: WARNING: can't stat() nfs file system /Volumes/a\\x01b",
+      "lsof: no pwd entry for UID 1001",
+    ]) {
+      const unknown = { unknown: line };
+      expect(await answers(`${unrelated}${line}\n`, TOP)).toEqual([
+        unknown,
+        unknown,
+      ]);
+    }
   });
 });
 

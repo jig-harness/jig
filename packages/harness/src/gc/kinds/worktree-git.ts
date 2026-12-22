@@ -23,6 +23,7 @@ import {
   run,
   type RunResult,
 } from "../../../../../plugin/shared/proc.ts";
+import { onlyUnrelatedMountWarnings } from "../../shared/lsof-mounts.ts";
 import { gcGit as git, gitEnvironment, refStore } from "../git.ts";
 import type { WorktreeRequest } from "./worktree-evidence.ts";
 import { unlessVanished } from "../vanished.ts";
@@ -387,47 +388,6 @@ export async function requestsForCommit(
     matched.push(one.value);
   }
   return ok(matched);
-}
-
-/** The warning `lsof` prints for each mount it cannot stat, whatever it was asked about. */
-const UNSTATTABLE_MOUNT =
-  /^lsof: WARNING: can't stat\(\) \S+ file system (\/.*)$/;
-const INCOMPLETE = "Output information may be incomplete.";
-
-/** Whether `inner` is `outer` or lies under it. */
-function within(inner: string, outer: string): boolean {
-  return (
-    inner === outer ||
-    inner.startsWith(outer.endsWith("/") ? outer : `${outer}/`)
-  );
-}
-
-/**
- * Whether `lsof`'s standard error holds nothing but warnings about mounts it
- * could not stat that neither hold the worktree nor lie inside it, each
- * optionally followed by its "may be incomplete" line. A warning about the
- * worktree's own mount, or one inside it, could hide a holder; so could any
- * other line, and a mount name `lsof` printed escaped cannot be compared.
- * `paths` are the worktree as given and as resolved.
- */
-export function onlyUnrelatedMountWarnings(
-  stderr: string,
-  paths: readonly string[],
-): boolean {
-  let afterWarning = false;
-  for (const line of stderr.split("\n").map((one) => one.replace(/\r$/, ""))) {
-    if (line === "") continue;
-    if (afterWarning && line.trim() === INCOMPLETE) {
-      afterWarning = false;
-      continue;
-    }
-    const mount = UNSTATTABLE_MOUNT.exec(line)?.[1];
-    if (mount === undefined || mount.includes("\\")) return false;
-    if (paths.some((path) => within(path, mount) || within(mount, path)))
-      return false;
-    afterWarning = true;
-  }
-  return true;
 }
 
 /** What the holder check made of one `lsof` run: a finding, or why it cannot say. */

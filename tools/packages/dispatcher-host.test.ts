@@ -11,7 +11,14 @@ import {
   expect,
   test,
 } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -90,6 +97,15 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       .query("SELECT attempt_no,status FROM effect ORDER BY attempt_no")
       .values();
   };
+
+  test("an attempt file being replaced or gone is not read as an attempt", async () => {
+    await using world = await openExecutionHost(suite, "replacing");
+    const attempts = world.path("host", "hub.attempts");
+    mkdirSync(attempts, { recursive: true });
+    writeFileSync(join(attempts, "half.json.next"), "");
+    symlinkSync(join(attempts, "gone"), join(attempts, "gone.json"));
+    expect(world.slots()).toEqual([]);
+  });
 
   test(
     "an offer runs to a proposal in a worktree at the offered commit",

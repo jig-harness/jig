@@ -22,6 +22,8 @@ import { seedWorkList } from "./hub-work-list-scale-fixture.ts";
 const sort: NonNullable<WorkListRequest["payload"]["sort"]> = [
   { field: "priority", direction: "asc" },
 ];
+const DEFAULT_PAGE = 50;
+const MAX_PAGE = 10_000;
 const wallTime = process.env.JIG_HUB_SCALE_WALL_TIME === "1";
 
 /** CI measures work on the Hub thread. The isolated listener probe and the
@@ -208,11 +210,12 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
       limit: 1,
     },
   ];
+  using fixtureDb = new Database(hub.config.databasePath, { readonly: true });
+  const dataVersion = fixtureDb.query("PRAGMA data_version");
+  const beforeReads = dataVersion.get();
   for (const viewer of viewers) {
     const links = new Map<string, LinkedItems>();
     for (const query of queries) {
-      // The fixture stands still, so the reference reads every row once, in one
-      // page as long as the list may read, and each public page is its next part.
       const singleRowList = createRecoveredWorkList({
         ...settings,
         storage: {
@@ -222,38 +225,60 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
             links.set(key, found);
             return found;
           },
+          // Omitting the batch options selects candidates and resolves links
+          // via the single-row path above.
           openWorkItems: (ids, limit, since, search) =>
             hub.hub.openWorkItems(ids, limit, since, search),
         },
       });
-      const whole = singleRowList({ ...query, limit: 10_000 }, viewer);
+      // Read the whole list once through single-row reads, then check that the
+      // batched reader's pages tile it exactly: each page's rows, order and
+      // totals equal the reference slice, and the cursors walk it to its end.
+      // Reading the reference page by page rebuilt all 5,000 rows per page.
+      const whole = singleRowList({ ...query, limit: MAX_PAGE }, viewer);
       if (!whole.ok) throw new Error(whole.code);
-      const { items, page } = whole.value;
-      expect(page).toMatchObject({
+      expect(whole.value.page).toMatchObject({
         hasMore: false,
-        totalEstimate: items.length,
+        totalEstimate: whole.value.items.length,
       });
-      const limit = query.limit ?? 50;
+      const size = query.limit ?? DEFAULT_PAGE;
       let payload = query;
-      let shown = 0;
+      let offset = 0;
       const seen = new Set<string>();
       for (;;) {
         const after = publicList(payload, viewer);
         if (!after.ok) throw new Error(after.code);
-        const { nextCursor } = after.value.page;
-        const end = shown + limit;
-        const hasMore = end < items.length;
-        expect(after.value).toEqual({
-          items: items.slice(shown, end),
-          page: { ...page, limit, hasMore, nextCursor },
+        const { items, page } = after.value;
+        expect(items).toEqual(whole.value.items.slice(offset, offset + size));
+        offset += items.length;
+        const hasMore = offset < whole.value.items.length;
+        const { nextCursor } = page;
+        expect(page).toEqual({
+          ...whole.value.page,
+          limit: size,
+          hasMore,
+          nextCursor,
         });
-        expect(nextCursor !== null).toBe(hasMore);
-        shown = end;
-        if (!nextCursor) break;
+        expect(nextCursor).toEqual(hasMore ? expect.any(String) : null);
+        if (nextCursor === null) break;
         expect(seen.has(nextCursor)).toBe(false);
         seen.add(nextCursor);
         payload = { ...query, pageCursor: nextCursor };
       }
+      expect(offset).toBe(whole.value.items.length);
     }
   }
+  const first = publicList({ sort, limit: 1 }, access);
+  if (!first.ok) throw new Error(first.code);
+  const { nextCursor: pageCursor } = first.value.page;
+  if (!pageCursor) throw new Error("Expected a second page");
+  expect(
+    publicList(
+      { sort, limit: 1, pageCursor },
+      { ...access, principalId: "another-viewer" },
+    ),
+  ).toMatchObject({ ok: false, code: "cursor-invalid" });
+  // Both readers run synchronously after seeding. The separate read-only
+  // connection detects any committed write during these comparisons.
+  expect(dataVersion.get()).toEqual(beforeReads);
 }, 60_000);
