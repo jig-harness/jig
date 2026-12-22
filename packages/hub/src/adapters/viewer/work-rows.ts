@@ -14,6 +14,7 @@ import {
   attemptText,
   awaitsApproval,
   controlText,
+  failedReadText,
   isPublished,
   repairText,
   settledText,
@@ -336,7 +337,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     ];
     const reason = fitted(
       reasonOf(work, nowMs, visibleHostIds, hostVisible, canSeeFleet(access)),
-      lastSentence,
+      [...failedReadText(work, nowMs), lastSentence].filter(Boolean).join(" "),
     );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;

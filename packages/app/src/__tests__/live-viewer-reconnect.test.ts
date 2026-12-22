@@ -396,6 +396,41 @@ test("a person who comes back cuts short the wait in the middle of a snapshot", 
   viewer.dispose();
 });
 
+test("a page locked in the middle of a load says how the connection is, then and after", async () => {
+  let down = false;
+  const viewer = new LiveViewer(
+    fixture((message) => {
+      if (down) return Promise.reject(new TypeError("Hub away"));
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot" && !message.payload.pageCursor)
+        return respond(message, "viewer.snapshot", {
+          ...snapshot,
+          page: { ...snapshot.page, hasMore: true, nextCursor: "two" },
+        });
+      const busy = { code: "hub-busy", reason: "Busy", retryMs: 60_000 };
+      return respond(message, "error", busy, 503);
+    }),
+  );
+  const seen: LiveState[] = [];
+  try {
+    viewer.setActive(true);
+    await until(viewer, ({ phase }) => phase === "busy");
+    viewer.setActive(false);
+    viewer.subscribe((state) => seen.push(state));
+    // The wait that the lock cut short must not go on with the load.
+    await Bun.sleep(20);
+    expect(seen.map(({ phase }) => phase)).toEqual(["offline"]);
+    down = true;
+    viewer.setActive(true);
+    const back = await until(viewer, ({ problem }) => problem !== undefined);
+    expect(["offline", "busy"]).toContain(back.phase);
+    expect(seen.map(({ phase }) => phase)).not.toContain("catching-up");
+  } finally {
+    viewer.dispose();
+  }
+});
+
 /** A Hub whose clock goes on with the device's, sleep and all. `answer` plays
  * the feed; what it does not answer hangs. */
 function followed(

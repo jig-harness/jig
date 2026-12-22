@@ -654,3 +654,68 @@ test("a read that a new grant overtook on its way is refused", async () => {
     } as unknown as HubRequest),
   ).rejects.toEqual(new RequestRefusal("recovery-paused"));
 });
+
+test("a pull request whose last read failed names that read and when the next one comes", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const ref = sourceItemOf(PULL);
+  assert(ref);
+  const reason = async () =>
+    ((await show(hub, PULL)).payload as unknown as { row: { reason?: string } })
+      .row.reason ?? "";
+  expect(await reason()).not.toContain("read of the pull request");
+  const observedAtMs = scratch.clock.now();
+  const holdUntilAtMs = observedAtMs + 2 * MINUTE;
+  const gap = {
+    partition: ref.partition,
+    target: ref.item,
+    reason: "incomplete-read" as const,
+    holdUntilAtMs,
+    observedAtMs,
+  };
+  expect((await hub.hub.recordCoverageGap(gap)).ok).toBe(true);
+  const at = Temporal.Instant.fromEpochMilliseconds(holdUntilAtMs).toString();
+  expect(await reason()).toContain(
+    `The last read of the pull request failed: the answer was incomplete. The Hub tries again after ${at}.`,
+  );
+  // However much else there is to say, the failed read is never cut off.
+  storeWork(hub, (db) => {
+    db.run(
+      `INSERT INTO attempt VALUES ('work',?,${Number.MAX_SAFE_INTEGER},?,'boot',1,
+        'lease-7',2,NULL,NULL,'completed',1)`,
+      [PULL, HOST],
+    );
+    for (const action of ["hold", "stop"])
+      db.run(
+        "INSERT INTO control_request VALUES ('work',?,?,?,'hub',1,'{}',NULL)",
+        [`${action}-7`, PULL, action],
+      );
+    db.run(
+      "INSERT INTO offer VALUES ('work','offer-7',?,'boot',?,1,1,'pending',?,'{}')",
+      [HOST, PULL, observedAtMs + 5 * MINUTE],
+    );
+  });
+  const long = await reason();
+  expect(long).toStartWith("Stopped until a person releases it. On hold.");
+  expect(long.length).toBeLessThanOrEqual(256);
+  expect(long).toContain(`The Hub tries again after ${at}.`);
+  // A newer delivery makes the pull due at once, so its hold says nothing.
+  const change = {
+    partition: ref.partition,
+    target: ref.item,
+    authenticatedIdentity: "delivery-7",
+    bodyDigest: `sha256:${"d".repeat(64)}`,
+    receivedAtMs: observedAtMs,
+  } as const;
+  expect((await hub.hub.recordWebhookDelivery(change)).ok).toBe(true);
+  expect(await reason()).toContain("The Hub tries again soon.");
+  // The next failure sets a hold of its own, until that one ends.
+  scratch.advance(MINUTE);
+  const again = { ...gap, observedAtMs: scratch.clock.now() };
+  expect((await hub.hub.recordCoverageGap(again)).ok).toBe(true);
+  expect(await reason()).toContain(`The Hub tries again after ${at}.`);
+  scratch.advance(MINUTE);
+  expect(await reason()).toContain("The Hub tries again soon.");
+  await keepPull(hub, scratch.clock.now());
+  expect(await reason()).not.toContain("read of the pull request");
+});

@@ -722,9 +722,9 @@ export class PersonalWrites {
   ): Promise<PreparedDispatch> {
     const fault = this.sessionFault();
     if (fault) refuse(fault);
-    const place = this.#eligible(row, row);
+    this.#eligible(row, row);
     const { row: fresh } = await this.#viewer.show(row.workId, signal);
-    this.#eligible(fresh, row);
+    const place = this.#eligible(fresh, row);
     this.#eligible(this.#viewer.state.view?.rows.get(row.workId), row);
     return buildHostedPrepared(
       row,

@@ -38,6 +38,7 @@ import {
 const NEW_HEAD = "c".repeat(40);
 const HOUR_MS = 3_600_000;
 const QUOTA_WAIT_MS = 300_000;
+const MINUTE_MS = 60_000;
 const gaps = ({ storage }: Reads) =>
   storage.openCoverageGaps(REPO_PARTITION, 10);
 
@@ -158,8 +159,8 @@ describe("a read that gives no facts", () => {
     const { reads, before } = await stalePull();
     using _reads = reads;
     reads.answer("JigPull", () => reply);
-    // Nothing names a time, and another read would only meet this again.
-    const waitMs = reason === "quota-wait" ? QUOTA_WAIT_MS : HOUR_MS;
+    // Nothing names a time, so a pull is asked for again after a minute.
+    const waitMs = reason === "quota-wait" ? QUOTA_WAIT_MS : MINUTE_MS;
     expect(await reads.refresher.refresh(PULL)).toEqual({
       kind: "unread",
       reason,
@@ -466,7 +467,7 @@ describe("a pass over the waiting targets", () => {
   const pass = ({ refresher }: Reads, limit = 10) =>
     refresher.refreshPending(REPO_PARTITION, { limit });
 
-  test("asks again about an unreadable item only after a change or an hour", async () => {
+  test("asks again about an unreadable pull after a change, or after a pause that doubles up to an hour", async () => {
     using reads = await openReads();
     reads.answer("JigPull", () => forbiddenPull);
     deliver(reads.storage);
@@ -477,10 +478,96 @@ describe("a pass over the waiting targets", () => {
     await reads.clock.advance(1_000);
     deliver(reads.storage);
     expect(await pass(reads)).toMatchObject(unread);
-    expect(await pass(reads)).toEqual([]);
+    for (const minutes of [2, 4, 8, 16, 32, 60, 60]) {
+      await reads.clock.advance(minutes * MINUTE_MS - 1);
+      expect(await pass(reads)).toEqual([]);
+      await reads.clock.advance(1);
+      expect(await pass(reads)).toMatchObject(unread);
+    }
+    expect(reads.requests).toHaveLength(9);
+
+    // An answer ends the row of failures.
+    reads.answer("JigPull", () => pullAnswer());
     await reads.clock.advance(HOUR_MS);
-    expect(await pass(reads)).toMatchObject(unread);
-    expect(reads.requests).toHaveLength(3);
+    expect(await pass(reads)).toMatchObject([{ result: REFRESHED }]);
+    reads.answer("JigPull", () => forbiddenPull);
+    deliver(reads.storage);
+    expect(await pass(reads)).toMatchObject([
+      { result: { holdUntilAtMs: reads.clock.wallMs() + MINUTE_MS } },
+    ]);
+  });
+
+  const numbers = [7, 8, 9];
+  const pullOf = (number: number) => ({
+    partition: REPO_PARTITION,
+    target: pullTarget(number),
+  });
+  /** Pulls read well, whose next read fails though no delivery came. */
+  async function failedQuietly(reads: Reads, state = "OPEN") {
+    reads.answer("JigPull", ({ variables }) =>
+      pullAnswer({ number: Number(variables.number), state }),
+    );
+    for (const number of numbers)
+      expect(await reads.refresher.refresh(pullOf(number))).toEqual(REFRESHED);
+    reads.answer("JigPull", () => forbiddenPull);
+    for (const number of numbers)
+      expect(await reads.refresher.refresh(pullOf(number))).toMatchObject({
+        reason: "not-visible",
+        holdUntilAtMs: reads.clock.wallMs() + MINUTE_MS,
+      });
+  }
+
+  test("asks again about an open pull that no delivery named, once its hold ends", async () => {
+    using reads = await openReads();
+    await failedQuietly(reads);
+    await reads.clock.advance(MINUTE_MS - 1);
+    expect(await pass(reads)).toEqual([]);
+    await reads.clock.advance(1);
+    expect(await pass(reads, 1)).toMatchObject([
+      { target: pullTarget(7), result: { reason: "not-visible" } },
+    ]);
+    reads.answer("JigPull", ({ variables }) =>
+      pullAnswer({ number: Number(variables.number) }),
+    );
+    // The failed one waits for its longer hold, behind the two that are due.
+    expect(await pass(reads)).toMatchObject([
+      { target: pullTarget(8), result: REFRESHED },
+      { target: pullTarget(9), result: REFRESHED },
+    ]);
+    await reads.clock.advance(2 * MINUTE_MS);
+    expect(await pass(reads)).toMatchObject([
+      { target: pullTarget(7), result: REFRESHED },
+    ]);
+    expect(gaps(reads)).toEqual([]);
+    expect(await pass(reads)).toEqual([]);
+  });
+
+  test("asks again about a pull that was never read", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", () => forbiddenPull);
+    await reads.refresher.refresh(PULL);
+    await reads.clock.advance(MINUTE_MS);
+    reads.answer("JigPull", () => pullAnswer());
+    expect(await pass(reads)).toMatchObject([{ ...PULL, result: REFRESHED }]);
+  });
+
+  test("leaves a closed pull whose read failed to the next change", async () => {
+    using reads = await openReads();
+    await failedQuietly(reads, "CLOSED");
+    await reads.clock.advance(HOUR_MS);
+    expect(await pass(reads)).toEqual([]);
+  });
+
+  test("stops at a spent quota among pulls that no delivery named", async () => {
+    using reads = await openReads();
+    await failedQuietly(reads);
+    await reads.clock.advance(MINUTE_MS);
+    reads.answer("JigPull", () => refused("quota-wait"));
+    const sent = reads.requests.length;
+    expect(await pass(reads)).toMatchObject([
+      { target: pullTarget(7), result: { reason: "quota-wait" } },
+    ]);
+    expect(reads.requests).toHaveLength(sent + 1);
   });
 
   test("settles an absent item of which nothing is kept", async () => {

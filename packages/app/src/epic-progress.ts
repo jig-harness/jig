@@ -1,7 +1,12 @@
 // Scope: how far each epic is, counted from the issues a viewer may see. An
 // epic is what the tracker names as one, or an issue that others are part of.
 import type { ViewerRowUpdate, WorkflowState } from "@jig/protocol/contract";
-import { collectIssues, type EpicIssue, issueIdentity } from "./epic-graph.ts";
+import {
+  collectIssues,
+  type EpicIssue,
+  issueIdentity,
+  issueWorkId,
+} from "./epic-graph.ts";
 import { hostedIssue } from "./personal-write.ts";
 import { relayHref } from "./routes.ts";
 
@@ -113,6 +118,25 @@ function identityOf(
   };
 }
 
+const isOpen = ({ issue, step }: EpicChild) =>
+  !ended(step) && issue.closedAtMs == null && issue.state !== "closed";
+
+/** An epic whose own issue nobody sees, as the Hub drops one that closed. It
+ * is called by its number, or by a child where its tracker gives it none. */
+function untitled({ ref, issueKey, parentIssueId }: EpicIssue): Named {
+  const issueId = parentIssueId ?? "";
+  const key = /^\d+$/.test(issueId)
+    ? issueLabel(issueId)
+    : `Parent of ${issueLabel(issueKey)}`;
+  const parent = { ...ref, issueId };
+  return {
+    name: key.startsWith("#") ? `Epic ${key}` : key,
+    key,
+    own: undefined,
+    href: relayHref("work", issueWorkId(parent)),
+  };
+}
+
 const common = (names: ReadonlySet<string | undefined>) =>
   names.size === 1 ? [...names][0] : undefined;
 
@@ -140,7 +164,8 @@ function epicFrom(
   return { id, ...named, repoId, children, waits, partialWaits };
 }
 
-/** The epics of these rows by name. One nobody can name is left out. */
+/** The epics of these rows by name. One whose own issue is not seen stays
+ * while a child of it is open. */
 export function epicsOf(rows: Iterable<ViewerRowUpdate>): Epic[] {
   const { issues } = collectIssues(rows);
   const groups = new Map<string, EpicIssue[]>();
@@ -154,8 +179,10 @@ export function epicsOf(rows: Iterable<ViewerRowUpdate>): Epic[] {
   const epics: Epic[] = [];
   for (const [id, members] of groups) {
     const [first] = members;
-    const named = first && identityOf(id, first, issues);
-    if (named) epics.push(epicFrom(id, named, members, issues));
+    if (!first) continue;
+    const named = identityOf(id, first, issues);
+    const epic = epicFrom(id, named ?? untitled(first), members, issues);
+    if (named || epic.children.some(isOpen)) epics.push(epic);
   }
   return epics.sort((a, b) => a.name.localeCompare(b.name));
 }

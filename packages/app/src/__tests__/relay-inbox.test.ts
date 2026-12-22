@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
-import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
+import type {
+  HostCapacityEntry,
+  ViewerInboxItem,
+  ViewerRowUpdate,
+} from "@jig/protocol/contract";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import { until, useDocument } from "./dom.ts";
 import { hello, NOW, snapshot } from "./fixtures.ts";
+import { mine, shared } from "./health-case.ts";
 
 useDocument();
 
@@ -231,4 +236,68 @@ test("Relay hides Inbox tab count and card actions for kept unconfirmed items, t
     root.remove();
     location.hash = "";
   }
+});
+
+/** The page of a person who may see the fleet, in the middle of a load. */
+async function openPage(view = pageView([shared], 1)) {
+  const root = document.createElement("div");
+  document.body.append(root);
+  location.hash = "#work";
+  const { viewer, set } = mockViewer({
+    authority: { ...hello, fleetScope: "all" },
+    view,
+    progress: { received: 200, total: 900 },
+    confirmedAtMs: undefined,
+    current: false,
+    phase: "catching-up",
+    problem: undefined,
+    diagnostic: undefined,
+    now: NOW,
+    scopeEpoch: 1,
+    dataVersion: 1,
+  });
+  const { mountRelay } = await import("../relay.ts");
+  const unmount = mountRelay(root, viewer);
+  return {
+    set,
+    text: (selector: string) => root.querySelector(selector)?.textContent ?? "",
+    [Symbol.dispose]() {
+      unmount();
+      root.remove();
+      location.hash = "";
+    },
+  };
+}
+
+const pageView = (
+  hosts: HostCapacityEntry[] | undefined,
+  activeHosts: number,
+) => ({
+  cursor: snapshot.cursor,
+  streamSeq: snapshot.streamSeq,
+  health: { ...snapshot.health, activeHosts, ...(hosts ? { hosts } : {}) },
+  rows: new Map([[exhaustedRow.workId, exhaustedRow]]),
+  inbox: new Map(),
+});
+
+test("the page counts the hosts that are on", async () => {
+  const off = { ...mine, status: "offline" as const };
+  using page = await openPage(pageView([shared, off], 1));
+  const { set, text } = page;
+  expect(text(".view-hint")).toContain("1 of 2 hosts online");
+  set({ view: pageView([shared, mine], 2), dataVersion: 2 });
+  expect(text(".view-hint")).toContain(" · 2 hosts online");
+  set({ view: pageView([off], 0), dataVersion: 3 });
+  expect(text(".view-hint")).toContain("0 of 1 host online");
+  // A person who may not read Health is told of no host.
+  set({ view: pageView(undefined, 0), dataVersion: 4 });
+  expect(text(".view-hint")).not.toContain("online");
+});
+
+test("a page that went offline in the middle of a load reads no list", async () => {
+  using page = await openPage();
+  const { set, text } = page;
+  expect(text(".connection-detail")).toContain("Reading the newest list");
+  set({ phase: "offline", problem: "Hub connection interrupted." });
+  expect(text(".connection-detail")).not.toContain("Reading");
 });

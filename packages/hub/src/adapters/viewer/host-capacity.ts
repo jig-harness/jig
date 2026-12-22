@@ -18,6 +18,8 @@ import type { BoundRepository } from "./work-rows.ts";
 
 const STALE_MS = 120_000;
 const PURPOSE = "host.capacity";
+/** The most hosts one reply may list. */
+const MAX_HOSTS = 200;
 const NONE = {
   totalSlots: null,
   usedSlots: null,
@@ -31,6 +33,7 @@ export interface FleetOptions {
     | "feedAskedAt"
     | "hostCapacityFacts"
     | "hostMetrics24h"
+    | "hostReportedAt"
     | "quarantine"
     | "workItem"
   >;
@@ -54,6 +57,12 @@ function displayName(hostId: string, label: string) {
   return name && !isAddressHostName(name) ? name : `Host ${hostId.slice(0, 8)}`;
 }
 
+/** A dispatcher may report only what changed. Its feed requests show that it is
+ * there, and its last report still holds. A Hub that just started has heard no
+ * request yet, so its start counts as contact. */
+const isRecent = (nowMs: number, ...contactsMs: readonly number[]) =>
+  nowMs - Math.max(...contactsMs) <= STALE_MS;
+
 function statusOf(
   startedAtMs: number,
   host: { status: string; boot: string },
@@ -63,15 +72,18 @@ function statusOf(
   quarantined: boolean,
 ): HostCapacityEntry["status"] {
   if (host.status === "revoked") return "revoked";
-  // A dispatcher may report only what changed. Its feed requests show that
-  // it is there, and its last report still holds. A Hub that just started
-  // has heard no request yet, so its start counts as contact.
-  const contactMs = Math.max(sample?.seen ?? 0, askedAtMs, startedAtMs);
-  if (sample?.boot !== host.boot || nowMs - contactMs > STALE_MS)
+  if (
+    sample?.boot !== host.boot ||
+    !isRecent(nowMs, sample.seen, askedAtMs, startedAtMs)
+  )
     return "offline";
   if (quarantined) return "quarantined";
   return sample.report.degraded ? "degraded" : "online";
 }
+
+/** Whether the host still calls. A paused or degraded one does. */
+const isConnected = ({ status }: HostCapacityEntry): boolean =>
+  status !== "offline" && status !== "revoked";
 
 function capacityReason(
   boot: string,
@@ -147,9 +159,9 @@ export function createHostCapacity({
   const startedAtMs = now();
   const metricsOf = lastDay({ storage, repositories, now });
 
-  function hosts(access: ViewerAccess, after = "", limit = 200) {
+  function hosts(access: ViewerAccess, after = "", limit = MAX_HOSTS) {
     if (!readsFleet(access) || access.fleetScope === "none")
-      return { items: [], total: 0 };
+      return { items: [], total: 0, rest: [] };
     const nowMs = now();
     const allowed = new Set(access.visibleHostIds);
     const visible = storage
@@ -226,17 +238,40 @@ export function createHostCapacity({
           } as HostCapacityEntry);
     }
 
+    const next = visible.filter(({ hostId }) => hostId > after);
     return {
       total: visible.length,
-      items: visible
-        .filter(({ hostId }) => hostId > after)
-        .slice(0, limit)
-        .map(row),
+      items: next.slice(0, limit).map(row),
+      rest: next.slice(limit),
     };
   }
 
+  /** What `isConnected` says of a host's row, without the cost of the row. */
+  function isCalling(host: ReturnType<typeof hosts>["rest"][number]): boolean {
+    if (host.status === "revoked") return false;
+    const reportedAtMs = storage.hostReportedAt(host);
+    return (
+      reportedAtMs !== undefined &&
+      isRecent(
+        now(),
+        reportedAtMs,
+        storage.feedAskedAt(host.hostId) ?? 0,
+        startedAtMs,
+      )
+    );
+  }
+
   return {
-    hosts,
+    /** What Health says of the fleet: it counts all, and lists the first. The
+     * feed asks at each wake, so only a listed host costs a whole row. */
+    summary(access: ViewerAccess) {
+      const { items, rest } = hosts(access);
+      return {
+        activeHosts:
+          items.filter(isConnected).length + rest.filter(isCalling).length,
+        hosts: items,
+      };
+    },
     page(
       { limit = 50, pageCursor }: HostCapacityRequest["payload"],
       access: ViewerAccess,

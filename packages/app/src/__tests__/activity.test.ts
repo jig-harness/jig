@@ -142,8 +142,30 @@ test("an epic counts each visible part once, by where it stands", () => {
   expect(found?.partialWaits).toBe(true);
 });
 
-test("an epic that nobody can name is left out, unless the tracker names it", () => {
-  expect(epicsOf([part(2)])).toEqual([]);
+test("an epic whose own issue closed stays while a part of it is open", () => {
+  const [gone, ...others] = epicsOf([
+    part(2),
+    closed(3, { closedAtMs: NOW - minute }),
+  ]);
+  expect(others).toEqual([]);
+  expect(gone).toMatchObject({
+    name: "Epic #1",
+    key: "#1",
+    own: undefined,
+    href: "#work/issue%3Agithub.com%3A1001%3A1",
+  });
+  expect(gone?.children.map(({ issue }) => issue.issueKey)).toEqual(["2", "3"]);
+  // Nothing of it is left to do, and nobody can say what it was.
+  expect(epicsOf([closed(3)])).toEqual([]);
+  expect(epicsOf([part(3, { state: "closed" })])).toEqual([]);
+  // A tracker's internal ID says nothing to a person, so a part speaks for it.
+  const parentIssueId = "01234567-89ab-4def-8123-456789abcdef";
+  expect(
+    epicsOf([part(4, { parentIssueId })]).map(({ name, key }) => [name, key]),
+  ).toEqual([["Parent of #4", "Parent of #4"]]);
+});
+
+test("an epic that the tracker names is called so, or by its own issue", () => {
   const named = [part(2, { epicId: "EPIC-4" }), part(3, { epicId: "EPIC-4" })];
   expect(epicsOf(named).map(({ name }) => name)).toEqual(["EPIC-4"]);
   // An equal key in another repository names something else.
@@ -626,7 +648,7 @@ test("a host's day is shown to scale, and an unknown one is never zero", () => {
 });
 
 test("nothing reported leaves the whole place out", () => {
-  const { view } = open(stateOf([part(2)], [{ ...shared }]));
+  const { view } = open(stateOf([issue(2, "Alone")], [{ ...shared }]));
   expect(view.root.hidden).toBe(true);
   view.dispose();
   // A Hub without feeds lists open work alone.

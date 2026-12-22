@@ -37,6 +37,7 @@ import { type DeclineReason, lastDecline } from "./offer-declines.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { standingUntil } from "./standing-merge.ts";
 import { itemLinks } from "./source-links.ts";
+import { type FailedRead, failedReadOf } from "./source-reads.ts";
 import type {
   SourceItemRef,
   SourceItemView,
@@ -99,6 +100,8 @@ export interface WorkItem {
   };
   readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
+  /** Only for an open pull request whose last read failed. */
+  readonly failedRead?: FailedRead;
   readonly controls: readonly ("hold" | "stop")[];
   /** Active Hub-written refusal hold (`actor='hub'`, `request_id LIKE 'refused:%'`),
    * still in force until a person releases it. */
@@ -606,26 +609,23 @@ export function workItemOperations(
     const ordered = has("ordered") ? orderOf(workId) : undefined;
     const target = ordered?.target ?? workId;
     const newest = has("attempted") ? newestAttempt(workId) : undefined;
+    const running = newest?.attempt.terminal === null;
     const judgment = pullJudgment(db, item, nowMs);
     const published = managed?.has(workId) ?? has("published");
     const repair = roundState(db, workId, nowMs);
     return {
       workId,
       item,
-      open: sourceOpen || newest?.attempt.terminal === null,
+      open: sourceOpen || running,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
+      ...(sourceOpen && item.kind === "pull" ? failedReadOf(db, item) : {}),
       ...publicationFields(workId, item, nowMs, published, managed),
       ...(repair ? { repair: repairOf(repair) } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
       ...(has("offered") || ordered
-        ? placement(
-            workId,
-            nowMs,
-            ordered !== undefined,
-            newest?.attempt.terminal === null,
-          )
+        ? placement(workId, nowMs, ordered !== undefined, running)
         : {}),
       ...controlsOf(workId, target, nowMs, records, published),
       ...refusalHoldField(workId, records),

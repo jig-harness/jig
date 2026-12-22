@@ -31,7 +31,7 @@ export function issueIdentity(ref: IssueDependencyRef): string {
 
 /** The Hub's own name for an issue, which opens it without a row. The row that
  * names a linked issue is another record. */
-const issueWorkId = (ref: IssueDependencyRef): string =>
+export const issueWorkId = (ref: IssueDependencyRef): string =>
   `issue:${ref.trackerInstanceId}:${ref.namespace}:${ref.issueId}`;
 
 /** Each issue once, whether it has a row of its own or a pull request names
