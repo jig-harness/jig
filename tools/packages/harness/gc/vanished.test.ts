@@ -21,6 +21,8 @@ import { worktreeActivity } from "../../../../packages/harness/src/gc/kinds/work
 import { whileOnDisk } from "../../../../packages/harness/src/gc/kinds/worktree-owned-proof.ts";
 import { worktreesKind } from "../../../../packages/harness/src/gc/kinds/worktrees.ts";
 import { readReceipt } from "../../../../packages/harness/src/gc/receipts.ts";
+import { SCRATCH_OWNER_FILE } from "../../../../packages/harness/src/shared/scratch-owner.ts";
+import { currentMs } from "../../../../plugin/shared/time.ts";
 import { runCollection } from "../../../../packages/harness/src/gc/runner.ts";
 import type {
   CollectionKind,
@@ -102,31 +104,57 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-const walks: [string, (root: string) => unknown][] = [
+const old = new Date("2020-01-01T00:00:00Z");
+/** Each walk over `root`, and what it makes of a deleted child: activity now, not the old times left. */
+const walks: [string, (root: string, now: number) => unknown, unknown][] = [
   [
     "scratch proof",
-    (root) => scratchProof(root, [], 7, 0, Number.MAX_SAFE_INTEGER),
+    (root, now) => scratchProof(root, [], 7, now, Number.MAX_SAFE_INTEGER),
+    {
+      ok: true,
+      value: { state: "live", reason: "scratch idle guard has not elapsed" },
+    },
   ],
   [
     "worktree idle guard",
-    (root) => worktreeActivity(root, root, Number.MAX_SAFE_INTEGER),
+    (root) => {
+      const activity = worktreeActivity(root, root, Number.MAX_SAFE_INTEGER);
+      return activity.ok
+        ? { ok: true, recent: activity.value.idleMs < 3_600_000 }
+        : activity;
+    },
+    { ok: true, recent: true },
   ],
 ];
 test.each(walks)(
-  "a child deleted during the %s's walk is skipped, and the walk completes",
-  (_name, walk) => {
+  "a child deleted during the %s's walk is skipped, and counts as activity now",
+  (_name, walk, expected) => {
     const root = base();
     const child = join(root, "child");
     mkdirSync(child);
     writeFileSync(join(child, "file"), "");
-    // The first reading enters the root; the second precedes the child's.
+    // An exited owner, so only the idle guard can keep the scope.
+    const owner = join(root, SCRATCH_OWNER_FILE);
+    writeFileSync(
+      owner,
+      JSON.stringify({
+        version: 1,
+        pid: 2_147_483_647,
+        start: "Mon Jan  1 00:00:00 2018",
+        createdAt: old.toISOString(),
+      }),
+    );
+    for (const path of [join(child, "file"), child, owner, root])
+      utimesSync(path, old, old);
+    const now = currentMs();
+    // The first reading enters the root; the second precedes its first entry's.
     const walked = atReading(
       2,
       () => rmSync(child, { recursive: true }),
-      () => walk(root),
+      () => walk(root, now),
     );
     expect(existsSync(child)).toBe(false);
-    expect(walked).toMatchObject({ ok: true });
+    expect(walked).toMatchObject(expected as object);
   },
 );
 
@@ -145,7 +173,6 @@ test("a child deleted during a registered scope's walk leaves its idle guard run
   const root = base();
   const child = join(root, "child");
   mkdirSync(child);
-  const old = new Date("2020-01-01T00:00:00Z");
   utimesSync(child, old, old);
   utimesSync(root, old, old);
   // The first two readings set the deadline and enter the root.
@@ -184,23 +211,33 @@ test("a worktree deleted after the inventory is gone, and the run exits 0", asyn
   ]);
 });
 
-test("a worktree deleted during its proof is gone, and one still there keeps the proof's error", async () => {
+test("a worktree deleted during its proof is gone, and any other error the proof throws is kept", async () => {
   const unread: Proof = { state: "unverified", reason: "git failed" };
+  const missing = async (): Promise<Proof> => {
+    throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+  };
   const failing = async (): Promise<Proof> => {
     throw new Error("unreadable");
   };
-  for (const answer of [async () => unread, failing]) {
-    const tree = base();
-    const prove = whileOnDisk(
+  const deleting = (tree: string, answer: () => Promise<Proof>) =>
+    whileOnDisk(
       () => null,
       async () => {
         rmSync(tree, { recursive: true });
         return answer();
       },
     );
-    expect(await prove({ id: tree })).toMatchObject({ state: "gone" });
+  for (const answer of [async () => unread, missing]) {
+    const tree = base();
+    expect(await deleting(tree, answer)({ id: tree })).toMatchObject({
+      state: "gone",
+    });
   }
+  const tree = base();
+  await expect(deleting(tree, failing)({ id: tree })).rejects.toThrow(
+    "unreadable",
+  );
   await expect(
-    whileOnDisk(() => null, failing)({ id: base() }),
-  ).rejects.toThrow("unreadable");
+    whileOnDisk(() => null, missing)({ id: base() }),
+  ).rejects.toThrow("no such file");
 });

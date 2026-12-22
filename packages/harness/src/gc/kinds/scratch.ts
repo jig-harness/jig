@@ -195,6 +195,19 @@ export function scratchProof(
     currentMs() > deadline
       ? failed("timed-out", "Scratch scan exceeded its deadline")
       : null;
+  // An entry deleted during the walk is skipped, and is activity now.
+  const visit = (path: string, entry: Dirent): ScanFailure | null => {
+    const child = join(path, entry.name);
+    const changed = unlessVanished(() => lstatSync(child).mtimeMs);
+    seen(changed);
+    if (changed === null) return null;
+    if (entry.name !== SCRATCH_OWNER_FILE)
+      return entry.isDirectory() ? walk(child) : null;
+    if (!entry.isFile())
+      return failed("unreadable-owner", `Unreadable owner record: ${child}`);
+    inspectOwner(path);
+    return null;
+  };
   const walk = (path: string): ScanFailure | null => {
     const entering = late();
     if (entering) return entering;
@@ -204,23 +217,8 @@ export function scratchProof(
     }));
     seen(opened?.changed ?? null);
     for (const entry of opened?.entries ?? []) {
-      const passed = late();
-      if (passed) return passed;
-      const child = join(path, entry.name);
-      const changed = unlessVanished(() => lstatSync(child).mtimeMs);
-      seen(changed);
-      if (changed === null) continue;
-      if (entry.name === SCRATCH_OWNER_FILE) {
-        if (!entry.isFile())
-          return failed(
-            "unreadable-owner",
-            `Unreadable owner record: ${child}`,
-          );
-        inspectOwner(path);
-      } else if (entry.isDirectory()) {
-        const nested = walk(child);
-        if (nested) return nested;
-      }
+      const failure = late() ?? visit(path, entry);
+      if (failure) return failure;
     }
     return null;
   };

@@ -29,6 +29,36 @@ export function recordFixtureFailure(failure: Failure): string {
   return failure.reason;
 }
 
+const lateScan = () =>
+  failed("timed-out", "Scratch idle scan exceeded its deadline");
+/**
+ * When `directory` or an entry of it last changed, queuing its subdirectories
+ * on `directories`. A path deleted during the walk is skipped, and is
+ * activity now.
+ */
+function newestInDirectory(
+  directory: string,
+  directories: string[],
+  deadline: number,
+): Outcome<number> {
+  const stat = unlessVanished(() => lstatSync(directory));
+  if (stat === null) return ok(currentMs());
+  if (!stat.isDirectory()) return ok(stat.mtimeMs);
+  const entries = unlessVanished(() =>
+    readdirSync(directory, { withFileTypes: true }),
+  );
+  if (entries === null) return ok(currentMs());
+  let newest = stat.mtimeMs;
+  for (const entry of entries) {
+    if (currentMs() > deadline) return lateScan();
+    const path = join(directory, entry.name);
+    const changed = unlessVanished(() => lstatSync(path).mtimeMs);
+    newest = Math.max(newest, changed ?? currentMs());
+    if (entry.isDirectory()) directories.push(path);
+  }
+  return ok(newest);
+}
+
 /** Walk without following links, bounded even for a very large leaked scope. */
 function newestEntry(
   root: string,
@@ -43,31 +73,10 @@ function newestEntry(
       const directories = [root];
       let newest = createdAt;
       for (const directory of directories) {
-        if (currentMs() > deadline)
-          return failed("timed-out", "Scratch idle scan exceeded its deadline");
-        const stat = unlessVanished(() => lstatSync(directory));
-        // An entry deleted during the walk is skipped, and is activity now.
-        if (stat === null) {
-          newest = currentMs();
-          continue;
-        }
-        newest = Math.max(newest, stat.mtimeMs);
-        if (!stat.isDirectory()) continue;
-        const entries = unlessVanished(() =>
-          readdirSync(directory, { withFileTypes: true }),
-        );
-        if (entries === null) newest = currentMs();
-        for (const entry of entries ?? []) {
-          if (currentMs() > deadline)
-            return failed(
-              "timed-out",
-              "Scratch idle scan exceeded its deadline",
-            );
-          const path = join(directory, entry.name);
-          const changed = unlessVanished(() => lstatSync(path).mtimeMs);
-          newest = Math.max(newest, changed ?? currentMs());
-          if (entry.isDirectory()) directories.push(path);
-        }
+        if (currentMs() > deadline) return lateScan();
+        const changed = newestInDirectory(directory, directories, deadline);
+        if (!changed.ok) return changed;
+        newest = Math.max(newest, changed.value);
       }
       return ok(newest);
     },
