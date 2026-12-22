@@ -325,14 +325,13 @@ function refusalHoldEntry(
   if (!hold) return undefined;
   if (!work.open && work.settled?.settlement.outcome !== "merged")
     return undefined;
-  const inboxId = inboxSubjectId("refused", `${work.workId}:${hold.requestId}`);
   return {
     rank: 2,
     item: {
-      inboxId,
+      inboxId: hold.requestId,
       workId: work.workId,
       repoId,
-      occurrenceId: inboxId,
+      occurrenceId: hold.requestId,
       category: "budget-exhausted",
       summary: clipSummary(
         `Publication refused — ${hold.reason} (${itemName(work)})`,

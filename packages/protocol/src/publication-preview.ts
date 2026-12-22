@@ -178,9 +178,11 @@ export function publicationRefusalCode(
   summary: string | undefined,
 ): PublicationRefusalCode | undefined {
   if (!summary) return undefined;
-  for (const raw of summary.split("\n")) {
-    const line = raw.trim();
-    if (!line) continue;
+  const lines = summary
+    .split("\n")
+    .map((raw) => raw.trim())
+    .filter((line) => line.length > 0);
+  for (const line of lines) {
     const bare = stripPeriod(line);
     for (const [code, message] of REFUSAL_ENTRIES) {
       if (
@@ -190,6 +192,9 @@ export function publicationRefusalCode(
       )
         return code;
     }
+  }
+  for (const line of lines) {
+    const bare = stripPeriod(line);
     for (const [code, pattern] of LEGACY_REFUSAL_PATTERNS) {
       if (pattern.test(bare)) return code;
     }

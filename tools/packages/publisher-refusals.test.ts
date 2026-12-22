@@ -121,14 +121,15 @@ function matchesTarget(
     return directNames.has(callee.name);
   if (
     callee.type === "MemberExpression" &&
-    !callee.computed &&
     isNode(callee.object) &&
     callee.object.type === "Identifier" &&
     typeof callee.object.name === "string" &&
     namespaces.has(callee.object.name) &&
-    isNode(callee.property) &&
-    callee.property.type === "Identifier" &&
-    callee.property.name === memberName
+    (callee.computed
+      ? stringLiteral(callee.property) === memberName
+      : isNode(callee.property) &&
+        callee.property.type === "Identifier" &&
+        callee.property.name === memberName)
   )
     return true;
   return false;
@@ -309,9 +310,9 @@ test("the refusal scanner catches a new literal refusal (including aliased impor
   expect(
     scanPublisherRefusals(
       "synthetic.ts",
-      'import * as prob from "./problem.ts";\nthrow new prob.PublicationProblem("person", "Namespace literal");\nthrow prob.person("Namespace helper");',
+      'import * as prob from "./problem.ts";\nthrow new prob.PublicationProblem("person", "Namespace literal");\nthrow prob.person("Namespace helper");\nthrow new prob["PublicationProblem"]("person", "Computed namespace literal");\nthrow prob["person"]("Computed namespace helper");',
     ),
-  ).toHaveLength(2);
+  ).toHaveLength(4);
   expect(
     scanPublisherRefusals("synthetic.ts", 'throw person("base-changed");'),
   ).toEqual([]);
@@ -411,4 +412,10 @@ test("publicationRefusalCode maps older-host parameterized messages to catalog k
   for (const [message, expected] of legacy) {
     expect(publicationRefusalCode(message)).toBe(expected);
   }
+  // Exact catalog entries on any line take precedence over unanchored legacy patterns on earlier lines.
+  expect(
+    publicationRefusalCode(
+      `Comment was refused: unavailable\n${publicationRefusals["branch-absent"]}`,
+    ),
+  ).toBe("branch-absent");
 });

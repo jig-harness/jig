@@ -12,10 +12,10 @@ import { REPO, writesFixture } from "./personal-fixtures.ts";
 useDocument();
 
 const refusedItem: ViewerInboxItem = {
-  inboxId: "refused:issue:github.com:1:12:refused:op-1",
+  inboxId: "refused:op-1",
   workId: "issue:github.com:1:12",
   repoId: REPO,
-  occurrenceId: "refused:issue:github.com:1:12:refused:op-1",
+  occurrenceId: "refused:op-1",
   category: "budget-exhausted",
   summary:
     "Publication refused — The protected files changed after the proposal was prepared. (#12 · Update hooks)",
@@ -198,6 +198,15 @@ test("Release confirmation distinguishes exhausted and available PR repair round
       reason: "On hold. The follow-up failed too often.",
     }),
   ).toContain("Automatic follow-ups are exhausted");
+
+  expect(
+    promptFor({
+      ...heldAvailableRow,
+      state: "merged",
+      prNumber: 42,
+      reason: "On hold. Its follow-up is done.",
+    }),
+  ).toContain("follow-up is already done");
 
   expect(
     promptFor({

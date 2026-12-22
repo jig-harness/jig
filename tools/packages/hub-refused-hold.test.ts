@@ -217,12 +217,14 @@ test("unknown refusal text from an older host still stores attempt, shows in Wor
   expect(row?.reason).toContain("refused to publish");
   expect(row?.reason).toContain("No attempts remain.");
 
-  // Appears in Inbox under budget-exhausted with refused: prefix and plain reason.
+  // Appears in Inbox under budget-exhausted with the hold's own request_id as inboxId/occurrenceId.
   const inboxItem = snap.inbox.find(
     (item): item is ViewerInboxItem =>
       item.workId === ISSUE && item.inboxId.startsWith("refused:"),
   );
   expect(inboxItem).toBeDefined();
+  expect(inboxItem?.inboxId).toBe(controls[0]?.request_id);
+  expect(inboxItem?.occurrenceId).toBe(controls[0]?.request_id);
   expect(inboxItem?.category).toBe("budget-exhausted");
   expect(inboxItem?.summary).toContain("refused");
 
