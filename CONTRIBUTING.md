@@ -521,6 +521,17 @@ Use `bun run gates --fast` during iteration and `bun run gates --full` to
 bypass automatic selection. Explicit CI parts, test paths and shards keep
 their existing scope.
 
+The fast checks (`--fast`, a docs-only run and a dispatched run) lint only
+the changed paths, chosen as above, and name each one Biome did not lint
+(removed, not a regular file, or excluded by `biome.json`); the rest of the
+tree is left to CI, whose checks leg lints the whole tree on every pull
+request and every push. A changed Biome setting, `.grit` plugin, ignore file,
+`tsconfig*.json`, `package.json`, lockfile or `mise.toml`, or a base that
+cannot be read, lints the whole tree instead (`scripts/gates-lint.ts`). Biome
+lints on at most two threads, and a local whole-tree lint holds a share of the
+shared `heavy` lock: on a busy machine it waits up to `LOCK_TIMEOUT` (60
+seconds by default), then exits 3 and the lint stage fails.
+
 Locally, `JIG_GATES_SKIP_SEPARATE_SUITES=1 bun run gates` leaves out the long
 drive-pr suite and the website's tests, which CI runs in the drive-pr job and
 in the gate-set job's website steps (its checks leg); run
@@ -782,8 +793,8 @@ the source-size counter active at zero so that any excess line fails.
 formats its staged files and re-stages them, regenerates the
 [Jig Protocol](GLOSSARY.md)'s chapters and stages them when a staged file is
 among their sources, and a push runs
-`bun scripts/gates.ts --fast` (format, lint, types and the repository checks,
-in seconds). Install them once per clone with
+`bun scripts/gates.ts --fast` (format, lint of the changed files, types and
+the repository checks, in seconds). Install them once per clone with
 `mise install && lefthook install`; every worktree of the clone shares them.
 `--no-verify` skips them, for a work-in-progress commit or push or a broken
 hook, never to get past a check you have not read: CI runs every gate again,
