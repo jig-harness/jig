@@ -27,7 +27,13 @@ import {
   old,
   operator,
 } from "./rolling-upgrade/hub-fixture.ts";
-import { ask, browser, frame, terms } from "./hub-viewer-requests.ts";
+import {
+  ask,
+  browser,
+  frame,
+  holdNamed,
+  terms,
+} from "./hub-viewer-requests.ts";
 import { ISSUE, openWork, PULL, storeWork } from "./hub-work-fixture.ts";
 import {
   HEAD,
@@ -597,6 +603,7 @@ test("a hold the Hub records ends the wish, and lifting it does not revive it", 
         workId: release.workId,
         idempotencyKey: "release-1",
         expectedEvidenceRevision: release.evidenceRevision,
+        holdId: holdNamed("hold-1"),
       }),
     ),
   ).toMatchObject({ status: 200 });

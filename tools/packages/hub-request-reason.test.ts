@@ -14,6 +14,7 @@ import {
 } from "../../packages/hub/src/storage/index.ts";
 import { initial } from "../design/hub-storage-recovery-fixture.ts";
 import { openFixture, send, tokens, tool } from "./hub-viewer-fixture.ts";
+import { holdNamed } from "./hub-viewer-requests.ts";
 
 type Fixture = Awaited<ReturnType<typeof openFixture>>;
 type Verb = "retry" | "hold" | "release" | "stop";
@@ -26,15 +27,31 @@ function request(verb: Verb, reason?: string, key = `${verb}-1`) {
     ...(verb === "stop"
       ? { scope: "drive" }
       : { expectedEvidenceRevision: 42 }),
+    ...(verb === "retry" ? { attempt: 1 } : {}),
     workId: "work-7",
     idempotencyKey: key,
     ...(reason === undefined ? {} : { reason }),
   };
 }
 
+/** The hold or stop that a release in these tests lifts. */
+function named(fx: Fixture, verb: Verb) {
+  if (verb !== "release") return {};
+  const control = fx.db
+    .query<{ request_id: string }, []>(
+      `SELECT request_id FROM control_request WHERE disposition IS NULL
+        AND action IN ('hold','stop') LIMIT 1`,
+    )
+    .get();
+  return { holdId: holdNamed(control?.request_id ?? "none") };
+}
+
 /** Send one request through the feed and return its ID. */
 async function ask(fx: Fixture, verb: Verb, reason?: string) {
-  const sent = await send(fx.handler(), verb, request(verb, reason));
+  const sent = await send(fx.handler(), verb, {
+    ...request(verb, reason),
+    ...named(fx, verb),
+  });
   expect(sent.status).toBe(200);
   return sent.body.payload.requestId;
 }
@@ -302,7 +319,10 @@ test.each([
         );
         expect(refused.text).not.toContain("🦊");
         expect(fx.entries).toHaveLength(entries);
-        const accepted = await call(fx, verb, request(verb, longest));
+        const accepted = await call(fx, verb, {
+          ...request(verb, longest),
+          ...named(fx, verb),
+        });
         expect(accepted.status).toBe(200);
         expect(fx.entries).toHaveLength(entries + 1);
       }

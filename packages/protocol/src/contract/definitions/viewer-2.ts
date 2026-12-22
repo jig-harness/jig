@@ -254,6 +254,7 @@ export const viewerPart2 = {
           expectedInboxId: Type.Optional(
             Type.Ref("common.schema.json#/$defs/subjectId"),
           ),
+          attempt: Type.Optional(Type.Ref("common.schema.json#/$defs/posSeq")),
           reason: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
         },
         { additionalProperties: false },

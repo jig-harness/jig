@@ -257,15 +257,18 @@ function timesOf(
   };
 }
 
-/** What a release of a held row can lift: nothing when only a label or a
+/** What a request about the row can name: its newest attempt, and what a
+ * release of a held row can lift, which is nothing when only a label or a
  * control of related work holds it. */
-const holdsOf = (
-  { holds = [] }: WorkItem,
+const namesOf = (
+  { attempt, holds = [] }: WorkItem,
   blockers: NonNullable<Row["blockerKinds"]>,
-): Partial<Row> =>
-  blockers.includes("hold") || blockers.includes("stopped")
+): Partial<Row> => ({
+  ...(attempt ? { attempt: attempt.number } : {}),
+  ...(blockers.includes("hold") || blockers.includes("stopped")
     ? { holds: [...holds] }
-    : {};
+    : {}),
+});
 
 function runFactsOf(
   { attempt, repairRounds }: WorkItem,
@@ -357,7 +360,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...(reason ? { reason } : {}),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),
-      ...holdsOf(work, blockerKinds),
+      ...namesOf(work, blockerKinds),
       // Null says that nobody has taken it. A host the viewer may not see is
       // left out instead.
       ...(attempt ? {} : { hostId: null }),

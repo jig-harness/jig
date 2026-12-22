@@ -33,7 +33,7 @@ import {
   replayIdentity,
   saveReplay,
 } from "./replay.ts";
-import { publicationInboxId } from "./work-id.ts";
+import { publicationOccurrence } from "./work-id.ts";
 import { blockingControls } from "./work.ts";
 
 type Intent = PublicationDecideRequest["payload"];
@@ -72,10 +72,31 @@ interface DecisionInput {
   readonly verify: () => boolean;
 }
 
-/** Whether a decision names this proposal's Inbox item, or none. */
-const answers = (approvalId: string, { expectedOccurrenceId }: Intent) =>
-  expectedOccurrenceId === undefined ||
-  expectedOccurrenceId === publicationInboxId(approvalId);
+type Proposal = NonNullable<ReturnType<typeof proposalRecord>>;
+
+const occurrenceOf = (
+  approvalId: string,
+  attempt: number,
+  { publicationPreview, decision }: Proposal,
+): string =>
+  publicationOccurrence({
+    approvalId,
+    attempt,
+    digest: publicationPreview?.digest,
+    decisionId: decision?.id,
+  });
+
+/** The approval that a decision answers. Undefined when it names another
+ * result, or this one before somebody else decided. */
+function answered(proposal: Proposal, intent: Intent): string | undefined {
+  const { approvalId } = proposal;
+  const { expectedOccurrenceId, attempt } = intent;
+  return approvalId !== undefined &&
+    (expectedOccurrenceId === undefined ||
+      expectedOccurrenceId === occurrenceOf(approvalId, attempt, proposal))
+    ? approvalId
+    : undefined;
+}
 
 function currentProposal(tx: Queries, input: DecisionInput) {
   const {
@@ -92,10 +113,11 @@ function currentProposal(tx: Queries, input: DecisionInput) {
     held.terminal !== null ||
     Number(held.generation) !== generation ||
     preview?.digest !== digest ||
-    !proposal?.approvalId ||
-    !answers(proposal.approvalId, input.intent)
+    !proposal
   )
     return conflict("stale-revision");
+  const approvalId = answered(proposal, input.intent);
+  if (!approvalId) return conflict("stale-revision");
   if (publicationStarted(tx, workId, attempt))
     return conflict("already-consumed");
   if (
@@ -114,7 +136,7 @@ function currentProposal(tx: Queries, input: DecisionInput) {
     held,
     proposal,
     preview,
-    approvalId: proposal.approvalId,
+    approvalId,
   } as const;
 }
 
@@ -337,7 +359,11 @@ export function publicationDecisionOperations(
             ? {
                 preview,
                 attempt,
-                occurrenceId: publicationInboxId(proposal.approvalId),
+                occurrenceId: occurrenceOf(
+                  proposal.approvalId,
+                  attempt,
+                  proposal,
+                ),
               }
             : {}),
           ...comparison,

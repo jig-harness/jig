@@ -38,6 +38,7 @@ const onWork = (kind: "work.retry" | "work.release") => ({
   workId: "work-7",
   expectedEvidenceRevision: 42,
 });
+const retry = { ...onWork("work.retry"), attempt: 1 } as const;
 const hold = {
   ...onWork("work.retry"),
   kind: "work.hold",
@@ -226,10 +227,23 @@ test("a press gets the refusals of a viewer command and the same limits on its e
       await press("alice", "elsewhere", { ...stop, workId: "work-order" }),
     ).toMatchObject({ code: "not-found" });
     expect(fx.entries).toHaveLength(3);
-    // A press names no hold, so it lifts one only when it is the last.
-    expect(
-      await press("alice", "several", onWork("work.release")),
-    ).toMatchObject({ code: "work-stopped" });
+    // A press that names no hold lifts none, and its reply lists them.
+    const listed = await press("alice", "several", onWork("work.release"));
+    expect(listed.code).toBe("work-stopped");
+    expect(listed.reply).toContain("3 holds or stops are in force");
+    const names = [
+      ...listed.reply.matchAll(
+        /• (hold:[0-9a-f]{12}) is a (hold|stop) by a person, since 2027-01-15T08:00Z/g,
+      ),
+    ].map(([, name]) => name as string);
+    expect(names).toHaveLength(3);
+    expect(listed.reply).toContain(
+      "/jig release sample/widgets work-7 42 &lt;name&gt;",
+    );
+    // A redelivery of the same press lists them again and lifts nothing.
+    expect(await press("alice", "several", onWork("work.release"))).toEqual(
+      listed,
+    );
     const holds = fx.db
       .query<{ holdId: string }, []>(
         "SELECT request_id AS holdId FROM control_request WHERE action IN ('hold','stop')",
@@ -246,9 +260,24 @@ test("a press gets the refusals of a viewer command and the same limits on its e
           })
         ).status,
       ).toBe(200);
-    const released = await press("alice", "free", onWork("work.release"));
+    // Also the last one is lifted by its name alone.
+    const last = await press("alice", "last", onWork("work.release"));
+    expect(last.reply).toContain("1 hold or stop is in force");
+    const [name = ""] = names.filter((one) => last.reply.includes(one));
+    const release = { ...onWork("work.release"), holdId: name };
+    const released = await press("alice", "free", release);
     expect(released.reply).toContain("may not start at once");
-    const retried = await press("alice", "again", onWork("work.retry"));
+    // Slack delivers the press again after the hold is gone.
+    expect(await press("alice", "free", release)).toEqual(released);
+    expect(await press("alice", "gone", release)).toMatchObject({
+      code: "stale-revision",
+    });
+    const unnamed = await press("alice", "unnamed", onWork("work.retry"));
+    expect(unnamed).toMatchObject({ code: "invalid-request" });
+    expect(unnamed.reply).toContain(
+      "/jig retry sample/widgets work-7 42 attempt:",
+    );
+    const retried = await press("alice", "again", retry);
     expect(retried.reply).toContain("may not start at once");
     expect(fx.entries).toHaveLength(7);
   } finally {

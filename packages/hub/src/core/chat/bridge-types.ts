@@ -41,6 +41,8 @@ export type SlackWorkAction =
       readonly repoId: string;
       readonly workId: string;
       readonly expectedEvidenceRevision: number;
+      /** The attempt that ended. A retry that names none starts nothing. */
+      readonly attempt?: number;
       readonly reason?: string;
     }
   | {
@@ -56,6 +58,9 @@ export type SlackWorkAction =
       readonly repoId: string;
       readonly workId: string;
       readonly expectedEvidenceRevision: number;
+      /** The hold by its name or its short name. A release that names none
+       * lifts nothing, and its reply lists what there is to name. */
+      readonly holdId?: string;
       readonly reason?: string;
     }
   | {

@@ -133,10 +133,31 @@ export function retrySlotObstacle(tx: Queries, workId: string) {
     : undefined;
 }
 
+/** The attempt that a retry names: by its number, or by its Inbox item. */
+interface NamedAttempt {
+  readonly expectedInboxId?: unknown;
+  readonly attempt?: unknown;
+}
+
+/** Why a retry is not about the newest attempt. */
+function unshownAttempt(
+  workId: string,
+  newest: number,
+  { expectedInboxId, attempt }: NamedAttempt,
+) {
+  if (expectedInboxId === undefined && attempt === undefined)
+    return refuse("attempt-unnamed");
+  const inbox = expectedInboxId ?? retryInboxId(workId, newest);
+  return inbox === retryInboxId(workId, newest) &&
+    (attempt ?? newest) === newest
+    ? undefined
+    : refuse("stale-revision");
+}
+
 export function grantRetrySlot(
   tx: Queries,
   workId: string,
-  expectedInboxId?: string,
+  named: NamedAttempt,
 ) {
   const attempt = first<{
     attempt_no: bigint;
@@ -157,11 +178,8 @@ export function grantRetrySlot(
   if (isPull && attempt?.isFollowup !== 1n) return refuse("attempts-exhausted");
   if (!attempt) return refuse("retry-no-attempt");
   const number = storedInteger(attempt.attempt_no, "attempt number", 1);
-  if (
-    expectedInboxId !== undefined &&
-    expectedInboxId !== retryInboxId(workId, number)
-  )
-    return refuse("stale-revision");
+  const unshown = unshownAttempt(workId, number, named);
+  if (unshown) return unshown;
   if (attempt.terminal === null) return refuse("already-claimed");
   // A merge is followed up once.
   if (isPull && attempt.terminal === "completed")

@@ -154,11 +154,29 @@ test("the harness sends a versioned operator request and distinguishes its recei
     expectedEvidenceRevision: 42,
     idempotencyKey: "retry-work-7",
   };
+  const row = {
+    workId: "work-7",
+    repoId: "sample/widgets",
+    state: "blocked",
+    evidenceRevision: 42,
+    updatedAtMs: now,
+    blockerKinds: ["hold"],
+    attempt: 3,
+    holds: [
+      { holdId: "hold:1f", kind: "hold", placedBy: "viewer", placedAtMs: now },
+    ],
+  };
+  const sent: string[] = [];
   const server = fixture((path, payload, id) => {
+    if (path.endsWith("/show"))
+      return Response.json(
+        frame("work.show", { ...scope, row, activeAttempt: null }, id),
+      );
+    sent.push(path);
     expect([path, payload]).toEqual(
       path.endsWith("/release")
         ? ["/feed/requests/release", { ...request, holdId: "hold-1" }]
-        : ["/feed/requests/retry", request],
+        : ["/feed/requests/retry", { ...request, attempt: 3 }],
     );
     return Response.json(
       frame(
@@ -186,8 +204,42 @@ test("the harness sends a versioned operator request and distinguishes its recei
       "--key",
       "retry-work-7",
     ];
+    // A command that names nothing is not sent. It says what there is to name.
+    const unnamed = await jig(
+      server.url,
+      ["work", "release", ...args.slice(2)],
+      5,
+      "an unnamed release",
+    );
+    expect(unnamed.stderr).toContain("1 hold or stop is in force");
+    expect(unnamed.stderr).toContain("--hold hold:1f  a hold by a person");
+    const which = await jig(server.url, args, 2, "an unnamed retry");
+    expect(which.stderr).toContain("The newest attempt is 3");
+    const stops = await jig(
+      server.url,
+      [
+        "work",
+        "stop",
+        "work-7",
+        "--scope",
+        "attempt",
+        "--key",
+        "k",
+        "--reason",
+        "r",
+      ],
+      2,
+      "the stop of an unnamed attempt",
+    );
+    expect(stops.stderr).toContain("--attempt");
+    expect(sent).toEqual([]);
     for (const format of ["--json", "--jsonl"]) {
-      const { stdout } = await jig(server.url, [...args, format], 0, format);
+      const { stdout } = await jig(
+        server.url,
+        [...args, "--attempt", "3", format],
+        0,
+        format,
+      );
       expect(stdout.trim().split("\n")).toHaveLength(1);
       expect(JSON.parse(stdout)).toMatchObject({
         kind: "request.recorded",

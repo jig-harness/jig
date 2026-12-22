@@ -11,6 +11,7 @@ import {
 } from "../sqlite-chat-links.ts";
 import { createSqliteDeliveryStore } from "../sqlite-delivery-store.ts";
 import {
+  parseSlashCommandAction,
   parseSocketModeEnvelope,
   startSlackSocketModeClient,
 } from "../slack-socket-mode.ts";
@@ -233,6 +234,8 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
           repoId: "sample/widgets",
           evidenceRevision: 5,
           activeAttempt: 1,
+          newestAttempt: 1,
+          holds: [],
           held: false,
           humanStopped: false,
         },
@@ -299,6 +302,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
         repoId: "sample/widgets",
         workId: "work-9",
         expectedEvidenceRevision: 5,
+        attempt: 1,
         reason: "Retry from Slack",
       });
 
@@ -385,6 +389,52 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
     }
   });
 
+  test("a slash command tells the name of a hold or an attempt from its reason", () => {
+    const on = { repoId: "sample/widgets", workId: "work-9" };
+    const at = { ...on, expectedEvidenceRevision: 5 };
+    const cases: readonly (readonly [string, object | null])[] = [
+      ["release sample/widgets work-9 5", { ...at, kind: "work.release" }],
+      [
+        "release sample/widgets work-9 5 freeze is over",
+        { ...at, kind: "work.release", reason: "freeze is over" },
+      ],
+      [
+        "release sample/widgets work-9 5 hold:3f9a1c0b77de freeze is over",
+        {
+          ...at,
+          kind: "work.release",
+          holdId: "hold:3f9a1c0b77de",
+          reason: "freeze is over",
+        },
+      ],
+      [
+        "retry sample/widgets work-9 5 3 times failed",
+        { ...at, kind: "work.retry", reason: "3 times failed" },
+      ],
+      [
+        "retry sample/widgets work-9 5 attempt:3 again",
+        { ...at, kind: "work.retry", attempt: 3, reason: "again" },
+      ],
+      [
+        "stop sample/widgets work-9 attempt:3 wrong branch",
+        {
+          ...on,
+          kind: "work.stop",
+          scope: "attempt",
+          attempt: 3,
+          reason: "wrong branch",
+        },
+      ],
+      [
+        "stop sample/widgets work-9 attempt wrong branch",
+        { ...on, kind: "work.stop", scope: "attempt", reason: "wrong branch" },
+      ],
+      ["stop sample/widgets work-9 attempt:3", null],
+    ];
+    for (const [text, action] of cases)
+      expect(parseSlashCommandAction(text)).toEqual(action as never);
+  });
+
   test("pins response_url against arbitrary HTTPS SSRF and enforces /jig slash command validation", async () => {
     const forbiddenSlash = parseSocketModeEnvelope({
       envelope_id: "env-other-cmd",
@@ -466,6 +516,8 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
             repoId: "sample/widgets",
             evidenceRevision: 5,
             activeAttempt: null,
+            newestAttempt: 1,
+            holds: [],
             held: false,
             humanStopped: false,
           },

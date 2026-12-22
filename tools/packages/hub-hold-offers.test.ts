@@ -450,7 +450,7 @@ test("work.dispatch, work.retry, and invalid .config/jig.yaml hold configs fail 
         repoId: REPO,
         key: "retry-ops-hold",
         payloadDigest: `sha256:${"1".repeat(64)}`,
-        arguments: {},
+        arguments: { attempt: 1 },
         reason: null,
         outcome: { ok: true },
       });

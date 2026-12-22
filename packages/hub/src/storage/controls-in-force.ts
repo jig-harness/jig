@@ -5,7 +5,7 @@ import { type Queries, refuse } from "./connection.ts";
 import { opensPull } from "./publication.ts";
 import { takeoverOfWork } from "./pull-takeover.ts";
 import { canonicalJson } from "./records.ts";
-import { holdIdOf, sourceItemOf } from "./work-id.ts";
+import { holdIdOf, shortHoldIdOf, sourceItemOf } from "./work-id.ts";
 
 /** Matches a hold or stop still in force. A stop stays until a person releases
  * it. A hold also ends once the Hub clock reaches its deadline; without a
@@ -53,6 +53,11 @@ export interface WorkHold {
   readonly untilAtMs?: number;
 }
 
+/** A hold with the short name that a person can type. */
+export interface ReleasableHold extends WorkHold {
+  readonly shortId: string;
+}
+
 const HOLDS_SHOWN = 20;
 
 /** The controls that a release of this work can lift: those aimed at it, and
@@ -79,25 +84,35 @@ function placedBy(actor: string, body: string): WorkHold["placedBy"] {
   return body === "{}" ? "administrator" : "viewer";
 }
 
-export function workHolds(
+/** Every hold and stop that a release of this work can name. */
+export const releasableHolds = (
   tx: Queries,
   workId: string,
   nowMs: number,
-): readonly WorkHold[] {
-  return controlsAimedAt(tx, workId, nowMs)
-    .slice(0, HOLDS_SHOWN)
-    .map(({ request_id, action, actor, arguments: body, placed, until }) => ({
+): readonly ReleasableHold[] =>
+  controlsAimedAt(tx, workId, nowMs).map(
+    ({ request_id, action, actor, arguments: body, placed, until }) => ({
       holdId: holdIdOf(request_id, actor),
+      shortId: shortHoldIdOf(request_id),
       kind: action,
       placedBy: placedBy(actor, body),
       ...(placed === null ? {} : { placedAtMs: placed }),
       ...(until === null || action === "stop" ? {} : { untilAtMs: until }),
-    }));
-}
+    }),
+  );
 
-/** Lift the one hold or stop that a release names. A release from a client that
- * cannot name one lifts the only one in force, and none when there are several,
- * so nobody lifts a hold that they were not shown. */
+export const workHolds = (
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+): readonly WorkHold[] =>
+  releasableHolds(tx, workId, nowMs)
+    .slice(0, HOLDS_SHOWN)
+    .map(({ shortId: _typed, ...hold }) => hold);
+
+/** Lift the one hold or stop that a release names. A release that names none
+ * lifts none, also when there is only one: it may have been placed after the
+ * person last looked. */
 export function liftHold(
   tx: Queries,
   workId: string,
@@ -105,15 +120,13 @@ export function liftHold(
   request: { readonly arguments: Readonly<Record<string, unknown>> },
 ) {
   const { holdId } = request.arguments;
-  const aimed = controlsAimedAt(tx, workId, nowMs);
-  if (holdId === undefined && aimed.length > 1) return refuse("several-holds");
-  const lifted =
-    holdId === undefined
-      ? aimed[0]
-      : aimed.find(
-          ({ request_id, actor }) => holdIdOf(request_id, actor) === holdId,
-        );
-  if (!lifted) return holdId === undefined ? undefined : refuse("hold-ended");
+  if (holdId === undefined) return refuse("hold-unnamed");
+  const [lifted, ...others] = controlsAimedAt(tx, workId, nowMs).filter(
+    ({ request_id, actor }) =>
+      holdIdOf(request_id, actor) === holdId ||
+      shortHoldIdOf(request_id) === holdId,
+  );
+  if (!lifted || others.length) return refuse("hold-ended");
   // An administrator's control keeps its empty body. The empty prefix keeps
   // the JSON function's subtype out of the row capture.
   tx.run(sql`UPDATE control_request SET disposition='superseded',revision=revision+1,

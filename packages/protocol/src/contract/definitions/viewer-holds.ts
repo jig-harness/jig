@@ -11,8 +11,13 @@ export const namedHolds = {
   ),
 };
 
-/** The parts of a Work row that are declared beside it. */
-export const viewerRowParts = { ...viewerRowRounds, ...namedHolds };
+/** The parts of a Work row that are declared beside it. A retry and the stop of
+ * an attempt name the newest `attempt` that the row shows. */
+export const viewerRowParts = {
+  ...viewerRowRounds,
+  ...namedHolds,
+  attempt: Type.Optional(Type.Ref("common.schema.json#/$defs/posSeq")),
+};
 
 export const viewerHoldParts = {
   workHold: Type.Object(

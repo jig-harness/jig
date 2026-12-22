@@ -18,7 +18,7 @@ import {
 import { comparisonEnd } from "./pull-readiness.ts";
 import type { SourceItemView } from "./source-model.ts";
 import { standingEnd, standingStatus } from "./standing-merge.ts";
-import { mergeReadyInboxId, workIdOf } from "./work-id.ts";
+import { mergeReadyOccurrence, workIdOf } from "./work-id.ts";
 import { workItemOperations, type WorkItem } from "./work-items.ts";
 
 export interface MergeRepository {
@@ -433,7 +433,7 @@ export function describeMergePull(
     ...(full ? fullMergeDetails(target, scope) : {}),
     ...(queue ? { baseQueue: queue } : {}),
     workId: work.workId,
-    occurrenceId: mergeReadyInboxId(pull.workId, item),
+    occurrenceId: mergeReadyOccurrence(pull.workId, item),
     evidenceRevision,
     ...(approval ? { baseRef: approval.baseRef } : {}),
     ...(title ? { title } : {}),

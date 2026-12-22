@@ -83,11 +83,10 @@ function failure(code: StorageRefusal): ViewerFailure {
         "stale-revision",
         "This hold or stop is not in force any more. Read the work again.",
       );
-    case "several-holds":
-      return refuse(
-        "work-stopped",
-        "Several holds or stops are in force. Choose the one to release.",
-      );
+    case "hold-unnamed":
+      return refuse("work-stopped", "This release names no hold.");
+    case "attempt-unnamed":
+      return refuse("invalid-request", "This retry names no attempt.");
     case "work-held":
       return refuse("work-stopped", "The work is held or stopped.");
     case "busy":
@@ -183,6 +182,8 @@ export function createRecoveredViewerWorkStore(
                   repoId,
                   evidenceRevision: state.evidenceRevision,
                   activeAttempt: state.activeAttempt,
+                  newestAttempt: state.newestAttempt,
+                  holds: state.holds,
                   held: state.held,
                   humanStopped: state.stopped,
                 });

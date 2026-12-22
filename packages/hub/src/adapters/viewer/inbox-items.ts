@@ -10,7 +10,9 @@ import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
 import {
   inboxSubjectId,
   mergeReadyInboxId,
+  mergeReadyOccurrence,
   publicationInboxId,
+  publicationOccurrence,
   retryInboxId,
 } from "../../storage/work-id.ts";
 import { awaitsApproval, isFollowup, isPublished } from "./attempt-facts.ts";
@@ -138,22 +140,29 @@ function publicationEntry(
   hostVisible: boolean,
   nowMs: number,
 ): RankedItem | undefined {
-  const publication = work.attempt?.publication;
+  const { attempt } = work;
+  const publication = attempt?.publication;
   if (
+    !attempt ||
     !work.open ||
     !hostVisible ||
     !awaitsApproval(work, nowMs) ||
     publication?.state !== "waiting"
   )
     return undefined;
-  const inboxId = publicationInboxId(publication.approvalId);
+  const { approvalId, previewDigest: digest, decisionId } = publication;
   return {
     rank: 1,
     item: {
-      inboxId,
+      inboxId: publicationInboxId(approvalId),
       workId: work.workId,
       repoId,
-      occurrenceId: inboxId,
+      occurrenceId: publicationOccurrence({
+        approvalId,
+        attempt: attempt.number,
+        digest,
+        decisionId,
+      }),
       category: "review-ready",
       summary: clipSummary(publicationSummary(work)),
       createdAtMs: Math.max(0, publication.askedAtMs ?? work.changedAtMs),
@@ -234,14 +243,13 @@ function mergeReadyEntry(
     readinessOf(work, nowMs) !== "ready"
   )
     return undefined;
-  const inboxId = mergeReadyInboxId(work.workId, work.item);
   return {
     rank: 3,
     item: {
-      inboxId,
+      inboxId: mergeReadyInboxId(work.workId, work.item),
       workId: work.workId,
       repoId,
-      occurrenceId: inboxId,
+      occurrenceId: mergeReadyOccurrence(work.workId, work.item),
       category: "merge-ready",
       summary: clipSummary(`Ready to merge: ${itemName(work)}`),
       createdAtMs: Math.max(

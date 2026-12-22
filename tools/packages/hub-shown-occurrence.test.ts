@@ -185,23 +185,37 @@ test("a release lifts the hold it names and leaves every other hold and stop", a
   expect(await rowOf(hub, alice)).not.toHaveProperty("holds");
 });
 
-test("a release that names no hold lifts the only one and never guesses among several", async () => {
+test("a release that names no hold lifts nothing, however few there are", async () => {
   using scratch = enrollmentScratch();
   const { hub, alice, bob } = await open(scratch);
   await using _ = hub;
-  const first = await placed(hub, bob, "hold", "first");
-  expect((await control(hub, alice, "release", "only")).status).toBe(200);
-  expect(inForce(hub)).toEqual([]);
+  const unnamed = async (key: string, code = "work-stopped") => {
+    const reply = await control(hub, alice, "release", key);
+    expect(reply).toEqual(refused(409, code));
+    return (reply.payload as unknown as { reason: string }).reason;
+  };
+  // The card was empty when it was drawn; somebody else held the work since.
+  const only = await placed(hub, bob, "hold", "first");
+  const one = await unnamed("only");
+  expect(one).toContain("1 hold or stop is in force");
+  expect(one).toContain("holdId");
+  expect(inForce(hub)).toEqual([only]);
 
-  const again = await placed(hub, bob, "hold", "second");
-  const other = await placed(hub, alice, "hold", "third");
-  const unnamed = await control(hub, alice, "release", "unnamed");
-  expect(unnamed).toEqual(refused(409, "work-stopped"));
-  expect(unnamed.payload).toMatchObject({
-    reason: expect.stringContaining("Several holds"),
-  });
-  expect(inForce(hub)).toEqual([again, other].sort());
-  expect(first).not.toBe(again);
+  const other = await placed(hub, alice, "stop", "second");
+  expect(await unnamed("several")).toContain("2 holds or stops are in force");
+  expect(inForce(hub)).toEqual([only, other].sort());
+
+  for (const requestId of [only, other])
+    expect(
+      (
+        await control(hub, alice, "release", `lift-${requestId}`, {
+          holdId: holdNamed(requestId),
+        })
+      ).status,
+    ).toBe(200);
+  expect(await unnamed("none", "stale-revision")).toContain(
+    "No hold or stop is in force",
+  );
 });
 
 test("a release refuses a hold that another one has replaced", async () => {
@@ -219,6 +233,28 @@ test("a release refuses a hold that another one has replaced", async () => {
       await control(hub, alice, "release", `stale-${holdId}`, { holdId }),
     ).toEqual(refused(409, "stale-revision"));
   expect(inForce(hub)).toEqual([next]);
+});
+
+test("the stop of an attempt names it, and never ends one that nobody was shown", async () => {
+  using scratch = enrollmentScratch();
+  const { hub, alice } = await open(scratch);
+  await using _ = hub;
+  expect(await rowOf(hub, alice)).toMatchObject({ attempt: 1 });
+  const stop = (key: string, extra: object) =>
+    control(hub, alice, "stop", key, { scope: "attempt", ...extra });
+  const unnamed = await stop("unnamed", {});
+  expect(unnamed).toEqual(refused(400, "invalid-request"));
+  expect(unnamed.payload).toMatchObject({
+    reason: expect.stringContaining("The newest is attempt 1"),
+  });
+  expect(await stop("other", { attempt: 2 })).toEqual(
+    refused(409, "stale-revision"),
+  );
+  expect(inForce(hub)).toEqual([]);
+  expect((await stop("named", { attempt: 1 })).status).toBe(200);
+  expect(inForce(hub)).toHaveLength(1);
+  // The stop of the whole drive is about the work, whichever attempt runs.
+  expect((await control(hub, alice, "stop", "drive")).status).toBe(200);
 });
 
 test("two people, a double press and a lost answer lift one hold once", async () => {
@@ -311,6 +347,7 @@ test("a viewer that does not ask reads rows without the names", async () => {
   const { "x-jig-shown-occurrence": _asks, ...older } = alice;
   expect(await rowOf(hub, older)).toMatchObject({ blockerKinds: ["hold"] });
   expect(await rowOf(hub, older)).not.toHaveProperty("holds");
+  expect(await rowOf(hub, older)).not.toHaveProperty("attempt");
 });
 
 test("a decision about a publication names the Inbox item it was made on", async () => {
@@ -324,13 +361,15 @@ test("a decision about a publication names the Inbox item it was made on", async
   const [enrollment] = hub.hub.enrollments();
   assert(enrollment);
   verified.push(enrollment.hostId);
-  await hub.admin.allowViewer({
-    ...terms,
-    capabilities: ["work.read", "work.operate", "fleet.read"],
-    fleetScope: "all",
-  });
+  for (const viewer of ["front:alice@example.com", "front:bob@example.com"])
+    await hub.admin.allowViewer({
+      ...terms,
+      viewer,
+      capabilities: ["work.read", "work.operate", "fleet.read"],
+      fleetScope: "all",
+    });
   const alice = { ...(await browser(hub)), ...ASKS };
-  const propose = async (approvalId: string, body: string) => {
+  const propose = async (approvalId: string, body: string, key = "") => {
     const preview = {
       commit: "a".repeat(40),
       title: "The result",
@@ -344,7 +383,7 @@ test("a decision about a publication names the Inbox item it was made on", async
       {
         resultKind: "proposal",
         outcome: "proposed",
-        idempotencyKey: `proposal-${approvalId}`,
+        idempotencyKey: `proposal-${approvalId}${key}`,
         approvalId,
         patchDigest: digestOf(body),
         publicationPreview: { ...preview, digest },
@@ -376,6 +415,21 @@ test("a decision about a publication names the Inbox item it was made on", async
   const { "x-jig-shown-occurrence": _asks, ...older } = alice;
   expect(await shown(older as typeof alice)).not.toHaveProperty("occurrenceId");
 
+  // The host revises its result and keeps the approval it asked for.
+  const revised = await propose("a".repeat(24), "Revised", "-revised");
+  const third = await card();
+  expect(third).not.toBe(first);
+  expect(await shown()).toMatchObject({ occurrenceId: third });
+  expect(
+    await post("decide", {
+      attempt: 1,
+      digest: revised,
+      action: "approve",
+      expectedOccurrenceId: first,
+      idempotencyKey: "revised",
+    }),
+  ).toEqual(refused(409, "stale-revision"));
+
   // The card stays on screen while the host replaces its result.
   const digest = await propose("b".repeat(24), "Second");
   const second = await card();
@@ -400,6 +454,36 @@ test("a decision about a publication names the Inbox item it was made on", async
   // An app from before the name still decides on the digest it read.
   expect(
     (await post("decide", { ...approve, idempotencyKey: "older" })).status,
+  ).toBe(200);
+
+  // Alice's page still shows this approval while Bob takes it back and gives
+  // his own. Her withdrawal is about the one she was shown.
+  const approved = (await shown()).occurrenceId;
+  const decide = (action: string, key: string, seen?: string, who = alice) =>
+    post(
+      "decide",
+      {
+        attempt: 1,
+        digest,
+        action,
+        expectedOccurrenceId: seen,
+        idempotencyKey: key,
+      },
+      who,
+    );
+  const bob = { ...(await browser(hub, asBob)), ...ASKS };
+  expect((await decide("withdraw", "bob-1", approved, bob)).status).toBe(200);
+  const waiting = await card();
+  expect(waiting).not.toBe(second);
+  expect((await decide("approve", "bob-2", waiting, bob)).status).toBe(200);
+  expect(await decide("withdraw", "alice-1", approved)).toEqual(
+    refused(409, "stale-revision"),
+  );
+  expect(await shown()).toMatchObject({
+    decision: { state: "approved", actor: expect.stringContaining("bob") },
+  });
+  expect(
+    (await decide("withdraw", "alice-2", (await shown()).occurrenceId)).status,
   ).toBe(200);
 });
 
@@ -440,6 +524,24 @@ test("a merge names the ready head its card showed, and a held one what holds it
     ({ category }) => category === "merge-ready",
   );
   expect(ready?.occurrenceId).toBe(before.occurrenceId as string);
+
+  // The same head, read again: another base, another check, another review.
+  scratch.advance(1_000);
+  await keep(hub, scratch.clock.now(), {
+    paths: ["src/widget.ts"],
+    base: "d".repeat(40),
+  });
+  const reread = await read();
+  expect(reread.headSha).toBe(before.headSha as string);
+  expect(reread.evidenceRevision).not.toBe(before.evidenceRevision);
+  expect(reread.occurrenceId).not.toBe(before.occurrenceId);
+  expect(
+    await browserPost(hub, alice, "wish", {
+      ...wish(reread.evidenceRevision),
+      expectedOccurrenceId: before.occurrenceId,
+    }),
+  ).toEqual(refused(409, "stale-revision"));
+  expect((await read()).wish).toBeUndefined();
 
   const head = "c".repeat(40);
   scratch.advance(1_000);

@@ -629,7 +629,9 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
       "Asked to hold. The host has not confirmed it yet.",
     ),
   });
-  const stopped = await requestOf(send("stop", { scope: "attempt" }));
+  const stopped = await requestOf(
+    send("stop", { scope: "attempt", attempt: 1 }),
+  );
   const asked = {
     state: "running",
     blockerKinds: ["stopped", "hold"],
@@ -674,6 +676,7 @@ test("a lease that ends stops the work, whether or not its host answers", async 
       workId: WORK,
       idempotencyKey: "stop",
       scope: "attempt",
+      attempt: 1,
       reason: "Checking",
     }),
   );

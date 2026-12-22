@@ -488,6 +488,7 @@ export const tool = (name: string, args: object) =>
   rpc("tools/call", { name, arguments: args });
 export const retry = {
   workId: "work-7",
+  attempt: 1,
   expectedEvidenceRevision: 42,
   idempotencyKey: "retry-work-7",
 };

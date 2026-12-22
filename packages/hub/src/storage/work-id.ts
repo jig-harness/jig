@@ -86,6 +86,26 @@ export function inboxSubjectId(prefix: string, key: string): string {
 export const publicationInboxId = (approvalId: string): string =>
   inboxSubjectId("publication", approvalId);
 
+/** One waiting result as a card shows it. A host may revise its result and keep
+ * the approval it asked for, and a person may take an approval back, so the
+ * attempt, the exact preview and the last decision about it belong to the name:
+ * the Inbox item stays, and a press on the earlier state is refused. */
+export const publicationOccurrence = ({
+  approvalId,
+  attempt,
+  digest = "none",
+  decisionId = "none",
+}: {
+  readonly approvalId: string;
+  readonly attempt: number;
+  readonly digest?: string | undefined;
+  readonly decisionId?: string | undefined;
+}): string =>
+  inboxSubjectId(
+    "publication",
+    `${approvalId}:${attempt}:${digest}:${decisionId}`,
+  );
+
 /** The Inbox item of a pull request that is ready to merge at this head. */
 export function mergeReadyInboxId(
   pullId: string,
@@ -97,6 +117,20 @@ export function mergeReadyInboxId(
   const ref = item.headSha ?? String(item.evidenceRevision);
   return inboxSubjectId("merge-ready", `${pullId}:${ref}`);
 }
+
+/** One ready pull request as a card shows it. The same head may be read again
+ * with another base, check or review, so its evidence belongs to the name. */
+export const mergeReadyOccurrence = (
+  pullId: string,
+  item: {
+    readonly headSha: string | null;
+    readonly evidenceRevision: number;
+  },
+): string =>
+  inboxSubjectId(
+    "merge-ready",
+    `${pullId}:${item.headSha ?? "none"}:${item.evidenceRevision}`,
+  );
 
 /** The name a viewer reads and releases a hold or stop by. The hold of a refused
  * result keeps its request ID, which its Inbox item carries too. Any other gets
@@ -110,9 +144,16 @@ export function holdIdOf(requestId: string, actor: string): string {
     SUBJECT_ID.test(requestId)
   )
     return requestId;
-  const digest = createHash("sha256").update(requestId).digest("hex");
-  return `hold:${digest.slice(0, 32)}`;
+  return `hold:${holdDigest(requestId).slice(0, 32)}`;
 }
+
+const holdDigest = (requestId: string): string =>
+  createHash("sha256").update(requestId).digest("hex");
+
+/** The same hold in a form that a person can type, as chat and refusals show
+ * it. A release takes either form. */
+export const shortHoldIdOf = (requestId: string): string =>
+  `hold:${holdDigest(requestId).slice(0, 12)}`;
 
 export function retryInboxId(workId: string, attempt: number): string {
   const category = workId.startsWith("pull:") ? "followup" : "exhausted";

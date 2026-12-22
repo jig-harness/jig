@@ -4,9 +4,10 @@ import {
   viewerExit,
 } from "@jig/protocol/bindings/cli";
 import type { ErrorEnvelope } from "@jig/protocol/contract";
-import { HUB_USAGE, parseHubArgs } from "./arguments.ts";
-import { connectHub } from "./client.ts";
+import { HUB_USAGE, type Invocation, parseHubArgs } from "./arguments.ts";
+import { connectHub, type HubClient } from "./client.ts";
 import { ioReason } from "./io-errors.ts";
+import { refuseUnnamed } from "./shown-target.ts";
 import { runWatch } from "./watch.ts";
 
 function output(text: string): Promise<void> {
@@ -30,6 +31,33 @@ async function report(error: ErrorEnvelope, machine: boolean): Promise<number> {
   return viewerExit(error.payload.code);
 }
 
+type Call = Extract<Invocation, { kind: "call" }>;
+
+/** Send one command, unless it leaves open what it would change. */
+async function runCall(
+  client: HubClient,
+  call: Call,
+  machine: boolean,
+): Promise<number> {
+  const hello = await client.hello();
+  if (!hello.ok) return await report(hello.error, machine);
+  const unnamed = await refuseUnnamed(call, client);
+  if (unnamed) {
+    const exit = await report(unnamed.error, machine);
+    if (!machine) for (const line of unnamed.lines) console.error(line);
+    return exit;
+  }
+  const result =
+    call.route === "viewer.hello"
+      ? hello
+      : await client.call(call.route, call.request);
+  if (!result.ok) return await report(result.error, machine);
+  await output(
+    `${JSON.stringify(result.reply, null, machine ? undefined : 2)}\n`,
+  );
+  return 0;
+}
+
 export async function runHub(
   argv: readonly string[],
   env = process.env,
@@ -51,18 +79,7 @@ export async function runHub(
       const error = await runWatch(client, parsed.options, signal, output);
       return error === undefined ? 0 : await report(error, false);
     }
-
-    const hello = await client.hello();
-    if (!hello.ok) return await report(hello.error, machine);
-    const result =
-      parsed.route === "viewer.hello"
-        ? hello
-        : await client.call(parsed.route, parsed.request);
-    if (!result.ok) return await report(result.error, machine);
-    await output(
-      `${JSON.stringify(result.reply, null, machine ? undefined : 2)}\n`,
-    );
-    return 0;
+    return await runCall(client, parsed, machine);
   } catch (error) {
     return report(
       isViewerError(error)
