@@ -177,7 +177,7 @@ export function admissionFor(
   const read = githubToken(record.programs, place.caller.cwd, env);
   return "token" in read
     ? ok({
-        github: githubAs(read.token, machineTransport(), signal),
+        github: githubAs(read.token, machineTransport(read.token, env), signal),
         registries: registries.value,
       })
     : refuse(

@@ -1,6 +1,6 @@
 /**
  * Cross-process budget sharing between the HTTPS fetch transport
- * (`githubFetchTransport`) and the `gh` CLI wrapper (`ghCall`): each side runs
+ * (`githubFetchTransport`, as a local run builds it) and the `gh` CLI wrapper (`ghCall`): each side runs
  * in its own child process against an isolated SQLite budget database under
  * `HOME`, without replacing the module-global governor.
  */
@@ -16,6 +16,12 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExited } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
+import {
+  budgetPath,
+  credentialKey,
+  sqliteBudgetStore,
+} from "../outbound/budget.ts";
+import { closeDatabase } from "../records/db.ts";
 import { currentMs } from "../time.ts";
 
 const TOKEN = "cross-process-forge-token";
@@ -130,6 +136,19 @@ async function runChild<T>(
   }
 }
 
+/** Hold `token`'s own record in the machine's budget database, as a release that knew no owners did. */
+function holdTokenRecord(home: string, token: string, until: number): void {
+  const path = budgetPath(home);
+  sqliteBudgetStore(path).update(credentialKey("github", token), () => ({
+    requests: { limit: null, remaining: null, resetAt: null },
+    complexity: { limit: null, remaining: null, resetAt: null },
+    limitedUntil: until,
+    why: "secondary limit",
+    observedAt: currentMs(),
+  }));
+  closeDatabase(path);
+}
+
 describe("cross-process GitHub budget between HTTPS fetch and gh", () => {
   it("holds a gh child process after an HTTPS fetch secondary-limit refusal until retry-after passes", async () => {
     const machine = isolatedMachine("ok");
@@ -199,6 +218,15 @@ describe("cross-process GitHub budget between HTTPS fetch and gh", () => {
     expect(heldRest.failure?.code).toBe("rate-limited");
     expect(heldRest.failure?.until).toBe(until);
 
+    // The person's gh may be set to another host; only public GitHub is asked.
+    const heldElsewhere = await runChild<FetchResult>(machine, {
+      JIG_TEST_MODE: "fetch-rest",
+      JIG_TEST_FETCH_REPLY: "ok",
+      GH_HOST: "ghe.example.com",
+    });
+    expect(heldElsewhere.fetches).toBe(0);
+    expect(heldElsewhere.failure?.until).toBe(until);
+
     const resumed = await runChild<FetchResult>(machine, {
       JIG_TEST_MODE: "fetch-graphql",
       JIG_TEST_FETCH_REPLY: "ok",
@@ -207,4 +235,26 @@ describe("cross-process GitHub budget between HTTPS fetch and gh", () => {
     expect(resumed.ok).toBe(true);
     expect(resumed.fetches).toBe(1);
   });
+
+  for (const [declared, installation] of [
+    ["its declared installation's", "77"],
+    ["the host's unverified", ""],
+  ] as const)
+    it(`holds an installation token's first HTTPS request on the hold its own record keeps, under ${declared} record`, async () => {
+      const machine = isolatedMachine("ok");
+      const token = "ghs_cross-process-installation";
+      const until = currentMs() + 600_000;
+      holdTokenRecord(machine.home, token, until);
+      for (const mode of ["fetch-graphql", "fetch-rest"]) {
+        const held = await runChild<FetchResult>(machine, {
+          JIG_TEST_MODE: mode,
+          GH_TOKEN: token,
+          JIG_GITHUB_INSTALLATION_ID: installation,
+        });
+        expect(held.fetches).toBe(0);
+        expect(held.failure?.code).toBe("rate-limited");
+        expect(held.failure?.until).toBe(until);
+      }
+      expect(machine.calls()).toEqual([]);
+    });
 });

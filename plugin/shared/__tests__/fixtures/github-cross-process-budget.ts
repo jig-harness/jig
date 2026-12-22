@@ -1,16 +1,15 @@
 /**
  * One child process of the cross-process `githubFetchTransport` / `ghCall`
  * shared-budget test: uses the machine's real SQLite store under `HOME`
- * (no `setForgeGovernor`), runs either `githubFetchTransport` (`fetch-graphql`,
+ * (no `setForgeGovernor`), runs either a local run's own transport over
+ * `githubFetchTransport` with only its network replaced (`fetch-graphql`,
  * `fetch-rest`) or `ghCall` (`gh`), and prints the outcome as one JSON line.
  */
 import {
-  credentialKey,
-  defaultGovernor,
-} from "../../outbound/budget.ts";
+  githubAs,
+  machineTransport,
+} from "../../../../packages/harness/src/local/github.ts";
 import { ghRunFailure } from "../../outbound/github.ts";
-import { httpsGovernance } from "../../outbound/github-budget.ts";
-import { githubFetchTransport } from "../../outbound/github-fetch.ts";
 import { ghCall } from "../../proc.ts";
 import { currentMs } from "../../time.ts";
 
@@ -27,7 +26,8 @@ const token = process.env.GH_TOKEN ?? "";
 if (mode === "fetch-graphql" || mode === "fetch-rest") {
   const replyMode = process.env.JIG_TEST_FETCH_REPLY ?? "ok";
   let fetches = 0;
-  const transport = githubFetchTransport({
+  const transport = githubAs(token, {
+    ...machineTransport(token, process.env),
     fetch: async () => {
       fetches += 1;
       if (replyMode === "refuse") {
@@ -50,15 +50,8 @@ if (mode === "fetch-graphql" || mode === "fetch-rest") {
           : { number: 1 },
       );
     },
-    token: () => token,
-    credential: credentialKey("github", token),
-    quotaOwner:
-      httpsGovernance(token, process.env)?.owner ??
-      credentialKey("github", token),
-    governor: defaultGovernor(),
-    record: () => {},
     wait: () => Promise.resolve(),
-  });
+  }).api;
   const call = {
     signal: new AbortController().signal,
     deadlineAt: currentMs() + 10_000,

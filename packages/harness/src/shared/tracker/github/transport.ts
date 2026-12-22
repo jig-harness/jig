@@ -741,8 +741,11 @@ export function httpTransport(
     );
   return (query, variables, signal, idempotent = false, target) =>
     call(
-      (bound, deadlineAt) => {
-        const governance = httpsGovernance(token, env);
+      async (bound, deadlineAt) => {
+        const governance = await httpsGovernance(token, env, {
+          deadlineAt,
+          signal: bound,
+        });
         const observation: Attempt = {
           system: GITHUB,
           credential: credentialKey(GITHUB, token),

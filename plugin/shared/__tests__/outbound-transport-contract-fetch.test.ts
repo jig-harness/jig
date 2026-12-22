@@ -102,6 +102,36 @@ transportContract("the fetch transport", (serve): TransportUnderTest => {
 });
 
 describe("the fetch transport, beyond the shared contract", () => {
+  test("a quota owner given as a function is asked before each attempt, which is admitted and recorded under it", async () => {
+    const owners = ["github:owner-a", "github:owner-b"];
+    const asked: number[] = [];
+    const read = build(
+      () => ({
+        status: 500,
+        body: "{}",
+        headers: {
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4000",
+          "x-ratelimit-reset": String(Math.floor(currentMs() / 1000) + 600),
+        },
+      }),
+      {
+        quotaOwner: async ({ deadlineAt }) => {
+          asked.push(deadlineAt);
+          return owners[asked.length - 1] ?? "github:unexpected";
+        },
+      },
+    );
+    const request = { ...call(), path: "repos/o/r" };
+    await read.transport.rest(request);
+    expect(asked).toEqual([request.deadlineAt, request.deadlineAt]);
+    expect(read.records.map(({ owner }) => owner)).toEqual(owners);
+    for (const owner of owners)
+      expect(read.store.read(owner)?.requests.remaining).toBe(4000);
+    expect(read.store.read(CREDENTIAL)).toBeNull();
+  });
+
   test("a read the system answered at fault is sent once more; a write never", async () => {
     const read = build(() => ({ status: 500, body: "{}" }));
     const got = await read.transport.rest({ ...call(), path: "repos/o/r" });

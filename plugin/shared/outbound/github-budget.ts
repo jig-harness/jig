@@ -48,8 +48,9 @@
  *
  * A GraphQL request sent over HTTPS (`httpsGovernance`: the tracker adapter
  * and the reflection store with `JIG_GITHUB_GRAPHQL_URL` set) is admitted
- * against the record of the token it sends and recorded in it as a
- * `gh api graphql` run is, so a refusal either meets holds the other.
+ * against the record of its token's quota owner, once one is known, and
+ * recorded in it as a `gh api graphql` run is, so a refusal either meets
+ * holds the other.
  *
  * `JIG_FORGE_BUDGET=off` leaves every run ungoverned: nothing is admitted,
  * observed or added to the command line. The test suites set it, so a
@@ -586,16 +587,26 @@ export interface HttpsGovernance {
 /** The command line a GraphQL request over HTTPS stands for, as the profile reads it. */
 const HTTPS_GRAPHQL = ["api", "graphql"] as const;
 
+/** How long a request over HTTPS may wait for its owner's record: its deadline, epoch milliseconds, and its cancellation. */
+export interface HttpsWait {
+  deadlineAt: number;
+  signal?: AbortSignal;
+}
+
 /**
- * The budget record key for a GitHub token: its established quota owner from
- * the machine's owner store when known (or the installation's record for an
- * installation token), else the token's own credential key. Matches the record
- * a `gh` run signed in with the same token keeps.
+ * The budget record key for a request sent over HTTPS with `token`: its
+ * established quota owner from the machine's owner store when known (or the
+ * installation's record for an installation token), else the token's own
+ * credential key. Matches the record a `gh` run signed in with the same token
+ * keeps. What the token's own record holds is carried into the owner's before
+ * the key is given, within `wait`, so a hold recorded there still stops the
+ * request.
  */
-function knownForgeOwner(
+export async function httpsQuotaOwner(
   token: string,
-  env: Record<string, string | undefined> = process.env,
-): string {
+  env: Record<string, string | undefined>,
+  wait: HttpsWait,
+): Promise<string> {
   const credential = credentialKey("github", token);
   const owners = override === null ? machine().owners : overrideOwners;
   if (owners === null) return credential;
@@ -603,21 +614,27 @@ function knownForgeOwner(
     githubToken(env) === token
       ? env
       : { ...env, GH_TOKEN: token, GH_ENTERPRISE_TOKEN: token };
-  return owners.known(tokenEnv)?.owner ?? credential;
+  const found = await owners.knownSettled(
+    tokenEnv,
+    wait.deadlineAt,
+    wait.signal,
+  );
+  return found?.owner ?? credential;
 }
 
 /**
  * The governance of one GraphQL request sent over HTTPS with `token`, under
- * the record a `gh` run signed in with the same token keeps; `null` while
- * the budget is off. It reserves a point of the GraphQL balance, as a run
- * whose answer may not report its cost does.
+ * the record a `gh` run signed in with the same token keeps
+ * (`httpsQuotaOwner`); `null` while the budget is off. It reserves a point of
+ * the GraphQL balance, as a run whose answer may not report its cost does.
  */
-export function httpsGovernance(
+export async function httpsGovernance(
   token: string,
-  env: Record<string, string | undefined> = process.env,
-): HttpsGovernance | null {
+  env: Record<string, string | undefined>,
+  wait: HttpsWait,
+): Promise<HttpsGovernance | null> {
   if (!forgeBudgetOn(env)) return null;
-  const key = knownForgeOwner(token, env);
+  const key = await httpsQuotaOwner(token, env, wait);
   const request = governed(key, admission(["graphql"], HTTPS_GRAPHQL, true));
   return {
     owner: key,

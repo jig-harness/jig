@@ -17,6 +17,8 @@ import { expectSpawnExited } from "../../../../lib/test-helpers/expect-spawn-exi
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import {
   budgetGovernor,
+  budgetPath,
+  credentialKey,
   sqliteBudgetStore,
 } from "../../../../plugin/shared/outbound/budget.ts";
 import {
@@ -186,6 +188,19 @@ async function runChild<T>(
   }
 }
 
+/** Hold `token`'s own record in the machine's budget database, as a release that knew no owners did. */
+function holdTokenRecord(home: string, token: string, until: number): void {
+  const path = budgetPath(home);
+  sqliteBudgetStore(path).update(credentialKey("github", token), () => ({
+    requests: { limit: null, remaining: null, resetAt: null },
+    complexity: { limit: null, remaining: null, resetAt: null },
+    limitedUntil: until,
+    why: "secondary limit",
+    observedAt: currentMs(),
+  }));
+  closeDatabase(path);
+}
+
 const QUERY = "query Viewer { viewer { login } }";
 
 describe("a GitHub request over HTTPS in the shared budget record", () => {
@@ -285,6 +300,27 @@ describe("a GitHub request over HTTPS in the shared budget record", () => {
     expect(resumed.ok).toBe(true);
     expect(resumed.data).toEqual({ viewer: { login: "x" } });
     expect(server.hits()).toBe(1);
+  });
+
+  it("sends nothing while an installation token's own record keeps a hold its owner's does not have yet", async () => {
+    const machine = isolatedMachine("ok");
+    const server = stubServer(() =>
+      Response.json({ data: { viewer: { login: "x" } } }),
+    );
+    const token = "ghs_https-budget-installation";
+    const until = currentMs() + 600_000;
+    holdTokenRecord(machine.home, token, until);
+    const held = await runChild<HttpsProcessResult>(machine, {
+      JIG_TEST_MODE: "https",
+      JIG_TEST_URL: server.url,
+      GH_TOKEN: token,
+      JIG_GITHUB_INSTALLATION_ID: "77",
+    });
+    expect(held.code).toBe("rate-limited");
+    expect(held.until).toBe(until);
+    expect(held.sent).toBe(false);
+    expect(server.hits()).toBe(0);
+    expect(machine.calls()).toEqual([]);
   });
 
   it("records the GraphQL balance an answer's headers report, reserving a point before it is sent", async () => {
