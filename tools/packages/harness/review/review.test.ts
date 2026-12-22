@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { requireUnshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { byPlatform } from "../../../../lib/test-helpers/windows-skip.ts";
 
 import { currentMs } from "../../../../plugin/shared/time.ts";
@@ -580,7 +581,7 @@ if [ "$1" = worktree ] && [ "$2" = add ]; then
   cat "$owner" > "${seen}"
   lsof -t "$owner" > "${seen}-holders"
 fi
-exec "${Bun.which("git")}" "$@"
+exec "${requireUnshimmedGit()}" "$@"
 `,
     );
     const result = run(
@@ -690,7 +691,7 @@ if [ "$1" = worktree ] && { [ "$2" = remove ] || [ "$2" = prune ]; }; then
   echo "cannot update worktree registration" >&2
   exit 1
 fi
-exec "${Bun.which("git")}" "$@"
+exec "${requireUnshimmedGit()}" "$@"
 `,
     );
     const env = {

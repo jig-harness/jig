@@ -27,6 +27,8 @@ export interface WorktreeEvidence {
   held: boolean | null;
   /** Why `held` is null: what made the holder reading unknown. */
   heldUnknown?: string;
+  /** The holders by name, when all are Orca login shells that may be idle. */
+  heldByShells?: string[];
   idleMs: number | null;
   emptyHeadReflog?: boolean;
   /**
@@ -152,6 +154,12 @@ function candidate(reason: string, coordinated: Coordination): Proof {
       "workspace opener does not hold shared session admission; report only",
   };
 }
+/** Names the Orca login shells that hold the worktree; empty when none are named. */
+function shellsNote(shells: string[] = []): string {
+  if (shells.length === 0) return "";
+  const one = shells.length === 1;
+  return `: Orca login ${one ? "shell" : "shells"} ${namedPaths(shells)}, with no child process; gc cannot tell an idle prompt from a shell builtin waiting for input, so close ${one ? "its terminal if it is" : "their terminals if they are"} idle`;
+}
 function holderGuard(facts: WorktreeEvidence, guardMs: number): Proof | null {
   if (facts.held === null)
     return unknown(
@@ -161,7 +169,7 @@ function holderGuard(facts: WorktreeEvidence, guardMs: number): Proof | null {
     );
   if (facts.held)
     return live(
-      "a process has a working directory or open file inside the worktree",
+      `a process has a working directory or open file inside the worktree${shellsNote(facts.heldByShells)}`,
     );
   if (facts.idleMs === null)
     return unknown("worktree idleness could not be verified");
