@@ -535,7 +535,7 @@ make, use the entry's term instead.
   `[reviewed: db-migration]`) recording that a mandatory process step
   happened, required by a commit-msg hook and re-verified by a gate the
   committer can't skip.
-- **Change-area catalog** — one machine-readable file mapping path patterns to
+- <a id="change-area-catalog"></a>**Change-area catalog** — one machine-readable file mapping path patterns to
   named *change-areas* and their implications (which CI jobs run, which reviews
   are mandatory, which deploy tier applies). It is the *SSoT* every consumer
   reads via generated *projections*, instead of each re-hardcoding its own
@@ -816,7 +816,7 @@ make, use the entry's term instead.
   failure signature. It excludes changing details such as run IDs and times,
   so repeated failures find one issue. See
   [M11](modules/M11-process-observability/README.md#scheduled-failures-one-issue-per-cause).
-- **Fencing** — protection against a worker that still believes it holds an
+- <a id="fencing"></a>**Fencing** — protection against a worker that still believes it holds an
   expired lock. Each lock acquisition gets a number larger than every earlier
   one, and every write carries it; the store refuses a write whose number is
   older than the newest it has seen, so the replaced worker cannot overwrite
@@ -1114,7 +1114,7 @@ make, use the entry's term instead.
   the people who use it, and its own version; a change that reaches none of
   them gets no entry. A repository can release several, at their own
   versions ([M16](modules/M16-releases-versions/README.md)).
-- **Release baseline** — the recorded behaviour of a released artifact,
+- <a id="release-baseline"></a>**Release baseline** — the recorded behaviour of a released artifact,
   captured by installing the released bytes outside the checkout and
   observing each entry point: its digest, its arguments, what it prints and
   what it refuses. Presently the workflow inventory is checked against it;
@@ -1340,7 +1340,7 @@ make, use the entry's term instead.
   renders the plan, applies the mechanical changes on its own and asks a
   person once for the changes that need judgment
   ([design](design/epic-planner.md)).
-- **Critical path** — the longest chain of an *epic*'s open children that
+- <a id="critical-path"></a>**Critical path** — the longest chain of an *epic*'s open children that
   must land one after another, each child weighted by its size. Its children
   take the epic's priority in the *epic planner*'s priority rule.
 - **Lane** — a group of related children of an *epic*, named for the reader,
@@ -2186,7 +2186,7 @@ make, use the entry's term instead.
   that person; unresolving the thread alone reverses nothing. It is
   admissible because the merge stays a person's
   ([drive-pr](plugin/skills/drive-pr/SKILL.md)).
-- **Transparent follow-up** — a review bot's comment after a reply the drive
+- <a id="transparent-follow-up"></a>**Transparent follow-up** — a review bot's comment after a reply the drive
   is holding open until its fix is pushed, which carries no new finding. No
   unquoted line of it opens with an outcome token, and it is either a
   confirmation carrying the bot's confirmation marker, or a chat
@@ -2320,14 +2320,14 @@ make, use the entry's term instead.
   Collapsing the two feeds a *miss→lens flywheel* false positives the reviewer
   never committed, training away findings it got right. Still needs a trail
   naming what superseded it.
-- **Post-merge stage** — the step after a pull request merges that settles
+- <a id="post-merge-stage"></a>**Post-merge stage** — the step after a pull request merges that settles
   what the merge still owes: for each class of residual obligation (the
   tracker state, deferred findings, out-of-tree actions, temporary
   scaffolding, live verification, the next step) it records *owed* (filed or
   done) or *not owed* (with the evidence that settled it). "Nothing found" is
   not evidence
   ([M7](modules/M7-pr-lifecycle-review/README.md#core-pieces)).
-- **Follow-up arm** — one class of obligation the *post-merge stage* checks,
+- <a id="follow-up-arm"></a>**Follow-up arm** — one class of obligation the *post-merge stage* checks,
   such as the tracker item, deferred findings or live verification, ending
   with one verdict: owed (done or filed), not owed (with a checkable fact),
   pending (it settles by itself, such as a rollout in progress) or unread.
@@ -2471,7 +2471,7 @@ make, use the entry's term instead.
 - **Reflection** — the cycle that accumulates end-of-session feedback into an
   inbox and processes it into *proposed* scaffolding changes, which a human
   approves before anything is edited (self-modifying rules stay *HITL*).
-- **Reflection store** — where reflection's records accumulate, shared by
+- <a id="reflection-store"></a>**Reflection store** — where reflection's records accumulate, shared by
   every repository that reflects into it: an append-only log of findings
   (what a session learned about the scaffolding) and *decisions* about them,
   from which a finding's status is computed. Any store answering the same
@@ -2601,7 +2601,7 @@ make, use the entry's term instead.
   each part, the source (the rules, or the person who chose instead, whose
   choice always wins) and whether it was applied recorded on the pull request
   ([design](design/agent-routing.md)).
-- **Complexity tier** — how hard one piece of work is, for its *route*; it is not chosen from how important the job sounds:
+- <a id="complexity-tier"></a>**Complexity tier** — how hard one piece of work is, for its *route*; it is not chosen from how important the job sounds:
   simple, standard or complex, derived from its *work type*, its size and
   the flags a repository marks complex at any size (a migration, an API
   change). Each tier maps to a model per agent tool, by default Sonnet or
@@ -3275,7 +3275,7 @@ make, use the entry's term instead.
   that hold the provider to the account's base URL, so no other login,
   plugin or endpoint is used in the pass
   ([design/provider-accounts.md](design/provider-accounts.md#the-provider-pin)).
-- **Agent harness** — the program that runs an AI model as an agent: it
+- <a id="agent-harness"></a>**Agent harness** — the program that runs an AI model as an agent: it
   reads the prompt, calls the tools, edits files and ends with a result.
   Claude Code and Codex are the harnesses Jig supports, and OpenCode an
   opt-in trial that runs only under a *provider account*. Jig
@@ -3674,7 +3674,7 @@ make, use the entry's term instead.
   succeeds. Of two, the earlier comment wins, and the later run stands
   down. Only a marker from the dispatcher's own account or from an owner,
   member or collaborator of the repository counts.
-- **Address (of a station)** — the name of one *station* on one piece of
+- <a id="address-of-a-station"></a>**Address (of a station)** — the name of one *station* on one piece of
   work, written `station@repository#key`: `drive@jig#456` is the drive of
   pull request 456. Nobody declares one. It is resolved from the records
   the line keeps (the tracker claim, the *drive ledger*, the *launch
@@ -3735,7 +3735,7 @@ make, use the entry's term instead.
 - **QR code** (quick response code) — a square barcode a phone camera can
   scan to open an address; scanning transfers the address and does not
   authenticate the reader.
-- **Secure context** — a page environment the browser considers trustworthy,
+- <a id="secure-context"></a>**Secure context** — a page environment the browser considers trustworthy,
   normally because it was delivered over an encrypted web connection or
   from the browser's own loopback address. Browser APIs such as the
   clipboard require it, and may also require permission. An unencrypted web connection to another
@@ -4651,7 +4651,7 @@ make, use the entry's term instead.
   repository; the pickup's claim assigns it to the *factory identity*, and
   the claim marker decides between hosts that take the same item
   ([dispatch.pool](plugin/CONFIGURATION.md#dispatch)).
-- **Steward** — the agent pass a *dispatcher*'s host starts when a
+- <a id="steward"></a>**Steward** — the agent pass a *dispatcher*'s host starts when a
   repository's *judgment backlog* holds work no pass has judged, to read
   what is stopped and waiting on the line and propose what to do about it:
   re-arm a drive once when its logs show a passing cause, frame a need that
@@ -4788,7 +4788,7 @@ make, use the entry's term instead.
   never pushes it and `jig gc` never collects it; the launch's receipt names it, and, for a launch on a
   pull request, so does a comment on it, unless the forge refuses the comment. Only a host that turns on `rescue_unpushed` gets one
   ([the machine file](plugin/CONFIGURATION.md#the-machines-dispatch-file)).
-- **Act (of a need)** — the one thing a person does to settle something
+- <a id="act-of-a-need"></a>**Act (of a need)** — the one thing a person does to settle something
   that waits on them, from a closed list: Merge, Decide, Authorize, Reply,
   Do or Investigate. Each need on the *dispatch board* opens with its act,
   derived from its park's class, then the ask and the recommended option
