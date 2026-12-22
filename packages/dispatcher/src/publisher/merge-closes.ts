@@ -43,6 +43,7 @@ const CLOSES_QUERY = `query JigMergeCloses($owner: String!, $name: String!, $num
     databaseId
     pullRequest(number: $number) {
       headRefOid
+      baseRefName
       baseRepository { url defaultBranchRef { name } }
       closingIssuesReferences(first: 64) { nodes { number repository { nameWithOwner } } pageInfo { hasNextPage } }
       commits(first: 100, after: $commits) { nodes { commit { message } } pageInfo { hasNextPage endCursor } }
@@ -66,7 +67,7 @@ interface Closed {
 }
 
 /** The pull request as GitHub shows it, or undefined unless it is the target
- * at the head that merges. */
+ * at the head that merges, into the base that it was read with. */
 function pullOf({ status, body }: Answer, target: MergeTarget) {
   const envelope = record(body);
   const repository = record(record(envelope.data).repository);
@@ -77,6 +78,7 @@ function pullOf({ status, body }: Answer, target: MergeTarget) {
     envelope.errors === undefined &&
     String(repository.databaseId) === target.repositoryId &&
     pull.headRefOid === target.headSha &&
+    pull.baseRefName === target.baseRef &&
     typeof defaultBranch === "string" &&
     typeof base.url === "string" &&
     URL.canParse(base.url)

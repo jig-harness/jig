@@ -44,6 +44,8 @@ function github() {
     commits: [["Ship widget"]],
     issues: {} as Record<string, Shown>,
     defaultBranch: "main",
+    /** The branch that the pull request merges into. */
+    baseRef: "main",
     config: undefined as string | undefined,
     squashOnly: false,
     issuesUnread: false,
@@ -119,7 +121,7 @@ function github() {
             mergeable: "MERGEABLE",
             mergeStateStatus: "CLEAN",
             headRefOid: HEAD,
-            baseRefName: "main",
+            baseRefName: state.baseRef,
             baseRef: {
               target: { oid: BASE, file: state.config ? { object } : null },
             },
@@ -338,6 +340,20 @@ const CASES: [string, Partial<ReturnType<typeof github>["state"]>, string][] = [
     "operator-steps",
   ],
 ];
+test("a pull request retargeted to the default branch after the readiness read waits", async () => {
+  const { state, inspect } = github();
+  Object.assign(state, {
+    body: "Closes #7",
+    issues: { [`${REPO}#7`]: OWED },
+    defaultBranch: "trunk",
+  });
+  expect(await inspect()).toMatchObject({ kind: "ready" });
+  state.onRead = () => {
+    state.baseRef = "trunk";
+  };
+  expect(await inspect()).toMatchObject({ code: "issue-unread" });
+});
+
 test.each(CASES)("a merge that closes %s", async (_name, patch, expected) => {
   const { state, inspect } = github();
   Object.assign(state, { body: "Closes #7" }, patch);
