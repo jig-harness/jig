@@ -700,7 +700,7 @@ async function cleanup(state: Session): Promise<void> {
   );
   if (fenced === null)
     throw new ReviewError(
-      "a review command is using this session; its cleanup waits for it to end",
+      "the review session is busy; retry cleanup after the command ends",
     );
   if (!fenced.value.removed) throw new ReviewError(fenced.value.reason);
 }

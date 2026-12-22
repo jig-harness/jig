@@ -10,8 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, normalize, resolve } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { withFileLock } from "../../../../plugin/shared/file-lock.ts";
 import { isRecord, isString } from "../../../../plugin/shared/guards.ts";
@@ -36,13 +35,20 @@ export function reviewLeaseExpired(renewedMs: number): boolean {
 export const SETUP_WORKTREE_LOCK = "initializing";
 
 /** Whether a worktree lock is the setup's own initialization evidence, not a person's lock. */
-export function isSetupWorktreeLock(reason: string | null): boolean {
-  return reason === SETUP_WORKTREE_LOCK;
+function isSetupWorktreeLock(reason: string, directory: string): boolean {
+  return (
+    reason === SETUP_WORKTREE_LOCK &&
+    existsSync(join(directory, OWNER_FILE)) &&
+    !existsSync(join(directory, SESSION_FILE))
+  );
 }
 
 /** Why a locked base worktree must be kept, or null when its lock is the setup's own. */
-export function personLockReason(reason: string | null): string | null {
-  if (reason === null || isSetupWorktreeLock(reason)) return null;
+export function personLockReason(
+  reason: string | null,
+  directory: string,
+): string | null {
+  if (reason === null || isSetupWorktreeLock(reason, directory)) return null;
   return reason === ""
     ? "the base worktree is locked"
     : `the base worktree is locked: ${reason}`;
@@ -64,8 +70,9 @@ export async function withReviewSessionFence<T>(
   body: () => T | Promise<T>,
   waitMs = 0,
 ): Promise<{ value: T } | null> {
-  return withFileLock(canonicalPath(directory), async () => body(), {
-    root: tmpdir(),
+  const key = canonicalPath(directory);
+  return withFileLock(key, async () => body(), {
+    root: dirname(key),
     name: "jig-review-fence",
     waitMs: Math.max(waitMs, FENCE_RECLAIM_MS),
   });
@@ -76,6 +83,30 @@ export interface ReviewSession {
   baseTree: string;
   /** The clone's common Git directory, shared by all its checkouts; null when no owner file names it. */
   clone: string | null;
+}
+
+/** A worktree Git lists, and its lock reason when locked. The reason may be empty. */
+export interface RegisteredWorktree {
+  path: string;
+  lock: string | null;
+}
+
+/** Read the paths and lock reasons from `git worktree list --porcelain -z`. */
+export function parseReviewWorktrees(listing: string): RegisteredWorktree[] {
+  const entries: RegisteredWorktree[] = [];
+  for (const block of listing.split("\0\0").filter(Boolean)) {
+    const fields = block.split("\0");
+    const field = fields.find((entry) => entry.startsWith("worktree "));
+    if (field === undefined) continue;
+    const lock = fields.find(
+      (entry) => entry === "locked" || entry.startsWith("locked "),
+    );
+    entries.push({
+      path: normalize(field.slice("worktree ".length)),
+      lock: lock === undefined ? null : lock.slice("locked".length).trim(),
+    });
+  }
+  return entries;
 }
 
 /** The common Git directory in what `git rev-parse --git-common-dir` printed in `root`. */

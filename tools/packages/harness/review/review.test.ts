@@ -640,7 +640,11 @@ exec "${Bun.which("git")}" "$@"
 test.skipIf(process.platform === "win32")(
   "setup keeps a review base a person locked, and collects it once unlocked",
   () => {
-    for (const reason of ["hold for inspection", "initializing soon"])
+    for (const reason of [
+      "hold for inspection",
+      "initializing soon",
+      "initializing",
+    ])
       withPersonLockedBase(reason);
   },
 );
@@ -784,11 +788,11 @@ const held = await withReviewSessionFence(${JSON.stringify(directory)}, async ()
 if (held === null) process.exit(3);
 `,
     ],
-    // The reviewer's commands receive the test's scoped tmpdir explicitly, so
-    // the holder must share it; Bun snapshots an omitted env before the scope.
+    // Both commands must find the fence beside the session even when they
+    // use different temporary directories for their own files.
     {
       cwd: root,
-      env: process.env,
+      env: { ...process.env, TMPDIR: root, TMP: root, TEMP: root },
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",

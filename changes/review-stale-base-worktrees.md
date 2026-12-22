@@ -6,12 +6,10 @@
   session dead and removes it, so a command that starts does not race a
   collection that has already decided. After the lease expires, cleanup can
   collect the base worktree and session directory once it can confirm that no
-  process holds them. This includes a session whose linked checkout is gone,
-  and one whose setup was interrupted after Git registered the base worktree;
-  only the setup's own `initializing` lock from an interrupted add is
-  overridden. A `git worktree lock` a person set on a review base worktree is
-  kept: automatic collection leaves the session in place, and the explicit
-  `review cleanup` command reports the lock instead of removing the
-  worktree, without needing the automatic collection's lease and holder
-  proof. Setup also removes Git registrations for missing review sessions
-  and reports Git removal errors so cleanup can be retried.
+  process holds them, even if the linked checkout is gone. Setup can also
+  clear an interrupted `git worktree add` when its ownership record exists,
+  the session file has yet to be written, and Git reports the `initializing`
+  lock. Automatic collection keeps a base worktree a person locked. The
+  explicit `review cleanup` command reports such a lock and otherwise ends
+  the session on request. Setup also removes Git registrations for missing
+  review sessions and reports Git removal errors so cleanup can be retried.

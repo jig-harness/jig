@@ -6,12 +6,13 @@
  * usual worktree idle period.
  */
 import { rmSync } from "node:fs";
-import { dirname, normalize } from "node:path";
+import { dirname } from "node:path";
 import { isMapping } from "../../../../../plugin/shared/config-layers.ts";
 import { ok, type Outcome } from "../../../../../plugin/shared/outcome.ts";
 import {
   commonDirectory,
   isReviewBasePath,
+  parseReviewWorktrees,
   personLockReason,
   readReviewSession,
   reviewLeaseExpired,
@@ -44,31 +45,21 @@ async function cloneOf(repository: string): Promise<GitOutcome<string>> {
 }
 
 /** The lock reason Git records for the worktree at `path`; null when Git lists it unlocked or not at all. */
-export async function worktreeLock(
+async function worktreeLock(
   repository: string,
   path: string,
-): Promise<string | null> {
+): Promise<GitOutcome<string | null>> {
   const listing = await gcGit(repository, [
     "worktree",
     "list",
     "--porcelain",
     "-z",
   ]);
-  if (!listing.ok) return null;
-  for (const block of listing.value.split("\0\0").filter(Boolean)) {
-    const fields = block.split("\0");
-    const field = fields.find((entry) => entry.startsWith("worktree "));
-    if (
-      field === undefined ||
-      !samePath(normalize(field.slice("worktree ".length)), path)
-    )
-      continue;
-    const lock = fields.find(
-      (entry) => entry === "locked" || entry.startsWith("locked "),
-    );
-    return lock === undefined ? null : lock.slice("locked".length).trim();
-  }
-  return null;
+  if (!listing.ok) return listing;
+  const entry = parseReviewWorktrees(listing.value).find((worktree) =>
+    samePath(worktree.path, path),
+  );
+  return ok(entry?.lock ?? null);
 }
 
 /** Those of `worktrees`, registered in the clone of `repository`, that are base worktrees of its review sessions. */
@@ -109,7 +100,7 @@ export async function reviewSessionProof(
   session: ReviewSession,
   lock: string | null = null,
 ): Promise<Proof> {
-  const locked = personLockReason(lock);
+  const locked = personLockReason(lock, session.directory);
   if (locked !== null) return { state: "live", reason: locked };
 
   const lease = readLease(session);
@@ -147,10 +138,9 @@ export async function reviewBaseProof(
   if (!clone.ok) return { state: "unverified", reason: clone.failure.reason };
   const session = sessionFor(resource.id, clone.value);
   if (session === null) return { state: "unverified", reason: MISSING_SESSION };
-  return reviewSessionProof(
-    session,
-    await worktreeLock(repository, resource.id),
-  );
+  const lock = await worktreeLock(repository, resource.id);
+  if (!lock.ok) return { state: "unverified", reason: lock.failure.reason };
+  return reviewSessionProof(session, lock.value);
 }
 
 /** Remove a review session's base worktree and its session directory. */
@@ -163,12 +153,14 @@ export async function collectReviewBase(
   if (!clone.ok) return { outcome: "refused", reason: clone.failure.reason };
   const session = sessionFor(resource.id, clone.value);
   if (session === null) return { outcome: "refused", reason: MISSING_SESSION };
-  const lock = await worktreeLock(repository, resource.id);
 
   // A command admits itself and renews the lease under this fence, so a proof
   // read under it cannot be overtaken by one that starts before the removal.
   const fenced = await withReviewSessionFence(session.directory, async () => {
-    const proof = await reviewSessionProof(session, lock);
+    const lock = await worktreeLock(repository, resource.id);
+    if (!lock.ok)
+      return { outcome: "refused" as const, reason: lock.failure.reason };
+    const proof = await reviewSessionProof(session, lock.value);
     if (proof.state !== "dead")
       return { outcome: "refused" as const, reason: proof.reason };
 

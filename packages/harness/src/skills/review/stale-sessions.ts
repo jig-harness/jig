@@ -1,29 +1,24 @@
 /** Remove expired, unheld review sessions and registrations with no session directory. */
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, normalize } from "node:path";
+import { dirname, join } from "node:path";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import { reviewSessionProof } from "../../gc/kinds/review-base.ts";
 import {
   isReviewBasePath,
   isSessionDirectory,
+  parseReviewWorktrees,
   personLockReason,
   readReviewSession,
   REVIEW_SESSION_PREFIX,
   samePath,
   SETUP_WORKTREE_LOCK,
   withReviewSessionFence,
+  type RegisteredWorktree,
   type ReviewSession,
 } from "../../shared/review-session.ts";
 
 type ReviewGit = (root: string, ...args: string[]) => Promise<string>;
-
-/** A worktree Git lists, and the lock reason when it is locked. */
-interface RegisteredWorktree {
-  path: string;
-  /** null when Git lists no lock; otherwise its reason, which may be empty. */
-  lock: string | null;
-}
 
 /** What a removal did, and why a locked base worktree was left standing. */
 export interface ReviewSessionRemoval {
@@ -51,20 +46,7 @@ async function registeredWorktrees(
   root: string,
 ): Promise<RegisteredWorktree[]> {
   const listing = await git(root, "worktree", "list", "--porcelain", "-z");
-  const entries: RegisteredWorktree[] = [];
-  for (const block of listing.split("\0\0").filter(Boolean)) {
-    const fields = block.split("\0");
-    const field = fields.find((entry) => entry.startsWith("worktree "));
-    if (field === undefined) continue;
-    const lock = fields.find(
-      (entry) => entry === "locked" || entry.startsWith("locked "),
-    );
-    entries.push({
-      path: normalize(field.slice("worktree ".length)),
-      lock: lock === undefined ? null : lock.slice("locked".length).trim(),
-    });
-  }
-  return entries;
+  return parseReviewWorktrees(listing);
 }
 
 /**
@@ -81,7 +63,7 @@ export async function removeReviewSession(
   const registered = (await registeredWorktrees(git, root)).find((entry) =>
     samePath(entry.path, baseTree),
   );
-  const locked = personLockReason(registered?.lock ?? null);
+  const locked = personLockReason(registered?.lock ?? null, directory);
   if (locked !== null) return { removed: false, reason: locked };
 
   try {
