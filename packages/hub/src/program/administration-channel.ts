@@ -12,6 +12,7 @@ import { quarantineEnd } from "../server/quarantine.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import {
   type Input,
+  integer,
   InvalidCommand,
   RefusedCommand,
   text,
@@ -151,6 +152,9 @@ const commands: Readonly<
       text(input, "target"),
       text(input, "actor"),
       input.stop === true,
+      input.handoff === undefined
+        ? undefined
+        : integer(input, "handoff", Number.MAX_SAFE_INTEGER),
     ),
   "take-back": (operations, input) =>
     bindingsOf(operations).takeBack(

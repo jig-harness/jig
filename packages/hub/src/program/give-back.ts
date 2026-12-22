@@ -30,6 +30,9 @@ export interface GiveBack extends SourceNow {
   readonly changed: boolean;
   /** What still runs, while the state is `giving-back`. */
   readonly waitsFor?: readonly OpenSourceWork[];
+  /** Which give-back that is. Whoever asks again names it, so that the answer
+   * is about this one and no other begins. */
+  readonly handoff?: number;
   /** What the other dispatcher finds, once the state is `given-back`. */
   readonly leftOpen?: {
     readonly [Kind in keyof LeftOpen]: readonly {
@@ -50,6 +53,12 @@ export const waitingLine = ({ source, waitsFor = [] }: GiveBack) =>
     waitsFor.map(({ kind, workId }) => `${kind} ${workId}`).join(", ") ||
     "the last work to settle"
   }`;
+
+const calledOff = (source: string) =>
+  new RefusedCommand(
+    "called-off",
+    `the give-back of ${source} that this command waited for was called off with take-back. The command began no other one`,
+  );
 
 export function createGiveBack({
   config,
@@ -107,15 +116,26 @@ export function createGiveBack({
     leftOpen: leftOpen(named),
   });
 
+  /** `take-back` can run between any two decisions of a give-back. */
+  function requireInForce(named: NamedRepository, handoff: number | undefined) {
+    if (handoff === undefined || stored(named)?.handoff !== handoff)
+      throw calledOff(named.source);
+    return handoff;
+  }
+
   /** Stop every attempt that still runs. Nothing can start any more, so each
    * later call finds the same ones or fewer. */
-  async function stopAttempts(named: NamedRepository, actor: string) {
+  async function stopAttempts(
+    named: NamedRepository,
+    actor: string,
+    handoff: number,
+  ) {
     const { subject } = named;
-    const generation = stored(named)?.record?.authorityGeneration ?? 0;
     for (const { kind, workId } of openWork(named)) {
       if (kind !== "attempt") continue;
+      requireInForce(named, handoff);
       const stopped = await storage.recordWorkControl({
-        requestId: giveBackStopId(subject, generation, workId),
+        requestId: giveBackStopId(subject, handoff, workId),
         target: workId,
         action: "stop",
         actor,
@@ -128,29 +148,41 @@ export function createGiveBack({
   }
 
   return {
+    /** Begin or go on with a give-back. With `watched`, only go on with that
+     * one. */
     async giveBack(
       name: string,
       actor: string,
       stop: boolean,
+      watched?: number,
     ): Promise<GiveBack> {
       const named = repositoryOf(name);
       const { subject } = named;
+      if (watched !== undefined) requireInForce(named, watched);
       const before = stored(named)?.giveBack;
       if (before === "given-back") return givenBack(named, false);
       if (!before)
         await decided(named, storage.markGiveBack({ subject, actor }, true));
-      if (stop) await stopAttempts(named, actor);
+      const handoff = requireInForce(named, stored(named)?.handoff);
+      if (stop) await stopAttempts(named, actor, handoff);
+      requireInForce(named, handoff);
       const waitsFor = openWork(named);
       if (waitsFor.length)
         return {
           ...now(named),
           changed: before === undefined,
           waitsFor,
+          handoff,
         };
-      await decided(
-        named,
-        storage.removeSource({ subject, instanceId, actor }),
-      );
+      const ended = await storage.removeSource({
+        subject,
+        instanceId,
+        actor,
+        handoff,
+      });
+      if (!ended.ok && ended.code === "stale-revision")
+        throw calledOff(named.source);
+      await decided(named, Promise.resolve(ended));
       return givenBack(named, true);
     },
 
@@ -163,8 +195,11 @@ export function createGiveBack({
           "not-bound",
           `${named.source} was never bound here. Run: main.js bind-source <configuration> bind ${named.source}`,
         );
-      if (record.mode === "managed" && !giveBack)
+      if (record.mode === "managed" && !giveBack) {
+        // An earlier call may have ended before it lifted them.
+        await decided(named, storage.releaseGiveBackStops(subject));
         return { ...now(named), changed: false };
+      }
       // Until it was given back, no other dispatcher was told to start.
       const isEarly = giveBack === "giving-back";
       if (!isEarly && !otherStopped)
@@ -172,11 +207,12 @@ export function createGiveBack({
           "other-dispatcher",
           `another dispatcher may work on ${named.source}, and this Hub cannot see whether it does. Stop it there and let its work end, then add --other-stopped`,
         );
-      // The binding comes last: until then nothing is offered.
-      await decided(named, storage.releaseGiveBackStops(subject));
+      // Once it is called off, a give-back that still runs records no stop.
       if (isEarly)
         await decided(named, storage.markGiveBack({ subject, actor }, false));
-      else await bind(named, actor);
+      await decided(named, storage.releaseGiveBackStops(subject));
+      // The binding comes last: until then nothing is offered.
+      if (!isEarly) await bind(named, actor);
       return { ...now(named), changed: true };
     },
   };

@@ -25,6 +25,7 @@ import { digestBytes } from "../recovery-log/integrity.ts";
 import {
   changed,
   type Decision,
+  first,
   type Queries,
   readQuery,
   refuse,
@@ -38,10 +39,15 @@ import {
 } from "./enrollment-records.ts";
 import { inFlight } from "./merge-branch.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import {
+  canonicalJson,
+  decidedNow,
+  parseStoredJson,
+  startsWith,
+} from "./records.ts";
+import {
+  currentGiveBack,
   type GiveBackState,
-  giveBackState,
   keepGiveBack,
 } from "./source-give-back.ts";
 import type { ExclusiveTarget } from "./work.ts";
@@ -87,6 +93,8 @@ export interface StoredSource {
   readonly otherHub?: string;
   /** The operator gives the source back to another dispatcher, or has. */
   readonly giveBack?: GiveBackState;
+  /** Which give-back that is. */
+  readonly handoff?: number;
 }
 
 export interface SourceBindingChange {
@@ -181,7 +189,7 @@ function heldBack(
     ({ subject, record }) =>
       isMeant(subject) &&
       (!isBound(record) ||
-        giveBackState(db, subject, record) !== undefined ||
+        currentGiveBack(db, subject, record) !== undefined ||
         !answersFor(readOwner(db, ownerOf(subject))?.record, subject, epoch)),
   );
 }
@@ -254,56 +262,58 @@ export function repositoryPaused(
   );
 }
 
-/** Work of a source that is still open. */
+/** Work of a source that was started and is still open. */
 export interface OpenSourceWork {
-  readonly kind: "attempt" | "offer" | "merge";
+  readonly kind: "attempt" | "merge";
   readonly workId: string;
 }
 
-/** The offers, attempts and merges of the source that are still open. An attempt
- * keeps its targets until its last effect settles, and a merge that was handed
- * over stays open until its outcome is known. */
-function openWork(
+/** The attempts and merges of the source that are still open. An attempt keeps
+ * its targets until its last effect settles, and a merge that was handed over
+ * stays open until its outcome is known. A waiting give-back asks this again and
+ * again, so each part searches a primary key for the source's own rows. */
+function startedWork(
   db: Queries,
   subject: SourceSubject,
   nowMs: number,
   epoch: number,
 ): readonly OpenSourceWork[] {
   const id = idOf(subject);
-  /** A branch names its repository second, an assignment its workspace first. */
-  const pulls = `pull:${subject.kind === "repository" ? subject.forgeId : ""}:${id}:`;
-  const names = (
-    kind: string,
-    target: string,
-  ) => sql`${id}=CASE ${sql.raw(kind)}
-    WHEN 'branch' THEN json_extract(${sql.raw(target)},'$[1]')
-    ELSE json_extract(${sql.raw(target)},'$[0]') END`;
+  /** The keys of `targetKey` that begin with these parts. */
+  const targets = (kind: ExclusiveTarget["kind"], ...parts: string[]) =>
+    sql`SELECT DISTINCT 'attempt' AS kind,work_id AS workId FROM exclusive_target
+      WHERE p='work' AND resource_kind=${kind}
+        AND ${startsWith("resource_id", `${canonicalJson(parts).slice(0, -1)},`)}`;
+  const assigned = targets("tracker-assignment", id);
+  // Only a repository has branches and pull requests.
+  if (subject.kind === "tracker")
+    return db.all(sql`${assigned} ORDER BY workId`);
   return db.all<OpenSourceWork>(
-    sql`SELECT 'attempt' AS kind,work_id AS workId FROM exclusive_target
-        WHERE p='work' AND ${names("resource_kind", "resource_id")}
-      UNION
-      SELECT 'offer',offer.work_id FROM offer, json_each(offer.payload,'$.targets') AS target
-        WHERE offer.p='work' AND offer.status='pending' AND offer.expires_ms>${nowMs}
-          AND ${names("json_extract(target.value,'$.kind')", "json_extract(target.value,'$.id')")}
-      UNION
-      SELECT 'merge',pull_id FROM merge_wish
-        WHERE p='work' AND substr(pull_id,1,${pulls.length})=${pulls} AND ${inFlight(nowMs, epoch)}
+    sql`${assigned}
+      UNION ${targets("branch", subject.forgeId, id)}
+      UNION SELECT 'merge',pull_id FROM merge_wish
+        WHERE p='work' AND ${startsWith("pull_id", `pull:${subject.forgeId}:${id}:`)}
+          AND ${inFlight(nowMs, epoch)}
       ORDER BY kind,workId`,
   );
 }
 
-/** What a binding waits for before it can end. Nobody can claim an offer of a
- * source that is being given back, so there only started work counts. */
-function blocking(
+/** Whether somebody may still claim an offer of the source. */
+function hasOpenOffer(
   db: Queries,
   subject: SourceSubject,
   nowMs: number,
-  epoch: number,
-): readonly OpenSourceWork[] {
-  const open = openWork(db, subject, nowMs, epoch);
-  return giveBackState(db, subject, readBinding(db, subject))
-    ? open.filter(({ kind }) => kind !== "offer")
-    : open;
+): boolean {
+  // A branch names its repository second, an assignment its workspace first.
+  return !!first(
+    db,
+    sql`SELECT 1 FROM offer, json_each(offer.payload,'$.targets') AS target
+      WHERE offer.p='work' AND offer.status='pending' AND offer.expires_ms>${nowMs}
+        AND ${idOf(subject)}=CASE json_extract(target.value,'$.kind')
+          WHEN 'branch' THEN json_extract(json_extract(target.value,'$.id'),'$[1]')
+          ELSE json_extract(json_extract(target.value,'$.id'),'$[0]') END
+      LIMIT 1`,
+  );
 }
 
 /** Whether a registry's answer is one of the versions kept here. */
@@ -338,12 +348,14 @@ export function sourceBindingReads(read: Queries) {
         const owner = readOwner(read, ownerOf(subject));
         const otherHub = otherHubAt(owner?.record, subject);
         const record = readBinding(read, subject);
-        const giveBack = giveBackState(read, subject, record);
+        const giveBack = currentGiveBack(read, subject, record);
         return (
           owner && {
             confirmed: inEpoch(owner.record, epoch),
             record,
-            ...(giveBack ? { giveBack } : {}),
+            ...(giveBack
+              ? { giveBack: giveBack.state, handoff: giveBack.handoff }
+              : {}),
             ...(owner.record.inRegistry ? { inRegistry: true } : {}),
             ...(otherHub ? { otherHub } : {}),
           }
@@ -352,13 +364,13 @@ export function sourceBindingReads(read: Queries) {
     /** Every version of each source that the subject's owner has here. */
     storedHistories: (subject: SourceSubject): readonly SourceHistory[] =>
       readQuery(() => historiesOf(read, ownerOf(subject))),
-    /** What keeps the source's binding from ending now. */
+    /** The work that a give-back of the source waits for. */
     openSourceWork: (
       subject: SourceSubject,
       nowMs: number,
       epoch: number,
     ): readonly OpenSourceWork[] =>
-      readQuery(() => blocking(read, subject, nowMs, epoch)),
+      readQuery(() => startedWork(read, subject, nowMs, epoch)),
   };
 }
 
@@ -431,7 +443,9 @@ export function sourceBindingOperations(
     nowMs: number,
   ) =>
     histories.some(
-      ({ subject }) => openWork(db, subject, nowMs, epoch).length > 0,
+      ({ subject }) =>
+        hasOpenOffer(db, subject, nowMs) ||
+        startedWork(db, subject, nowMs, epoch).length > 0,
     );
 
   return {
@@ -461,15 +475,26 @@ export function sourceBindingOperations(
         return changed;
       });
     },
-    /** End a binding, once nothing of the source is open. */
-    removeSource(input: SourceBindingChange): Promise<Decision> {
-      const { subject, actor } = input;
+    /** End a binding, once nothing of the source is open. With a `handoff`,
+     * only while that give-back is in force. */
+    removeSource(
+      input: SourceBindingChange & { readonly handoff?: number },
+    ): Promise<Decision> {
+      const { subject, actor, handoff } = input;
       return mutate("directory", ["work"], (db) => {
         if (readOwner(db, ownerOf(subject))?.record.inRegistry)
           return refuse("person-required");
-        if (!isBound(readBinding(db, subject))) return refuse("not-found");
+        const record = readBinding(db, subject);
+        const giveBack = currentGiveBack(db, subject, record);
+        if (handoff !== undefined && giveBack?.handoff !== handoff)
+          return refuse("stale-revision");
+        if (!isBound(record)) return refuse("not-found");
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
-        if (blocking(db, subject, nowMs, epoch).length)
+        // Nobody can claim an offer of a source that is being given back.
+        if (
+          (!giveBack && hasOpenOffer(db, subject, nowMs)) ||
+          startedWork(db, subject, nowMs, epoch).length
+        )
           return refuse("exclusive-target-conflict");
         keepBinding(db, input, nowMs, (drainedAtMs) => ({
           mode: "unmanaged",
@@ -491,7 +516,7 @@ export function sourceBindingOperations(
           return refuse("person-required");
         const record = readBinding(db, subject);
         if (!record || !isBound(record)) return refuse("not-found");
-        if ((giveBackState(db, subject, record) !== undefined) === inForce)
+        if ((currentGiveBack(db, subject, record) !== undefined) === inForce)
           return unchanged;
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         const { authorityGeneration } = record;
@@ -567,11 +592,11 @@ export function sourceBindingOperations(
         // The registry knows nothing of a give-back, so it has to end first.
         const isGivingBack = histories.some(
           (history) =>
-            giveBackState(
+            currentGiveBack(
               db,
               history.subject,
               readBinding(db, history.subject),
-            ) === "giving-back",
+            )?.state === "giving-back",
         );
         if (isGivingBack || anyOpen(db, histories, nowMs))
           return refuse("exclusive-target-conflict");

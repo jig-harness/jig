@@ -278,14 +278,20 @@ const printable = (value: string) =>
 const GIVE_BACK_LOOK_MS = 2_000;
 
 /** Ask until the repository is given back, and say what it waits for whenever
- * that changes. Whoever interrupts this runs the command again to go on. */
-async function untilGivenBack(send: () => Promise<Answer>): Promise<Answer> {
+ * that changes. Only the first question may begin a give-back: the others name
+ * it, so one that was called off meanwhile stays so. Whoever interrupts this runs
+ * the command again to go on. */
+async function untilGivenBack(
+  send: (watched: Pick<GiveBack, "handoff">) => Promise<Answer>,
+): Promise<Answer> {
+  let handoff: number | undefined;
   let said = "";
   let hasChanged = false;
   for (;;) {
-    const answer = await send();
+    const answer = await send(handoff === undefined ? {} : { handoff });
     if (!answer.ok) return answer;
     const value = answer.value as GiveBack;
+    handoff = value.handoff;
     hasChanged ||= value.changed;
     if (value.state !== "giving-back")
       return { ...answer, value: { ...value, changed: hasChanged } };
@@ -307,7 +313,10 @@ async function answerTo(command: Command, args: string[]): Promise<Answer> {
     commandMessage(command, rest),
   );
   const send = () => askHub({ storage }, message);
-  if (command === "give-back") return await untilGivenBack(send);
+  if (command === "give-back")
+    return await untilGivenBack((watched) =>
+      askHub({ storage }, { ...message, ...watched }),
+    );
   if (!tokenFile || !sources) return await send();
   return await carryOver(sources, tokenFile, async () => {
     const said = await send();

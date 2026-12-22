@@ -121,19 +121,32 @@ test("one command gives a repository back once its attempt ended, and one takes 
         expect(granted).toMatchObject({ status: 200, kind: "work.granted" });
         const { leaseId } = granted.payload as { leaseId: string };
 
+        const begun = (revision: number) =>
+          until("the start of the give-back", () =>
+            readHub(
+              config.databasePath,
+              (db) =>
+                db
+                  .query(
+                    "SELECT 1 FROM event_record WHERE family='source-give-back' AND revision=?",
+                  )
+                  .get(revision) ?? undefined,
+            ),
+          );
+        // A command that waits ends when its give-back is called off, and
+        // begins no other one.
+        const cancelled = administer(["give-back", REPO], 1);
+        await begun(1);
+        expect(await administer(["take-back", REPO])).toMatchObject({
+          state: "served",
+          changed: true,
+        });
+        expect(await cancelled).toContain("called-off: ");
+        expect(await state()).toBe("served");
+
         // The command waits for the attempt, and nothing new starts meanwhile.
         const waiting = administer(["give-back", REPO]);
-        await until("the start of the give-back", () =>
-          readHub(
-            config.databasePath,
-            (db) =>
-              db
-                .query(
-                  "SELECT 1 FROM event_record WHERE family='source-give-back'",
-                )
-                .get() ?? undefined,
-          ),
-        );
+        await begun(3);
         expect(await state()).toBe("giving-back");
         // An issue that is labelled meanwhile waits.
         await tell(13);

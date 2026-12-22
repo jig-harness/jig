@@ -12,7 +12,12 @@ import { changed, type Queries, readQuery, unchanged } from "./connection.ts";
 import { insertEvent, latestEvent } from "./enrollment-records.ts";
 import { managedNumbers } from "./publication.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { repoPartition, trackerPartition } from "./records.ts";
+import {
+  canonicalJson,
+  repoPartition,
+  startsWith,
+  trackerPartition,
+} from "./records.ts";
 import { inboxSubjectId } from "./work-id.ts";
 
 const FAMILY = "source-give-back";
@@ -33,20 +38,28 @@ interface StoredGiveBack {
  * one. */
 export type GiveBackState = "giving-back" | "given-back";
 
-export function giveBackState(
+export interface CurrentGiveBack {
+  readonly state: GiveBackState;
+  /** The number of this one give-back of the source. No other has it, also not
+   * the next one of the same binding. */
+  readonly handoff: number;
+}
+
+export function currentGiveBack(
   db: Queries,
   subject: SourceSubject,
   record: ModeRecord | undefined,
-): GiveBackState | undefined {
+): CurrentGiveBack | undefined {
   const mark = latestEvent<StoredGiveBack>(db, FAMILY, subjectKey(subject));
   if (!record || !mark?.record.inForce) return undefined;
   const { authorityGeneration } = mark.record;
+  const handoff = mark.revision;
   if (record.mode === "managed")
     return record.authorityGeneration === authorityGeneration
-      ? "giving-back"
+      ? { state: "giving-back", handoff }
       : undefined;
   return record.authorityGeneration === authorityGeneration + 1
-    ? "given-back"
+    ? { state: "given-back", handoff }
     : undefined;
 }
 
@@ -68,13 +81,13 @@ export function keepGiveBack(
 const stopPrefix = ({ forgeId, repoId }: Repository) =>
   `give-back:${forgeId}:${repoId}`;
 
-/** The one stop of this work in one give-back, however often it is asked for. */
+/** The one stop of this work in one give-back, however often it is asked for.
+ * The next give-back has its own, because calling one off lifts its stops. */
 export const giveBackStopId = (
   subject: Repository,
-  authorityGeneration: number,
+  handoff: number,
   workId: string,
-): string =>
-  inboxSubjectId(stopPrefix(subject), `${authorityGeneration}:${workId}`);
+): string => inboxSubjectId(stopPrefix(subject), `${handoff}:${workId}`);
 
 export interface OpenOnForge {
   readonly number: number;
@@ -117,7 +130,7 @@ function leftOpen(
       db.all(sql`SELECT json_extract(i.item,'$[1]') AS number,i.title
         FROM source_item AS i
         WHERE i.p=${trackerPartition(forgeId)} AND i.source_kind='issue' AND ${isOpen}
-          AND json_extract(i.item,'$[0]')=${repoId}
+          AND ${startsWith("i.item", `${canonicalJson([repoId]).slice(0, -1)},`)}
           AND (EXISTS (SELECT 1 FROM attempt WHERE p='work'
               AND work_id=${`issue:${forgeId}:${repoId}:`} || json_extract(i.item,'$[1]'))
             OR EXISTS (SELECT 1 FROM item_facet AS f WHERE f.p=i.p AND f.item=i.item
@@ -139,7 +152,7 @@ export const giveBackOperations = (mutate: RecoveryMutation) => ({
       const lifted = db.all(sql`UPDATE control_request
         SET disposition='superseded',revision=revision+1
         WHERE p='work' AND disposition IS NULL
-          AND substr(request_id,1,${prefix.length})=${prefix} RETURNING request_id`);
+          AND ${startsWith("request_id", prefix)} RETURNING request_id`);
       return lifted.length ? changed : unchanged;
     });
   },

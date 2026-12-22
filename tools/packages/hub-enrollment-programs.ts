@@ -72,7 +72,8 @@ export function enrollmentPrograms(
     expect(stdout + stderr).not.toMatch(/PRIVATE KEY|credentialSecret/);
     // What another machine named must not steer the administrator's terminal.
     for (const shown of [stdout, stderr])
-      expect(shown.trimEnd()).not.toMatch(/[\p{Cc}\p{Cf}\u2028\u2029]/u);
+      for (const line of shown.trimEnd().split("\n"))
+        expect(line).not.toMatch(/[\p{Cc}\p{Cf}\u2028\u2029]/u);
     return code === 0 ? JSON.parse(stdout.trim()) : stderr.trim();
   }
 

@@ -2,12 +2,15 @@
 // what the Hub refuses from which decision on, what it waits for, what it
 // prints, and that it and the other dispatcher never both hold the repository.
 import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { waitingLine } from "../../packages/hub/src/program/give-back.ts";
 import { createSourceBindingCommands } from "../../packages/hub/src/program/source-binding-commands.ts";
 import {
   type OpenSourceWork,
   repoPartition,
 } from "../../packages/hub/src/storage/index.ts";
+import { sourceBindingReads } from "../../packages/hub/src/storage/source-bindings.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
 import {
   claim,
@@ -70,10 +73,12 @@ async function openTwo() {
   const hubHolds = () => {
     const { record, giveBack } = stored() ?? {};
     const mayStart = record?.mode === "managed" && !giveBack;
-    const runs = storage
-      .openSourceWork(subject, scratch.clock.now(), storage.fence.recoveryEpoch)
-      .some(({ kind }) => kind !== "offer");
-    return mayStart || runs;
+    const runs = storage.openSourceWork(
+      subject,
+      scratch.clock.now(),
+      storage.fence.recoveryEpoch,
+    );
+    return mayStart || runs.length > 0;
   };
   /** How often each side held the repository when the Hub decided something. */
   const seen = { hub: 0, other: 0, both: 0 };
@@ -177,6 +182,7 @@ test("a give-back ends offers at once, lets the attempt end, and prints what sta
     state: "giving-back",
     authorityGeneration: 1,
     waitsFor: [attempt],
+    handoff: 1,
   };
   const first = await two.giveBack();
   expect(first).toEqual({ ...waiting, changed: true });
@@ -311,5 +317,90 @@ test("a give-back can be called off while it waits, and no other dispatcher has 
   expect(await two.giveBack()).toMatchObject({
     state: "giving-back",
     changed: true,
+  });
+});
+
+test("a stop of the next give-back counts after one was called off", async () => {
+  await using two = await openTwo();
+  expect(await claimed(two, await two.offered("12"), "lease")).toBe(true);
+  const lease = two.lease("lease");
+  await two.giveBack(true);
+  await two.commands.takeBack(REPO, OPERATOR, false);
+  expect(await lease.renew()).toMatchObject({ value: [{ status: "renewed" }] });
+
+  expect(await two.giveBack(true)).toMatchObject({ state: "giving-back" });
+  expect(await lease.renew()).toMatchObject({
+    value: [{ status: "work-stopped", stopReason: "stop" }],
+  });
+});
+
+test("whoever waits for a give-back that was called off neither begins nor ends another", async () => {
+  await using two = await openTwo();
+  const { commands, hub } = two;
+  expect(await claimed(two, await two.offered("12"), "lease")).toBe(true);
+  const { handoff } = await two.giveBack();
+  const goOn = (stop = false) =>
+    commands.giveBack(REPO, OPERATOR, stop, handoff);
+  expect(await goOn()).toMatchObject({ state: "giving-back", changed: false });
+  await commands.takeBack(REPO, OPERATOR, false);
+
+  const calledOff = { code: "called-off" };
+  const served = { record: { mode: "managed" } };
+  await expect(goOn(true)).rejects.toMatchObject(calledOff);
+  expect(two.stored()).toMatchObject(served);
+  expect(two.stored()?.giveBack).toBeUndefined();
+  // Nor does it take the next one for its own.
+  const next = await two.giveBack();
+  expect(next.handoff).not.toBe(handoff);
+  await expect(goOn()).rejects.toMatchObject(calledOff);
+
+  // A removal that was decided on before the end of its give-back does nothing.
+  await commands.takeBack(REPO, OPERATOR, false);
+  await two.lease("lease").release("completed");
+  expect(
+    await hub.hub.removeSource({
+      subject,
+      instanceId: "hub",
+      actor: OPERATOR,
+      handoff: next.handoff ?? 0,
+    }),
+  ).toEqual({ ok: false, code: "stale-revision" });
+  expect(two.stored()).toMatchObject(served);
+});
+
+test("what a give-back waits for is found by key, and only the repository's own", async () => {
+  await using two = await openTwo();
+  expect(await claimed(two, await two.offered("12"), "lease")).toBe(true);
+  storeWork(two.hub, (sqlite) => {
+    const db = drizzle(sqlite);
+    const plans: string[] = [];
+    const reads = sourceBindingReads({
+      run: db.run.bind(db),
+      all<T>(query: SQL): T[] {
+        plans.push(
+          ...db
+            .all<{ detail: string }>(sql`EXPLAIN QUERY PLAN ${query}`)
+            .map(({ detail }) => detail),
+        );
+        return db.all<T>(query);
+      },
+    });
+    const open = (of: Parameters<typeof reads.openSourceWork>[0]) =>
+      reads.openSourceWork(of, two.scratch.clock.now(), 0);
+    const attempt: OpenSourceWork = { kind: "attempt", workId: WORK_ID };
+    expect(open(subject)).toEqual([attempt]);
+    const searches = plans.filter((detail) => /^(SCAN|SEARCH) /.test(detail));
+    expect(searches).toEqual([
+      expect.stringMatching(
+        /^SEARCH exclusive_target .*resource_id>\? AND resource_id<\?/,
+      ),
+      expect.stringMatching(
+        /^SEARCH exclusive_target .*resource_id>\? AND resource_id<\?/,
+      ),
+      expect.stringMatching(/^SEARCH merge_wish .*pull_id>\? AND pull_id<\?/),
+    ]);
+    // An ID that only begins or ends the same is another repository.
+    for (const repoId of ["100", "10010", "1002", "001"])
+      expect(open({ ...subject, repoId })).toEqual([]);
   });
 });

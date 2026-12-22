@@ -2277,7 +2277,8 @@ The Hub offers the repository's items again. An issue whose attempt `--stop` end
 has spent that attempt: the stop is lifted, and `jig hub work retry` grants one
 more. `bind-source … bind` is refused as `giving-back` or `given-back`, because it asks
 nothing about the other dispatcher. `take-back` during a give-back that still
-waits calls it off, and needs no `--other-stopped`.
+waits calls it off, and needs no `--other-stopped`. The `give-back` command that
+waited then ends with `called-off`, and never prints `given-back`.
 
 A Linear team has a binding of its own. While its repository is given back, the
 Hub starts none of the team's issues there; end the team's binding with
