@@ -437,7 +437,10 @@ export class WorkList {
     const fallback =
       !this.#page &&
       this.#defaultPage() &&
-      (!this.#groups || this.#listed || this.#groupSupported === false);
+      (!this.#groups ||
+        this.#listed ||
+        this.#state.kept ||
+        this.#groupSupported === false);
     const results = this.#page?.items ?? (fallback ? roster.values() : []);
     const rows: ListedRow[] = [];
     for (const result of results) {
@@ -608,7 +611,7 @@ export class WorkList {
     this.#groups?.update(
       this.#group,
       this.#groupCounts,
-      this.#listed || this.#groupSupported === false,
+      this.#listed || !!state.kept || this.#groupSupported === false,
     );
     this.#navigation.hidden = this.#listed;
     this.#facets.update(availableHosts, visibleRepositories(state), live);
