@@ -260,7 +260,9 @@ the plugin still follow the [extension contribution path](../plugin/EXTENDING.md
 - **Evaluation contributions.** Add version-specific reproduction and
   dispute records with tests for mismatched pins, settings, profiles
   and redaction before enabling evidence filters or badges. Consider
-  other kinds only after reviewing the trial.
+  other kinds only after reviewing the trial. This row needs an
+  independent review, or a recorded disposition, before the work it
+  touches is cleared.
 
 For any approved trial, agree on a review date and a maintenance time
 budget before starting. Count distinct requests matched to working tools,
