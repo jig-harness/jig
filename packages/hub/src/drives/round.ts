@@ -165,10 +165,8 @@ const isDeclared = (
 
 /** Whether the check also fails on the base. Only the same name from the same
  * app counts, so a check that may be another one stays for a round. */
-function isRedOnBase(
-  { readiness, baseFailedChecks = [] }: RoundFacts,
-  check: PullCheck,
-): boolean {
+function isRedOnBase(facts: RoundFacts, check: PullCheck): boolean {
+  const { readiness } = facts;
   if (readiness?.baseChecks === null) return false;
   const runs = readiness?.baseChecks?.filter((base) =>
     isSameCheck(base, check),
@@ -183,7 +181,7 @@ function isRedOnBase(
   const provider = checkProvider(check.app);
   return (
     provider !== "custom" &&
-    baseFailedChecks.some(
+    (facts.baseFailedChecks ?? []).some(
       (base) => base.name === check.name && base.provider === provider,
     )
   );
