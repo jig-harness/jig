@@ -86,6 +86,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-01", "OP-SRC-03"],
     readers: ["OP-SRC-03"],
   },
+  "publisher-base-move": {
+    name: "publisher-base-move",
+    entity: "Repository",
+    binding: "Repository",
+    body: "A publisher-confirmed branch movement in work and the applied cursor in the repository",
+    bodyFields: ["ref", "sha", "through"],
+    writers: ["OP-EFF-10", "OP-SRC-03"],
+    readers: ["OP-SRC-03"],
+  },
   "pull-readiness": {
     name: "pull-readiness",
     entity: "Pull, in its repository partition",

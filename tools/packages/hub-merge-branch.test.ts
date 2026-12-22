@@ -1,7 +1,8 @@
-import { ask, frame } from "./hub-viewer-requests.ts";
 // Scope: one merge at a time per base branch, and what frees a branch.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { failure } from "../../packages/hub/src/recovery-log/integrity.ts";
+import { ask, frame } from "./hub-viewer-requests.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { openWork } from "./hub-work-fixture.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
@@ -214,7 +215,7 @@ test("a base push withdraws old merge evidence before the next read", async () =
     mergeableState: "clean",
     mergeReadiness: "ready",
   });
-  const [before] = hub.hub.captureMergeability(partition, 0);
+  const [before] = hub.hub.captureMergeability(partition, "");
   assert(before);
   const delivery = {
     partition,
@@ -262,13 +263,33 @@ test("a base push withdraws old merge evidence before the next read", async () =
     (await show(hub, headers, ["pull:github.com:1001:8"])).items[0]?.button,
   ).toBe("merge");
 
-  const [fresh] = hub.hub.captureMergeability(partition, 0);
+  const newest = "d".repeat(40);
+  expect(
+    await hub.hub.recordWebhookDelivery({
+      ...delivery,
+      authenticatedIdentity: "next-push",
+      baseMove: { ref: "main", sha: newest },
+    }),
+  ).toMatchObject({ ok: true, changed: true });
+  const [fresh] = hub.hub.captureMergeability(partition, "");
   assert(fresh);
   expect(
     await hub.hub.recordMergeability(partition, [
       {
         ...fresh,
         answer: { ...answer, base: delivery.baseMove.sha, state: "dirty" },
+      },
+    ]),
+  ).toMatchObject({ ok: true, changed: false });
+  expect(await row()).toMatchObject({
+    mergeableState: "unknown",
+    mergeReadiness: "checking",
+  });
+  expect(
+    await hub.hub.recordMergeability(partition, [
+      {
+        ...fresh,
+        answer: { ...answer, base: newest, state: "dirty" },
       },
     ]),
   ).toMatchObject({ ok: true, changed: true });
@@ -279,7 +300,7 @@ test("a base push withdraws old merge evidence before the next read", async () =
 
   scratch.advance(1);
   await keep(hub, scratch.clock.now(), {
-    base: delivery.baseMove.sha,
+    base: newest,
     paths: ["widget.ts"],
   });
   expect((await firstControl(hub, headers)).button).toBe("merge");
@@ -288,4 +309,65 @@ test("a base push withdraws old merge evidence before the next read", async () =
     changed: false,
   });
   expect((await firstControl(hub, headers)).button).toBe("merge");
+});
+
+test("a publisher settlement survives a restart before repository invalidation", async () => {
+  using scratch = enrollmentScratch();
+  const partition = repoPartition("github.com", "1001");
+  let interrupt = false;
+  await using hub = await openWork(scratch, {
+    wrapLog: (log) => ({
+      ...log,
+      async append(entry) {
+        if (interrupt && entry.partition === partition)
+          return failure("unavailable");
+        return log.append(entry);
+      },
+    }),
+  });
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), { paths: ["widget.ts"] });
+  await keep(hub, scratch.clock.now(), { prNumber: 8, paths: ["widget.ts"] });
+  const requestId = await newWish(hub, headers, "durable-base-move", "merge");
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "prepare", target: { requestId } },
+  });
+  const held = await signed({ step: "reserve", requestId, evidence: EVIDENCE });
+  expect(held).toMatchObject({ status: 200, payload: { step: "reserved" } });
+  const { reservation } = held.payload as { reservation: string };
+  expect(
+    await signed({
+      step: "consume",
+      requestId,
+      reservation,
+      evidence: EVIDENCE,
+    }),
+  ).toMatchObject({ status: 200, payload: { step: "admitted" } });
+  const sha = "d".repeat(40);
+  interrupt = true;
+  expect(
+    await signed({
+      step: "settle",
+      requestId,
+      reservation,
+      outcome: { kind: "merged", mergeCommitSha: sha },
+    }),
+  ).toMatchObject({ status: 503 });
+  interrupt = false;
+  await hub.restart();
+  expect(hub.hub.baseMoveRevision(partition)).toBe(0);
+  expect(await hub.hub.reconcilePublishedBaseMoves(partition)).toMatchObject({
+    ok: true,
+    changed: true,
+  });
+  expect(
+    hub.hub
+      .captureMergeability(partition, "")
+      .find(({ number }) => number === 8),
+  ).toMatchObject({ expected: { ref: "main", sha } });
+  expect(await hub.hub.reconcilePublishedBaseMoves(partition)).toMatchObject({
+    ok: true,
+    changed: false,
+  });
 });

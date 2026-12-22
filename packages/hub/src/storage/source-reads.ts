@@ -1,5 +1,5 @@
 import { latestWatermark } from "./source-fence.ts";
-import { invalidateBase, oldBaseAfterMove } from "./base-mergeability.ts";
+import { expectedBase, invalidateBase } from "./base-mergeability.ts";
 // Scope: governed reads and their gaps. A read names the fence it started
 // from, so a delivery that landed meanwhile refuses it instead of being
 // certified by an older answer.
@@ -362,7 +362,12 @@ function commitRead(
     ref &&
     previous?.columns.source_state === "open"
   )
-    invalidateBase(tx, partition, { ref, sha: landed.afterSha }, observedAtMs);
+    invalidateBase(
+      tx,
+      partition,
+      { ref, sha: landed.afterSha },
+      landed.occurredAtMs,
+    );
   recordPullReadiness(tx, input, now);
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
@@ -586,16 +591,10 @@ export function sourceReadOperations<Result>(
           const answer = read.reads[0];
           if (answer?.kind === "forge" && answer.observation.state === "open") {
             const { baseSha, approvalEvidence } = answer.observation;
-            if (
-              baseSha &&
-              approvalEvidence &&
-              oldBaseAfterMove(
-                tx,
-                read.captured,
-                approvalEvidence.baseRef,
-                baseSha,
-              )
-            )
+            const expected = approvalEvidence
+              ? expectedBase(tx, read.captured, approvalEvidence.baseRef)
+              : undefined;
+            if (expected && expected !== baseSha)
               return refuse("stale-evidence");
           }
           if (answeredBefore(tx, read) || overtakenReadiness(tx, read))

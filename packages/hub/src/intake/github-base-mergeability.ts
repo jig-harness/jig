@@ -34,7 +34,8 @@ export async function readBaseMergeability(
     operation: "JigBaseMergeability",
     query: `query JigBaseMergeability($owner: String!, $name: String!) {
           repository(owner: $owner, name: $name) {
-            databaseId owner { databaseId }
+            databaseId
+            owner { ... on User { databaseId } ... on Organization { databaseId } }
             ${aliases.join("\n")}
           }
           rateLimit { cost remaining resetAt }

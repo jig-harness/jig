@@ -18,6 +18,7 @@ import type {
 
 export type SourceEventFamily =
   | "base-move"
+  | "publisher-base-move"
   | "connector-hint"
   | "connector-dispute"
   | "trusted-confirmation"

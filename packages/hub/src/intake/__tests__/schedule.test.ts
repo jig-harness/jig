@@ -281,6 +281,7 @@ test("nearby branch changes share one read of 20 pulls and unknown has two retri
       clock,
       storage: {
         baseMoveRevision: () => revision,
+        reconcilePublishedBaseMoves: () => ({ ok: true, changed: false }),
         captureMergeability: () => pulls,
         recordMergeability: () => ({ ok: true, changed: false }),
       },

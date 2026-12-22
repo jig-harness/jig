@@ -210,7 +210,7 @@ function decodeDelivery(body: string) {
   return value;
 }
 
-export function appliedSource(tx: Queries, p: string, target: string) {
+function appliedSource(tx: Queries, p: string, target: string) {
   const work = first<{ applied: bigint; value_body: string }>(
     tx,
     sql`SELECT applied,value_body FROM work_input
@@ -437,6 +437,29 @@ function sameAfterClaim(
   );
 }
 
+/** The latest confirmed source position if it has passed this admission. */
+export function newerTrustedWatermark(tx: Queries, input: SourcePosition) {
+  const { partition, target, watermark } = input;
+  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
+  return current > watermark &&
+    sourceEvidenceMatches(tx, { partition, target, watermark: current })
+    ? current
+    : undefined;
+}
+
+function matchesTrackerEvidence(
+  tx: Queries,
+  input: SourcePosition,
+  compare: (admitted: string, current: number) => boolean,
+): boolean {
+  if (sourceEvidenceMatches(tx, input)) return true;
+  const current = newerTrustedWatermark(tx, input);
+  if (current === undefined) return false;
+  const { partition, target, watermark } = input;
+  const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
+  return admitted !== undefined && compare(admitted, current);
+}
+
 /**
  * Whether work that has started may go on. The source must be as fully read as
  * for an offer, but a newer read of the same tracker item that states the same
@@ -455,27 +478,20 @@ export function startedEvidenceMatches(
     readonly addedLabel?: string | undefined;
   } = {},
 ): boolean {
-  if (sourceEvidenceMatches(tx, input)) return true;
-  const { partition, target, watermark } = input;
-  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
-  if (
-    current <= watermark ||
-    !sourceEvidenceMatches(tx, { partition, target, watermark: current })
-  )
-    return false;
-  const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
-  if (admitted === undefined) return false;
-  // After a claim write, the facts of the admission are a person's undoing of it.
-  const same = (latest: ReturnType<typeof trackerFacts>) =>
-    latest !== undefined &&
-    (claimed === undefined
-      ? admitted === latest.facts
-      : sameAfterClaim(admitted, latest.facts, claimed, latest.revision));
-  return (
-    same(trackerFacts(tx, partition, target, current)) ||
-    (addedLabel !== undefined &&
-      same(trackerFacts(tx, partition, target, current, addedLabel)))
-  );
+  const { partition, target } = input;
+  return matchesTrackerEvidence(tx, input, (admitted, current) => {
+    // After a claim write, the facts of the admission are a person's undoing of it.
+    const same = (latest: ReturnType<typeof trackerFacts>) =>
+      latest !== undefined &&
+      (claimed === undefined
+        ? admitted === latest.facts
+        : sameAfterClaim(admitted, latest.facts, claimed, latest.revision));
+    return (
+      same(trackerFacts(tx, partition, target, current)) ||
+      (addedLabel !== undefined &&
+        same(trackerFacts(tx, partition, target, current, addedLabel)))
+    );
+  });
 }
 
 /** Whether a later read of the issue found it closed. Closing an issue ends
@@ -614,28 +630,20 @@ export function editedEvidenceMatches(
     readonly pickupLabels: readonly string[];
   },
 ): boolean {
-  if (sourceEvidenceMatches(tx, input)) return true;
-  const { partition, target, watermark } = input;
-  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
-  if (
-    current <= watermark ||
-    !sourceEvidenceMatches(tx, { partition, target, watermark: current })
-  )
-    return false;
-  const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
-  const latest = trackerFacts(tx, partition, target, current);
-  return (
-    admitted !== undefined &&
-    latest !== undefined &&
-    stillAdmits(
-      admitted,
-      latest.facts,
-      claimed,
-      latest.revision,
-      holdLabels,
-      pickupLabels,
-    )
-  );
+  return matchesTrackerEvidence(tx, input, (admitted, current) => {
+    const latest = trackerFacts(tx, input.partition, input.target, current);
+    return (
+      latest !== undefined &&
+      stillAdmits(
+        admitted,
+        latest.facts,
+        claimed,
+        latest.revision,
+        holdLabels,
+        pickupLabels,
+      )
+    );
+  });
 }
 
 export function sourceEvidenceMatches(
