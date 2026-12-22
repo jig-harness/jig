@@ -84,8 +84,15 @@ describe("the grades of a packet", () => {
     expect(said(firstAs({ verdict: "refuted", evidence: [] }))).toContain(
       "names no evidence",
     );
+    expect(said(firstAs({ evidence: [" "] }))).not.toBe("taken");
+    expect(
+      said(
+        firstAs({ verdict: "refuted", evidence: ["the two commits", "\t"] }),
+      ),
+    ).not.toBe("taken");
     const unknown: Partial<ItemGrade> = { verdict: "unknown", evidence: [] };
     expect(said(firstAs(unknown))).toContain("gives no reason");
+    expect(said(firstAs({ ...unknown, reason: "   " }))).not.toBe("taken");
     expect(said(firstAs({ ...unknown, reason: "No run is on record." }))).toBe(
       "taken",
     );

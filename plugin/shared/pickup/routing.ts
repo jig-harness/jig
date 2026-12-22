@@ -50,6 +50,7 @@ import {
   type FamilyTiers,
   type ModelCell,
   type ModelRow,
+  type ModelSources,
   modelAlias,
   modelCell,
   parseFamilyTiers,
@@ -57,6 +58,7 @@ import {
   parseModelTiers,
   type Stage,
   type StageModels,
+  type StageSources,
   type SubagentRole,
 } from "./routing-models.ts";
 import {
@@ -203,6 +205,10 @@ export interface RoutingRules {
   models: Record<string, ModelRow>;
   /** Stage → runtime → the cells that stage's row sets over `models`. */
   stages: StageModels;
+  /** Runtime → tier → the configured key or default source that set the model. */
+  sources: ModelSources;
+  /** Stage → runtime → tier → the configured key that set the stage cell. */
+  stageSources: StageSources;
   /** Runtime → model → the M0 tier `model_tiers` and `family_tiers` declare for it. */
   familyTiers: FamilyTiers;
   /** Runtime → effort → the runtime's own name for it, where it differs. */
@@ -403,7 +409,7 @@ export function parseRouting(
   refuseUnknownKeys(section, ROUTING_FIELDS, "routing");
   const rows = parseRows(section.types, workTypes, declared);
   const familyTiers = declaredFrom(section);
-  const { models, stages, reported } = parseModels(
+  const { models, stages, sources, stageSources, reported } = parseModels(
     section.models,
     familyTiers,
     section.stages,
@@ -420,6 +426,8 @@ export function parseRouting(
     raise: parseRaise(section.raise),
     models,
     stages,
+    sources,
+    stageSources,
     familyTiers,
     efforts: parseEfforts(section.efforts),
     reported,
@@ -463,10 +471,10 @@ export function parseRoutingModels(
 }
 
 /**
- * The model `tier` runs on for `runtime` at `stage`, with the field that
- * named it (`modelCell`), from a parsed overlay, every default applied and
- * every check made; `undefined` for a runtime with no row. Throws, naming
- * the field, as `parseRouting` does.
+ * The model `tier` runs on for `runtime` at `stage`, with its diagnostic
+ * field and source (`modelCell`), from a parsed overlay, every default
+ * applied and every check made; `undefined` for a runtime with no row.
+ * Throws, naming the field, as `parseRouting` does.
  */
 export function routingModelCell(
   overlay: Record<string, unknown>,
@@ -514,7 +522,7 @@ export function subagentModelCell(
   if (model === undefined) return undefined;
   const tier = tierNamed(model);
   const field = `routing.subagents.${role}.${runtime}`;
-  if (tier === undefined) return { model, field, stage: false };
+  if (tier === undefined) return { model, field, source: field, stage: false };
   const cell = modelCell(parsed, runtime, tier, stage);
   if (cell === undefined)
     throw new RoutingError(

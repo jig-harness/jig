@@ -321,12 +321,27 @@ describe("a study's report", () => {
     expect(only(report()).remembered).toEqual(["D", "F"]);
   });
 
-  test("gives the grader a week from the last attempt", () => {
-    const { store, id, report } = bed([studyCase("D")]);
+  test("gives the grader a week from the last scheduled case or a stop", () => {
+    const { store, id, report } = bed([studyCase("D"), studyCase("F")]);
     expect(report().grading).toMatchObject({
       state: "nothing-to-grade",
       due: null,
       in_time: null,
+    });
+    // A run that stopped before any attempt settled still starts the week from the stop.
+    const earlyStop: RunLog = {
+      instance: INSTANCE,
+      started_at: "2026-12-16T01:00:00.000Z",
+      finished_at: "2026-12-16T02:00:00.000Z",
+      reasons: [{ case: "D", code: "denied", reason: "grant revoked" }],
+      unclosed: 0,
+    };
+    expect(
+      report({ logs: [earlyStop], nowMs: parseMs("2026-12-23T02:00:00.000Z") })
+        .grading,
+    ).toMatchObject({
+      due: "2026-12-23T02:00:00.000Z",
+      in_time: true,
     });
     ran(store, id, "D");
     const due = "2026-12-23T01:04:00.000Z";
@@ -339,6 +354,71 @@ describe("a study's report", () => {
       state: "waiting",
       due,
       in_time: false,
+    });
+    // When the run stops later than its last settled attempt, the week starts at the stop.
+    const laterStop: RunLog = {
+      instance: INSTANCE,
+      started_at: "2026-12-16T01:00:00.000Z",
+      finished_at: "2026-12-17T06:00:00.000Z",
+      reasons: [{ case: "F", code: "cancelled", reason: "stopped" }],
+      unclosed: 0,
+    };
+    expect(
+      report({
+        logs: [laterStop],
+        nowMs: parseMs("2026-12-24T06:00:00.000Z"),
+      }).grading,
+    ).toMatchObject({
+      state: "waiting",
+      due: "2026-12-24T06:00:00.000Z",
+      in_time: true,
+    });
+    // A no-op re-run of a completed study does not move the due date forward.
+    ran(store, id, "F");
+    const completedRerun: RunLog = {
+      instance: INSTANCE,
+      started_at: "2026-12-30T01:00:00.000Z",
+      finished_at: "2026-12-30T01:01:00.000Z",
+      reasons: [],
+      unclosed: 0,
+    };
+    expect(
+      report({
+        logs: [completedRerun],
+        nowMs: LAST + WEEK + 1,
+      }).grading,
+    ).toMatchObject({
+      state: "waiting",
+      due,
+      in_time: false,
+    });
+  });
+
+  test("starts the week at a case whose judge the run log alone says was never asked", () => {
+    const { store, id, report } = bed([studyCase("D"), studyCase("F")]);
+    ran(store, id, "D");
+    settle(
+      store,
+      settlement(id, "check", checkReport("F", [finding("A")]), {
+        case: "F",
+        chargeMicroUsd: 0,
+      }),
+    );
+    const refused: RunLog = {
+      instance: INSTANCE,
+      started_at: "2026-12-16T01:00:00.000Z",
+      finished_at: "2026-12-17T06:00:00.000Z",
+      reasons: [{ case: "F", code: "too-large", reason: "it is too large" }],
+      unclosed: 0,
+    };
+    const made = report({
+      logs: [refused],
+      nowMs: parseMs("2026-12-24T05:00:00.000Z"),
+    });
+    expect(only(made).stopped).toBeNull();
+    expect(made.grading).toMatchObject({
+      due: "2026-12-24T06:00:00.000Z",
+      in_time: true,
     });
   });
 
@@ -384,7 +464,7 @@ describe("a study's report", () => {
     expect(renderStudyReport(late)).toContain("after the week");
   });
 
-  test("lists a retry and lets it change no count", () => {
+  test("lists a retry without changing counts or the grading deadline", () => {
     const { store, id, report } = bed([studyCase("D")]);
     ran(store, id, "D", { chargeMicroUsd: 30_000 });
     const before = only(report());
@@ -393,14 +473,17 @@ describe("a study's report", () => {
       store,
       judgeSettlement(id, found, judgeReport("D", [disposition("A")]), {
         number: 2,
+        finishedAt: "2026-12-16T08:00:00.000Z",
       }),
     );
-    const after = only(report());
+    const made = report({ nowMs: LAST + WEEK + 1 });
+    const after = only(made);
     expect(after.retries).toMatchObject([
       { case: "D", arm: "judge", number: 2 },
     ]);
     expect(after.groups).toEqual(before.groups);
     expect(after.groups[0]?.complete).toBe(0);
+    expect(made.grading.due).toBe(isoFromMs(LAST + WEEK));
   });
 
   test("quotes no finding, in either file", () => {

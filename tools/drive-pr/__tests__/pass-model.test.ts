@@ -6,6 +6,8 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { registerHarness } from "../../../plugin/shared/agent-harness/index.ts";
 import { fakeHarness } from "../../../plugin/shared/__tests__/fake-harness.ts";
 import {
@@ -55,7 +57,7 @@ describe("resolveModelValue", () => {
     ).toEqual({
       model: "claude-sonnet-5-5",
       source:
-        "drive.pass_model: the standard tier, routing.models.claude-code.standard (sonnet)",
+        "drive.pass_model: the standard tier, the default for claude-code (sonnet)",
     });
     expect(resolveModelValue("complex", "--pass-model", noRouting).model).toBe(
       "claude-opus-5-5",
@@ -68,11 +70,25 @@ describe("resolveModelValue", () => {
     ).toEqual({
       model: "claude-sonnet-5-5",
       source:
-        "drive.pass_model: the standard tier (execution), routing.models.claude-code.standard (sonnet)",
+        "drive.pass_model: the standard tier (execution), the default for claude-code (sonnet)",
     });
     expect(
       resolveModelValue("strategic", "--pass-model", noRouting).model,
     ).toBe("claude-opus-5-5");
+  });
+
+  it("names the configured legacy key that supplied the cell", () => {
+    const routing = () => ({
+      routing: {
+        models: { "claude-code": { execution: "sonnet", strategic: "opus" } },
+      },
+    });
+    expect(resolveModelValue("strategic", "--pass-model", routing).source).toBe(
+      "--pass-model: the complex tier (strategic), routing.models.claude-code.strategic (opus)",
+    );
+    expect(resolveModelValue("execution", "--pass-model", routing).source).toBe(
+      "--pass-model: the standard tier (execution), routing.models.claude-code.execution (sonnet)",
+    );
   });
 
   it("resolves a tier through the repository's own table", () => {
@@ -118,8 +134,7 @@ describe("resolveModelValue", () => {
       resolveModelValue("complex", "--pass-model", noRouting, "codex"),
     ).toEqual({
       model: "gpt-6.2-sol",
-      source:
-        "--pass-model: the complex tier, routing.models.codex.complex (sol)",
+      source: "--pass-model: the complex tier, the default for codex (sol)",
     });
     expect(
       resolveModelValue("terra", "--pass-model", noRouting, "codex"),
@@ -246,7 +261,7 @@ describe("effectivePass", () => {
     const pass = effectivePass(own, "complex", configured);
     expect([pass.argv, pass.source]).toEqual([
       ["claude", "--model", "claude-opus-5-5", ...PASS.slice(1)],
-      "--pass-model: the complex tier, routing.models.claude-code.complex (opus)",
+      "--pass-model: the complex tier, the default for claude-code (opus)",
     ]);
   });
 
@@ -539,5 +554,54 @@ describe("withoutModel for a registered harness's compact short flag", () => {
     } finally {
       off();
     }
+  });
+});
+
+describe("ciRepairPassModel diagnostic field vs source label", () => {
+  const passModelPath = join(
+    import.meta.dir,
+    "../../../packages/harness/src/skills/drive-pr/lib/pass-model.ts",
+  );
+  const cleanEnv = (): Record<string, string> => {
+    const env: Record<string, string> = {};
+    for (const [key, value] of Object.entries(process.env))
+      if (
+        value !== undefined &&
+        key !== "JIG_PROVIDER_IDENTITY" &&
+        key !== "JIG_PROVIDER_MODEL" &&
+        key !== "CLAUDE_CODE_MAX_CONTEXT_TOKENS" &&
+        key !== "ANTHROPIC_BASE_URL" &&
+        key !== "CLAUDE_CODE_EXECPATH" &&
+        key !== "CLAUDE_CODE_VERSION"
+      )
+        env[key] = value;
+    return env;
+  };
+
+  it("logs the default source when applying a default-resolved CI-repair tier", () => {
+    const role = {
+      routing: { subagents: { ci_repair: { "claude-code": "standard" } } },
+    };
+    const argv = ["claude", "--model", "opus", ...PASS.slice(1)];
+    const script = `
+      const [path, argv, role] = process.argv.slice(-3);
+      const { ciRepairPassModel } = await import(path);
+      ciRepairPassModel(JSON.parse(argv), () => JSON.parse(role), "rearm");
+    `;
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        script,
+        passModelPath,
+        JSON.stringify(argv),
+        JSON.stringify(role),
+      ],
+      { env: cleanEnv(), stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(result, 0);
+    expect(String(result.stderr)).toContain(
+      "CI repair pass model: claude-sonnet-5-5 (the default for claude-code).",
+    );
   });
 });
