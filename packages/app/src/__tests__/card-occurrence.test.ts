@@ -643,3 +643,29 @@ test("a refusal says that the hold or the commit is not the one shown", async ()
   expect(one.view.detail.textContent).not.toContain("Repeat the same request");
   one.view.dispose();
 });
+
+const spent = {
+  ...held,
+  inboxId: "exhausted:x",
+  occurrenceId: "exhausted:x",
+  summary: "No attempts remain: #22 · Export report",
+};
+test.each([
+  ["Retry", spent, "work-stopped", "Lift that first"],
+  ["Retry", spent, "budget-exhausted", "Look at it again in Work"],
+  ["Retry", spent, "stale-revision", "changed since"],
+  ["Publish", publication, "work-stopped", "Release it in Work"],
+] as const)(
+  "%s refused on its card says what to do (%#)",
+  async (label, item, code, words) => {
+    const one = await inbox(OPERATE, item);
+    const answer = one.holdReply();
+    await one.press(label);
+    if (label === "Retry") await one.press("Retry it");
+    await until(() => one.sent.length === 1);
+    answer(new ViewerRefusal(code));
+    await until(() => !!one.view.detail.textContent?.includes(words));
+    expect(one.view.detail.textContent).not.toContain(code);
+    one.view.dispose();
+  },
+);

@@ -98,6 +98,8 @@ function problem(error: unknown) {
       return "This result changed or ended. Read its current paths before publishing.";
     if (error.code === "already-consumed")
       return "Publishing has already started.";
+    if (error.code === "work-stopped")
+      return "This was not published: a hold or stop is in force on this work. Release it in Work, then publish.";
     if (error.code === "effect-forbidden")
       return "Publishing is unavailable for this result.";
   }

@@ -179,15 +179,31 @@ const outcomes: Record<string, string> = {
   expired: "expired without taking effect.",
 };
 
-function refusedText(error: unknown): string {
-  const code = error instanceof ViewerError ? error.code : undefined;
-  if (code === "not-found")
-    return "Nothing to change: this work was never offered to a host, or this Hub does not take the request yet.";
-  if (code === "work-stopped" || code === "invalid-request")
-    return "The Hub refused this: it did not take what this page named. Reload the page and look again.";
-  if (code === "stale-revision")
-    return "The Hub refused this: the work changed since this page showed it. Look at it again.";
-  return "The Hub refused this.";
+const named =
+  "The Hub refused this: it did not take what this page named. Reload the page and look again.";
+/** What a refusal means and what to do about it. */
+const refusals: Readonly<Record<string, string>> = {
+  "not-found":
+    "Nothing to change: this work was never offered to a host, or this Hub does not take the request yet.",
+  "invalid-request": named,
+  "stale-revision":
+    "The Hub refused this: the work changed since this page showed it. Look at it again.",
+};
+/** A retry always names its attempt, so these are about the work itself. */
+const retryRefusals: Readonly<Record<string, string>> = {
+  "work-stopped":
+    "The Hub refused this: a hold is in force on this work, or its issue has a hold label. Lift that first, then ask again.",
+  "budget-exhausted":
+    "The Hub gives no further attempt now: one is open or running already, or the issue or its pull request has moved on. Look at it again in Work.",
+};
+
+function refusedText(error: unknown, verb: Verb | undefined): string {
+  const code = error instanceof ViewerError ? error.code : "";
+  return (
+    (verb === "retry" ? retryRefusals[code] : undefined) ??
+    (verb !== "retry" && code === "work-stopped" ? named : refusals[code]) ??
+    diagnostic(error, "The Hub refused this.")
+  );
 }
 
 export class HubActions {
@@ -195,6 +211,8 @@ export class HubActions {
   readonly #quick = h("div", "quick-actions");
   readonly #quickReason = h("input");
   #asking: Choice | undefined;
+  /** What the last request asked for, which a refusal is about. */
+  #asked: Verb | undefined;
   #quickKey = "";
   /** This Hub does not answer for a request. The row shows what came of it. */
   #noOutcomes = false;
@@ -217,10 +235,9 @@ export class HubActions {
   readonly #task = new OneTask(
     () => this.#paint(),
     (error) =>
-      diagnostic(
-        error,
-        this.#intent ? "The Hub did not confirm this." : refusedText(error),
-      ),
+      this.#intent
+        ? diagnostic(error, "The Hub did not confirm this.")
+        : refusedText(error, this.#asked),
   );
   #version = -1;
   #epoch = 0;
@@ -498,6 +515,7 @@ export class HubActions {
   #submitIntent(intent: Intent): void {
     const first = intent.state !== "unknown";
     intent.state = "sending";
+    this.#asked = intent.verb;
     this.#task.run(async (signal) => {
       try {
         const reply = await intent.send(signal);
