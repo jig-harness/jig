@@ -27,6 +27,7 @@ export type SourceEventFamily =
   | "link"
   | "inventory-scan"
   | "inventory-page"
+  | "linear-listing"
   | "inventory-deletion"
   | "breaker"
   | "outbound-budget";

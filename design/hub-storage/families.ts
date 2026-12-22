@@ -258,6 +258,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-03", "OP-SRC-04", "OP-SRC-05", "OP-SRC-08"],
     readers: [],
   },
+  "linear-listing": {
+    name: "linear-listing",
+    entity: "Team, in the tracker workspace partition",
+    binding: "The team",
+    body: "The position in the open-issue listing and the window of changes the Hub has checked",
+    bodyFields: ["backfill", "changes"],
+    writers: ["OP-SRC-04"],
+    readers: ["OP-SRC-04"],
+  },
   "inventory-scan": {
     name: "inventory-scan",
     entity: "Scan boundary ID, in the source partition",

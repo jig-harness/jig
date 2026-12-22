@@ -1,3 +1,4 @@
+import type { ListedIssue } from "../storage/source-listing.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
 import type { FollowupThreads } from "./github-followup-threads.ts";
 import type { HubMark } from "./github-hub-mark.ts";
@@ -39,13 +40,7 @@ export interface GithubReaderOptions extends GovernedSource {
 
 /** One page of the open issues of a repository, newest change first. */
 export interface ListedIssues {
-  readonly issues: readonly {
-    readonly itemId: string;
-    readonly updatedAtMs: number;
-    /** All its labels, or null when the source did not list them all. */
-    readonly labels: readonly string[] | null;
-    readonly priority?: number | null;
-  }[];
+  readonly issues: readonly ListedIssue[];
   readonly next: string | null;
   /** Hold labels parsed from `.config/jig.yaml` on the base branch, or `null` when invalid. */
   readonly holdLabels?: readonly string[] | null;

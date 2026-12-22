@@ -97,6 +97,7 @@ import { sourceBatchOperations } from "./source-batch.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { pullReadinessOperations } from "./pull-readiness.ts";
 import { sourceGapOperations } from "./source-gaps.ts";
+import { linearListingOperations } from "./linear-listing-progress.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import {
@@ -493,7 +494,10 @@ export async function recoverHubStorage(
     sourceReadOperations(read, mutate, now),
     Object.assign(
       sourceItemOperations(read),
-      sourceListingOperations(read),
+      Object.assign(
+        sourceListingOperations(read),
+        linearListingOperations(read, mutate),
+      ),
       Object.assign(sourceGapOperations(read), pullReadinessOperations(read)),
     ),
     Object.assign(
