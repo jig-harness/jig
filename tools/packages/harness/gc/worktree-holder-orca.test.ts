@@ -1,174 +1,122 @@
 /**
- * An idle Orca login shell whose only hold on its worktree is its working
- * directory does not hold it for gc, once the configured Orca's report says
- * the worktree runs nothing else; every other shape of holder, and every
- * reading Orca or lsof leaves in doubt, still keeps the worktree.
+ * An Orca login shell whose only hold on its worktree is its working
+ * directory still holds it for gc, whatever Orca reports: nothing gc reads
+ * tells a prompt from a builtin waiting for input. The reason names such
+ * shells, so a person can close the idle ones.
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
-import { dump } from "../../../../plugin/shared/yaml.ts";
 import {
   cleanupFixtures,
-  gc,
   idle,
-  line,
   setup,
   type Fixture,
 } from "./agent-worktree-fixture.ts";
 
 afterAll(cleanupFixtures);
 
+const PROOF_MODULE = resolve(
+  import.meta.dir,
+  "../../../../packages/harness/src/gc/kinds/worktree-proof.ts",
+);
 const ORCA_HOST = "node /home/u/.config/orca/orcad-artifacts/v/daemon-entry.js";
 const SHELL_PID = 4242;
-const SHELL_START = "Tue Nov 3 15:00:00 2026";
 
-interface OrcaState {
-  fail?: boolean;
-  row?: Record<string, unknown>;
-  terminals?: Record<string, unknown>[];
-  hostScope?: Record<string, unknown>;
-  /** The process table `ps` prints once `worktree ps` has answered. */
-  processesAfterPs?: string;
-}
-
-/** Where the fake `lsof` reads its listing and complaint from. */
-const lsofState = (f: Fixture) => join(f.root, "worktree-holder-lsof.json");
-
-/** Where the fake `ps` reads its process table from. */
-const psState = (f: Fixture) => join(f.root, "worktree-holder-ps.txt");
-
-/** Configure Orca's command and its fake `worktree ps` and `terminal list` answers. */
-function configureOrca(
-  f: Fixture,
-  state: OrcaState = {},
-  configured = true,
-): void {
+/** An Orca command whose `worktree ps` and `terminal list` answers show nothing at work. */
+function quietOrca(f: Fixture, terminalPid: number): string {
   const command = join(f.root, "bin", "orca");
-  writeFileSync(
-    join(f.root, "worktree-holder-orca.json"),
-    JSON.stringify(state),
-  );
-  writeFakeProgram(
-    command,
-    `#!/usr/bin/env bun
-import { readFileSync, writeFileSync } from "node:fs";
-const state = JSON.parse(readFileSync(${JSON.stringify(join(f.root, "worktree-holder-orca.json"))}, "utf8"));
-const hostScope = state.hostScope ?? { hostIds: ["local"], omittedHostIds: [] };
-const args = process.argv.slice(2);
-if (args[0] === "worktree" && args[1] === "list") {
-  console.log(JSON.stringify({ ok: false, error: { code: "repo_not_found", message: "repo_not_found" } }));
-  process.exit(1);
-}
-if (args[0] === "worktree" && args[1] === "ps") {
-  if (state.fail) { console.error("orca: unavailable"); process.exit(1); }
-  if (state.processesAfterPs !== undefined)
-    writeFileSync(${JSON.stringify(psState(f))}, state.processesAfterPs);
-  console.log(JSON.stringify({ ok: true, result: {
-    worktrees: [state.row],
-    hostScope,
+  const result = {
+    worktrees: [
+      {
+        path: f.tree,
+        agents: [{ state: "done" }],
+        liveTerminalCount: 1,
+        unverifiableTerminalCount: 0,
+      },
+    ],
+    terminals: [
+      { handle: "term_a", worktreePath: f.tree, processId: terminalPid },
+    ],
+    hostScope: { hostIds: ["local"], omittedHostIds: [] },
     totalCount: 1,
     truncated: false,
-  }}));
-  process.exit(0);
-}
-if (args[0] === "terminal" && args[1] === "list") {
-  const terminals = state.terminals ?? [];
-  console.log(JSON.stringify({ ok: true, result: {
-    terminals,
-    hostScope,
-    totalCount: terminals.length,
-    truncated: false,
-  }}));
-  process.exit(0);
-}
-console.log(JSON.stringify({ ok: false, error: { code: "unknown_command", message: "unknown_command" } }));
-process.exit(1);
-`,
-  );
-  writeFileSync(
-    join(f.user, ".jig", "jig.yaml"),
-    dump({
-      gc: configured ? { ...f.machine, orca: { command } } : { ...f.machine },
-    }),
-  );
-}
-
-/** The fake process table: an Orca host, the login shell it started, and any children. */
-function processes(f: Fixture, rows: Row[]): void {
-  writeFileSync(psState(f), table(rows));
+  };
   writeFakeProgram(
-    join(f.root, "bin", "ps"),
-    `#!/bin/sh\ncat ${JSON.stringify(psState(f))}\n`,
+    command,
+    `#!/bin/sh\ncat <<'ANSWER'\n${JSON.stringify({ ok: true, result })}\nANSWER\n`,
   );
+  return command;
 }
 
 interface Row {
   pid: number;
   ppid: number;
   args: string;
-  stat?: string;
+  stat: string;
 }
 
-/** The `ps` output for `rows`. */
-const table = (rows: Row[]): string =>
-  `${rows
-    .map(
-      (row) =>
-        `${row.pid} ${row.ppid} ${row.pid} ${SHELL_START} ${row.stat ?? "Ss"} ${row.args}`,
-    )
-    .join("\n")}\n`;
-
-/** An `lsof -F pfn` listing of `pids` with their working directory in the tree. */
-const cwdListing = (f: Fixture, pids: number[]): string =>
-  pids.map((pid) => `p${pid}\nfcwd\nn${f.tree}\n`).join("");
-
-/** The fake `lsof +D` printing `listing`, and `stderr` when given. */
-function lsof(f: Fixture, listing: string, stderr = ""): void {
-  writeFileSync(lsofState(f), JSON.stringify({ listing, stderr }));
+/** The fake process table `ps` prints. */
+function processes(f: Fixture, rows: Row[]): void {
+  const table = rows.map(
+    ({ pid, ppid, stat, args }) =>
+      `${pid} ${ppid} ${pid} Tue Nov 3 15:00:00 2026 ${stat} ${args}\n`,
+  );
+  const file = join(f.root, "worktree-holder-ps.txt");
+  writeFileSync(file, table.join(""));
   writeFakeProgram(
-    join(f.root, "bin", "lsof"),
-    `#!/usr/bin/env bun
-import { readFileSync } from "node:fs";
-const state = JSON.parse(readFileSync(${JSON.stringify(lsofState(f))}, "utf8"));
-process.stdout.write(state.listing);
-process.stderr.write(state.stderr);
-process.exit(state.listing === "" ? 1 : 0);
-`,
+    join(f.root, "bin", "ps"),
+    `#!/bin/sh\ncat ${JSON.stringify(file)}\n`,
   );
 }
 
-/** The fake `lsof +D` listing `pids` with their working directory in the tree. */
-function holders(f: Fixture, pids: number[]): void {
-  lsof(f, cwdListing(f, pids));
+/** The fake `lsof +D` listing `pids` with their working directory in the tree, then `more`. */
+function holders(f: Fixture, pids: number[], more = ""): void {
+  const file = join(f.root, "worktree-holder-lsof.txt");
+  writeFileSync(
+    file,
+    pids.map((pid) => `p${pid}\nfcwd\nn${f.tree}\n`).join("") + more,
+  );
+  writeFakeProgram(
+    join(f.root, "bin", "lsof"),
+    `#!/bin/sh\ncat ${JSON.stringify(file)}\n`,
+  );
 }
 
-/** Orca 1.4.312's report for a worktree whose one terminal is attached and idle. */
-const idleRow = (f: Fixture) => ({
-  path: f.tree,
-  agents: [{ state: "done" }],
-  liveTerminalCount: 1,
-  unverifiableTerminalCount: 0,
-});
-
-/** Orca 1.4.312's terminal list entry: a handle and the worktree, no process id. */
-const idleTerminal = (f: Fixture) => ({
-  handle: "term_idle",
-  worktreePath: f.tree,
-});
-
-const HOST = { pid: 10, ppid: 1, args: ORCA_HOST };
+const HOST = { pid: 10, ppid: 1, args: ORCA_HOST, stat: "Ssl" };
+/** A shell at its prompt, or one whose `read` builtin waits for input: `ps` shows both like this. */
 const SHELL = { pid: SHELL_PID, ppid: 10, args: "zsh -l", stat: "Ss+" };
 
 const HELD =
   "a process has a working directory or open file inside the worktree";
 
-function expectKept(f: Fixture): void {
+/** Why the proof keeps the Orca worktree, past every idle guard. */
+function keptReason(f: Fixture, terminalPid = SHELL_PID): string {
   idle(f);
-  const report = line(gc(f, []));
-  expect(report.outcome).toBe("refused");
+  const read = Bun.spawnSync(
+    [
+      process.execPath,
+      "-e",
+      `const { runtimeWorktreeProof } = await import(${JSON.stringify(PROOF_MODULE)});
+const orca = ${JSON.stringify(quietOrca(f, terminalPid))};
+console.log(JSON.stringify(await runtimeWorktreeProof(${JSON.stringify(f.tree)}, { remote: "origin", base: "main" }, 7, { orca })));`,
+    ],
+    {
+      cwd: f.repo,
+      env: f.env,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 60_000,
+    },
+  );
+  expectSpawnExit(read, 0);
+  const proved = JSON.parse(read.stdout.toString());
+  expect(proved).toMatchObject({ ok: true, value: { state: "live" } });
+  expect(proved.value.reason).toContain(HELD);
+  return proved.value.reason;
 }
 
 describe.skipIf(
@@ -176,140 +124,49 @@ describe.skipIf(
     "git-bash",
     "the fixture remote is served through a shell script as the SSH command, and the remove hook is one",
   ),
-)("an idle Orca terminal as a process holder", () => {
-  test("an idle Orca login shell does not hold the worktree, and the report names its terminal", () => {
+)("an Orca login shell as a process holder", () => {
+  test("a shell that sleeps in its terminal's foreground may be running `read`, so it holds the worktree and is named", () => {
     const f = setup();
-    configureOrca(f, { row: idleRow(f), terminals: [idleTerminal(f)] });
     processes(f, [HOST, SHELL]);
     holders(f, [SHELL_PID]);
-    idle(f);
-    const report = line(gc(f, []));
-    expect(report.outcome).toBe("would-collect");
-    expect(report.reason).toContain(`terminal term_idle (PID ${SHELL_PID})`);
-    expect(report.reason).not.toContain(HELD);
+    const reason = keptReason(f);
+    expect(reason).toContain(`Orca login shell PID ${SHELL_PID} (zsh -l)`);
+    expect(reason).toContain("close its terminal if it is idle");
   }, 60_000);
 
-  test("a login shell with a child lsof does not list still holds the worktree", () => {
+  test("one live terminal that is not the shell's does not release the worktree", () => {
     const f = setup();
-    configureOrca(f, { row: idleRow(f), terminals: [idleTerminal(f)] });
-    processes(f, [
-      HOST,
-      SHELL,
-      { pid: 5000, ppid: SHELL_PID, args: "sleep 600", stat: "S+" },
-    ]);
-    holders(f, [SHELL_PID]);
-    expectKept(f);
-  }, 60_000);
-
-  test("a login shell running a builtin loop still holds the worktree", () => {
-    const f = setup();
-    configureOrca(f, { row: idleRow(f), terminals: [idleTerminal(f)] });
-    processes(f, [HOST, { ...SHELL, stat: "Rs+" }]);
-    holders(f, [SHELL_PID]);
-    expectKept(f);
-  }, 60_000);
-
-  test("a login shell given a command still holds the worktree", () => {
-    const f = setup();
-    configureOrca(f, { row: idleRow(f), terminals: [idleTerminal(f)] });
-    processes(f, [HOST, { ...SHELL, args: "bash -l -c while:;do:;done" }]);
-    holders(f, [SHELL_PID]);
-    expectKept(f);
-  }, 60_000);
-
-  test("a login shell with a file open in the worktree still holds it", () => {
-    const f = setup();
-    configureOrca(f, { row: idleRow(f), terminals: [idleTerminal(f)] });
-    processes(f, [HOST, SHELL]);
-    lsof(
-      f,
-      `p${SHELL_PID}\nfcwd\nn${f.tree}\nf3\nn${join(f.tree, "notes.txt")}\n`,
-    );
-    expectKept(f);
-  }, 60_000);
-
-  test("an lsof complaint that could hide another holder keeps the worktree", () => {
-    const f = setup();
-    configureOrca(f, { row: idleRow(f), terminals: [idleTerminal(f)] });
-    processes(f, [HOST, SHELL]);
-    lsof(
-      f,
-      cwdListing(f, [SHELL_PID]),
-      `lsof: WARNING: can't stat() fuse file system ${join(f.tree, "mnt")}\n`,
-    );
-    expectKept(f);
-  }, 60_000);
-
-  test("more live terminals than idle shells keep the worktree", () => {
-    const f = setup();
-    configureOrca(f, {
-      row: { ...idleRow(f), liveTerminalCount: 2 },
-      terminals: [idleTerminal(f)],
-    });
     processes(f, [HOST, SHELL]);
     holders(f, [SHELL_PID]);
-    expectKept(f);
+    keptReason(f, SHELL_PID + 1);
   }, 60_000);
 
-  test("a report that omits a host keeps the worktree", () => {
-    const f = setup();
-    configureOrca(f, {
-      row: idleRow(f),
-      terminals: [idleTerminal(f)],
-      hostScope: { hostIds: ["local"], omittedHostIds: ["remote"] },
-    });
-    processes(f, [HOST, SHELL]);
-    holders(f, [SHELL_PID]);
-    expectKept(f);
-  }, 60_000);
-
-  test("without Orca's report the login shell still holds the worktree", () => {
-    const f = setup();
-    configureOrca(f, { fail: true, row: idleRow(f) });
-    processes(f, [HOST, SHELL]);
-    holders(f, [SHELL_PID]);
-    expectKept(f);
-  }, 60_000);
-
-  test("an Orca found on PATH but not configured for gc clears no holder", () => {
-    const f = setup();
-    configureOrca(f, { row: idleRow(f), terminals: [idleTerminal(f)] }, false);
-    processes(f, [HOST, SHELL]);
-    holders(f, [SHELL_PID]);
-    expectKept(f);
-  }, 60_000);
-
-  test("a shell that starts a command while Orca answers keeps the worktree", () => {
-    const f = setup();
-    configureOrca(f, {
-      row: idleRow(f),
-      terminals: [idleTerminal(f)],
-      processesAfterPs: table([
-        HOST,
-        { ...SHELL, stat: "Ss" },
-        { pid: 5000, ppid: SHELL_PID, args: "make", stat: "S+" },
-      ]),
-    });
-    processes(f, [HOST, SHELL]);
-    holders(f, [SHELL_PID]);
-    expectKept(f);
-  }, 60_000);
-
-  test("each idle shell a terminal does not name is named by its pid", () => {
+  test("every shell is named when several hold the worktree", () => {
     const f = setup();
     const other = SHELL_PID + 1;
-    configureOrca(f, {
-      row: { ...idleRow(f), liveTerminalCount: 2 },
-      terminals: [
-        { handle: "term_named", processId: SHELL_PID, worktreePath: f.tree },
-      ],
-    });
-    processes(f, [HOST, SHELL, { ...SHELL, pid: other }]);
+    processes(f, [HOST, SHELL, { ...SHELL, pid: other, args: "-bash" }]);
     holders(f, [SHELL_PID, other]);
-    idle(f);
-    const report = line(gc(f, []));
-    expect(report.outcome).toBe("would-collect");
-    expect(report.reason).toContain(`terminal term_named (PID ${SHELL_PID})`);
-    expect(report.reason).toContain(`process ${other} (zsh -l)`);
+    expect(keptReason(f)).toContain(
+      `Orca login shells PID ${SHELL_PID} (zsh -l), PID ${other} (-bash)`,
+    );
   }, 60_000);
+
+  const child = { pid: 5000, ppid: SHELL_PID, args: "make", stat: "S+" };
+  test.each<[string, Row[], string]>([
+    ["has a child process", [HOST, SHELL, child], ""],
+    ["is running", [HOST, { ...SHELL, stat: "Rs+" }], ""],
+    ["is in the background", [HOST, { ...SHELL, stat: "Ss" }], ""],
+    ["was given a command", [HOST, { ...SHELL, args: "bash -l -c wait" }], ""],
+    ["has no Orca host", [{ ...HOST, args: "node server.js" }, SHELL], ""],
+    ["holds an open file", [HOST, SHELL], "f3\nn/notes.txt\n"],
+  ])(
+    "a shell that %s is not named as one to close",
+    (_, rows, more) => {
+      const f = setup();
+      processes(f, rows);
+      holders(f, [SHELL_PID], more);
+      expect(keptReason(f)).not.toContain("Orca login shell");
+    },
+    60_000,
+  );
 });

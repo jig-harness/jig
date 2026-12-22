@@ -26,7 +26,6 @@ export async function ownedCheckoutProof(
   idleDays: number,
   agentTool: boolean,
   processOwned: boolean,
-  orca?: string,
 ): Promise<Outcome<{ proof: Proof; identity: WorktreeIdentity | null }>> {
   const seen =
     agentTool || processOwned ? await worktreeIdentity(path) : ok(null);
@@ -47,7 +46,6 @@ export async function ownedCheckoutProof(
     false,
     agentTool,
     processOwned,
-    orca,
   );
   if (!result.ok) return result;
   if (seen.value === null || result.value.state !== "dead")

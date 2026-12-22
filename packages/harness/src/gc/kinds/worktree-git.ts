@@ -31,7 +31,7 @@ import {
 import { gcGit as git, gitEnvironment, refStore } from "../git.ts";
 import type { WorktreeRequest } from "./worktree-evidence.ts";
 import { unlessVanished } from "../vanished.ts";
-import { excusedShells } from "./worktree-idle-shell.ts";
+import { possiblyIdleShells } from "./worktree-idle-shell.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -395,43 +395,14 @@ export async function requestsForCommit(
   return ok(matched);
 }
 
-/** An idle terminal the holder check excused, as the proof names it. */
-export interface IdleTerminals {
-  pids: ReadonlySet<number>;
-  terminals: string[];
-}
-
 /**
  * What the holder check made of one `lsof` run: a finding, or why it cannot say.
- * `idle` names terminals a terminal host reports idle; a listing of only those
- * is not held.
+ * `shells` names the holders when all are Orca login shells that may be idle;
+ * they still hold the worktree.
  */
 export type HolderReading =
-  | { held: boolean; idleTerminals?: string[] }
+  | { held: boolean; shells?: string[] }
   | { held: null; unknown: string };
-
-/** The process ids an `lsof -F pfn` listing names; null when it names none. */
-function listedPids(stdout: string): number[] | null {
-  const pids = new Set<number>();
-  for (const line of stdout.split("\n")) {
-    const match = /^p(\d+)$/.exec(line.trim());
-    if (match === null) continue;
-    const pid = Number(match[1]);
-    if (!Number.isSafeInteger(pid) || pid <= 0) return null;
-    pids.add(pid);
-  }
-  return pids.size === 0 ? null : [...pids];
-}
-
-/** What a listing says: held, unless it lists only `idle` processes. */
-function listingReading(stdout: string, idle?: IdleTerminals): HolderReading {
-  const pids = idle === undefined ? null : listedPids(stdout);
-  if (idle === undefined || pids === null) return { held: true };
-  if (!pids.every((pid) => idle.pids.has(pid))) return { held: true };
-  return idle.terminals.length === 0
-    ? { held: false }
-    : { held: false, idleTerminals: idle.terminals };
-}
 
 /**
  * Reads one `lsof +D` run over the worktree. `lsof` exits 1 whenever it
@@ -439,9 +410,9 @@ function listingReading(stdout: string, idle?: IdleTerminals): HolderReading {
  * processes, so the exit status says nothing about holders by itself: a
  * listed process is a holder, and an empty listing is "not held" only when
  * every complaint on standard error is about a mount unrelated to the
- * worktree. A listing of only `idle` processes is not held. A run that was
- * killed or cut off, a complaint that could hide a holder, or an exit status
- * that is no listing at all leaves the reading unknown, with what made it so.
+ * worktree. A run that was killed or cut off, a complaint that could hide a
+ * holder, or an exit status that is no listing at all leaves the reading
+ * unknown, with what made it so.
  */
 export function holderReading(
   result: Pick<
@@ -450,7 +421,6 @@ export function holderReading(
   >,
   resolve: () => string | null,
   path: string,
-  idle?: IdleTerminals,
 ): HolderReading {
   const unknown = (why: string): HolderReading => ({
     held: null,
@@ -463,7 +433,7 @@ export function holderReading(
   if (result.bufferExceeded) return unknown("lsof's output was cut off");
   // A listing from a run that finished: a process is in the worktree,
   // whatever lsof also complained of or exited with.
-  if (result.stdout.trim()) return listingReading(result.stdout, idle);
+  if (result.stdout.trim()) return { held: true };
   if (result.stderr.trim()) {
     const resolved = resolve();
     if (resolved === null)
@@ -497,48 +467,34 @@ const cwdProbe: AsyncProbeRun = async (argv, cwd, timeoutSec = 30) => {
 };
 
 /**
- * The processes holding `path`: `lsof +D` lists them, and an idle Orca login
- * shell (`excusedShells`) whose only hold is its working directory holds nothing
- * for gc once the machine-configured Orca's own worktree report says the
- * worktree runs nothing else, and a second `lsof` and process table read after
- * that report still find only the same idle shells. With no configured Orca
- * command, no readable process table or no usable report, every listed
- * process stays a holder.
- *
- * `lsof` passes over a process it cannot read, so its "not held" stands only
- * when no container process whose working directory is hidden mounts the
- * worktree, and none is left that cannot be told from one (`setAsideHolder`).
+ * Whether a process holds the worktree. `lsof` passes over a process it
+ * cannot read, so its "not held" stands only when no container process whose
+ * working directory is hidden mounts the worktree, and none is left that
+ * cannot be told from one (`setAsideHolder`). Every listed process is a holder,
+ * an Orca login shell that may be idle included; the reading names such shells
+ * so a person can close them.
  */
 export async function holderOf(
   path: string,
   timeoutSec = 30,
-  orca?: string,
 ): Promise<HolderReading> {
   const seconds = Math.min(30, timeoutSec);
-  const list = () =>
-    run(["lsof", "-nP", "-F", "pfn", "+D", path], {
-      timeoutSec: seconds,
-      env: gitEnvironment(),
-    });
-  const result = await list();
+  const result = await run(["lsof", "-nP", "-F", "pfn", "+D", path], {
+    timeoutSec: seconds,
+    env: gitEnvironment(),
+  });
   const resolve = (): string | null => {
     const resolved = attempt("unreadable", "Cannot resolve the worktree", () =>
       realpathSync.native(path),
     );
     return resolved.ok ? resolved.value : null;
   };
-  let reading = holderReading(result, resolve, path);
+  const reading = holderReading(result, resolve, path);
   if (reading.held === true) {
-    const excused = await excusedShells(
-      path,
-      orca,
-      { result, resolve, list },
-      timeoutSec,
-    );
-    if (excused === null) return reading;
-    reading = holderReading(excused.again, resolve, path, excused.idle);
+    const shells = await possiblyIdleShells(result.stdout, seconds);
+    return shells.length === 0 ? reading : { held: true, shells };
   }
-  if (reading.held !== false) return reading;
+  if (reading.held === null) return reading;
   const resolved = resolve();
   if (resolved === null)
     return { held: null, unknown: "the worktree path could not be resolved" };

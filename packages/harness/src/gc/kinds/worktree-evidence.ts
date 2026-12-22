@@ -27,8 +27,8 @@ export interface WorktreeEvidence {
   held: boolean | null;
   /** Why `held` is null: what made the holder reading unknown. */
   heldUnknown?: string;
-  /** Idle Orca terminals the holder check excused, named for a person. */
-  idleTerminals?: string[];
+  /** The holders by name, when all are Orca login shells that may be idle. */
+  heldByShells?: string[];
   idleMs: number | null;
   emptyHeadReflog?: boolean;
   /**
@@ -129,14 +129,6 @@ function mergedCoverage(
       )
     : live("commits are outside remote branches and merged pull request heads");
 }
-/** The proof's note on idle Orca terminals the holder check excused; empty when none. */
-function idleTerminalsNote(facts: WorktreeEvidence): string {
-  const terminals = facts.held === false ? facts.idleTerminals : undefined;
-  if (terminals === undefined || terminals.length === 0) return "";
-  const one = terminals.length === 1;
-  return `; the holder check excused idle Orca ${terminals.join(", ")}, which ${one ? "runs" : "run"} no command and ${one ? "does" : "do"} not hold the worktree; close ${one ? "it" : "them"} to clear ${one ? "it" : "them"} from Orca`;
-}
-
 /** What stands in for session admission: a runtime's registry, an agent tool's lifetime, or nothing. */
 type Coordination = "runtime" | "agent-tool" | "process" | null;
 function candidate(reason: string, coordinated: Coordination): Proof {
@@ -162,6 +154,12 @@ function candidate(reason: string, coordinated: Coordination): Proof {
       "workspace opener does not hold shared session admission; report only",
   };
 }
+/** Names the Orca login shells that hold the worktree; empty when none are named. */
+function shellsNote(shells: string[] = []): string {
+  if (shells.length === 0) return "";
+  const one = shells.length === 1;
+  return `: Orca login ${one ? "shell" : "shells"} ${namedPaths(shells)}, with no child process; gc cannot tell an idle prompt from a shell builtin waiting for input, so close ${one ? "its terminal if it is" : "their terminals if they are"} idle`;
+}
 function holderGuard(facts: WorktreeEvidence, guardMs: number): Proof | null {
   if (facts.held === null)
     return unknown(
@@ -171,7 +169,7 @@ function holderGuard(facts: WorktreeEvidence, guardMs: number): Proof | null {
     );
   if (facts.held)
     return live(
-      "a process has a working directory or open file inside the worktree",
+      `a process has a working directory or open file inside the worktree${shellsNote(facts.heldByShells)}`,
     );
   if (facts.idleMs === null)
     return unknown("worktree idleness could not be verified");
@@ -190,13 +188,10 @@ export function classifyWorktree(
   if (facts.requests.some((request) => request.state === "OPEN"))
     return live("branch has an open pull request");
   const proof = holderGuard(facts, guardMs) ?? lifecycle(facts);
-  const idle = idleTerminalsNote(facts);
-  const settled =
-    idle === "" ? proof : { ...proof, reason: `${proof.reason}${idle}` };
   return facts.emptyHeadReflog
     ? {
-        ...settled,
-        reason: `${settled.reason}; HEAD reflog has no entries, so its observed write time and the worktree’s own times guard idleness`,
+        ...proof,
+        reason: `${proof.reason}; HEAD reflog has no entries, so its observed write time and the worktree’s own times guard idleness`,
       }
-    : settled;
+    : proof;
 }

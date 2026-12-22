@@ -98,25 +98,15 @@ it, anything else `lsof` reports as an error, a run that was killed, timed
 out or cut off, or an exit status that is no listing leaves the holders
 unknown and the worktree `unverified`; the reason names which.
 
-An idle login shell an Orca terminal host started does not hold its worktree.
-Only the machine's configured Orca command (`orca.command`) can excuse one; an
-Orca found on `PATH` or in the environment excuses nothing. A process is excused
-when `lsof` lists only its working directory in the worktree (an open file
-still holds it), `lsof` finished cleanly with no complaint beyond unrelated
-mounts, and the process is a login shell the terminal host accounts for, given
-no command or script, asleep in the foreground of its terminal (waiting at its
-prompt) and with no child process. Orca's own worktree report
-(`orca worktree ps --json`) must then cover every host, show every agent done,
-count no unreportable terminal and count no more live terminals than there are
-excused shells, since Orca counts an attached idle terminal as live. After
-those calls gc reads `lsof` and the process table again and excuses the shells
-only if they are unchanged. The proof names each excused shell by its Orca
-terminal, or by its process id where Orca's terminal list does not tie one to
-it, so a person can close it. Collecting a worktree through Orca
-(`orca worktree rm`) removes its terminals with it, and the `orca-terminals`
-kind closes run tabs only under its own idle guard
-([below](#run-tabs)). Without a configured Orca, a readable process table or a
-usable report, every listed process stays a holder.
+An idle login shell in an Orca terminal holds its worktree like any other
+process. A shell at its prompt and a shell whose builtin waits for input (such
+as `read`) look the same in the process table, and Orca's reports do not say
+which of the two a terminal is in, so gc never treats such a shell as idle.
+When every listed process is a login shell directly under an Orca terminal
+host, holds only its working directory, sleeps in the foreground of its
+terminal and has no child process, the reason names each by its process id and
+command line, so a person can check its terminal and close it. The next run
+then finds no holder.
 
 ### Ignored content
 

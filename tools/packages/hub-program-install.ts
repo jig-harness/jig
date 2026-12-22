@@ -267,6 +267,34 @@ async function install(cwd: string) {
     expect(stdout + stderr).not.toMatch(/PRIVATE KEY|postgres:\/\//);
     return { stdout, stderr, exitCode };
   }
+  /** Start the program and read its first line. Between two starts any process
+   * can take a port the last one held, so a start refused for that is made
+   * again for up to 10 s. It refuses before it changes anything, and a port
+   * that stays taken still fails. */
+  async function launch({ overrides, preload, env: added }: ServeOptions) {
+    const deadline = performance.now() + 10_000;
+    for (;;) {
+      const child = Bun.spawn(command("start", overrides, preload), {
+        cwd,
+        env: { ...env, ...added },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const errors = child.stderr.text();
+      const stdout = await within(readLine(child.stdout), 10000);
+      if (stdout) return { child, errors, stdout };
+      child.kill("SIGKILL");
+      await child.exited;
+      if (stdout === undefined)
+        throw new HubFixtureError("Timed out waiting for listeners");
+      const refusal = await errors;
+      if (
+        !refusal.includes("listener-bind-failed") ||
+        performance.now() > deadline
+      )
+        throw new HubFixtureError(refusal);
+    }
+  }
   async function serve(
     walk: (
       listeners: Record<"auth" | "feed" | "host" | "webhooks", string>,
@@ -274,22 +302,8 @@ async function install(cwd: string) {
     options: ServeOptions = {},
   ): Promise<LogRow[]> {
     const before = clock.now();
-    const { overrides, preload } = options;
-    const child = Bun.spawn(command("start", overrides, preload), {
-      cwd,
-      env: { ...env, ...options.env },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const errors = child.stderr.text();
+    const { child, errors, stdout } = await launch(options);
     try {
-      const first = await within(readLine(child.stdout), 10000);
-      if (!first) {
-        if (first === undefined)
-          throw new HubFixtureError("Timed out waiting for listeners");
-        throw new HubFixtureError(await errors);
-      }
-      const stdout = first;
       const { listeners, keyFingerprint } = JSON.parse(stdout);
       expect(keyFingerprint).toBe(hubKeyFingerprint);
       expect(Object.keys(listeners).sort()).toEqual([

@@ -60,7 +60,6 @@ import {
   requestsForCommit,
   verifiedWorktreeActivity,
 } from "./worktree-git.ts";
-import { coversEveryHost } from "./worktree-idle-shell.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import type { VerifiedFiles } from "../../shared/gc-verified-files.ts";
 import {
@@ -331,6 +330,22 @@ export async function orcaLiveness(
   }
   return terminals ? terminalLiveness(row, unread) : null;
 }
+/** A host id Orca named: a non-empty string. */
+function isHostId(value: unknown): boolean {
+  return typeof value === "string" && value !== "";
+}
+/** Whether `hostScope` names at least one host, every one well formed, and omits none. */
+function coversEveryHost(result: Record<string, unknown>): boolean {
+  const scope = result.hostScope;
+  return (
+    isMapping(scope) &&
+    Array.isArray(scope.hostIds) &&
+    scope.hostIds.length > 0 &&
+    scope.hostIds.every(isHostId) &&
+    Array.isArray(scope.omittedHostIds) &&
+    scope.omittedHostIds.length === 0
+  );
+}
 /** What the row's terminal counts say: live, unreadable, or null when it shows none. */
 function terminalLiveness(
   row: Record<string, unknown>,
@@ -376,15 +391,7 @@ export async function runtimeWorktreeProof(
   const registry = await orcaLiveness(runtime.orca, path);
   const proved =
     registry === null
-      ? await worktreeProof(
-          path,
-          policy,
-          idleDays,
-          true,
-          false,
-          false,
-          runtime.orca,
-        )
+      ? await worktreeProof(path, policy, idleDays, true)
       : ok(registry);
   if (!proved.ok) return proved;
   const proof = proved.value;
@@ -578,7 +585,6 @@ async function historyEvidence(
   policy: WorktreePolicy,
   identity: WorktreeIdentity,
   facts: WorktreeEvidence & { requests: WorktreeRequest[] },
-  orca?: string,
 ): Promise<Outcome<void>> {
   const localOnly = await localOnlyCommits(path, identity.head);
   if (!localOnly.ok) return localOnly;
@@ -594,11 +600,10 @@ async function historyEvidence(
     if (!ahead.ok) return ahead;
     facts.aheadOfBase = ahead.value;
   }
-  const holders = await holderOf(path, undefined, orca);
+  const holders = await holderOf(path);
   facts.held = holders.held;
   if (holders.held === null) facts.heldUnknown = holders.unknown;
-  if (holders.held === false && holders.idleTerminals !== undefined)
-    facts.idleTerminals = holders.idleTerminals;
+  else if (holders.shells !== undefined) facts.heldByShells = holders.shells;
   const idle = await verifiedWorktreeActivity(path, identity.admin);
   if (!idle.ok) return idle;
   facts.idleMs = idle.value.idleMs;
@@ -774,7 +779,6 @@ export async function worktreeProof(
   coordinated = false,
   agentTool = false,
   processOwned = false,
-  orca?: string,
 ): Promise<Outcome<Proof>> {
   if (!lstatSync(path).isDirectory())
     return ok({ state: "finding", reason: "worktree root is not a directory" });
@@ -817,13 +821,7 @@ export async function worktreeProof(
   const proved = { ...facts, requests: found.value.found };
   if (proved.requests.some((pr) => pr.state === "OPEN"))
     return receipt(classifyWorktree(proved, idleDays * 86_400_000), source);
-  const history = await historyEvidence(
-    path,
-    policy,
-    identity.value,
-    proved,
-    orca,
-  );
+  const history = await historyEvidence(path, policy, identity.value, proved);
   if (!history.ok) return history;
   const unchanged = await identityUnchanged(path, identity.value);
   if (!unchanged.ok) return unchanged;
