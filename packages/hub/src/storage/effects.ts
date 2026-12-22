@@ -39,6 +39,7 @@ import {
 import { assigned, roundOfAttempt } from "./drive-rounds.ts";
 import {
   appliedFollowupWrite,
+  followupRuns,
   isTrackerWrite,
   sameTrackerWrite,
   withinFollowup,
@@ -218,11 +219,11 @@ function readyAttempt(
     number,
     expectedEvidenceRevision,
     nowMs,
-    isLaunchTarget(target),
   );
   const finished = publishesChange(target) && attempt.proposal !== null;
   const evidence = finished ? resultEvidence(strict) : strict;
-  return evidence === "current"
+  const runs = followupRuns(db, workId, number, nowMs, isLaunchTarget(target));
+  return runs && evidence === "current"
     ? ({ ok: true, attempt } as const)
     : conflict(evidence === "unread" ? "evidence-unread" : "stale-evidence");
 }

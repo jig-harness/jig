@@ -6,6 +6,7 @@ import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import assert from "node:assert/strict";
 import {
   createAdoptions,
+  startAdoptions,
   verifiedFollowupThreads,
 } from "../../packages/hub/src/program/adoptions.ts";
 import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
@@ -16,6 +17,7 @@ import {
   REPO_PARTITION,
 } from "./hub-intake-fixture.ts";
 import {
+  forbidden,
   issueAnswer,
   list,
   person,
@@ -141,6 +143,18 @@ test("a healthy pull request gets one follow-up when it merges", async () => {
 });
 
 const closesIssue = list([{ number: 12, repository: { databaseId: REPO_ID } }]);
+/** GitHub answers for the repository, but does not show this issue. */
+const forbiddenIssue = success(
+  {
+    repository: {
+      databaseId: REPO_ID,
+      nameWithOwner: "Example-Owner/Sample",
+      owner: { databaseId: OWNER_ID },
+      issue: null,
+    },
+  },
+  forbidden("repository", "issue"),
+);
 
 test("the merged listing recovers a delivery that was missed while the Hub was down", async () => {
   await using on = await openAdoption();
@@ -189,7 +203,43 @@ function listsMerge(
   show(on.reads, { more });
 }
 
-test("a listed merge that is not adopted is read again only once it changes", async () => {
+test.each([
+  [
+    "its linked issue could not be read",
+    { closingIssuesReferences: closesIssue },
+    () => forbiddenIssue,
+  ],
+  [
+    "the first read had only some of its closing references",
+    {
+      closingIssuesReferences: list(
+        [{ number: 12, repository: { databaseId: REPO_ID } }],
+        "more",
+      ),
+    },
+    () => issueAnswer(),
+  ],
+] as const)(
+  "an unchanged listed merge is still adopted after %s",
+  async (_, first, issue) => {
+    await using on = await openAdoption();
+    await on.look();
+    const more = { ...botMerge(on.at(60)), updatedAt: on.at(60) };
+    listsMerge(on, { ...more, ...first });
+    on.reads.answer("JigIssue", issue);
+    on.scratch.advance(300_000);
+    await on.look();
+    expect(on.isTaken()).toBe(false);
+    listsMerge(on, { ...more, closingIssuesReferences: closesIssue });
+    on.reads.answer("JigIssue", () => issueAnswer());
+    on.scratch.advance(300_000);
+    await on.look();
+    expect(on.isTaken()).toBe(true);
+    expect(on.followups()).toEqual([PULL_WORK]);
+  },
+);
+
+test("a listed merge that several issues claim is read again only once it changes", async () => {
   await using on = await openAdoption();
   await on.look();
   const closes = (number: number) => ({
@@ -283,6 +333,44 @@ test("a quarantined Hub records no eligibility for its authors", async () => {
     "dependency-bot[bot]",
     "person-501",
   ]);
+});
+
+test("removing the last author counts once a quarantine at the start is over", async () => {
+  await using on = await openAdoption([]);
+  const storage = on.store();
+  await storage.configureMergeAuthors(new Map([[REPO_PARTITION, ["bot"]]]));
+  let active = true;
+  let looks = 0;
+  const { source } = on;
+  const clock = {
+    wallMs: on.scratch.clock.now,
+    sleep: () => {
+      // The quarantine ends after the first look.
+      looks += 1;
+      active = false;
+      on.scratch.advance(60_000);
+      return Promise.resolve("elapsed" as const);
+    },
+  };
+  const adoptions = startAdoptions({
+    storage: Object.assign(Object.create(storage), {
+      quarantine: () => ({ ...storage.quarantine(), active }),
+    }) as typeof storage,
+    clock,
+    source,
+    takeOver: createTakeOver({ storage, clock, source }),
+    onAnswer: () => undefined,
+    onDefect: () => undefined,
+  });
+  const deadline = performance.now() + 3_000;
+  while (
+    Object.keys(storage.mergeAuthors(REPO_PARTITION)).length &&
+    performance.now() < deadline
+  )
+    await Bun.sleep(1);
+  await adoptions[Symbol.asyncDispose]();
+  expect(storage.mergeAuthors(REPO_PARTITION)).toEqual({});
+  expect(looks).toBe(1);
 });
 
 test("removing an author ends its eligibility and adding it again starts anew", async () => {
@@ -444,6 +532,68 @@ test("a pull request hold label blocks offering and a new label stops its lease"
       effectDigest: effectDigest(launch),
     }),
   ).toMatchObject({ code: "stale-evidence" });
+});
+
+test.each([
+  [
+    "was put on hold",
+    () => issueAnswer({ labels: list([{ name: "jig:hold" }]) }),
+  ],
+  ["cannot be read", () => forbiddenIssue],
+] as const)(
+  "the host's read before launch refuses when the linked issue %s after the claim",
+  async (_, issue) => {
+    await using on = await openAdoption();
+    await on.look();
+    const more = {
+      ...botMerge(on.at(1)),
+      closingIssuesReferences: closesIssue,
+    };
+    await on.sees({ more });
+    expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
+    const lease = await on.claim();
+    assert(typeof lease === "object", String(lease));
+    let threadReads = 0;
+    const readThreads = verifiedFollowupThreads(
+      on.store(),
+      on.source.refresher,
+      FORGE,
+      async () => {
+        threadReads += 1;
+        return undefined;
+      },
+    );
+    assert(readThreads);
+    await readThreads(String(REPO_ID), 7, MERGE, never);
+    expect(threadReads).toBe(1);
+    on.scratch.advance(1_000);
+    // No delivery tells the Hub about it.
+    on.reads.answer("JigIssue", issue);
+    await expect(
+      readThreads(String(REPO_ID), 7, MERGE, never),
+    ).rejects.toMatchObject({ failure: { code: "stale-revision" } });
+    expect(threadReads).toBe(1);
+  },
+);
+
+test("a hold label of the managed base holds a merge whose own policy lacks it", async () => {
+  await using on = await openAdoption();
+  await on.look();
+  const more = botMerge(on.at(1));
+  await on.sees({ more, labels: ["managed:hold"] });
+  expect(on.isTaken()).toBe(true);
+  expect(on.followups()).toEqual([PULL_WORK]);
+  await on
+    .store()
+    .recordRepoHoldLabels(
+      String(REPO_ID),
+      ["managed:hold"],
+      on.scratch.clock.now() + 1,
+    );
+  expect(on.followups()).toEqual([]);
+  expect(await on.offer("offerFollowup")).toMatchObject({
+    code: "stale-evidence",
+  });
 });
 
 test("the issue's hold label is read before the first offer of an adopted merge", async () => {

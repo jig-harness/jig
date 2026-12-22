@@ -13,7 +13,7 @@ import {
   safeInteger,
   unchanged,
 } from "./connection.ts";
-import { adoptedMergeStands, followupControls } from "./followup.ts";
+import { followupMayLaunch } from "./followup.ts";
 import { newestConfirmation } from "./source-events.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { roundState } from "./drive-rounds.ts";
@@ -335,12 +335,18 @@ function inEligibilityWindow(
   );
 }
 
-function completeMergeRead(tx: Queries, item: SourceItemView, nowMs: number) {
-  const facts = readinessFacts(tx, item, nowMs);
+function completeMergeRead(
+  tx: Queries,
+  item: SourceItemView,
+  nowMs: number,
+  mayBeOlder: boolean,
+) {
+  const facts = readinessFacts(tx, item, nowMs, mayBeOlder);
   const settlement = settlementOf(tx, item);
   const { comparison, pullLabels, state } = item.families;
   if (
     !facts?.mergeSha ||
+    facts.author === undefined ||
     settlement?.outcome !== "merged" ||
     facts.mergeSha !== settlement.mergeSha ||
     comparison?.coverage !== "complete"
@@ -355,29 +361,34 @@ function completeMergeRead(tx: Queries, item: SourceItemView, nowMs: number) {
     : undefined;
 }
 
-/** A merge needs no permission to push to the old head branch. Its evidence
- * must still identify the author, merge, labels and all its linked issues. */
-function mergeCandidate(
+/** Whether a merge can be adopted. `later` says that another read or time alone
+ * can change the answer, and `never` that only a change at GitHub can. It needs
+ * no permission to push to the old head branch. Its evidence must still
+ * identify the author, merge, labels and all its linked issues. */
+function mergeStanding(
   tx: Queries,
   ref: SourceItemRef,
   terms: Pick<MergedTakeover, "forgeId" | "repositoryId" | "number">,
   nowMs: number,
-) {
+  mayBeOlder = false,
+): "later" | "never" | { readonly issue: string; readonly branch: string } {
   const { forgeId, repositoryId, number } = terms;
-  const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
-  if (item?.state !== "merged" || takeoverOf(tx, ref)) return undefined;
+  if (takeoverOf(tx, ref)) return "never";
   const workId = `pull:${forgeId}:${repositoryId}:${number}`;
   if (first(tx, sql`SELECT 1 FROM effect AS e WHERE ${opensPull(workId)}`))
-    return undefined;
-  const facts = completeMergeRead(tx, item, nowMs);
-  if (!facts || !inEligibilityWindow(tx, item, facts, nowMs)) return undefined;
+    return "never";
+  const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
+  if (item?.state !== "merged") return "later";
+  const facts = completeMergeRead(tx, item, nowMs, mayBeOlder);
+  if (!facts) return "later";
+  if (!inEligibilityWindow(tx, item, facts, nowMs)) return "never";
   // A deleted head repository does not prevent settling the merge. The head
   // name still identifies tracker keys when no closing link was reported.
   const branch = facts.headBranch?.name ?? "";
   const behind = issueBehind(tx, item, branch, terms, undefined);
-  if ("refused" in behind) return undefined;
+  if ("refused" in behind) return "never";
   const { issue } = behind;
-  if (busy(tx, [workId, issue], branch, terms)) return undefined;
+  if (busy(tx, [workId, issue], branch, terms)) return "later";
   return { issue, branch };
 }
 
@@ -426,8 +437,9 @@ export function takeOverOperations(
       });
     },
 
-    /** A recent merge is re-read when it changes or its trusted read failed.
-     * Other managed pulls keep their own polling path. */
+    /** A recent merge is read again when it changed, when its trusted read
+     * failed, or while it could still be adopted: its evidence expires before
+     * the next listing. Other managed pulls keep their own polling path. */
     listedMergeNeedsRead(
       forgeId: string,
       repositoryId: string,
@@ -445,18 +457,25 @@ export function takeOverOperations(
           first(read, sql`SELECT 1 FROM effect AS e WHERE ${opensPull(workId)}`)
         )
           return false;
-        // A merge left unadopted is read again only once GitHub changes it.
         const ref = { partition, target };
         const last = newestConfirmation(read, ref)?.body.sourceUpdatedAtMs;
         return (
           typeof last !== "number" ||
           last < updatedAtMs ||
-          !readUpToDate(read, ref)
+          !readUpToDate(read, ref) ||
+          mergeStanding(
+            read,
+            { partition, item: target },
+            { forgeId, repositoryId, number },
+            now(),
+            true,
+          ) !== "never"
         );
       });
     },
 
-    /** A host about to launch a follow-up asks for a fresh read of the merge. */
+    /** A host about to launch a follow-up asks for a fresh read of the merge
+     * and of the issue behind it. */
     adoptedFollowupSource(
       forgeId: string,
       repositoryId: string,
@@ -469,17 +488,18 @@ export function takeOverOperations(
         const takeover = takeoverOf(read, { partition, item });
         if (takeover?.actor !== CONFIGURED_MERGE_ACTOR) return undefined;
         const workId = `pull:${forgeId}:${repositoryId}:${prNumber}`;
-        const controls = followupControls(
-          read,
-          workId,
-          { issue: takeover.issue, prNumber, mergeSha },
-          now(),
-        );
+        const { issue } = takeover;
         return {
           partition,
           target: item,
-          blocked:
-            controls.length > 0 || !adoptedMergeStands(read, workId, mergeSha),
+          issue,
+          blocked: !followupMayLaunch(
+            read,
+            { partition, item },
+            workId,
+            { issue, prNumber, mergeSha },
+            now(),
+          ),
         };
       });
     },
@@ -508,13 +528,15 @@ export function takeOverOperations(
           .flatMap(({ pr_number }) => {
             const number = Number(pr_number);
             const ref = { partition, item: pullItem(number) };
-            const candidate = mergeCandidate(
+            const standing = mergeStanding(
               read,
               ref,
               { forgeId, repositoryId, number },
               nowMs,
             );
-            return candidate ? [{ number, issue: candidate.issue }] : [];
+            return typeof standing === "object"
+              ? [{ number, issue: standing.issue }]
+              : [];
           });
       });
     },
@@ -528,8 +550,11 @@ export function takeOverOperations(
         if (quarantined(tx, nowMs)) return refuse("quarantine-active");
         if (held(tx, [sourceId(forgeId, repositoryId)]))
           return refuse("recovery-paused");
-        const candidate = mergeCandidate(tx, ref, terms, nowMs);
-        if (!candidate || candidate.issue !== terms.checkedIssue)
+        const candidate = mergeStanding(tx, ref, terms, nowMs);
+        if (
+          typeof candidate !== "object" ||
+          candidate.issue !== terms.checkedIssue
+        )
           return unchanged;
         const { repo, baseBranch } = terms;
         recordTakeover(

@@ -74,7 +74,7 @@ const isHeldAtSource = (
 
 /** The holds and stops on the issue that a follow-up settles, also the hold
  * that a label asks for. They keep it from acting as much as its own do. */
-function issueControls(
+export function issueControls(
   tx: Queries,
   { issue }: Followup,
   nowMs?: number,
@@ -102,20 +102,17 @@ export function followupControls(
   if (!ref || takeoverOf(tx, ref)?.actor !== CONFIGURED_MERGE_ACTOR)
     return controls;
   const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
-  const pullPolicy = item && readinessFacts(tx, item, 0, true)?.policy;
-  if (
-    !item ||
+  // The managed base says what holds work, whichever base the pull had.
+  return !item ||
     holdLabels === null ||
-    !pullPolicy ||
-    matchedHoldLabel(item.labels, pullPolicy.holdLabels)
-  )
-    return [...controls, "hold"];
-  return controls;
+    matchedHoldLabel(item.labels, holdLabels)
+    ? [...controls, "hold"]
+    : controls;
 }
 
 /** A read still covers the merge of a newly adopted pull, with no marker from
  * another dispatcher. Older work keeps its existing evidence rules. */
-export function adoptedMergeStands(
+function adoptedMergeStands(
   tx: Queries,
   workId: string,
   mergeSha: string,
@@ -258,6 +255,35 @@ function followupHeld(
     followupControls(tx, workId, followup, nowMs).length > 0 ||
     (issueRef !== undefined &&
       sourceIneligibleUntil(tx, workId, issueRef, nowMs) !== undefined)
+  );
+}
+
+/** Whether a follow-up that a host is about to launch may go on, by what the
+ * Hub has read of the merge and of the issue behind it. */
+export const followupMayLaunch = (
+  tx: Queries,
+  ref: SourceItemRef,
+  workId: string,
+  followup: Followup,
+  nowMs: number,
+): boolean =>
+  !followupHeld(tx, ref, workId, followup, nowMs) &&
+  adoptedMergeStands(tx, workId, followup.mergeSha);
+
+/** Whether an attempt may still act on its follow-up. One that does other work
+ * always passes. */
+export function followupRuns(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  nowMs: number,
+  launching: boolean,
+): boolean {
+  const followup = followupOfAttempt(tx, workId, attempt);
+  return (
+    !followup ||
+    (!followupControls(tx, workId, followup, nowMs).length &&
+      (!launching || adoptedMergeStands(tx, workId, followup.mergeSha)))
   );
 }
 

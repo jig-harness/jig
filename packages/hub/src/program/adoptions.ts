@@ -49,7 +49,8 @@ export const byListedAuthor =
   };
 
 /** The host requests merge threads before launch. Recheck a newly adopted
- * merge then, in case the Hub missed a hold label or follow-up marker. */
+ * merge and its linked issue then, in case the Hub missed a hold label or
+ * follow-up marker. */
 export function verifiedFollowupThreads(
   storage: Pick<RecoveredHubStorage, "adoptedFollowupSource">,
   refresher: Pick<SourceRefresher, "refresh">,
@@ -62,9 +63,19 @@ export function verifiedFollowupThreads(
       storage.adoptedFollowupSource(forgeId, repositoryId, number, mergeSha);
     const adopted = source();
     if (adopted) {
-      const { partition, target } = adopted;
+      const { partition, target, issue } = adopted;
       const refreshed = await refresher.refresh({ partition, target }, signal);
-      if (refreshed.kind !== "refreshed" || source()?.blocked !== false)
+      if (
+        refreshed.kind !== "refreshed" ||
+        !(await readLinkedIssue(
+          { forgeId, refresher },
+          repositoryId,
+          number,
+          issue,
+          signal,
+        )) ||
+        source()?.blocked !== false
+      )
         throw new RequestRefusal("stale-revision");
     }
     return read(repositoryId, number, mergeSha, signal);
@@ -84,11 +95,17 @@ async function managedBase(
 }
 
 async function readLinkedIssue(
-  { forgeId, refresher }: IssueSource,
+  {
+    forgeId,
+    refresher,
+  }: {
+    readonly forgeId: string;
+    readonly refresher: Pick<SourceRefresher, "refresh">;
+  },
   repositoryId: string,
   number: number,
   issue: string,
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
 ) {
   if (issue === `issue:${forgeId}:${repositoryId}:${number}`) return true;
   const linked = sourceItemOf(issue);
@@ -121,7 +138,8 @@ export interface AdoptionOptions {
   readonly onDefect: () => void;
 }
 
-/** Look at the listed authors' pull requests of every repository once. */
+/** Look at the listed authors' pull requests of every repository once. The look
+ * says whether the configured authors are on record, which a quarantine delays. */
 export function createAdoptions({
   storage,
   clock,
@@ -328,14 +346,15 @@ export function createAdoptions({
     }
   }
 
-  return async (stopping: AbortSignal): Promise<void> => {
-    if (storage.quarantine().active) return;
+  return async (stopping: AbortSignal): Promise<boolean> => {
+    if (storage.quarantine().active) return false;
     await configure();
-    if (!source) return;
+    if (!source) return true;
     await adoptRepairs(source, stopping);
     for (const repository of source.repositories)
       if (!stopping.aborted && repository.takeOverAuthors?.length)
         await adoptMerges(source, repository, stopping);
+    return true;
   };
 }
 
@@ -358,8 +377,9 @@ export function startAdoptions(options: AdoptionOptions): AsyncDisposable {
         seen = decisions;
         dueAtMs = clock.wallMs() + AGAIN_MS;
         try {
-          await look(signal);
-          if (!hasAuthors) return;
+          const recorded = await look(signal);
+          // An empty list ends earlier eligibility, so it is recorded first.
+          if (recorded && !hasAuthors) return;
         } catch {
           onDefect();
         }
