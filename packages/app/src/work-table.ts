@@ -10,6 +10,7 @@ import {
   statusBadges,
 } from "./record-presentation.ts";
 import type { RepoIcons } from "./repo.ts";
+import { roundsCell } from "./round-spark.ts";
 import { relayHref } from "./routes.ts";
 import { elapsed, readableTime, waitingTime } from "./work-time.ts";
 
@@ -37,29 +38,16 @@ function diffCell(row: ViewerRowUpdate): HTMLElement {
   );
 }
 
-function commentsCell(row: ViewerRowUpdate): HTMLElement {
-  const { commentCount, unresolvedThreadCount: open } = row;
-  if (commentCount === undefined && open === undefined)
-    return h("span", "record-comments none", "—");
-  return h(
-    "span",
-    "record-comments",
-    commentCount !== undefined &&
-      `${commentCount} ${commentCount === 1 ? "comment" : "comments"}`,
-    h("small", open ? "waiting" : "", `${open ?? "?"} open`),
-  );
-}
-
-const columns = [
-  "Priority",
-  "Change",
-  "State",
-  "Diff",
-  "Comments",
-  "Elapsed",
-] as const;
-
-export function tableHead(): HTMLElement {
+/** An earlier Hub sends no rounds, and its figures are of all comments. */
+export function tableHead(hasRounds: boolean): HTMLElement {
+  const columns = [
+    "Priority",
+    "Change",
+    "State",
+    "Diff",
+    hasRounds ? "Rounds · New" : "Comments",
+    "Elapsed",
+  ];
   const head = h(
     "div",
     "record-columns table-head eyebrow",
@@ -127,7 +115,7 @@ export function tableRow(
     h("div", "record-name", title, recordIdentity(row, repoIcons)),
     state,
     diffCell(row),
-    commentsCell(row),
+    roundsCell(row),
     h(
       "span",
       "record-elapsed",

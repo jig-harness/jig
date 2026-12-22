@@ -1,0 +1,343 @@
+// Scope: the review rounds that each Work row carries: the same in the list, the
+// detail, the snapshot and the feed, the same as `work.rounds` answers, only for
+// a client that asks, and read at once for a whole page.
+import { strict as assert } from "node:assert";
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import type {
+  ViewerBatchReply,
+  ViewerRowUpdate,
+  ViewerSnapshotReply,
+  WorkListReply,
+  WorkShowReply,
+} from "../../packages/protocol/src/contract/entry.ts";
+import {
+  WORK_ROUNDS_PATH,
+  type WorkRoundsReply,
+} from "../../packages/protocol/src/work-rounds.ts";
+import type { Queries } from "../../packages/hub/src/storage/connection.ts";
+import { readRowRounds } from "../../packages/hub/src/storage/measurement/row-rounds.ts";
+import { repoPartition } from "../../packages/hub/src/storage/records.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+  type Scratch,
+  type TestHub,
+} from "../packages/hub-enrollment-fixture.ts";
+import {
+  ALICE,
+  asAlice,
+  ask,
+  DAY,
+  frame,
+  HOUR,
+} from "../packages/hub-viewer-requests.ts";
+import {
+  commitForge,
+  commitReview,
+  reviewThread,
+} from "./hub-rounds-fixture.ts";
+import { sha } from "./hub-storage-read-fixture.ts";
+
+const WIDGETS = { repositoryId: "repo-a", repoId: "example/alpha" };
+const OTHER = { repositoryId: "repo-b", repoId: "example/beta" };
+const asking = { ...asAlice, "x-jig-work-rounds": "1" };
+const pullId = (prNumber: number) =>
+  `pull:github.com:${WIDGETS.repositoryId}:${prNumber}`;
+
+const allow = (hub: TestHub, ...repositories: string[]) =>
+  hub.admin.allowViewer({
+    viewer: ALICE,
+    capabilities: ["work.read"],
+    repositories,
+    fleetScope: "all",
+    lifetimeMs: 90 * DAY,
+    actor: "operator",
+  });
+
+async function opened(scratch: Scratch) {
+  const hub = await openHub(scratch, "row-rounds", {
+    repositories: [WIDGETS, OTHER],
+  });
+  for (const { repositoryId } of [WIDGETS, OTHER])
+    await hub.hub.addPartition(repoPartition("github.com", repositoryId));
+  await allow(hub, WIDGETS.repoId);
+  return hub;
+}
+
+async function read<T>(
+  hub: TestHub,
+  path: string,
+  kind: string,
+  payload: object,
+  headers: Record<string, string>,
+) {
+  const reply = await ask(hub, "feed", path, headers, frame(kind, payload));
+  expect([path, reply.status]).toEqual([path, 200]);
+  return reply.payload as unknown as T;
+}
+
+/** The row in the list, in its detail and in the first page of the feed. */
+async function rowsOf(
+  hub: TestHub,
+  workId: string,
+  headers: Record<string, string> = asking,
+) {
+  const { items } = await read<WorkListReply["payload"]>(
+    hub,
+    "/feed/work/list",
+    "work.list",
+    {},
+    headers,
+  );
+  const { row } = await read<WorkShowReply["payload"]>(
+    hub,
+    "/feed/work/show",
+    "work.show",
+    { workId },
+    headers,
+  );
+  const { rows, cursor } = await read<ViewerSnapshotReply["payload"]>(
+    hub,
+    "/feed/snapshot",
+    "viewer.snapshot",
+    { views: ["work"] },
+    headers,
+  );
+  const named = (found: readonly ViewerRowUpdate[]) =>
+    found.find((item) => item.workId === workId);
+  return { rows: [named(items), row, named(rows)], cursor };
+}
+
+/** The rounds of a row, which every reply gives alike. */
+async function roundsOf(hub: TestHub, workId: string) {
+  const [first, ...others] = (await rowsOf(hub, workId)).rows.map(
+    (row) => row?.reviewRounds,
+  );
+  for (const other of others) expect(other).toEqual(first);
+  return first;
+}
+
+/** What `work.rounds` answers for each of the newest rounds. */
+async function chartOf(hub: TestHub, workId: string) {
+  const { rounds } = await read<WorkRoundsReply["payload"]>(
+    hub,
+    WORK_ROUNDS_PATH,
+    "work.rounds",
+    { workId },
+    asAlice,
+  );
+  return rounds.map(({ newComments }) =>
+    newComments.kind === "measured" ? newComments.count : newComments.kind,
+  );
+}
+
+/** Three rounds of a pull request: two comments, a measured zero, unread. */
+async function threeRounds(hub: TestHub, prNumber: number, base: number) {
+  const heads = [sha("1"), sha("2"), sha("3")] as const;
+  for (const [index, headSha] of heads.entries())
+    await commitForge(hub, WIDGETS, prNumber, base + (3 * index + 1) * HOUR, {
+      headSha,
+    });
+  const commented = [base + HOUR + 1_000, base + HOUR + 2_000];
+  await commitReview(
+    hub,
+    WIDGETS,
+    { prNumber, headSha: heads[0], observedAtMs: base + 2 * HOUR },
+    [reviewThread("t-1", commented), reviewThread("t-2", [])],
+  );
+  await commitReview(
+    hub,
+    WIDGETS,
+    { prNumber, headSha: heads[1], observedAtMs: base + 5 * HOUR },
+    [reviewThread("t-1", commented)],
+  );
+  return heads;
+}
+
+test("a row carries its rounds, tells zero from unread, and changes when a round is read", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  const [, , last] = await threeRounds(hub, 7, base);
+  const workId = pullId(7);
+  expect(await roundsOf(hub, workId)).toEqual({
+    count: 3,
+    newComments: [2, 0, "absent"],
+    comments: 2,
+    partial: true,
+    openThreads: 1,
+    openThreadsRound: 2,
+  });
+  expect(await chartOf(hub, workId)).toEqual([2, 0, "absent"]);
+
+  // An older client keeps the row it knows.
+  for (const row of (await rowsOf(hub, workId, asAlice)).rows) {
+    expect(row).toMatchObject({ workId });
+    expect(row).not.toHaveProperty("reviewRounds");
+  }
+
+  const { cursor } = await rowsOf(hub, workId);
+  await commitReview(
+    hub,
+    WIDGETS,
+    { prNumber: 7, headSha: last, observedAtMs: base + 8 * HOUR },
+    [reviewThread("t-3", [base + 7 * HOUR + 1_000])],
+  );
+  const after = {
+    count: 3,
+    newComments: [2, 0, 1],
+    comments: 3,
+    openThreads: 1,
+  };
+  const batch = await read<ViewerBatchReply["payload"]>(
+    hub,
+    "/feed/changes",
+    "viewer.changes",
+    { cursor },
+    asking,
+  );
+  expect(
+    batch.updates.find((row) => row.workId === workId)?.reviewRounds,
+  ).toEqual(after);
+  expect(await roundsOf(hub, workId)).toEqual(after);
+});
+
+test("a row shows the newest twenty rounds, and counts and adds up all of them", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  for (let round = 1; round <= 23; round++) {
+    const headSha = round.toString(16).padStart(40, "0");
+    const startedAtMs = base + round * HOUR;
+    await commitForge(hub, WIDGETS, 7, startedAtMs, { headSha });
+    await commitReview(
+      hub,
+      WIDGETS,
+      { prNumber: 7, headSha, observedAtMs: startedAtMs + 60_000 },
+      [reviewThread(`t-${round}`, [startedAtMs + 1_000], true)],
+    );
+  }
+  expect(await roundsOf(hub, pullId(7))).toEqual({
+    count: 23,
+    newComments: Array(20).fill(1),
+    comments: 23,
+    openThreads: 0,
+  });
+});
+
+/** An offer for the pull request that also rests on the other repository. */
+async function offerAcross(scratch: Scratch, hub: TestHub, base: number) {
+  const host = openHost(scratch, hub);
+  const enrolled = await host.join();
+  const inputs = [WIDGETS, OTHER].map(({ repositoryId }) => {
+    const partition = repoPartition("github.com", repositoryId);
+    const target = JSON.stringify(["pull", 7]);
+    const { watermark } = hub.hub.captureSourceTarget({ partition, target });
+    return { partition, target, watermark };
+  });
+  expect(
+    await hub.hub.recordWorkOffer({
+      hostId: enrolled.hostId,
+      boot: enrolled.incarnation,
+      grantRevision: enrolled.grantRevision,
+      workId: pullId(7),
+      offerId: "offer-across",
+      target: pullId(7),
+      evidenceRevision: 1,
+      evaluation: 1,
+      remaining: 5,
+      expiresAtMs: base + 30 * DAY,
+      targets: [
+        {
+          kind: "branch",
+          sourceInstanceId: "github.com",
+          repositoryId: WIDGETS.repositoryId,
+          ref: "refs/heads/across",
+        },
+      ],
+      inputs,
+    }),
+  ).toMatchObject({ ok: true });
+}
+
+test("rounds that rest on a hidden repository are withheld, total and all", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  await commitForge(hub, OTHER, 7, base + HOUR);
+  await threeRounds(hub, 7, base);
+  await offerAcross(scratch, hub, base);
+  await allow(hub, WIDGETS.repoId, OTHER.repoId);
+  expect(await roundsOf(hub, pullId(7))).toMatchObject({ comments: 2 });
+
+  await allow(hub, WIDGETS.repoId);
+  const hidden = Array(3).fill("withheld");
+  expect(await roundsOf(hub, pullId(7))).toEqual({
+    count: 3,
+    newComments: hidden,
+    comments: "withheld",
+    openThreads: "withheld",
+  });
+  expect(await chartOf(hub, pullId(7))).toEqual(hidden);
+});
+
+test("rounds whose evidence was erased are withdrawn, not unread", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  await threeRounds(hub, 7, base);
+  scratch.advance(DAY);
+  expect(await hub.hub.purgeMeasurements(WIDGETS)).toMatchObject({ ok: true });
+  const rounds = await roundsOf(hub, pullId(7));
+  const chart = await chartOf(hub, pullId(7));
+  expect(rounds?.newComments).toEqual(chart as never);
+  expect(rounds).toMatchObject({
+    newComments: Array(3).fill("withdrawn"),
+    comments: "withdrawn",
+    openThreads: "withdrawn",
+  });
+});
+
+/** The same reads, with every statement noted. */
+function counting(db: Queries) {
+  let count = 0;
+  const all = ((query: Parameters<Queries["all"]>[0]) => {
+    count++;
+    return db.all(query);
+  }) as Queries["all"];
+  return { tx: { all, run: db.run.bind(db) }, count: () => count };
+}
+
+test("a page of rows takes as many reads as one row", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  const numbers = [7, 8, 9, 10, 11];
+  for (const prNumber of numbers) await threeRounds(hub, prNumber, base);
+  using stored = new Database(hub.config.databasePath, {
+    readonly: true,
+    safeIntegers: true,
+  });
+  const grant = stored
+    .query<{ subject: string; revision: bigint }, []>(
+      "SELECT subject,grant_rev AS revision FROM access_revision WHERE p='work'",
+    )
+    .get();
+  assert(grant, "expected the grant");
+  const reader = {
+    subject: grant.subject,
+    grantRevision: Number(grant.revision),
+    repositories: [WIDGETS],
+  };
+  const taken = [numbers.slice(0, 1), numbers].map((page) => {
+    const { tx, count } = counting(drizzle(stored));
+    const found = readRowRounds(tx, reader, page.map(pullId), base + DAY);
+    expect(found.size).toBe(page.length);
+    return count();
+  });
+  expect(taken[1]).toBe(taken[0] ?? 0);
+  expect(taken[0]).toBeGreaterThan(0);
+});

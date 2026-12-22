@@ -5,6 +5,7 @@
 import type {
   HostCapacityRequest,
   ViewerChangesRequest,
+  ViewerRowUpdate,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
 import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
@@ -16,10 +17,11 @@ import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import { RequestRefusal } from "../server/refusal.ts";
-import type { HubHandler, HubReply } from "../server/types.ts";
+import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { viewerLimiter } from "./limit.ts";
 import { checkAuthority } from "./recovery-authority.ts";
+import { withReviewRounds } from "./work-rounds.ts";
 
 export interface FeedReadOptions {
   readonly hub: RecoveredHubStorage;
@@ -96,6 +98,13 @@ export function feedReads({
       },
     },
   });
+
+  const rounds = (
+    { workRounds }: HubRequest,
+    reader: ViewerAccess,
+    rows: readonly ViewerRowUpdate[],
+  ) =>
+    workRounds ? withReviewRounds(hub, repositories, reader, rows) : [...rows];
 
   /** The viewer as the grant is now, once the Hub has proven that it still
    * decides. The caller reads and answers without waiting again, so nothing
@@ -186,13 +195,12 @@ export function feedReads({
           for (;;) {
             const reader = await current(access, request.signal);
             const found = feed.snapshot(payload, reader, watermark, allowIcons);
-            if (found)
-              return answer(
-                "viewer.snapshot",
-                message,
-                viewerValue(found),
-                reader,
-              );
+            if (found) {
+              const page = viewerValue(found);
+              const rows = rounds(request, reader, page.rows);
+              const shown = { ...page, rows };
+              return answer("viewer.snapshot", message, shown, reader);
+            }
             watermark = viewerValue(await feed.keep(payload, reader));
           }
         } finally {
@@ -210,7 +218,8 @@ export function feedReads({
           await settled(payload, access, allowIcons, request.signal);
           const reader = await current(access, request.signal);
           const batch = viewerValue(feed.changes(payload, reader, allowIcons));
-          return answer("viewer.batch", message, batch, reader);
+          const updates = rounds(request, reader, batch.updates);
+          return answer("viewer.batch", message, { ...batch, updates }, reader);
         } finally {
           leave();
         }

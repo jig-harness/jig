@@ -27,6 +27,14 @@ export const FEED_DECISIONS = 20_000;
 /** The columns a work row shows. A new evaluation of the same facts is none. */
 const ORDER_COLUMNS = ["target", "evidence_rev", "remaining"];
 
+/** What a review read leaves, apart from the read of the pull itself. */
+const REVIEW_SOURCES: ReadonlySet<string> = new Set([
+  "forge-review-page",
+  "forge-thread",
+  "forge-finding",
+  "forge-landed",
+]);
+
 const moved = ({ before, after }: RowWrite, columns: readonly string[]) =>
   !before ||
   !after ||
@@ -78,6 +86,17 @@ export function feedChangeOf(
     if (row.family === "pull-takeover") touch(row.p, row.entity);
   }
 
+  /** A row shows the review rounds of its pull request. A read of the pull
+   * changes its item as well, so of those only one that is trimmed counts. What
+   * a run rested on decides who may see the rounds it fell in. */
+  function observation({ after }: RowWrite, row: StoredCells) {
+    const source = String(row.source);
+    if (REVIEW_SOURCES.has(source) || (source === "forge" && !after))
+      touch(row.p, row.binding);
+    if (row.p === "work" && row.work_id !== null)
+      items.add(String(row.work_id));
+  }
+
   /** An admitted launch says which model runs, and its later steps when the
    * agent started and ended. The first write that is asked for ends the wait
    * for approval, and a pull request that was opened links two items. No other
@@ -108,6 +127,9 @@ export function feedChangeOf(
     switch (write.table) {
       case "source_item":
         source(write, row);
+        break;
+      case "observation":
+        observation(write, row);
         break;
       case "merge_wish":
         items.add(String(row.pull_id));

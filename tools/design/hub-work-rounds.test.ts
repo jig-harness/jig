@@ -21,50 +21,14 @@ import {
   frame,
   hello,
 } from "../packages/hub-viewer-requests.ts";
-import { pullRead, readCommit, sha } from "./hub-storage-read-fixture.ts";
+import { commitForge } from "./hub-rounds-fixture.ts";
+import { readCommit, sha } from "./hub-storage-read-fixture.ts";
 
 const HOUR = 3_600_000;
 const DAY_MS = 86_400_000;
 const REPO_A = { repositoryId: "repo-a", repoId: "example/alpha" };
 const REPO_B = { repositoryId: "repo-b", repoId: "example/beta" };
 const REPOSITORIES = [REPO_A, REPO_B] as const;
-
-async function commitForge(
-  hub: Awaited<ReturnType<typeof openHub>>,
-  repo: { repositoryId: string; repoId: string },
-  prNumber: number,
-  observedAtMs: number,
-  extra: Partial<Parameters<typeof pullRead>[0]> = {},
-) {
-  const partition = repoPartition("github.com", repo.repositoryId);
-  const target = JSON.stringify(["pull", prNumber]);
-  const captured = hub.hub.captureSourceTarget({ partition, target });
-  const read = {
-    ...pullRead({
-      sourceInstanceId: "github.com",
-      repo: repo.repoId,
-      prNumber,
-      observedAtMs,
-      ...extra,
-    }),
-    repositoryId: repo.repositoryId,
-  };
-  expect(
-    await hub.hub.recordTrustedRead(
-      readCommit(captured, [read], { sourceUpdatedAtMs: observedAtMs }),
-    ),
-  ).toMatchObject({ ok: true });
-  for (;;) {
-    const position = hub.hub.nextSourceInvalidation(partition);
-    if (!position) break;
-    expect(await hub.hub.applySourceInvalidation(position)).toMatchObject({
-      ok: true,
-    });
-    expect(
-      await hub.hub.confirmSourceInvalidation(position, observedAtMs),
-    ).toMatchObject({ ok: true });
-  }
-}
 
 async function commitCi(
   hub: Awaited<ReturnType<typeof openHub>>,

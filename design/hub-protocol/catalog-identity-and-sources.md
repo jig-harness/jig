@@ -687,6 +687,20 @@ and disables the corresponding action. Never infer permission from a field.
   repair attempts on a pull request the Hub opened, including zero when none
   started. For other items the count is omitted. Clients with the updated row
   schema request both fields with `X-Jig-Work-Run-Facts: 1`.
+- **Review rounds.** `reviewRounds` describes the review rounds of a row's
+  pull request: a pull row's own, or the last one the Hub opened for an issue
+  row, when the row also links it. `count` is the number of rounds.
+  `newComments` holds the new comments of the newest 20 at most, oldest first,
+  and `comments` is the total. `openThreads` is the number left open at
+  `openThreadsRound`, the last round that was sampled. A count is a number
+  when it was measured, including zero, and otherwise says why not:
+  `absent` (never read), `withheld` (the viewer may not see the evidence) or
+  `withdrawn` (its evidence was erased). A total that leaves out an
+  unmeasured round carries `partial`. The grants are those of `work.rounds`,
+  and hidden evidence is withheld, never counted as less. List, detail,
+  snapshot and changes send the same value, and a new review page sends the
+  row again. A round reads `absent` until a source records its review pages.
+  Clients request the field with `X-Jig-Work-Rounds: 1`.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's

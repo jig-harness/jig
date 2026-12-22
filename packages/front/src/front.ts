@@ -67,6 +67,7 @@ const PASSED = [
   "x-jig-token-renewals",
   "x-jig-merge-wait-reason",
   "x-jig-work-ran-on",
+  "x-jig-work-rounds",
   "x-jig-work-run-facts",
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];

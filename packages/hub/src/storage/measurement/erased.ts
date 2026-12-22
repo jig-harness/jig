@@ -51,26 +51,31 @@ export function purgeNames(objectId: string): readonly string[] {
     : [];
 }
 
-/** The purge that covers a fact, or the start of a period, at this time: the
- * last time whose measurements it ended. Undefined when none does. */
-export function purgeOf(
-  tx: Queries,
-  boundary: Boundary,
-  atMs: number,
-): number | undefined {
-  const through = Math.max(
-    0,
-    ...tx
-      .all<{ object_id: string; through_rev: bigint }>(
-        sql`SELECT object_id,through_rev FROM applied_purge WHERE ${MEASUREMENT_PURGE}`,
-      )
-      .filter(({ object_id }) =>
-        purgeNames(object_id).some((name) => boundary.includes(name)),
-      )
-      .map(({ through_rev }) => Number(through_rev)),
-  );
-  return through > 0 && atMs <= through ? through : undefined;
+/** The purges known now, read once for many facts. */
+export function purgeReader(tx: Queries) {
+  const purges = tx
+    .all<{ object_id: string; through_rev: bigint }>(
+      sql`SELECT object_id,through_rev FROM applied_purge WHERE ${MEASUREMENT_PURGE}`,
+    )
+    .map(({ object_id, through_rev }) => ({
+      names: purgeNames(object_id),
+      throughMs: Number(through_rev),
+    }));
+  /** The purge that covers a fact, or the start of a period, at this time: the
+   * last time whose measurements it ended. Undefined when none does. */
+  return (boundary: Boundary, atMs: number): number | undefined => {
+    const through = Math.max(
+      0,
+      ...purges
+        .filter(({ names }) => names.some((name) => boundary.includes(name)))
+        .map(({ throughMs }) => throughMs),
+    );
+    return through > 0 && atMs <= through ? through : undefined;
+  };
 }
+
+export const purgeOf = (tx: Queries, boundary: Boundary, atMs: number) =>
+  purgeReader(tx)(boundary, atMs);
 
 export const isPurged = (tx: Queries, boundary: Boundary, atMs: number) =>
   purgeOf(tx, boundary, atMs) !== undefined;

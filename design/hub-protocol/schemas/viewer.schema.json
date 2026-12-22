@@ -573,6 +573,57 @@
       },
       "additionalProperties": false
     },
+    "roundCount": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "enum": ["absent", "withheld", "withdrawn"],
+          "type": "string"
+        }
+      ]
+    },
+    "rowReviewRounds": {
+      "type": "object",
+      "required": ["count", "newComments", "comments", "openThreads"],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "keptFromMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "newComments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/roundCount"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "comments": {
+          "$ref": "#/$defs/roundCount"
+        },
+        "partial": {
+          "type": "boolean",
+          "const": true
+        },
+        "openThreads": {
+          "$ref": "#/$defs/roundCount"
+        },
+        "openThreadsRound": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
     "viewerRowUpdate": {
       "type": "object",
       "required": [
@@ -655,6 +706,9 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
+        },
+        "reviewRounds": {
+          "$ref": "#/$defs/rowReviewRounds"
         },
         "priority": {
           "oneOf": [

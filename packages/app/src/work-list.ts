@@ -369,7 +369,8 @@ export class WorkList {
       const ranked = rows.some(({ row }) => priorityName(row.priority));
       this.#list.classList.toggle("unranked", !ranked);
       this.#facets.nameOrder(ranked);
-      replaceWithFocus(this.#list, ...groups, tableHead(), table);
+      const hasRounds = rows.some(({ row }) => row.reviewRounds);
+      replaceWithFocus(this.#list, ...groups, tableHead(hasRounds), table);
       return;
     }
     if (merging) groups.push(...mergeList(merging, this.#state.now));

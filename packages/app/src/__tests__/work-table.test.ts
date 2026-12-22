@@ -58,11 +58,85 @@ test("a line names a priority only where one is set", () => {
 });
 
 test("a line invents no diff or comments the Hub did not send", () => {
-  expect([cell(issue, "diff"), cell(issue, "comments")]).toEqual(["—", "—"]);
+  expect([cell(issue, "diff"), cell(issue, "rounds")]).toEqual(["—", "—"]);
   const pull = { ...ready, additions: 14, deletions: 4, commentCount: 1 };
   expect(cell(pull, "diff")).toBe("Lines changed +14 −4");
   // How many threads are open is a separate fact, and it did not come.
-  expect(cell(pull, "comments")).toBe("1 comment? open");
+  expect(cell(pull, "rounds")).toBe("1 comment? open");
+});
+
+type Rounds = NonNullable<ViewerRowUpdate["reviewRounds"]>;
+const charted = (reviewRounds: Rounds) => {
+  const shown = line({ ...ready, reviewRounds }).querySelector(
+    ".record-rounds",
+  );
+  return {
+    label: shown?.querySelector("svg")?.getAttribute("aria-label"),
+    bars: [...(shown?.querySelectorAll("rect") ?? [])].map((bar) => [
+      Number(bar.getAttribute("x")),
+      bar.classList.contains("zero"),
+    ]),
+    text: shown?.textContent,
+  };
+};
+
+test("a line draws a bar per round, a mark for a zero and a gap for an unread one", () => {
+  const { label, bars, text } = charted({
+    count: 4,
+    newComments: [3, "absent", 0, 1],
+    comments: 4,
+    partial: true,
+    openThreads: 2,
+  });
+  expect(label).toBe("New comments per round: 3, unread, 0, 1");
+  expect(text).toBe("4 rounds. 4+ total · 2 open");
+  const unit = 99 / 14;
+  expect(bars).toEqual([
+    [0, false],
+    [2 * unit, true],
+    [3 * unit, false],
+  ]);
+});
+
+test("a line names the rounds it leaves out, and what is withheld or withdrawn", () => {
+  const long = charted({
+    count: 23,
+    newComments: Array(20).fill(1),
+    comments: 23,
+    openThreads: 0,
+    openThreadsRound: 21,
+  });
+  expect(long.label).toStartWith("New comments in the latest 20 of 23 rounds:");
+  expect(long.bars).toHaveLength(20);
+  expect(long.text).toBe("23 rounds. 23 total · 0 open at round 21");
+  for (const state of ["withheld", "withdrawn"] as const) {
+    const hidden = charted({
+      count: 1,
+      newComments: [state],
+      comments: state,
+      openThreads: state,
+    });
+    expect(hidden).toEqual({
+      label: `New comments per round: ${state}`,
+      bars: [],
+      text: `1 round. Total ${state} · ? open`,
+    });
+  }
+});
+
+test("a line whose rounds are all unread keeps the figures the row has", () => {
+  const unread = {
+    count: 2,
+    newComments: ["absent", "absent"],
+    comments: "absent",
+    openThreads: "absent",
+  } satisfies Rounds;
+  const row = { ...ready, commentCount: 5, unresolvedThreadCount: 1 };
+  expect(cell({ ...row, reviewRounds: unread }, "rounds")).toBe(
+    "2 rounds. 5 comments · 1 open",
+  );
+  // An older Hub sends no rounds at all.
+  expect(cell(row, "rounds")).toBe("5 comments1 open");
 });
 
 test("a line leads to both the pull request and its issue", () => {
