@@ -2165,6 +2165,7 @@ export const ViewerBatchReply = ReplyEnvelope(
       removals: Type.Array(SubjectId, { maxItems: 200 }),
       inboxUpdates: Type.Optional(Type.Array(ViewerInboxItem, { maxItems: 200 })),
       inboxRemovals: Type.Optional(Type.Array(SubjectId, { maxItems: 200 })),
+      inboxReplaced: Type.Optional(Type.Literal(true)),
       healthDelta: Type.Optional(ViewerHealthSummary),
       scopeInvalidation: Type.Optional(ScopeInvalidation),
     },

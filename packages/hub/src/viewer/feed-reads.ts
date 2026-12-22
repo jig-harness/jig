@@ -235,7 +235,11 @@ export function feedReads({
           const batch = viewerValue(
             feed.changes(
               payload,
-              { ...reader, workRounds: request.workRounds },
+              {
+                ...reader,
+                workRounds: request.workRounds,
+                inboxReplaced: request.inboxReplaced,
+              },
               allowIcons,
             ),
           );

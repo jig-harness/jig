@@ -191,7 +191,7 @@ export class BatchAssembly {
         rows ??= new Map(this.#base.rows);
         applyRows(rows, part);
       }
-      if (part.inboxUpdates?.length || part.inboxRemovals?.length) {
+      if (changesInbox(part)) {
         inbox ??= new Map(this.#base.inbox);
         applyInbox(inbox, part);
       }
@@ -212,12 +212,19 @@ export class BatchAssembly {
   }
 }
 
+function changesInbox(part: BatchPart): boolean {
+  return Boolean(
+    part.inboxReplaced ||
+      part.inboxUpdates?.length ||
+      part.inboxRemovals?.length,
+  );
+}
+
 function hasChanges(part: BatchPart): boolean {
   return Boolean(
     part.updates.length ||
       part.removals.length ||
-      part.inboxUpdates?.length ||
-      part.inboxRemovals?.length ||
+      changesInbox(part) ||
       part.healthDelta ||
       part.repoIcons !== undefined,
   );
@@ -236,6 +243,8 @@ function applyInbox(
   inbox: Map<string, ViewerInboxItem>,
   part: BatchPart,
 ): void {
+  // The Hub no longer knew the Inbox that this view has: nothing of it stays.
+  if (part.inboxReplaced) inbox.clear();
   for (const id of part.inboxRemovals ?? []) inbox.delete(id);
   for (const item of part.inboxUpdates ?? []) inbox.set(item.inboxId, item);
 }
