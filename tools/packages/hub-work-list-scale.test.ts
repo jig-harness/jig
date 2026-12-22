@@ -25,6 +25,8 @@ import { seedWorkList } from "./hub-work-list-scale-fixture.ts";
 const sort: NonNullable<WorkListRequest["payload"]["sort"]> = [
   { field: "priority", direction: "asc" },
 ];
+const DEFAULT_PAGE = 50;
+const MAX_PAGE = 10_000;
 const wallTime = process.env.JIG_HUB_SCALE_WALL_TIME === "1";
 
 /** CI measures work on the Hub thread. The isolated listener probe and the
@@ -235,19 +237,35 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
           },
         },
       });
+      // Read the whole list once through single-row reads, then check that the
+      // batched reader's pages tile it exactly: each page's rows, order and
+      // totals equal the reference slice, and the cursors walk it to its end.
+      // Reading the reference page by page rebuilt all 5,000 rows per page.
+      const whole = singleRowList({ ...query, limit: MAX_PAGE }, viewer);
+      if (!whole.ok) throw new Error(whole.code);
+      const size = query.limit ?? DEFAULT_PAGE;
       let payload = query;
+      let offset = 0;
       const seen = new Set<string>();
       for (;;) {
-        const before = singleRowList(payload, viewer);
         const after = publicList(payload, viewer);
-        expect(after).toEqual(before);
         if (!after.ok) throw new Error(after.code);
-        const { nextCursor } = after.value.page;
+        const { items, page } = after.value;
+        expect(items).toEqual(whole.value.items.slice(offset, offset + size));
+        offset += items.length;
+        expect(page).toMatchObject({
+          limit: size,
+          hasMore: offset < whole.value.items.length,
+          totalEstimate: whole.value.page.totalEstimate,
+          watermarkRevision: whole.value.page.watermarkRevision,
+        });
+        const { nextCursor } = page;
         if (!nextCursor) break;
         expect(seen.has(nextCursor)).toBe(false);
         seen.add(nextCursor);
         payload = { ...query, pageCursor: nextCursor };
       }
+      expect(offset).toBe(whole.value.items.length);
     }
   }
 }, 60_000);
