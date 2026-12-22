@@ -246,13 +246,13 @@ export function createRecoveredWorkList({
     readViewer: RecoveredHubStorage["readViewer"],
     signal: AbortSignal,
   ) => {
-    const nowMs = now();
-    const wanted = plan(query, access, nowMs);
-    if (!wanted.ok) return wanted;
-    const { work } = wanted.value;
+    let nowMs = 0;
     return await readViewer(
-      nowMs,
+      () => (nowMs = now()),
       async (read, turn) => {
+        const wanted = plan(query, access, nowMs);
+        if (!wanted.ok) return wanted;
+        const { work } = wanted.value;
         const position = read.feedPosition(nowMs, visible(access));
         const found = await scanWork(read, turn, work.args, work.visit);
         await turn();

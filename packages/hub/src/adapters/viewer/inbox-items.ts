@@ -35,7 +35,7 @@ const INBOX_TRUNCATED = "inbox:truncated";
 
 export function withInboxTruncation(
   degradedSources: readonly string[],
-  truncated: boolean,
+  truncated: boolean | undefined,
 ): string[] {
   if (!truncated || degradedSources.includes(INBOX_TRUNCATED))
     return [...degradedSources];

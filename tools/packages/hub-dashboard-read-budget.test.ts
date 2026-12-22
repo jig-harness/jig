@@ -270,3 +270,36 @@ test("dashboard readers take turns, and a full log is folded between two of them
   expect(await second).toBeLessThan(1024 * 1024);
   expect(order).toEqual(["first", "first ends", "second"]);
 });
+
+test("a snapshot that waited for another reader tells health and rows of one moment", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+  });
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const ahead = hub.hub.readViewer(scratch.clock.now(), async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  await entered.promise;
+  const original = hub.hub.readViewer;
+  const queued = Promise.withResolvers<void>();
+  hub.hub.readViewer = (at, run, signal) => {
+    const reading = original(at, run, signal);
+    queued.resolve();
+    return reading;
+  };
+  const waiting = snapshot(hub, { views: ["work", "health"] });
+  await queued.promise;
+  storeWork(hub, (db) => {
+    db.run("UPDATE instance_root SET quarantine_until=?", [
+      scratch.clock.now() + MINUTE,
+    ]);
+  });
+  release.resolve();
+  await ahead;
+  expect((await waiting).health.quarantineActive).toBe(true);
+});

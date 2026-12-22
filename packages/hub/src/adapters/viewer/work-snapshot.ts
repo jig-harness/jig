@@ -129,11 +129,12 @@ export function readWorkSnapshot(
   within: readonly string[],
   repositoryIds: readonly string[],
   maxRows: number,
-  nowMs: number,
+  moment: () => number,
   signal: AbortSignal,
 ) {
+  let nowMs = 0;
   return storage.readViewer(
-    nowMs,
+    () => (nowMs = moment()),
     async (read, turn): Promise<SnapshotContent | undefined> => {
       const position = read.feedPosition(nowMs, repositoryIds);
       const inbox = view.views.includes("inbox")

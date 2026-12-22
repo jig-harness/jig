@@ -580,9 +580,8 @@ export function createRecoveredFeed({
   ): Promise<ViewerResult<Snapshot>> {
     const query = queryOf(payload);
     const { limit = PAGE } = payload;
-    // Sample health immediately before pinning the rows and Inbox, in the
-    // same turn. Decisions during the read belong to the following feed.
-    const sampled = health(access, query);
+    // Sampled in the turn that pins the rows. Later decisions are for the feed.
+    let sampled: ViewerHealthSummary | undefined;
     const built = await readWorkSnapshot(
       storage,
       repositories,
@@ -591,15 +590,18 @@ export function createRecoveredFeed({
       within(access, query),
       visible(access),
       MAX_ROWS,
-      now(),
+      () => {
+        sampled = health(access, query);
+        return now();
+      },
       signal,
     );
     if (!built) return tooMany();
-    const initialHealth = {
+    const initialHealth = sampled && {
       ...sampled,
       degradedSources: withInboxTruncation(
         sampled.degradedSources,
-        built.inboxTruncated ?? false,
+        built.inboxTruncated,
       ),
     };
     if (built.rows.length <= limit) {
@@ -870,7 +872,7 @@ export function createRecoveredFeed({
       return undefined;
     return readChangesInSlices({
       storage,
-      nowMs: now(),
+      now,
       repositories,
       repositoryIds: visible(access),
       scoped: within(access, cursor.query),

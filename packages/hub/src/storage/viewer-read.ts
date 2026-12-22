@@ -68,7 +68,9 @@ export function viewerRead(
 ) {
   const admitted = readerQueue();
   return async <T>(
-    nowMs: number,
+    /** The moment to read at. A function is asked once the reader is admitted,
+     * in the same turn that pins what it reads. */
+    at: number | (() => number),
     run: (storage: ReadStorage, turn: ReadTurn) => Promise<T>,
     signal?: AbortSignal,
   ): Promise<T> => {
@@ -82,6 +84,7 @@ export function viewerRead(
         safeIntegers: true,
       });
       keepStatements(reader);
+      const nowMs = typeof at === "number" ? at : at();
       reader.run("BEGIN");
       reader
         .query("SELECT generation FROM instance_root WHERE singleton=1")

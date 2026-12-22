@@ -77,7 +77,7 @@ function inboxAt(
 
 export function readChangesInSlices({
   storage,
-  nowMs,
+  now,
   repositories,
   repositoryIds,
   scoped,
@@ -89,7 +89,7 @@ export function readChangesInSlices({
   signal,
 }: {
   readonly storage: Pick<RecoveredHubStorage, "feedPosition" | "readViewer">;
-  readonly nowMs: number;
+  readonly now: () => number;
   readonly repositories: readonly BoundRepository[];
   readonly repositoryIds: readonly string[];
   readonly scoped: readonly string[];
@@ -101,11 +101,15 @@ export function readChangesInSlices({
   readonly signal: AbortSignal;
 }) {
   const prior = options.reuse;
-  const current = storage.feedPosition(nowMs, repositoryIds);
-  const moment =
-    prior && inboxAt(prior, current, owner) ? prior.position.atMs : nowMs;
+  let moment = 0;
   return storage.readViewer(
-    moment,
+    () => {
+      const nowMs = now();
+      const current = storage.feedPosition(nowMs, repositoryIds);
+      moment =
+        prior && inboxAt(prior, current, owner) ? prior.position.atMs : nowMs;
+      return moment;
+    },
     async (view, turn): Promise<PreparedChanges> => {
       const position = view.feedPosition(moment, repositoryIds);
       const empty = { found: undefined, position, owner };
