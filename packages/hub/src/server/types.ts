@@ -198,6 +198,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workRunFacts?: boolean;
   readonly repoIcons?: boolean;
   readonly hostCapacityReason?: boolean;
+  readonly accountReasons?: boolean;
   readonly workRanOn?: boolean;
   readonly mergeWaitReason?: boolean;
   readonly query: string;

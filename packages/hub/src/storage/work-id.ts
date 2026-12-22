@@ -1,9 +1,11 @@
 // Scope: the one name a source item has as work. It is built from the item's
 // own key, so it reads back to the same item and needs no table.
+import { createHash } from "node:crypto";
 import { canonicalJson, parseStoredJson, repoPartition } from "./records.ts";
 import type { SourceItemRef } from "./source-model.ts";
 
 const MAX_LENGTH = 128;
+const SUBJECT_ID = /^[A-Za-z0-9._:/-]+$/;
 const PART = /^[A-Za-z0-9._-]+$/;
 const TRACKER = "tracker:";
 const REPOSITORY = "repo:";
@@ -65,4 +67,17 @@ export function sourceItemOf(workId: string): SourceItemRef | undefined {
           }
         : undefined;
   return ref && workIdOf(ref) === workId ? ref : undefined;
+}
+
+/** Stable `subjectId` (`<= 128` chars, contract charset) for an Inbox item. */
+export function inboxSubjectId(prefix: string, key: string): string {
+  const direct = `${prefix}:${key}`;
+  if (direct.length <= MAX_LENGTH && SUBJECT_ID.test(direct)) return direct;
+  const digest = createHash("sha256").update(key).digest("hex").slice(0, 32);
+  return `${prefix}:${digest}`;
+}
+
+export function retryInboxId(workId: string, attempt: number): string {
+  const category = workId.startsWith("pull:") ? "followup" : "exhausted";
+  return inboxSubjectId(category, `${workId}:${attempt}`);
 }

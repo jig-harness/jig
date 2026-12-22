@@ -251,6 +251,9 @@ export const viewerPart2 = {
             "common.schema.json#/$defs/posSeq",
           ),
           idempotencyKey: Type.Ref("common.schema.json#/$defs/subjectId"),
+          expectedInboxId: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/subjectId"),
+          ),
           reason: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
         },
         { additionalProperties: false },

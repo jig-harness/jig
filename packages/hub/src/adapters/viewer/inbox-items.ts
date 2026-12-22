@@ -1,0 +1,506 @@
+// Scope: Inbox items derived from recorded Hub state, ordered by urgency for a
+// person: escalated writes, publications waiting for approval, rounds and
+// follow-ups handed to a person, merge-ready pull requests, then remaining
+// exhausted work. Every item stays strictly within the viewer's repositories
+// and visible hosts.
+import { createHash } from "node:crypto";
+import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
+import type { ViewerAccess } from "../../core/viewer/ports.ts";
+import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
+import { inboxSubjectId, retryInboxId } from "../../storage/work-id.ts";
+import { awaitsApproval, isFollowup, isPublished } from "./attempt-facts.ts";
+import {
+  inConflict,
+  isLiveAttempt,
+  isOpenPull,
+  readinessOf,
+} from "./merge-facts.ts";
+import type { BoundRepository } from "./work-rows.ts";
+
+/** Maximum Inbox items carried in one snapshot or batch part by the contract. */
+const MAX_INBOX = 200;
+
+/** Degraded-source marker emitted when more than `MAX_INBOX` items wait. */
+export const INBOX_TRUNCATED = "inbox:truncated";
+
+export interface InboxSnapshot {
+  readonly items: readonly ViewerInboxItem[];
+  readonly truncated: boolean;
+}
+
+const MAX_SUMMARY = 256;
+
+export type InboxStorage = Pick<
+  RecoveredHubStorage,
+  | "workItem"
+  | "escalatedEffects"
+  | "describedEffect"
+  | "needsPersonMergeWishes"
+  | "hasLiveMergeWish"
+  | "inboxCandidateWorkIds"
+>;
+
+interface RankedItem {
+  readonly rank: number;
+  readonly item: ViewerInboxItem;
+}
+
+/** Clip text cleanly to the contract's 256-character summary limit. */
+function clipSummary(text: string): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= MAX_SUMMARY) return clean;
+  return `${clean.slice(0, MAX_SUMMARY - 1).trimEnd()}…`;
+}
+
+/** Plain-language name of the work item for an Inbox summary. */
+function itemName({ workId, item }: WorkItem): string {
+  const ref =
+    item.kind === "pull" && item.prNumber !== null
+      ? `PR #${item.prNumber}`
+      : item.issueKey
+        ? item.issueKey.replace(/^(?=\d+$)/, "#")
+        : undefined;
+  const parts = [ref, item.title ?? undefined].filter(Boolean);
+  return parts.length ? parts.join(" · ") : workId;
+}
+
+const EFFECT_KIND_LABELS: Readonly<Record<string, string>> = {
+  "git.push": "Branch push",
+  "pr.merge": "Pull request merge",
+  launch: "Agent launch",
+};
+
+const FORGE_WRITE_LABELS: Readonly<Record<string, string>> = {
+  "pr-open": "Draft pull request",
+  "reply-thread": "Review reply",
+  comment: "Pull request comment",
+};
+
+const TRACKER_WRITE_LABELS: Readonly<Record<string, string>> = {
+  comment: "Issue comment",
+  "state-transition": "Issue state update",
+  "create-followup": "Follow-up issue",
+  assign: "Issue assignment",
+  "label-set": "Issue label update",
+};
+
+const targetAction = (target: EffectTarget): string =>
+  "action" in target && typeof target.action === "string" ? target.action : "";
+
+/** Plain-language description of what write had an unknown outcome. */
+function effectWriteLabel(effectKind: string, target: EffectTarget): string {
+  const direct = EFFECT_KIND_LABELS[effectKind];
+  if (direct) return direct;
+  const action = targetAction(target);
+  if (effectKind === "forge.write")
+    return FORGE_WRITE_LABELS[action] ?? "GitHub write";
+  if (effectKind === "tracker.write")
+    return TRACKER_WRITE_LABELS[action] ?? "Tracker write";
+  return "Write";
+}
+
+function publicationSummary(work: WorkItem): string {
+  const name = itemName(work);
+  if (work.item.kind !== "pull")
+    return `Draft pull request waits for approval: ${name}`;
+  return work.repair?.newest?.task === "conflict.resolve"
+    ? `Conflict resolution waits for approval: ${name}`
+    : `Repair round waits for approval: ${name}`;
+}
+
+export const inboxItemHash = (item: ViewerInboxItem): string =>
+  createHash("sha256").update(JSON.stringify(item)).digest("base64url");
+
+export const inboxStampOf = (items: readonly ViewerInboxItem[]): string =>
+  createHash("sha256").update(JSON.stringify(items)).digest("base64url");
+
+type DescribedEffect = NonNullable<ReturnType<InboxStorage["describedEffect"]>>;
+
+function effectVisible(
+  access: ViewerAccess,
+  described: DescribedEffect | undefined,
+): described is DescribedEffect {
+  if (described?.state !== "escalated") return false;
+  return (
+    access.visibleHostIds.includes(described.hostId) ||
+    (described.hostRevoked && access.fleetScope === "all")
+  );
+}
+
+function publicationEntry(
+  work: WorkItem,
+  repoId: string,
+  hostVisible: boolean,
+  nowMs: number,
+): RankedItem | undefined {
+  const publication = work.attempt?.publication;
+  if (
+    !work.open ||
+    !hostVisible ||
+    !awaitsApproval(work, nowMs) ||
+    publication?.state !== "waiting"
+  )
+    return undefined;
+  const inboxId = inboxSubjectId("publication", publication.approvalId);
+  return {
+    rank: 1,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "review-ready",
+      summary: clipSummary(publicationSummary(work)),
+      createdAtMs: Math.max(0, publication.askedAtMs ?? work.changedAtMs),
+    },
+  };
+}
+
+function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
+  if (!work.open || work.repair?.decision.kind !== "person") return undefined;
+  const { reason } = work.repair.decision;
+  const attemptNo = work.attempt?.number ?? 0;
+  const inboxId = inboxSubjectId(
+    "round",
+    `${work.workId}:${attemptNo}:${reason}`,
+  );
+  const text =
+    reason === "no-progress"
+      ? `Two repair rounds made no progress: ${itemName(work)}`
+      : `Repair limit reached — needs a person: ${itemName(work)}`;
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "budget-exhausted",
+      summary: clipSummary(text),
+      createdAtMs: Math.max(0, work.changedAtMs),
+    },
+  };
+}
+
+function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
+  if (work.item.kind !== "pull" || work.settled?.followup !== "person")
+    return undefined;
+  const attemptNo = work.attempt?.number ?? 0;
+  const inboxId = isFollowup(work)
+    ? retryInboxId(work.workId, attemptNo)
+    : inboxSubjectId("followup-manual", work.workId);
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "budget-exhausted",
+      summary: clipSummary(`Follow-up needs a person: ${itemName(work)}`),
+      createdAtMs: Math.max(0, work.changedAtMs),
+    },
+  };
+}
+
+const AUTO_OR_HELD_REASONS = new Set([
+  "hold",
+  "stop",
+  "draft",
+  "checks",
+  "review",
+  "jig-working",
+]);
+const AUTO_REPAIR_REASONS = new Set(["check-failed", "conflict", "threads"]);
+const AUTO_CI_STATUS = new Set(["failed", "running", "queued"]);
+
+function mergeReadyEntry(
+  work: WorkItem,
+  repoId: string,
+  nowMs: number,
+  escalatedMerges: ReadonlySet<string>,
+  hasLiveWish: boolean,
+): RankedItem | undefined {
+  if (
+    !work.open ||
+    !isOpenPull(work.item) ||
+    escalatedMerges.has(work.workId) ||
+    hasLiveWish ||
+    readinessOf(work, nowMs) !== "ready"
+  )
+    return undefined;
+  const ref = work.item.headSha ?? String(work.item.evidenceRevision);
+  const inboxId = inboxSubjectId("merge-ready", `${work.workId}:${ref}`);
+  return {
+    rank: 3,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "merge-ready",
+      summary: clipSummary(`Ready to merge: ${itemName(work)}`),
+      createdAtMs: Math.max(
+        0,
+        work.pullJudgment?.checkedAtMs ?? work.changedAtMs,
+      ),
+    },
+  };
+}
+
+function humanMergeBlocker(
+  work: WorkItem,
+): { readonly key: string; readonly prefix: string } | undefined {
+  const reasons = work.pullJudgment?.reasons;
+  if (!reasons) {
+    return work.item.approval?.decision === "changes-requested" &&
+      !inConflict(work.item) &&
+      !AUTO_CI_STATUS.has(work.item.ciStatus ?? "")
+      ? { key: "changes-requested", prefix: "Changes requested" }
+      : undefined;
+  }
+  if (reasons.some((reason) => AUTO_OR_HELD_REASONS.has(reason)))
+    return undefined;
+  if (reasons.includes("human-gate"))
+    return { key: "human-gate", prefix: "Merge needs a decision" };
+  if (reasons.includes("changes-requested"))
+    return { key: "changes-requested", prefix: "Changes requested" };
+  if (
+    reasons.includes("approval") &&
+    !reasons.some((reason) => AUTO_REPAIR_REASONS.has(reason))
+  )
+    return { key: "approval", prefix: "Approval needed" };
+  return undefined;
+}
+
+function humanMergeBlockerEntry(
+  work: WorkItem,
+  repoId: string,
+  nowMs: number,
+  escalatedMerges: ReadonlySet<string>,
+  hasLiveWish: boolean,
+): RankedItem | undefined {
+  const repairKind = work.repair?.decision.kind;
+  const eligible =
+    work.open &&
+    isOpenPull(work.item) &&
+    !work.item.isDraft &&
+    !escalatedMerges.has(work.workId) &&
+    !hasLiveWish &&
+    !isLiveAttempt(work, nowMs) &&
+    work.controls.length === 0 &&
+    repairKind !== "round" &&
+    repairKind !== "wait" &&
+    repairKind !== "person";
+  if (!eligible) return undefined;
+  const blocker = humanMergeBlocker(work);
+  if (!blocker) return undefined;
+  const ref = work.item.headSha ?? String(work.item.evidenceRevision);
+  const inboxId = inboxSubjectId(
+    "pull-review",
+    `${work.workId}:${ref}:${blocker.key}`,
+  );
+  return {
+    rank: 4,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "review-ready",
+      summary: clipSummary(`${blocker.prefix}: ${itemName(work)}`),
+      createdAtMs: Math.max(
+        0,
+        work.pullJudgment?.checkedAtMs ?? work.changedAtMs,
+      ),
+    },
+  };
+}
+
+function exhaustedEntry(
+  work: WorkItem,
+  repoId: string,
+  hostVisible: boolean,
+): RankedItem | undefined {
+  const { attempt } = work;
+  const eligible =
+    work.open &&
+    work.item.kind === "issue" &&
+    work.controls.length === 0 &&
+    attempt !== undefined &&
+    attempt.terminal !== null &&
+    work.settled === undefined &&
+    work.order?.remaining === 0 &&
+    !(hostVisible && isPublished(work));
+  if (!eligible) return undefined;
+  const inboxId = retryInboxId(work.workId, attempt.number);
+  return {
+    rank: 5,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "budget-exhausted",
+      summary: clipSummary(`No attempts remain: ${itemName(work)}`),
+      createdAtMs: Math.max(0, work.changedAtMs),
+    },
+  };
+}
+
+export function createInboxItems({
+  storage,
+  repositories,
+}: {
+  readonly storage: InboxStorage;
+  readonly repositories: readonly BoundRepository[];
+}) {
+  const repoNames = new Map(
+    repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+  );
+  const repoOf = (work: WorkItem) =>
+    repoNames.get(work.item.repositoryId ?? "");
+
+  function loadWork(
+    works: Map<string, WorkItem | undefined>,
+    repositoryIds: readonly string[],
+    workId: string,
+  ): WorkItem | undefined {
+    if (!works.has(workId))
+      works.set(workId, storage.workItem(workId, repositoryIds));
+    return works.get(workId);
+  }
+
+  function escalatedEffectEntries(
+    access: ViewerAccess,
+    repositoryIds: readonly string[],
+    works: Map<string, WorkItem | undefined>,
+  ): RankedItem[] {
+    const entries: RankedItem[] = [];
+    for (const reservationId of storage.escalatedEffects()) {
+      const described = storage.describedEffect(reservationId);
+      if (!effectVisible(access, described)) continue;
+      const work = loadWork(works, repositoryIds, described.workId);
+      const repoId = work && repoOf(work);
+      if (!work || !repoId) continue;
+      const inboxId = inboxSubjectId("effect", reservationId);
+      const write = effectWriteLabel(described.effectKind, described.target);
+      entries.push({
+        rank: 0,
+        item: {
+          inboxId,
+          workId: work.workId,
+          repoId,
+          occurrenceId: inboxId,
+          category: "escalated-effect",
+          summary: clipSummary(
+            `${write} outcome unknown for ${itemName(work)}`,
+          ),
+          createdAtMs: Math.max(
+            0,
+            described.handedOverAtMs ?? work.changedAtMs,
+          ),
+        },
+      });
+    }
+    return entries;
+  }
+
+  function escalatedMergeEntries(
+    repositoryIds: readonly string[],
+    works: Map<string, WorkItem | undefined>,
+  ): { readonly entries: RankedItem[]; readonly pullIds: ReadonlySet<string> } {
+    const entries: RankedItem[] = [];
+    const pullIds = new Set<string>();
+    for (const stored of storage.needsPersonMergeWishes()) {
+      const work = loadWork(works, repositoryIds, stored.pullId);
+      const repoId = work && repoOf(work);
+      if (!work || !repoId) continue;
+      pullIds.add(stored.pullId);
+      const inboxId = inboxSubjectId("merge-escalation", stored.wish.requestId);
+      entries.push({
+        rank: 0,
+        item: {
+          inboxId,
+          workId: work.workId,
+          repoId,
+          occurrenceId: inboxId,
+          category: "escalated-effect",
+          summary: clipSummary(`Merge outcome unknown for ${itemName(work)}`),
+          createdAtMs: Math.max(
+            0,
+            stored.wish.settledAtMs ?? stored.wish.askedAtMs,
+          ),
+        },
+      });
+    }
+    return { entries, pullIds };
+  }
+
+  function workEntries(
+    work: WorkItem,
+    repoId: string,
+    access: ViewerAccess,
+    nowMs: number,
+    escalatedMerges: ReadonlySet<string>,
+  ): RankedItem[] {
+    const { attempt } = work;
+    const hostVisible =
+      attempt !== undefined && access.visibleHostIds.includes(attempt.hostId);
+    const hasLiveWish =
+      work.open &&
+      isOpenPull(work.item) &&
+      storage.hasLiveMergeWish(work.workId, work.item, nowMs);
+    return [
+      publicationEntry(work, repoId, hostVisible, nowMs),
+      roundEntry(work, repoId),
+      followupEntry(work, repoId),
+      mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
+      humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
+      exhaustedEntry(work, repoId, hostVisible),
+    ].filter((entry): entry is RankedItem => entry !== undefined);
+  }
+
+  return {
+    /** All visible Inbox items for `access` within `repositoryIds`, sorted by
+     * urgency rank, then oldest first, bounded to the protocol limit with an
+     * explicit `truncated` flag when more items exist. */
+    items(
+      access: ViewerAccess,
+      repositoryIds: readonly string[],
+      nowMs: number,
+    ): InboxSnapshot {
+      if (!repositoryIds.length) return { items: [], truncated: false };
+      const works = new Map<string, WorkItem | undefined>();
+      const entries: RankedItem[] = [
+        ...escalatedEffectEntries(access, repositoryIds, works),
+      ];
+      const merges = escalatedMergeEntries(repositoryIds, works);
+      entries.push(...merges.entries);
+      for (const workId of storage.inboxCandidateWorkIds(
+        repositoryIds,
+        nowMs,
+      )) {
+        const work = works.has(workId)
+          ? works.get(workId)
+          : storage.workItem(workId, repositoryIds);
+        works.set(workId, work);
+        const repoId = work && repoOf(work);
+        if (!work || !repoId) continue;
+        entries.push(
+          ...workEntries(work, repoId, access, nowMs, merges.pullIds),
+        );
+      }
+      entries.sort(
+        (a, b) =>
+          a.rank - b.rank ||
+          a.item.createdAtMs - b.item.createdAtMs ||
+          (a.item.inboxId < b.item.inboxId ? -1 : 1),
+      );
+      return {
+        items: entries.slice(0, MAX_INBOX).map(({ item }) => item),
+        truncated: entries.length > MAX_INBOX,
+      };
+    },
+  };
+}

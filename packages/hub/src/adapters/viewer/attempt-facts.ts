@@ -14,7 +14,7 @@ const DISPATCHER = "bun --no-env-file --no-install main.js";
 
 /** Whether the newest attempt on a pull request followed up its merge. The
  * rounds of a pull request come before that, and each is one attempt. */
-const isFollowup = ({ item, settled, repair, attempt }: WorkItem) =>
+export const isFollowup = ({ item, settled, repair, attempt }: WorkItem) =>
   item.kind === "pull" &&
   !!settled?.followup &&
   (attempt?.number ?? 0) > (repair?.rounds ?? 0);
