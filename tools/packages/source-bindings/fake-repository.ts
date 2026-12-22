@@ -68,6 +68,8 @@ export class FakeRepository {
   name: string;
   /** Names the repository had before: GitHub still redirects from them. */
   readonly formerNames: string[] = [];
+  /** Transfers the forge recorded for the repository, from the oldest one. */
+  readonly transfers: unknown[] = [];
   defaultBranch = "main";
   readonly refs = new Map<string, string>();
   readonly rulesets: FakeRuleset[] = [];

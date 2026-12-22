@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { sha256Hex } from "../digest.ts";
-import { RegistryDeniedError } from "../git-ref-store.ts";
+import {
+  RegistryDeniedError,
+  TransientRegistryError,
+} from "../git-ref-store.ts";
+import type { CallBounds } from "../git-ref-store.ts";
 import { MemoryGitRefStore } from "../memory-git-ref-store.ts";
 import { createSourceBindings } from "../service.ts";
 import {
@@ -252,6 +256,50 @@ describe("missing history and denied lookups fail closed (403 authority-unverifi
     } finally {
       process.off("unhandledRejection", count);
     }
+  });
+
+  test("the port gets the pass's stop and remaining time, and a read that honors the stop ends", async () => {
+    const store = await withHistory([recordText()]);
+    const clock = manualClock();
+    const stop = new AbortController();
+    let seen: CallBounds | undefined;
+    const bounded = delegate(store, {
+      readRef: (branch, bounds) => {
+        seen = bounds;
+        return store.readRef(branch, bounds);
+      },
+    });
+    expect(
+      await service(bounded, clock).verify(REPO, stop.signal),
+    ).toMatchObject({ mode: "managed" });
+    expect(seen?.signal).toBe(stop.signal);
+    expect(seen?.timeoutMs).toBe(5_000);
+  });
+
+  test("a write interrupted after it landed is settled by reading back", async () => {
+    const store = await seededStore();
+    const interrupted = delegate(store, {
+      updateRef: async (branch, next, expected, bounds) => {
+        await store.updateRef(branch, next, expected, bounds);
+        throw new TransientRegistryError(
+          "the answer was lost after the update",
+        );
+      },
+    });
+    expect(
+      await service(interrupted).activate(REPO, {
+        instanceId: "hub-a",
+        unresolvedSends: 0,
+      }),
+    ).toMatchObject({ mode: "managed", authorityGeneration: 1 });
+  });
+
+  test("a repository that transferred from another namespace cannot prove absence here", async () => {
+    const store = await seededStore();
+    store.markRepositoryTransferred(REPO);
+    expect(await service(store).verify(REPO)).toMatchObject(
+      refused("transfer-history-unverified"),
+    );
   });
 
   test("a pass of a dozen reads at 500 ms each verifies within its pass deadline", async () => {

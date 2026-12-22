@@ -217,7 +217,7 @@ export async function swapFiles(
   },
 ): Promise<{ commit: string; answer: SwapAnswer }> {
   const written = await write(pass, () =>
-    registry.store.writeCommit({
+    pass.store.writeCommit({
       parent: input.parent,
       files: input.files,
       message: input.message,
@@ -231,11 +231,7 @@ export async function swapFiles(
     );
   const commit = written.value;
   const swapped = await write(pass, () =>
-    registry.store.updateRef(
-      pass.branch,
-      commit,
-      input.expected ?? input.parent,
-    ),
+    pass.store.updateRef(pass.branch, commit, input.expected ?? input.parent),
   );
   if (!swapped.ok) {
     if (swapped.error instanceof RegistryDeniedError)

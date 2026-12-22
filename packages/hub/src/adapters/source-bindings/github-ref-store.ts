@@ -6,11 +6,13 @@
 // reached is the registry the operator configured, by its stable IDs.
 import {
   type BranchProtection,
+  type CallBounds,
   type CommitInput,
   type GitRefStore,
   RegistryOperationError,
 } from "../../core/source-bindings/git-ref-store.ts";
 import { isOid } from "../../core/source-bindings/reader.ts";
+import type { RepositorySubject } from "../../core/source-bindings/subjects.ts";
 import { type Fields, fieldsOf } from "./answer-fields.ts";
 import {
   type GitHubConnection,
@@ -66,54 +68,68 @@ export class GitHubRefStore implements GitRefStore {
     this.#connection = { timeoutMs: DEFAULT_TIMEOUT_MS, ...options };
   }
 
-  protection(branch: string): Promise<BranchProtection> {
+  protection(branch: string, bounds?: CallBounds): Promise<BranchProtection> {
     return readProtection(
-      new RegistryCalls(this.#connection),
+      new RegistryCalls(this.#connection, bounds),
       branch,
       this.#connection.registry.rulesetAttestations,
     );
   }
 
-  readRef(branch: string): Promise<string | null> {
-    return this.#head(new RegistryCalls(this.#connection), branch);
+  readRef(branch: string, bounds?: CallBounds): Promise<string | null> {
+    return this.#head(new RegistryCalls(this.#connection, bounds), branch);
   }
 
-  async readCommit(oid: string): Promise<{ parents: string[] }> {
+  async readCommit(
+    oid: string,
+    bounds?: CallBounds,
+  ): Promise<{ parents: string[] }> {
     return {
       parents: await this.#objects.parents(
-        new RegistryCalls(this.#connection),
+        new RegistryCalls(this.#connection, bounds),
         oid,
       ),
     };
   }
 
-  readFile(commitOid: string, path: string): Promise<string | null> {
+  readFile(
+    commitOid: string,
+    path: string,
+    bounds?: CallBounds,
+  ): Promise<string | null> {
     return this.#objects.file(
-      new RegistryCalls(this.#connection),
+      new RegistryCalls(this.#connection, bounds),
       commitOid,
       path,
     );
   }
 
-  listFiles(commitOid: string): Promise<string[]> {
-    return this.#objects.files(new RegistryCalls(this.#connection), commitOid);
+  listFiles(commitOid: string, bounds?: CallBounds): Promise<string[]> {
+    return this.#objects.files(
+      new RegistryCalls(this.#connection, bounds),
+      commitOid,
+    );
   }
 
-  isAncestor(ancestorOid: string, descendantOid: string): Promise<boolean> {
+  isAncestor(
+    ancestorOid: string,
+    descendantOid: string,
+    bounds?: CallBounds,
+  ): Promise<boolean> {
     return this.#objects.descends(
-      new RegistryCalls(this.#connection),
+      new RegistryCalls(this.#connection, bounds),
       ancestorOid,
       descendantOid,
     );
   }
 
-  async writeCommit(input: CommitInput): Promise<string> {
+  async writeCommit(input: CommitInput, bounds?: CallBounds): Promise<string> {
     for (const [path, content] of Object.entries(input.files))
       if (new TextEncoder().encode(content).length > MOST_FILE_BYTES)
         throw new RegistryOperationError(
           `${path} is longer than ${MOST_FILE_BYTES} bytes, and GitHub would not give it back whole`,
         );
-    const calls = new RegistryCalls(this.#connection);
+    const calls = new RegistryCalls(this.#connection, bounds);
     const base = await this.#baseTree(calls, input.parent);
     const tree = await calls.create("tree", {
       ...base,
@@ -143,8 +159,9 @@ export class GitHubRefStore implements GitRefStore {
     branch: string,
     newOid: string,
     expectedOldOid: string | null,
+    bounds?: CallBounds,
   ): Promise<"updated" | "conflict"> {
-    const calls = new RegistryCalls(this.#connection);
+    const calls = new RegistryCalls(this.#connection, bounds);
     const { id } = await calls.repository(IDENTITY);
     const failure = await calls.mutate("updateRefs", UPDATE_REFS, {
       repositoryId: id,
@@ -162,6 +179,9 @@ export class GitHubRefStore implements GitRefStore {
     // A lost answer is for the core to settle by reading back, and a denial
     // is no sign that the branch had moved.
     if (!(error instanceof RegistryOperationError)) throw error;
+    // A stop or a spent deadline ends this operation: the core reads back
+    // with a fresh pass, so no further request is sent in this one.
+    if (calls.expired) throw error;
     // No error of GitHub's says that the branch had moved: the branch does.
     const head = await this.#head(calls, branch);
     if (head === expectedOldOid) throw error;
@@ -169,6 +189,21 @@ export class GitHubRefStore implements GitRefStore {
     // knows which commit it gave a unique attempt ID.
     if (await this.#holds(calls, head, newOid, expectedOldOid)) throw error;
     return "conflict";
+  }
+
+  async repositoryTransferred(
+    subject: RepositorySubject,
+    bounds?: CallBounds,
+  ): Promise<boolean> {
+    if (subject.forgeId !== this.#connection.registry.location.forgeId)
+      throw new RegistryOperationError(
+        `repository ${subject.repoId} is on forge ${subject.forgeId}, not ${this.#connection.registry.location.forgeId}`,
+      );
+    const transfers = await new RegistryCalls(
+      this.#connection,
+      bounds,
+    ).transfers(subject.repoId);
+    return transfers.length > 0;
   }
 
   async #head(calls: RegistryCalls, branch: string): Promise<string | null> {

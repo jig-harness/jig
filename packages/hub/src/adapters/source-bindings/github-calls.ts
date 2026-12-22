@@ -5,6 +5,7 @@
 // of the repository is used only when that repository is the registry the
 // configuration names.
 import {
+  type CallBounds,
   RegistryDeniedError,
   RegistryOperationError,
   TransientRegistryError,
@@ -114,18 +115,33 @@ export class RegistryCalls {
   readonly #registry: ConfiguredRegistry;
   readonly #bounds: Bounds;
   readonly #name: string;
+  readonly #nowMs: () => number;
 
-  constructor({ api, registry, nowMs, timeoutMs }: GitHubConnection) {
+  constructor(
+    { api, registry, nowMs, timeoutMs }: GitHubConnection,
+    bounds?: CallBounds,
+  ) {
     const { owner, repository } = registry.location;
+    const limit = Math.min(
+      timeoutMs,
+      Math.max(1, bounds?.timeoutMs ?? timeoutMs),
+    );
     this.#api = api;
     this.#registry = registry;
     this.#name = `${owner}/${repository}`;
+    this.#nowMs = nowMs;
     this.#bounds = {
-      // The port has no cancellation: only the deadline ends a request.
-      signal: new AbortController().signal,
-      deadlineAt: nowMs() + timeoutMs,
+      signal: bounds?.signal ?? new AbortController().signal,
+      deadlineAt: nowMs() + limit,
       repository: this.#name.toLowerCase(),
     };
+  }
+
+  /** Whether the call's stop ended or its time is up, so nothing more should be sent in it. */
+  get expired(): boolean {
+    return (
+      this.#bounds.signal.aborted || this.#nowMs() >= this.#bounds.deadlineAt
+    );
   }
 
   /** What `query` selects of the repository, which is the configured registry. */
@@ -161,12 +177,55 @@ export class RegistryCalls {
 
   /** One of the repository's objects. */
   async read(route: string): Promise<Fields> {
-    const called = await this.#api.rest({
-      ...this.#bounds,
-      path: this.#path(route),
-    });
+    return this.#rest(this.#path(route), route);
+  }
+
+  /**
+   * The repository's transfer history, asked by its stable ID: GitHub names
+   * a transfer to another namespace, or none when the repository never moved.
+   */
+  async transfers(repositoryId: string): Promise<unknown[]> {
+    const repoRoute = `repositories/${encodeURIComponent(repositoryId)}`;
+    const repository = await this.#rest(repoRoute, repoRoute);
+    if (String(repository.id) !== repositoryId)
+      throw new RegistryOperationError(
+        `repository ${repositoryId} is not the repository GitHub named: it is ${String(repository.id)}`,
+      );
+    const fullName = repository.full_name;
+    const [owner, name] =
+      typeof fullName === "string" ? fullName.split("/") : [];
+    if (
+      typeof owner !== "string" ||
+      typeof name !== "string" ||
+      !owner ||
+      !name
+    )
+      throw new RegistryOperationError(
+        `repository ${repositoryId} has no GitHub full name to ask for its transfers`,
+      );
+    const route = `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/transfers`;
+    const called = await this.#api.rest({ ...this.#bounds, path: route });
     if (!called.ok) throw registryError(called.failure, `reading ${route}`);
-    return parsed(called.value.body, `reading ${route}`);
+    let value: unknown;
+    try {
+      value = JSON.parse(called.value.body);
+    } catch (error) {
+      throw new RegistryOperationError(
+        `reading ${route}: the answer is not JSON`,
+        { cause: error },
+      );
+    }
+    if (!Array.isArray(value))
+      throw new RegistryOperationError(
+        `reading ${route}: the answer is not a list`,
+      );
+    return value;
+  }
+
+  async #rest(path: string, what: string): Promise<Fields> {
+    const called = await this.#api.rest({ ...this.#bounds, path });
+    if (!called.ok) throw registryError(called.failure, `reading ${what}`);
+    return parsed(called.value.body, `reading ${what}`);
   }
 
   /** Creates one Git object, which no branch holds yet, and returns its OID. */

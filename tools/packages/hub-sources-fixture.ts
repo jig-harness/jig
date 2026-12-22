@@ -8,8 +8,12 @@ import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { administrationSocket } from "../../packages/hub/src/program/administration-channel.ts";
 import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
+import { unmanagedRecordText } from "../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
-import type { SourceSubject } from "../../packages/hub/src/core/source-bindings/subjects.ts";
+import {
+  registryPath,
+  type SourceSubject,
+} from "../../packages/hub/src/core/source-bindings/subjects.ts";
 import {
   repoPartition,
   trackerPartition,
@@ -327,7 +331,12 @@ async function bind(
   instanceId: string,
   readme = "Source bindings.\n",
 ) {
-  seed(registry.repository, [{ "README.md": readme }]);
+  seed(registry.repository, [
+    {
+      "README.md": readme,
+      [await registryPath(TEAM_ISSUES)]: unmanagedRecordText(),
+    },
+  ]);
   const bindings = ownerOf(registry);
   for (const subject of [REPOSITORY, TEAM_ISSUES]) {
     const bound = await bindings.activate(subject, {

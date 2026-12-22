@@ -1,10 +1,12 @@
 // Scope: stand-in Linear GraphQL server (validated against Linear's published
 // schema) and stand-in GitHub binding registry loopback server for installed
 // `bind-source` tests, including mid-flight SIGKILL hooks around `updateRefs`.
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isRecord } from "../../plugin/shared/guards.ts";
+import { unmanagedRecordText } from "../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { buildPackage } from "./build-package.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { PRELOAD } from "./hub-sources-fixture.ts";
@@ -234,7 +236,15 @@ export function startStandInWorld(options?: {
   readonly ownerTokens?: Readonly<Record<string, readonly string[]>>;
 }): StandInWorld {
   const registry = githubRegistry();
-  seed(registry.repository, [{ "README.md": "Source bindings.\n" }]);
+  const trackerRecord = (namespace: string) =>
+    `trackers/${createHash("sha256").update(`${ORG_ID}\n${namespace}`).digest("hex")}.json`;
+  seed(registry.repository, [
+    {
+      "README.md": "Source bindings.\n",
+      [trackerRecord(TEAM_ENG_ID)]: unmanagedRecordText(),
+      [trackerRecord(TEAM_OPS_ID)]: unmanagedRecordText(),
+    },
+  ]);
   const secondRegistry = githubRegistry({ location: SECOND_OWNER_LOCATION });
   seed(secondRegistry.repository, [
     { "README.md": "Second owner bindings.\n" },
@@ -519,12 +529,21 @@ export function startStandInWorld(options?: {
       request.method === "GET" || request.method === "HEAD"
         ? undefined
         : await request.text();
-    const { owner, reg } = targetRegistryForGitHub(path, rawBody);
     const auth = request.headers.get("authorization") ?? "";
+    const token = auth.replace(/^Bearer\s+/i, "");
+    let { owner, reg } = targetRegistryForGitHub(path, rawBody);
+    if (options?.ownerTokens) {
+      const tokenOwner = Object.entries(options.ownerTokens).find(
+        ([, tokens]) => tokens.includes(token),
+      )?.[0];
+      if (tokenOwner !== undefined) {
+        owner = tokenOwner;
+        reg = tokenOwner === SECOND_OWNER ? secondRegistry : registry;
+      }
+    }
     githubAuthLog.push({ owner, auth });
     const allowed = options?.ownerTokens?.[owner];
     if (allowed !== undefined) {
-      const token = auth.replace(/^Bearer\s+/i, "");
       if (!allowed.includes(token))
         return Response.json(
           { message: "Bad credentials for owner" },
@@ -533,7 +552,6 @@ export function startStandInWorld(options?: {
     }
     const headers = new Headers(request.headers);
     if (options?.ownerTokens) {
-      const token = auth.replace(/^Bearer\s+/i, "");
       const mapped = token.includes("write") ? "writer" : "reader";
       headers.set("authorization", `Bearer ${mapped}`);
     }

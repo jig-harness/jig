@@ -105,8 +105,9 @@ async function append(
     `carry over version ${step + 1} of ${steps}\n\nAttempt: ${attempt}`;
   let parent = head;
   for (let step = 0; step < steps - 1; step += 1) {
-    const written = await write(newPass(registry), () =>
-      registry.store.writeCommit({
+    const stepPass = newPass(registry);
+    const written = await write(stepPass, () =>
+      stepPass.store.writeCommit({
         parent,
         files: filesAt(step),
         message: message(step),

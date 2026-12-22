@@ -536,14 +536,34 @@ export async function baselineForDeclaration(
   };
 }
 
+/** Refuses a repository whose absence in this registry follows a transfer from another namespace. */
+async function requireNoTransfer(
+  pass: Pass,
+  subject: SourceSubject,
+): Promise<void> {
+  if (subject.kind !== "repository") return;
+  const transferred = await read(
+    pass,
+    `checking whether repository ${subject.repoId} transferred between namespaces`,
+    () => pass.store.repositoryTransferred(subject),
+    isBoolean,
+    "history-unreadable",
+  );
+  if (transferred)
+    refuse(
+      `transfer-history-unverified: repository ${subject.repoId} moved between namespaces, so its absence in this registry proves nothing`,
+    );
+}
+
 /** The binding the subject's records and the namespace declaration prove. */
-function bindingOf(
+async function bindingOf(
+  pass: Pass,
   subject: SourceSubject,
   latest: ModeRecord | null,
   everManaged: boolean,
   declared: boolean,
   facts: { head: string; verifiedAtMs: number },
-): VerifiedBinding {
+): Promise<VerifiedBinding> {
   if (declared && subject.kind === "repository" && everManaged)
     refuse(
       `namespace-declaration-contradicted: ${ORG_DEFAULT_PATH} declares the namespace never enrolled, yet this repository was managed`,
@@ -569,12 +589,13 @@ function bindingOf(
     ...facts,
   });
   if (latest !== null) return unmanaged("explicit-record");
+  if (subject.kind === "tracker")
+    return refuse(
+      `tracker-unproven: tracker namespace ${subject.trackerNamespace} needs an explicit record; another registry's silence cannot prove it unmanaged`,
+    );
+  await requireNoTransfer(pass, subject);
   if (!declared) return unmanaged("verified-absence");
-  if (subject.kind === "repository")
-    return unmanaged("namespace-never-enrolled");
-  return refuse(
-    `tracker-unproven: ${ORG_DEFAULT_PATH} covers repositories only, so a tracker namespace needs its own record`,
-  );
+  return unmanaged("namespace-never-enrolled");
 }
 
 /** Verifies `subject` from the latest signed checkpoint (or root) to head, or throws its refusal. */
@@ -634,7 +655,8 @@ export async function readSubject(
     }
   }
 
-  const binding = bindingOf(
+  const binding = await bindingOf(
+    pass,
     subject,
     modeHistory.latest,
     modeHistory.everManaged,

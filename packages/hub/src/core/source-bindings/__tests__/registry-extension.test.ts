@@ -21,6 +21,7 @@ import {
   REPO,
   REPO_PATH,
   seededStore,
+  seededTrackerStore,
   service,
   START_MS,
   TRACKER,
@@ -36,7 +37,10 @@ const TEAM_BINDING = {
 /** What another registry holds after `hub-a` bound, removed and bound again. */
 async function kept(subject: SourceSubject): Promise<SourceHistory> {
   const clock = manualClock();
-  const bindings = service(await seededStore(), clock);
+  const bindings = service(
+    await (subject.kind === "tracker" ? seededTrackerStore() : seededStore()),
+    clock,
+  );
   const bind = () =>
     bindings.activate(subject, {
       instanceId: "hub-a",
@@ -56,7 +60,7 @@ async function kept(subject: SourceSubject): Promise<SourceHistory> {
   const records = await bindings.history(subject);
   if (isRefusal(records)) throw new Error(records.reason);
   expect(records.map(({ authorityGeneration }) => authorityGeneration)).toEqual(
-    [1, 2, 3],
+    subject.kind === "tracker" ? [0, 1, 2, 3] : [1, 2, 3],
   );
   return { subject, records };
 }
@@ -78,7 +82,7 @@ const versionsAt = async (store: GitRefStore, path: string) => {
 };
 
 test("every version of every source lands with one branch update", async () => {
-  const store = await seededStore();
+  const store = await seededTrackerStore();
   let updates = 0;
   const counted = delegate(store, {
     updateRef: (branch, next, expected) => {

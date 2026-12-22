@@ -314,6 +314,29 @@ describe("a registry with checkpoints", () => {
   });
 });
 
+test("a repository with transfer history refuses verified absence, and one without proves absence", async () => {
+  const registry = githubRegistry();
+  seed(registry.repository, [README]);
+  const subject: RepositorySubject = {
+    kind: "repository",
+    forgeId: LOCATION.forgeId,
+    ownerId: LOCATION.ownerId,
+    repoId: "4004",
+  };
+  const reader = bindings(registry, registry.store());
+  expect(await reader.verify(subject)).toMatchObject({
+    mode: "unmanaged",
+    proof: "verified-absence",
+  });
+  registry.repository.transfers.push({
+    id: 1,
+    date: "2026-01-01T00:00:00Z",
+  });
+  expect(await reader.verify(subject)).toMatchObject(
+    refused("transfer-history-unverified"),
+  );
+});
+
 describe("the conditional update", () => {
   /** A registry with one commit, and the next one written but not yet on the branch. */
   async function ready() {
