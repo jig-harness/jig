@@ -29,7 +29,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { registerCleanup } from "./cleanup.ts";
 import { OVERLAY_RELPATH, isMapping, jigHome } from "./config-layers.ts";
 import { remoteName } from "./consumer.ts";
@@ -135,27 +135,88 @@ export function scrubbedEnv(
 
 /** The mise setting naming the directories whose configuration is trusted. */
 const MISE_TRUSTED = "MISE_TRUSTED_CONFIG_PATHS";
+/** How long asking mise which directories it trusts may take. */
+const MISE_ASK_TIMEOUT_SEC = 10;
+
+/**
+ * The directories mise trusts for a command run with `env`, as mise itself
+ * reports them from `cwd`: its global and system `trusted_config_paths`,
+ * or `MISE_TRUSTED` when `env` sets it, since that replaces them rather
+ * than adding to them. `env`'s own list when mise is not installed (no
+ * configuration of its then applies); `null` when mise ran and could not
+ * say.
+ */
+async function miseTrusted(
+  env: Record<string, string | undefined>,
+  cwd: string,
+): Promise<string[] | null> {
+  const result = await run(["mise", "settings", "get", MISE_TRUSTED_SETTING], {
+    cwd,
+    env,
+    timeoutSec: MISE_ASK_TIMEOUT_SEC,
+    maxBufferBytes: MAX_OUTPUT_BYTES,
+  });
+  if (result.spawnFailed)
+    return (env[MISE_TRUSTED] ?? "").split(delimiter).filter((p) => p !== "");
+  if (result.code !== 0 || result.timedOut) return null;
+  return parseMiseList(result.stdout);
+}
+
+/** The setting `MISE_TRUSTED` sets, as `mise settings get` names it. */
+const MISE_TRUSTED_SETTING = "trusted_config_paths";
+
+/** A list `mise settings get` printed (a TOML array; empty when unset); `null` when it is not one. */
+export function parseMiseList(text: string): string[] | null {
+  const value = text.trim();
+  if (value === "") return [];
+  const parsed = attempt("unreadable", "mise's answer", () =>
+    Bun.TOML.parse(`list = ${value}`),
+  );
+  if (!parsed.ok) return null;
+  const list = (parsed.value as { list?: unknown }).list;
+  return Array.isArray(list) && list.every((p) => typeof p === "string")
+    ? list.filter((p) => p !== "")
+    : null;
+}
+
+/**
+ * The `MISE_TRUSTED` value that trusts `tree` beside `trusted`, the
+ * directories mise already trusts; `null` when the list cannot hold them,
+ * since mise reads a path holding the list's separator as several paths and
+ * would trust each, not the directory named.
+ */
+export function miseTrustedWith(
+  trusted: readonly string[],
+  tree: string,
+): string | null {
+  const paths = [...trusted, tree];
+  return paths.some((path) => path.includes(delimiter))
+    ? null
+    : paths.join(delimiter);
+}
 
 /**
  * The environment `spec` runs in: `scrubbedEnv`, and for a command in a
- * policy tree the tree added to `MISE_TRUSTED`. mise compares a
+ * policy tree the tree added to `MISE_TRUSTED` beside every directory mise
+ * already trusts, so setting it takes no trust away. mise compares a
  * configuration file's resolved path, so the tree is named resolved too.
+ * Where that list cannot be read or written, the environment is left as
+ * it is and the copy is not trusted.
  */
-function commandEnv(spec: RepoCommand): Record<string, string | undefined> {
+async function commandEnv(
+  spec: RepoCommand,
+): Promise<Record<string, string | undefined>> {
   const env = scrubbedEnv();
   if (spec.policyTree !== true) return env;
   const real = attempt("unreadable", "the copy's directory", () =>
     realpathSync(spec.cwd),
   );
   const tree = real.ok ? real.value : resolve(spec.cwd);
-  const trusted = env[MISE_TRUSTED];
-  return {
-    ...env,
-    [MISE_TRUSTED]:
-      trusted === undefined || trusted === ""
-        ? tree
-        : `${trusted}${delimiter}${tree}`,
-  };
+  // Asked from beside the copy: the same parents' configuration applies,
+  // and the copy's own, not yet trusted, does not.
+  const trusted = await miseTrusted(env, dirname(tree));
+  const value = trusted === null ? null : miseTrustedWith(trusted, tree);
+  return value === null ? env : { ...env, [MISE_TRUSTED]: value };
 }
 
 /** Run a repository's command and read how it ended. */
@@ -168,7 +229,7 @@ export async function runRepoCommand(
       : ["sh", "-c", spec.command];
   const result = await run(argv, {
     cwd: spec.cwd,
-    env: commandEnv(spec),
+    env: await commandEnv(spec),
     timeoutSec: spec.timeoutSec,
     maxBufferBytes: MAX_OUTPUT_BYTES,
     ...(spec.stdin === undefined ? {} : { stdin: spec.stdin }),

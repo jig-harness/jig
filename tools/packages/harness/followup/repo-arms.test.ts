@@ -9,7 +9,8 @@
  * recorded unread.
  */
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { chmodSync, realpathSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { planArms } from "../../../../packages/harness/src/shared/followup/arms.ts";
 import type { ChangeAreas } from "../../../../packages/harness/src/skills/followup/lib/facts.ts";
@@ -25,6 +26,8 @@ import { parseFollowupSettings } from "../../../../packages/harness/src/shared/f
 import { factsOf, gitRun, repository, runScript, write } from "./helpers.ts";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "check-fixture.ts");
+/** What a mise on `PATH` runs: it answers which directories mise trusts. */
+const FAKE_MISE = join(import.meta.dir, "fixtures", "fake-mise.ts");
 /** A check command that runs the fixture in `mode`, the same under `sh` and `cmd.exe`. */
 const check = (mode: string) =>
   `${JSON.stringify(process.execPath)} ${JSON.stringify(FIXTURE)} ${mode}`;
@@ -516,6 +519,40 @@ describe("followup.ts with repository arms", () => {
       evidence: expect.stringContaining("tokens: none"),
     });
   });
+
+  test.skipIf(
+    process.platform === "win32" ||
+      process.env.MISE_TRUSTED_CONFIG_PATHS !== undefined,
+  )(
+    "a check command keeps the trust mise's global configuration gives another directory",
+    () => {
+      const other = repository({ "mise.toml": '[tools]\nbun = "latest"\n' });
+      const bin = repository({});
+      write(
+        bin,
+        "mise",
+        `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_MISE)} "$@"\n`,
+      );
+      chmodSync(join(bin, "mise"), 0o755);
+      const root = integrated(
+        [
+          "followup:",
+          "  arms:",
+          "    - id: ledger",
+          `      check_command: ${yamlCheck(`mise ${JSON.stringify(other)}`)}`,
+          "",
+        ].join("\n"),
+        { "mise.toml": '[tools]\nbun = "latest"\n' },
+      );
+      expectSpawnExit(runScript(root, ["arms"]), 0, "arms");
+      const checked = runScript(root, ["check", "ledger"], {
+        PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+        FIXTURE_MISE_GLOBAL_TRUST: realpathSync(other),
+      });
+      expectSpawnExit(checked, 0);
+      expect((JSON.parse(checked.stdout) as Row).verdict).toBe("owed");
+    },
+  );
 
   test("record, check and settle replan against the declaration as it stands", () => {
     const instructionsOnly = [
