@@ -156,17 +156,21 @@ function refuseLevel(): void {
 async function existingReply(
   thread: string,
 ): Promise<{ url: string; outcome: string; stands: boolean } | null> {
-  const comments = await threadComments(thread);
-  if (comments === null)
-    fail(1, `provisional-reply: could not read thread ${thread}`);
-  const found = comments.comments.findLast(
+  const read = await threadComments(thread);
+  if (!read.ok)
+    fail(
+      1,
+      `provisional-reply: could not read thread ${thread}: ${read.failure.reason}`,
+    );
+  const { comments } = read.value;
+  const found = comments.findLast(
     (c) => c.authorRepositoryWriter === true && isProvisionalReply(c.body),
   );
   if (found === undefined) return null;
   return {
     url: found.url,
     outcome: qualifyingOutcome(found.body)?.outcome ?? "",
-    stands: standsOnProvisionalReply(comments.comments),
+    stands: standsOnProvisionalReply(comments),
   };
 }
 

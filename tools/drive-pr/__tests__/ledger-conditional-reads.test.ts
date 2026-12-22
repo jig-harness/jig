@@ -163,15 +163,15 @@ describe("every drive reader of the conversation lists it conditionally", () => 
       expect(/issues\/\$\{[^}]+\}\/comments/.test(source)).toBe(false);
   });
 
-  it("the re-arm decision reads the conversation through prComments", () => {
+  it("the re-arm decision reads the conversation through prCommentsRead", () => {
     const rearm = text("lib/driver/rearm.ts");
     const answers = text("lib/driver/park-answers.ts");
     expect(
       /import \{ parkAnswers \} from "\.\/park-answers\.ts"/.test(rearm),
     ).toBe(true);
-    expect(/await prComments\(String\(pr\), repo, trust\)/.test(answers)).toBe(
-      true,
-    );
+    expect(
+      /await prCommentsRead\(String\(pr\), repo, trust\)/.test(answers),
+    ).toBe(true);
     expect(/await parkAnswers\(/.test(rearm)).toBe(true);
   });
 });

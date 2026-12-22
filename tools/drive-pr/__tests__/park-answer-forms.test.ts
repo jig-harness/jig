@@ -2,10 +2,15 @@ import { describe, expect, it } from "bun:test";
 import type { ParkedItem } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
 import { parkAnswers } from "../../../packages/harness/src/skills/drive-pr/lib/driver/rearm.ts";
 import { parseThreadComments } from "../../../packages/harness/src/skills/drive-pr/lib/driver/park-answers.ts";
-import { verifyParkComments } from "../../../packages/harness/src/skills/drive-pr/lib/thread-comments.ts";
+import {
+  threadComments,
+  verifyParkComments,
+} from "../../../packages/harness/src/skills/drive-pr/lib/thread-comments.ts";
 import { repositoryAuthorTrust } from "../../../packages/harness/src/shared/trusted-authors.ts";
 import { humanVerdictNotice } from "../../../packages/harness/src/skills/drive-pr/lib/driver/human-answer-notice.ts";
 import { redactStrings } from "../../../plugin/shared/redact.ts";
+import { outboundFailure } from "../../../plugin/shared/outbound/failure.ts";
+import { ok } from "../../../plugin/shared/outcome.ts";
 import { renderParkedDecision } from "../../../plugin/shared/decisions/park.ts";
 
 const item: ParkedItem = {
@@ -36,6 +41,10 @@ const item: ParkedItem = {
     alreadyDone: "Checked the flag",
   },
 };
+const refusal = (reason: string) => ({
+  ok: false as const,
+  failure: outboundFailure("invalid", reason),
+});
 const comment = (
   body: string,
   author = "alice",
@@ -166,17 +175,21 @@ describe("one park interpretation for local state and the published ledger", () 
   });
 
   it("requires every source even when the readable half contains an answer", async () => {
+    const failure = outboundFailure("invalid", "the history is incomplete");
     const result = await parkAnswers(
       12,
       [item],
       "example/repo",
       [conversation("answer PRRT_a: approve")],
-      { threadComments: async () => null },
+      { threadComments: async () => ({ ok: false, failure }) },
     );
     if ("unreadable" in result) throw new Error("fixture unreadable");
     expect(result.answered).toEqual([]);
     expect(result.waiting).toEqual([item]);
     expect(result.unread).toEqual([item]);
+    expect(result.unreadReasons).toEqual(
+      new Map([[item.key, "the history is incomplete"]]),
+    );
     expect(result.responded).toEqual([item]);
   });
 
@@ -187,7 +200,7 @@ describe("one park interpretation for local state and the published ledger", () 
       "example/repo",
       [conversation("note PRRT_a: only after the migration")],
       {
-        threadComments: async () => ({ comments: [], isResolved: true }),
+        threadComments: async () => ok({ comments: [], isResolved: true }),
       },
     );
     if ("unreadable" in result) throw new Error("fixture unreadable");
@@ -199,32 +212,67 @@ describe("one park interpretation for local state and the published ledger", () 
 
   it("leaves an item unread while a would-be answer's author is unverified", async () => {
     const result = await parkAnswers(12, [item], "example/repo", [], {
-      threadComments: async () => ({
-        comments: [
-          comment("approve"),
-          { ...comment("choose Remove", "bob"), authorRepositoryWriter: null },
-        ],
-        isResolved: false,
-      }),
+      threadComments: async () =>
+        ok({
+          comments: [
+            comment("approve"),
+            {
+              ...comment("choose Remove", "bob"),
+              authorRepositoryWriter: null,
+            },
+          ],
+          isResolved: false,
+        }),
     });
     if ("unreadable" in result) throw new Error("fixture unreadable");
     expect(result.answered).toEqual([]);
     expect(result.unread).toEqual([item]);
+    expect(result.unreadReasons).toEqual(
+      new Map([
+        [
+          item.key,
+          "an answer's author could not be verified as a repository writer",
+        ],
+      ]),
+    );
+  });
+
+  it("names an unknown park time as the reason an item stays unread", async () => {
+    const { at: _at, ...undated } = item;
+    const result = await parkAnswers(12, [undated], "example/repo", [], {
+      threadComments: async () => ok({ comments: [], isResolved: false }),
+    });
+    if ("unreadable" in result) throw new Error("fixture unreadable");
+    expect(result.unread).toEqual([undated]);
+    expect(result.unreadReasons).toEqual(
+      new Map([[item.key, "its park time is unknown"]]),
+    );
+  });
+
+  it("asks nothing once the deadline has passed before the thread read", async () => {
+    expect(await threadComments("PRRT_a", 0, "example/repo")).toEqual({
+      ok: false,
+      failure: outboundFailure(
+        "unreachable",
+        "the deadline passed before the thread was asked for",
+      ),
+    });
   });
 
   it("keeps a verified answer usable beside an unreadable GitHub App comment", async () => {
     const result = await parkAnswers(12, [item], "example/repo", [], {
-      threadComments: async () => ({
-        comments: [
-          comment("approve"),
-          {
-            ...comment("choose Remove", "review"),
-            authorAccountType: "Bot",
-            authorRepositoryWriter: null,
-          },
-        ],
-        isResolved: false,
-      }),
+      threadComments: async () =>
+        ok({
+          comments: [
+            comment("approve"),
+            {
+              ...comment("choose Remove", "review"),
+              authorAccountType: "Bot",
+              authorRepositoryWriter: null,
+            },
+          ],
+          isResolved: false,
+        }),
     });
     if ("unreadable" in result) throw new Error("fixture unreadable");
     expect(result.answered).toHaveLength(1);
@@ -244,7 +292,57 @@ describe("one park interpretation for local state and the published ledger", () 
           },
         },
       }),
-    ).toBeNull();
+    ).toEqual(refusal("comment 1 of the thread is malformed"));
+  });
+
+  it("tells an incomplete history, a misaddressed thread and an absent one apart", () => {
+    const answer = (repository: string, hasNextPage: boolean) => ({
+      data: {
+        node: {
+          repository: { nameWithOwner: repository },
+          comments: { pageInfo: { hasNextPage }, nodes: [] },
+        },
+      },
+    });
+    const read = (value: unknown) => parseThreadComments(value, "example/repo");
+    expect(read(answer("Example/Repo", false)).ok).toBe(true);
+    expect(read(answer("example/repo", true))).toEqual(
+      refusal(
+        "the thread has more comments than one page holds, so its history is incomplete",
+      ),
+    );
+    expect(read(answer("example/other", true))).toEqual(
+      refusal("the thread belongs to example/other, not example/repo"),
+    );
+    expect(read({ data: { node: {} } })).toEqual(
+      refusal("the thread did not say which repository it belongs to"),
+    );
+    expect(read({ data: { node: null } })).toEqual(
+      refusal("the answer holds no review thread"),
+    );
+  });
+
+  it("refuses a whole-looking thread beside GraphQL errors, keeping their text and class", () => {
+    const data = {
+      node: { comments: { pageInfo: { hasNextPage: false }, nodes: [] } },
+    };
+    const read = (errors: unknown) => parseThreadComments({ data, errors });
+    expect(
+      read([
+        { type: "FORBIDDEN", message: "Resource not\naccessible" },
+        { message: "Second" },
+      ]),
+    ).toEqual({
+      ok: false,
+      failure: {
+        code: "unauthorized",
+        reason: "GitHub GraphQL: Resource not accessible; Second",
+      },
+    });
+    expect(read([{}])).toEqual(
+      refusal("GitHub GraphQL: the answer carries errors"),
+    );
+    expect(read([]).ok).toBe(true);
   });
 
   it("skips writer lookups for bot accounts in the full thread listing", async () => {
@@ -269,7 +367,7 @@ describe("one park interpretation for local state and the published ledger", () 
         },
       },
     });
-    if (thread === null) throw new Error("fixture thread unreadable");
+    if (!thread.ok) throw new Error("fixture thread unreadable");
     const lookedUp: string[] = [];
     const trust = repositoryAuthorTrust("example/repo", {
       readPermission: async (_repo, login) => {
@@ -279,7 +377,7 @@ describe("one park interpretation for local state and the published ledger", () 
       permissionStore: null,
     });
     const comments = await verifyParkComments(
-      thread.comments,
+      thread.value.comments,
       trust,
       "owner[bot]",
     );
@@ -317,9 +415,10 @@ describe("one park interpretation for local state and the published ledger", () 
           },
         },
       });
-    expect(read(null)).not.toBeNull();
-    expect(read("not a time")).toBeNull();
-    expect(read(null, "garbage")).toBeNull();
+    const malformed = refusal("comment 1 of the thread is malformed");
+    expect(read(null).ok).toBe(true);
+    expect(read("not a time")).toEqual(malformed);
+    expect(read(null, "garbage")).toEqual(malformed);
   });
 
   it("keeps a resolved thread parked when its answer evidence is disputed", async () => {
@@ -336,7 +435,7 @@ describe("one park interpretation for local state and the published ledger", () 
         ),
       ],
       {
-        threadComments: async () => ({ comments: [], isResolved: true }),
+        threadComments: async () => ok({ comments: [], isResolved: true }),
       },
     );
     if ("unreadable" in result) throw new Error("fixture unreadable");
@@ -346,7 +445,7 @@ describe("one park interpretation for local state and the published ledger", () 
 
   it("keeps a resolved park waiting on an ordinary read", async () => {
     const result = await parkAnswers(12, [item], "example/repo", [], {
-      threadComments: async () => ({ comments: [], isResolved: true }),
+      threadComments: async () => ok({ comments: [], isResolved: true }),
     });
     if ("unreadable" in result) throw new Error("fixture unreadable");
     expect(result.waiting).toEqual([item]);
