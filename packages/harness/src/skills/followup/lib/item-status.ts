@@ -28,6 +28,7 @@ import {
   failureOf,
   OutboundError,
 } from "../../../../../../plugin/shared/outbound/failure.ts";
+import { CLOSED_STATE_TYPES } from "../../../../../../plugin/shared/tracker/port.ts";
 import type { PostMergeState } from "../../../shared/pickup/post-merge.ts";
 import type { Facts } from "./facts.ts";
 import type { ItemLink, LinkKind } from "./links.ts";
@@ -52,6 +53,8 @@ export interface ItemPlan {
   stepsHome: StepsHome;
   /** A read-only operator checklist needs a person even if the state matches. */
   archivedChecklist?: true;
+  /** The item is already closed; still transition to `done` to clear leftover state labels. */
+  clearStateLabels?: true;
   /** Whether the out-of-tree arm files the unchecked steps as items of their own. */
   fileSteps: boolean;
   /** The unchecked steps the item waits on while it stays open as their home. */
@@ -65,6 +68,8 @@ export interface ItemPlan {
 export interface ItemInput {
   key: string;
   archived?: boolean;
+  /** Whether the tracker already reports the item in a closed state. */
+  closed?: boolean;
   /** The item's label names. */
   labels: readonly string[];
   /** The repository's manual-operations label. */
@@ -136,17 +141,22 @@ export function planItem(input: ItemInput): ItemPlan {
     return checklistPlan(input, unchecked);
   const state = input.policy.state;
   const owed = unchecked.length > 0;
+  const clearStateLabels = input.closed === true && state === "done";
+  const doneMove = clearStateLabels
+    ? `${input.key} is already closed, so transition it to done to clear any leftover workflow state labels without reopening it`
+    : `it moves to ${state}${owed && state === "done" ? " and is never reopened" : ""}`;
   return {
     key: input.key,
     state,
     open: state !== "done",
+    ...(clearStateLabels ? { clearStateLabels: true as const } : {}),
     stepsHome: owed ? "own-items" : "none",
     fileSteps: owed,
     waitsOn: [],
     closing: closingOf(state, input.policy.closer, false),
     reason: owed
-      ? `${unchecked.length} unchecked out-of-tree step${unchecked.length === 1 ? "" : "s"} ${unchecked.length === 1 ? "is" : "are"} each filed as an item of its own, so none keeps ${input.key} open: it moves to ${state}${state === "done" ? " and is never reopened" : ""}`
-      : `no out-of-tree step is owed and ${input.key} carries no ${input.manualOpsLabel}: it moves to ${state}`,
+      ? `${unchecked.length} unchecked out-of-tree step${unchecked.length === 1 ? "" : "s"} ${unchecked.length === 1 ? "is" : "are"} each filed as an item of its own, so none keeps ${input.key} open: ${doneMove}`
+      : `no out-of-tree step is owed and ${input.key} carries no ${input.manualOpsLabel}: ${doneMove}`,
   };
 }
 
@@ -245,6 +255,7 @@ export interface IssueRead {
   key: string;
   labels: string[];
   archived?: boolean;
+  closed?: boolean;
 }
 
 /** The key and labels of `value`, `get_issue.ts`'s JSON for one found item. */
@@ -266,17 +277,22 @@ export function issueOf(
       "not-an-issue",
       `${source}: ${key} carries no readable label list, so whether it is the steps' home cannot be told`,
     );
+  const closed =
+    isMapping(value.state) &&
+    typeof value.state.type === "string" &&
+    (CLOSED_STATE_TYPES as readonly string[]).includes(value.state.type);
   const { archivedAt } = value;
-  if (archivedAt === null) return ok({ key, labels });
+  const base: IssueRead = { key, labels, ...(closed ? { closed: true } : {}) };
+  if (archivedAt === null) return ok(base);
   // Archive status is a Linear capability. Other tracker adapters omit it
   // from get_issue.ts, so its absence means unsupported rather than archived.
-  if (archivedAt === undefined) return ok({ key, labels });
+  if (archivedAt === undefined) return ok(base);
   if (typeof archivedAt !== "string" || !Number.isFinite(parseMs(archivedAt)))
     return failed(
       "not-an-issue",
       `${source}: ${key}.archivedAt is not a timestamp`,
     );
-  return ok({ key, labels, archived: true });
+  return ok({ ...base, archived: true });
 }
 
 /**

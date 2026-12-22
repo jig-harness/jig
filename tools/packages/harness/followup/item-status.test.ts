@@ -435,3 +435,36 @@ test("accepts adapters without archive status and rejects malformed archive time
     if (!read.ok) expect(read.failure.reason).toContain("ENG-12.archivedAt");
   }
 });
+
+test("an already-closed item ending done plans to clear leftover workflow state labels without reopening", () => {
+  const read = issueOf(
+    {
+      found: true,
+      identifier: "#2080",
+      state: { name: "Done", type: "completed" },
+      labels: ["area:tracker"],
+      archivedAt: null,
+    },
+    "issue.json",
+  );
+  expect(read).toEqual({
+    ok: true,
+    value: { key: "#2080", labels: ["area:tracker"], closed: true },
+  });
+  const plan = planItem(
+    input({
+      key: "#2080",
+      closed: true,
+      outOfTree: { declared: true, steps: [] },
+    }),
+  );
+  expect(plan).toMatchObject({
+    key: "#2080",
+    state: "done",
+    open: false,
+    clearStateLabels: true,
+  });
+  expect(plan.reason).toContain("already closed");
+  expect(plan.reason).toContain("leftover workflow state labels");
+  expect(plan.reason).toContain("without reopening");
+});

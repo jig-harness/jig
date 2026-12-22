@@ -361,6 +361,9 @@ async function selectUpdates(
   // The initial read targets the configured settlement state, which may be
   // open in Linear. Reaching it already settles this follow-up.
   const settledState = state.isClosed || state.inTargetState === true;
+  const trackerSettled = found.arms.some(
+    ({ armId, status }) => armId === "tracker" && status === "settled",
+  );
   const closeOf = (updates: readonly Update[]) =>
     closing(updates, found.arms, settledState, isReverted, partial);
   const couldMove = closeOf(
@@ -369,7 +372,15 @@ async function selectUpdates(
         update.sourceInstanceId === expectedSource && update.itemId === issue,
     ),
   ).isFinished;
-  const rules = couldMove && !isTaken ? await readRules() : undefined;
+  const mayClearClosed =
+    !isLinear &&
+    state.isClosed &&
+    state.labels.length > 0 &&
+    !isReverted &&
+    !partial &&
+    trackerSettled;
+  const rules =
+    (couldMove || mayClearClosed) && !isTaken ? await readRules() : undefined;
   const waitsIn = rules && "waitsIn" in rules ? rules.waitsIn : [];
   const check = (update: Update) =>
     whyNot(update, expectedSource, issue, targetState, waitsIn, isLinear);
@@ -381,10 +392,32 @@ async function selectUpdates(
     (update) =>
       update.action === "state-transition" && isWaiting(update.state, waitsIn),
   );
-  const settled =
-    rules && close.isFinished
-      ? await settleIssue(tracker, issue, state, rules, move, waits)
-      : undefined;
+  let settled: Settled | undefined;
+  if (rules && close.isFinished) {
+    settled = await settleIssue(tracker, issue, state, rules, move, waits);
+  } else if (rules && mayClearClosed) {
+    if ("unreadable" in rules)
+      settled = {
+        writes: [],
+        leftOut: [
+          `The issue's state labels are not cleared, because .config/jig.yaml of the base branch cannot be used: ${rules.unreadable}`,
+        ],
+      };
+    else if (
+      remainingStateLabels(state.labels, null, rules.stateLabels).length > 0
+    )
+      settled = {
+        writes: [
+          {
+            action: "state-transition",
+            state: targetState,
+            clearLabels: rules.stateLabels,
+            alreadyClosed: true,
+          },
+        ],
+        leftOut: [],
+      };
+  }
   return { asked, refused, settled, leftOut: close.leftOut };
 }
 
@@ -636,6 +669,7 @@ export const writeOf = (
       case "state-transition":
         return (
           write.action === "state-transition" &&
+          write.parks === undefined &&
           write.state === target.targetState
         );
       case "create-followup":
@@ -669,7 +703,13 @@ export async function shownWrite(
             .length === 0
           ? shown
           : undefined;
-      return (shown.inTargetState ?? shown.isClosed) ? shown : undefined;
+      const cleared =
+        !write.clearLabels?.length ||
+        remainingStateLabels(shown.labels, null, write.clearLabels).length ===
+          0;
+      return (shown.inTargetState ?? shown.isClosed) && cleared
+        ? shown
+        : undefined;
     }
   }
 }
@@ -688,7 +728,13 @@ function makeWrite(
     case "state-transition":
       return write.parks
         ? tracker.park(issue, write.state, write.parks, signal)
-        : tracker.close(issue, write.state);
+        : tracker.close(
+            issue,
+            write.state,
+            write.clearLabels,
+            signal,
+            write.alreadyClosed,
+          );
   }
 }
 
@@ -830,7 +876,7 @@ async function carryTrackerWrite(
   };
   const move = write.action === "state-transition";
   const guard =
-    move && !write.parks
+    move && !write.parks && !write.alreadyClosed
       ? closeCheck(tracker, followup, rules, signal)
       : undefined;
   const stillMayMove = () =>

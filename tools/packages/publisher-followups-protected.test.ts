@@ -406,3 +406,86 @@ test("an interrupted parking move is observed only when the old state label is g
   await tracker.park("7", write.state, write.parks);
   expect(await shownWrite(tracker, followup, write)).toBeDefined();
 });
+
+test("a forge-closed issue clears state:in-progress without reopening or patching state", async () => {
+  await using host = publisherScratch();
+  const policy = `issue_tracker:
+  states: { in_progress: "state:in-progress", in_review: "state:in-review" }
+`;
+  const { request } = followupRequest(host, { policy });
+  const [issue] = host.forge.issues;
+  Object.assign(issue ?? {}, {
+    state: "closed",
+    labels: [{ name: "area:tracker" }, { name: "state:in-progress" }],
+  });
+  expect(await host.start().publish(request)).toMatchObject(published);
+  expect(issue?.state).toBe("closed");
+  expect(issue?.labels).toEqual([{ name: "area:tracker" }]);
+  expect(
+    host.forge.requests.filter(
+      ({ method, path }) => method === "PATCH" && path.endsWith("/issues/7"),
+    ),
+  ).toEqual([]);
+});
+
+test("clearing labels on a forge-closed issue stops if the issue was reopened", async () => {
+  await using host = publisherScratch();
+  const policy = `issue_tracker:
+  states: { in_progress: "state:in-progress" }
+`;
+  followupRequest(host, { policy });
+  const [issue] = host.forge.issues;
+  Object.assign(issue ?? {}, {
+    state: "open",
+    labels: [{ name: "area:tracker" }, { name: "state:in-progress" }],
+  });
+  const tracker = githubTracker(host.forge.origin, REPO, () => "token");
+  await expect(
+    tracker.close("7", "closed", ["state:in-progress"], undefined, true),
+  ).rejects.toThrow("reopened meanwhile");
+  expect(issue?.state).toBe("open");
+  expect(issue?.labels).toEqual([
+    { name: "area:tracker" },
+    { name: "state:in-progress" },
+  ]);
+});
+
+test("closing an open issue removes state:in-progress and only observes completion once gone", async () => {
+  await using host = publisherScratch();
+  const policy = `issue_tracker:
+  states: { in_progress: "state:in-progress", in_review: "state:in-review" }
+`;
+  const { request } = followupRequest(host, { policy });
+  const [issue] = host.forge.issues;
+  Object.assign(issue ?? {}, {
+    state: "open",
+    labels: [{ name: "area:tracker" }, { name: "state:in-progress" }],
+  });
+  const tracker = githubTracker(host.forge.origin, REPO, () => "token");
+  const write = {
+    action: "state-transition",
+    state: "closed",
+    clearLabels: ["state:in-progress", "state:in-review"],
+  } as const;
+  const followup = {
+    issue: "7",
+    prNumber: 1,
+    mergedAtMs: 1,
+    writes: [write],
+    leftOut: [],
+  };
+  host.forge.refuseLabelRemoval = true;
+  await expect(
+    tracker.close("7", write.state, write.clearLabels),
+  ).rejects.toThrow("503");
+  expect(issue?.state).toBe("closed");
+  expect(issue?.labels?.map(({ name }) => name)).toEqual([
+    "area:tracker",
+    "state:in-progress",
+  ]);
+  expect(await shownWrite(tracker, followup, write)).toBeUndefined();
+  host.forge.refuseLabelRemoval = false;
+  expect(await host.start().publish(request)).toMatchObject(published);
+  expect(issue?.state).toBe("closed");
+  expect(issue?.labels).toEqual([{ name: "area:tracker" }]);
+});

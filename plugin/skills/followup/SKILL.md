@@ -222,12 +222,12 @@ reconciliation.
 3. **Status**: move each writable item to its plan's `state` with
    `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker transition <KEY> <state> --post-merge`.
    Report a refused close and leave the item where it is. If exit 3 includes
-   `moveTo: "ops_pending"`, save the refusal JSON and park the issue there.
-   Move to `in_review` if parking prints `skipped`. Before commenting or filing
-   steps, rerun `item` with every issue file and a `--operator-refusal <file>`
-   for each saved refusal. For each fallback also pass `--park-in-review <KEY>`.
-   Use the revised plan for both arms and include the refusal in the closing
-   comment. Leave already closed issues closed. Use the epic rule below for epics.
+   `moveTo: "ops_pending"`, save the refusal JSON and park it there (or
+   `in_review` if parking prints `skipped`); rerun `item` with every issue file,
+   `--operator-refusal <file>` and any `--park-in-review <KEY>`, then use the
+   revised plan and note the refusal in the closing comment. For an already
+   closed item ending `done`, still transition it to `done` to clear leftover
+   state labels without reopening; never reopen closed items. Epics follow step 5.
 4. **Closing comment** (writable items only): the merge commit; for an item left open, the steps
    it waits on as unchecked boxes and the plan's `closing`, which names who
    closes it; for one that ends done, each owed step's own item, so post it

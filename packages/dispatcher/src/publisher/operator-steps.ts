@@ -1,6 +1,10 @@
 // Scope: whether the issue of a merge closes, or stays open because a step
 // outside the code is still owed: where the repository's configuration says it
 // waits, who is asked, and what the issue is told.
+import {
+  DEFAULT_HOLD_LABELS,
+  parseHoldLabels,
+} from "@jig/protocol/hold-labels";
 import { isRecord } from "../../../../plugin/shared/guards.ts";
 import {
   type ClosingAnswer,
@@ -29,6 +33,8 @@ export interface ClosingRules {
   readonly waitsIn: readonly string[];
   /** The labels of the other open states. */
   readonly replaces: readonly string[];
+  /** All open workflow state labels to clear when closing a GitHub issue. */
+  readonly stateLabels: readonly string[];
   /** Runs the repository's ops check for an issue, where it has one. */
   readonly ask?: (key: string) => Promise<OpsCheck>;
 }
@@ -54,10 +60,16 @@ export function closingRules(
     if (!words.ok) return { unreadable: words.failure.reason };
     const command = words.value;
     const { adapter, states, labels, github } = parseTrackerConfig(values);
-    const parking =
-      adapter === "github"
-        ? githubParking(gitHubModel(states, github))
+    const model =
+      !isLinear && adapter === "github"
+        ? gitHubModel(states, github)
         : undefined;
+    const parking = model ? githubParking(model) : undefined;
+    const holdLabels = parseHoldLabels(text ?? "") ?? DEFAULT_HOLD_LABELS;
+    const stateLabels = (model?.stateLabels ?? []).filter(
+      (name) =>
+        !holdLabels.some((hold) => hold.toLowerCase() === name.toLowerCase()),
+    );
     return {
       manualOpsLabel: labels.manualOps,
       waitsIn: isLinear
@@ -66,6 +78,7 @@ export function closingRules(
           ? [parking.targetState]
           : [],
       replaces: isLinear ? [] : (parking?.removeLabels ?? []),
+      stateLabels,
       ...(command ? { ask: (key: string) => ask(command, key) } : {}),
     };
   } catch (error) {
@@ -155,7 +168,14 @@ export async function settleIssue(
       );
   if (answer.closes)
     return {
-      writes: [close],
+      writes: [
+        {
+          ...close,
+          ...(rules.stateLabels.length
+            ? { clearLabels: rules.stateLabels }
+            : {}),
+        },
+      ],
       leftOut: [],
       ...(answer.checked
         ? {
