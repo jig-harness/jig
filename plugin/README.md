@@ -346,7 +346,7 @@ page](https://github.com/jig-harness/jig/blob/main/plugin/README.md#the-closing-
 
 An agent can do the setup with you: check what is installed, tell you the
 one step it cannot take, and run the first audit. Installing is the step it
-leaves to you: the plugin reaches every repository your user opens on the machine, and a
+leaves to you: the plugin reaches every repository your user opens with that tool's user configuration, and a
 session loads a plugin only when it starts, so the session that installs it
 could not use it anyway. Paste this into a session of Claude Code or Codex
 started in the repository you want to adopt Jig in:
@@ -1207,7 +1207,7 @@ Why per machine user rather than per repository: an agent tool lists the skills 
 can see when a session starts. A skill installed into each worktree therefore
 needs something to run in every new directory before the session starts, and
 every tool creates directories differently; a skill installed once per machine user
-is already visible in every workspace that user opens. The trade-off is that
+is already visible in every workspace using that user's agent configuration. The trade-off is that
 versions are chosen per machine user, so skills stay compatible with older configuration files wherever
 they can; a change that needs a configuration edit is a breaking release (see
 [release](#releases)), and the skill's first step names the edit.
