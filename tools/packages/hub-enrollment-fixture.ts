@@ -181,6 +181,8 @@ export async function openHub(
     readonly repositories?: WorkReadOptions["repositories"];
     /** What the Hub reads of GitHub when an owner decides an effect. */
     readonly forge?: HubIdentityOptions["forge"];
+    readonly githubParking?: HubIdentityOptions["githubParking"];
+    readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
     /** The address people open, when a test needs another than `ORIGIN`. */
     readonly dashboardOrigin?: string;
     readonly merge?: Omit<
@@ -289,6 +291,12 @@ export async function openHub(
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
       ...(options.forge ? { forge: options.forge } : {}),
+      ...(options.githubParking
+        ? { githubParking: options.githubParking }
+        : {}),
+      ...(options.githubCloseLabels
+        ? { githubCloseLabels: options.githubCloseLabels }
+        : {}),
       random,
       rollout: starting.rollout,
       agentQuestions: agentQuestions(),

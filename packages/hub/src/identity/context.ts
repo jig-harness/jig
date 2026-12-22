@@ -39,6 +39,10 @@ export interface HubIdentityOptions {
     repositoryId: string,
     scope: readonly string[],
   ) => Promise<GitHubParking | undefined>;
+  readonly githubCloseLabels?: (
+    repositoryId: string,
+    scope: readonly string[],
+  ) => Promise<readonly string[] | undefined>;
   /** What the trusted front sends with each request it verified. */
   readonly frontSecret?: string;
   /** The configured GitHub label that requests evaluation of an open issue. */

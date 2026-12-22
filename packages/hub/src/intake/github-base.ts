@@ -3,7 +3,10 @@ import {
   DEFAULT_HOLD_LABELS,
   parseHoldLabels,
 } from "@jig/protocol/hold-labels";
-import { githubParkingFrom } from "../../../../plugin/shared/tracker/github/parking.ts";
+import {
+  githubCloseLabelsFrom,
+  githubParkingFrom,
+} from "../../../../plugin/shared/tracker/github/parking.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import {
@@ -79,13 +82,15 @@ export function locateHoldLabels(
   return policyHoldLabels(enclosing.priorityPolicy);
 }
 
-function locateGitHubParking(found: Json) {
+function locatePolicyDocument(
+  found: Json,
+): { readonly ok: true; readonly doc: unknown } | { readonly ok: false } {
   const policy = found.priorityPolicy;
-  if (policy === null || policy === undefined) return githubParkingFrom(null);
+  if (policy === null || policy === undefined) return { ok: true, doc: null };
   const blob = object(policy);
   if (blob?.isTruncated !== false || typeof blob.text !== "string")
-    return undefined;
-  return githubParkingFrom(Bun.YAML.parse(blob.text));
+    return { ok: false };
+  return { ok: true, doc: Bun.YAML.parse(blob.text) };
 }
 
 export function baseAt(
@@ -149,10 +154,20 @@ function validateBaseAnswer(
   const holdLabels = locateHoldLabels(found, errors);
   if (!holdLabels)
     return { ok: false, invalidPolicy: true, failure: INVALID_POLICY };
-  const githubParking = locateGitHubParking(found);
+  const policyDoc = locatePolicyDocument(found);
+  const githubParking = policyDoc.ok
+    ? githubParkingFrom(policyDoc.doc)
+    : undefined;
+  const githubCloseLabels = policyDoc.ok
+    ? githubCloseLabelsFrom(policyDoc.doc, holdLabels)
+    : undefined;
   return {
     ok: true,
-    base: { ...base.value, ...(githubParking ? { githubParking } : {}) },
+    base: {
+      ...base.value,
+      ...(githubParking ? { githubParking } : {}),
+      ...(githubCloseLabels ? { githubCloseLabels } : {}),
+    },
     holdLabels,
   };
 }

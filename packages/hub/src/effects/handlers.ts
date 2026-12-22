@@ -204,6 +204,17 @@ export function effectHandlers(
         repo
           ? await context.githubParking?.(repo, enrollment.scope.repositories)
           : undefined;
+      const authorizedCloseLabels =
+        "action" in target &&
+        target.action === "state-transition" &&
+        target.sourceInstanceId === "github.com" &&
+        target.removeLabels?.length &&
+        repo
+          ? await context.githubCloseLabels?.(
+              repo,
+              enrollment.scope.repositories,
+            )
+          : undefined;
       const result = await hub.reserveEffect(
         {
           ...host,
@@ -213,7 +224,12 @@ export function effectHandlers(
           evidenceDeadlineAtMs: host.nowMs + EVIDENCE_MS,
         },
         dashboardApprovalHosts,
-        authorizedParking,
+        {
+          ...(authorizedParking ? { parking: authorizedParking } : {}),
+          ...(authorizedCloseLabels
+            ? { closeLabels: authorizedCloseLabels }
+            : {}),
+        },
       );
       if (!result.ok) return refused(message, payload, result.code);
       const { workId, attempt, effectKind } = payload;

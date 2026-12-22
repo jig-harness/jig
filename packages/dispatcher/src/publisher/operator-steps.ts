@@ -1,10 +1,7 @@
 // Scope: whether the issue of a merge closes, or stays open because a step
 // outside the code is still owed: where the repository's configuration says it
 // waits, who is asked, and what the issue is told.
-import {
-  DEFAULT_HOLD_LABELS,
-  parseHoldLabels,
-} from "@jig/protocol/hold-labels";
+import { parseHoldLabels } from "@jig/protocol/hold-labels";
 import { isRecord } from "../../../../plugin/shared/guards.ts";
 import {
   type ClosingAnswer,
@@ -17,7 +14,10 @@ import {
 } from "../../../../plugin/shared/ops-check.ts";
 import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
 import { gitHubModel } from "../../../../plugin/shared/tracker/github/model.ts";
-import { githubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
+import {
+  githubCloseLabels,
+  githubParking,
+} from "../../../../plugin/shared/tracker/github/parking.ts";
 import type { FollowupTracker } from "./linear-tracker.ts";
 import { PublicationProblem } from "./problem.ts";
 import type { TrackerWrite } from "./publications.ts";
@@ -45,27 +45,16 @@ function gitHubClosing(
   isGitHub: boolean,
   states: ReturnType<typeof parseTrackerConfig>["states"],
   github: ReturnType<typeof parseTrackerConfig>["github"],
-  text: string | undefined,
+  holdLabels: readonly string[],
 ) {
   const model = isGitHub ? gitHubModel(states, github) : undefined;
   const parking = model ? githubParking(model) : undefined;
   return {
     waitsIn: parking ? [parking.targetState] : [],
     replaces: parking?.removeLabels ?? [],
-    stateLabels: clearableStateLabels(model?.stateLabels ?? [], text),
+    stateLabels:
+      (model ? githubCloseLabels(model, holdLabels) : undefined) ?? [],
   };
-}
-
-/** The workflow state labels a close may clear: never a hold label. */
-function clearableStateLabels(
-  stateLabels: readonly string[],
-  text: string | undefined,
-): string[] {
-  const holdLabels = parseHoldLabels(text ?? "") ?? DEFAULT_HOLD_LABELS;
-  return stateLabels.filter(
-    (name) =>
-      !holdLabels.some((hold) => hold.toLowerCase() === name.toLowerCase()),
-  );
 }
 
 /** The rules, or why the configuration gives none. `text` is null for a
@@ -88,6 +77,8 @@ export function closingRules(
     const words = opsCheckFrom(values.plan_epic);
     if (!words.ok) return { unreadable: words.failure.reason };
     const command = words.value;
+    const holdLabels = parseHoldLabels(text);
+    if (!holdLabels) return { unreadable: "its hold labels are invalid" };
     const { adapter, states, labels, github } = parseTrackerConfig(values);
     return {
       manualOpsLabel: labels.manualOps,
@@ -97,7 +88,7 @@ export function closingRules(
             replaces: [],
             stateLabels: [],
           }
-        : gitHubClosing(adapter === "github", states, github, text)),
+        : gitHubClosing(adapter === "github", states, github, holdLabels)),
       ...(command ? { ask: (key: string) => ask(command, key) } : {}),
     };
   } catch (error) {

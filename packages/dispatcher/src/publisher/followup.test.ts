@@ -661,13 +661,36 @@ plan_epic: { ops_check_command: "bun ops.ts" }
     expect(skipped.actions).toEqual(["comment"]);
   }
   // Unreadable base config on a closed issue with labels reports why labels stayed.
-  const unreadable = await prepare([CLOSE], {
+  for (const badConfig of [null, "ci: { hold_label: 123 }\n"] as const) {
+    const unreadable = await prepare([CLOSE], {
+      isClosed: true,
+      labels: ["state:in-progress"],
+      config: badConfig,
+    });
+    expect(unreadable.actions).toEqual(["comment"]);
+    expect(unreadable.leftOut).toEqual([
+      expect.stringContaining("state labels are not cleared"),
+    ]);
+  }
+  // Hold labels configured as workflow state labels are never added to clearLabels.
+  const withHold = await prepare([CLOSE], {
     isClosed: true,
-    labels: ["state:in-progress"],
-    config: null,
+    labels: ["state:in-progress", "jig:hold"],
+    config: `issue_tracker:
+  states: { in_progress: "state:in-progress", blocked: "jig:hold", triage: "ops:hold" }
+ci:
+  hold_label: "ops:hold"
+`,
   });
-  expect(unreadable.actions).toEqual(["comment"]);
-  expect(unreadable.leftOut).toEqual([
-    expect.stringContaining("state labels are not cleared"),
-  ]);
+  expect(withHold.writes.at(-1)).toMatchObject({
+    action: "state-transition",
+    state: "closed",
+    alreadyClosed: true,
+  });
+  const cleared = (
+    withHold.writes.at(-1) as { clearLabels?: readonly string[] } | undefined
+  )?.clearLabels;
+  expect(cleared).toContain("state:in-progress");
+  expect(cleared).not.toContain("jig:hold");
+  expect(cleared).not.toContain("ops:hold");
 });

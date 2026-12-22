@@ -421,6 +421,14 @@ test("a forge-closed issue clears state:in-progress without reopening or patchin
   expect(await host.start().publish(request)).toMatchObject(published);
   expect(issue?.state).toBe("closed");
   expect(issue?.labels).toEqual([{ name: "area:tracker" }]);
+  expect(host.effects.effects.at(-1)?.target).toMatchObject({
+    action: "state-transition",
+    targetState: "closed",
+    removeLabels: expect.arrayContaining([
+      "state:in-progress",
+      "state:in-review",
+    ]),
+  });
   expect(
     host.forge.requests.filter(
       ({ method, path }) => method === "PATCH" && path.endsWith("/issues/7"),

@@ -595,6 +595,9 @@ export async function prepareFollowup(
   };
 }
 
+const closeDigest = (state: string, labels?: readonly string[]) =>
+  digestOf(labels?.length ? JSON.stringify([state, labels]) : state);
+
 /** How the hub knows this write. */
 function trackerTarget(
   { workId, authorityGeneration }: PublicationClaim,
@@ -634,7 +637,10 @@ function trackerTarget(
         ...place,
         action: write.action,
         targetState: write.state,
-        bodyDigest: digestOf(write.state),
+        ...(write.clearLabels?.length
+          ? { removeLabels: [...write.clearLabels] }
+          : {}),
+        bodyDigest: closeDigest(write.state, write.clearLabels),
       };
   }
 }
@@ -670,7 +676,10 @@ export const writeOf = (
         return (
           write.action === "state-transition" &&
           write.parks === undefined &&
-          write.state === target.targetState
+          write.state === target.targetState &&
+          closeDigest(write.state, write.clearLabels) === target.bodyDigest &&
+          JSON.stringify(write.clearLabels ?? []) ===
+            JSON.stringify(target.removeLabels ?? [])
         );
       case "create-followup":
         return (
@@ -798,11 +807,9 @@ function sameStateLabels(
   { clearLabels = [] }: TrackerWrite & { action: "state-transition" },
   { stateLabels }: { readonly stateLabels: readonly string[] },
 ) {
-  const lower = (names: readonly string[]) =>
-    JSON.stringify(
-      [...new Set(names.map((name) => name.toLowerCase()))].sort(),
-    );
-  if (lower(clearLabels) !== lower(stateLabels))
+  const ordered = (names: readonly string[]) =>
+    JSON.stringify([...new Set(names)].sort());
+  if (ordered(clearLabels) !== ordered(stateLabels))
     throw new FollowupChanged(
       "The managed workflow state labels changed before the close",
     );

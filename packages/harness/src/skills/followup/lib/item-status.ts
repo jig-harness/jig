@@ -69,6 +69,8 @@ export interface ItemInput {
   archived?: boolean;
   /** Whether the tracker already reports the item closed as done. */
   closed?: boolean;
+  /** Whether the tracker keeps open states in workflow labels (GitHub Issues in label mode). */
+  stateLabels?: boolean;
   /** The item's label names. */
   labels: readonly string[];
   /** The repository's manual-operations label. */
@@ -140,7 +142,8 @@ export function planItem(input: ItemInput): ItemPlan {
     return checklistPlan(input, unchecked);
   const state = input.policy.state;
   const owed = unchecked.length > 0;
-  const clearStateLabels = input.closed === true && state === "done";
+  const clearStateLabels =
+    input.closed === true && input.stateLabels === true && state === "done";
   const doneMove = clearStateLabels
     ? `${input.key} is already closed as done, so transition it to done to clear any leftover workflow state labels without reopening it`
     : `it moves to ${state}${owed && state === "done" ? " and is never reopened" : ""}`;
@@ -305,6 +308,7 @@ export function withItemPlans(
   policy: ItemInput["policy"],
   refusals: readonly OperatorRefusal[] = [],
   parkedInReview: readonly string[] = [],
+  stateLabels = false,
 ): Outcome<{ run: RunFile; plans: ItemPlan[] }, "items-mismatch"> {
   const wanted = run.facts.items.map((i) => i.key);
   if (wanted.length === 0)
@@ -352,6 +356,7 @@ export function withItemPlans(
       const operatorRefusal = byKey.get(issue.key);
       return {
         ...issue,
+        ...(stateLabels ? { stateLabels: true } : {}),
         manualOpsLabel,
         outOfTree: run.facts.outOfTree,
         policy,
