@@ -55,7 +55,7 @@ describe("resolveModelValue", () => {
     ).toEqual({
       model: "claude-sonnet-5-5",
       source:
-        "drive.pass_model: the standard tier, routing.models.claude-code.standard (sonnet)",
+        "drive.pass_model: the standard tier, the default for claude-code (sonnet)",
     });
     expect(resolveModelValue("complex", "--pass-model", noRouting).model).toBe(
       "claude-opus-5-5",
@@ -68,11 +68,25 @@ describe("resolveModelValue", () => {
     ).toEqual({
       model: "claude-sonnet-5-5",
       source:
-        "drive.pass_model: the standard tier (execution), routing.models.claude-code.standard (sonnet)",
+        "drive.pass_model: the standard tier (execution), the default for claude-code (sonnet)",
     });
     expect(
       resolveModelValue("strategic", "--pass-model", noRouting).model,
     ).toBe("claude-opus-5-5");
+  });
+
+  it("names the configured legacy key that supplied the cell", () => {
+    const routing = () => ({
+      routing: {
+        models: { "claude-code": { execution: "sonnet", strategic: "opus" } },
+      },
+    });
+    expect(resolveModelValue("strategic", "--pass-model", routing).source).toBe(
+      "--pass-model: the complex tier (strategic), routing.models.claude-code.strategic (opus)",
+    );
+    expect(resolveModelValue("execution", "--pass-model", routing).source).toBe(
+      "--pass-model: the standard tier (execution), routing.models.claude-code.execution (sonnet)",
+    );
   });
 
   it("resolves a tier through the repository's own table", () => {
@@ -118,8 +132,7 @@ describe("resolveModelValue", () => {
       resolveModelValue("complex", "--pass-model", noRouting, "codex"),
     ).toEqual({
       model: "gpt-6.2-sol",
-      source:
-        "--pass-model: the complex tier, routing.models.codex.complex (sol)",
+      source: "--pass-model: the complex tier, the default for codex (sol)",
     });
     expect(
       resolveModelValue("terra", "--pass-model", noRouting, "codex"),
@@ -246,7 +259,7 @@ describe("effectivePass", () => {
     const pass = effectivePass(own, "complex", configured);
     expect([pass.argv, pass.source]).toEqual([
       ["claude", "--model", "claude-opus-5-5", ...PASS.slice(1)],
-      "--pass-model: the complex tier, routing.models.claude-code.complex (opus)",
+      "--pass-model: the complex tier, the default for claude-code (opus)",
     ]);
   });
 

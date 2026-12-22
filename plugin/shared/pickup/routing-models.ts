@@ -87,6 +87,18 @@ export type Stage = (typeof STAGES)[number];
 /** Stage → runtime → the cells the stage's row sets. */
 export type StageModels = Record<string, Record<string, Partial<ModelRow>>>;
 
+/** Runtime → tier → the configured key or default source that set the model. */
+export type ModelSources = Record<string, Partial<Record<Tier, string>>>;
+
+/** Stage → runtime → tier → the configured key that set the stage's cell. */
+export type StageSources = Record<
+  string,
+  Record<string, Partial<Record<Tier, string>>>
+>;
+
+/** The source named for a cell a runtime's default row supplied. */
+const defaultSource = (runtime: string): string => `the default for ${runtime}`;
+
 /** Each runtime with known families, and the family each tier runs on by default. */
 const DEFAULT_MODELS: Readonly<Record<string, Readonly<ModelRow>>> = {
   "claude-code": { simple: "sonnet", standard: "sonnet", complex: "opus" },
@@ -232,7 +244,7 @@ function coalesced(
   named: Record<string, string>,
   tier: Tier,
   at: string,
-): string | undefined {
+): { alias: string; key: string } | undefined {
   const legacy = Object.keys(LEGACY_TIERS).find(
     (k) => LEGACY_TIERS[k] === tier,
   );
@@ -242,7 +254,10 @@ function coalesced(
     throw new RoutingError(
       `${at}.${legacy} (${old}) and ${at}.${tier} (${now}) both name the ${tier} tier's model; keep one`,
     );
-  return now ?? old;
+  if (now !== undefined) return { alias: now, key: tier };
+  return old !== undefined && legacy !== undefined
+    ? { alias: old, key: legacy }
+    : undefined;
 }
 
 /** The family aliases a row names, each checked as one word. */
@@ -258,7 +273,10 @@ function namedAliases(row: Record<string, unknown>, at: string) {
  * `execution` model the fallback of `simple` as of `standard`, then the
  * runtime's defaults; a runtime with no defaults names every tier.
  */
-function modelRow(runtime: string, entry: unknown): ModelRow {
+function modelRow(
+  runtime: string,
+  entry: unknown,
+): { row: ModelRow; sources: Partial<Record<Tier, string>> } {
   const at = `routing.models.${formatField([runtime])}`;
   const row = mapping(
     entry,
@@ -268,11 +286,23 @@ function modelRow(runtime: string, entry: unknown): ModelRow {
   refuseUnknownKeys(row, MODEL_KEYS, at);
   const named = namedAliases(row, at);
   const own: Partial<Record<Tier, string>> = Object.create(null);
-  const simple = named.simple ?? named.execution;
-  if (simple !== undefined) own.simple = simple;
+  const sources: Partial<Record<Tier, string>> = Object.create(null);
+  const simple =
+    named.simple !== undefined
+      ? { alias: named.simple, key: "simple" }
+      : named.execution !== undefined
+        ? { alias: named.execution, key: "execution" }
+        : undefined;
+  if (simple !== undefined) {
+    own.simple = simple.alias;
+    sources.simple = `${at}.${simple.key}`;
+  }
   for (const tier of ["standard", "complex"] as const) {
-    const alias = coalesced(named, tier, at);
-    if (alias !== undefined) own[tier] = alias;
+    const chosen = coalesced(named, tier, at);
+    if (chosen !== undefined) {
+      own[tier] = chosen.alias;
+      sources[tier] = `${at}.${chosen.key}`;
+    }
   }
   const given = { ...defaultsOf(runtime), ...own };
   const missing = TIERS.filter((t) => given[t] === undefined);
@@ -280,7 +310,9 @@ function modelRow(runtime: string, entry: unknown): ModelRow {
     throw new RoutingError(
       `${at} must name a family alias for every tier (missing: ${missing.join(", ")})`,
     );
-  return given as ModelRow;
+  for (const tier of TIERS)
+    if (!Object.hasOwn(own, tier)) sources[tier] = defaultSource(runtime);
+  return { row: given as ModelRow, sources };
 }
 
 /** `runtime`'s default row, or none. */
@@ -441,6 +473,8 @@ function parseSubagents(
 export interface ParsedModels {
   models: Record<string, ModelRow>;
   stages: StageModels;
+  sources: ModelSources;
+  stageSources: StageSources;
   subagents: SubagentModels;
   reported: string[];
 }
@@ -553,8 +587,13 @@ export function parseModels(
   subagentsRaw?: unknown,
 ): ParsedModels {
   const models: Record<string, ModelRow> = Object.create(null);
-  for (const [runtime, row] of Object.entries(DEFAULT_MODELS))
+  const sources: ModelSources = Object.create(null);
+  for (const [runtime, row] of Object.entries(DEFAULT_MODELS)) {
     models[runtime] = { ...row };
+    sources[runtime] = Object.fromEntries(
+      TIERS.map((tier) => [tier, defaultSource(runtime)]),
+    );
+  }
   if (raw !== undefined && raw !== null) {
     const section = mapping(
       raw,
@@ -563,7 +602,9 @@ export function parseModels(
     );
     for (const [runtime, entry] of Object.entries(section)) {
       runtimeKey(runtime, "routing.models");
-      models[runtime] = modelRow(runtime, entry);
+      const parsed = modelRow(runtime, entry);
+      models[runtime] = parsed.row;
+      sources[runtime] = parsed.sources;
     }
   }
   const reported = Object.entries(models).flatMap(([runtime, row]) =>
@@ -571,9 +612,20 @@ export function parseModels(
   );
   const stages = parseStages(stagesRaw);
   const written = writtenStageNames(stagesRaw);
+  const stageSources: StageSources = Object.create(null);
   for (const [stage, runtimes] of Object.entries(stages)) {
     const writtenName = written.get(stage) ?? stage;
+    const sourceRow: Record<
+      string,
+      Partial<Record<Tier, string>>
+    > = Object.create(null);
     for (const [runtime, cells] of Object.entries(runtimes)) {
+      sourceRow[runtime] = Object.fromEntries(
+        TIERS.filter((t) => cells[t] !== undefined).map((t) => [
+          t,
+          `routing.stages.${writtenName}.models.${runtime}.${t}`,
+        ]),
+      );
       const at = (tier: Tier) =>
         `routing.stages.${writtenName}.models.${formatField([runtime])}.${tier}`;
       // The row the stage runs on: its cells over the all-stages row.
@@ -584,6 +636,7 @@ export function parseModels(
         ),
       );
     }
+    stageSources[stage] = sourceRow;
   }
   for (const [runtime, families] of Object.entries(familyTiers))
     for (const [family, { tier, reason, key }] of Object.entries(families))
@@ -591,10 +644,17 @@ export function parseModels(
         `routing.${key}.${formatField([runtime])}.${formatField([family])} reads ${formatField([family])} as a ${tier} family: ${formatDisplayValue(reason)}`,
       );
   const subagents = parseSubagents(subagentsRaw, familyTiers);
-  validateSubagentTierModels(subagents, models, stages);
+  validateSubagentTierModels(subagents, {
+    models,
+    stages,
+    sources,
+    stageSources,
+  });
   return {
     models,
     stages,
+    sources,
+    stageSources,
     subagents,
     reported,
   };
@@ -602,39 +662,36 @@ export function parseModels(
 
 function validateSubagentTierModels(
   subagents: SubagentModels,
-  models: Record<string, ModelRow>,
-  stages: StageModels,
+  parsed: Pick<ParsedModels, "models" | "stages" | "sources" | "stageSources">,
 ): void {
   for (const [role, runtimes] of Object.entries(subagents))
     for (const [runtime, model] of Object.entries(runtimes)) {
       const tier = tierNamed(model);
-      if (
-        tier !== undefined &&
-        modelCell({ models, stages }, runtime, tier) === undefined
-      )
+      if (tier !== undefined && modelCell(parsed, runtime, tier) === undefined)
         throw new RoutingError(
           `routing.subagents.${role}.${runtime}: no model is configured for the ${tier} tier on ${runtime}`,
         );
     }
 }
 
-/** A model a tier runs on, and the field that named it. */
+/** A model a tier runs on, and the configured key or default source that supplied it. */
 export interface ModelCell {
   model: string;
-  /** `routing.stages.<stage>.models.<runtime>.<tier>` or `routing.models.<runtime>.<tier>`. */
+  /** The configured key as written, or the runtime default's source. */
   field: string;
   /** Whether the stage's own row set it, rather than the all-stages row. */
   stage: boolean;
 }
 
 /**
- * The model `tier` runs on for `runtime` at `stage`, with the field that set
- * it: the stage's cell, else the all-stages one, else `undefined` (a runtime
- * with no row). Layers are already merged, so within each the highest layer
- * that set the cell won.
+ * The model `tier` runs on for `runtime` at `stage`, with the configured key
+ * or default source that supplied it: the stage's cell, else the all-stages
+ * one, else `undefined` (a runtime with no row). Layers are already merged,
+ * so within each the highest layer that set the cell won.
  */
 export function modelCell(
-  parsed: Pick<ParsedModels, "models" | "stages">,
+  parsed: Pick<ParsedModels, "models" | "stages"> &
+    Partial<Pick<ParsedModels, "sources" | "stageSources">>,
   runtime: string,
   tier: Tier,
   stage?: string,
@@ -647,18 +704,28 @@ export function modelCell(
     own !== undefined && Object.hasOwn(own, runtime)
       ? own[runtime]?.[tier]
       : undefined;
-  if (cell !== undefined)
+  if (cell !== undefined) {
+    const source =
+      stage === undefined
+        ? undefined
+        : parsed.stageSources?.[stage]?.[runtime]?.[tier];
     return {
       model: cell,
-      field: `routing.stages.${String(stage)}.models.${runtime}.${tier}`,
+      field:
+        source ?? `routing.stages.${String(stage)}.models.${runtime}.${tier}`,
       stage: true,
     };
+  }
   const all = Object.hasOwn(parsed.models, runtime)
     ? parsed.models[runtime]?.[tier]
     : undefined;
-  return all === undefined
-    ? undefined
-    : { model: all, field: `routing.models.${runtime}.${tier}`, stage: false };
+  if (all === undefined) return undefined;
+  const source = parsed.sources?.[runtime]?.[tier];
+  return {
+    model: all,
+    field: source ?? `routing.models.${runtime}.${tier}`,
+    stage: false,
+  };
 }
 
 /** The model `tier` runs on for `runtime` at `stage`, as `modelCell` finds it. */

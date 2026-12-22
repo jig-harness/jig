@@ -78,7 +78,7 @@ describe("a Claude Code pass at the rearm stage", () => {
     expect(configuredPassModel("rearm", drive, unset)).toEqual({
       model: "claude-opus-5-5",
       source:
-        "routing.stages.rearm.models.claude-code.standard; drive.pass_model is not set (opus)",
+        "routing.stages.drive.models.claude-code.standard; drive.pass_model is not set (opus)",
     });
   });
 
