@@ -196,13 +196,19 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         const worker = reg.active;
         // Per the Service Workers spec, `ready` resolves as soon as `active` is
         // set in state "activating", before `activate`'s waitUntil() finishes.
+        // The wait ends after 10 s, and a worker still activating then fails
+        // the state check below.
         if (worker && worker.state === "activating") {
           await new Promise<void>((resolve) => {
-            const onChange = () => {
-              if (worker.state === "activating") return;
+            const done = () => {
+              clearTimeout(end);
               worker.removeEventListener("statechange", onChange);
               resolve();
             };
+            const onChange = () => {
+              if (worker.state !== "activating") done();
+            };
+            const end = setTimeout(done, 10_000);
             worker.addEventListener("statechange", onChange);
             onChange();
           });
