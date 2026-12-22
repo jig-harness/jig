@@ -481,7 +481,7 @@ export function evaluateRepoPickups(
     eligiblePickups.map(({ item }) => ({
       workId: item.workId,
       repo: item.repo,
-      itemId: item.itemId,
+      itemId: item.issueKey ?? item.itemId,
       priority: item.priority,
       labels: item.labels,
       lane: item.lane,

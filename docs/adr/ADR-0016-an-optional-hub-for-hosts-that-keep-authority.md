@@ -1035,8 +1035,9 @@ design is
   `plugin/shared/records/registry-hub.ts` under ADR-0013's records-registry
   gate. [ADR-0028](ADR-0028-a-person-profile-stays-on-the-host.md) also stays
   intact: no `$JIG_HOME/person.yaml`, routine, time zone, quiet hours or
-  `priorities.local.yaml` is synced to the hub; the hub holds only viewer
-  authorization and host-ownership metadata.
+  `priorities.local.yaml` is synced to the hub. Besides viewer authorization
+  and host-ownership metadata, the hub holds the one individual priorities
+  record that its owner hands over with a command.
 
 ### 2026-12-14 · Reorder claims and owner leases ahead of the Cloudflare adapter (v1.9)
 

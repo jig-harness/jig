@@ -63,6 +63,29 @@ export const mayAnswerLater = (error: unknown): boolean =>
       error.code,
     ));
 
+/** How many consecutive signature-expired refusals a loop waits out before ending. */
+const MAX_SIGNATURE_RETRIES = 3;
+
+/** Bounded retry allowance for transient signature-expired refusals. */
+export function signatureRetries() {
+  let failures = 0;
+  return {
+    allows(error: unknown): boolean {
+      if (
+        !(error instanceof HubRefusal) ||
+        error.code !== "signature-expired" ||
+        failures >= MAX_SIGNATURE_RETRIES
+      )
+        return false;
+      failures += 1;
+      return true;
+    },
+    reset() {
+      failures = 0;
+    },
+  };
+}
+
 const ENDED = [
   "incarnation-fenced",
   "credential-revoked",
@@ -130,6 +153,12 @@ export function hostHub(
       });
     await greeting;
   }
+
+  /** When a lease ends here that had `leftMs` when the hub answered. The clock
+   * may be set back between two signatures of one request, so the earlier of
+   * both readings counts. */
+  const endOf = (askedAtMs: number, leftMs: number) =>
+    Math.min(askedAtMs, clock.now()) + leftMs;
 
   const client: HubClient = {
     ...raw,
@@ -323,7 +352,7 @@ export function hostHub(
         isWorkGrantedReply,
       );
       const leftMs = payload.leaseExpiresAtMs - payload.serverTimeMs;
-      return { ...payload, endsAtMs: askedAtMs + leftMs };
+      return { ...payload, endsAtMs: endOf(askedAtMs, leftMs) };
     },
 
     /** The snapshot of a repair round, or review evidence for a follow-up. */
@@ -363,7 +392,7 @@ export function hostHub(
       const { leaseExpiresAtMs = payload.serverTimeMs } = result;
       return {
         ...result,
-        endsAtMs: askedAtMs + leaseExpiresAtMs - payload.serverTimeMs,
+        endsAtMs: endOf(askedAtMs, leaseExpiresAtMs - payload.serverTimeMs),
       };
     },
 

@@ -54,7 +54,11 @@ export interface IssueSource {
   readonly refresher: Pick<SourceRefresher, "refresh" | "refreshUnmoved">;
   readonly reader: Pick<
     GithubReader,
-    "base" | "knownBase" | "holdLabels" | "holdLabelsObservedAtMs"
+    | "base"
+    | "knownBase"
+    | "knownPriorities"
+    | "holdLabels"
+    | "holdLabelsObservedAtMs"
   >;
   /** An open issue with this label is offered without a command. */
   readonly pickupLabel?: string | undefined;

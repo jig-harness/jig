@@ -534,6 +534,10 @@ host ([Several hosts](#several-hosts)) unless one of these holds it:
   Hub looks again within a minute, since a slot frees or a host returns without
   a decision of its own.
 
+[Declared priorities](#start-work-by-declared-priorities) decide which eligible
+issue goes first. Without any, the tracker's priority does, then the older
+issue, with the repositories in turn.
+
 The Hub stores each offer with its generation, and for each issue that waits,
 the reasons. An answer about an earlier generation records nothing. Both
 outlive a restart. An offer that nobody claims is replaced after ten minutes
@@ -1333,6 +1337,96 @@ the dashboard does not. Once the result is proposed, another title, priority,
 parent, label or assignee no longer keeps it from its draft pull request.
 Closing the issue, a hold label, taking the pickup label off and taking a Linear
 issue back from the assignee that the claim gave it still do.
+
+## Start work by declared priorities
+
+The Hub offers the issues that carry the
+[pickup label](#offers-without-the-command) in the order of the
+[priorities records](../../design/priorities-and-overview.md#one-priorities-record-each-level-whole).
+A repository's record is `.config/priorities.yaml` on its managed base branch.
+The Hub reads it inside the requests that list the open issues and name the
+base, so it costs no extra request. Your own record goes on top:
+
+```sh
+bun main.js priorities hub.json --file priorities.yaml --weights weights.yaml
+bun main.js priorities hub.json
+bun main.js priorities hub.json --remove
+```
+
+The first command hands over an `individual` record, and with `--weights` the
+weights of the lanes. The Hub checks both files before it keeps anything, and they
+count from its next evaluation on. To change the record, raise its
+`revision`: an older revision (`stale-revision`) and another record under the
+same one (`revision-conflict`) are refused. Without `--weights` the kept
+weights stay. After `--remove` any revision counts again. The last command goes back to the repositories' records and the
+default weights. The setting survives a restart and a restore. An older Hub
+ignores it.
+
+The second command, and each of the others, prints what is in force: each
+record with its revision, its objectives with the part of their lane that the
+order over all repositories gives them, how many issues each one started since
+Monday, 00:00 UTC, the holds of each repository, and under `problems` what does
+not count.
+
+**The order.**
+
+| Goes | What | Counted in a share |
+| --- | --- | --- |
+| First | Urgent issues of all repositories | No |
+| Next | High bugs with an assignee | No |
+| Then | Objectives, and other bugs with an assignee, by the weights of their lanes (`core` 50, `tactical` 25, `peripheral` 10, `bug-other` 15) | Yes, over all repositories |
+| Last | Issues outside every objective, by the tracker's priority | No |
+
+Within a lane, the objective that is furthest behind its share goes first,
+whichever repository its issues are in. Where several records have objectives
+in one lane, each record gets an equal part of it. An objective with nothing to
+start lends its share to the others. A lane with
+weight 0 starts nothing, and its issues wait with `lane-paused`. Each attempt
+and each open offer of this week counts as one start. What a start earned the
+`peripheral` lane stays as the weights of its time gave it. What the
+`peripheral` lane was owed and did not get last week goes to it first this week,
+for one week, counted under the records and issues as last read. A lane that had
+nothing to start, not even an offer that no host took yet, does not catch up for
+that time.
+
+**No repository waits for long.** After four starts elsewhere, a repository
+with ready work gets a turn. It waits at most one more start for each other
+repository already due at the same time. The longest wait goes first. This
+also applies to a repository without a record and takes precedence over
+urgent work elsewhere. An open offer counts as a start. The Hub skips a
+refused offer and tries the next issue in order.
+
+**What belongs to an objective.** An issue that the objective names by its key,
+one below an epic that it names, or one that carries a named label, itself or on
+an epic above it. The first objective of the record that matches counts. The Hub
+uses the parents that it already stores. An issue below a parent that it never
+read goes last and is named under `problems`, unless an objective names the issue
+or a parent that the Hub did read. A bug is an issue with the label `bug`; the Hub does not read GitHub's
+own issue type. `objective_bugs: true` under `repositories.<owner>/<name>` of
+the weights leaves Medium and Low bugs in their objective.
+
+**Your record governs each repository that it names**, by a selector or by a
+reference to one of the repository's objectives. Every other repository keeps
+its own record.
+
+**Nothing stops for a broken record.** A repository's record that is missing or
+broken orders nothing, and is named under `problems`: its issues go after those
+of the objectives, by the tracker's priority. An objective
+of yours that refers to it matches nothing until the record is repaired. An
+objective may name a repository that no host may work in: nothing starts there,
+its other issues do, and its share is lent. It counts from the moment that a
+host with a [grant](#enroll-a-host) for that repository and issues of it exist.
+
+**Holds.** The weights file may be the one of an earlier dispatcher, and its
+holds count. Under `repositories.<owner>/<name>`, `unallocated: hold` keeps the
+issues outside every objective from starting by themselves, and
+`unallocated: { labels: [...], priority: high }` starts only those of them with
+one of the labels and at least that priority. The Hub reads no issue types, so
+it refuses `types`. `hold_bug_other: true` does the same for bugs outside every
+objective that are not urgent nor an assigned High bug. A held issue waits with
+`unallocated-held` or `lane-paused`, which says so. A `dispatch` of the issue
+still starts it. The answer lists under `unused` what the Hub has no use for,
+such as `accounts`.
 
 ## Take over a pull request
 

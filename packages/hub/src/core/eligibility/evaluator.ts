@@ -563,6 +563,7 @@ export function evaluateEligibility(
       repo: draft.repo.repo,
       actionKind: draft.item.actionKind,
       lane: draft.lane,
+      objectiveId: draft.item.objectiveId,
       memberCount: draft.memberWorkIds.length,
       expedited: draft.expedited,
       draft,

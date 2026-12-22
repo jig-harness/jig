@@ -14,6 +14,7 @@ import {
   type StoredMergeWish,
 } from "./merge-wish-rows.ts";
 import { latestEvent } from "./source-events.ts";
+import { readsClosed } from "./source-facts.ts";
 import type { SourceTarget } from "./source-model.ts";
 import { readViewer } from "./viewers.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
@@ -208,9 +209,7 @@ function standingIssueClosed(db: Queries, stored: StoredMergeWish) {
         sql`SELECT 1 FROM observation WHERE p=${source.partition} AND source='tracker'
         AND event_id=${`trusted:${source.item}`} AND observed_ms>=${stored.wish.askedAtMs}
         AND json_extract(details,'$.trust')='trusted'
-        AND (json_extract(details,'$.observation.state')='closed'
-          OR json_extract(details,'$.observation.closedAtMs') IS NOT NULL
-          OR json_extract(details,'$.observation.workflowState') IN ('done','cancelled')) LIMIT 1`,
+        AND ${readsClosed(sql`details`)} LIMIT 1`,
       )
     );
   });

@@ -18,6 +18,7 @@ import {
 } from "./administration-input.ts";
 import type { Dispatch, IssueName } from "./dispatch.ts";
 import { effectCommands } from "./effect-commands.ts";
+import type { PrioritiesCommand } from "./priorities-command.ts";
 import type { RolloutCommands } from "./rollout-commands.ts";
 import type { SourceBindingCommands } from "./source-binding-commands.ts";
 import type { TakeOver } from "./take-over.ts";
@@ -50,6 +51,7 @@ function scopeIn(input: Input): HostScope {
 export type Operations = Administration & {
   readonly dispatch?: Dispatch;
   readonly takeOver?: TakeOver;
+  readonly priorities?: PrioritiesCommand | undefined;
   readonly bindings?: SourceBindingCommands | undefined;
   readonly rollout?: RolloutCommands;
   readonly modelPerformance?: () => unknown;
@@ -118,6 +120,10 @@ const commands: Readonly<
       actor: text(input, "actor"),
       ...(issue === undefined ? {} : { issue }),
     });
+  },
+  priorities: (operations, input) => {
+    if (!operations.priorities) throw noSource();
+    return operations.priorities(input);
   },
   ...effectCommands,
   "bind-source-bind": (operations, input) =>
