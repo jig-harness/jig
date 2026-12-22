@@ -99,9 +99,9 @@ This record creates a narrow exception to
 
 ## Implementation
 
-[design/hub-install.md](../../design/hub-install.md) specifies the four
-installer pull requests. The second pull request implements the service setup
-and the automated isolation and restart-boundary proof
+[design/hub-install.md § Pull requests, in order](../../design/hub-install.md#pull-requests-in-order)
+specifies the installer build order. The hub-service pull request implements
+the service setup and the automated isolation and restart-boundary proof
 (`tools/packages/hub-install-hub.test.ts`). Recording this decision does not
 assert that the installer or its proof already ships.
 

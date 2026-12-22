@@ -44,7 +44,7 @@ This extends [plan item 64](plan.md).
 - **Webhooks off.** Front mode requires a `webhooks` listener
   (`program/config.ts:213-218`) and a GitHub source requires a webhook secret
   (`program/sources-config.ts`), so the command keeps the listener on loopback
-  with a placeholder secret and registers no webhook.
+  with a fresh random placeholder secret and registers no webhook.
 
 **Keeping container distribution clean.** Because a container image is a
 required later distribution (organizations may require it), the four pull
@@ -101,7 +101,7 @@ The questions come meanwhile.
 Repository to work on (owner/name): acme/app
 GitHub access. Create two fine-grained tokens for acme/app at
 https://github.com/settings/personal-access-tokens/new
-  1. Reading:    Contents, Issues, Pull requests: Read-only
+  1. Reading:    Contents, Issues, Pull requests, Checks, Actions: Read-only
   2. Publishing: Contents, Issues, Pull requests: Read and write
 Paste token 1 (hidden):
 Paste token 2 (hidden):
